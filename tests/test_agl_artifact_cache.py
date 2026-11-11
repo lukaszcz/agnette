@@ -562,7 +562,7 @@ def test_constraint_block_bounds_round_trip_through_the_checked_cache(tmp_path: 
         tmp_path,
         {
             "entry": "import helper\n\nprogram def main() -> unit = ()\n",
-            "helper": "def same[T]{Eq T}(a: T, b: T) -> bool = a == b\n",
+            "helper": "def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b\n",
         },
     )
     resolved_program = resolve_program(graph)

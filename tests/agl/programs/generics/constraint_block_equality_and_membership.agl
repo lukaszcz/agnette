@@ -1,4 +1,4 @@
-# A `{Eq T}`/`{Hashable T}` constraint block admits `==`, `in`, and array
+# A `{Eq[T]}`/`{Hashable[T]}` constraint block admits `==`, `in`, and array
 # self-equality on the bound type variable — and on `array[T]`, which nests
 # it — at every instantiation. `Hashable` implies `Eq`. A host param drives
 # one instantiation so the same generic body runs on different runtime
@@ -7,11 +7,11 @@
 record Box[T]
   value: T
 
-def same[T]{Eq T}(a: T, b: T) -> bool = a == b
-def same-list[T]{Eq T}(xs: array[T], ys: array[T]) -> bool = xs == ys
-def contains[T]{Hashable T}(x: T, xs: array[T]) -> bool = x in xs
-def Box::same[T]{Eq T}(self, other: Box[T]) -> bool = self.value == other.value
-def make-checker[T]{Eq T}(v: T) -> (T) -> bool = fn(x: T) -> bool => x == v
+def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
+def same-list[T]{Eq[T]}(xs: array[T], ys: array[T]) -> bool = xs == ys
+def contains[T]{Hashable[T]}(x: T, xs: array[T]) -> bool = x in xs
+def Box::same[T]{Eq[T]}(self, other: Box[T]) -> bool = self.value == other.value
+def make-checker[T]{Eq[T]}(v: T) -> (T) -> bool = fn(x: T) -> bool => x == v
 
 program def main(seed: int) -> unit =
   print(same(seed, seed))

@@ -9,10 +9,10 @@ record Point
   x: int
   y: int
 
-def same[T]{Eq T}(a: T, b: T) -> bool = a == b
-def relay[T]{Eq T}(a: T, b: T) -> bool = same(a, b)
-def relay-hashable[T]{Hashable T}(a: T, b: T) -> bool = same(a, b)
-def find[T]{Eq T}(xs: array[T], v: T) -> bool = xs.contains(v)
+def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
+def relay[T]{Eq[T]}(a: T, b: T) -> bool = same(a, b)
+def relay-hashable[T]{Hashable[T]}(a: T, b: T) -> bool = same(a, b)
+def find[T]{Eq[T]}(xs: array[T], v: T) -> bool = xs.contains(v)
 
 program def main(seed: int) -> unit =
   print(same(seed, 5))

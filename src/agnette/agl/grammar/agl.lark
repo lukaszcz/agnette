@@ -288,13 +288,13 @@ _type_alias_tail: "type" decl_head type_params? EQ type_expr
 type_params: type_lsqb type_param_list RSQB
 type_param_list: name (COMMA name)*
 
-// constraint_block: a function declaration's structural bounds, e.g.
-// `{Hashable K, Eq T}`. When written adjacent to the preceding type_params
+// constraint_block: a function declaration's trait constraints, e.g.
+// `{Hashable[K], Eq[T]}` or the named `{eq: Eq[T]}`. When written adjacent to the preceding type_params
 // `]` or the declaration name, the lexer retags the opening brace
 // CALL_LBRACE the same way an adjacent `[` becomes INDEX_LSQB; LBRACE
 // covers a spaced-out spelling.
 constraint_block: (LBRACE | CALL_LBRACE) constraint (COMMA constraint)* COMMA? RBRACE
-constraint: NAME name
+constraint: (name COLON)? type_expr
 
 // infix declaration: user-defined symbolic binary operator associativity and priority.
 // Priority may be a literal integer or relative to an existing operator priority.

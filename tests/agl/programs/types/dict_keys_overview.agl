@@ -6,14 +6,14 @@ record Point
   x: int
   y: int
 
-def lookup[K, V]{Hashable K}(d: dict[K, V], key: K) -> V = d[key]
-def count[K]{Hashable K}(xs: array[K]) -> dict[K, int] =
+def lookup[K, V]{Hashable[K]}(d: dict[K, V], key: K) -> V = d[key]
+def count[K]{Hashable[K]}(xs: array[K]) -> dict[K, int] =
   let counts: dict[K, int] = {}
   for x in xs do
     counts.set(x, if x in counts => counts[x] + 1 else => 1)
   done
   counts
-def same[T]{Eq T}(a: T, b: T) -> bool = a == b
+def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
 
 program def main() -> unit =
   let by-color: dict[Color, int] = {Red: 1, Blue: 2}

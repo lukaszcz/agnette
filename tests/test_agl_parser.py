@@ -653,7 +653,7 @@ class TestTypeExpressions:
             parse("let d: dict[int] = {}")
 
     def test_dict_complex_key_type_parses(self) -> None:
-        # dict[K, V] admits any key type expression at parse time; Hashable K
+        # dict[K, V] admits any key type expression at parse time; Hashable[K]
         # is checked later, at a hashing operation site.
         let = first(parse("let d: dict[array[int], int] = {}"))
         assert isinstance(let, LetDecl)
@@ -741,7 +741,7 @@ class TestTypeExpressions:
         assert let.type_ann.name == "mytype"
 
     def test_dict_non_text_key_type_parses(self) -> None:
-        """dict[K, V] admits a non-text key type; Hashable K is a typecheck concern."""
+        """dict[K, V] admits a non-text key type; Hashable[K] is a typecheck concern."""
         let = first(parse("let x: dict[int, text] = 1"))
         assert isinstance(let, LetDecl)
         assert isinstance(let.type_ann, DictT)

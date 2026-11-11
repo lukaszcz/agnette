@@ -1,0 +1,4 @@
+def keep[T]{ Eq T}(a: T) -> T = a
+
+program def main() -> unit =
+  print(keep(1))

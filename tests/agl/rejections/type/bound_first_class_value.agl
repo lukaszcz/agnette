@@ -1,4 +1,4 @@
-def same[T]{Eq T}(a: T, b: T) -> bool = a == b
+def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
 def double(n: int) -> int = n * 2
 
 program def main() -> unit =

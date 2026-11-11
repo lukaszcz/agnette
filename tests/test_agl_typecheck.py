@@ -475,14 +475,14 @@ class TestComparableTypes:
         operand order.
         """
         resolve_and_check_repl_entry(
-            "def f[T]{Eq T}(a: T, n: int) =\n"
+            "def f[T]{Eq[T]}(a: T, n: int) =\n"
             "  if n == 0 => true else => a == g(a, n - 1)\n"
-            "def g[T]{Eq T}(a: T, n: int) =\n"
+            "def g[T]{Eq[T]}(a: T, n: int) =\n"
             "  if n == 0 => a else => (if f(a, n - 1) == true => a else => a)\n"
             "\n"
-            "def f2[T]{Eq T}(a: T, n: int) =\n"
+            "def f2[T]{Eq[T]}(a: T, n: int) =\n"
             "  if n == 0 => true else => g2(a, n - 1) == a\n"
-            "def g2[T]{Eq T}(a: T, n: int) =\n"
+            "def g2[T]{Eq[T]}(a: T, n: int) =\n"
             "  if n == 0 => a else => (if f2(a, n - 1) == true => a else => a)\n"
         )
 
@@ -493,9 +493,9 @@ class TestComparableTypes:
         consulting the real bound environment rather than rejecting outright.
         """
         resolve_and_check_repl_entry(
-            "def f[K]{Hashable K}(k: K, d: dict[K, int], n: int) =\n"
+            "def f[K]{Hashable[K]}(k: K, d: dict[K, int], n: int) =\n"
             "  if n == 0 => k in d else => g(k, d, n - 1)\n"
-            "def g[K]{Hashable K}(k: K, d: dict[K, int], n: int) =\n"
+            "def g[K]{Hashable[K]}(k: K, d: dict[K, int], n: int) =\n"
             "  if n == 0 => false else => f(k, d, n - 1)\n"
         )
 
@@ -547,16 +547,16 @@ class TestGenericEqualityOnTypeVariableBounds:
         reject_type("def g[T](xs: Option[T]) -> bool = xs == xs")
 
     def test_bare_type_variable_with_eq_bound_accepted(self) -> None:
-        resolve_and_check_repl_entry("def f[T]{Eq T}(a: T, b: T) -> bool = a == b")
+        resolve_and_check_repl_entry("def f[T]{Eq[T]}(a: T, b: T) -> bool = a == b")
 
     def test_bare_type_variable_with_hashable_bound_accepted(self) -> None:
-        resolve_and_check_repl_entry("def f[T]{Hashable T}(a: T, b: T) -> bool = a == b")
+        resolve_and_check_repl_entry("def f[T]{Hashable[T]}(a: T, b: T) -> bool = a == b")
 
     def test_array_of_bounded_generic_parameter_self_equality_accepted(self) -> None:
-        resolve_and_check_repl_entry("def f[T]{Eq T}(xs: array[T]) -> bool = xs == xs")
+        resolve_and_check_repl_entry("def f[T]{Eq[T]}(xs: array[T]) -> bool = xs == xs")
 
     def test_option_of_bounded_generic_parameter_self_equality_accepted(self) -> None:
-        resolve_and_check_repl_entry("def g[T]{Eq T}(xs: Option[T]) -> bool = xs == xs")
+        resolve_and_check_repl_entry("def g[T]{Eq[T]}(xs: Option[T]) -> bool = xs == xs")
 
     def test_literal_pattern_against_unbounded_type_variable_rejected(self) -> None:
         # A literal is always a concrete scalar, so it can never structurally
@@ -564,7 +564,7 @@ class TestGenericEqualityOnTypeVariableBounds:
         reject_type("def f[T](x: T) -> bool = case x of | 1 => true | _ => false")
 
     def test_literal_pattern_against_bounded_type_variable_still_rejected(self) -> None:
-        reject_type("def f[T]{Eq T}(x: T) -> bool = case x of | 1 => true | _ => false")
+        reject_type("def f[T]{Eq[T]}(x: T) -> bool = case x of | 1 => true | _ => false")
 
     def test_in_over_array_of_functions_rejected(self) -> None:
         # A function type never satisfies 'Eq', bound or not.
@@ -572,14 +572,14 @@ class TestGenericEqualityOnTypeVariableBounds:
 
     def test_in_over_dict_with_bounded_key_accepted(self) -> None:
         resolve_and_check_repl_entry(
-            "def f[K, V]{Hashable K}(k: K, d: dict[K, V]) -> bool = k in d"
+            "def f[K, V]{Hashable[K]}(k: K, d: dict[K, V]) -> bool = k in d"
         )
 
     def test_in_over_dict_with_unbounded_key_rejected(self) -> None:
         reject_type("def f[K, V](k: K, d: dict[K, V]) -> bool = k in d")
 
     def test_bare_type_variable_with_eq_bound_accepts_not_equal(self) -> None:
-        resolve_and_check_repl_entry("def f[T]{Eq T}(a: T, b: T) -> bool = a != b")
+        resolve_and_check_repl_entry("def f[T]{Eq[T]}(a: T, b: T) -> bool = a != b")
 
     def test_bare_type_variable_needs_a_bound_for_not_equal(self) -> None:
         reject_type("def f[T](a: T, b: T) -> bool = a != b")
@@ -595,7 +595,7 @@ class TestGenericEqualityOnTypeVariableBounds:
 
     def test_lambda_closing_over_bounded_type_variable_accepted(self) -> None:
         resolve_and_check_repl_entry(
-            "def f[T]{Eq T}(a: T, b: T) -> bool = (fn(x: T, y: T) -> bool => x == y)(a, b)"
+            "def f[T]{Eq[T]}(a: T, b: T) -> bool = (fn(x: T, y: T) -> bool => x == y)(a, b)"
         )
 
     def test_lambda_closing_over_unbounded_type_variable_rejected(self) -> None:
@@ -604,7 +604,7 @@ class TestGenericEqualityOnTypeVariableBounds:
     def test_bound_reaching_a_method_receiver_parameter_accepted(self) -> None:
         resolve_and_check_repl_entry(
             "record Box[T]\n  value: T\n"
-            "def Box::same[T]{Eq T}(self, other: Box[T]) -> bool = self.value == other.value\n"
+            "def Box::same[T]{Eq[T]}(self, other: Box[T]) -> bool = self.value == other.value\n"
         )
 
     def test_unbounded_method_receiver_parameter_rejected(self) -> None:
@@ -11321,11 +11321,11 @@ class TestGenerics:
         reject_type("def contains[T](x: T, xs: array[T]) -> bool = x in xs")
 
     def test_in_over_array_of_eq_bounded_type_variable_accepted(self) -> None:
-        resolve_and_check_repl_entry("def contains[T]{Eq T}(x: T, xs: array[T]) -> bool = x in xs")
+        resolve_and_check_repl_entry("def contains[T]{Eq[T]}(x: T, xs: array[T]) -> bool = x in xs")
 
     def test_in_over_array_of_hashable_bounded_type_variable_accepted(self) -> None:
         resolve_and_check_repl_entry(
-            "def contains[T]{Hashable T}(x: T, xs: array[T]) -> bool = x in xs"
+            "def contains[T]{Hashable[T]}(x: T, xs: array[T]) -> bool = x in xs"
         )
 
     def test_d2_container_of_T_index_allowed(self) -> None:

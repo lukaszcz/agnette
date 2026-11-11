@@ -38,7 +38,7 @@ Scope classifies what typecheck will type:
 - A `self`-receiver `def` attaches to the type its full path selects; scope classifies builtin receivers.
 - `builtin var` bindings are host-backed; only root `std/config` bindings are engine settings.
 - Simple static `let`/`var` bindings are exported like declarations; `scope/bindings.py` answers which own static bindings an expression reads (constant classification and initializer ordering).
-- Declaration `{…}` constraint blocks must name the declaration's own (or receiver's) type parameters.
+- Declaration `{…}` constraint blocks must be `Eq[P]`/`Hashable[P]` over the declaration's own (or receiver's) type parameters; other entries are rejected.
 
 ## Operators
 

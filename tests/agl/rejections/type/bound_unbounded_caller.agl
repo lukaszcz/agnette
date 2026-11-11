@@ -1,4 +1,4 @@
-def uses-eq[T]{Eq T}(a: T, b: T) -> bool = a == b
+def uses-eq[T]{Eq[T]}(a: T, b: T) -> bool = a == b
 def wrapper[T](a: T, b: T) -> bool = uses-eq(a, b)
 
 program def main() -> unit =

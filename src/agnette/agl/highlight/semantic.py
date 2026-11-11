@@ -278,8 +278,10 @@ def name_occurrences(
         elif isinstance(node, (NamedArg, PatternField)):
             names.mark(node, node.name, Category.NAME)
         elif isinstance(node, Constraint):
-            end = names.mark(node, node.kind.value, Category.NAME)
-            names.mark(node, node.param, Category.TYPE, start_at=end)
+            end = names.mark(node, node.trait.name, Category.NAME)
+            trait_args = node.trait.args if isinstance(node.trait, AppliedT) else ()
+            for arg in (a for a in trait_args if isinstance(a, NameT)):
+                end = names.mark(node, arg.name, Category.TYPE, start_at=end)
         elif isinstance(node, ScopeRegion):
             regions.setdefault(node.span, []).append(node)
         elif isinstance(node, ScopeSegment):

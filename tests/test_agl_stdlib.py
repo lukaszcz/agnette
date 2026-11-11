@@ -745,7 +745,7 @@ def test_builtin_free_function_direct_call_checks_declared_bound() -> None:
     generic declaration's, at its direct-call instantiation site."""
     with pytest.raises(AglTypeError):
         _check(
-            "builtin def copy[T]{Eq T}(value: T) -> T\ndef f(x: int) -> int = x\ncopy(f)\n",
+            "builtin def copy[T]{Eq[T]}(value: T) -> T\ndef f(x: int) -> int = x\ncopy(f)\n",
             default_stdlib=False,
         )
 
@@ -755,7 +755,7 @@ def test_builtin_free_function_referenced_value_checks_declared_bound() -> None:
     let-annotated expected type, still checks the bound once resolved."""
     with pytest.raises(AglTypeError):
         _check(
-            "builtin def copy[T]{Eq T}(value: T) -> T\n"
+            "builtin def copy[T]{Eq[T]}(value: T) -> T\n"
             "def f(x: int) -> int = x\n"
             "let g: (int -> int) -> int -> int = copy\n"
             "g(f)\n",
@@ -767,7 +767,7 @@ def test_builtin_free_function_explicit_type_application_checks_declared_bound()
     """An explicit ``copy::[T]`` value application also checks the declared bound."""
     with pytest.raises(AglTypeError):
         _check(
-            "builtin def copy[T]{Eq T}(value: T) -> T\n"
+            "builtin def copy[T]{Eq[T]}(value: T) -> T\n"
             "def f(x: int) -> int = x\n"
             "let g = copy::[int -> int]\n"
             "g(f)\n",

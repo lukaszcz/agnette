@@ -193,7 +193,7 @@ particular positions:
 - **Built-in type names** — `text`, `json`, `bool`, `int`, `decimal`,
   `array`, `dict`, and `unit` — denote the built-in types in type positions.
 - **`Eq` and `Hashable`** are the constraint names inside a constraint block
-  (`{Eq T}`, `{Hashable K}`); see
+  (`{Eq[T]}`, `{Hashable[K]}`); see
   [Constraint blocks](generics.md#constraint-blocks).
 - **`at`** introduces the priority of an infix declaration.
 - **`_`** is the wildcard in pattern and `catch` positions

@@ -8,11 +8,11 @@
 record Box[T]
   value: T
 
-def first[T]{Eq T}(xs: array[T]) -> T = xs[0]
-def pair-first[K, V]{Hashable K, Eq V}(k: K, v: V) -> K = k
-def array[E]::head{Eq E}(self) -> E = self[0]
-def Box::get[E]{Eq E}(self) -> E = self.value
-def Box::wrap[E]{Eq E}(value: E) -> Box[E] = Box(value = value)
+def first[T]{Eq[T]}(xs: array[T]) -> T = xs[0]
+def pair-first[K, V]{Hashable[K], Eq[V]}(k: K, v: V) -> K = k
+def array[E]::head{Eq[E]}(self) -> E = self[0]
+def Box::get[E]{Eq[E]}(self) -> E = self.value
+def Box::wrap[E]{Eq[E]}(value: E) -> Box[E] = Box(value = value)
 
 program def main(seed: int) -> unit =
   print(first([1, 2, 3]))

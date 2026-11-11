@@ -287,7 +287,7 @@ builtin_receiver ::= "array" "[" receiver_param "]"
 receiver_param   ::= name | "_"
 func_body        ::= expr | suite
 constraint_block ::= "{" constraint ("," constraint)* ","? "}"
-constraint       ::= ("Eq" | "Hashable") name
+constraint       ::= (name ":")? type_expr
 param_list       ::= param ("," param)* ","?
 param            ::= attributes? field_name [":" type_expr] ("=" or_expr)?
 ```
@@ -298,7 +298,8 @@ required for the body-less `builtin def` and `extern def`. Before a suite
 body, the `=` is optional. `_` is a type parameter only in a built-in method's
 receiver (`array[_]::name`), where the method leaves it unnamed. A constraint block follows the type parameters, or
 the method name when the declaration has none of its own
-(`array[E]::name{Eq E}`). Semantics: [Functions](functions.md),
+(`array[E]::name{Eq[E]}`). A constraint entry is a named, optionally qualified and applied, type;
+only `Eq[P]` and `Hashable[P]` over a type parameter `P` are accepted. Semantics: [Functions](functions.md),
 [Methods](functions.md#methods),
 [Constraint blocks](generics.md#constraint-blocks), [Python FFI](ffi.md).
 

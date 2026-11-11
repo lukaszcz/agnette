@@ -174,6 +174,7 @@ from agnette.agl.semantics.types import (
     is_builtin_type_name,
 )
 from agnette.agl.syntax.advisories import SpacedQualifier
+from agnette.agl.syntax.constraint_bridge import constraint_bound
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -1731,9 +1732,11 @@ class _Resolver(ModuleSources):
     def _validate_constraints(self, decl: FuncDef) -> None:
         """Raise AglScopeError for a malformed ``{…}`` constraint block on *decl*.
 
-        A constrained name must be one of *decl*'s type parameters
-        (``type_params``, which for a method already includes its receiver's,
-        see ``_receiver_type_params`` in the parser). Two constraints on the
+        An entry must be exactly an unnamed, unqualified ``Eq[P]`` or
+        ``Hashable[P]`` with a bare type-parameter argument, where ``P`` must be
+        one of *decl*'s type parameters (``type_params``, which for a method
+        already includes its receiver's, see ``_receiver_type_params`` in the
+        parser). Two constraints on the
         same parameter are rejected: every two kinds are the same or one
         implies the other (:func:`~agnette.agl.constraints.close_constraints`).
         """
@@ -1747,19 +1750,26 @@ class _Resolver(ModuleSources):
             )
         constrained: set[str] = set()
         for constraint in decl.constraints:
-            if constraint.param not in type_params:
+            bound = constraint_bound(constraint)
+            if bound is None:
                 raise AglScopeError(
-                    f"'{constraint.param}' is not a type parameter of '{decl.name}'.",
+                    f"Unsupported constraint on '{decl.name}': expected 'Eq[P]' or "
+                    "'Hashable[P]' for a type parameter 'P'.",
                     span=constraint.span,
                 )
-            if constraint.param in constrained:
+            kind, param = bound
+            if param not in type_params:
                 raise AglScopeError(
-                    f"Constraint '{constraint.kind.value} {constraint.param}' on "
-                    f"'{decl.name}' is redundant with an existing constraint on "
-                    f"'{constraint.param}'.",
+                    f"'{param}' is not a type parameter of '{decl.name}'.",
                     span=constraint.span,
                 )
-            constrained.add(constraint.param)
+            if param in constrained:
+                raise AglScopeError(
+                    f"Constraint '{kind.value}[{param}]' on '{decl.name}' is redundant "
+                    f"with an existing constraint on '{param}'.",
+                    span=constraint.span,
+                )
+            constrained.add(param)
 
     def _canonical_constructor_ref(self, ref: ConstructorRef) -> ConstructorRef:
         """Intern *ref* as its member declaration's canonical metadata."""

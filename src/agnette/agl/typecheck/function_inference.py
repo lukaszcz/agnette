@@ -15,7 +15,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple, cast
 
-from agnette.agl.constraints import ConstraintBounds, close_constraints
+from agnette.agl.constraints import ConstraintBounds, ConstraintKind, close_constraints
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import DeclarationKey
 from agnette.agl.semantics.persistent import PersistentDict
@@ -39,6 +39,7 @@ from agnette.agl.semantics.types import (
     free_type_vars,
     substitute,
 )
+from agnette.agl.syntax.constraint_bridge import constraint_bound
 from agnette.agl.syntax.nodes import (
     Expr,
     FieldAccess,
@@ -918,9 +919,13 @@ def _declaration_bounds(node: FuncDef) -> ConstraintBounds:
     """
     if not node.constraints:
         return MappingProxyType({})
-    return MappingProxyType(
-        {c.param: close_constraints(frozenset({c.kind})) for c in node.constraints}
-    )
+    bounds: dict[str, frozenset[ConstraintKind]] = {}
+    for constraint in node.constraints:
+        bound = constraint_bound(constraint)
+        assert bound is not None  # scope validation admits only bound entries
+        kind, param = bound
+        bounds[param] = close_constraints(frozenset({kind}))
+    return MappingProxyType(bounds)
 
 
 def resolve_function_header(

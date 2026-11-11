@@ -14,7 +14,7 @@ record Cell
   x: int
   y: int
 
-def tally[K]{Hashable K}(xs: array[K]) -> dict[K, int] =
+def tally[K]{Hashable[K]}(xs: array[K]) -> dict[K, int] =
   let counts: dict[K, int] = {}
   for x in xs do
     if x in counts => counts[x] := counts[x] + 1 else => counts.set(x, 1)

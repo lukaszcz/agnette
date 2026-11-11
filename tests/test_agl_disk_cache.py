@@ -147,7 +147,7 @@ def test_persisted_syntax_with_constraint_block_executes_in_fresh_hosts(
     source = _library(tmp_path)
     source.write_text(
         "builtin def print[T](value: T) -> unit\n"
-        "def same[T]{Eq T}(a: T, b: T) -> bool = a == b\n"
+        "def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b\n"
         "program def main() -> unit = print (same(1, 1))\n"
     )
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))

@@ -96,9 +96,9 @@ type parameters and may bound receiver-bound and own parameters alike:
 record Box[T]
   value: T
 
-def array[E]::has{Eq E}(self, value: E) -> bool = value in self
-def Box::same[E]{Eq E}(self, other: Box[E]) -> bool = self.value == other.value
-def Box::holds[E, U]{Eq U}(self, xs: array[U], x: U) -> bool = x in xs
+def array[E]::has{Eq[E]}(self, value: E) -> bool = value in self
+def Box::same[E]{Eq[E]}(self, other: Box[E]) -> bool = self.value == other.value
+def Box::holds[E, U]{Eq[U]}(self, xs: array[U], x: U) -> bool = x in xs
 
 program def main() -> unit =
   let box = Box(value = 3)
@@ -292,14 +292,15 @@ parameters](ffi.md#target-type-parameters)).
 
 A generic function declaration — `def`, `extern def`, `builtin def`, or a
 method, including a builtin-receiver method — may follow its type parameters
-with a `{…}` constraint block naming one or more of them `Eq` or `Hashable`.
+with a `{…}` constraint block of entries `Eq[T]` or `Hashable[T]`, each naming
+one of them.
 Type declarations (`record`, `enum`, `exception`, `type`) carry no bounds, and
 `program def` cannot declare type parameters. A bound belongs to the operation
 that needs it, never to the type that carries the parameter.
 
 ```agl
-def same[T]{Eq T}(a: T, b: T) -> bool = a == b
-def member[T]{Hashable T}(x: T, xs: array[T]) -> bool = x in xs
+def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
+def member[T]{Hashable[T]}(x: T, xs: array[T]) -> bool = x in xs
 ```
 
 `Hashable` implies `Eq`. A bound lifts the strict-parametricity restriction
@@ -307,9 +308,11 @@ on `==`/`!=` and `in` for that parameter — and for any type that mentions it,
 such as `array[T]` or `Option[T]` — throughout the declaration's body,
 including a method's receiver parameters. A `Hashable` bound additionally
 lifts the dict [hashing operations](types.md#arrayt-and-dictk-v) on a
-`dict[T, V]`. A constraint names only a type parameter in scope from the
-declaration or its receiver; naming one twice, or both `Eq` and `Hashable`,
-is a static error, as is a block on a declaration with no type parameters.
+`dict[T, V]`. An entry is exactly `Eq[P]` or `Hashable[P]`, where `P` is a type
+parameter in scope from the declaration or its receiver; any other entry
+(a named entry, another type name, another argument) is a static error. So is
+naming one parameter twice, or both `Eq` and `Hashable`, or a block on a
+declaration with no type parameters.
 
 `Eq` is exactly the equality [Values and
 equality](types.md#values-and-equality) defines for concrete data; an opaque
@@ -327,8 +330,8 @@ against the concrete type supplied there or, when that is the caller's own
 type parameter, against the caller's bound:
 
 ```agl
-def same[T]{Eq T}(a: T, b: T) -> bool = a == b
-def relay[T]{Eq T}(a: T, b: T) -> bool = same(a, b)   # relay's 'Eq T' covers the call
+def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
+def relay[T]{Eq[T]}(a: T, b: T) -> bool = same(a, b)   # relay's 'Eq[T]' covers the call
 ```
 
 An unbounded caller parameter never satisfies a bound. A caller's `Hashable`

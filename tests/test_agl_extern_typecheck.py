@@ -295,7 +295,7 @@ class TestExternDictKeyability:
         check_extern("extern def f[K, V](d: dict[K, V]) -> dict[K, V]\n0")
 
     def test_compound_key_over_a_bounded_type_variable_permitted(self) -> None:
-        check_extern(_OPTION + "extern def f[T]{Hashable T}(x: T) -> dict[Option[T], int]\n0")
+        check_extern(_OPTION + "extern def f[T]{Hashable[T]}(x: T) -> dict[Option[T], int]\n0")
 
     def test_compound_key_over_an_unbounded_type_variable_permitted(self) -> None:
         check_extern(_OPTION + "extern def f[T](x: T) -> dict[Option[T], int]\n0")

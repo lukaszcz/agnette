@@ -248,7 +248,7 @@ _WALKERS.update(
             DecimalT,
             UnitT,
             ScopeSegment,
-            Constraint,
+            Constraint,  # trait read by constraint_bridge, not resolved as a type
             InfixDecl,
             UnitLit,
             IntLit,

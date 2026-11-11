@@ -1,10 +1,10 @@
 """The structural type-constraint kinds (`Eq`, `Hashable`), shared vocabulary leaf.
 
-A constraint block (`{Hashable K}`, `{Eq T}`) names one of these kinds on a
+A constraint block (`{Hashable[K]}`, `{Eq[T]}`) names one of these kinds on a
 type parameter. Like ``zones``/``keywords``, this is a dependency-free leaf so
-both ``syntax`` (parsing the block) and ``semantics`` (interpreting it, see
-``semantics.type_table.satisfies``) can import it
-without importing each other.
+both ``syntax`` (reading constraint entries, see ``syntax.constraint_bridge``)
+and ``semantics`` (interpreting it, see ``semantics.type_table.satisfies``) can
+import it without importing each other.
 """
 
 from __future__ import annotations

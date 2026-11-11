@@ -35,9 +35,8 @@ from dataclasses import dataclass
 from dataclasses import field as dc_field
 from typing import TypeGuard
 
-from agnette.agl.constraints import ConstraintKind
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.syntax.types import TYPE_PARAMETER_WILDCARD, TypeExpr
+from agnette.agl.syntax.types import TYPE_PARAMETER_WILDCARD, AppliedT, NameT, TypeExpr
 
 # ---------------------------------------------------------------------------
 # Sentinel for the else-branch of If
@@ -498,15 +497,15 @@ class GenericDeclaration:
 
 @dataclass(frozen=True, slots=True)
 class Constraint:
-    """``Hashable K`` or ``Eq T`` inside a function declaration's ``{…}`` block.
+    """A trait application ``Trait[args]`` or ``name: Trait[args]`` in a ``{…}`` block.
 
-    ``kind`` and ``param`` name the structural bound and the constrained type
-    parameter. Well-formedness (``param`` names a type parameter in scope, no
-    duplicate or redundant pairing) is a scope concern, not a parser one.
+    ``trait`` is a named, possibly qualified and applied, type expression.
+    Which traits and arguments are well-formed is a scope concern, not a
+    parser one.
     """
 
-    kind: ConstraintKind
-    param: str
+    name: str | None
+    trait: NameT | AppliedT
     span: SourceSpan = dc_field(compare=False)
     node_id: int = dc_field(compare=False)
 
@@ -519,7 +518,7 @@ class FuncDef(GenericDeclaration):
     ``body`` is an expression (which may be a ``Block`` for multi-step bodies).
     ``is_method`` records the leading ``self`` parameter that makes the
     declaration a method. ``constraints`` holds the declaration's optional
-    ``{Hashable K, Eq T}`` block, naming bounds on its own or receiver type
+    ``{Hashable[K], Eq[T]}`` block, naming bounds on its own or receiver type
     parameters.
     """
 

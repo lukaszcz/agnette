@@ -1,4 +1,4 @@
-def lookup[K, V]{Hashable K}(d: dict[K, V], key: K) -> V = d[key]
+def lookup[K, V]{Hashable[K]}(d: dict[K, V], key: K) -> V = d[key]
 
 program def main() -> unit =
   let d: dict[array[int], text] = {}

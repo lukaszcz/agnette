@@ -474,13 +474,13 @@ def test_unexpected_frontend_failure_is_total(
             [Category.TYPE, Category.NAME],
         ),
         (
-            "def f[T]{Eq T}(x: T) = x\n",
+            "def f[T]{Eq[T]}(x: T) = x\n",
             "T",
             [Category.TYPE, Category.TYPE, Category.TYPE],
         ),
         *[
             (
-                f"def f[{kind}]{{{kind} {kind}}}(x: {kind}) = x\n",
+                f"def f[{kind}]{{{kind}[{kind}]}}(x: {kind}) = x\n",
                 kind,
                 [Category.TYPE, Category.NAME, Category.TYPE, Category.TYPE],
             )

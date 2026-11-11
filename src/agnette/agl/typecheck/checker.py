@@ -393,7 +393,7 @@ def _bound_failure_hint(typ: Type, kind: ConstraintKind) -> str:
     names = sorted(free_type_vars(typ))
     if not names:
         return ""
-    constraints = ", ".join(f"{kind.value} {name}" for name in names)
+    constraints = ", ".join(f"{kind.value}[{name}]" for name in names)
     return f" Add '{{{constraints}}}' to the enclosing declaration's constraint block."
 
 

@@ -1,6 +1,6 @@
 # A bare `dict[K, V]` receiver matches any dict, binding both K and V from
 # the concrete receiver; a `dict[_, V]` wildcard receiver binds only V. A
-# method needs `{Hashable K}` only where it actually hashes (`has`/`at`);
+# method needs `{Hashable[K]}` only where it actually hashes (`has`/`at`);
 # `count-keys`/`values-len` iterate without hashing and stay unbound. `conv`
 # carries its own type parameter `[U]` alongside the receiver's.
 
@@ -11,9 +11,9 @@ def dict[K, V]::count-keys(self) -> int =
   done
   n
 
-def dict[K, V]::has{Hashable K}(self, key: K) -> bool = key in self
+def dict[K, V]::has{Hashable[K]}(self, key: K) -> bool = key in self
 
-def dict[K, V]::at{Hashable K}(self, key: K) -> V = self[key]
+def dict[K, V]::at{Hashable[K]}(self, key: K) -> V = self[key]
 
 def dict[K, V]::conv[U](self, f: (V) -> U) -> int = 0
 

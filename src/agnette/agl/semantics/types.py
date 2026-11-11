@@ -161,7 +161,7 @@ class ArrayType:
 
 @dataclass(frozen=True, slots=True)
 class DictType:
-    """``dict[K, V]``, well-formed for any key type; hashing operations require ``Hashable K``."""
+    """``dict[K, V]``, well-formed for any key type; hashing operations require ``Hashable[K]``."""
 
     key: Type
     value: Type

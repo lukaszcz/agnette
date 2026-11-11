@@ -36,7 +36,6 @@ from lark.lexer import Token
 from lark.tree import Meta
 
 import agnette.agl.syntax as syntax
-from agnette.agl.constraints import CONSTRAINT_SPELLINGS
 from agnette.agl.infix import BUILTIN_FIXITIES, BUILTIN_OPS, group_infix, groups_at_parse
 from agnette.agl.lexer.positions import token_span
 from agnette.agl.parser.errors import AglSyntaxError
@@ -1335,22 +1334,13 @@ class AstBuilder(Transformer):
         return tuple(a for a in args if isinstance(a, syntax.Constraint))
 
     def constraint(self, meta: Meta, args: _Args) -> syntax.Constraint:
-        """constraint: NAME name — the first NAME must spell a known constraint kind."""
-        kind_tok, param_tok = args
-        kind_name = str(kind_tok)
-        kind = CONSTRAINT_SPELLINGS.get(kind_name)
-        if kind is None:
-            known = ", ".join(sorted(CONSTRAINT_SPELLINGS))
-            raise AglSyntaxError(
-                f"{kind_name!r} is not a recognized constraint; expected one of {known}.",
-                span=self._span_from_meta(meta),
-            )
-        return syntax.Constraint(
-            kind=kind,
-            param=str(param_tok),
-            span=self._span_from_meta(meta),
-            node_id=self._next_id(),
-        )
+        """constraint: (name COLON)? type_expr — the type must be a named (applied) type."""
+        trait = cast(TypeExpr, args[-1])
+        span = self._span_from_meta(meta)
+        if not isinstance(trait, (NameT, AppliedT)):
+            raise AglSyntaxError("A constraint must be a trait, such as 'Eq[T]'.", span=span)
+        name = str(args[0]) if len(args) > 1 else None
+        return syntax.Constraint(name=name, trait=trait, span=span, node_id=self._next_id())
 
     def func_type(self, meta: Meta, args: _Args) -> FuncT:
         """LPAR type_list? RPAR THIN_ARROW type_expr — function type (A, B) -> C."""
