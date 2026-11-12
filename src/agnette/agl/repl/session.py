@@ -1593,12 +1593,10 @@ class ReplSession:
         from agnette.agl.scope.type_owners import beneath
         from agnette.agl.syntax.nodes import (
             EnumDef,
-            ExceptionDef,
             FuncDef,
             InfixDecl,
             LetDecl,
-            RecordDef,
-            TypeAlias,
+            TypeNamespaceDeclaration,
             VarDecl,
             VariantDef,
             scope_names,
@@ -1614,15 +1612,7 @@ class ReplSession:
         if self_validation_enabled():
             assert_checked_module_closed(checked)
         entry_root = checked.resolved.root_scope
-        named_declarations = (
-            EnumDef,
-            ExceptionDef,
-            FuncDef,
-            LetDecl,
-            RecordDef,
-            TypeAlias,
-            VarDecl,
-        )
+        named_declarations = (FuncDef, LetDecl, VarDecl, TypeNamespaceDeclaration)
         binding_items = (FuncDef, LetDecl, VarDecl)
         promotion_bindings = {
             item.name: entry_root.bindings[item.name]
@@ -1644,15 +1634,11 @@ class ReplSession:
         def _is_promoted(node_id: int) -> bool:
             return node_id not in entry_declaration_node_ids or node_id in promoted_declaration_ids
 
-        def type_name_path(
-            item: RecordDef | EnumDef | ExceptionDef | TypeAlias,
-        ) -> tuple[tuple[str, ...], str]:
+        def type_name_path(item: TypeNamespaceDeclaration) -> tuple[tuple[str, ...], str]:
             return scope_names(item.scope_path), item.name
 
         entry_type_items = tuple(
-            item
-            for item in entry_declarations
-            if isinstance(item, (RecordDef, EnumDef, ExceptionDef, TypeAlias))
+            item for item in entry_declarations if isinstance(item, TypeNamespaceDeclaration)
         )
         entry_type_name_paths = frozenset(type_name_path(item) for item in entry_type_items)
         promoted_type_name_paths = frozenset(
@@ -1746,11 +1732,11 @@ class ReplSession:
         required_scope_paths = set(promoted_scope_region_paths)
         for item in entry_declarations:
             if item.node_id not in promoted_declaration_ids or not isinstance(
-                item, (EnumDef, ExceptionDef, FuncDef, LetDecl, RecordDef, TypeAlias, VarDecl)
+                item, named_declarations
             ):
                 continue
             item_path = scope_names(item.scope_path)
-            if isinstance(item, (EnumDef, ExceptionDef, RecordDef, TypeAlias)):
+            if isinstance(item, TypeNamespaceDeclaration):
                 item_path = (*item_path, item.name)
             required_scope_paths.update(
                 item_path[:length] for length in range(1, len(item_path) + 1)
@@ -1882,23 +1868,19 @@ class ReplSession:
         variant names are never listed separately, only the enum's own declared name.
         """
         from agnette.agl.syntax.nodes import (
-            EnumDef,
-            ExceptionDef,
             FuncDef,
             LetDecl,
-            RecordDef,
-            TypeAlias,
+            TypeNamespaceDeclaration,
             VarDecl,
         )
 
         binding_items = (FuncDef, LetDecl, VarDecl)
-        type_items = (RecordDef, EnumDef, ExceptionDef, TypeAlias)
         installed: list[str] = []
         for item in program.body.items:
             if isinstance(item, binding_items):
                 if item.node_id in promoted_binding_node_ids:
                     installed.append(item.name)
-            elif isinstance(item, type_items) and item.name in promoted_type_names:
+            elif isinstance(item, TypeNamespaceDeclaration) and item.name in promoted_type_names:
                 installed.append(item.name)
         return installed
 
@@ -1944,13 +1926,9 @@ class ReplSession:
             AssignStmt,
             Binder,
             Declaration,
-            EnumDef,
-            ExceptionDef,
-            FuncDef,
             LetDecl,
-            RecordDef,
+            ScopedDeclaration,
             ScopeRegion,
-            TypeAlias,
             VarDecl,
             is_scoped_declaration,
             scoped_public_name,
@@ -1972,16 +1950,7 @@ class ReplSession:
             if last.name == "_":
                 return "statement", None
             return "binding", scoped_public_name(last.scope_path, last.name)
-        if isinstance(
-            last,
-            (
-                RecordDef,
-                EnumDef,
-                ExceptionDef,
-                TypeAlias,
-                FuncDef,
-            ),
-        ):
+        if isinstance(last, ScopedDeclaration):
             # A shorthand declaration path names the member it declares, so the
             # echo shows the member the way its scope makes it reachable.
             if is_scoped_declaration(last):

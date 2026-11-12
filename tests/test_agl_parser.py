@@ -5711,3 +5711,59 @@ class TestEmptyModule:
 
         assert program.body.span.start_line >= 1
         assert program.span.start_line >= 1
+
+
+class TestTraitDeclarations:
+    def trait(self, source: str) -> syntax.TraitDef:
+        item = first(parse(source))
+        assert isinstance(item, syntax.TraitDef)
+        return item
+
+    def test_trait_declares_name_and_type_parameters(self) -> None:
+        trait = self.trait("trait Ordered[A, B]")
+        assert (trait.name, trait.type_params) == ("Ordered", ("A", "B"))
+        assert (trait.extends, trait.is_builtin, trait.scope_path) == ((), False, ())
+
+    def test_builtin_trait_is_flagged(self) -> None:
+        assert self.trait("builtin trait Eq[A]").is_builtin
+
+    def test_scoped_trait_carries_its_scope_path(self) -> None:
+        trait = self.trait("trait Kit::Ordered[A]")
+        assert (trait.name, [segment.name for segment in trait.scope_path]) == ("Ordered", ["Kit"])
+
+    def test_extends_lists_trait_applications(self) -> None:
+        trait = self.trait("trait Sub[A, B] extends Eq[A], kit::Other[B]")
+        first_entry, second_entry = trait.extends
+        assert (first_entry.name, second_entry.name) == ("Eq", "Other")
+        assert isinstance(first_entry, AppliedT)
+        assert second_entry.qualifier is not None
+
+    def test_attributes_attach_to_the_trait(self) -> None:
+        trait = self.trait('@doc("Orders values.")\ntrait Ordered[A]')
+        assert attribute_names(trait) == ["doc"]
+
+    def test_trait_is_a_root_declaration_inside_a_scope_region(self) -> None:
+        scope = first(parse("scope Kit\n  trait Ordered[A]\nend Kit"))
+        assert isinstance(scope, syntax.ScopeRegion)
+        assert isinstance(scope.items[0], syntax.TraitDef)
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "trait Show",
+            "trait Show[]",
+            "trait Show[A] extends",
+            "trait Show[A] extends Eq[A],",
+            "trait Show[A]\n  def show(x: A) -> text",
+            "instance Show[int]",
+            "trait Eq[A] extends int",
+        ],
+    )
+    def test_malformed_declarations_are_syntax_errors(self, source: str) -> None:
+        with pytest.raises(AglSyntaxError):
+            parse(source)
+
+    @pytest.mark.parametrize("word", ["trait", "instance"])
+    def test_trait_words_are_reserved(self, word: str) -> None:
+        with pytest.raises(AglSyntaxError):
+            parse(f"let {word} = 1")

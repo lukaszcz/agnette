@@ -1,0 +1,22 @@
+# Traits declare at the module root and in scope regions, take several
+# parameters, extend builtin, imported and own traits, carry `@doc`, and are
+# exported to and imported by other modules; none is used by the program.
+import kit::*
+
+@doc("Something that can be rendered.")
+trait Render[A]
+
+trait Keyed[K, V] extends Hashable[K]
+
+trait Both[A] extends Render[A], Showable[A], Eq[A]
+
+scope Local
+  trait Sized[A]
+
+  trait Bounded[A] extends Sized[A], Kit::Ordered[A]
+end Local
+
+trait Local::Weighed[A] extends Local::Sized[A]
+
+program def main() -> unit =
+  print("declared")

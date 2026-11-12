@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {
+      "name": "declarations_only",
+      "module_roots": ["program_modules/traits/exported_traits"],
+      "expect": {"stdout": "declared\n"}
+    }
+  ]
+}

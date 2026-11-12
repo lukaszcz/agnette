@@ -1,6 +1,15 @@
 import std/result::Result
 import std/errors::ValueParseError
 
+@doc("Types whose values support `==`, `!=`, `in` and literal patterns.")
+builtin trait Eq[A]
+
+@doc("Types usable as dict keys; implies `Eq`.")
+builtin trait Hashable[A] extends Eq[A]
+
+@doc("Types a value can be decoded into: agent results, parsed text and casts.")
+builtin trait Decodable[A]
+
 @doc("""
   Render a value as AgL text; `pretty` puts structured values on indented lines and
   `quote-strings` quotes a top-level `text` or `json` string.

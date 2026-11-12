@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {
+      "name": "hit",
+      "params": {"key": "x"},
+      "expect": {"stdout": "true\n1\n"}
+    },
+    {
+      "name": "miss",
+      "params": {"key": "y"},
+      "expect": {"stdout": "false\n0\n"}
+    }
+  ]
+}

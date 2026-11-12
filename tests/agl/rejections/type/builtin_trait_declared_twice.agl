@@ -1,0 +1,4 @@
+builtin trait Eq[A]
+
+program def main() -> unit =
+  print("unreachable")

@@ -1,0 +1,6 @@
+trait Show[A]
+
+def keep[T]{Show[T]}(a: T) -> T = a
+
+program def main() -> unit =
+  print(keep(1))

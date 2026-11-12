@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.constraints import ConstraintKind
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.repl import ReplSession
 from agnette.agl.scope.program import resolve_program
@@ -46,13 +46,13 @@ def test_declarations_names_orphans_and_proofs_are_independent(mutate_source: bo
     for definition in (original, orphan):
         source.register(definition)
     source.orphan(2)
-    assert source.nominal_satisfies(original.record_handle(), ConstraintKind.HASHABLE, {})
+    assert source.nominal_satisfies(original.record_handle(), BuiltinTrait.HASHABLE, {})
     fork = source.fork()
     changed, untouched = (source, fork) if mutate_source else (fork, source)
     replacement = _record("Box", 3)
     changed.register(replacement)
     changed.orphan(1)
-    assert changed.nominal_satisfies(replacement.record_handle(), ConstraintKind.HASHABLE, {})
+    assert changed.nominal_satisfies(replacement.record_handle(), BuiltinTrait.HASHABLE, {})
     assert untouched.named(ENTRY_ID, "Box") is original
     assert untouched.get_by_id(3) is None
     assert untouched.get_by_id(2) is orphan
@@ -162,7 +162,7 @@ def test_analysis_results_are_reused_then_invalidated_independently(
     box = replace(_record("Box", 2), fields=(("value", IntType()),), field_has_default=None)
     source.register(root)
     source.register(box)
-    assert source.nominal_satisfies(root.exception_handle(), ConstraintKind.HASHABLE, {})
+    assert source.nominal_satisfies(root.exception_handle(), BuiltinTrait.HASHABLE, {})
     assert source.nominal_is_json_convertible(box.record_handle())
     assert source.nominal_is_extern_keyable(box.record_handle())
     assert not source.nominal_reaches_non_data(box.record_handle())
@@ -180,7 +180,7 @@ def test_analysis_results_are_reused_then_invalidated_independently(
         patch.setattr(analyses, "compute_declaration_flags", unexpected)
         patch.setattr(analyses, "compute_finite_closure", unexpected)
         patch.setattr(analyses, "compute_relevant_params", unexpected)
-        assert fork.nominal_satisfies(root.exception_handle(), ConstraintKind.HASHABLE, {})
+        assert fork.nominal_satisfies(root.exception_handle(), BuiltinTrait.HASHABLE, {})
         assert fork.nominal_is_json_convertible(box.record_handle())
         assert fork.nominal_is_extern_keyable(box.record_handle())
         assert not fork.nominal_reaches_non_data(box.record_handle())
@@ -191,16 +191,16 @@ def test_analysis_results_are_reused_then_invalidated_independently(
     fork.register(bad_child)
     assert fork.exception_children(1) == (3,)
     assert fork.is_exception_ancestor(1, 3)
-    assert not fork.nominal_satisfies(root.exception_handle(), ConstraintKind.HASHABLE, {})
+    assert not fork.nominal_satisfies(root.exception_handle(), BuiltinTrait.HASHABLE, {})
     assert source.exception_children(1) == ()
-    assert source.nominal_satisfies(root.exception_handle(), ConstraintKind.HASHABLE, {})
+    assert source.nominal_satisfies(root.exception_handle(), BuiltinTrait.HASHABLE, {})
     opaque = replace(_record("Hidden", 4), opaque=True)
     source.register(opaque)
     assert source.opaque_declaration_ids() == {4}
     assert fork.opaque_declaration_ids() == frozenset()
     fork.orphan(3)
     assert fork.exception_children(1) == ()
-    assert fork.nominal_satisfies(root.exception_handle(), ConstraintKind.HASHABLE, {})
+    assert fork.nominal_satisfies(root.exception_handle(), BuiltinTrait.HASHABLE, {})
 
 
 @pytest.mark.parametrize("mutate_source", [False, True])

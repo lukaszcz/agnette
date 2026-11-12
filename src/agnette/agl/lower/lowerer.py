@@ -255,6 +255,7 @@ from agnette.agl.syntax.nodes import (
     StringLit,
     Template,
     TextSegment,
+    TraitDef,
     Try,
     TypeAlias,
     TypeApply,
@@ -1052,6 +1053,7 @@ class _Lowerer:
                 | EnumDef()
                 | ExceptionDef()
                 | TypeAlias()
+                | TraitDef()
                 | ScopeRegion()
                 | BuiltinVarDecl()
                 | ImportDecl()
@@ -3781,6 +3783,7 @@ class _Lowerer:
 
             case (
                 TypeAlias()
+                | TraitDef()
                 | ImportDecl()
                 | ExportDecl()
                 | UseDecl()

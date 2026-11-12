@@ -14,7 +14,7 @@ from enum import StrEnum
 from typing import Protocol, cast
 from weakref import proxy
 
-from agnette.agl.constraints import ConstraintBounds
+from agnette.agl.builtin_traits import ConstraintBounds
 from agnette.agl.diagnostics import warning_diagnostic
 from agnette.agl.ir.reserved_nominals import reserved_nominal_id
 from agnette.agl.modules.ids import STD_ENV_ID, spell_declaration

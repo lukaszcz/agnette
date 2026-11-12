@@ -4,7 +4,8 @@ Covers grammar/transformer parsing of a constraint block on every generic
 function declaration form (free `def`, `extern def`, `builtin def`, and
 builtin/nominal receiver methods), the AST shape it builds, and the scope-level
 well-formedness checks: an entry must be an unnamed `Eq[P]`/`Hashable[P]`
-(unknown traits, named entries, and non-parameter arguments are rejected), a
+resolved by scope (unknown traits, named entries, and non-parameter arguments
+are rejected), a
 constrained name must be an in-scope type parameter (the declaration's own or
 its receiver's), no duplicate or redundant (`Eq` + `Hashable`) pairing on one
 parameter, and no block on a declaration with no type parameters. A block is
@@ -21,6 +22,7 @@ import os
 import pytest
 
 from agnette.agl import PipelineDriver, artifact_serialization
+from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.parser import AglSyntaxError
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.scope import ModuleResolution
@@ -63,6 +65,13 @@ def nth(source: str, index: int) -> FuncDef:
 def parse_and_resolve(source: str) -> ModuleResolution:
     """Resolve test-only inline source as ``agm exec -c`` does."""
     return resolve_inline_entry(source)
+
+
+def reject_unknown_type(source: str) -> AglTypeError:
+    """Assert that *source* names an unknown type and return the error."""
+    with pytest.raises(AglTypeError) as exc_info:
+        parse_and_resolve(source)
+    return exc_info.value
 
 
 def reject_scope(source: str) -> AglScopeError:
@@ -209,6 +218,14 @@ class TestConstraintNode:
         seen = [constraint_entry(n) for n in visited if isinstance(n, Constraint)]
         assert seen == [("Hashable", "K"), ("Eq", "V")]
 
+    def test_walk_visits_the_trait_of_each_entry(self) -> None:
+        fd = first("def f[K]{value::Hashable[K]}(d: K) -> K = d")
+        visited: list[object] = []
+        walk(fd, visited.append)
+        applied = [n for n in visited if isinstance(n, AppliedT) and n.name == "Hashable"]
+        assert len(applied) == 1
+        assert any(isinstance(n, NameT) and n.name == "K" for n in visited)
+
     def test_func_def_with_constraints_round_trips_through_artifact_serialization(self) -> None:
         """A cached compiler artifact must be able to restore a constrained FuncDef."""
         fd = first("def f[K, V]{Hashable[K], Eq[V]}(d: K, v: V) -> K = d")
@@ -242,11 +259,11 @@ class TestConstraintScopeValidation:
         )
 
     def test_constrained_name_not_a_type_parameter_rejected(self) -> None:
-        err = reject_scope("def f[K]{Hashable[V]}(x: K) -> K = x\n()\n")
+        err = reject_unknown_type("def f[K]{Hashable[V]}(x: K) -> K = x\n()\n")
         span = err.span
         assert span is not None
-        # "Hashable[V]" -- the offending constraint clause, not the whole declaration.
-        assert (span.start_line, span.start_col, span.end_line, span.end_col) == (1, 10, 1, 21)
+        # "V" -- the unknown type the constraint mentions.
+        assert (span.start_line, span.start_col, span.end_line, span.end_col) == (1, 19, 1, 20)
 
     def test_duplicate_constraint_rejected(self) -> None:
         err = reject_scope("def f[K]{Eq[K], Eq[K]}(x: K) -> K = x\n()\n")
@@ -262,18 +279,18 @@ class TestConstraintScopeValidation:
         reject_scope("def f[K]{Hashable[K], Eq[K]}(x: K) -> K = x\n()\n")
 
     def test_block_on_declaration_without_type_parameters_rejected(self) -> None:
-        err = reject_scope("def f{Eq[T]}(x: int) -> int = x\n()\n")
+        err = reject_scope("def f{Eq[int]}(x: int) -> int = x\n()\n")
         span = err.span
         assert span is not None
         # The first constraint's span, not the whole declaration.
-        assert (span.start_line, span.start_col, span.end_line, span.end_col) == (1, 7, 1, 12)
+        assert (span.start_line, span.start_col, span.end_line, span.end_col) == (1, 7, 1, 14)
 
     def test_method_constrained_name_neither_receiver_nor_own_param_rejected(self) -> None:
-        """`Z` names neither the receiver's `E` nor a fresh own type parameter."""
-        err = reject_scope("def array[E]::m[U]{Eq[Z]}(self, other: U) -> bool = true\n()\n")
+        """`Z` names neither the receiver's `E` nor a fresh own type parameter: it is unknown."""
+        err = reject_unknown_type("def array[E]::m[U]{Eq[Z]}(self, other: U) -> bool = true\n()\n")
         span = err.span
         assert span is not None
-        assert (span.start_line, span.start_col, span.end_line, span.end_col) == (1, 20, 1, 25)
+        assert (span.start_line, span.start_col, span.end_line, span.end_col) == (1, 23, 1, 24)
 
     def test_invalid_receiver_is_rejected_at_its_head_not_its_constraint(self) -> None:
         """An explicit-type-argument receiver on a nominal record is rejected at the receiver.
@@ -311,19 +328,18 @@ class TestConstraintScopeValidation:
         assert (diagnostic.line, diagnostic.column, diagnostic.end_column) == (3, 5, 11)
 
 
-class TestConstraintBridgeRejections:
+class TestConstraintEntryRejections:
     """Entries other than ``Eq[P]`` / ``Hashable[P]`` over a type parameter are static errors."""
 
     @pytest.mark.parametrize(
         "source",
         [
             "def f[K]{k: Eq[K]}(x: K) -> K = x\n()\n",
-            "def f[K]{Show[K]}(x: K) -> K = x\n()\n",
             "def f[K]{Eq}(x: K) -> K = x\n()\n",
             "def f[K]{Eq[K, K]}(x: K) -> K = x\n()\n",
             "def f[K]{Eq[array[K]]}(x: K) -> K = x\n()\n",
             "def f[K]{Eq[int]}(x: K) -> K = x\n()\n",
-            "def f[K]{std::Eq[K]}(x: K) -> K = x\n()\n",
+            "def f[K]{Decodable[K]}(x: K) -> K = x\n()\n",
         ],
     )
     def test_unsupported_entry_rejected(self, source: str) -> None:
@@ -332,17 +348,22 @@ class TestConstraintBridgeRejections:
         assert span is not None
         assert span.start_line == 1
 
+    def test_unknown_trait_rejected(self) -> None:
+        err = reject_unknown_type("def f[K]{Show[K]}(x: K) -> K = x\n()\n")
+        span = err.span
+        assert span is not None
+        assert span.start_line == 1
 
-class TestContextualConstraintRecognition:
-    def test_user_record_named_eq_coexists_with_constraint_block(self) -> None:
-        parse_and_resolve(
-            "record Eq\n  value: int\ndef f[K]{Eq[K]}(x: K) -> K = x\nprint(Eq(value = 1))\n"
-        )
 
-    def test_user_record_named_hashable_coexists_with_constraint_block(self) -> None:
-        parse_and_resolve(
-            "record Hashable\n"
-            "  value: int\n"
-            "def f[K]{Hashable[K]}(x: K) -> K = x\n"
-            "print(Hashable(value = 1))\n"
+class TestConstraintEntriesResolveByScope:
+    """A constraint entry names whatever trait its spelling selects."""
+
+    @pytest.mark.parametrize("name", ["Eq", "Hashable"])
+    def test_user_record_shadowing_builtin_trait_is_not_a_trait(self, name: str) -> None:
+        err = reject_scope(
+            f"record {name}\n  value: int\ndef f[K]{{{name}[K]}}(x: K) -> K = x\n()\n"
         )
+        span = err.span
+        assert span is not None
+        # The entry `Eq[K]` itself, not the record declaration.
+        assert (span.start_line, span.start_col, span.end_col) == (3, 10, 13 + len(name))

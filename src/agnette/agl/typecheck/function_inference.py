@@ -15,7 +15,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple, cast
 
-from agnette.agl.constraints import ConstraintBounds, ConstraintKind, close_constraints
+from agnette.agl.builtin_traits import BuiltinTrait, ConstraintBounds, close_constraints
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import DeclarationKey
 from agnette.agl.semantics.persistent import PersistentDict
@@ -39,7 +39,6 @@ from agnette.agl.semantics.types import (
     free_type_vars,
     substitute,
 )
-from agnette.agl.syntax.constraint_bridge import constraint_bound
 from agnette.agl.syntax.nodes import (
     Expr,
     FieldAccess,
@@ -65,7 +64,7 @@ if TYPE_CHECKING:
     )
     from agnette.agl.typecheck.checker import _Checker
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.syntax.types import TYPE_PARAMETER_WILDCARD, TypeExpr
+from agnette.agl.syntax.types import TYPE_PARAMETER_WILDCARD, AppliedT, NameT, TypeExpr
 from agnette.agl.typecheck.env import (
     AglTypeError,
     FunctionSignature,
@@ -909,22 +908,24 @@ def _target_params(type_params: tuple[str, ...], params: Sequence[ParamSpec]) ->
     return tuple(name for name in type_params if name not in bound)
 
 
-def _declaration_bounds(node: FuncDef) -> ConstraintBounds:
+def _declaration_bounds(env: TypeEnvironment, node: FuncDef) -> ConstraintBounds:
     """Return *node*'s constraint block as a bound environment.
 
-    Scope validation (``resolver._validate_constraints``) already rejects a
-    duplicate or redundant pairing, so each parameter names at most one
-    constraint here; :func:`close_constraints` still closes it (``Hashable``
-    implies ``Eq``).
+    Scope validation (``resolver._validate_constraints``) already admits only
+    builtin traits applied to a bare type parameter, and rejects a duplicate or
+    redundant pairing, so each parameter names at most one trait here;
+    :func:`close_constraints` still closes it (``Hashable`` implies ``Eq``).
     """
     if not node.constraints:
         return MappingProxyType({})
-    bounds: dict[str, frozenset[ConstraintKind]] = {}
+    bounds: dict[str, frozenset[BuiltinTrait]] = {}
     for constraint in node.constraints:
-        bound = constraint_bound(constraint)
-        assert bound is not None  # scope validation admits only bound entries
-        kind, param = bound
-        bounds[param] = close_constraints(frozenset({kind}))
+        spelling = constraint.trait
+        trait = env.selected_builtin_trait(spelling)
+        assert trait is not None and isinstance(spelling, AppliedT)
+        argument = spelling.args[0]
+        assert isinstance(argument, NameT)
+        bounds[argument.name] = close_constraints(frozenset({trait}))
     return MappingProxyType(bounds)
 
 
@@ -998,7 +999,7 @@ def resolve_function_header(
         result=resolved_result,
         type_params=signature_type_params,
         target_params=_target_params(signature_type_params, params) if node.is_extern else (),
-        bounds=_declaration_bounds(node),
+        bounds=_declaration_bounds(env, node),
         exempts=attributes.warning_exemptions.get(node.node_id, frozenset()),
         shell_quoted=node.node_id in attributes.shell_quoted,
     )

@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from agnette.agl import artifact_cache, artifact_serialization, artifact_storage
-from agnette.agl.constraints import ConstraintKind
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.lower.lowerer import _Lowerer
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
@@ -577,7 +577,7 @@ def test_constraint_block_bounds_round_trip_through_the_checked_cache(tmp_path: 
     original = checked.modules[helper_id].function_signatures["same"].bounds
     round_tripped = restored[helper_id]
     assert isinstance(round_tripped, CheckedModuleImage)
-    assert original == {"T": frozenset({ConstraintKind.EQ})}
+    assert original == {"T": frozenset({BuiltinTrait.EQ})}
     assert round_tripped.function_signatures["same"].bounds == original
 
 

@@ -3,10 +3,9 @@
 This package is the *firewall* between the Lark-aware front-end (lexer +
 parser) and all downstream passes (scope, typecheck, match compilation,
 lowering, and evaluation). Nothing in this package imports Lark or any other
-AgL-internal module except dependency-free leaves: ``modules.ids``,
-``value_syntax``, and ``constraints`` (the ``Eq``/``Hashable`` constraint
-kinds, shared with ``semantics``) — see ``tests/test_agl_dependencies.py``
-for the enforced allowlist.
+AgL-internal module except dependency-free leaves: ``modules.ids`` and
+``value_syntax`` — see ``tests/test_agl_dependencies.py`` for the enforced
+allowlist.
 
 Usage::
 
@@ -88,9 +87,11 @@ from agnette.agl.syntax.nodes import (
     StringLit,
     Template,
     TextSegment,
+    TraitDef,
     Try,
     TypeAlias,
     TypeApply,
+    TypeNamespaceDeclaration,
     UnaryNeg,
     UnitLit,
     UseDecl,
@@ -137,6 +138,8 @@ __all__ = [
     "EnumDef",
     "ExceptionDef",
     "TypeAlias",
+    "TraitDef",
+    "TypeNamespaceDeclaration",
     "VariantDef",
     "VariantRef",
     "BuiltinVarDecl",

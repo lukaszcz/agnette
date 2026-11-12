@@ -1,0 +1,4 @@
+trait Bad[A] extends
+
+program def main() -> unit =
+  print("unreachable")

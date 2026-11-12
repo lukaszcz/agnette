@@ -1,0 +1,4 @@
+def keep(a: Eq[int]) -> int = 1
+
+program def main() -> unit =
+  print("unreachable")

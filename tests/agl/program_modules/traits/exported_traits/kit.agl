@@ -1,0 +1,8 @@
+@doc("A marker trait exported by a module.")
+trait Showable[A]
+
+trait Pairing[A, B]
+
+scope Kit
+  trait Ordered[A] extends Eq[A]
+end Kit

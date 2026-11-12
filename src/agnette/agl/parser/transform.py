@@ -128,6 +128,7 @@ _SCOPED_DECLARATIONS = (
     syntax.EnumDef,
     syntax.ExceptionDef,
     syntax.TypeAlias,
+    syntax.TraitDef,
     syntax.LetDecl,
     syntax.VarDecl,
     syntax.ImportDecl,
@@ -148,6 +149,13 @@ _ROUTE_SEPARATOR = "/"
 #: What joins a qualifier to what follows it. The lexer drops it from a merged
 #: qualifier's value but not from its span.
 _QUALIFIER_DELIMITER = "::"
+
+
+@dataclass(frozen=True, slots=True)
+class _TraitExtends:
+    """A trait header's ``extends`` list."""
+
+    traits: tuple[NameT | AppliedT, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1334,13 +1342,39 @@ class AstBuilder(Transformer):
         return tuple(a for a in args if isinstance(a, syntax.Constraint))
 
     def constraint(self, meta: Meta, args: _Args) -> syntax.Constraint:
-        """constraint: (name COLON)? type_expr — the type must be a named (applied) type."""
-        trait = cast(TypeExpr, args[-1])
-        span = self._span_from_meta(meta)
-        if not isinstance(trait, (NameT, AppliedT)):
-            raise AglSyntaxError("A constraint must be a trait, such as 'Eq[T]'.", span=span)
+        """constraint: (name COLON)? trait_app"""
+        trait = cast(NameT | AppliedT, args[-1])
         name = str(args[0]) if len(args) > 1 else None
-        return syntax.Constraint(name=name, trait=trait, span=span, node_id=self._next_id())
+        return syntax.Constraint(
+            name=name, trait=trait, span=self._span_from_meta(meta), node_id=self._next_id()
+        )
+
+    def trait_app(self, meta: Meta, args: _Args) -> NameT | AppliedT:
+        """trait_app: type_expr — the type must be a named (applied) type."""
+        trait = cast(TypeExpr, args[0])
+        if not isinstance(trait, (NameT, AppliedT)):
+            raise AglSyntaxError(
+                "Expected a trait, such as 'Eq[T]'.", span=self._span_from_meta(meta)
+            )
+        return trait
+
+    def trait_extends(self, meta: Meta, args: _Args) -> _TraitExtends:
+        """trait_extends: "extends" trait_app (COMMA trait_app)*"""
+        return _TraitExtends(tuple(a for a in args if isinstance(a, (NameT, AppliedT))))
+
+    def trait_def(self, meta: Meta, args: _Args) -> syntax.TraitDef:
+        # Grammar: "trait" decl_head type_params trait_extends?
+        name, scope_path = self._declaration_head(args)
+        extends = next((a for a in args if isinstance(a, _TraitExtends)), _TraitExtends(()))
+        return syntax.TraitDef(
+            name=name,
+            extends=extends.traits,
+            type_param_slots=_find_type_params(args),
+            span=self._span_from_meta(meta),
+            node_id=self._next_id(),
+            scope_path=scope_path,
+            attributes=_find_attributes(args),
+        )
 
     def func_type(self, meta: Meta, args: _Args) -> FuncT:
         """LPAR type_list? RPAR THIN_ARROW type_expr — function type (A, B) -> C."""
@@ -2917,6 +2951,10 @@ class AstBuilder(Transformer):
     def builtin_exception_def(self, meta: Meta, args: _Args) -> syntax.ExceptionDef:
         """builtin_exception_def: attributes? BUILTIN _exception_def_tail"""
         return replace(self.exception_def(meta, args), is_builtin=True)
+
+    def builtin_trait_def(self, meta: Meta, args: _Args) -> syntax.TraitDef:
+        """builtin_trait_def: attributes? BUILTIN _trait_def_tail"""
+        return replace(self.trait_def(meta, args), is_builtin=True)
 
     def builtin_type_alias(self, meta: Meta, args: _Args) -> syntax.TypeAlias:
         """builtin_type_alias: attributes? BUILTIN _type_alias_tail"""

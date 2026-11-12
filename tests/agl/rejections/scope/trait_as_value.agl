@@ -1,0 +1,5 @@
+trait Show[A]
+
+program def main() -> unit =
+  let x = Show
+  print("unreachable")

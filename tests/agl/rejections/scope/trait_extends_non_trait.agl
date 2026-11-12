@@ -1,0 +1,7 @@
+record Box[T]
+  value: T
+
+trait Bad[A] extends Box[A]
+
+program def main() -> unit =
+  print("unreachable")

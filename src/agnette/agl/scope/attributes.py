@@ -85,6 +85,7 @@ from agnette.agl.syntax.nodes import (
     Program,
     RecordDef,
     ScopeRegion,
+    TraitDef,
     TypeAlias,
     VarDecl,
     VariantDef,
@@ -140,6 +141,7 @@ _FIELD_OWNERS: Mapping[type[object], AttributeTarget] = {
 _PLAIN_TARGETS: Mapping[type[object], AttributeTarget] = {
     EnumDef: AttributeTarget.ENUM,
     TypeAlias: AttributeTarget.TYPE_ALIAS,
+    TraitDef: AttributeTarget.TRAIT,
 }
 
 #: How each zone is named in a diagnostic.
@@ -164,6 +166,7 @@ _TARGET_LABEL: Mapping[AttributeTarget, str] = {
     AttributeTarget.ENUM_MEMBER: "enum member",
     AttributeTarget.EXCEPTION: "exception declaration",
     AttributeTarget.TYPE_ALIAS: "type alias",
+    AttributeTarget.TRAIT: "trait declaration",
     AttributeTarget.BINDING: "binding",
     AttributeTarget.PARAM_BINDING: "parameter binding",
     AttributeTarget.PARAM_PARAMETER: "@param parameter",
@@ -382,7 +385,7 @@ class _Recognizer:
             self._binding(node)
         elif isinstance(node, BuiltinVarDecl):
             self._check(node.attributes, AttributeTarget.BUILTIN_VAR, node.node_id, node.span)
-        elif isinstance(node, (EnumDef, TypeAlias)):
+        elif isinstance(node, (EnumDef, TypeAlias, TraitDef)):
             self._check(node.attributes, _PLAIN_TARGETS[type(node)], node.node_id, node.span)
 
     # ------------------------------------------------------------------

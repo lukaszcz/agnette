@@ -1,0 +1,4 @@
+def keep[T]{Decodable[T]}(a: T) -> T = a
+
+program def main() -> unit =
+  print("unreachable")

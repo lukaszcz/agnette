@@ -26,9 +26,7 @@ from agnette.agl.syntax.nodes import (
     AssignStmt,
     BuiltinVarDecl,
     CatchClause,
-    Constraint,
     ConstructorPattern,
-    EnumDef,
     ExceptionDef,
     ExportDecl,
     ExportItem,
@@ -48,10 +46,10 @@ from agnette.agl.syntax.nodes import (
     PatternField,
     QualifierChain,
     QualifierSegment,
-    RecordDef,
+    ScopedDeclaration,
     ScopeRegion,
     ScopeSegment,
-    TypeAlias,
+    TypeNamespaceDeclaration,
     UseDecl,
     VarDecl,
     VariantDef,
@@ -228,19 +226,8 @@ def name_occurrences(
     def classify(node: object) -> None:
         if isinstance(node, (FuncDef, Lambda)):
             parameters.update(param.node_id for param in node.params)
-        if isinstance(
-            node,
-            (
-                FuncDef,
-                RecordDef,
-                EnumDef,
-                ExceptionDef,
-                TypeAlias,
-                LetDecl,
-                VarDecl,
-                BuiltinVarDecl,
-                VariantDef,
-            ),
+        if isinstance(node, ScopedDeclaration) or isinstance(
+            node, (LetDecl, VarDecl, BuiltinVarDecl, VariantDef)
         ):
             prefixes = [a.span for a in node.attributes]
             if not isinstance(node, VariantDef):
@@ -250,7 +237,7 @@ def name_occurrences(
                     prefixes.append(node.receiver_type.span)
                     walk(node.receiver_type, classify)
                 category = Category.BUILTIN_CALL if node.is_builtin else Category.FUNCTION
-            elif isinstance(node, (RecordDef, EnumDef, ExceptionDef, TypeAlias)):
+            elif isinstance(node, TypeNamespaceDeclaration):
                 category = Category.TYPE
             elif isinstance(node, VariantDef):
                 category = Category.CONSTRUCTOR
@@ -261,7 +248,7 @@ def name_occurrences(
                     else Category.LOCAL
                 )
             end = names.mark(node, node.name, category, after=prefixes)
-            if isinstance(node, (FuncDef, RecordDef, EnumDef, ExceptionDef, TypeAlias)):
+            if isinstance(node, ScopedDeclaration):
                 for param in node.type_params:
                     end = names.mark(node, param, Category.TYPE, start_at=end)
             if isinstance(node, ExceptionDef) and node.base is not None:
@@ -277,11 +264,6 @@ def name_occurrences(
             names.mark(node, node.field, Category.NAME, after=(node.obj.span,))
         elif isinstance(node, (NamedArg, PatternField)):
             names.mark(node, node.name, Category.NAME)
-        elif isinstance(node, Constraint):
-            end = names.mark(node, node.trait.name, Category.NAME)
-            trait_args = node.trait.args if isinstance(node.trait, AppliedT) else ()
-            for arg in (a for a in trait_args if isinstance(a, NameT)):
-                end = names.mark(node, arg.name, Category.TYPE, start_at=end)
         elif isinstance(node, ScopeRegion):
             regions.setdefault(node.span, []).append(node)
         elif isinstance(node, ScopeSegment):

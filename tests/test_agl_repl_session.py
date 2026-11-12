@@ -176,6 +176,37 @@ class TestPersistence:
         assert result.kind == "declaration"
         assert result.value is None
 
+    def test_trait_declaration_is_acknowledged(self) -> None:
+        result = open_session().eval_entry("trait Show[A]")
+
+        assert result.ok, result.diagnostics
+        assert result.kind == "declaration"
+        assert result.name == "Show"
+
+    def test_trait_persists_for_later_extends_and_constraint_entries(self) -> None:
+        s = open_session()
+        assert s.eval_entry("trait Show[A]").ok
+
+        extended = s.eval_entry("trait Pretty[A] extends Show[A]")
+        scoped = s.eval_entry("scope Kit\n  trait Weighed[A] extends Show[A]\nend Kit")
+        used_as_type = s.eval_entry("def f(x: Show[int]) -> int = 1")
+        function = s.eval_entry("def Show::twice(x: int) -> int = x * 2")
+        called = s.eval_entry("Show::twice(21)")
+
+        assert extended.ok, extended.diagnostics
+        assert scoped.ok, scoped.diagnostics
+        assert not used_as_type.ok
+        assert function.ok, function.diagnostics
+        assert called.value == IntValue(42)
+
+    def test_retained_user_trait_cannot_constrain_a_function(self) -> None:
+        s = open_session()
+        assert s.eval_entry("trait Show[A]").ok
+
+        result = s.eval_entry("def keep[T]{Show[T]}(a: T) -> T = a")
+
+        assert not result.ok
+
     def test_scoped_type_persists_with_a_same_named_root_type(self) -> None:
         s = open_session()
         assert s.eval_entry("scope A\n  record Token\nend A").ok
@@ -6304,6 +6335,15 @@ class TestFailureEffects:
         assert not failed.ok
         assert "Point" in failed.installed
         assert session.eval_entry("Point(x = 1)").ok
+
+    def test_trait_declared_before_a_runtime_failure_is_installed_and_retained(self) -> None:
+        session = open_session()
+
+        failed = session.eval_entry("trait Show[A]\nlet z = [1, 2][9]")
+
+        assert not failed.ok
+        assert "Show" in failed.installed
+        assert session.eval_entry("trait Pretty[A] extends Show[A]").ok
 
     def test_runtime_failure_excludes_function_with_uninitialized_value_dependency(self) -> None:
         session = open_session()

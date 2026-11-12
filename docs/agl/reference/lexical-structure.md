@@ -158,7 +158,7 @@ The layout rules:
 The following words are **always reserved** and can never be used as names:
 
 ```text
-record enum type program def fn let var for while do until done
+record enum type trait instance program def fn let var for while do until done
 if else case of try catch finally raise return break continue exception extends builtin extern as as?
 true false null
 infixl infixr prio
@@ -192,9 +192,9 @@ particular positions:
   including as a field name or an annotated function parameter.
 - **Built-in type names** — `text`, `json`, `bool`, `int`, `decimal`,
   `array`, `dict`, and `unit` — denote the built-in types in type positions.
-- **`Eq` and `Hashable`** are the constraint names inside a constraint block
-  (`{Eq[T]}`, `{Hashable[K]}`); see
-  [Constraint blocks](generics.md#constraint-blocks).
+- **`Eq` and `Hashable`** are ordinary names of the builtin [traits](traits.md)
+  the standard library declares; a constraint block (`{Eq[T]}`, `{Hashable[K]}`)
+  resolves them by scope ([Constraint blocks](generics.md#constraint-blocks)).
 - **`at`** introduces the priority of an infix declaration.
 - **`_`** is the wildcard in pattern and `catch` positions
   ([Pattern matching](pattern-matching.md)).

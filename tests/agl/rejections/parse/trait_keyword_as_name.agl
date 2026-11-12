@@ -1,0 +1,4 @@
+let trait = 1
+
+program def main() -> unit =
+  print("unreachable")

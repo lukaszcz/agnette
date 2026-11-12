@@ -118,7 +118,9 @@ NAME_MARKER_TYPES = frozenset({EQ, COLON})
 # Positions where only a name can stand, whatever an operand could otherwise
 # do there.  Infix words are excluded from these anyway (none closes an
 # operand); the prefix word `not` needs them spelled out.
-NAME_ONLY_PREV_TYPES = frozenset({DOT, DCOLON, "def", "record", "enum", "exception", "type", "as"})
+NAME_ONLY_PREV_TYPES = frozenset(
+    {DOT, DCOLON, "def", "record", "enum", "exception", "type", "trait", "instance", "as"}
+)
 
 # Symbolic tokens that are operators wherever an operand can follow them.  `=`
 # and `=>` are excluded: both also open an indented suite, so a line break after

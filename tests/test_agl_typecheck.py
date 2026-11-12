@@ -24,7 +24,7 @@ from typing import cast
 
 import pytest
 
-from agnette.agl.constraints import ConstraintKind
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import AglError
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.parser.parser import parse_program
@@ -511,14 +511,14 @@ class TestComparableTypes:
 
     def test_array_of_bound_type_variable_comparable_with_real_bounds(self) -> None:
         tv = TypeVarType("T")
-        bounds = {"T": frozenset({ConstraintKind.EQ})}
+        bounds = {"T": frozenset({BuiltinTrait.EQ})}
         assert comparable_types(ArrayType(elem=tv), ArrayType(elem=tv), _EMPTY_TABLE, bounds=bounds)
 
     def test_bare_type_variable_comparable_only_when_bound(self) -> None:
         tv = TypeVarType("T")
         assert not comparable_types(tv, tv, _EMPTY_TABLE, bounds={})
-        eq_bounds = {"T": frozenset({ConstraintKind.EQ})}
-        hashable_bounds = {"T": frozenset({ConstraintKind.HASHABLE, ConstraintKind.EQ})}
+        eq_bounds = {"T": frozenset({BuiltinTrait.EQ})}
+        hashable_bounds = {"T": frozenset({BuiltinTrait.HASHABLE, BuiltinTrait.EQ})}
         assert comparable_types(tv, tv, _EMPTY_TABLE, bounds=eq_bounds)
         assert comparable_types(tv, tv, _EMPTY_TABLE, bounds=hashable_bounds)
 

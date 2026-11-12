@@ -1,0 +1,6 @@
+trait Show[A]
+
+def Show::describe(self) -> int = 1
+
+program def main() -> unit =
+  print("unreachable")

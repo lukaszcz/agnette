@@ -252,7 +252,14 @@ def is_incomplete_source(source: str | LexedSource) -> bool:
 
 
 _BODYLESS_CAPABLE_DECLARATIONS = frozenset(
-    {"record_def", "builtin_record_def", "exception_def", "builtin_exception_def"}
+    {
+        "record_def",
+        "builtin_record_def",
+        "exception_def",
+        "builtin_exception_def",
+        "trait_def",
+        "builtin_trait_def",
+    }
 )
 
 

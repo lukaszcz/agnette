@@ -23,7 +23,9 @@ from agnette.agl.syntax.nodes import (
     Item,
     LetDecl,
     RecordDef,
+    ScopedDeclaration,
     ScopeRegion,
+    TraitDef,
     TypeAlias,
     UseDecl,
     VarDecl,
@@ -203,18 +205,7 @@ def _item_declaration_ids(item: Item) -> frozenset[int]:
     """
     if isinstance(item, LetDecl):
         return frozenset() if item.name == "_" else frozenset({item.node_id})
-    if isinstance(
-        item,
-        (
-            EnumDef,
-            ExceptionDef,
-            FuncDef,
-            InfixDecl,
-            RecordDef,
-            TypeAlias,
-            VarDecl,
-        ),
-    ):
+    if isinstance(item, (ScopedDeclaration, InfixDecl, VarDecl)):
         return frozenset({item.node_id})
     return frozenset()
 
@@ -253,7 +244,7 @@ def _declaration_dependencies(
     checked: "CheckedModule",
     entry_declaration_ids: frozenset[int],
     nominal_dependency_ids: Mapping[int, int],
-    alias_declaration_ids: Mapping["DeclKey", int],
+    nonnominal_declaration_ids: Mapping["DeclKey", int],
     library_module_ids: Collection[ModuleId],
 ) -> tuple[frozenset[int], frozenset[ModuleId]]:
     """Return local declaration and imported runtime dependencies of one leaf item.
@@ -262,10 +253,10 @@ def _declaration_dependencies(
     produces, so *item* is never a ``ScopeRegion`` itself. Imported nominal
     types are metadata dependencies rather than module-initialization dependencies;
     imported binding and method references require their module's runtime image.
-    A type name depends on the entry alias scope selected for it
-    (*alias_declaration_ids*, keyed by declaration).
+    A type name depends on the entry alias or trait scope selected for it
+    (*nonnominal_declaration_ids*, keyed by declaration).
     """
-    from agnette.agl.syntax.nodes import ElseSentinel, FuncDef
+    from agnette.agl.syntax.nodes import ElseSentinel
     from agnette.agl.syntax.types import AppliedT, NameT
     from agnette.agl.syntax.visitor import walk
 
@@ -278,9 +269,9 @@ def _declaration_dependencies(
         node_id = cast(Item, node).node_id
         if isinstance(node, (AppliedT, NameT)):
             key = checked.type_env.type_name_declaration(node)
-            alias_id = None if key is None else alias_declaration_ids.get(key)
-            if alias_id is not None:
-                dependencies.add(alias_id)
+            nonnominal_id = None if key is None else nonnominal_declaration_ids.get(key)
+            if nonnominal_id is not None:
+                dependencies.add(nonnominal_id)
         binding = checked.binding_for(node_id)
         if binding is not None:
             if binding.decl_node_id in entry_declaration_ids:
@@ -378,12 +369,13 @@ def _promotion_plan(
             for source_member, member_handle in zip(item.members, typedef.members, strict=True):
                 if isinstance(source_member, VariantDef):
                     nominal_dependency_ids[member_handle.decl_id] = item.node_id
-    # Aliases are transparent in semantic types, so retain their syntactic
-    # declaration dependency separately from nominal identity.
-    alias_declaration_ids: dict[DeclKey, int] = {
+    # Aliases are transparent in semantic types and traits are no types at
+    # all, so retain their syntactic declaration dependency separately from
+    # nominal identity.
+    nonnominal_declaration_ids: dict[DeclKey, int] = {
         (checked.module_id, scope_names(item.scope_path), item.name): (item.node_id)
         for item in leaf_items
-        if isinstance(item, TypeAlias)
+        if isinstance(item, TypeAlias | TraitDef)
     }
     region_indices: dict[tuple[str, ...], list[int]] = {}
     source_index = 0
@@ -409,7 +401,7 @@ def _promotion_plan(
             checked,
             entry_declaration_ids,
             nominal_dependency_ids,
-            alias_declaration_ids,
+            nonnominal_declaration_ids,
             library_module_ids,
         )
         for declaration_id in declaration_ids:

@@ -1,0 +1,13 @@
+# `hiding` removes a trait by identity from the import that hides it; another
+# import still supplies it under its own spelling.
+import std/prelude::* hiding Eq, Hashable
+import std/value::{Eq as Equal, Hashable as Hash}
+
+def same[T]{Equal[T]}(a: T, b: T) -> bool = a == b
+
+def lookup[K, V]{Hash[K]}(d: dict[K, V], key: K, fallback: V) -> V =
+  if key in d => d[key] else => fallback
+
+program def main(key: text) -> unit =
+  print(same(key, "x"))
+  print(lookup({"x": 1}, key, 0))

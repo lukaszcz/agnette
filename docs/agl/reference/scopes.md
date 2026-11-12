@@ -93,7 +93,7 @@ position looks for a type at that path, and the region declares none.
 
 A region contains nested regions, header `use`, `import`, and `export`
 declarations, static declarations (`def`, `program def`, `extern def`,
-`record`, `enum`, `exception`, `type`, every `builtin` form), and `let`/`var`
+`record`, `enum`, `exception`, `type`, `trait`, every `builtin` form), and `let`/`var`
 bindings. Bare expressions, `:=` assignments, and infix declarations are not
 allowed there.
 
@@ -208,7 +208,7 @@ immutable-binder error, and a path with no member is an error.
 
 ### Type scopes and methods
 
-Every record, enum, and exception establishes a same-named scope. An inline
+Every record, enum, exception, and trait establishes a same-named scope. An inline
 enum member declares a record in its enum's scope, so `Review::Pass` is an
 ordinary scoped record type and constructor; a referenced member stays at its
 own declaration path. A `def` whose first parameter is `self` is a method when

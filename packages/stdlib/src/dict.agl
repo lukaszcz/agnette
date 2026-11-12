@@ -1,3 +1,4 @@
+import std/value::Hashable
 import std/option::Option
 import std/pair::Pair
 import std/errors::{DuplicateKeyError, KeyError}

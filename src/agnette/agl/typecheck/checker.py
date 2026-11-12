@@ -46,7 +46,7 @@ from types import MappingProxyType
 from typing import Literal, Protocol, assert_never, cast
 from weakref import proxy
 
-from agnette.agl.constraints import ConstraintBounds, ConstraintKind, strongest_constraint
+from agnette.agl.builtin_traits import BuiltinTrait, ConstraintBounds, strongest_constraint
 from agnette.agl.diagnostics import (
     Diagnostic,
     dollar_spacing_hint,
@@ -186,8 +186,8 @@ from agnette.agl.syntax.nodes import (
     StringLit,
     Template,
     Try,
-    TypeAlias,
     TypeApply,
+    TypeNamespaceDeclaration,
     UnaryNeg,
     UnaryNot,
     UnitLit,
@@ -382,7 +382,7 @@ def _spell_enum(enum_type: EnumType, reader: Reader) -> str:
     )
 
 
-def _bound_failure_hint(typ: Type, kind: ConstraintKind) -> str:
+def _bound_failure_hint(typ: Type, kind: BuiltinTrait) -> str:
     """Suggest adding *kind* to the enclosing declaration when *typ* carries its own type variable.
 
     A rigid type variable surviving to a zonked instantiation site can only be
@@ -1390,7 +1390,7 @@ class _Checker:
             if item.is_program:
                 self._check_program_config(item)
             return UnitType()
-        if isinstance(item, (RecordDef, EnumDef, ExceptionDef, TypeAlias)):
+        if isinstance(item, TypeNamespaceDeclaration):
             if isinstance(item, (RecordDef, ExceptionDef)):
                 self._check_field_defaults(item.fields, frozenset(item.type_params))
             elif isinstance(item, EnumDef):
@@ -4901,7 +4901,7 @@ class _Checker:
             # element type must already satisfy 'Eq' to keep deferring, or
             # '_check_in_op' raises with a precise diagnostic now.
             return contains_inference_var(right.elem) or satisfies(
-                right.elem, ConstraintKind.EQ, self._env.type_table, self._current_bounds
+                right.elem, BuiltinTrait.EQ, self._env.type_table, self._current_bounds
             )
         if isinstance(right, TextType):
             return contains_inference_var(left) or isinstance(left, (TextType, BottomType))
@@ -4914,7 +4914,7 @@ class _Checker:
             return contains_inference_var(left) or (
                 is_assignable_in(self._env.type_table, left, right.key)
                 and satisfies(
-                    right.key, ConstraintKind.HASHABLE, self._env.type_table, self._current_bounds
+                    right.key, BuiltinTrait.HASHABLE, self._env.type_table, self._current_bounds
                 )
             )
         return False
@@ -5187,7 +5187,7 @@ class _Checker:
                     f"{json_cast_hint(left_type, right_type.elem, self._env.type_table)}",
                     span=span,
                 )
-            self._require_constraint(ConstraintKind.EQ, right_type.elem, span, subject="'in'")
+            self._require_constraint(BuiltinTrait.EQ, right_type.elem, span, subject="'in'")
             return BoolType()
         if isinstance(right_type, DictType):
             if not is_assignable_in(self._env.type_table, left_type, right_type.key):
@@ -5196,7 +5196,7 @@ class _Checker:
                     f"{json_cast_hint(left_type, right_type.key, self._env.type_table)}",
                     span=span,
                 )
-            self._require_constraint(ConstraintKind.HASHABLE, right_type.key, span, subject="'in'")
+            self._require_constraint(BuiltinTrait.HASHABLE, right_type.key, span, subject="'in'")
             return BoolType()
         if isinstance(right_type, BottomType):
             return BoolType()
@@ -5768,7 +5768,7 @@ class _Checker:
     # --- index access ---
 
     def _require_constraint(
-        self, kind: ConstraintKind, typ: Type, span: SourceSpan, *, subject: str
+        self, kind: BuiltinTrait, typ: Type, span: SourceSpan, *, subject: str
     ) -> None:
         """Require *kind* on *typ* at one structural-constraint operation site.
 
@@ -5829,7 +5829,7 @@ class _Checker:
             index_type = self._check_expr(index, expected=obj_type.key)
             self._assert_assignable_from(index_type, obj_type.key, index.span, index)
             self._require_constraint(
-                ConstraintKind.HASHABLE, obj_type.key, span, subject="dict indexing"
+                BuiltinTrait.HASHABLE, obj_type.key, span, subject="dict indexing"
             )
             return obj_type.value
 
@@ -6084,9 +6084,7 @@ class _Checker:
         # Hashable is required before a static duplicate is even looked for:
         # a non-hashable key type (unit, a record with a non-hashable field)
         # must report that, not a spurious duplicate.
-        self._require_constraint(
-            ConstraintKind.HASHABLE, key_type, node.span, subject="dict literal"
-        )
+        self._require_constraint(BuiltinTrait.HASHABLE, key_type, node.span, subject="dict literal")
         self._check_dict_literal_duplicate_keys(node.entries)
         val_expected = self._expected_value_type(expected)
         if val_expected is not None and not contains_inference_var(val_expected):

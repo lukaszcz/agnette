@@ -113,8 +113,10 @@ from agnette.agl.syntax.nodes import (
     LetDecl,
     Program,
     RecordDef,
+    ScopedDeclaration,
     ScopeRegion,
     TypeAlias,
+    TypeNamespaceDeclaration,
     VarDecl,
     VariantDef,
     VariantRef,
@@ -268,7 +270,7 @@ class ResolvedProgram:
 
 
 def _item_atom(
-    item: FuncDef | RecordDef | EnumDef | ExceptionDef | TypeAlias | BuiltinVarDecl,
+    item: ScopedDeclaration | BuiltinVarDecl,
 ) -> NameAtom:
     return _atom((*scope_names(item.scope_path), item.name))
 
@@ -325,13 +327,10 @@ def _compute_local_scope_exports(
     for _region, written in _regions(program.body.items):
         _open_own_scopes(result, self_id, written)
     for item in static_items(program.body.items):
-        if isinstance(
-            item,
-            (FuncDef, RecordDef, EnumDef, ExceptionDef, TypeAlias, LetDecl, VarDecl),
-        ):
+        if isinstance(item, ScopedDeclaration) or isinstance(item, (LetDecl, VarDecl)):
             scope_path = scope_names(item.scope_path)
             _open_own_scopes(result, self_id, scope_path)
-            if isinstance(item, (RecordDef, EnumDef, ExceptionDef, TypeAlias)):
+            if isinstance(item, TypeNamespaceDeclaration):
                 _open_own_scopes(result, self_id, (*scope_path, item.name))
     return result
 
@@ -340,7 +339,7 @@ def _compute_local_exports(self_id: ModuleId, program: Program) -> dict[NameAtom
     """Compute declaration paths, including members below named scopes."""
     result: dict[NameAtom, QName] = {}
     for item in static_items(program.body.items):
-        if isinstance(item, (FuncDef, RecordDef, EnumDef, ExceptionDef, TypeAlias)):
+        if isinstance(item, ScopedDeclaration):
             if isinstance(item, FuncDef) and item.is_synthetic:
                 continue
             atom = _item_atom(item)
@@ -359,7 +358,7 @@ def _compute_local_exports(self_id: ModuleId, program: Program) -> dict[NameAtom
 
 
 def _public_type_owners(
-    all_public_types: Mapping[QName, RecordDef | EnumDef | ExceptionDef | TypeAlias],
+    all_public_types: Mapping[QName, TypeNamespaceDeclaration],
 ) -> dict[QName, ReceiverOwner]:
     """Index public nominal declarations and inline enum members by QName."""
     result: dict[QName, ReceiverOwner] = {}
@@ -374,7 +373,7 @@ def _public_type_owners(
 
 
 def _member_record_constructor_refs(
-    all_public_types: Mapping[QName, RecordDef | EnumDef | ExceptionDef | TypeAlias],
+    all_public_types: Mapping[QName, TypeNamespaceDeclaration],
 ) -> dict[QName, ConstructorRef]:
     """Build the one constructor metadata record for every member record.
 
@@ -415,7 +414,7 @@ def _member_record_constructor_refs(
 
 def _builtin_static_decl_node_ids(
     functions: Mapping[QName, FuncDef],
-    types: Mapping[QName, RecordDef | EnumDef | ExceptionDef | TypeAlias],
+    types: Mapping[QName, TypeNamespaceDeclaration],
 ) -> frozenset[int]:
     """Return static declarations owned by a builtin record that registers statics."""
     result: set[int] = set()
@@ -873,7 +872,7 @@ class _ModuleTables:
     type_origins: frozenset[QName]
     alias_origins: frozenset[QName]
     funcs: dict[QName, FuncDef]
-    types: dict[QName, RecordDef | EnumDef | ExceptionDef | TypeAlias]
+    types: dict[QName, TypeNamespaceDeclaration]
     decl_info: _DeclInfo
     type_owners: dict[QName, ReceiverOwner]
     constructor_refs: dict[QName, ConstructorRef]
@@ -882,7 +881,7 @@ class _ModuleTables:
 def _module_tables(mid: ModuleId, program: Program) -> _ModuleTables:
     """Collect *mid*'s exports, declarations and declaration metadata from *program*."""
     funcs: dict[QName, FuncDef] = {}
-    types: dict[QName, RecordDef | EnumDef | ExceptionDef | TypeAlias] = {}
+    types: dict[QName, TypeNamespaceDeclaration] = {}
     decl_info: _DeclInfo = {}
     for item in static_items(program.body.items):
         if isinstance(item, FuncDef):
@@ -898,7 +897,7 @@ def _module_tables(mid: ModuleId, program: Program) -> _ModuleTables:
                 is_method=item.is_method,
                 host_params=host_params_of(item),
             )
-        elif isinstance(item, (RecordDef, EnumDef, ExceptionDef, TypeAlias)):
+        elif isinstance(item, TypeNamespaceDeclaration):
             key = (mid, _item_atom(item))
             types[key] = item
             decl_info[key] = DeclInfo(
@@ -1074,7 +1073,7 @@ def resolve_program(
     # build decl_info for cross-module BindingRef construction.
     # ------------------------------------------------------------------
     all_public_funcs: dict[QName, FuncDef] = {}
-    all_public_types: dict[QName, RecordDef | EnumDef | ExceptionDef | TypeAlias] = {}
+    all_public_types: dict[QName, TypeNamespaceDeclaration] = {}
     # decl_info: declaration metadata for building cross-module BindingRefs
     decl_info: _DeclInfo = {}
     type_origins: set[QName] = set()

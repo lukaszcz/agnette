@@ -1,0 +1,14 @@
+# A trait opens a same-named scope that holds ordinary scoped functions.
+trait Show[A]
+
+def Show::twice(x: int) -> int = x * 2
+
+scope Kit
+  trait Weigh[A]
+
+  def Weigh::bump(x: int) -> int = Show::twice(x) + 1
+end Kit
+
+program def main(n: int) -> unit =
+  print(Show::twice(n))
+  print(Kit::Weigh::bump(n))

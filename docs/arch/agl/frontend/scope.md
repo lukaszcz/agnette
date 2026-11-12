@@ -38,7 +38,8 @@ Scope classifies what typecheck will type:
 - A `self`-receiver `def` attaches to the type its full path selects; scope classifies builtin receivers.
 - `builtin var` bindings are host-backed; only root `std/config` bindings are engine settings.
 - Simple static `let`/`var` bindings are exported like declarations; `scope/bindings.py` answers which own static bindings an expression reads (constant classification and initializer ordering).
-- Declaration `{…}` constraint blocks must be `Eq[P]`/`Hashable[P]` over the declaration's own (or receiver's) type parameters; other entries are rejected.
+- A trait is a type-namespace declaration (a `TypeOwner` marked `is_trait`, owning no constructors) that exports, imports, hides, and persists across REPL entries like any type; trait names are valid only in constraint and `extends` entries, and a `self` method under a trait is rejected.
+- Constraint and `extends` entries resolve by type lookup to a trait and are validated in one place (arity, mention of a declaration parameter, no duplicates). A constraint admits only builtin `Eq`/`Hashable` over a bare type parameter of the declaration (or receiver); other entries are rejected. A `builtin trait` declaration's bare name is its host identity (`builtin_traits.builtin_trait_of`); the resolver records it on the entry's `DeclarationSelection`, and typecheck reads it back (`TypeEnvironment.selected_builtin_trait`) for constraint bounds and for `builtin trait` shape validation against `typecheck/builtin_contracts.py`.
 
 ## Operators
 

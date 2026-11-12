@@ -1,0 +1,4 @@
+builtin trait Mystery[A]
+
+program def main() -> unit =
+  ()

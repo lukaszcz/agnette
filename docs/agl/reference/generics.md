@@ -293,7 +293,7 @@ parameters](ffi.md#target-type-parameters)).
 A generic function declaration — `def`, `extern def`, `builtin def`, or a
 method, including a builtin-receiver method — may follow its type parameters
 with a `{…}` constraint block of entries `Eq[T]` or `Hashable[T]`, each naming
-one of them.
+one of them. An entry names a [trait](traits.md), resolved by scope like any type name.
 Type declarations (`record`, `enum`, `exception`, `type`) carry no bounds, and
 `program def` cannot declare type parameters. A bound belongs to the operation
 that needs it, never to the type that carries the parameter.
@@ -308,9 +308,9 @@ on `==`/`!=` and `in` for that parameter — and for any type that mentions it,
 such as `array[T]` or `Option[T]` — throughout the declaration's body,
 including a method's receiver parameters. A `Hashable` bound additionally
 lifts the dict [hashing operations](types.md#arrayt-and-dictk-v) on a
-`dict[T, V]`. An entry is exactly `Eq[P]` or `Hashable[P]`, where `P` is a type
-parameter in scope from the declaration or its receiver; any other entry
-(a named entry, another type name, another argument) is a static error. So is
+`dict[T, V]`. An entry is exactly the builtin trait `Eq` or `Hashable` applied to a type
+parameter `P` in scope from the declaration or its receiver; any other entry
+(a named entry, a non-trait or user trait, another argument such as `array[P]`) is a static error. So is
 naming one parameter twice, or both `Eq` and `Hashable`, or a block on a
 declaration with no type parameters.
 

@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {
+      "name": "key_present",
+      "params": {"n": 1},
+      "expect": {"stdout": "true\ntrue\ntrue\ntrue\ntrue\n"}
+    },
+    {
+      "name": "key_absent",
+      "params": {"n": 5},
+      "expect": {"stdout": "false\ntrue\nfalse\nfalse\nfalse\n"}
+    }
+  ]
+}

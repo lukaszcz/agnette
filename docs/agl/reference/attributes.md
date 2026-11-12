@@ -104,7 +104,7 @@ that same binding in an expression reads whatever value the host bound.
 
 | Attribute | Argument | Allowed on | Effect |
 | --------- | -------- | ---------- | ------ |
-| `@doc("…")` | prose | every defining declaration; `@!doc` on a module or scope region | Describes the declaration, module, or region; hosts show it in help, and enum-member prose annotates derived JSON Schema. |
+| `@doc("…")` | prose | every defining declaration (`trait` included); `@!doc` on a module or scope region | Describes the declaration, module, or region; hosts show it in help, and enum-member prose annotates derived JSON Schema. |
 | `@arg-pos` | none | `def` parameter, field, or their declaring `def`, `record`, `exception`, or enum member | Positional-only zone. |
 | `@arg-std` | none | same | Standard zone (positional or named). |
 | `@arg-named` | none | same | Named-only zone. |

@@ -132,6 +132,7 @@ _sep: _NEWLINE | SEMICOLON
             | enum_def
             | exception_def
             | type_alias
+            | trait_def
             | infix_decl
             | func_def
             | program_func_def
@@ -140,6 +141,7 @@ _sep: _NEWLINE | SEMICOLON
             | builtin_enum_def
             | builtin_exception_def
             | builtin_type_alias
+            | builtin_trait_def
             | builtin_func_def
             | extern_func_def
             | import_decl
@@ -285,6 +287,18 @@ type_alias: attributes? _type_alias_tail
 
 _type_alias_tail: "type" decl_head type_params? EQ type_expr
 
+// trait_def: a trait header; the type-parameter list is mandatory and the
+// optional `extends` list names supertraits.
+trait_def: attributes? _trait_def_tail
+
+_trait_def_tail: "trait" decl_head type_params trait_extends?
+
+trait_extends: "extends" trait_app (COMMA trait_app)*
+
+// trait_app: a trait application such as `Eq[T]`; the tree builder requires a
+// named (possibly qualified, applied) type.
+trait_app: type_expr
+
 type_params: type_lsqb type_param_list RSQB
 type_param_list: name (COMMA name)*
 
@@ -294,7 +308,7 @@ type_param_list: name (COMMA name)*
 // CALL_LBRACE the same way an adjacent `[` becomes INDEX_LSQB; LBRACE
 // covers a spaced-out spelling.
 constraint_block: (LBRACE | CALL_LBRACE) constraint (COMMA constraint)* COMMA? RBRACE
-constraint: (name COLON)? type_expr
+constraint: (name COLON)? trait_app
 
 // infix declaration: user-defined symbolic binary operator associativity and priority.
 // Priority may be a literal integer or relative to an existing operator priority.
@@ -340,6 +354,7 @@ builtin_record_def: attributes? "builtin" _NEWLINE? _record_def_tail
 builtin_enum_def: attributes? "builtin" _NEWLINE? _enum_def_tail
 builtin_exception_def: attributes? "builtin" _NEWLINE? _exception_def_tail
 builtin_type_alias: attributes? "builtin" _NEWLINE? _type_alias_tail
+builtin_trait_def: attributes? "builtin" _NEWLINE? _trait_def_tail
 
 // param_list: comma-separated parameter entries.
 param_list: param_def (COMMA param_def)* COMMA?

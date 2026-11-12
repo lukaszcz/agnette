@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from typing import NamedTuple, Protocol
 
+from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.imports import (
     QName,
@@ -44,7 +45,9 @@ from agnette.agl.syntax.nodes import (
     QualifierAnchor,
     QualifierChain,
     RecordDef,
+    TraitDef,
     TypeAlias,
+    TypeNamespaceDeclaration,
     VariantDef,
     VariantRef,
     scope_names,
@@ -161,7 +164,7 @@ class TypeOwnerIndex:
     def __init__(
         self,
         *,
-        all_public_types: Mapping[QName, RecordDef | EnumDef | ExceptionDef | TypeAlias],
+        all_public_types: Mapping[QName, TypeNamespaceDeclaration],
         constructor_refs: Mapping[QName, ConstructorRef],
         alias_targets: AliasTargets,
         reached_paths: ReachedPaths,
@@ -216,6 +219,16 @@ class TypeOwnerIndex:
             or self._retained_owner(qname) is not None
             or self._member_constructor(qname) is not None
         )
+
+    def trait_owner(self, qname: QName) -> TypeOwner | None:
+        """Return what trait path *qname* selects, or ``None`` when it names no trait."""
+        declaration = self._all_public_types.get(qname)
+        owner = (
+            self.declared_owner(qname, declaration)
+            if isinstance(declaration, TraitDef)
+            else self._retained_owner(qname)
+        )
+        return owner if owner is not None and owner.is_trait else None
 
     def _retained_owner(self, qname: QName) -> TypeOwner | None:
         return self._retained.get(_path(qname[1])) if qname[0] == self._retained_module else None
@@ -501,9 +514,7 @@ class TypeOwnerIndex:
             return constructor
         return owner.constructor
 
-    def declared_owner(
-        self, qname: QName, declaration: RecordDef | EnumDef | ExceptionDef | TypeAlias
-    ) -> TypeOwner:
+    def declared_owner(self, qname: QName, declaration: TypeNamespaceDeclaration) -> TypeOwner:
         """Return what *declaration*, declared at type path *qname*, selects."""
         owner = self._owners.get(qname)
         if owner is None:
@@ -517,9 +528,7 @@ class TypeOwnerIndex:
         owner = self.declared_owner(qname, alias)
         return owner.constructor if owner.constructible else None
 
-    def _resolve(
-        self, qname: QName, declaration: RecordDef | EnumDef | ExceptionDef | TypeAlias
-    ) -> TypeOwner:
+    def _resolve(self, qname: QName, declaration: TypeNamespaceDeclaration) -> TypeOwner:
         module_id, atom = qname
         path = _path(atom)
         arity = len(declaration.type_param_slots)
@@ -564,6 +573,14 @@ class TypeOwnerIndex:
                     if ref.owner_module_id == module_id and ref.owner_path == path
                 ),
                 arity=arity,
+            )
+        if isinstance(declaration, TraitDef):
+            return TypeOwner(
+                None,
+                declaration.node_id,
+                arity=arity,
+                is_trait=True,
+                builtin_trait=builtin_trait_of(declaration),
             )
         constructor = ConstructorRef.for_alias(declaration, module_id, path[:-1])
         # Typecheck judges a target scope selects no declaration for, so the

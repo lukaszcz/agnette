@@ -1,0 +1,3 @@
+trait Show[A]
+
+extern def keep[T]{Show[T]}(a: T) -> T

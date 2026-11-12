@@ -26,6 +26,8 @@ KW_RECORD = "record"
 KW_ENUM = "enum"
 KW_EXCEPTION = "exception"
 KW_TYPE = "type"
+KW_TRAIT = "trait"
+KW_INSTANCE = "instance"
 KW_BUILTIN = "builtin"
 KW_EXTERN = "extern"
 KW_EXTENDS = "extends"
@@ -88,6 +90,8 @@ KEYWORDS: frozenset[str] = frozenset(
         KW_ENUM,
         KW_EXCEPTION,
         KW_TYPE,
+        KW_TRAIT,
+        KW_INSTANCE,
         KW_BUILTIN,
         KW_EXTERN,
         KW_EXTENDS,
@@ -127,7 +131,9 @@ KEYWORDS: frozenset[str] = frozenset(
 CONSTANT_KEYWORDS: frozenset[str] = frozenset({KW_TRUE, KW_FALSE, KW_NULL})
 
 #: Reserved words opening a type declaration.
-TYPE_DECLARATION_KEYWORDS: frozenset[str] = frozenset({KW_RECORD, KW_ENUM, KW_EXCEPTION, KW_TYPE})
+TYPE_DECLARATION_KEYWORDS: frozenset[str] = frozenset(
+    {KW_RECORD, KW_ENUM, KW_EXCEPTION, KW_TYPE, KW_TRAIT}
+)
 
 #: Operator words promoted when they follow an operand.
 INFIX_SOFT_KEYWORDS: frozenset[str] = frozenset(

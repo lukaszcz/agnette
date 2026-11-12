@@ -1179,6 +1179,7 @@ success."
    (list (lambda (limit) (agl--search-decl-head "enum" limit)) 'font-lock-type-face 3)
    (list (lambda (limit) (agl--search-decl-head "type" limit)) 'font-lock-type-face 3)
    (list (lambda (limit) (agl--search-decl-head "exception" limit)) 'font-lock-type-face 3)
+   (list (lambda (limit) (agl--search-decl-head "trait" limit)) 'font-lock-type-face 3)
    (list (lambda (limit) (agl--search-decl-head "let" limit nil t))
          'font-lock-variable-name-face 3)
    (list (lambda (limit) (agl--search-decl-head "var" limit nil t))

@@ -1305,6 +1305,27 @@ class TypeAlias(GenericDeclaration):
     attributes: tuple[Attribute, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class TraitDef(GenericDeclaration):
+    """``trait Name[params] (extends Trait[…], …)?`` declaration.
+
+    ``extends`` holds the supertrait applications.
+    """
+
+    name: str
+    extends: tuple[NameT | AppliedT, ...]
+    span: SourceSpan = dc_field(compare=False)
+    node_id: int = dc_field(compare=False)
+    type_param_slots: tuple[str, ...] = ()
+    is_builtin: bool = False
+    scope_path: tuple[ScopeSegment, ...] = ()
+    attributes: tuple[Attribute, ...] = ()
+
+
+#: A declaration in the type namespace: a nominal type, an alias, or a trait.
+TypeNamespaceDeclaration = RecordDef | EnumDef | ExceptionDef | TypeAlias | TraitDef
+
+
 def scope_names(scope_path: tuple[ScopeSegment, ...]) -> tuple[str, ...]:
     """Return a syntactic scope path as plain segment names."""
     return tuple(segment.name for segment in scope_path)
@@ -1394,14 +1415,12 @@ class ScopeRegion:
     attributes: tuple[Attribute, ...] = ()
 
 
-ScopedDeclaration = FuncDef | RecordDef | EnumDef | ExceptionDef | TypeAlias
+ScopedDeclaration = FuncDef | TypeNamespaceDeclaration
 
 
 def is_scoped_declaration(node: object) -> TypeGuard[ScopedDeclaration]:
     """Whether *node* is a declaration owned by a non-root named scope."""
-    return isinstance(node, (FuncDef, RecordDef, EnumDef, ExceptionDef, TypeAlias)) and bool(
-        node.scope_path
-    )
+    return isinstance(node, ScopedDeclaration) and bool(node.scope_path)
 
 
 def static_items(items: tuple[Item, ...]) -> Iterator[Item]:
@@ -1435,6 +1454,13 @@ def static_type_items(
             yield item
 
 
+def static_trait_items(items: tuple[Item, ...]) -> Iterator[TraitDef]:
+    """Yield trait declarations, descending into named scope regions."""
+    for item in static_items(items):
+        if isinstance(item, TraitDef):
+            yield item
+
+
 def static_function_items(items: tuple[Item, ...]) -> Iterator[FuncDef]:
     """Yield function declarations, descending into named scope regions."""
     for item in static_items(items):
@@ -1465,6 +1491,7 @@ Declaration = (
     | EnumDef
     | ExceptionDef
     | TypeAlias
+    | TraitDef
     | BuiltinVarDecl
     | InfixDecl
     | ImportDecl
@@ -1490,6 +1517,7 @@ ScopeItem = (
     | EnumDef
     | ExceptionDef
     | TypeAlias
+    | TraitDef
     | LetDecl
     | VarDecl
     | BuiltinVarDecl

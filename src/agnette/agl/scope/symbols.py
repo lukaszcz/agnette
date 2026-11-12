@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import TypeAlias as TypingTypeAlias
 
 from agnette.agl.attributes import ProgramOptionSpec, is_param_declaration
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import AglError, dollar_spacing_hint
 from agnette.agl.infix import Fixity
 from agnette.agl.modules.ids import (
@@ -45,16 +46,14 @@ from agnette.agl.semantics.external_names import ExternalName
 from agnette.agl.semantics.types import ExceptionType, RecordType, TypeVarType
 from agnette.agl.syntax.nodes import (
     AttributeKeyedArg,
-    EnumDef,
-    ExceptionDef,
     ExportItem,
     FuncDef,
     ImportItem,
     LetDecl,
     Param,
     Program,
-    RecordDef,
     TypeAlias,
+    TypeNamespaceDeclaration,
     UseDecl,
     VarDecl,
     scope_names,
@@ -73,9 +72,14 @@ QName: TypingTypeAlias = tuple[ModuleId, BareAtom]
 
 @dataclass(frozen=True, slots=True)
 class DeclarationSelection:
-    """A spelling selecting the declaration *key* at its full path."""
+    """A spelling selecting the declaration *key* at its full path.
+
+    *builtin_trait* is the host trait a selected ``builtin trait`` declaration
+    is (:func:`~agnette.agl.builtin_traits.builtin_trait_of`).
+    """
 
     key: DeclarationKey
+    builtin_trait: BuiltinTrait | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -544,7 +548,8 @@ class TypeOwner:
     (``Id[Base]`` with ``type Id[T] = T`` stands for ``Base``), or what any
     other generic alias that is a type of its own stands for with its
     arguments there (``P[int]`` with ``type P[T] = Plain`` stands for
-    ``Plain``).
+    ``Plain``). ``is_trait`` marks a trait path, which owns no constructor, and
+    ``builtin_trait`` the host trait a ``builtin trait`` declaration is.
     """
 
     constructor: ConstructorRef | None
@@ -560,6 +565,8 @@ class TypeOwner:
     arity: int = 0
     builtin: TypeExpr | None = None
     stands_for: TypeExpr | None = None
+    is_trait: bool = False
+    builtin_trait: BuiltinTrait | None = None
 
     @property
     def renames(self) -> bool:
@@ -1271,9 +1278,7 @@ class ModuleResolution:
     declared_segments: frozenset[str] = frozenset()
     scope_entity_kinds: dict[DeclarationKey, str] = field(default_factory=dict)
     import_decl_scope_paths: dict[int, ScopePath] = field(default_factory=dict)
-    type_declarations: tuple[
-        tuple[RecordDef | EnumDef | ExceptionDef | TypeAlias, ScopePath], ...
-    ] = ()
+    type_declarations: tuple[tuple[TypeNamespaceDeclaration, ScopePath], ...] = ()
     scoped_constructor_candidates: dict[tuple[ScopePath, str], tuple[ConstructorRef, ...]] = field(
         default_factory=dict
     )

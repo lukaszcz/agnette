@@ -30,7 +30,7 @@ item ::= header_decl                 (* module root or scope region, header posi
        | assign_stmt | expr          (* not at a static module root or in a scope region *)
 
 header_decl ::= import_decl | use_decl | export_decl
-static_decl ::= record_def | enum_def | exception_def | type_alias
+static_decl ::= record_def | enum_def | exception_def | type_alias | trait_def
               | func_def | program_func_def | builtin_func_def
               | extern_func_def      (* file-backed modules only *)
               | builtin_var_def      (* standard-library modules only *)
@@ -228,6 +228,10 @@ exception_body   ::= NEWLINE INDENT field_def (NEWLINE field_def)* NEWLINE? DEDE
 
 type_alias       ::= attributes? builtin_modifier? "type" decl_head type_params? "=" type_expr
 
+trait_def        ::= attributes? builtin_modifier? "trait" decl_head type_params
+                    ("extends" trait_app ("," trait_app)*)?
+trait_app        ::= type_expr
+
 type_params      ::= "[" name ("," name)* "]"
 ```
 
@@ -287,7 +291,7 @@ builtin_receiver ::= "array" "[" receiver_param "]"
 receiver_param   ::= name | "_"
 func_body        ::= expr | suite
 constraint_block ::= "{" constraint ("," constraint)* ","? "}"
-constraint       ::= (name ":")? type_expr
+constraint       ::= (name ":")? trait_app
 param_list       ::= param ("," param)* ","?
 param            ::= attributes? field_name [":" type_expr] ("=" or_expr)?
 ```
@@ -298,8 +302,9 @@ required for the body-less `builtin def` and `extern def`. Before a suite
 body, the `=` is optional. `_` is a type parameter only in a built-in method's
 receiver (`array[_]::name`), where the method leaves it unnamed. A constraint block follows the type parameters, or
 the method name when the declaration has none of its own
-(`array[E]::name{Eq[E]}`). A constraint entry is a named, optionally qualified and applied, type;
-only `Eq[P]` and `Hashable[P]` over a type parameter `P` are accepted. Semantics: [Functions](functions.md),
+(`array[E]::name{Eq[E]}`). A constraint entry is a named, optionally qualified and applied, type that
+scope resolves to a trait; only `Eq[P]` and `Hashable[P]` over a type parameter `P` are
+accepted. A trait entry must be a type name, and a `trait_def` has no member block. Semantics: [Functions](functions.md),
 [Methods](functions.md#methods),
 [Constraint blocks](generics.md#constraint-blocks), [Python FFI](ffi.md).
 

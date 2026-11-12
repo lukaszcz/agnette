@@ -482,7 +482,7 @@ def test_unexpected_frontend_failure_is_total(
             (
                 f"def f[{kind}]{{{kind}[{kind}]}}(x: {kind}) = x\n",
                 kind,
-                [Category.TYPE, Category.NAME, Category.TYPE, Category.TYPE],
+                [Category.TYPE, Category.TYPE, Category.TYPE, Category.TYPE],
             )
             for kind in ("Eq", "Hashable")
         ],

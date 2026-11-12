@@ -1,0 +1,69 @@
+# Traits
+
+A trait names a capability a type may provide. A trait declaration introduces a
+name in the type namespace. A trait has no members and no instances, so a
+declared trait is named only in `extends` entries and in constraint blocks.
+Constraint blocks resolve their entries to traits by scope.
+
+## Declarations
+
+```agl
+@doc("Types that can be compared for order.")
+trait Ordered[A]
+
+trait Sortable[A] extends Ordered[A], Eq[A]
+
+scope Kit
+  trait Showable[A]
+end Kit
+
+trait Kit::Weighed[A]
+```
+
+A trait takes a mandatory, non-empty type-parameter list and an optional
+`extends` list of distinct trait applications, each mentioning one of the
+trait's own type parameters. A trait has no member block, and `instance` declarations are a
+syntax error. `trait` and `instance` are [reserved words](lexical-structure.md#keywords).
+
+A trait shares its type namespace with records, enums, exceptions, and type
+aliases, so it is declared, exported, imported (`import … hiding`, `use`),
+renamed, and qualified like them, and a name declared twice in one scope is an
+error. `@doc` is the only attribute a trait accepts. A trait opens a
+same-named scope that holds scoped functions (`def Show::describe(x: int) -> text`
+declares an ordinary function reached as `Show::describe`). A method
+declaration under a trait (`def Show::describe(self)`) is an error.
+
+A trait names no type: writing one where a type is expected (`def f(x: Eq[int])`)
+is an error, as is an `extends` entry naming a non-trait.
+
+## Builtin traits
+
+The standard library declares the host-known traits in `std/value`, available
+bare through the prelude:
+
+<!-- agl-check: fragment -->
+```agl
+builtin trait Eq[A]
+builtin trait Hashable[A] extends Eq[A]
+builtin trait Decodable[A]
+```
+
+A `builtin trait` declaration is identified by its bare name, wherever it is
+declared: the name must be that of a host-known trait, and the declaration must
+match it in parameter count and in the traits its `extends` list resolves to,
+however they are spelled. A builtin trait is declared once per program. `Eq` and
+`Hashable` are the traits a [constraint block](generics.md#constraint-blocks)
+may name; `Decodable` is not supported there.
+
+## Constraint entries
+
+Each entry of a `{…}` constraint block is resolved as a trait application by
+the same scope lookup as any type name, so every spelling that reaches the
+trait works: `Eq[T]`, `value::Eq[T]`, or a renamed import
+(`import std/value::{Hashable as Hash}`, then `{Hash[K]}`). Hiding a trait
+(`import std/prelude::* hiding Eq`) removes its bare spelling. Entries are
+rejected when they name a non-trait or a user trait, have the wrong number of
+type arguments, repeat, mention no type parameter of the declaration, or apply a
+trait to anything but a bare type parameter (`{Eq[array[T]]}` is not
+supported). An
+`extern def` or `builtin def` may name builtin traits only.

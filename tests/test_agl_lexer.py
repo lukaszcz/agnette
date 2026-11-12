@@ -146,6 +146,10 @@ class TestKeywordsAndIdentifiers:
         result = tok("program")
         assert result == [("program", "program")]
 
+    @pytest.mark.parametrize("word", ["trait", "instance"])
+    def test_trait_words_are_reserved_keywords(self, word: str) -> None:
+        assert tok(word) == [(word, word)]
+
     def test_program_not_var_name(self) -> None:
         types = [t for t, _ in tok("program")]
         assert "NAME" not in types

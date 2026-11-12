@@ -1,0 +1,24 @@
+# A constraint entry names its trait through scope, so a bare, a qualified, a
+# renamed `use` and an imported-and-renamed spelling all reach the same builtin
+# traits; each bound is enforced in the body exactly as before.
+import std/value
+import std/value::{Hashable as Hash}
+use value::Eq as Equal
+
+def same-bare[T]{Eq[T]}(a: T, b: T) -> bool = a == b
+
+def same-qualified[T]{value::Eq[T]}(a: T, b: T) -> bool = a == b
+
+def same-used[T]{Equal[T]}(a: T, b: T) -> bool = a == b
+
+def has-key[K, V]{Hash[K]}(d: dict[K, V], key: K) -> bool = key in d
+
+def has-key-qualified[K, V]{value::Hashable[K]}(d: dict[K, V], key: K) -> bool = key in d
+
+program def main(n: int) -> unit =
+  let d = {1: "one", 2: "two"}
+  print(same-bare(n, 1))
+  print(same-qualified("a", "a"))
+  print(same-used([n], [1]))
+  print(has-key(d, n))
+  print(has-key-qualified(d, n + 1))

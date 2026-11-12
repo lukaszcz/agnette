@@ -89,6 +89,7 @@ from agnette.agl.syntax.nodes import (
     StringLit,
     Template,
     TextSegment,
+    TraitDef,
     Try,
     TypeAlias,
     TypeApply,
@@ -147,6 +148,7 @@ type SyntaxNode = (
     | EnumDef
     | ExceptionDef
     | TypeAlias
+    | TraitDef
     | FuncDef
     | Constraint
     | BuiltinVarDecl
@@ -248,7 +250,6 @@ _WALKERS.update(
             DecimalT,
             UnitT,
             ScopeSegment,
-            Constraint,  # trait read by constraint_bridge, not resolved as a type
             InfixDecl,
             UnitLit,
             IntLit,
@@ -404,6 +405,18 @@ def _walk_type_alias(node: TypeAlias, callback: Callback) -> None:
     for scope_segment in node.scope_path:
         walk(scope_segment, callback)
     walk(node.type_expr, callback)
+
+
+def _walk_constraint(node: Constraint, callback: Callback) -> None:
+    walk(node.trait, callback)
+
+
+def _walk_trait_def(node: TraitDef, callback: Callback) -> None:
+    _walk_attributes(node.attributes, callback)
+    for scope_segment in node.scope_path:
+        walk(scope_segment, callback)
+    for trait in node.extends:
+        walk(trait, callback)
 
 
 def _walk_func_def(node: FuncDef, callback: Callback) -> None:
@@ -691,6 +704,8 @@ _walks(VariantRef, _walk_variant_ref)
 _walks(EnumDef, _walk_enum_def)
 _walks(ExceptionDef, _walk_exception_def)
 _walks(TypeAlias, _walk_type_alias)
+_walks(TraitDef, _walk_trait_def)
+_walks(Constraint, _walk_constraint)
 _walks(FuncDef, _walk_func_def)
 _walks(BuiltinVarDecl, _walk_builtin_var_decl)
 _walks(ScopeRegion, _walk_scope_region)

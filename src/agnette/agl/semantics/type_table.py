@@ -38,14 +38,14 @@ import this module without a circular import. Those flags are one fixpoint per
 construction), cached on :class:`TypeTable` and invalidated whenever the
 table's declarations change. ``EQ`` backs ``=``/``!=`` (``comparable_types``);
 ``JSON_CONVERTIBLE`` backs :meth:`TypeTable.nominal_is_json_convertible`;
-``HASHABLE`` backs the ``Hashable`` constraint; ``EXTERN_KEYABLE`` backs
+``HASHABLE`` backs the ``Hashable`` trait; ``EXTERN_KEYABLE`` backs
 :func:`is_extern_keyable`. :meth:`TypeTable.nominal_satisfies` takes the
-language-level ``ConstraintKind`` (``Eq``/``Hashable``) and maps it onto its
-``DataProperty``; the JSON/extern properties have no language-level
-constraint spelling, so their table methods use the fixpoint directly.
+structural ``BuiltinTrait`` (``Eq``/``Hashable``) and maps it onto its
+``DataProperty``; the JSON/extern properties have no builtin-trait spelling,
+so their table methods use the fixpoint directly.
 
 :func:`satisfies` checks a structural constraint (``Eq``/``Hashable``, see
-``agnette.agl.constraints``) against a type variable's in-scope bounds, or open-world
+``agnette.agl.builtin_traits``) against a type variable's in-scope bounds, or open-world
 mode (``bounds is None``, what :meth:`TypeTable.nominal_reaches_non_data`
 uses) where a type variable, the bottom type, and an unresolved inference
 variable all count as satisfied. Its nominal case consults the same
@@ -77,7 +77,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, assert_never, cast
 
-from agnette.agl.constraints import ConstraintBounds, ConstraintKind
+from agnette.agl.builtin_traits import BuiltinTrait, ConstraintBounds
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.reserved_nominals import (
     NO_DECL_ID,
@@ -197,8 +197,8 @@ def method_receiver_match(method: MethodDef, owner: Type) -> TypeTemplateMatch |
 class DataProperty(enum.Enum):
     """One declaration-level structural property computed by the shared fixpoint.
 
-    ``EQ``/``HASHABLE`` back the language-level ``Eq``/``Hashable``
-    constraints (``agnette.agl.constraints.ConstraintKind``); ``JSON_CONVERTIBLE``
+    ``EQ``/``HASHABLE`` back the builtin ``Eq``/``Hashable`` traits
+    (``agnette.agl.builtin_traits.BuiltinTrait``); ``JSON_CONVERTIBLE``
     backs ``as json``/``as text`` and every wire boundary; ``EXTERN_KEYABLE``
     backs extern signatures. Each has its own :class:`LeafPolicy` in
     :data:`LEAF_POLICIES`. The shared fixpoint itself
@@ -243,7 +243,7 @@ class LeafPolicy:
 
 
 #: ``Hashable`` with its implication (``Eq``) already applied.
-_HASHABLE_CLOSED = frozenset({ConstraintKind.HASHABLE, ConstraintKind.EQ})
+_HASHABLE_CLOSED = frozenset({BuiltinTrait.HASHABLE, BuiltinTrait.EQ})
 _NO_BOUNDS: ConstraintBounds = MappingProxyType({})
 
 
@@ -255,7 +255,7 @@ def dict_key_is_hashable(
     *assume_ok* — see :attr:`LeafPolicy.dict_key_ok`.
     """
     bounds = {p: _HASHABLE_CLOSED for p in assume_ok} if assume_ok else _NO_BOUNDS
-    return satisfies(key, ConstraintKind.HASHABLE, table, bounds)
+    return satisfies(key, BuiltinTrait.HASHABLE, table, bounds)
 
 
 def dict_key_is_hashable_assuming_type_vars(
@@ -311,17 +311,17 @@ LEAF_POLICIES: Mapping[DataProperty, LeafPolicy] = MappingProxyType(
 )
 
 
-_KIND_PROPERTIES: Mapping[ConstraintKind, DataProperty] = MappingProxyType(
-    {ConstraintKind.EQ: DataProperty.EQ, ConstraintKind.HASHABLE: DataProperty.HASHABLE}
+_KIND_PROPERTIES: Mapping[BuiltinTrait, DataProperty] = MappingProxyType(
+    {BuiltinTrait.EQ: DataProperty.EQ, BuiltinTrait.HASHABLE: DataProperty.HASHABLE}
 )
 
 
-def _constraint_kind_to_data_property(kind: ConstraintKind) -> DataProperty:
-    """Map a language-level constraint kind onto its declaration-flags property.
+def _trait_data_property(kind: BuiltinTrait) -> DataProperty:
+    """Map a structural builtin trait onto its declaration-flags property.
 
-    The single place ``ConstraintKind`` (``Eq``/``Hashable``) is translated to
+    The single place ``BuiltinTrait`` (``Eq``/``Hashable``) is translated to
     a :class:`DataProperty`; ``JSON_CONVERTIBLE`` and ``EXTERN_KEYABLE``
-    have no language-level constraint spelling.
+    have no builtin-trait spelling.
     """
     return _KIND_PROPERTIES[kind]
 
@@ -1864,24 +1864,24 @@ class TypeTable:
     def nominal_satisfies(
         self,
         handle: RecordType | EnumType | ExceptionType,
-        kind: ConstraintKind,
+        kind: BuiltinTrait,
         bounds: ConstraintBounds | None,
     ) -> bool:
         """Return ``True`` if *handle* satisfies *kind* (cycle-safe; see :func:`satisfies`).
 
         *kind* maps onto its :class:`~agnette.agl.semantics.type_table.DataProperty`
-        (:func:`_constraint_kind_to_data_property`); see
+        (:func:`_trait_data_property`); see
         :meth:`_nominal_satisfies_property` for the shared declaration-flag walk.
         """
         result = self._nominal_satisfies_property(
             handle,
-            _constraint_kind_to_data_property(kind),
+            _trait_data_property(kind),
             lambda arg: satisfies(arg, kind, self, bounds),
         )
         # Only registered declarations can acquire later exception descendants.
         if (
             result
-            and kind is ConstraintKind.HASHABLE
+            and kind is BuiltinTrait.HASHABLE
             and handle not in self._hashable_proofs
             and handle.decl_id in self._defs
             and not contains_type_var(handle)
@@ -1903,7 +1903,7 @@ class TypeTable:
         every type variable *handle* mentions is assumed to satisfy ``Eq``
         since none is in scope here.
         """
-        return not self.nominal_satisfies(handle, ConstraintKind.EQ, None)
+        return not self.nominal_satisfies(handle, BuiltinTrait.EQ, None)
 
     def nominal_is_json_convertible(self, handle: RecordType | EnumType | ExceptionType) -> bool:
         """Return ``True`` if *handle* has a JSON representation.
@@ -2586,7 +2586,7 @@ def _first_bad_dict_key(t: Type, table: TypeTable, assume_ok: frozenset[str]) ->
 
 
 def satisfies(
-    t: Type, kind: ConstraintKind, table: TypeTable, bounds: ConstraintBounds | None
+    t: Type, kind: BuiltinTrait, table: TypeTable, bounds: ConstraintBounds | None
 ) -> bool:
     """Return ``True`` if a value of type ``t`` satisfies *kind*, given in-scope ``bounds``.
 
@@ -2603,7 +2603,7 @@ def satisfies(
     the bound is deferred to wherever the type is actually instantiated),
     and otherwise only a type variable does, and only when ``bounds`` states
     *kind* for its name (``bounds`` are implication-closed, see
-    :func:`~agnette.agl.constraints.close_constraints`).
+    :func:`~agnette.agl.builtin_traits.close_constraints`).
     """
     match t:
         case TypeVarType():
@@ -2613,10 +2613,10 @@ def satisfies(
         case FunctionType() | UnitType():
             return False
         case ArrayType():
-            return kind is ConstraintKind.EQ and satisfies(t.elem, kind, table, bounds)
+            return kind is BuiltinTrait.EQ and satisfies(t.elem, kind, table, bounds)
         case DictType():
             return (
-                kind is ConstraintKind.EQ
+                kind is BuiltinTrait.EQ
                 and satisfies(t.key, kind, table, bounds)
                 and satisfies(t.value, kind, table, bounds)
             )
@@ -2648,8 +2648,8 @@ def comparable_types(left: Type, right: Type, table: TypeTable, bounds: Constrai
     empty), never open-world mode.
     """
     return (
-        satisfies(left, ConstraintKind.EQ, table, bounds)
-        and satisfies(right, ConstraintKind.EQ, table, bounds)
+        satisfies(left, BuiltinTrait.EQ, table, bounds)
+        and satisfies(right, BuiltinTrait.EQ, table, bounds)
         and (
             same_comparison_type(left, right)
             or _nominal_widens(table, left, right)

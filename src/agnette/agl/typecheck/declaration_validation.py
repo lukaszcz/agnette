@@ -25,7 +25,7 @@ from agnette.agl.syntax.nodes import (
     Item,
     Program,
     RecordDef,
-    TypeAlias,
+    ScopedDeclaration,
     scope_names,
     static_items,
 )
@@ -71,7 +71,7 @@ def _declaration_inventory(program: Program) -> _DeclarationInventory:
         scoped_names.add((*path, item.name))
         if isinstance(item, FuncDef):
             functions.append(item)
-        elif not isinstance(item, TypeAlias):
+        elif isinstance(item, (RecordDef, EnumDef, ExceptionDef)):
             types.append((item, path))
         if item.is_builtin:
             builtins.append((path, item.name, item.span))
@@ -424,21 +424,21 @@ def _module_visit_order(module_id: ModuleId, entry_id: ModuleId) -> tuple[bool, 
 
 def is_bare_declaration(
     item: Item,
-) -> TypeGuard[RecordDef | EnumDef | ExceptionDef | TypeAlias | FuncDef]:
+) -> TypeGuard[ScopedDeclaration]:
     """Whether *item* is one of the AST kinds sharing the bare-declaration name space.
 
-    A record/enum/exception/alias type and a def share one name space within
-    the declaration's scope path (see :func:`is_builtin_bare_declaration`).
+    A record/enum/exception/alias type, a trait and a def share one name space
+    within the declaration's scope path (see :func:`is_builtin_bare_declaration`).
     """
-    return isinstance(item, (RecordDef, EnumDef, ExceptionDef, TypeAlias, FuncDef))
+    return isinstance(item, ScopedDeclaration)
 
 
 def is_builtin_bare_declaration(
     item: Item,
-) -> TypeGuard[RecordDef | EnumDef | ExceptionDef | TypeAlias | FuncDef]:
-    """Whether *item* is a builtin type or builtin def sharing the bare-declaration namespace.
+) -> TypeGuard[ScopedDeclaration]:
+    """Whether *item* is a builtin type, trait or def sharing the bare-declaration namespace.
 
-    A ``builtin`` type (record/enum/exception/alias) and a ``builtin def``
+    A ``builtin`` type (record/enum/exception/alias), ``builtin trait`` and ``builtin def``
     share one name space within the declaration's scope path. A ``builtin
     var`` is neither, and is excluded. This lets a builtin method coexist with
     the root builtin it dispatches to while retaining one declaration per

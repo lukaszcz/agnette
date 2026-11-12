@@ -1,0 +1,4 @@
+trait Show[A]
+
+program def main() -> unit =
+  print(Show())

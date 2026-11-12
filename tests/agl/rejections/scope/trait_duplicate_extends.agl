@@ -1,0 +1,6 @@
+trait Show[A]
+
+trait Show2[A] extends Show[A], Show[A]
+
+program def main() -> unit =
+  print("unreachable")

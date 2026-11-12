@@ -15,6 +15,7 @@ _ROOT_DECLARATIONS = (
     syntax.EnumDef,
     syntax.ExceptionDef,
     syntax.TypeAlias,
+    syntax.TraitDef,
     syntax.BuiltinVarDecl,
     syntax.InfixDecl,
     syntax.ImportDecl,

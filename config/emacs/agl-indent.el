@@ -121,7 +121,7 @@ which is what `agl--block-opener-keyword-p' checks.")
 end-of-line anchor.")
 
 (defconst agl--declaration-keyword-re
-  (regexp-opt '("def" "record" "enum" "exception" "type" "extern"
+  (regexp-opt '("def" "record" "enum" "exception" "type" "trait" "extern"
                 "builtin" "program" "import" "use" "export" "scope"
                 "infixl" "infixr"))
   "Regexp matching a keyword that declares a module item.

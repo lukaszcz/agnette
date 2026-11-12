@@ -1,0 +1,8 @@
+scope Kit
+  trait Eq[A]
+end Kit
+
+builtin trait Hashable[A] extends Kit::Eq[A]
+
+program def main() -> unit =
+  ()

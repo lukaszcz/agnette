@@ -243,6 +243,11 @@ class TestPlainMultiline:
         output = drive_plain("record R\n  x: int\n")
         assert "R declared" in output
 
+    def test_trait_declaration_is_acknowledged(self) -> None:
+        output = drive_plain("trait Show[A]\n\n")
+        assert "Show declared" in output
+        assert ": error:" not in output.lower()
+
     def test_blank_continuation_line_force_submits_incomplete(self) -> None:
         output = drive_plain("enum E\n\n")
         assert "declared" not in output

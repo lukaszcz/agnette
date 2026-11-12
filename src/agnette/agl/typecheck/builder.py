@@ -55,6 +55,7 @@ from contextlib import AbstractContextManager, ExitStack
 from dataclasses import replace
 from typing import NamedTuple, cast
 
+from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.scope.symbols import AttributeFacts, field_facts
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
@@ -84,6 +85,7 @@ from agnette.agl.syntax.nodes import (
     VariantRef,
     scope_names,
     scoped_public_name,
+    static_trait_items,
     static_type_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
@@ -98,6 +100,7 @@ from agnette.agl.typecheck.builtin_contracts import (
     BUILTIN_ENUM_CONTRACTS,
     BUILTIN_EXCEPTION_CONTRACTS,
     BUILTIN_RECORD_CONTRACTS,
+    BUILTIN_TRAIT_CONTRACTS,
     BuiltinTypeContract,
     contract_for_typedef,
 )
@@ -334,6 +337,7 @@ class _TypeBuilder:
         captured owner parameters; phase 2 reconciles them. Exceptions are
         never generic.
         """
+        self._validate_builtin_traits(program)
         for item in self._static_type_items(program.body.items):
             if isinstance(item, RecordDef):
                 self._register_name(
@@ -396,6 +400,28 @@ class _TypeBuilder:
                 )
                 if item.is_builtin:
                     self._builtin_alias_defs[item.name] = item
+
+    def _validate_builtin_traits(self, program: Program) -> None:
+        """Reject a ``builtin trait`` that is no host trait, or whose shape differs.
+
+        The shape is the host contract (``BUILTIN_TRAIT_CONTRACTS``): its
+        arity, and ``extends`` entries that *resolve* to exactly its
+        supertraits, however they are spelled.
+        """
+        for item in static_trait_items(program.body.items):
+            if not item.is_builtin:
+                continue
+            known = builtin_trait_of(item)
+            if known is None:
+                raise AglTypeError(f"Unknown builtin trait '{item.name}'.", span=item.span)
+            contract = BUILTIN_TRAIT_CONTRACTS[known]
+            supertraits = [self._env.selected_builtin_trait(entry) for entry in item.extends]
+            if len(item.type_params) != contract.arity or set(supertraits) != contract.supertraits:
+                raise AglTypeError(
+                    f"Builtin trait '{item.name}' must have {contract.arity} type parameter(s) "
+                    f"and extend {sorted(t.value for t in contract.supertraits) or 'nothing'}.",
+                    span=item.span,
+                )
 
     def inline_member_ids(self) -> frozenset[int]:
         """The declaration ids of this module's inline enum members."""

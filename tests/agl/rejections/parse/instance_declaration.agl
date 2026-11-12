@@ -1,0 +1,6 @@
+trait Show[A]
+
+instance Show[int]
+
+program def main() -> unit =
+  print("unreachable")

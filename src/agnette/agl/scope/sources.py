@@ -116,13 +116,12 @@ from agnette.agl.scope.type_owners import TypeOwnerIndex, is_current, root_type_
 from agnette.agl.scope.uses import UseReader
 from agnette.agl.syntax.nodes import (
     EnumDef,
-    ExceptionDef,
     Program,
     QualifierAnchor,
     QualifierChain,
     QualifierSegment,
-    RecordDef,
     TypeAlias,
+    TypeNamespaceDeclaration,
     UseDecl,
     VariantRef,
 )
@@ -242,9 +241,7 @@ class SourcesHost(Protocol):
     _module_id: ModuleId
     _program: Program
     _import_env: ImportEnv
-    _all_public_types: dict[
-        tuple[ModuleId, NameAtom], RecordDef | EnumDef | ExceptionDef | TypeAlias
-    ]
+    _all_public_types: dict[tuple[ModuleId, NameAtom], TypeNamespaceDeclaration]
     _type_owners: TypeOwnerIndex
     _decl_info: dict[tuple[ModuleId, NameAtom], DeclInfo]
     _cross_module_constructor_refs: Mapping[tuple[ModuleId, NameAtom], ConstructorRef]
@@ -255,7 +252,7 @@ class SourcesHost(Protocol):
     _declarations: Mapping[DeclarationKey, BindingRef]
     _scope_entity_kinds: Mapping[DeclarationKey, str]
     _import_decl_scope_paths: Mapping[int, ScopePath]
-    _type_declarations: Sequence[tuple[RecordDef | EnumDef | ExceptionDef | TypeAlias, ScopePath]]
+    _type_declarations: Sequence[tuple[TypeNamespaceDeclaration, ScopePath]]
     _scoped_constructor_candidates: Mapping[tuple[ScopePath, str], Sequence[ConstructorRef]]
     _constructor_candidates: Mapping[str, Sequence[ConstructorRef]]
     _uses: UseReader
@@ -2019,7 +2016,7 @@ class ResolvedSources(ModuleSources):
         resolved: ModuleResolution,
         import_env: ImportEnv,
         *,
-        all_public_types: dict[QName, RecordDef | EnumDef | ExceptionDef | TypeAlias],
+        all_public_types: dict[QName, TypeNamespaceDeclaration],
         type_owners: TypeOwnerIndex,
         decl_info: dict[QName, DeclInfo],
         cross_module_constructor_refs: Mapping[QName, ConstructorRef],

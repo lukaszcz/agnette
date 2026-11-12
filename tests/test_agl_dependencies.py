@@ -79,7 +79,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
         (
             "ir",
             (
-                "agnette.agl.constraints",
+                "agnette.agl.builtin_traits",
                 "agnette.agl.ir",
                 "agnette.agl.modules.ids",
                 "agnette.agl.zones",
@@ -120,7 +120,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
             "scope",
             (
                 "agnette.agl.attributes",
-                "agnette.agl.constraints",
+                "agnette.agl.builtin_traits",
                 "agnette.agl.diagnostics",
                 "agnette.agl.artifact_cache",
                 "agnette.agl.infix",
@@ -137,7 +137,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
             "typecheck",
             (
                 "agnette.agl.attributes",
-                "agnette.agl.constraints",
+                "agnette.agl.builtin_traits",
                 "agnette.agl.diagnostics",
                 "agnette.agl.ir.ids",
                 "agnette.agl.ir.reserved_nominals",
@@ -156,7 +156,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
         (
             "semantics",
             (
-                "agnette.agl.constraints",
+                "agnette.agl.builtin_traits",
                 "agnette.agl.ir",
                 "agnette.agl.modules.ids",
                 "agnette.agl.self_validation",
@@ -167,7 +167,6 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
         (
             "syntax",
             (
-                "agnette.agl.constraints",
                 "agnette.agl.modules.ids",
                 "agnette.agl.syntax",
                 "agnette.agl.value_syntax",
@@ -326,7 +325,7 @@ def test_host_params_load_no_cli() -> None:
         ),
         ("artifact_storage.py", ()),
         ("keywords.py", ("agnette.util.ident",)),
-        ("constraints.py", ()),
+        ("builtin_traits.py", ()),
         ("warnings.py", ()),
         ("highlight/categories.py", ()),
     ],
@@ -357,7 +356,7 @@ def test_shared_leaves_sit_below_every_pass(leaf: str, allowed: tuple[str, ...])
 def test_ir_all_agnette_dependencies_are_explicit() -> None:
     """Keep the IR on its own data plus the canonical config-key data leaf."""
     allowed = (
-        "agnette.agl.constraints",
+        "agnette.agl.builtin_traits",
         "agnette.agl.ir",
         "agnette.agl.modules.ids",
         "agnette.agl.zones",

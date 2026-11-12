@@ -85,6 +85,7 @@ class AttributeTarget(enum.Enum):
     ENUM_MEMBER = "enum_member"
     EXCEPTION = "exception"
     TYPE_ALIAS = "type_alias"
+    TRAIT = "trait"
     BINDING = "binding"
     PARAM_BINDING = "param_binding"
     PARAM_PARAMETER = "param_parameter"

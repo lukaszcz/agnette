@@ -1,0 +1,4 @@
+builtin trait Hashable[A]
+
+program def main() -> unit =
+  ()

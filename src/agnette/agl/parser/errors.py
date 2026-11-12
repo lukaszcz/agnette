@@ -71,6 +71,7 @@ _STMT_STARTERS: frozenset[str] = frozenset(
         "ENUM",
         "RECORD",
         "TYPE",
+        "TRAIT",
         "_INDENT",
     }
 )

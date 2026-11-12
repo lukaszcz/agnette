@@ -1,0 +1,4 @@
+trait Show
+
+program def main() -> unit =
+  print("unreachable")

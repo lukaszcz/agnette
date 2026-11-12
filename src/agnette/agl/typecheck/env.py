@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from agnette.agl.typecheck.function_inference import FunctionSignatureRecord
     from agnette.agl.typecheck.references import References
 
-from agnette.agl.constraints import ConstraintBounds
+from agnette.agl.builtin_traits import BuiltinTrait, ConstraintBounds
 from agnette.agl.diagnostics import AglTypeError as AglTypeError
 from agnette.agl.diagnostics import CycleAlias, Diagnostic, alias_cycle_error
 from agnette.agl.ir.ids import NominalId
@@ -1608,6 +1608,11 @@ class TypeEnvironment:
         """
         selection = self._owner_declarations.get(selection_node_id(type_expr))
         return selection.key if isinstance(selection, DeclarationSelection) else None
+
+    def selected_builtin_trait(self, type_expr: NameT | AppliedT) -> BuiltinTrait | None:
+        """Return the builtin trait scope selected for *type_expr*'s name, if it selected one."""
+        selection = self._owner_declarations.get(selection_node_id(type_expr))
+        return selection.builtin_trait if isinstance(selection, DeclarationSelection) else None
 
     def _selected_key(self, node_id: int) -> DeclKey | None:
         """Return the declaration scope selected under *node_id*, if any.
