@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from agnette.agl.modules.ids import ModuleId
-from agnette.agl.scope.instance_keys import declaration_name
+from agnette.agl.scope.instance_keys import declaration_name, display_name
 from agnette.agl.scope.symbols import ModuleResolution
 from agnette.agl.semantics.instances import first_paterson_violation, heads_overlap
 from agnette.agl.semantics.type_table import DeclKey, InstanceDef
@@ -24,18 +24,16 @@ from agnette.agl.typecheck.env import AglTypeError, TypeEnvironment
 from agnette.agl.typecheck.function_inference import resolve_constraints
 
 
-def instance_header(
-    env: TypeEnvironment, mid: ModuleId, item: InstanceDeclaration, name: str
-) -> InstanceDef:
+def instance_header(env: TypeEnvironment, mid: ModuleId, item: InstanceDeclaration) -> InstanceDef:
     """Resolve *item*'s head and context, rejecting an ill-formed instance.
 
-    *name* is its declaration name (:func:`~agnette.agl.scope.instance_keys.declaration_name`),
-    by which diagnostics refer to it.
+    Diagnostics refer to it by :func:`~agnette.agl.scope.instance_keys.display_name`.
 
     The head is a user trait's application, with every type parameter occurring in it. The
     context obeys the Paterson conditions against the head, which guarantees that resolving
     an instance's context terminates.
     """
+    name = display_name(item)
     type_vars = frozenset(item.type_params)
     head = env.resolve_type_expr(item.head, span=item.head.span, type_vars=type_vars)
     if not isinstance(head, TraitType):
@@ -71,7 +69,7 @@ def instance_header(
             span=item.constraints[violation.entry].span,
         )
     return InstanceDef(
-        name=name,
+        name=declaration_name(item),
         module_id=mid,
         scope_path=scope_names(item.scope_path),
         decl_node_id=item.node_id,
@@ -79,6 +77,7 @@ def instance_header(
         context=context,
         head=head,
         is_named=item.is_named,
+        display_name=name,
     )
 
 
@@ -115,7 +114,7 @@ def prepare_module_instances(
         if other.declaration_key in superseding and other.decl_node_id not in current:
             table.supersede_instance(other)
     for item in items:
-        instance = instance_header(env, mid, item, declaration_name(item))
+        instance = instance_header(env, mid, item)
         for other in table.instances_of(instance.head.decl_id):
             if (
                 other.module_id == mid
@@ -123,7 +122,7 @@ def prepare_module_instances(
                 and heads_overlap(instance.head, other.head)
             ):
                 raise AglTypeError(
-                    f"The instance '{instance.name}' overlaps '{other.name}' in "
+                    f"The instance '{instance.display_name}' overlaps '{other.display_name}' in "
                     f"this module: '{instance.head!r}' and '{other.head!r}' can match the "
                     "same type.",
                     span=item.span,

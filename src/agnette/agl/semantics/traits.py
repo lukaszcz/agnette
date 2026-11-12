@@ -15,7 +15,12 @@ needs, and :func:`solve_goal` resolves it in the order below:
    Every type-variable leaf, bare or nested, is solved by the givens;
 3. the givens, by exact match on the arguments. A builtin trait's evidence is
    erased or determined by the type, so any path to it solves the goal; two
-   distinct paths to a user trait (a supertrait diamond) are an ambiguity.
+   distinct paths to a user trait (a supertrait diamond) are an ambiguity;
+4. the visible instances of a user trait, by one-way matching of their heads
+   (:func:`~agnette.agl.semantics.instances.match_head`). Exactly one solves the goal
+   if its context goals, solved the same way, are. None is no solution, several an
+   ambiguity: overlap is never resolved by specificity. Givens come first, so a
+   declaration's own constraint beats an instance.
 
 :func:`goal_may_hold` is the same resolution for a caller that may defer on
 unknown arguments. A builtin trait is the declaration the table indexes for it
@@ -27,14 +32,17 @@ through the standard library's declaration.
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.semantics.instances import match_head
 from agnette.agl.semantics.type_table import (
     ConstraintSpec,
     DeclId,
+    DeclKey,
+    InstanceDef,
     SuperStep,
     TraitDef,
     TraitMember,
@@ -60,8 +68,10 @@ __all__ = [
     "GoalFailure",
     "Given",
     "Givens",
+    "InstanceUse",
     "Solved",
     "SuperStep",
+    "Unsolved",
     "builtin_goal",
     "decodable",
     "entailed_entries",
@@ -161,10 +171,34 @@ class GoalFailure(enum.Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class InstanceUse:
+    """An instance applied to a goal: its context goals, each with how it was solved."""
+
+    instance: InstanceDef
+    context: tuple[tuple[TraitType, Solved], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Solved:
-    """A solved goal: ``given`` is the one that solves it, ``None`` when derived."""
+    """A solved goal: by the ``given`` that provides it, by ``instance``, or derived (neither)."""
 
     given: Given | None
+    instance: InstanceUse | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Unsolved:
+    """Why a goal has no solution.
+
+    ``goal`` is the goal that failed: a context goal of an instance, when that is what
+    failed, then ``via`` is the chain of instances from the original goal down to it.
+    ``candidates`` are the visible instances that matched, when they are what is ambiguous.
+    """
+
+    failure: GoalFailure
+    goal: TraitType
+    candidates: tuple[InstanceDef, ...] = ()
+    via: tuple[InstanceDef, ...] = ()
 
 
 #: What a derived goal resolves to.
@@ -248,13 +282,19 @@ def _providing(goal: TraitType, candidates: Iterable[Given]) -> tuple[Given, ...
     )
 
 
-def solve_goal(goal: TraitType, table: TypeTable, givens: Givens) -> Solved | GoalFailure:
-    """Resolve *goal* against the builtin derivation and *givens* (see the module docstring).
+def solve_goal(
+    goal: TraitType,
+    table: TypeTable,
+    givens: Givens,
+    visible: Container[DeclKey] = frozenset(),
+) -> Solved | Unsolved:
+    """Resolve *goal* against the builtin derivation, *givens* and the *visible* instances.
 
-    A bare type variable is never derived: it is ``Decodable`` exactly by a given.
+    *visible* are the declaration keys of the instances that are candidates (see the module
+    docstring). A bare type variable is never derived: it is ``Decodable`` exactly by a given.
     """
     if any(contains_inference_var(arg) for arg in goal.type_args):
-        return GoalFailure.UNKNOWN
+        return Unsolved(GoalFailure.UNKNOWN, goal)
     kind = table.builtin_trait_kind(goal)
     if kind is not None:
         argument = goal.type_args[0]
@@ -266,17 +306,44 @@ def solve_goal(goal: TraitType, table: TypeTable, givens: Givens) -> Solved | Go
         if derived:
             return DERIVED
     matches = _providing(goal, givens.entries)
-    if not matches:
-        return GoalFailure.UNSATISFIED
-    if len(matches) > 1 and kind is None:
-        return GoalFailure.AMBIGUOUS
-    return Solved(min(matches, key=_given_order))
+    if matches:
+        if len(matches) > 1 and kind is None:
+            return Unsolved(GoalFailure.AMBIGUOUS, goal)
+        return Solved(min(matches, key=_given_order))
+    if kind is not None:
+        return Unsolved(GoalFailure.UNSATISFIED, goal)
+    return _solve_by_instance(goal, table, givens, visible)
+
+
+def _solve_by_instance(
+    goal: TraitType, table: TypeTable, givens: Givens, visible: Container[DeclKey]
+) -> Solved | Unsolved:
+    """Solve the user-trait *goal* by the one visible instance whose head matches it."""
+    matched = [
+        (instance, bindings)
+        for instance in table.instances_of(goal.decl_id)
+        if instance.declaration_key in visible
+        and (bindings := match_head(instance.head, instance.type_params, goal)) is not None
+    ]
+    if not matched:
+        return Unsolved(GoalFailure.UNSATISFIED, goal)
+    if len(matched) > 1:
+        return Unsolved(GoalFailure.AMBIGUOUS, goal, candidates=tuple(i for i, _ in matched))
+    instance, bindings = matched[0]
+    context = []
+    for spec in instance.context:
+        required = substitute(spec.trait, bindings)
+        result = solve_goal(required, table, givens, visible)
+        if isinstance(result, Unsolved):
+            return replace(result, via=(instance, *result.via))
+        context.append((required, result))
+    return Solved(None, InstanceUse(instance, tuple(context)))
 
 
 def goal_may_hold(goal: TraitType, table: TypeTable, givens: Givens) -> bool:
     """Whether *goal* is solved, or still awaits an unsolved argument that may solve it."""
     result = solve_goal(goal, table, givens)
-    return result is GoalFailure.UNKNOWN or isinstance(result, Solved)
+    return isinstance(result, Solved) or result.failure is GoalFailure.UNKNOWN
 
 
 def fixing_type_vars(goal: TraitType, table: TypeTable, givens: Givens) -> tuple[str, ...]:
@@ -292,7 +359,7 @@ def fixing_type_vars(goal: TraitType, table: TypeTable, givens: Givens) -> tuple
         name
         for name in sorted(free_type_vars(goal))
         if isinstance(
-            solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens), GoalFailure
+            solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens), Unsolved
         )
     )
     if not lacking:

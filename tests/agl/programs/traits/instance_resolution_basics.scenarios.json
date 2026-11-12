@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {"name": "direct_calls_resolve_by_type", "params": {"mode": "direct"},
+     "expect": {"stdout": "i1\nta\n(1,2)\ngreen\n"}},
+    {"name": "generic_functions_pass_evidence_through_their_givens", "params": {"mode": "generic"},
+     "expect": {"stdout": "<i2>\n<tb>\ni3+tc\ni4|<i4>\n"}},
+    {"name": "values_and_higher_order_uses", "params": {"mode": "values"},
+     "expect": {"stdout": "i5\n[\"i1\", \"i2\"]\nred\n"}},
+    {"name": "holes_resolve_through_instances", "params": {"mode": "holes"},
+     "expect": {"stdout": "i6+td\n<i7>\nte\n"}},
+    {"name": "several_traits_and_results_feed_goals", "params": {"mode": "sized"},
+     "expect": {"stdout": "4\ni2\n"}}
+  ]
+}

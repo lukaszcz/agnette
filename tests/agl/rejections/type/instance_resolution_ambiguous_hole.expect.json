@@ -1,0 +1,1 @@
+{"module_roots": ["program_modules/traits/instance_resolution"], "diagnostic": {"line": 6, "message_contains": ["Show[int]", "ambiguous", "rival-int"]}}

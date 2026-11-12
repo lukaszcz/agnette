@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 8, "message_contains": ["display", "Show[B]", "does not hold", "Add", "{Show[B]}", "::{"]}}
+{"diagnostic": {"line": 8, "message_contains": ["display", "Show[B]", "no instance", "Add", "{Show[B]}", "::{"]}}

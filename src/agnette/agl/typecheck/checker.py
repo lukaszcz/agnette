@@ -79,12 +79,19 @@ from agnette.agl.scope.symbols import (
     immutable_assignment_message,
 )
 from agnette.agl.self_validation import self_validation_enabled
-from agnette.agl.semantics.evidence import EvidenceTerm, ExplicitEv, evidence_term, takes_evidence
+from agnette.agl.semantics.evidence import (
+    EvidenceTerm,
+    ExplicitEv,
+    evidence_term,
+    instance_reads,
+    takes_evidence,
+)
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     ConstraintSpec,
     Givens,
     GoalFailure,
+    Unsolved,
     builtin_goal,
     decoding_obstacle,
     find_trait_member,
@@ -95,6 +102,7 @@ from agnette.agl.semantics.traits import (
 )
 from agnette.agl.semantics.type_table import (
     OPTION_TYPE_DEF,
+    InstanceDef,
     MethodDef,
     TypeTable,
     cast_classification,
@@ -319,9 +327,16 @@ def _builtin_method_receiver_key(receiver_type: RecordType | EnumType) -> _Built
     return NominalId(receiver_type.decl_id)
 
 
-def _method_declaration_name(method: MethodDef) -> str:
-    """Return a method declaration's qualified source spelling."""
-    return spell_declaration(method.module_id, (*method.scope_path, method.name))
+def _declaration_name(declaration: MethodDef | InstanceDef, reader: Reader) -> str:
+    """Spell a method or instance declaration as *reader* would write it.
+
+    An unnamed instance is spelled as written (``display_name``).
+    """
+    if isinstance(declaration, InstanceDef) and not declaration.is_named:
+        return declaration.display_name
+    return spell_declaration(
+        declaration.module_id, (*declaration.scope_path, declaration.name), reader=reader
+    )
 
 
 def _no_member(obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
@@ -428,59 +443,72 @@ def _evidence_occurrence(callee: Expr) -> tuple[str, tuple[int, ...]]:
             return "", ()
 
 
-#: What follows ``needs '<goal>'`` for each way a goal can fail.
-_GOAL_FAILURE_DETAIL: Mapping[GoalFailure, str] = {
-    GoalFailure.UNKNOWN: "but a type in it is not known yet; annotate, or use '::[…]'.",
-    GoalFailure.AMBIGUOUS: "which the givens provide along several supertrait paths.",
-    GoalFailure.UNSATISFIED: "which does not hold.",
-}
+def _constraint_hint(entries: Iterable[str]) -> str:
+    """The clause advising to add *entries* to the enclosing declaration's constraint block."""
+    names = ", ".join(sorted(set(entries)))
+    return f"Add '{{{names}}}' to the enclosing declaration's constraint block"
+
+
+def _builtin_goal_detail(
+    failed: TraitType, failure: GoalFailure, table: TypeTable, givens: Givens
+) -> str:
+    """Why the builtin-trait goal *failed* has no solution, and how the givens could provide it."""
+    unknown = failure is GoalFailure.UNKNOWN
+    detail = (
+        "but a type in it is not known yet; annotate, or use '::[…]'."
+        if unknown
+        else "which does not hold."
+    )
+    hints = [f"{failed.name}[{name}]" for name in fixing_type_vars(failed, table, givens)]
+    if (
+        not unknown
+        and table.builtin_trait_kind(failed) is BuiltinTrait.DECODABLE
+        and (obstacle := decoding_obstacle(failed.type_args[0], table, givens)) is not None
+    ):
+        detail = f"{detail[:-1]}: {obstacle.clause}."
+        hints.extend(f"{trait.value}[{name}]" for trait, name in obstacle.missing)
+    return f"{detail} {_constraint_hint(hints)}." if hints else detail
 
 
 def _goal_failure_message(
     goal: TraitType,
-    failure: GoalFailure,
+    unsolved: Unsolved,
     subject: str,
     table: TypeTable,
     givens: Givens,
     *,
     hole: bool,
+    reader: Reader,
 ) -> str:
     """Describe why *goal* has no solution at the operation named *subject*.
 
-    A user trait's goal can be repaired by explicit evidence: ``::{…}``, or, when the
-    failing entry is a ``_`` hole already written, an entry in its place.
-
-    A rigid type variable surviving to a zonked site can only be one of the
-    checked declaration's own type parameters, so when constraining those
-    would solve the goal the fix is to add the trait to that declaration's
-    constraint block, never the callee's.
+    *unsolved* is about the goal that failed: *goal* itself, or a context goal of the
+    instances in ``unsolved.via``, which the message then names. A builtin trait's goal
+    is repaired by constraining the checked declaration's own type parameters. A user
+    trait's goal can also be repaired by explicit evidence: ``::{…}``, or, when the failing
+    entry is a ``_`` hole already written, an entry in its place. It is solved by a
+    constraint or a visible instance.
     """
-    detail = _GOAL_FAILURE_DETAIL[failure]
-    user_trait = table.builtin_trait_kind(goal) is None
-    unsatisfied = failure is GoalFailure.UNSATISFIED
+    failure = unsolved.failure
+    failed = unsolved.goal
+    needs = f"{subject} needs '{goal!r}'"
+    if unsolved.via:
+        needs += f", through '{_declaration_name(unsolved.via[-1], reader)}'"
+        needs += f" which needs '{failed!r}'"
+    if table.builtin_trait_kind(failed) is not None:
+        return f"{needs}, {_builtin_goal_detail(failed, failure, table, givens)}"
     repair = "replace '_' with an explicit entry" if hole else "pass it with '::{…}'"
-    if user_trait:
-        # A user trait has no instances: a constraint spelling the goal, or explicit evidence,
-        # provides it; the goal's own variables are the declaration's, so it can be constrained.
-        hints = [repr(goal)] if unsatisfied and free_type_vars(goal) else []
-        if unsatisfied and not hints:
-            return f"{subject} needs '{goal!r}', which no constraint provides; {repair}."
-    else:
-        hints = [f"{goal.name}[{name}]" for name in fixing_type_vars(goal, table, givens)]
-    if (
-        unsatisfied
-        and table.builtin_trait_kind(goal) is BuiltinTrait.DECODABLE
-        and (obstacle := decoding_obstacle(goal.type_args[0], table, givens)) is not None
-    ):
-        detail = f"{detail[:-1]}: {obstacle.clause}."
-        hints.extend(f"{trait.value}[{name}]" for trait, name in obstacle.missing)
-    if hints:
-        bounds = ", ".join(sorted(set(hints)))
-        detail += f" Add '{{{bounds}}}' to the enclosing declaration's constraint block"
-        detail += f", or {repair}." if user_trait else "."
-    elif user_trait and failure is GoalFailure.AMBIGUOUS:
-        detail = f"{detail[:-1]}; {repair}."
-    return f"{subject} needs '{goal!r}', {detail}"
+    if failure is GoalFailure.AMBIGUOUS:
+        if unsolved.candidates:
+            names = ", ".join(_declaration_name(i, reader) for i in unsolved.candidates)
+            return (
+                f"{needs}, which is ambiguous: several visible instances match: {names}; {repair}."
+            )
+        return f"{needs}, which the givens provide along several supertrait paths; {repair}."
+    detail = f"but no instance matches '{failed!r}'"
+    if free_type_vars(failed):
+        return f"{needs}, {detail}. {_constraint_hint([repr(failed)])}, or {repair}."
+    return f"{needs}, {detail}; {repair}."
 
 
 @dataclass(frozen=True, slots=True)
@@ -1442,7 +1470,7 @@ class _Checker:
             expected=None,
             static_root=self._resolved.static_root,
         )
-        self._constant_bindings.require_acyclic_initialization()
+        self._constant_bindings.require_acyclic_initialization(instance_reads(self._evidence))
 
     # ------------------------------------------------------------------
     # Block and item dispatch
@@ -1646,7 +1674,7 @@ class _Checker:
                 tuple(spec.trait for spec in supertraits),
                 node_id=item.node_id,
                 span=item.span,
-                subject=f"instance '{instance.name}'",
+                subject=f"instance '{instance.display_name}'",
             )
         for member, signature in zip(item.members, signatures, strict=True):
             self._env.register_function_signature_by_node_id(member.node_id, signature)
@@ -2289,13 +2317,24 @@ class _Checker:
         # A variable outside *type_args* is the caller's own rigid one (a constraint
         # substituted through an applied owner): its goal is solved against the givens.
         mentioned = set().union(*(free_type_vars(spec.trait) for spec in constraints))
+        evidenced = set().union(
+            *(
+                free_type_vars(spec.trait)
+                for spec in constraints
+                if self._env.type_table.builtin_trait_kind(spec.trait) is None
+            )
+        )
         for name in sorted(mentioned & type_args.keys()):
             typ = type_args[name]
             if isinstance(typ, InferenceVarType):
                 engine.require_solved(
                     typ,
                     engine.origin(
-                        span, role=ConstraintRole.EXPECTED_RESULT, subject=subject, type_param=name
+                        span,
+                        role=ConstraintRole.EXPECTED_RESULT,
+                        subject=subject,
+                        type_param=name,
+                        evidence_entries=name in evidenced,
                     ),
                 )
         self._register_trait_goals(
@@ -2461,11 +2500,14 @@ class _Checker:
         """Solve one goal, or raise its (framed) error; record the evidence it takes."""
         table = self._env.type_table
         goal = slotted.goal
-        result = solve_goal(goal, table, givens)
-        if isinstance(result, GoalFailure):
+        result = solve_goal(goal, table, givens, self._resolved.reachable_declarations)
+        if isinstance(result, Unsolved):
             error = AglTypeError(
-                _goal_failure_message(goal, result, subject, table, givens, hole=slotted.hole),
+                _goal_failure_message(
+                    goal, result, subject, table, givens, hole=slotted.hole, reader=self._reader()
+                ),
                 span=span,
+                related=self._declaration_related(result.candidates),
             )
             raise self._frame_with_provenance(error, set(provenance))
         term = evidence_term(goal, result, table, givens)
@@ -5671,12 +5713,14 @@ class _Checker:
         candidates = self._env.type_table.method_candidates(obj_type, name)
         visible = self._visible_methods(candidates)
         if field_type is not None and visible:
-            declarations = ", ".join(_method_declaration_name(method) for method in visible)
+            declarations = ", ".join(
+                _declaration_name(method, self._reader()) for method in visible
+            )
             owner = self._field_owner_name(cast(RecordType | ExceptionType, obj_type), name)
             raise AglTypeError(
                 f"Field '{owner}::{name}' and visible method {declarations} are ambiguous.",
                 span=span,
-                related=self._method_declaration_related(visible),
+                related=self._declaration_related(visible),
             )
         if field_type is not None:
             return field_type
@@ -5684,11 +5728,13 @@ class _Checker:
         if len(visible) == 1:
             return visible[0]
         if visible:
-            declarations = ", ".join(_method_declaration_name(method) for method in visible)
+            declarations = ", ".join(
+                _declaration_name(method, self._reader()) for method in visible
+            )
             raise AglTypeError(
                 f"Member '{name}' of '{obj_type!r}' is ambiguous between {declarations}.",
                 span=span,
-                related=self._method_declaration_related(visible),
+                related=self._declaration_related(visible),
             )
         if candidates:
             raise AglTypeError(
@@ -5704,14 +5750,22 @@ class _Checker:
             if method.declaration_key in self._resolved.reachable_declarations
         )
 
-    def _method_declaration_related(
-        self, methods: Sequence[MethodDef]
+    def _reader(self) -> Reader:
+        """The module whose spelling diagnostics use."""
+        return Reader(self._module_id, self._resolved.declared_segments)
+
+    def _declaration_related(
+        self, declarations: Sequence[MethodDef | InstanceDef]
     ) -> tuple[tuple[str, SourceSpan], ...]:
-        """Return declaration locations for member-selection diagnostics."""
+        """Return declaration locations for member-selection and instance diagnostics."""
         return tuple(
-            (f"'{_method_declaration_name(method)}' is declared here", declaration_span)
-            for method in methods
-            if (declaration_span := self._declaration_spans.get(method.declaration_key)) is not None
+            (
+                f"'{_declaration_name(declaration, self._reader())}' is declared here",
+                declaration_span,
+            )
+            for declaration in declarations
+            if (declaration_span := self._declaration_spans.get(declaration.declaration_key))
+            is not None
         )
 
     def _field_owner_name(self, obj_type: RecordType | ExceptionType, name: str) -> str:
@@ -6701,7 +6755,7 @@ class _Checker:
                     owner,
                     enum_type,
                     span,
-                    reader=Reader(self._module_id, self._resolved.declared_segments),
+                    reader=self._reader(),
                 )
         return self._constructor_outside_enum(variant, enum_type, candidates, span)
 
@@ -6849,7 +6903,7 @@ class _Checker:
                 raise ambiguity.error(
                     slot.name,
                     self._slot_reference_span(match_site, slot),
-                    reader=Reader(self._module_id, self._resolved.declared_segments),
+                    reader=self._reader(),
                 )
         self._record_side_table_addition("slot_resolution", self._slot_resolution, slot.slot_id)
         self._slot_resolution[slot.slot_id] = binding
@@ -7049,7 +7103,12 @@ class _Checker:
         # Region finalization emits warnings out of source order; report them in it.
         warnings = sorted(self._warnings, key=_source_position)
         summaries = compute_references(
-            self._resolved, self._method_selections, self._slot_resolution, self._module_id
+            self._resolved,
+            self._method_selections,
+            self._evidence,
+            self._env.type_table,
+            self._slot_resolution,
+            self._module_id,
         )
         return CheckedModule(
             resolved=self._resolved,

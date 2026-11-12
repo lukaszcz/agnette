@@ -1967,7 +1967,7 @@ class ReplSession:
     def _classify(self, program: "Program") -> tuple[EntryKind, str | None]:
         """Classify the entry by its last item; return (kind, name)."""
         from agnette.agl.modules.ids import spell_scope_path
-        from agnette.agl.scope.instance_keys import declaration_name
+        from agnette.agl.scope.instance_keys import display_name
         from agnette.agl.syntax.nodes import (
             AssignStmt,
             Binder,
@@ -2000,8 +2000,8 @@ class ReplSession:
             # A shorthand declaration path names the member it declares, so the
             # echo shows the member the way its scope makes it reachable.
             if is_scoped_declaration(last):
-                return "declaration", scoped_public_name(last.scope_path, declaration_name(last))
-            return "declaration", declaration_name(last)
+                return "declaration", scoped_public_name(last.scope_path, display_name(last))
+            return "declaration", display_name(last)
         if isinstance(last, ScopeRegion):
             return "declaration", spell_scope_path(_region_path(last))
         # AssignStmt → "statement"

@@ -182,6 +182,7 @@ from agnette.agl.semantics.evidence import (
     InstanceEv,
     evidence_entries,
     given_entries,
+    instance_reads,
     type_var_leaves,
 )
 from agnette.agl.semantics.traits import ConstraintSpec, SuperStep
@@ -4833,10 +4834,12 @@ class _Lowerer:
 
         A module constant may name another constant of its own module in either
         source direction, so a binding or instance-value initializer runs once the
-        bindings and instances it reads at initialization have; the bodies of the
-        lambdas it holds and of a block instance's members are read only when called, so
-        they add no edge. Constant initializers have no effects to reorder; anything else
-        (an engine-setting write, a statement) keeps its position relative
+        bindings and instances it reads at initialization have, whether it spells them or
+        they are the implicitly resolved instances its occurrences evaluate; a block
+        instance likewise follows the instances that supply its supertrait evidence. The
+        bodies of the lambdas it holds and of a block instance's members are read only
+        when called, so they add no edge. Constant initializers have no effects to reorder;
+        anything else (an engine-setting write, a statement) keeps its position relative
         to its own kind through an edge onto the previous such item. Ties break
         on source position, so an independent item never moves.
 
@@ -4849,20 +4852,23 @@ class _Lowerer:
             for index, item in enumerate(items)
             if isinstance(item, (LetDecl, VarDecl, InstanceDeclaration))
         }
+        implicit = instance_reads(self._checked.evidence)
         deps: dict[int, set[int]] = {}
         previous_statement: int | None = None
         for index, item in enumerate(items):
             depends: set[int] = set()
-            if isinstance(item, (LetDecl, VarDecl, InstanceValueDef)):
-                depends = {
-                    positions[decl_node_id]
-                    for decl_node_id in self._binding_references.initialization_reads(item.value)
-                    if decl_node_id in positions
-                }
-            elif not isinstance(item, InstanceDeclaration):
+            if isinstance(item, (LetDecl, VarDecl)):
+                reads = self._binding_references.initialization_reads(item.value, implicit)
+            elif isinstance(item, InstanceDeclaration):
+                reads = self._binding_references.instance_reads(item.node_id, implicit)
+            else:
+                reads = frozenset()
                 if previous_statement is not None:
                     depends.add(previous_statement)
                 previous_statement = index
+            depends.update(
+                positions[decl_node_id] for decl_node_id in reads if decl_node_id in positions
+            )
             deps[index] = depends
         return toposort(range(len(items)), deps, key=lambda index: index)
 

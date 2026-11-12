@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "contexts_resolve_recursively", "params": {"mode": "nested"},
+     "expect": {"stdout": "[1;2;]\n[['a';];['b';'c';];]\nBox(Box(3))\n<1,['x';]>\n"}},
+    {"name": "recursive_types_resolve_their_own_instance", "params": {"mode": "recursive"},
+     "expect": {"stdout": "N(1 [N(2 []);.;])\n[N(1 [N(2 []);.;]);]\n"}},
+    {"name": "generic_callers_supply_the_context_from_their_givens", "params": {"mode": "generic"},
+     "expect": {"stdout": "[Box('q');]\nBox([8;])\nBox([<1,'r'>;])\n"}},
+    {"name": "dictionary_instance", "params": {"mode": "dict"},
+     "expect": {"stdout": "{[1;]}\n"}}
+  ]
+}

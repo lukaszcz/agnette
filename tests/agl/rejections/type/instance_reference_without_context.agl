@@ -7,7 +7,7 @@ instance show-int: Show[int]
 instance show-array[A]{Show[A]}: Show[array[A]]
   def show(x) = "b"
 
-def f() -> text = show-array.show([1])
+def f() -> text = show-array.show([true])
 
 program def main() -> unit =
   print("unreachable")

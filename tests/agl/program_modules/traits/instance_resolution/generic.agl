@@ -1,0 +1,7 @@
+import kit::*
+
+def twice[A]{Show[A]}(x: A) -> text = show(x) ++ show(x)
+
+def fixed() -> text = show(1)
+
+def labelled[A]{Label[A]}(x: A) -> text = label(x)

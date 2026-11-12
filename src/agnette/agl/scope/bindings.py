@@ -9,6 +9,8 @@ they cannot disagree about which binding a name names.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import BindingRef, ModuleResolution
 from agnette.agl.syntax.nodes import (
@@ -18,15 +20,17 @@ from agnette.agl.syntax.nodes import (
     Lambda,
     LetDecl,
     VarDecl,
-    VarRef,
     static_binding_node_id,
     static_instance_items,
     static_items,
 )
-from agnette.agl.syntax.visitor import walk
+from agnette.agl.syntax.visitor import node_id_of, walk
 from agnette.util.graph import sccs
 
 __all__ = ["ModuleBindingReferences"]
+
+_NO_READS: Mapping[int, frozenset[int]] = {}
+"""No occurrence evaluates an instance implicitly."""
 
 
 class ModuleBindingReferences:
@@ -42,6 +46,10 @@ class ModuleBindingReferences:
         }
         self.instances: dict[int, InstanceDef | InstanceValueDef] = {
             item.node_id: item for item in static_instance_items(resolved.program.body.items)
+        }
+        self._initialized: dict[int, LetDecl | VarDecl | InstanceDef | InstanceValueDef] = {
+            **self.declarations,
+            **self.instances,
         }
         self._source_order = {
             item.node_id: index
@@ -64,69 +72,95 @@ class ModuleBindingReferences:
         decl_node_id = self._own_declaration_id(node_id)
         return None if decl_node_id is None else self.declarations.get(decl_node_id)
 
-    def dependencies(self, expr: Expr) -> frozenset[int]:
+    def dependencies(
+        self, expr: Expr, implicit: Mapping[int, frozenset[int]] = _NO_READS
+    ) -> frozenset[int]:
         """Return the bindings and instances of this module that evaluating *expr* reads.
 
-        A lambda's body is not evaluated with it, so it reads nothing.
+        A reference reads the declaration it names, and an occurrence the instances its
+        evidence uses (*implicit*, by node id). A lambda's body is not evaluated with it, so
+        it reads nothing.
         """
-        references: list[VarRef] = []
+        occurrences: list[int] = []
         deferred: set[int] = set()
 
         def collect(node: object) -> None:
-            if isinstance(node, VarRef):
-                references.append(node)
-            elif isinstance(node, Lambda):
+            if isinstance(node, Lambda):
                 walk(node, collect_deferred)
+            elif (node_id := node_id_of(node)) is not None:
+                occurrences.append(node_id)
 
         def collect_deferred(node: object) -> None:
-            if isinstance(node, VarRef):
-                deferred.add(node.node_id)
+            if (node_id := node_id_of(node)) is not None:
+                deferred.add(node_id)
 
         walk(expr, collect)
-        reads = {
-            decl_node_id
-            for node in references
-            if node.node_id not in deferred
-            and (decl_node_id := self._own_declaration_id(node.node_id)) is not None
-        }
-        return frozenset(
-            decl_node_id
-            for decl_node_id in reads
-            if decl_node_id in self.declarations or decl_node_id in self.instances
-        )
+        reads: set[int] = set()
+        for node_id in occurrences:
+            if node_id in deferred:
+                continue
+            reads.update(implicit.get(node_id, ()))
+            if (decl_node_id := self._own_declaration_id(node_id)) is not None:
+                reads.add(decl_node_id)
+        return frozenset(reads & self._initialized.keys())
 
-    def initialization_reads(self, expr: Expr) -> frozenset[int]:
+    def initialization_reads(
+        self, expr: Expr, implicit: Mapping[int, frozenset[int]] = _NO_READS
+    ) -> frozenset[int]:
         """Return the declarations of this module that must exist before *expr* is evaluated.
 
         What *expr* reads (:meth:`dependencies`) and, since reading an instance builds its
-        value there, what each instance value it reads reads, transitively. A module's
-        initializer order and its cycle check are both defined over this relation.
+        value there, what each instance it reads reads (:meth:`instance_reads`), transitively.
+        A module's initializer order and its cycle check are both defined over this relation.
         """
-        reads: set[int] = set()
-        pending = [expr]
-        while pending:
-            for decl_node_id in self.dependencies(pending.pop()):
-                if decl_node_id in reads:
-                    continue
-                reads.add(decl_node_id)
-                instance = self.instances.get(decl_node_id)
-                if isinstance(instance, InstanceValueDef):
-                    pending.append(instance.value)
-        return frozenset(reads)
+        return self._closure(self.dependencies(expr, implicit), implicit)
 
-    def initialization_cycle(self) -> LetDecl | VarDecl | InstanceValueDef | None:
+    def instance_reads(
+        self, decl_node_id: int, implicit: Mapping[int, frozenset[int]] = _NO_READS
+    ) -> frozenset[int]:
+        """Return the declarations of this module that must exist before an instance is built.
+
+        An instance value's reads are those of its expression. A block instance builds its
+        value from member closures, which read nothing, and the supertrait evidence it
+        resolved at its declaration.
+        """
+        return self._closure(self._instance_dependencies(decl_node_id, implicit), implicit)
+
+    def _closure(
+        self, reads: frozenset[int], implicit: Mapping[int, frozenset[int]]
+    ) -> frozenset[int]:
+        """Return *reads* with the instance reads of every instance among them, transitively."""
+        found: set[int] = set()
+        pending = list(reads)
+        while pending:
+            decl_node_id = pending.pop()
+            if decl_node_id in found:
+                continue
+            found.add(decl_node_id)
+            if decl_node_id in self.instances:
+                pending.extend(self._instance_dependencies(decl_node_id, implicit))
+        return frozenset(found)
+
+    def _instance_dependencies(
+        self, decl_node_id: int, implicit: Mapping[int, frozenset[int]]
+    ) -> frozenset[int]:
+        """Return what building the instance *decl_node_id* reads directly."""
+        instance = self.instances[decl_node_id]
+        if isinstance(instance, InstanceValueDef):
+            return self.dependencies(instance.value, implicit)
+        return frozenset(implicit.get(decl_node_id, ())) & self._initialized.keys()
+
+    def initialization_cycle(
+        self, implicit: Mapping[int, frozenset[int]] = _NO_READS
+    ) -> LetDecl | VarDecl | InstanceDef | InstanceValueDef | None:
         """Return the first declaration, in source order, on a cycle of initialization reads."""
-        initialized: dict[int, LetDecl | VarDecl | InstanceValueDef] = {
-            **self.declarations,
-            **{
-                decl_node_id: item
-                for decl_node_id, item in self.instances.items()
-                if isinstance(item, InstanceValueDef)
-            },
-        }
         reads = {
-            decl_node_id: self.initialization_reads(item.value)
-            for decl_node_id, item in initialized.items()
+            decl_node_id: (
+                self.instance_reads(decl_node_id, implicit)
+                if decl_node_id in self.instances
+                else self.initialization_reads(self.declarations[decl_node_id].value, implicit)
+            )
+            for decl_node_id in self._initialized
         }
         cyclic = [
             decl_node_id
@@ -134,4 +168,6 @@ class ModuleBindingReferences:
             if len(component) > 1 or component[0] in reads.get(component[0], ())
             for decl_node_id in component
         ]
-        return initialized[min(cyclic, key=self._source_order.__getitem__)] if cyclic else None
+        return (
+            self._initialized[min(cyclic, key=self._source_order.__getitem__)] if cyclic else None
+        )

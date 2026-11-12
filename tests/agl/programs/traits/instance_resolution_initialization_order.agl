@@ -1,0 +1,37 @@
+# Instances resolved implicitly are initialisation-time reads: a context-free instance whose
+# supertrait evidence resolves to another instance, and an instance value that constructs a
+# trait value with supertraits, are built after the instances they resolve to, wherever
+# those are written; a parameterised instance is a function and reads what it resolves when
+# called.
+trait Named[A]
+  def name(x: A) -> text
+
+trait Greeter[A] extends Named[A]
+  def greet(x: A) -> text
+
+trait Show[A]
+  def show(x: A) -> text
+
+trait Holder[A]
+  def hold() -> Greeter[A]
+
+instance Greeter[int]
+  def greet(x) = "g" ++ name(x)
+
+instance def holder: Holder[bool] = Holder(hold = fn() => Greeter(greet = fn(b: bool) => "held " ++ name(b)))
+
+instance def named-bool: Named[bool] = Named(name = fn(b: bool) => if b => "yes" else => "no")
+
+instance Named[int]
+  def name(x) = "n%{x}"
+
+instance[A]{Greeter[A]} Greeter[array[A]]
+  def greet(x) = x.map(fn(e) => greet(e)).foldl("", fn(a, s) => a ++ s)
+
+instance[A]{Named[A]} Named[array[A]]
+  def name(x) = x.map(fn(e) => name(e)).foldl("", fn(a, s) => a ++ s)
+
+program def main() -> unit =
+  print(greet(7))
+  print(greet([1, 2]))
+  print(holder.hold().greet(false))

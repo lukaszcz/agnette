@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "hiding_the_named_rival_leaves_the_base_instance", "module_roots": ["program_modules/traits/instance_resolution"],
+     "params": {"mode": "hidden-name"},
+     "expect": {"stdout": "base1\nbase2base2\n"}},
+    {"name": "an_unnamed_instance_of_the_module_stays_visible", "module_roots": ["program_modules/traits/instance_resolution"],
+     "params": {"mode": "unnamed"},
+     "expect": {"stdout": "label base1\n"}}
+  ]
+}

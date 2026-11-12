@@ -14,12 +14,13 @@ own diagnostic when the chain closes.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from agnette.agl.attributes import is_param_declaration
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope import ModuleResolution
 from agnette.agl.scope.bindings import ModuleBindingReferences
+from agnette.agl.scope.instance_keys import display_name
 from agnette.agl.scope.symbols import BinderKind
 from agnette.agl.syntax.constants import is_constant_expression
 from agnette.agl.syntax.nodes import (
@@ -89,16 +90,18 @@ class ModuleConstantBindings:
         """
         return self._is_constant(expr, self.is_constant_reference, self._is_deferred_reference)
 
-    def require_acyclic_initialization(self) -> None:
+    def require_acyclic_initialization(self, implicit: Mapping[int, frozenset[int]]) -> None:
         """Raise unless this module's static initializers are free of read cycles.
 
-        Initializers run in the order of ``initialization_reads``; one that reads itself
-        through it can never be ordered.
+        Initializers run in the order of ``initialization_reads``, over the references they
+        spell and the instances the *implicit* evidence of their occurrences uses; one that
+        reads itself through it can never be ordered.
         """
-        declaration = self._references.initialization_cycle()
+        declaration = self._references.initialization_cycle(implicit)
         if declaration is not None:
             raise AglTypeError(
-                f"{declaration.name!r} is defined in terms of itself.", span=declaration.span
+                f"{display_name(declaration)!r} is defined in terms of itself.",
+                span=declaration.span,
             )
 
     def _is_constant(

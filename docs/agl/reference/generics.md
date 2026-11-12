@@ -326,9 +326,10 @@ A user-trait entry is a *given*: the declaration holds a value of the trait for 
 type, with its supertraits. Inside the body a bare call of a trait's member
 (`show(x)`) or reference to it (`xs.map(show)`) resolves through the givens, and a call
 of a generic function whose own entries a given spells passes the given on. A goal
-no entry provides is an error, as is one the givens provide along two different
-supertrait paths when it is a user trait (a builtin trait's evidence is determined
-by the type, so any path serves):
+no entry provides is solved by a visible instance
+([instance resolution](traits.md#instance-resolution)), and is an error when none does. So
+is one the givens provide along two different supertrait paths when it is a user trait (a
+builtin trait's evidence is determined by the type, so any path serves):
 
 ```agl
 trait Show[A]
@@ -338,17 +339,18 @@ def display[A]{Show[A]}(x: A) -> text = show(x)
 def twice[A]{Show[A]}(x: A) -> text = display(x) ++ display(x)
 ```
 
-The caller of a function with a user-trait entry supplies the value with
-[explicit evidence](#explicit-evidence), or forwards its own given.
+The caller of a function with a user-trait entry supplies the value by forwarding its
+own given, by a visible instance, or with [explicit evidence](#explicit-evidence).
 
 ### Explicit evidence
 
-A callee with a constraint block takes its evidence from the caller's givens,
-derived for a builtin trait and never invented for a user trait. `::{…}` after a
+A callee with a constraint block takes its evidence from the caller's givens or, for a
+user trait, a visible [instance](traits.md#instance-resolution); a builtin trait's evidence
+is derived. `::{…}` after a
 callee supplies it by hand, one entry per entry of the callee's block in order
 (a trait member's own trait comes first). Each entry is an expression whose value
 is a trait value of exactly the entry's trait, or `_` to leave that entry to
-resolution:
+resolution. Explicit evidence takes precedence over the givens and instances:
 
 ```agl
 trait Show[A]

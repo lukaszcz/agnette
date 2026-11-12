@@ -397,3 +397,57 @@ def test_a_reference_to_a_named_instance_reaches_what_it_reads(
     functions, params = _reached(checked, "main")
     assert functions >= {"entry::main", *expected_functions}
     assert params == expected_params
+
+
+_IMPLICIT = (
+    "trait Show[A]\n  def show(x: A) -> text\n\n"
+    "trait Named[A]\n  def name(x: A) -> text\n\n"
+    "trait Greeter[A] extends Named[A]\n  def greet(x: A) -> text\n\n"
+    '@param let tag: text = "t"\n'
+    '@param let mark: text = "m"\n\n'
+    "instance Show[int]\n  def show(x) = tag\n\n"
+    "instance[A]{Show[A]} Show[array[A]]\n  def show(x) = mark\n\n"
+    'instance Named[bool]\n  def name(x) = "n"\n\n'
+    'instance Greeter[bool]\n  def greet(x) = "g"\n\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("read", "expected_functions", "expected_params"),
+    [
+        pytest.param(
+            "show(1)", {"entry::instance Show[int]"}, {"entry::tag"}, id="unnamed-instance"
+        ),
+        pytest.param(
+            "show([1])",
+            {"entry::instance Show[int]", "entry::instance Show[array[#0]]"},
+            {"entry::tag", "entry::mark"},
+            id="context-instances",
+        ),
+        pytest.param(
+            "greet(true)",
+            {"entry::instance Greeter[bool]", "entry::instance Named[bool]"},
+            set(),
+            id="supertrait-instance",
+        ),
+    ],
+)
+def test_an_implicitly_resolved_instance_reaches_what_it_reads(
+    tmp_path: Path, read: str, expected_functions: set[str], expected_params: set[str]
+) -> None:
+    checked = _checked(tmp_path, _IMPLICIT + f"program def main() -> unit =\n  let _ = {read}\n")
+    functions, params = _reached(checked, "main")
+    assert functions >= {"entry::main", *expected_functions}
+    assert params == expected_params
+
+
+def test_an_instance_of_another_module_is_reached_through_its_declaration(tmp_path: Path) -> None:
+    lib = (
+        "trait Show[A]\n  def show(x: A) -> text\n\n"
+        '@param let tag: text = "t"\n\n'
+        "instance Show[int]\n  def show(x) = tag\n"
+    )
+    entry = "import lib::*\nprogram def main() -> unit =\n  let _ = show(1)\n"
+    functions, params = _reached(_checked(tmp_path, entry, lib), "main")
+    assert "lib::instance Show[int]" in functions
+    assert params == {"lib::tag"}

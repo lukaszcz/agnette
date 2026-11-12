@@ -334,7 +334,11 @@ An [instance](traits.md#instances) is reached by the import route of its module,
 not by name. Any import of a module (`import k`, `import k::*`, `import k::Show`,
 `import k as q`) makes every instance of `k`, named and unnamed, visible. `use`
 neither adds nor removes any. `hiding` removes a named instance by its name; an
-unnamed instance cannot be hidden and is visible whenever its module is.
+unnamed instance cannot be hidden and is visible whenever its module is. A facade that
+re-exports a module without forwarding the module itself (`export k::{Show}`) does not
+carry its instances, so an importer of the facade sees only those another route provides.
+An instance is a candidate of [implicit resolution](traits.md#instance-resolution)
+wherever it is visible, whichever module declares its type or trait.
 
 A plain `export k` forwards the instances of `k`, and `export k hiding si` forwards
 all but the named instance `si`. A brace tail forwards only the declarations it

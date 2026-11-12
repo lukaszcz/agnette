@@ -1,0 +1,7 @@
+import kit::*
+
+instance rival-int: Show[int]
+  def show(x) = "rival%{x}"
+
+# Every member is defaulted: the default body resolves in `kit`, not here.
+instance Label[bool]

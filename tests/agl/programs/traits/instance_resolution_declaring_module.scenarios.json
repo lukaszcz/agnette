@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "default_body_resolves_in_the_trait_module", "module_roots": ["program_modules/traits/instance_resolution"],
+     "expect": {"stdout": "label base1\nlabel base1\n"}}
+  ]
+}

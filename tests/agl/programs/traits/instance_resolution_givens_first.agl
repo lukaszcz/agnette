@@ -1,0 +1,19 @@
+# A given of the enclosing declaration wins over a visible instance that also matches, and
+# explicit evidence at the call is the given it takes.
+trait Show[A]
+  def show(x: A) -> text
+
+instance Show[int]
+  def show(x) = "i%{x}"
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = "inst[" ++ x.map(fn(e) => show(e)).foldl("", fn(acc, s) => acc ++ s) ++ "]"
+
+def loud-ints() -> Show[array[int]] =
+  Show(show = fn(x: array[int]) => "given%{x}")
+
+def f[A]{Show[A], Show[array[A]]}(x: array[A]) -> text = show(x)
+
+program def main() -> unit =
+  print(f::{_, loud-ints()}([1, 2]))
+  print(show([1, 2]))

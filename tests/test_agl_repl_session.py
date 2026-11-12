@@ -277,10 +277,10 @@ class TestPersistence:
 
         assert declared.ok, declared.diagnostics
         assert not later.ok
-        assert "no constraint provides" in later.diagnostics[0].message
+        assert "no instance" in later.diagnostics[0].message
         assert typed.ok, typed.diagnostics
         assert not qualified.ok
-        assert "no constraint provides" in qualified.diagnostics[0].message
+        assert "no instance" in qualified.diagnostics[0].message
 
     def test_trait_values_persist_across_entries(self) -> None:
         s = open_session()

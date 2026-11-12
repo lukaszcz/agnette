@@ -174,6 +174,7 @@ _SHOW_INT_INSTANCE = InstanceDef(
     context=(),
     head=_SHOW_TRAIT.handle((IntType(),)),
     is_named=False,
+    display_name="instance Show[int]",
 )
 
 

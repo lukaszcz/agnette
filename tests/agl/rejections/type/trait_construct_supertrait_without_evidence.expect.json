@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 7, "message_contains": ["Greeter", "Named[int]", "no constraint provides"]}}
+{"diagnostic": {"line": 7, "message_contains": ["Greeter", "Named[int]", "no instance"]}}

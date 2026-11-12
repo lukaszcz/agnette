@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "instance_values_are_candidates",
+     "expect": {"stdout": "yes\n[no]\n[[2]]\nno\n"}}
+  ]
+}

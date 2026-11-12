@@ -1,0 +1,4 @@
+import kit
+import texts hiding show-text
+
+def main() -> text = kit::show("a")

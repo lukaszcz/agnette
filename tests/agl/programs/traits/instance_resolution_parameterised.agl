@@ -1,0 +1,62 @@
+# A parameterised instance solves its context goals recursively, through other instances,
+# the caller's givens and itself for recursive types.
+trait Show[A]
+  def show(x: A) -> text
+
+record Box[T]
+  value: T
+
+record Pair[L, R]
+  left: L
+  right: R
+
+enum Tree[T]
+  | Leaf
+  | Node(value: T, children: array[Tree[T]])
+
+instance Show[int]
+  def show(x) = "%{x}"
+
+instance Show[text]
+  def show(x) = "'" ++ x ++ "'"
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = "[" ++ x.map(fn(e) => show(e)).foldl("", fn(acc, e) => acc ++ e ++ ";") ++ "]"
+
+instance[A]{Show[A]} Show[Box[A]]
+  def show(x) = "Box(" ++ show(x.value) ++ ")"
+
+instance[L, R]{Show[L], Show[R]} Show[Pair[L, R]]
+  def show(x) = "<" ++ show(x.left) ++ "," ++ show(x.right) ++ ">"
+
+instance[A]{Show[A]} Show[Tree[A]]
+  def show(x) =
+    case x of
+      | Leaf() => "."
+      | Node(value, children) => "N(" ++ show(value) ++ " " ++ show(children) ++ ")"
+
+instance[K]{Show[K]} Show[dict[text, K]]
+  def show(x) = "{" ++ show(x.values()) ++ "}"
+
+def show-all[A]{Show[A]}(xs: array[A]) -> text = show(xs)
+
+def show-boxes[C]{Show[C]}(x: C) -> text = show(Box(value = [x]))
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "nested" =>
+        print(show([1, 2]))
+        print(show([["a"], ["b", "c"]]))
+        print(show(Box(value = Box(value = 3))))
+        print(show(Pair(left = 1, right = ["x"])))
+    | mode == "recursive" =>
+        let leaf: Tree[int] = Leaf()
+        let inner: Tree[int] = Node(value = 2, children = [])
+        let t: Tree[int] = Node(value = 1, children = [inner, leaf])
+        print(show(t))
+        print(show([t]))
+    | mode == "generic" =>
+        print(show-all([Box(value = "q")]))
+        print(show-boxes(8))
+        print(show-boxes(Pair(left = 1, right = "r")))
+    | else => print(show({"k": 1}))

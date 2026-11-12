@@ -265,7 +265,8 @@ class InstanceDef:
     ``context`` the constraints it requires of them. An unnamed instance (``is_named``
     false) is declared under its spelling as ``name``. ``decl_node_id`` is the identity
     of the declaration whose value (a named instance's binding, or the evidence an
-    unnamed one provides) the instance denotes.
+    unnamed one provides) the instance denotes. ``display_name`` is what diagnostics call it
+    (``name`` is its key).
     """
 
     name: str
@@ -276,6 +277,7 @@ class InstanceDef:
     context: tuple[ConstraintSpec, ...]
     head: TraitType
     is_named: bool
+    display_name: str
 
     @property
     def declaration_key(self) -> tuple[ModuleId, tuple[str, ...], str]:

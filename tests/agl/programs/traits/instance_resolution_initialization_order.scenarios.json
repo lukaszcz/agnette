@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "instances_are_built_after_the_instances_they_resolve",
+     "expect": {"stdout": "gn7\ngn1gn2\nheld no\n"}}
+  ]
+}

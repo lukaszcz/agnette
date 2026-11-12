@@ -255,3 +255,42 @@ def test_an_entry_may_read_an_instance_and_then_supersede_its_name(entry: str) -
     assert superseding.ok, superseding.diagnostics
     assert s.eval_entry("1 + 1").value == IntValue(2)
     assert s.eval_entry('instance c: Show[text]\n  def show(x) = "again"').ok
+
+
+_SHOW_USE = "def show-it[A]{Show[A]}(x: A) -> text = show(x)"
+
+
+def test_an_unnamed_instance_resolves_implicitly_in_later_entries() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "i%{x}"').ok
+
+    assert s.eval_entry("show-it(1)").value == TextValue("i1")
+    later = s.eval_entry('instance Show[text]\n  def show(x) = "t" ++ x')
+    assert later.ok, later.diagnostics
+    assert s.eval_entry('show-it("a")').value == TextValue("ta")
+    assert s.eval_entry("show-it(2)").value == TextValue("i2")
+
+
+def test_a_parameterised_unnamed_instance_resolves_through_its_context() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "i%{x}"').ok
+    declared = s.eval_entry(
+        'instance[A]{Show[A]} Show[array[A]]\n  def show(x) = "[" ++ show(x[0]) ++ "]"'
+    )
+
+    assert declared.ok, declared.diagnostics
+    assert s.eval_entry("show-it([[3]])").value == TextValue("[[i3]]")
+
+
+def test_a_redeclared_unnamed_instance_replaces_the_earlier_one_in_resolution() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "a"').ok
+    assert s.eval_entry("show-it(1)").value == TextValue("a")
+
+    redeclared = s.eval_entry('instance Show[int]\n  def show(x) = "b"')
+
+    assert redeclared.ok, redeclared.diagnostics
+    assert s.eval_entry("show-it(1)").value == TextValue("b")

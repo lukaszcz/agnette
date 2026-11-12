@@ -611,7 +611,8 @@ as values, and strict parametricity are specified in [Generics](generics.md).
 
 A bound that carries run-time data (`Decodable`, or a user trait, whose entry is a
 trait value) makes the function take it as an implicit leading argument. A call
-supplies it from the type arguments it resolves, the caller's givens, or
+supplies it from the type arguments it resolves, the caller's givens, a visible
+[instance](traits.md#instance-resolution), or
 [explicit evidence](generics.md#explicit-evidence); a function value, partial
 application, or bound method value of such a function evaluates it once, when the
 value is made, and captures it, so the value's own type and calls are unchanged;

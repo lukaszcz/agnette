@@ -1,0 +1,16 @@
+{
+  "scenarios": [
+    {"name": "instances_of_an_imported_module", "module_roots": ["program_modules/traits/instance_resolution"],
+     "params": {"mode": "base"},
+     "expect": {"stdout": "base1\nbase1\nbase2base2\n"}},
+    {"name": "the_site_decides_a_generic_goal", "module_roots": ["program_modules/traits/instance_resolution"],
+     "params": {"mode": "outermost-site"},
+     "expect": {"stdout": "text a\ntext btext b\n[text ctext d]\n"}},
+    {"name": "instance_bodies_resolve_in_their_declaring_module", "module_roots": ["program_modules/traits/instance_resolution"],
+     "params": {"mode": "instance-bodies"},
+     "expect": {"stdout": "texts say text x base1\n"}},
+    {"name": "orphan_instances_through_a_re_export", "module_roots": ["program_modules/traits/instance_resolution"],
+     "params": {"mode": "orphan"},
+     "expect": {"stdout": "circle3\ncircle4circle4\n[circle5]\n"}}
+  ]
+}

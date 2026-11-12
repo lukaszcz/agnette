@@ -2,13 +2,14 @@
 
 An instance's context may only mention trait applications that are smaller than its
 head, with no variable occurring more often than in the head, so resolution terminates.
-Two instances whose heads unify (after renaming their variables apart) overlap.
+Two instances whose heads unify (after renaming their variables apart) overlap. A goal
+is matched against a head one way: only the head's own parameters are bound.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -24,7 +25,7 @@ from agnette.agl.semantics.types import (
     type_children,
 )
 
-__all__ = ["PatersonViolation", "first_paterson_violation", "heads_overlap"]
+__all__ = ["PatersonViolation", "first_paterson_violation", "heads_overlap", "match_head"]
 
 
 def _size(application: TraitType) -> int:
@@ -122,3 +123,31 @@ def heads_overlap(left: TraitType, right: TraitType) -> bool:
     stands for a variable of the other.
     """
     return _unify(_renamed(left, "#1"), _renamed(right, "#2"), {})
+
+
+def _match(
+    pattern: Type, target: Type, parameters: Collection[str], bindings: dict[str, Type]
+) -> bool:
+    if isinstance(pattern, TypeVarType) and pattern.name in parameters:
+        return bindings.setdefault(pattern.name, target) == target
+    pattern_children, target_children = type_children(pattern), type_children(target)
+    return (
+        len(pattern_children) == len(target_children)
+        and _shell(pattern, pattern_children) == _shell(target, target_children)
+        and all(
+            _match(a, b, parameters, bindings)
+            for a, b in zip(pattern_children, target_children, strict=True)
+        )
+    )
+
+
+def match_head(
+    head: TraitType, parameters: Collection[str], goal: TraitType
+) -> dict[str, Type] | None:
+    """Return what *parameters* stand for when *head* is the trait application *goal*, if it is.
+
+    One-way matching: a variable of *goal* is a constant, equal only to itself, so
+    ``Show[A]`` for a rigid ``A`` matches ``instance[B] Show[B]`` but not ``Show[int]``.
+    """
+    bindings: dict[str, Type] = {}
+    return bindings if _match(head, goal, parameters, bindings) else None

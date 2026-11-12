@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "block_instance_resolves_its_supertrait_through_instances", "params": {"mode": "block"},
+     "expect": {"stdout": "hello n4\nn5\nboxed box n6\n"}},
+    {"name": "context_chain_of_subtraits", "params": {"mode": "array"},
+     "expect": {"stdout": "all: hello n1;hello n2;\n"}},
+    {"name": "construction_resolves_supertrait_evidence", "params": {"mode": "construct"},
+     "expect": {"stdout": "hi x\ny\nT\n"}},
+    {"name": "builtin_supertrait_of_a_resolved_instance", "params": {"mode": "ordered"},
+     "expect": {"stdout": "true\nfalse\n"}}
+  ]
+}

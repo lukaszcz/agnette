@@ -1,0 +1,20 @@
+# Instances declared as values (`instance def`), named or parameterised, are candidates like
+# block instances; an unnamed block instance is reached only by resolution.
+trait Show[A]
+  def show(x: A) -> text
+
+record Box[T]
+  value: T
+
+instance def show-bool: Show[bool] = Show(show = fn(b: bool) => if b => "yes" else => "no")
+
+instance def show-box[A]{s: Show[A]}: Show[Box[A]] = Show(show = fn(b: Box[A]) => "[" ++ s.show(b.value) ++ "]")
+
+instance Show[int]
+  def show(x) = "%{x}"
+
+program def main() -> unit =
+  print(show(true))
+  print(show(Box(value = false)))
+  print(show(Box(value = Box(value = 2))))
+  print(show-bool.show(false))

@@ -69,6 +69,8 @@ class ConstraintOrigin:
     role: ConstraintRole
     subject: str
     type_param: str | None = None
+    evidence_entries: bool = False
+    """The subject's constraint block has a user-trait entry mentioning ``type_param``."""
 
 
 # Constraint origins that touched a variable, mapped to whether each one was
@@ -144,9 +146,12 @@ class InferenceEngine:
         role: ConstraintRole,
         subject: str,
         type_param: str | None = None,
+        evidence_entries: bool = False,
     ) -> ConstraintOrigin:
         """Create the next stable origin in this inference region."""
-        origin = ConstraintOrigin(span, self._next_origin, role, subject, type_param)
+        origin = ConstraintOrigin(
+            span, self._next_origin, role, subject, type_param, evidence_entries
+        )
         self._next_origin += 1
         return origin
 
@@ -218,8 +223,17 @@ class InferenceEngine:
         return not self._contains_unresolved_variable(variable)
 
     def require_solved(self, variable: InferenceVarType, origin: ConstraintOrigin) -> None:
-        """Register an ordered requirement that this quantified variable resolves."""
+        """Register an ordered requirement that this quantified variable resolves.
+
+        A variable already required keeps its place when *origin* offers evidence, taking
+        that origin: its diagnostic then also suggests explicit evidence.
+        """
         self._find(variable)
+        if origin.evidence_entries:
+            for index, requirement in enumerate(self._requirements):
+                if requirement.variable == variable:
+                    self._requirements[index] = _SolveRequirement(variable, origin)
+                    return
         self._requirements.append(_SolveRequirement(variable, origin))
 
     def check_requirements(self) -> None:
@@ -240,10 +254,15 @@ class InferenceEngine:
                         "type annotation.",
                         span=origin.span,
                     )
+                evidence = (
+                    f" or provide the evidence via '{origin.subject}::{{…}}'"
+                    if origin.evidence_entries
+                    else ""
+                )
                 raise InferenceError(
                     f"Cannot infer type arguments for '{origin.subject}': "
                     f"type argument '{origin.type_param}' remains unresolved; "
-                    f"supply it explicitly via '{origin.subject}::[…]'.",
+                    f"supply it explicitly via '{origin.subject}::[…]'{evidence}.",
                     span=origin.span,
                 )
 

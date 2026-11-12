@@ -1,0 +1,1 @@
+{"module_roots": ["program_modules/traits/instance_resolution"], "diagnostic": {"line": 7, "message_contains": ["Circle", "no instance"]}}

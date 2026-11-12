@@ -68,7 +68,8 @@ renamed. Injection follows the same rules as
 name wins, hiding the trait removes its members, and a trait inside a scope
 region injects only where the trait itself is bare. The member is a function
 whose first constraint is its trait, so a bare call `show(1)` needs a `Show[int]`
-that a [given](generics.md#constraint-blocks) of the enclosing declaration or
+that a [given](generics.md#constraint-blocks) of the enclosing declaration, a visible
+instance ([instance resolution](#instance-resolution)) or
 [explicit evidence](generics.md#explicit-evidence) provides, and is a type error
 while none does.
 
@@ -146,6 +147,56 @@ a supertrait that is not provided is an error at the declaration.
 
 An `instance def` value is checked against its head under the instance's context
 entries as givens.
+
+### Instance resolution
+
+A goal for a user trait `Show[T]` arises where a call, a trait constructor or an
+instance needs the evidence of a trait application: a call of a function with `{Show[T]}`
+or of a member (`show(x)`), a construction of a trait with supertraits, the context of an
+instance, and a `_` in explicit evidence `::{_}`. It is solved in order:
+
+1. By the enclosing declaration's givens, when one provides it. A goal reached through two
+   supertrait paths is ambiguous.
+2. By an instance whose head the goal matches. The candidates are the instances visible
+   from the module of the use site, [by import route](modules.md#instance-visibility),
+   plus the module's own. A goal matches a head when substituting the instance's type
+   parameters makes them equal; the goal's own type variables are constants, so the goal
+   `Show[T]` for a parameter `T` matches only `instance[A] Show[A]`, not `Show[int]`.
+   The one match is applied, and the entries of its context are goals solved the same way.
+
+```agl
+trait Show[A]
+  def show(x: A) -> text
+
+instance Show[int]
+  def show(x) = "%{x}"
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = "[" ++ show(x[0]) ++ "]"
+
+def twice[A]{Show[A]}(x: A) -> text = show(x) ++ show(x)
+
+program def main() -> unit =
+  print(show([[1]]))
+  print(twice(2))
+```
+
+Here `show([[1]])` uses the array instance twice and the `int` instance once.
+
+A goal no given and no instance solves is an error that names the goal, or the context goal
+of the instance that failed. If the goal mentions a type parameter of the enclosing
+declaration, the error suggests adding it to the declaration's constraint block, so that
+callers supply it; the call is otherwise fixed with `::{…}`. Several matching instances
+are an ambiguity, and the error lists their declarations; pass the one to use with `::{…}`.
+A goal whose type is still unknown when the call is complete is an error too: annotate,
+or write the type arguments `::[…]` or the evidence `::{…}`.
+
+The evidence an inner goal needs comes from the caller's givens when it mentions the
+declaration's own type parameters; a goal over closed types, or over types built from the
+parameters, is solved where it is written, in the module of the declaration, whoever
+calls. A default member body and an instance body likewise resolve in the module that
+declares them. Only the outermost call site decides a goal that the callee defers by
+constraint: the evidence travels with each call and is never found again by a callee.
 
 ### Instances as values
 

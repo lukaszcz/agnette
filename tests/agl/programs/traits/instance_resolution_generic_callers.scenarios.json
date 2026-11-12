@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "callers_supply_what_generic_code_defers",
+     "expect": {"stdout": "int:1/text:a\nbox:int:2/int:1\nbox:text:b/int:1\nbox:box:int:3/int:1\nint:4int:4\n"}}
+  ]
+}

@@ -1,0 +1,7 @@
+# `narrow` re-exports a selection of `orphans` without forwarding the module itself, so
+# importing it brings none of `orphans`' instances.
+import kit
+import shapes
+import narrow
+
+def main() -> text = kit::show(shapes::Circle(radius = 1))

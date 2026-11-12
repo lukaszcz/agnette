@@ -1,0 +1,8 @@
+import kit::*
+
+instance show-text: Show[text]
+  def show(x) = "text " ++ x
+
+# The body resolves where it is declared: `show(1)` is this module's, whatever its users see.
+instance Label[text]
+  def label(x) = "texts say " ++ show(x) ++ " " ++ show(1)

@@ -18,6 +18,7 @@ from agnette.agl.semantics.traits import (
     ConstraintSpec,
     GoalFailure,
     Solved,
+    Unsolved,
     builtin_goal,
     entailed_entries,
     fixing_type_vars,
@@ -72,6 +73,12 @@ def _declare(
     )
     table.register_trait(definition)
     return definition
+
+
+def _failure(result: Solved | Unsolved) -> GoalFailure:
+    """Return why *result* is no solution."""
+    assert isinstance(result, Unsolved)
+    return result.failure
 
 
 def _by_name(table: TypeTable, name: str) -> TraitDef:
@@ -176,33 +183,38 @@ class TestGoalResolution:
     def test_a_goal_no_given_provides_is_unsatisfied(self, table: TypeTable) -> None:
         givens = givens_of([_spec(table, "Left")], table)
 
-        assert solve_goal(_by_name(table, "Right").handle((T,)), table, givens) is (
-            GoalFailure.UNSATISFIED
+        assert (
+            _failure(solve_goal(_by_name(table, "Right").handle((T,)), table, givens))
+            is GoalFailure.UNSATISFIED
         )
-        assert solve_goal(_by_name(table, "Left").handle((IntType(),)), table, givens) is (
-            GoalFailure.UNSATISFIED
+        assert (
+            _failure(solve_goal(_by_name(table, "Left").handle((IntType(),)), table, givens))
+            is GoalFailure.UNSATISFIED
         )
 
     def test_two_paths_to_one_goal_are_ambiguous(self, table: TypeTable) -> None:
         """``Top`` reaches ``Base`` through ``Left`` and through ``Right``."""
         givens = givens_of([_spec(table, "Top")], table)
 
-        assert solve_goal(_by_name(table, "Base").handle((T,)), table, givens) is (
-            GoalFailure.AMBIGUOUS
+        assert (
+            _failure(solve_goal(_by_name(table, "Base").handle((T,)), table, givens))
+            is GoalFailure.AMBIGUOUS
         )
 
     def test_two_entries_providing_one_goal_are_ambiguous(self, table: TypeTable) -> None:
         givens = givens_of([_spec(table, "Left"), _spec(table, "Right")], table)
 
-        assert solve_goal(_by_name(table, "Base").handle((T,)), table, givens) is (
-            GoalFailure.AMBIGUOUS
+        assert (
+            _failure(solve_goal(_by_name(table, "Base").handle((T,)), table, givens))
+            is GoalFailure.AMBIGUOUS
         )
 
     def test_an_unsolved_variable_is_unknown(self, table: TypeTable) -> None:
         goal = _by_name(table, "Base").handle((ArrayType(InferenceVarType()),))
 
-        assert solve_goal(goal, table, givens_of([_spec(table, "Base")], table)) is (
-            GoalFailure.UNKNOWN
+        assert (
+            _failure(solve_goal(goal, table, givens_of([_spec(table, "Base")], table)))
+            is GoalFailure.UNKNOWN
         )
 
     def test_a_structural_trait_is_derived_from_the_type(self) -> None:
@@ -211,14 +223,14 @@ class TestGoalResolution:
         eq_of_vars = builtin_goal(BuiltinTrait.EQ, table, ArrayType(T))
 
         assert solve_goal(eq_of_ints, table, NO_GIVENS) == Solved(None)
-        assert solve_goal(eq_of_vars, table, NO_GIVENS) is GoalFailure.UNSATISFIED
+        assert _failure(solve_goal(eq_of_vars, table, NO_GIVENS)) is GoalFailure.UNSATISFIED
 
     def test_a_structural_goal_over_an_unsolved_element_is_unknown(self) -> None:
         """Unknown arguments are reported before any derivation."""
         table = TypeTable()
         goal = builtin_goal(BuiltinTrait.EQ, table, ArrayType(InferenceVarType()))
 
-        assert solve_goal(goal, table, NO_GIVENS) is GoalFailure.UNKNOWN
+        assert _failure(solve_goal(goal, table, NO_GIVENS)) is GoalFailure.UNKNOWN
 
     def test_a_goal_may_hold_when_solved_or_unknown_but_not_when_failed(
         self, table: TypeTable
@@ -239,7 +251,7 @@ class TestGoalResolution:
         eq_goal = builtin_goal(BuiltinTrait.EQ, table, T)
 
         assert isinstance(solve_goal(eq_goal, table, givens), Solved)
-        assert solve_goal(eq_goal, table, NO_GIVENS) is GoalFailure.UNSATISFIED
+        assert _failure(solve_goal(eq_goal, table, NO_GIVENS)) is GoalFailure.UNSATISFIED
 
     def test_a_given_grants_a_nested_type_variable_by_the_rule_of_a_bare_one(self) -> None:
         table = TypeTable()
@@ -251,7 +263,7 @@ class TestGoalResolution:
             goal = builtin_goal(BuiltinTrait.EQ, table, argument)
             assert isinstance(solve_goal(goal, table, givens), Solved)
         hashable_array = builtin_goal(BuiltinTrait.HASHABLE, table, ArrayType(T))
-        assert solve_goal(hashable_array, table, givens) is GoalFailure.UNSATISFIED
+        assert _failure(solve_goal(hashable_array, table, givens)) is GoalFailure.UNSATISFIED
 
     def test_a_builtin_trait_reached_by_two_paths_is_solved_for_bare_and_nested_variables(
         self,
@@ -274,8 +286,9 @@ class TestGoalResolution:
         _declare(table, "R", ("Base",))
         givens = givens_of([_spec(table, "L"), _spec(table, "R")], table)
 
-        assert solve_goal(_by_name(table, "Base").handle((T,)), table, givens) is (
-            GoalFailure.AMBIGUOUS
+        assert (
+            _failure(solve_goal(_by_name(table, "Base").handle((T,)), table, givens))
+            is GoalFailure.AMBIGUOUS
         )
 
     def test_a_builtin_given_in_a_declared_table_solves_a_host_goal(self) -> None:
@@ -286,8 +299,9 @@ class TestGoalResolution:
         assert isinstance(
             solve_goal(builtin_goal(BuiltinTrait.DECODABLE, table, T), table, givens), Solved
         )
-        assert solve_goal(builtin_goal(BuiltinTrait.DECODABLE, table, T), table, NO_GIVENS) is (
-            GoalFailure.UNSATISFIED
+        assert (
+            _failure(solve_goal(builtin_goal(BuiltinTrait.DECODABLE, table, T), table, NO_GIVENS))
+            is GoalFailure.UNSATISFIED
         )
 
 

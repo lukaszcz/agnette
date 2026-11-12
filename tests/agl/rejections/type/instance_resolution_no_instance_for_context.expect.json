@@ -1,0 +1,1 @@
+{"diagnostic": {"line": 10, "message_contains": ["Show[array[bool]]", "Show[bool]", "no instance"]}}

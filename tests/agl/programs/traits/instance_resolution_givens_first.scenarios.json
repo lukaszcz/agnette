@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "the_given_wins_over_a_matching_instance",
+     "expect": {"stdout": "given[1, 2]\ninst[i1i2]\n"}}
+  ]
+}

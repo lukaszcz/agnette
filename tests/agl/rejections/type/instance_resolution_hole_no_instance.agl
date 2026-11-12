@@ -1,0 +1,6 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def display[A]{Show[A]}(x: A) -> text = show(x)
+
+def main() -> text = display::{_}(1)

@@ -1,0 +1,34 @@
+# A generic function defers an unconstrained-by-instance goal on its parameters to its
+# callers (the constraint), while a goal over a closed type, or a type built from the
+# parameters, is resolved in the function's own module. Each call site supplies evidence.
+trait Show[A]
+  def show(x: A) -> text
+
+record Box[T]
+  value: T
+
+instance Show[int]
+  def show(x) = "int:%{x}"
+
+instance Show[text]
+  def show(x) = "text:" ++ x
+
+instance[A]{Show[A]} Show[Box[A]]
+  def show(x) = "box:" ++ show(x.value)
+
+def with-closed[A]{Show[A]}(x: A) -> text = show(1) ++ "/" ++ show(x)
+
+def with-built[A]{Show[A]}(x: A) -> text = show(Box(value = x)) ++ "/" ++ show([x].size())
+
+def forward[A]{Show[A]}(x: A) -> text = with-built(x)
+
+def forward-twice[A]{Show[A]}(x: A) -> text = forward(Box(value = x))
+
+def local-given[A]{s: Show[A]}(x: A) -> text = show(x) ++ s.show(x)
+
+program def main() -> unit =
+  print(with-closed("a"))
+  print(with-built(2))
+  print(forward("b"))
+  print(forward-twice(3))
+  print(local-given(4))

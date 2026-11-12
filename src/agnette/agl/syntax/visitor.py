@@ -19,7 +19,7 @@ Usage::
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import cast
+from typing import Protocol, cast, runtime_checkable
 
 from agnette.agl.syntax.nodes import (
     ArrayLit,
@@ -229,6 +229,19 @@ type _Walker = Callable[[SyntaxNode, Callback], None]
 
 _WALKERS: dict[type[object], _Walker] = {}
 """Each :data:`SyntaxNode` class's walker, which walks that node's children in order."""
+
+
+@runtime_checkable
+class _Identified(Protocol):
+    node_id: int
+
+
+def node_id_of(node: object) -> int | None:
+    """Return the ``node_id`` of a node passed to a :data:`Callback`, if it has one.
+
+    A traversal visits some nodes that carry no identity (``else`` sentinels).
+    """
+    return node.node_id if isinstance(node, _Identified) else None
 
 
 def walk(node: SyntaxNode, callback: Callback) -> None:

@@ -11,13 +11,14 @@ non-erased entries; lowering turns the terms into operands.
   variables it mentions, whose descriptors ``args`` supply (one per variable of
   :func:`type_var_leaves`).
 - :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
-- :class:`InstanceEv` is a named instance used as a value: the instance's declaration and
-  the evidence its context takes, one term per evidence-taking context entry.
+- :class:`InstanceEv` is the trait value of an instance, resolved implicitly or named as a
+  value: the instance's declaration and the evidence its context takes, one term per
+  evidence-taking context entry.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from agnette.agl.semantics.traits import (
@@ -39,6 +40,8 @@ __all__ = [
     "evidence_entries",
     "evidence_term",
     "given_entries",
+    "instance_decls",
+    "instance_reads",
     "takes_evidence",
     "type_var_leaves",
 ]
@@ -92,6 +95,24 @@ def given_entries(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
             yield from given_entries(term.args)
 
 
+def instance_decls(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
+    """Yield the declarations of the instances that *terms* use, context evidence included."""
+    for term in terms:
+        if isinstance(term, InstanceEv):
+            yield term.decl
+        if isinstance(term, (DecodableEv, InstanceEv)):
+            yield from instance_decls(term.args)
+
+
+def instance_reads(evidence: Mapping[int, tuple[EvidenceTerm, ...]]) -> dict[int, frozenset[int]]:
+    """Return, per occurrence with evidence, the instances its evidence evaluates."""
+    return {
+        node_id: reads
+        for node_id, terms in evidence.items()
+        if (reads := frozenset(instance_decls(terms)))
+    }
+
+
 def takes_evidence(trait: TraitType, table: TypeTable) -> bool:
     """Whether a constraint on *trait* takes evidence: every non-erased trait does."""
     kind = table.builtin_trait_kind(trait)
@@ -112,11 +133,21 @@ def evidence_term(
 ) -> EvidenceTerm | None:
     """Return the evidence for *goal*, solved as *solved* under *givens*; ``None`` if erased.
 
-    A given solves the goal by itself. A derived ``Decodable`` is the type's descriptor, built
+    An instance is its declaration applied to the evidence of its context goals. A given solves
+    the goal by itself. A derived ``Decodable`` is the type's descriptor, built
     from the givens that supply each of its type-variable leaves.
     """
     if not takes_evidence(goal, table):
         return None
+    if solved.instance is not None:
+        context = (
+            evidence_term(required, result, table, givens)
+            for required, result in solved.instance.context
+        )
+        return InstanceEv(
+            solved.instance.instance.decl_node_id,
+            tuple(term for term in context if term is not None),
+        )
     if solved.given is not None:
         return GivenEv(solved.given.entry, solved.given.path)
     typ = goal.type_args[0]

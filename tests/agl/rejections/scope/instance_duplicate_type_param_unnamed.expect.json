@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 4, "message_contains": ["Duplicate type parameter", "'instance Show[array[#0]]'"]}}
+{"diagnostic": {"line": 4, "message_contains": ["Duplicate type parameter", "'instance[A, A] Show[array[A]]'"]}}

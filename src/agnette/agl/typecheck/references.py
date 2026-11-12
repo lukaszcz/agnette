@@ -1,10 +1,10 @@
 """Static reference summaries: what each function, instance and static binding refers to.
 
-A summary maps a ``def`` (its body and parameter defaults), a named instance (its value or
+A summary maps a ``def`` (its body and parameter defaults), an instance (its value or
 member bodies) or a static ``let``/``var`` (its initializer), lambdas included, to the
 :class:`References` it makes directly. It is derived from scope's ``resolution`` (pattern slots
-dereferenced as the checker resolved them) and the checker's
-``method_selections``. :mod:`agnette.agl.typecheck.reachability` walks them.
+dereferenced as the checker resolved them), the checker's ``method_selections`` and the
+instances its ``evidence`` resolves. :mod:`agnette.agl.typecheck.reachability` walks them.
 Host-backed (``builtin``) declarations are summarized too, since their parameter
 defaults are AgL expressions, and edges to them are kept. Record field defaults
 fold declared initializers, so they need no edges.
@@ -19,8 +19,10 @@ from typing import NamedTuple
 from agnette.agl.ir.static_keys import StaticBindingKey, static_binding_key
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.bindings import ModuleBindingReferences
+from agnette.agl.scope.instance_keys import declaration_name
 from agnette.agl.scope.symbols import BinderKind, BindingRef, DeclarationKey, ModuleResolution
-from agnette.agl.semantics.type_table import MethodDef
+from agnette.agl.semantics.evidence import EvidenceTerm, instance_decls
+from agnette.agl.semantics.type_table import MethodDef, TypeTable
 from agnette.agl.syntax.nodes import (
     AssignStmt,
     FieldAccess,
@@ -33,7 +35,7 @@ from agnette.agl.syntax.nodes import (
     static_instance_items,
     static_trait_items,
 )
-from agnette.agl.syntax.visitor import SyntaxNode, walk
+from agnette.agl.syntax.visitor import SyntaxNode, node_id_of, walk
 from agnette.agl.typecheck.env import dereference_slot_binding
 
 _STATIC_BINDING_KINDS = frozenset({BinderKind.let_binding, BinderKind.var_binding})
@@ -69,11 +71,15 @@ class _Collector:
         self,
         resolved: ModuleResolution,
         method_selections: Mapping[int, MethodDef],
+        evidence: Mapping[int, tuple[EvidenceTerm, ...]],
+        type_table: TypeTable,
         slot_resolution: Mapping[int, BindingRef],
         module_id: ModuleId,
     ) -> None:
         self._resolved = resolved
         self._method_selections = method_selections
+        self._evidence = evidence
+        self._type_table = type_table
         self._slot_resolution = slot_resolution
         self._module_id = module_id
         self.static_bindings = ModuleBindingReferences(resolved, module_id).declarations
@@ -102,6 +108,12 @@ class _Collector:
                 method = self._method_selections.get(node.node_id)
                 if method is not None:
                     functions.add(method.declaration_key)
+            node_id = node_id_of(node)
+            if node_id is not None:
+                for decl_node_id in instance_decls(self._evidence.get(node_id, ())):
+                    instance = self._type_table.instance_declared_at(decl_node_id)
+                    assert instance is not None
+                    functions.add(instance.declaration_key)
 
         for root in roots:
             walk(root, visit)
@@ -115,11 +127,15 @@ class _Collector:
 def compute_references(
     resolved: ModuleResolution,
     method_selections: Mapping[int, MethodDef],
+    evidence: Mapping[int, tuple[EvidenceTerm, ...]],
+    type_table: TypeTable,
     slot_resolution: Mapping[int, BindingRef],
     module_id: ModuleId,
 ) -> ReferenceSummaries:
-    """Summarize every ``def`` and static binding of a checked module."""
-    collector = _Collector(resolved, method_selections, slot_resolution, module_id)
+    """Summarize every ``def``, instance and static binding of a checked module."""
+    collector = _Collector(
+        resolved, method_selections, evidence, type_table, slot_resolution, module_id
+    )
     declarations: dict[DeclarationKey, References] = {}
     for funcdef in static_function_items(resolved.program.body.items):
         key = (module_id, scope_names(funcdef.scope_path), funcdef.name)
@@ -129,12 +145,11 @@ def compute_references(
         for member in trait.members:
             key = (module_id, trait.member_scope_path, member.name)
             declarations[key] = collector.collect(*_function_roots(member))
-    # A named instance is a declaration like a function: a reference to it reaches what its
-    # value or member bodies reference.
+    # An instance is a declaration like a function: using it reaches what its value or member
+    # bodies reference, and the instances its supertrait evidence resolves.
     for instance in static_instance_items(resolved.program.body.items):
-        if instance.name is not None:
-            key = (module_id, scope_names(instance.scope_path), instance.name)
-            declarations[key] = collector.collect(*_instance_roots(instance))
+        key = (module_id, scope_names(instance.scope_path), declaration_name(instance))
+        declarations[key] = collector.collect(*_instance_roots(instance))
     bindings = {
         static_binding_key(module_id, scope_names(item.scope_path), item.name): collector.collect(
             item.value
@@ -155,7 +170,5 @@ def _function_roots(funcdef: FuncDef) -> list[SyntaxNode]:
 
 
 def _instance_roots(instance: InstanceDef | InstanceValueDef) -> list[SyntaxNode]:
-    """The expressions that run when *instance* is used: its value, or its member bodies."""
-    if isinstance(instance, InstanceValueDef):
-        return [instance.value]
-    return [root for member in instance.members for root in _function_roots(member)]
+    """The nodes that run when *instance* is used: its value, or the block with its members."""
+    return [instance.value if isinstance(instance, InstanceValueDef) else instance]

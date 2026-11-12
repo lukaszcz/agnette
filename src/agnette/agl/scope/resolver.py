@@ -86,7 +86,7 @@ from agnette.agl.scope.imports import (
     PathAtom,
     QName,
 )
-from agnette.agl.scope.instance_keys import declaration_name
+from agnette.agl.scope.instance_keys import declaration_name, display_name
 from agnette.agl.scope.lookup import (
     LookupKind,
     Misfit,
@@ -1331,8 +1331,8 @@ class _Resolver(ModuleSources):
             self._scope_entity_kinds[key] = "type"
         elif existing_entity is not None and item.name is None:
             raise AglScopeError(
-                f"'{name}' is declared twice in this scope: an instance of one head may be "
-                "declared once per scope.",
+                f"'{display_name(item)}' is declared twice in this scope: "
+                "an instance of one head may be declared once per scope.",
                 span=item.span,
             )
         else:
@@ -1765,7 +1765,7 @@ class _Resolver(ModuleSources):
             if tp == TYPE_PARAMETER_WILDCARD:
                 raise AglScopeError(
                     "'_' is only allowed in a method's receiver type parameters; "
-                    f"type parameter {index} of '{declaration_name(decl)}' needs a name.",
+                    f"type parameter {index} of '{display_name(decl)}' needs a name.",
                     span=decl.span,
                 )
 
@@ -1818,7 +1818,7 @@ class _Resolver(ModuleSources):
                 continue
             if tp in seen:
                 raise AglScopeError(
-                    f"Duplicate type parameter '{tp}' in '{declaration_name(decl)}'.",
+                    f"Duplicate type parameter '{tp}' in '{display_name(decl)}'.",
                     span=decl.span,
                 )
             seen.add(tp)

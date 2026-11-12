@@ -1,0 +1,9 @@
+# A default body resolves in the trait's module: with a rival `Show[int]` also visible here,
+# `label(true)` still uses the base one, while a direct `show(1)` here would be ambiguous.
+import kit
+import rival
+import generic
+
+program def main() -> unit =
+  print(generic::labelled(true))
+  print(kit::label(true))

@@ -1,0 +1,26 @@
+# An instance is a candidate where its module is reached by an import route: any module a
+# program (or a module it imports) imports, including an orphan instance and one forwarded by
+# a re-export. The outermost concrete site decides what a generic function's goal resolves to,
+# while a goal over a closed type in a function body resolves in the function's own module.
+import kit
+import texts
+import generic
+import shapes
+import facade
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "base" =>
+        print(kit::show(1))
+        print(generic::fixed())
+        print(generic::twice(2))
+    | mode == "outermost-site" =>
+        print(kit::show("a"))
+        print(generic::twice("b"))
+        print(kit::show(["c", "d"]))
+    | mode == "instance-bodies" =>
+        print(generic::labelled("x"))
+    | else =>
+        print(kit::show(shapes::Circle(radius = 3)))
+        print(generic::twice(shapes::Circle(radius = 4)))
+        print(kit::show([shapes::Circle(radius = 5)]))

@@ -41,7 +41,8 @@ def instance_member_signatures(
     for node in block.members:
         if node.name in defined:
             raise AglTypeError(
-                f"Member '{node.name}' is defined twice in '{instance.name}'.", span=node.span
+                f"Member '{node.name}' is defined twice in '{instance.display_name}'.",
+                span=node.span,
             )
         defined.add(node.name)
         member = members.get(node.name)
@@ -55,8 +56,9 @@ def instance_member_signatures(
     ]
     if missing:
         raise AglTypeError(
-            f"'{instance.name}' does not define the member(s) {', '.join(map(repr, missing))} "
-            f"of '{trait.name}': missing members have no default body.",
+            f"'{instance.display_name}' does not define the member(s) "
+            f"{', '.join(map(repr, missing))} of '{trait.name}': "
+            "missing members have no default body.",
             span=block.span,
         )
     return tuple(signatures)
@@ -68,10 +70,10 @@ def _extra_member_message(
     """Describe why *node* is no member the instance of *trait* may define."""
     if any(member.name == node.name for _, member in inherited_members(trait, env.type_table)):
         return (
-            f"'{node.name}' is a member of a supertrait of '{trait.name}'; '{instance.name}' "
-            "defines only the members of its own trait."
+            f"'{node.name}' is a member of a supertrait of '{trait.name}'; "
+            f"'{instance.display_name}' defines only the members of its own trait."
         )
-    return f"'{trait.name}' has no member '{node.name}' for '{instance.name}' to define."
+    return f"'{trait.name}' has no member '{node.name}' for '{instance.display_name}' to define."
 
 
 def _member_signature(
@@ -84,7 +86,7 @@ def _member_signature(
     """Match *node* with *member*'s signature at *arguments*; return the one it is checked at."""
     scheme = env.member_signature(member)
     own = scheme.type_params[len(arguments) :]
-    where = f"member '{node.name}' of '{instance.name}'"
+    where = f"member '{node.name}' of '{instance.display_name}'"
     if len(node.type_params) != len(own):
         raise AglTypeError(
             f"The {where} must declare {len(own)} type parameter(s), as the trait member does, "

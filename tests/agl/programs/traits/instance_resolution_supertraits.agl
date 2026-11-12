@@ -1,0 +1,61 @@
+# Resolution reaches instances through supertraits: constructing a trait with supertraits
+# resolves them at the construction site, a block instance resolves them at its declaration
+# (through other instances, the context, or derivation), and a goal for the subtrait is
+# solved without the supertrait being a given.
+trait Named[A]
+  def name(x: A) -> text
+
+trait Greeter[A] extends Named[A]
+  def greet(x: A) -> text = "hello " ++ name(x)
+
+trait Ordered[A] extends Eq[A]
+  def rank(x: A) -> int
+
+record Box[T]
+  value: T
+
+instance Named[int]
+  def name(x) = "n%{x}"
+
+instance[A]{Named[A]} Named[Box[A]]
+  def name(x) = "box " ++ name(x.value)
+
+instance[A]{Named[A]} Named[array[A]]
+  def name(x) = "arr"
+
+instance Greeter[int]
+
+instance[A]{Greeter[A]} Greeter[array[A]]
+  def greet(x) = "all: " ++ x.map(fn(x) => greet(x)).foldl("", fn(acc, s) => acc ++ s ++ ";")
+
+instance Greeter[Box[int]]
+  def greet(x) = "boxed " ++ name(x)
+
+instance Ordered[int]
+  def rank(x) = x * 2
+
+def build() -> Greeter[text] = Greeter::{named-text}(greet = fn(x: text) => "hi " ++ x)
+
+instance def named-text: Named[text] = Named(name = fn(x: text) => x)
+
+def build-implicit() -> Greeter[bool] = Greeter(greet = fn(b: bool) => name(b))
+
+instance Named[bool]
+  def name(x) = if x => "T" else => "F"
+
+def same-rank[A]{Ordered[A]}(x: A, y: A) -> bool = x == y and rank(x) == rank(y)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "block" =>
+        print(greet(4))
+        print(name(5))
+        print(greet(Box(value = 6)))
+    | mode == "array" => print(greet([1, 2]))
+    | mode == "construct" =>
+        print(build().greet("x"))
+        print(build().name("y"))
+        print(build-implicit().greet(true))
+    | else =>
+        print(same-rank(3, 3))
+        print(same-rank(3, 4))

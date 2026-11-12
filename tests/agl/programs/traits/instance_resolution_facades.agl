@@ -1,0 +1,11 @@
+# A plain re-export forwards a module's instances, so importing the facade reaches them; one
+# that forwards only selected declarations, or hides a named instance, does not.
+import kit
+import shapes
+import facade
+import quiet
+import generic
+
+program def main() -> unit =
+  print(kit::show(shapes::Circle(radius = 1)))
+  print(generic::twice(2))

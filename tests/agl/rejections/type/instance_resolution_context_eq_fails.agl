@@ -1,0 +1,9 @@
+trait Show[A]
+  def show(x: A) -> text
+
+instance[A]{Eq[A]} Show[array[A]]
+  def show(x) = "a"
+
+def main() -> text =
+  let f = fn(x: int) => x
+  show([f])

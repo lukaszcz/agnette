@@ -1,0 +1,67 @@
+# A trait goal at a call resolves to the one visible instance that matches it: named or
+# unnamed, for builtin and declared types, through the caller's givens first, and through
+# `_` in explicit evidence.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Size[A]
+  def size-of(x: A) -> int
+
+record Point
+  x: int
+  y: int
+
+enum Light
+  | Red
+  | Green
+
+instance Show[int]
+  def show(x) = "i%{x}"
+
+instance show-text: Show[text]
+  def show(x) = "t" ++ x
+
+instance Show[Point]
+  def show(x) = "(%{x.x},%{x.y})"
+
+instance show-light: Show[Light]
+  def show(x) =
+    case x of
+      | Red() => "red"
+      | Green() => "green"
+
+instance Size[text]
+  def size-of(x) = x.size()
+
+def display[A]{Show[A]}(x: A) -> text = "<" ++ show(x) ++ ">"
+
+def pair-up[A, B]{Show[A], s: Show[B]}(a: A, b: B) -> text = show(a) ++ "+" ++ s.show(b)
+
+def local-int-wins[A]{s: Show[A]}(x: A) -> text = s.show(x) ++ "|" ++ display(x)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "direct" =>
+        print(show(1))
+        print(show("a"))
+        print(show(Point(x = 1, y = 2)))
+        let green: Light = Light::Green()
+        print(show(green))
+    | mode == "generic" =>
+        print(display(2))
+        print(display("b"))
+        print(pair-up(3, "c"))
+        print(local-int-wins(4))
+    | mode == "values" =>
+        let f = show::[int]
+        print(f(5))
+        print([1, 2].map(show))
+        let red: Light = Light::Red()
+        print(show-light.show(red))
+    | mode == "holes" =>
+        print(pair-up::{_, show-text}(6, "d"))
+        print(display::{_}(7))
+        print(show::{_}("e"))
+    | else =>
+        print(size-of("four"))
+        print(show(size-of("ab")))

@@ -1,0 +1,6 @@
+import kit
+import rival
+
+def display[A]{kit::Show[A]}(x: A) -> text = kit::show(x)
+
+def main() -> text = display::{_}(1)
