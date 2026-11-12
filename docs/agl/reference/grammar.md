@@ -31,6 +31,7 @@ item ::= header_decl                 (* module root or scope region, header posi
 
 header_decl ::= import_decl | use_decl | export_decl
 static_decl ::= record_def | enum_def | exception_def | type_alias | trait_def
+              | instance_decl | instance_value_def
               | func_def | program_func_def | builtin_func_def
               | extern_func_def      (* file-backed modules only *)
               | builtin_var_def      (* standard-library modules only *)
@@ -234,6 +235,16 @@ trait_app        ::= type_expr
 trait_body       ::= NEWLINE INDENT trait_member (NEWLINE trait_member)* NEWLINE? DEDENT
 trait_member     ::= attributes? "def" name type_params? constraint_block?
                     "(" param_list? ")" "->" type_expr ("=" func_body | suite_expr)?
+
+instance_decl    ::= attributes? "instance" instance_head instance_body?
+instance_head    ::= type_params constraint_block? trait_app           (* unnamed *)
+                   | trait_app                                         (* unnamed *)
+                   | name type_params? constraint_block? ":" trait_app (* named *)
+instance_body    ::= NEWLINE INDENT instance_member (NEWLINE instance_member)* NEWLINE? DEDENT
+instance_member  ::= attributes? "def" name type_params? constraint_block?
+                    "(" param_list? ")" ("->" type_expr)? ("=" func_body | suite_expr)
+instance_value_def ::= attributes? "instance" "def" decl_head type_params? constraint_block?
+                    ":" trait_app ("=" func_body | suite_expr)
 
 type_params      ::= "[" name ("," name)* "]"
 ```

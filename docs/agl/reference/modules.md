@@ -301,7 +301,7 @@ Further rules:
 
 ## Re-exports and visibility
 
-`def`, `record`, `enum`, `exception`, and `type` declarations, plus simple
+`def`, `record`, `enum`, `exception`, `type`, `trait`, and `instance` declarations, plus simple
 `let`/`var` bindings, are exported under their full declaration paths. An
 unannotated binding's exported type is the one inferred from its initializer,
 exactly as an importer would see for an annotated binding's declared type —
@@ -327,6 +327,18 @@ qualified route, such as `facade::Point::norm(point)`. Separately, the import
 makes the declaration route visible for dot selection, so `point.norm()` is
 available. Selection, renaming, and `hiding` therefore control both direct-call
 routes and dot-method visibility.
+
+### Instance visibility
+
+An [instance](traits.md#instances) is reached by the import route of its module,
+not by name. Any import of a module (`import k`, `import k::*`, `import k::Show`,
+`import k as q`) makes every instance of `k`, named and unnamed, visible. `use`
+neither adds nor removes any. `hiding` removes a named instance by its name; an
+unnamed instance cannot be hidden and is visible whenever its module is.
+
+A plain `export k` forwards the instances of `k`, and `export k hiding si` forwards
+all but the named instance `si`. A brace tail forwards only the declarations it
+selects, so `export k::{Show}` forwards no instance.
 
 <!-- agl-check: fragment -->
 ```agl

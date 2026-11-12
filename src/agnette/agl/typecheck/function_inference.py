@@ -44,6 +44,7 @@ from agnette.agl.semantics.types import (
     substitute,
 )
 from agnette.agl.syntax.nodes import (
+    Constraint,
     Expr,
     FieldAccess,
     FuncDef,
@@ -922,13 +923,14 @@ def first_redundant_entry(
     )
 
 
-def _declaration_constraints(
+def resolve_constraints(
     env: TypeEnvironment,
-    node: FuncDef,
+    owner: str,
+    constraints: Sequence[Constraint],
     type_vars: frozenset[str],
-    implicit: tuple[ConstraintSpec, ...],
+    implicit: tuple[ConstraintSpec, ...] = (),
 ) -> tuple[ConstraintSpec, ...]:
-    """Resolve *node*'s constraint block, led by the *implicit* entries, rejecting a redundant one.
+    """Resolve the constraint block of declaration *owner*, led by the *implicit* entries.
 
     Scope has validated each entry's trait, arity and arguments, and rejected
     a duplicate; an entry that is a supertrait of another entry's trait, an
@@ -942,16 +944,16 @@ def _declaration_constraints(
             ),
             constraint.name,
         )
-        for constraint in node.constraints
+        for constraint in constraints
     )
     specs = (*implicit, *declared)
     redundant = first_redundant_entry(specs, len(implicit), env.type_table)
     if redundant is not None:
         entailed, entailing = redundant
         raise AglTypeError(
-            f"Constraint '{specs[entailed].trait!r}' on '{node.name}' is redundant: "
+            f"Constraint '{specs[entailed].trait!r}' on '{owner}' is redundant: "
             f"'{specs[entailing].trait!r}' entails it.",
-            span=node.constraints[entailed - len(implicit)].span,
+            span=constraints[entailed - len(implicit)].span,
         )
     return specs
 
@@ -1038,7 +1040,7 @@ def resolve_function_header(
         params=tuple(params),
         result=resolved_result,
         type_params=signature_type_params,
-        constraints=_declaration_constraints(env, node, type_vars, implicit),
+        constraints=resolve_constraints(env, node.name, node.constraints, type_vars, implicit),
         exempts=attributes.warning_exemptions.get(node.node_id, frozenset()),
         shell_quoted=node.node_id in attributes.shell_quoted,
     )

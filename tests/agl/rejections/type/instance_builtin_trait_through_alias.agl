@@ -1,0 +1,9 @@
+record Point
+  x: int
+
+type Same = Eq[Point]
+
+instance Same
+
+program def main() -> unit =
+  print("unreachable")

@@ -42,7 +42,7 @@ Algorithm
    producing a declaration-node-id-keyed signature table.
 
 3. **Module headers and static bindings** — finalize every module's record,
-   enum, and exception bodies and pre-register function headers
+   enum, and exception bodies and pre-register function and instance headers
    (:func:`~agnette.agl.typecheck.checker.prepare_module_headers`), then resolve
    every module's exported static ``let``/``var`` binding type: an annotated
    binding resolves its annotation, an unannotated one is typed from its
@@ -525,6 +525,8 @@ def _build_program_type_table(
             type_table.register(definition)
         for trait in interface.traits:
             type_table.register_trait(trait)
+        for instance in interface.instances:
+            type_table.register_instance(instance)
 
     # Step A: register every declared name's handle for all modules.
     # For records/enums: register the handle in both the per-module env AND

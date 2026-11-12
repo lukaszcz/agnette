@@ -1,0 +1,9 @@
+record Box[T]
+  value: T
+
+type Boxed = Box[int]
+
+instance Boxed
+
+program def main() -> unit =
+  print("unreachable")

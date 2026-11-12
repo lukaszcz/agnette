@@ -177,6 +177,7 @@ from agnette.agl.syntax.nodes import (
     IndexAccess,
     IndexTarget,
     InfixDecl,
+    InstanceDeclaration,
     InterpSegment,
     IntLit,
     IsTest,
@@ -216,6 +217,7 @@ from agnette.agl.syntax.nodes import (
     declares_source_entry,
     is_complete_call,
     scope_names,
+    static_instance_items,
     static_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
@@ -273,6 +275,7 @@ from agnette.agl.typecheck.inference import (
     InferenceEngine,
     InferenceError,
 )
+from agnette.agl.typecheck.instances import prepare_module_instances
 from agnette.agl.typecheck.references import compute_references
 from agnette.agl.typecheck.trait_members import (
     method_call_signature,
@@ -1411,6 +1414,12 @@ class _Checker:
         imported module, and its root bindings are there only because the
         entry transform put them there.
         """
+        instance = next(static_instance_items(program.body.items), None)
+        if instance is not None:
+            raise AglTypeError(
+                "An instance is declared, but instance bodies cannot be checked yet.",
+                span=instance.span,
+            )
         # Pre-pass: register static function signatures before any body is
         # checked, including members collected from named scope regions.
         for item in static_items(program.body.items):
@@ -1485,8 +1494,8 @@ class _Checker:
         if isinstance(item, BuiltinVarDecl):
             self._check_builtin_var(item)
             return UnitType()
-        if isinstance(item, (ImportDecl, ExportDecl, UseDecl, InfixDecl)):
-            return UnitType()  # The program module-system pass processes imports/exports.
+        if isinstance(item, (ImportDecl, ExportDecl, UseDecl, InfixDecl, InstanceDeclaration)):
+            return UnitType()  # Imports/exports are processed by the module-system pass.
         # --- Binders ---
         if isinstance(item, (LetDecl, VarDecl)):
             binding_type = self._check_binding(item)
@@ -2687,6 +2696,8 @@ class _Checker:
                 owner=ctor_sig.result_template, span=node.span, expected=expected
             )
         ref = self._binding_for(node.node_id)
+        if ref.kind is BinderKind.instance_binding:
+            return self._instance_value_type(node, ref, expected)
         typ = self._require_binding_type(ref)
         if ref.kind is BinderKind.function_binding and ref.is_builtin:
             return self._builtin_value_type(
@@ -2957,6 +2968,26 @@ class _Checker:
                 "TypeTable received a constructor owner with flexible type arguments"
             )
         return owner
+
+    def _instance_value_type(self, node: VarRef, ref: BindingRef, expected: Type | None) -> Type:
+        """Type a reference to a named instance: its head, generalized over its parameters.
+
+        The header gives the type, so no body is read: the instance's type parameters are
+        instantiated per occurrence and its context becomes obligations, as for a
+        constrained generic declaration.
+        """
+        instance = self._env.type_table.instance_declared_at(ref.decl_node_id)
+        assert instance is not None
+        return self._instantiate_generic_constructor_value(
+            type_params=instance.type_params,
+            field_templates=(),
+            result_template=instance.head,
+            constraints=instance.context,
+            node_id=node.node_id,
+            span=node.span,
+            expected=expected,
+            subject=ref.name,
+        )
 
     def _require_binding_type(self, ref: BindingRef) -> Type:
         typ = self._env.resolve_binding(ref)
@@ -6974,7 +7005,7 @@ def prepare_module_headers(
     env: TypeEnvironment,
     module_id: ModuleId,
 ) -> None:
-    """Build a module's type table and pre-register its function headers."""
+    """Build a module's type table and pre-register its function and instance headers."""
     _TypeBuilder(
         env,
         module_id=module_id,
@@ -6989,6 +7020,7 @@ def prepare_module_headers(
     for item in static_items(resolved.program.body.items):
         if isinstance(item, FuncDef):
             header_checker._preregister_funcdef(item)
+    prepare_module_instances(env, module_id, resolved)
 
 
 def _check_prepared_module(

@@ -33,6 +33,7 @@ from typing import cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.type_table import (
+    ConstraintSpec,
     DeclId,
     SuperStep,
     TraitDef,
@@ -72,18 +73,6 @@ __all__ = [
     "solve_goal",
     "supertrait_cycle",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class ConstraintSpec:
-    """One entry of a constraint block: a trait application, optionally named."""
-
-    trait: TraitType
-    name: str | None = None
-
-    def substituted(self, substitution: Mapping[str, Type]) -> ConstraintSpec:
-        """This entry with *substitution* applied to its trait's arguments."""
-        return ConstraintSpec(substitute(self.trait, substitution), self.name)
 
 
 @dataclass(frozen=True, slots=True)

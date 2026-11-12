@@ -129,6 +129,8 @@ _SCOPED_DECLARATIONS = (
     syntax.ExceptionDef,
     syntax.TypeAlias,
     syntax.TraitDef,
+    syntax.InstanceDef,
+    syntax.InstanceValueDef,
     syntax.LetDecl,
     syntax.VarDecl,
     syntax.ImportDecl,
@@ -156,6 +158,16 @@ class _TraitExtends:
     """A trait header's ``extends`` list."""
 
     traits: tuple[NameT | AppliedT, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _InstanceHead:
+    """An instance header: its optional name, type parameters, context and trait application."""
+
+    name: str | None
+    type_params: tuple[str, ...]
+    constraints: tuple[syntax.Constraint, ...]
+    head: NameT | AppliedT
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,8 +232,8 @@ _RawInfixChain: TypeAlias = syntax.RawInfixChain
 
 
 @dataclass(frozen=True, slots=True)
-class _TraitMembers:
-    """A trait's member block, before the owning trait takes it."""
+class _Members:
+    """A trait's or instance's member block, before the owning declaration takes it."""
 
     members: tuple[syntax.FuncDef, ...]
 
@@ -1045,15 +1057,20 @@ class AstBuilder(Transformer):
         is_program: bool = False,
         is_builtin: bool = False,
         is_extern: bool = False,
+        require_annotations: bool = True,
     ) -> syntax.FuncDef:
         """Build a function definition from any ``def`` form.
+
+        An instance member (*require_annotations* false) may leave its parameters unannotated:
+        the trait's member supplies their types.
 
         ``def`` and ``program def`` carry a body; ``builtin def`` and ``extern
         def`` share the same shape but declare a return type in place of one.
         """
         name, scope_path, receiver_type = self._function_declaration_head(args)
         params, return_type = self._split_params_and_type(args)
-        _check_function_param_annotations(params)
+        if require_annotations:
+            _check_function_param_annotations(params)
         # ``builtin``/``extern`` forms end at their return type; the others at a body.
         last = args[-1]
         body = None if isinstance(last, _ALL_TYPE_EXPRS) else cast(syntax.Expr, last)
@@ -1372,23 +1389,18 @@ class AstBuilder(Transformer):
 
     def trait_app(self, meta: Meta, args: _Args) -> NameT | AppliedT:
         """trait_app: type_expr — the type must be a named (applied) type."""
-        trait = cast(TypeExpr, args[0])
-        if not isinstance(trait, (NameT, AppliedT)):
-            raise AglSyntaxError(
-                "Expected a trait, such as 'Eq[T]'.", span=self._span_from_meta(meta)
-            )
-        return trait
+        return self._trait_application(args[0], self._span_from_meta(meta))
 
     def trait_extends(self, meta: Meta, args: _Args) -> _TraitExtends:
         """trait_extends: "extends" trait_app (COMMA trait_app)*"""
         return _TraitExtends(tuple(a for a in args if isinstance(a, (NameT, AppliedT))))
 
-    def trait_body(self, meta: Meta, args: _Args) -> _TraitMembers:
+    def trait_body(self, meta: Meta, args: _Args) -> _Members:
         """trait_body: an indented block of ``trait_member`` signatures."""
-        return _TraitMembers(tuple(a for a in args if isinstance(a, syntax.FuncDef)))
+        return _Members(tuple(a for a in args if isinstance(a, syntax.FuncDef)))
 
-    def trait_member_head(self, meta: Meta, args: _Args) -> _ScopePath:
-        """trait_member_head: a member's bare name."""
+    def member_head(self, meta: Meta, args: _Args) -> _ScopePath:
+        """member_head: a member's bare name."""
         return self._path_from_tokens(args)
 
     def trait_member(self, meta: Meta, args: _Args) -> syntax.FuncDef:
@@ -1408,7 +1420,7 @@ class AstBuilder(Transformer):
         # Grammar: "trait" decl_head type_params trait_extends? trait_body?
         name, scope_path = self._declaration_head(args)
         extends = next((a for a in args if isinstance(a, _TraitExtends)), _TraitExtends(()))
-        body = next((a for a in args if isinstance(a, _TraitMembers)), _TraitMembers(()))
+        body = next((a for a in args if isinstance(a, _Members)), _Members(()))
         return syntax.TraitDef(
             name=name,
             extends=extends.traits,
@@ -1418,6 +1430,93 @@ class AstBuilder(Transformer):
             scope_path=scope_path,
             attributes=_find_attributes(args),
             members=body.members,
+        )
+
+    def _trait_application(self, lead: object, span: SourceSpan) -> NameT | AppliedT:
+        """*lead* as a trait application: a named (applied) type."""
+        if not isinstance(lead, (NameT, AppliedT)):
+            raise AglSyntaxError("Expected a trait application, such as 'Show[int]'.", span=span)
+        return lead
+
+    def instance_head_bound(self, meta: Meta, args: _Args) -> _InstanceHead:
+        """instance_head: type_params constraint_block? trait_app"""
+        return _InstanceHead(
+            None,
+            _find_type_params(args),
+            _find_constraints(args),
+            cast(NameT | AppliedT, args[-1]),
+        )
+
+    def instance_head_named(self, meta: Meta, args: _Args) -> _InstanceHead:
+        """instance_head: type_expr constraint_block? COLON trait_app
+
+        The lead type expression is the instance's name and, applied, its type parameters.
+        """
+        lead = args[0]
+        if not isinstance(lead, (NameT, AppliedT)):
+            raise AglSyntaxError(
+                "An instance name is a plain name, optionally with type parameters.",
+                span=cast(TypeExpr, lead).span,
+            )
+        if lead.qualifier is not None:
+            raise AglSyntaxError("An instance name cannot be qualified.", span=lead.span)
+        if isinstance(lead, AppliedT) and not _bare_names(lead.args):
+            raise AglSyntaxError(
+                "The type parameters of a named instance are bare names.", span=lead.span
+            )
+        type_params = (
+            tuple(cast(NameT, arg).name for arg in lead.args) if isinstance(lead, AppliedT) else ()
+        )
+        return _InstanceHead(
+            lead.name, type_params, _find_constraints(args), cast(NameT | AppliedT, args[-1])
+        )
+
+    def instance_head_unnamed(self, meta: Meta, args: _Args) -> _InstanceHead:
+        """instance_head: type_expr — the trait application itself."""
+        return _InstanceHead(
+            None, (), (), self._trait_application(args[0], self._span_from_meta(meta))
+        )
+
+    def instance_body(self, meta: Meta, args: _Args) -> _Members:
+        """instance_body: an indented block of ``instance_member`` definitions."""
+        return _Members(tuple(a for a in args if isinstance(a, syntax.FuncDef)))
+
+    def instance_member(self, meta: Meta, args: _Args) -> syntax.FuncDef:
+        """instance_member: a ``def`` whose annotations the trait's member may supply.
+
+        A leading ``self`` is a plain parameter, as in a trait member.
+        """
+        return replace(self._func_def(meta, args, require_annotations=False), is_method=False)
+
+    def instance_decl(self, meta: Meta, args: _Args) -> syntax.InstanceDef:
+        # Grammar: attributes? "instance" instance_head instance_body?
+        header = next(a for a in args if isinstance(a, _InstanceHead))
+        body = next((a for a in args if isinstance(a, _Members)), _Members(()))
+        return syntax.InstanceDef(
+            name=header.name,
+            head=header.head,
+            span=self._span_from_meta(meta),
+            node_id=self._next_id(),
+            type_param_slots=header.type_params,
+            attributes=_find_attributes(args),
+            constraints=header.constraints,
+            members=body.members,
+        )
+
+    def instance_value_def(self, meta: Meta, args: _Args) -> syntax.InstanceValueDef:
+        # Grammar: attributes? "instance" "def" decl_head type_params? constraint_block?
+        #          COLON trait_app (EQ func_body | suite_expr)
+        name, scope_path = self._declaration_head(args)
+        return syntax.InstanceValueDef(
+            name=name,
+            head=next(a for a in args if isinstance(a, (NameT, AppliedT))),
+            value=cast(syntax.Expr, args[-1]),
+            span=self._span_from_meta(meta),
+            node_id=self._next_id(),
+            type_param_slots=_find_type_params(args),
+            scope_path=scope_path,
+            attributes=_find_attributes(args),
+            constraints=_find_constraints(args),
         )
 
     def func_type(self, meta: Meta, args: _Args) -> FuncT:
@@ -3412,6 +3511,11 @@ def _find_type_params(args: _Args) -> tuple[str, ...]:
         if _is_str_tuple(a):
             slots = cast(tuple[str, ...], a)
     return slots
+
+
+def _bare_names(types: tuple[TypeExpr, ...]) -> bool:
+    """Whether every one of *types* is an unqualified name."""
+    return all(isinstance(t, NameT) and t.qualifier is None for t in types)
 
 
 def _is_constraint_tuple(a: object) -> bool:

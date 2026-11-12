@@ -1,0 +1,7 @@
+record Point
+  x: int
+
+instance Eq[Point]
+
+program def main() -> unit =
+  print("unreachable")

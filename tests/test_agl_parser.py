@@ -5759,7 +5759,6 @@ class TestTraitDeclarations:
             "trait Show[A]\n  def show(self = 1) -> text",
             "trait Show[A]\n  def Kit::show(x: A) -> text",
             "builtin trait Show[A]\n  def show(x: A) -> text",
-            "instance Show[int]",
             "trait Eq[A] extends int",
         ],
     )
@@ -5801,3 +5800,119 @@ class TestTraitDeclarations:
     def test_trait_words_are_reserved(self, word: str) -> None:
         with pytest.raises(AglSyntaxError):
             parse(f"let {word} = 1")
+
+
+class TestInstanceDeclarations:
+    def instance(self, source: str) -> syntax.InstanceDef:
+        item = first(parse(source))
+        assert isinstance(item, syntax.InstanceDef)
+        return item
+
+    def value(self, source: str) -> syntax.InstanceValueDef:
+        item = first(parse(source))
+        assert isinstance(item, syntax.InstanceValueDef)
+        return item
+
+    def test_unnamed_instance_has_no_name(self) -> None:
+        instance = self.instance("instance Show[int]")
+        assert (instance.is_named, instance.type_params, instance.constraints) == (False, (), ())
+        assert (instance.head.name, instance.members) == ("Show", ())
+        assert instance.name is None
+
+    def test_unnamed_instance_binds_type_parameters_and_a_context(self) -> None:
+        instance = self.instance("instance[A, B]{Show[A], s: Show[B]} Show[Pair[A, B]]")
+        assert instance.type_params == ("A", "B")
+        assert [c.name for c in instance.constraints] == [None, "s"]
+        assert instance.name is None
+        assert instance.is_named is False
+
+    def test_named_instance_without_parameters(self) -> None:
+        instance = self.instance("instance show-int: Show[int]")
+        assert (instance.name, instance.is_named, instance.type_params) == ("show-int", True, ())
+
+    def test_named_instance_with_parameters_and_context(self) -> None:
+        instance = self.instance("instance show-array[A]{Show[A]}: Show[array[A]]")
+        assert (instance.name, instance.type_params) == ("show-array", ("A",))
+        assert len(instance.constraints) == 1
+        assert isinstance(instance.head, AppliedT)
+
+    def test_named_instance_with_parameters_and_no_context(self) -> None:
+        assert self.instance("instance pair[A, B]: Show[Pair[A, B]]").type_params == ("A", "B")
+
+    def test_members_are_defs_with_optional_annotations(self) -> None:
+        instance = self.instance(
+            "instance Show[int]\n"
+            "  def show(x) = x\n"
+            "  def show-all[B]{Eq[B]}(xs: array[int], y: B) -> text\n"
+            '    "body"\n'
+        )
+        show, show_all = instance.members
+        assert [m.name for m in instance.members] == ["show", "show-all"]
+        assert (show.params[0].type_expr, show.return_type) == (None, None)
+        assert (show_all.type_param_slots, len(show_all.constraints)) == (("B",), 1)
+        assert all(not m.is_method and m.scope_path == () for m in instance.members)
+
+    def test_a_self_member_is_a_plain_parameter(self) -> None:
+        (member,) = self.instance("instance Show[int]\n  def size(self) = 1").members
+        assert (member.params[0].name, member.is_method) == ("self", False)
+
+    def test_instance_def_binds_a_value(self) -> None:
+        value = self.value('instance def show-bool: Show[bool] = Show(show = fn (b: bool) => "x")')
+        assert (value.name, value.type_params, value.constraints) == ("show-bool", (), ())
+        assert isinstance(value.head, AppliedT)
+        assert isinstance(value.value, syntax.Call)
+
+    def test_instance_def_with_parameters_and_context(self) -> None:
+        value = self.value("instance def show-box[A]{s: Show[A]}: Show[Box[A]] = make(s)")
+        assert (value.name, value.type_params) == ("show-box", ("A",))
+        assert [c.name for c in value.constraints] == ["s"]
+
+    def test_instance_def_takes_a_suite_body(self) -> None:
+        value = self.value("instance def show-bool: Show[bool] =\n  let x = 1\n  make(x)")
+        assert isinstance(value.value, syntax.Block)
+
+    def test_attributes_attach_to_the_instance(self) -> None:
+        assert attribute_names(self.instance('@doc("Shows ints.")\ninstance Show[int]')) == ["doc"]
+        value = self.value('@doc("Shows.")\ninstance def s: Show[int] = make()')
+        assert attribute_names(value) == ["doc"]
+
+    def test_instance_takes_the_scope_path_of_its_region(self) -> None:
+        region = "scope Kit\n  instance Show[int]\n  instance def s: Show[bool] = m()\nend Kit"
+        scope = first(parse(region))
+        assert isinstance(scope, syntax.ScopeRegion)
+        unnamed, named = scope.items
+        assert isinstance(unnamed, syntax.InstanceDef)
+        assert isinstance(named, syntax.InstanceValueDef)
+        assert [s.name for s in unnamed.scope_path] == ["Kit"] == [s.name for s in named.scope_path]
+
+    def test_instance_def_name_may_be_a_scope_path(self) -> None:
+        value = self.value("instance def Kit::s: Show[bool] = m()")
+        assert (value.name, [s.name for s in value.scope_path]) == ("s", ["Kit"])
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "instance",
+            "instance int",
+            "instance (A, B) -> C",
+            "instance Show[A]{Show[A]}",
+            "instance[A] int",
+            "instance[A]{Show[A]}",
+            "instance show-int[int]: Show[int]",
+            "instance show-int[array[A]]: Show[int]",
+            "instance kit::show-int: Show[int]",
+            "instance kit::show[A]: Show[A]",
+            "instance show-int: int",
+            "instance int: Show[int]",
+            "instance show-int: Show[int] = x",
+            "instance def Show[int] = x",
+            "instance def s: Show[int]",
+            "instance def s[]: Show[int] = x",
+            "instance def s: int = x",
+            "instance Show[int]\n  let x = 1",
+            "instance Show[int]\n  def Kit::show(x) = x",
+        ],
+    )
+    def test_malformed_declarations_are_syntax_errors(self, source: str) -> None:
+        with pytest.raises(AglSyntaxError):
+            parse(source)

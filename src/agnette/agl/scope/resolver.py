@@ -49,7 +49,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from enum import Enum, auto
 from functools import partial
-from itertools import takewhile
+from itertools import chain, takewhile
 from typing import TYPE_CHECKING, TypeVar, assert_never, cast
 
 from agnette.agl.attributes import CONFIG_ATTRIBUTE, is_param_declaration
@@ -86,6 +86,7 @@ from agnette.agl.scope.imports import (
     PathAtom,
     QName,
 )
+from agnette.agl.scope.instance_keys import declaration_name
 from agnette.agl.scope.lookup import (
     LookupKind,
     Misfit,
@@ -211,6 +212,9 @@ from agnette.agl.syntax.nodes import (
     IndexAccess,
     IndexTarget,
     InfixDecl,
+    InstanceDeclaration,
+    InstanceDef,
+    InstanceValueDef,
     InterpSegment,
     IntLit,
     IsTest,
@@ -285,6 +289,8 @@ _RootDeclItem = TypeVar(
     LetDecl,
     VarDecl,
     BuiltinVarDecl,
+    InstanceDef,
+    InstanceValueDef,
 )
 
 
@@ -310,6 +316,8 @@ _ROOT_DECLARATION_ITEMS = (
     ExceptionDef,
     TypeAlias,
     TraitDef,
+    InstanceDef,
+    InstanceValueDef,
     LetDecl,
     VarDecl,
     InfixDecl,
@@ -368,6 +376,10 @@ def _nested_misplacement(item: Item) -> AglScopeError | None:
         message = (
             "Type declarations are only allowed at the top level of the program, "
             f"not inside a nested block (found '{kind_word}' here)."
+        )
+    elif isinstance(item, InstanceDeclaration):
+        message = (
+            "Instance declarations are only allowed at the program root, not inside a nested block."
         )
     elif isinstance(item, (LetDecl, VarDecl)) and item.scope_path:
         keyword = "let" if isinstance(item, LetDecl) else "var"
@@ -452,6 +464,8 @@ def _declaring_items(
                 ExceptionDef,
                 TypeAlias,
                 TraitDef,
+                InstanceDef,
+                InstanceValueDef,
                 BuiltinVarDecl,
                 LetDecl,
                 VarDecl,
@@ -772,6 +786,8 @@ class _Resolver(ModuleSources):
             | ExceptionDef
             | TypeAlias
             | TraitDef
+            | InstanceDef
+            | InstanceValueDef
             | LetDecl
             | VarDecl
             | BuiltinVarDecl,
@@ -976,6 +992,7 @@ class _Resolver(ModuleSources):
         # A standard-library module's root ``builtin var`` follows the same
         # relaxed order (always static-root, since it is always file-backed).
         self._define_static_builtin_var_bindings()
+        self._define_instance_bindings()
         # Define constructor bindings in root scope.
         self._define_constructor_bindings()
         self._keep_readings()
@@ -1200,6 +1217,7 @@ class _Resolver(ModuleSources):
                 if ref.module_id != RESERVED_ID and ref.kind in {
                     BinderKind.function_binding,
                     BinderKind.constructor_binding,
+                    BinderKind.instance_binding,
                 }:
                     reachable.add((ref.module_id, ref.scope_path, ref.name))
         return frozenset(reachable)
@@ -1262,6 +1280,8 @@ class _Resolver(ModuleSources):
         | ExceptionDef
         | TypeAlias
         | TraitDef
+        | InstanceDef
+        | InstanceValueDef
         | BuiltinVarDecl
         | LetDecl
         | VarDecl,
@@ -1301,19 +1321,32 @@ class _Resolver(ModuleSources):
 
         *type_param_slots* are the enclosing trait's, when *item* is its member.
         """
-        key = (self._module_id, path, item.name)
+        name = declaration_name(item)
+        key = (self._module_id, path, name)
         is_type = isinstance(item, TypeNamespaceDeclaration)
         existing_entity = self._scope_entity_kinds.get(key)
         if is_type:
             if existing_entity == "ordinary" or existing_entity == "type":
-                raise DuplicateDeclarationError(item.name, span=item.span)
+                raise DuplicateDeclarationError(name, span=item.span)
             self._scope_entity_kinds[key] = "type"
+        elif existing_entity is not None and item.name is None:
+            raise AglScopeError(
+                f"'{name}' is declared twice in this scope: an instance of one head may be "
+                "declared once per scope.",
+                span=item.span,
+            )
         else:
             self._claim_ordinary(key, item.span)
 
-        kind = BinderKind.constructor_binding if is_type else BinderKind.function_binding
+        kind = (
+            BinderKind.constructor_binding
+            if is_type
+            else BinderKind.instance_binding
+            if isinstance(item, InstanceDeclaration)
+            else BinderKind.function_binding
+        )
         self._declarations[key] = BindingRef(
-            name=item.name,
+            name=name,
             mutable=False,
             decl_span=item.span,
             decl_node_id=item.node_id,
@@ -1326,7 +1359,7 @@ class _Resolver(ModuleSources):
         )
         self._declaration_items[key] = item
         self._validate_type_params(item, type_param_slots)
-        if isinstance(item, FuncDef):
+        if isinstance(item, FuncDef | InstanceDeclaration):
             return
 
         self._type_declarations.append((item, path))
@@ -1673,6 +1706,15 @@ class _Resolver(ModuleSources):
         """
         for declaration in self._non_method_functions():
             self._validate_function_decl(declaration)
+        for instance in self._declaration_items.values():
+            if (
+                isinstance(instance, InstanceDeclaration)
+                and (name := instance.name) is not None
+                and name in _RESERVED_NAMES
+            ):
+                self._reject_bare_reserved(
+                    name, "an instance", scope_names(instance.scope_path), instance.span
+                )
         for name in _RESERVED_NAMES.intersection(self._constructor_candidates):
             declaring = self._root_declaring_candidates(name)
             if declaring:
@@ -1723,7 +1765,7 @@ class _Resolver(ModuleSources):
             if tp == TYPE_PARAMETER_WILDCARD:
                 raise AglScopeError(
                     "'_' is only allowed in a method's receiver type parameters; "
-                    f"type parameter {index} of '{decl.name}' needs a name.",
+                    f"type parameter {index} of '{declaration_name(decl)}' needs a name.",
                     span=decl.span,
                 )
 
@@ -1776,7 +1818,7 @@ class _Resolver(ModuleSources):
                 continue
             if tp in seen:
                 raise AglScopeError(
-                    f"Duplicate type parameter '{tp}' in '{decl.name}'.",
+                    f"Duplicate type parameter '{tp}' in '{declaration_name(decl)}'.",
                     span=decl.span,
                 )
             seen.add(tp)
@@ -1839,14 +1881,16 @@ class _Resolver(ModuleSources):
             seen.add((qname, args))
             yield spelling, name, owner
 
-    def _validate_constraints(self, decl: FuncDef, type_params: tuple[str, ...]) -> None:
+    def _validate_constraints(
+        self, decl: FuncDef | InstanceDeclaration, type_params: tuple[str, ...]
+    ) -> None:
         """Raise AglScopeError for a malformed ``{…}`` constraint block on *decl*.
 
         An entry applies a trait (builtin or user) to type expressions over
         *type_params*, *decl*'s in scope (for a method they include its receiver's, see
-        ``_receiver_type_params`` in the parser; for a trait member, the trait's). Only a
-        user-trait entry may be named, and on an ``extern def``/``builtin def`` every
-        entry must be a builtin trait.
+        ``_receiver_type_params`` in the parser; for a trait member, the trait's; for an
+        instance member, the instance's). Only a user-trait entry may be named, and on an
+        ``extern def``/``builtin def`` every entry must be a builtin trait.
         """
         if not decl.constraints:
             return
@@ -1870,7 +1914,7 @@ class _Resolver(ModuleSources):
                         f"The evidence of builtin trait '{name}' cannot be named on {where}.",
                         span=constraint.span,
                     )
-            elif decl.is_extern or decl.is_builtin:
+            elif isinstance(decl, FuncDef) and (decl.is_extern or decl.is_builtin):
                 raise AglScopeError(
                     f"{'extern' if decl.is_extern else 'builtin'} def '{decl.name}' may "
                     f"constrain only builtin traits; '{name}' is a user trait.",
@@ -2143,6 +2187,19 @@ class _Resolver(ModuleSources):
         """
         for item in self._root_declaration_items(BuiltinVarDecl):
             self._scope.define(item.name, self._declarations[(self._module_id, (), item.name)])
+
+    def _define_instance_bindings(self) -> None:
+        """Define each collected root named instance as a value binding.
+
+        Reuses the ref :meth:`_register_declaration` built into ``_declarations``. An
+        unnamed instance is reached by route only and binds no name.
+        """
+        for item in chain[InstanceDeclaration](
+            self._root_declaration_items(InstanceDef),
+            self._root_declaration_items(InstanceValueDef),
+        ):
+            if item.name is not None:
+                self._scope.define(item.name, self._declarations[(self._module_id, (), item.name)])
 
     def _resolve_builtin_var(self, node: BuiltinVarDecl) -> None:
         """Resolve a standard-library host-backed mutable binding.
@@ -2437,6 +2494,8 @@ class _Resolver(ModuleSources):
                 self._resolve_builtin_var(item)
             elif isinstance(item, TypeNamespaceDeclaration):
                 self._resolve_type_decl(item)
+            elif isinstance(item, InstanceDeclaration):
+                self._resolve_instance(item)
             elif isinstance(item, LetDecl):
                 self._resolve_let(item)
             elif isinstance(item, VarDecl):
@@ -2559,6 +2618,39 @@ class _Resolver(ModuleSources):
             self._validate_qualifier_chains(node, type_params)
             self._validate_constraints(node, type_params)
             self._resolve_params_and_body(node)
+
+    def _resolve_instance(self, node: InstanceDeclaration) -> None:
+        """Resolve an instance's head, context and members (or value) in its scope.
+
+        The head names a trait, checked once its aliases resolve (typecheck). The context's
+        named entries are visible to every member and to the value.
+        """
+        path = _written_scope(node) if node.scope_path else self._named_scope_path()
+        params = node.type_params
+        with self._type_params_ctx(params), self._named_scope(path):
+            self._trait_positions.add(selection_node_id(node.head))
+            for part in (node.head, *node.constraints):
+                self._validate_qualifier_chains(part, params)
+            self._validate_constraints(node, params)
+            with (
+                self._resolution_flags_ctx(
+                    loop_exit=_ExitContext.ABSENT, function_exit=_ExitContext.ABSENT
+                ),
+                self._child_scope(node.node_id) as context,
+            ):
+                self._bind_evidence_names(context, node.constraints)
+                if isinstance(node, InstanceValueDef):
+                    self._validate_qualifier_chains(node.value, params)
+                    self._resolve_expr(node.value)
+                else:
+                    for member in node.members:
+                        member_params = (*params, *member.type_params)
+                        self._validate_type_params(member, params)
+                        self._reject_type_param_wildcard(member)
+                        with self._type_params_ctx(member.type_params):
+                            self._validate_qualifier_chains(member, member_params)
+                            self._validate_constraints(member, member_params)
+                            self._resolve_params_and_body(member)
 
     def _resolve_program_config(self, node: FuncDef) -> None:
         """Resolve a ``program def``'s ``@config`` keys and values, if it carries one.
@@ -3706,6 +3798,37 @@ class _Resolver(ModuleSources):
         """Resolve a ``fn(params) => body`` lambda; it is not in scope inside its own body."""
         self._resolve_params_and_body(node)
 
+    def _define_local(
+        self, scope: ScopeNode, name: str, span: SourceSpan, node_id: int, kind: BinderKind
+    ) -> None:
+        """Bind *name* in the fresh parameter-like *scope*, rejecting a reserved or repeated one."""
+        self._check_not_reserved(name, span)
+        if name in scope.bindings:
+            raise DuplicateDeclarationError(name, span=span)
+        scope.define(
+            name,
+            BindingRef(
+                name=name,
+                mutable=False,
+                decl_span=span,
+                decl_node_id=node_id,
+                kind=kind,
+                module_id=self._module_id,
+            ),
+        )
+
+    def _bind_evidence_names(self, scope: ScopeNode, constraints: tuple[Constraint, ...]) -> None:
+        """Bind each named constraint entry of *constraints* in *scope* as evidence."""
+        for constraint in constraints:
+            if constraint.name is not None:
+                self._define_local(
+                    scope,
+                    constraint.name,
+                    constraint.span,
+                    constraint.node_id,
+                    BinderKind.evidence_binding,
+                )
+
     def _resolve_params_and_body(self, node: FuncDef | Lambda) -> None:
         """Resolve defaults with earlier parameters visible, then the body with all parameters.
 
@@ -3716,36 +3839,14 @@ class _Resolver(ModuleSources):
             loop_exit=_ExitContext.ABSENT, function_exit=_ExitContext.ABSENT, in_handler=False
         ):
             with self._child_scope(node.node_id) as param_scope:
-
-                def bind(name: str, span: SourceSpan, node_id: int, kind: BinderKind) -> None:
-                    self._check_not_reserved(name, span)
-                    if name in param_scope.bindings:
-                        raise DuplicateDeclarationError(name, span=span)
-                    param_scope.define(
-                        name,
-                        BindingRef(
-                            name=name,
-                            mutable=False,
-                            decl_span=span,
-                            decl_node_id=node_id,
-                            kind=kind,
-                            module_id=self._module_id,
-                        ),
-                    )
-
                 if isinstance(node, FuncDef):
-                    for constraint in node.constraints:
-                        if constraint.name is not None:
-                            bind(
-                                constraint.name,
-                                constraint.span,
-                                constraint.node_id,
-                                BinderKind.evidence_binding,
-                            )
+                    self._bind_evidence_names(param_scope, node.constraints)
                 for param in node.params:
                     if param.default is not None:
                         self._resolve_expr(param.default)
-                    bind(param.name, param.span, param.node_id, BinderKind.param_binding)
+                    self._define_local(
+                        param_scope, param.name, param.span, param.node_id, BinderKind.param_binding
+                    )
                 if node.body is not None:
                     with self._resolution_flags_ctx(function_exit=_ExitContext.OPEN):
                         self._resolve_expr_or_block(node.body)

@@ -1,0 +1,10 @@
+trait Show[A]
+  def show(x: A) -> text
+
+type Num = int
+
+instance Show[int]
+instance Show[Num]
+
+program def main() -> unit =
+  print("unreachable")

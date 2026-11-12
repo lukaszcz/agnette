@@ -133,6 +133,8 @@ _sep: _NEWLINE | SEMICOLON
             | exception_def
             | type_alias
             | trait_def
+            | instance_decl
+            | instance_value_def
             | infix_decl
             | func_def
             | program_func_def
@@ -297,15 +299,35 @@ _trait_def_tail: "trait" decl_head type_params trait_extends? trait_body?
 // return type and an optional default body. A builtin trait takes no members.
 trait_body: _INDENT trait_member (_NEWLINE trait_member)* _NEWLINE? _DEDENT
 
-trait_member: attributes? "def" trait_member_head type_params? constraint_block? LPAR param_list? RPAR THIN_ARROW type_expr (EQ func_body | suite_expr)?
+trait_member: attributes? "def" member_head type_params? constraint_block? LPAR param_list? RPAR THIN_ARROW type_expr (EQ func_body | suite_expr)?
 
-trait_member_head: name
+// member_head: a member's bare name, in a trait or an instance.
+member_head: name
 
 trait_extends: "extends" trait_app (COMMA trait_app)*
 
 // trait_app: a trait application such as `Eq[T]`; the tree builder requires a
 // named (possibly qualified, applied) type.
 trait_app: type_expr
+
+// instance_decl: an instance of a trait, with optional member definitions. The
+// header is one of: a parameter list and context before the trait application,
+// or a lead type expression that the tree builder reads as the trait application
+// (alone) or as the instance's name with its type parameters (before a colon),
+// since both spellings share the prefix `NAME [ ... ]`.
+instance_decl: attributes? "instance" instance_head instance_body?
+
+instance_head: type_params constraint_block? trait_app       -> instance_head_bound
+             | type_expr constraint_block? COLON trait_app    -> instance_head_named
+             | type_expr                                      -> instance_head_unnamed
+
+// instance_body: an indented block of member definitions, which may omit annotations.
+instance_body: _INDENT instance_member (_NEWLINE instance_member)* _NEWLINE? _DEDENT
+
+instance_member: attributes? "def" member_head type_params? constraint_block? LPAR param_list? RPAR (THIN_ARROW type_expr)? (EQ func_body | suite_expr)
+
+// instance_value_def: a named instance given as the value of its trait application.
+instance_value_def: attributes? "instance" "def" decl_head type_params? constraint_block? COLON trait_app (EQ func_body | suite_expr)
 
 type_params: type_lsqb type_param_list RSQB
 type_param_list: name (COMMA name)*

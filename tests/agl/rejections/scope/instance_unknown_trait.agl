@@ -1,0 +1,4 @@
+instance Missing[int]
+
+program def main() -> unit =
+  print("unreachable")

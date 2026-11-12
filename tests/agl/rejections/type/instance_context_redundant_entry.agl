@@ -1,0 +1,10 @@
+trait Ord[A] extends Eq[A]
+  def compare(x: A, y: A) -> int
+
+trait Show[A]
+  def show(x: A) -> text
+
+instance[A]{Ord[A], Eq[A]} Show[array[A]]
+
+program def main() -> unit =
+  print("unreachable")

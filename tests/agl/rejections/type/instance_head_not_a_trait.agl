@@ -1,0 +1,7 @@
+record Box[T]
+  value: T
+
+instance Box[int]
+
+program def main() -> unit =
+  print("unreachable")

@@ -33,7 +33,7 @@ import enum
 from collections.abc import Iterator
 from dataclasses import dataclass
 from dataclasses import field as dc_field
-from typing import TypeGuard
+from typing import ClassVar, TypeGuard
 
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import TYPE_PARAMETER_WILDCARD, AppliedT, NameT, TypeExpr
@@ -1354,6 +1354,56 @@ class TraitDef(GenericDeclaration):
         return (*self.type_params, *member.type_params)
 
 
+@dataclass(frozen=True, slots=True)
+class InstanceDef(GenericDeclaration):
+    """``instance Head``, ``instance[Ps]{Cs} Head`` or ``instance name[Ps]{Cs}: Head`` declaration.
+
+    ``head`` is the trait application the instance provides and ``constraints`` its
+    context, over ``type_params``. An unnamed instance has no ``name``: scope keys it by
+    its resolved head. ``members`` are the member definitions written beneath it, as
+    written: non-method ``FuncDef``s with an empty ``scope_path``, whose annotations the
+    trait's members may supply.
+    """
+
+    name: str | None
+    head: NameT | AppliedT
+    span: SourceSpan = dc_field(compare=False)
+    node_id: int = dc_field(compare=False)
+    type_param_slots: tuple[str, ...] = ()
+    scope_path: tuple[ScopeSegment, ...] = ()
+    attributes: tuple[Attribute, ...] = ()
+    constraints: tuple[Constraint, ...] = ()
+    members: tuple[FuncDef, ...] = ()
+
+    @property
+    def is_named(self) -> bool:
+        return self.name is not None
+
+
+@dataclass(frozen=True, slots=True)
+class InstanceValueDef(GenericDeclaration):
+    """``instance def name[Ps]{Cs}: Head = value`` declaration: a named instance given as a value.
+
+    ``value`` is the expression producing the head's trait value, checked under the
+    context ``constraints`` over ``type_params``.
+    """
+
+    is_named: ClassVar[bool] = True
+    name: str
+    head: NameT | AppliedT
+    value: Expr
+    span: SourceSpan = dc_field(compare=False)
+    node_id: int = dc_field(compare=False)
+    type_param_slots: tuple[str, ...] = ()
+    scope_path: tuple[ScopeSegment, ...] = ()
+    attributes: tuple[Attribute, ...] = ()
+    constraints: tuple[Constraint, ...] = ()
+
+
+#: An instance declaration, in either of its forms.
+InstanceDeclaration = InstanceDef | InstanceValueDef
+
+
 #: A declaration in the type namespace: a nominal type, an alias, or a trait.
 TypeNamespaceDeclaration = RecordDef | EnumDef | ExceptionDef | TypeAlias | TraitDef
 
@@ -1460,7 +1510,7 @@ class ScopeRegion:
     attributes: tuple[Attribute, ...] = ()
 
 
-ScopedDeclaration = FuncDef | TypeNamespaceDeclaration
+ScopedDeclaration = FuncDef | TypeNamespaceDeclaration | InstanceDef | InstanceValueDef
 
 
 def is_scoped_declaration(node: object) -> TypeGuard[ScopedDeclaration]:
@@ -1503,6 +1553,13 @@ def static_trait_items(items: tuple[Item, ...]) -> Iterator[TraitDef]:
     """Yield trait declarations, descending into named scope regions."""
     for item in static_items(items):
         if isinstance(item, TraitDef):
+            yield item
+
+
+def static_instance_items(items: tuple[Item, ...]) -> Iterator[InstanceDef | InstanceValueDef]:
+    """Yield instance declarations, descending into named scope regions."""
+    for item in static_items(items):
+        if isinstance(item, (InstanceDef, InstanceValueDef)):
             yield item
 
 
@@ -1560,6 +1617,8 @@ Declaration = (
     | ExceptionDef
     | TypeAlias
     | TraitDef
+    | InstanceDef
+    | InstanceValueDef
     | BuiltinVarDecl
     | InfixDecl
     | ImportDecl
@@ -1586,6 +1645,8 @@ ScopeItem = (
     | ExceptionDef
     | TypeAlias
     | TraitDef
+    | InstanceDef
+    | InstanceValueDef
     | LetDecl
     | VarDecl
     | BuiltinVarDecl

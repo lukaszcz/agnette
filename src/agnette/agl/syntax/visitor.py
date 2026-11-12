@@ -61,6 +61,8 @@ from agnette.agl.syntax.nodes import (
     IndexAccess,
     IndexTarget,
     InfixDecl,
+    InstanceDef,
+    InstanceValueDef,
     InterpSegment,
     IntLit,
     IsTest,
@@ -151,6 +153,8 @@ type SyntaxNode = (
     | ExceptionDef
     | TypeAlias
     | TraitDef
+    | InstanceDef
+    | InstanceValueDef
     | FuncDef
     | Constraint
     | BuiltinVarDecl
@@ -422,6 +426,27 @@ def _walk_trait_def(node: TraitDef, callback: Callback) -> None:
         walk(trait, callback)
     for member in node.members:
         walk(member, callback)
+
+
+def _walk_instance_def(node: InstanceDef, callback: Callback) -> None:
+    _walk_attributes(node.attributes, callback)
+    for scope_segment in node.scope_path:
+        walk(scope_segment, callback)
+    for constraint in node.constraints:
+        walk(constraint, callback)
+    walk(node.head, callback)
+    for member in node.members:
+        walk(member, callback)
+
+
+def _walk_instance_value_def(node: InstanceValueDef, callback: Callback) -> None:
+    _walk_attributes(node.attributes, callback)
+    for scope_segment in node.scope_path:
+        walk(scope_segment, callback)
+    for constraint in node.constraints:
+        walk(constraint, callback)
+    walk(node.head, callback)
+    walk(node.value, callback)
 
 
 def _walk_func_def(node: FuncDef, callback: Callback) -> None:
@@ -722,6 +747,8 @@ _walks(EnumDef, _walk_enum_def)
 _walks(ExceptionDef, _walk_exception_def)
 _walks(TypeAlias, _walk_type_alias)
 _walks(TraitDef, _walk_trait_def)
+_walks(InstanceDef, _walk_instance_def)
+_walks(InstanceValueDef, _walk_instance_value_def)
 _walks(Constraint, _walk_constraint)
 _walks(FuncDef, _walk_func_def)
 _walks(BuiltinVarDecl, _walk_builtin_var_decl)

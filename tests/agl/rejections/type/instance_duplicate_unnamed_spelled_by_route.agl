@@ -1,0 +1,12 @@
+use Kit::Show
+
+scope Kit
+  trait Show[A]
+    def show(x: A) -> text
+end Kit
+
+instance Show[int]
+instance Kit::Show[int]
+
+program def main() -> unit =
+  print("unreachable")

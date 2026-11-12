@@ -350,6 +350,8 @@ class BinderKind(enum.Enum):
         A branch-local field-directed pattern binding selected by type checking.
     ``evidence_binding``
         A named ``{name: Trait[args]}`` constraint entry (immutable).
+    ``instance_binding``
+        A named or unnamed ``instance`` declaration (immutable value binding).
     """
 
     let_binding = "let_binding"
@@ -363,6 +365,7 @@ class BinderKind(enum.Enum):
     loop_var_binding = "loop_var_binding"
     pattern_slot = "pattern_slot"
     evidence_binding = "evidence_binding"
+    instance_binding = "instance_binding"
 
 
 # Per-binder phrasing for the ``:=``-on-immutable rejection.  Mutable binder
@@ -377,6 +380,7 @@ _IMMUTABLE_BINDER_PHRASES: dict[BinderKind, str] = {
     BinderKind.constructor_binding: "it is a constructor binding",
     BinderKind.loop_var_binding: "it is a for-loop variable binding",
     BinderKind.evidence_binding: "it is a named constraint entry",
+    BinderKind.instance_binding: "it is an instance binding",
 }
 
 

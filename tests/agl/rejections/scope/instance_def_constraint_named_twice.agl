@@ -1,0 +1,7 @@
+trait Show[A]
+  def show(x: A) -> text
+
+instance def s[A]{x: Show[A], x: Show[A]}: Show[array[A]] = Show(show = fn (x: array[A]) => "x")
+
+program def main() -> unit =
+  print("unreachable")

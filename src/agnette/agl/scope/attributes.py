@@ -78,6 +78,8 @@ from agnette.agl.syntax.nodes import (
     ExceptionDef,
     Expr,
     FuncDef,
+    InstanceDef,
+    InstanceValueDef,
     Item,
     Lambda,
     LetDecl,
@@ -91,6 +93,7 @@ from agnette.agl.syntax.nodes import (
     VariantDef,
     static_binding_name,
     static_binding_node_id,
+    static_instance_items,
     static_items,
     static_trait_items,
 )
@@ -155,7 +158,13 @@ _ZONE_LABEL: Mapping[ParamZone, str] = {
 #: Why a builtin or operator-named ``def``'s parameters cannot be ``@param``.
 _BUILTIN_PARAM_REJECTION = "cannot be attached to a parameter of a builtin def"
 _OPERATOR_PARAM_REJECTION = "cannot be attached to a parameter of an operator-named def"
-_MEMBER_PARAM_REJECTION = "cannot be attached to a parameter of a trait member"
+_TRAIT_MEMBER_PARAM_REJECTION = "cannot be attached to a parameter of a trait member"
+
+
+def _article(label: str) -> str:
+    """*label* preceded by its indefinite article."""
+    return f"{'an' if label[0] in 'aeiou' else 'a'} {label}"
+
 
 #: How each target kind is named in a diagnostic.
 _TARGET_LABEL: Mapping[AttributeTarget, str] = {
@@ -170,12 +179,15 @@ _TARGET_LABEL: Mapping[AttributeTarget, str] = {
     AttributeTarget.TYPE_ALIAS: "type alias",
     AttributeTarget.TRAIT: "trait declaration",
     AttributeTarget.TRAIT_MEMBER: "trait member",
+    AttributeTarget.INSTANCE: "instance declaration",
+    AttributeTarget.INSTANCE_MEMBER: "instance member",
     AttributeTarget.BINDING: "binding",
     AttributeTarget.PARAM_BINDING: "parameter binding",
     AttributeTarget.PARAM_PARAMETER: "@param parameter",
     AttributeTarget.BUILTIN_VAR: "builtin var",
     AttributeTarget.PARAMETER: "parameter",
     AttributeTarget.LAMBDA_PARAMETER: "lambda parameter",
+    AttributeTarget.INSTANCE_MEMBER_PARAMETER: "instance member parameter",
     AttributeTarget.FIELD: "field",
     AttributeTarget.PROGRAM_PARAMETER: "program parameter",
     AttributeTarget.MODULE: "module",
@@ -259,15 +271,20 @@ def _recognizer(
         for item in static_items(program.body.items)
         if isinstance(item, (LetDecl, VarDecl))
     )
-    trait_member_ids = frozenset(
-        member.node_id
+    member_targets = {
+        member.node_id: AttributeTarget.TRAIT_MEMBER
         for trait in static_trait_items(program.body.items)
         for member in trait.members
-    )
+    } | {
+        member.node_id: AttributeTarget.INSTANCE_MEMBER
+        for instance in static_instance_items(program.body.items)
+        if isinstance(instance, InstanceDef)
+        for member in instance.members
+    }
     return _Recognizer(
         declares_receiver,
         static_binding_ids,
-        trait_member_ids,
+        member_targets,
         ModuleConstants(program),
         source_text,
         dict(region_paths(program.body.items, ())),
@@ -315,14 +332,14 @@ class _Recognizer:
         self,
         declares_receiver: Callable[[FuncDef], bool] | None,
         static_binding_ids: frozenset[int],
-        trait_member_ids: frozenset[int],
+        member_targets: Mapping[int, AttributeTarget],
         constants: ModuleConstants,
         source_text: str,
         region_paths: Mapping[int, tuple[str, ...]],
     ) -> None:
         self._declares_receiver = declares_receiver
         self._static_binding_ids = static_binding_ids
-        self._trait_member_ids = trait_member_ids
+        self._member_targets = member_targets
         self._constants = constants
         self._source_text = source_text
         self._region_paths = region_paths
@@ -358,10 +375,10 @@ class _Recognizer:
             if declared_scope is not None:
                 self._scope_path = declared_scope
         if isinstance(node, FuncDef):
-            is_member = node.node_id in self._trait_member_ids
+            member_target = self._member_targets.get(node.node_id)
             recognized = self._check(
                 node.attributes,
-                AttributeTarget.TRAIT_MEMBER if is_member else _function_target(node),
+                member_target or _function_target(node),
                 node.node_id,
                 node.span,
             )
@@ -376,6 +393,8 @@ class _Recognizer:
                 target=(
                     AttributeTarget.PROGRAM_PARAMETER
                     if node.is_program
+                    else AttributeTarget.INSTANCE_MEMBER_PARAMETER
+                    if member_target is AttributeTarget.INSTANCE_MEMBER
                     else AttributeTarget.PARAMETER
                 ),
                 form_default=(ParamZone.NAMED_ONLY if node.is_program else ParamZone.STANDARD),
@@ -385,7 +404,9 @@ class _Recognizer:
                 ordered=self._declares_receiver is not None,
                 owner_name=node.name,
                 param_rejection=(
-                    _MEMBER_PARAM_REJECTION if is_member else _def_param_rejection(node)
+                    _TRAIT_MEMBER_PARAM_REJECTION
+                    if member_target is AttributeTarget.TRAIT_MEMBER
+                    else _def_param_rejection(node)
                 ),
             )
         elif isinstance(node, Lambda):
@@ -404,6 +425,8 @@ class _Recognizer:
             self._check(node.attributes, AttributeTarget.BUILTIN_VAR, node.node_id, node.span)
         elif isinstance(node, (EnumDef, TypeAlias, TraitDef)):
             self._check(node.attributes, _PLAIN_TARGETS[type(node)], node.node_id, node.span)
+        elif isinstance(node, (InstanceDef, InstanceValueDef)):
+            self._check(node.attributes, AttributeTarget.INSTANCE, node.node_id, node.span)
 
     # ------------------------------------------------------------------
     # Catalog validation
@@ -804,8 +827,8 @@ def _validate_attribute_prefix(
             raise AglScopeError(f"Unknown attribute '{attribute.spelling}'.", span=attribute.span)
         if target not in spec.targets:
             raise AglScopeError(
-                f"Attribute '{attribute.spelling}' cannot be attached to a "
-                f"{_TARGET_LABEL[target]}.",
+                f"Attribute '{attribute.spelling}' cannot be attached to "
+                f"{_article(_TARGET_LABEL[target])}.",
                 span=attribute.span,
             )
         if attribute.name in nodes:

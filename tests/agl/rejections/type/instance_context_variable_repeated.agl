@@ -1,0 +1,15 @@
+trait Show[A]
+  def show(x: A) -> text
+
+trait Cmp[A, B]
+  def cmp(x: A, y: B) -> int
+
+record Trio[A, B, C]
+  a: A
+  b: B
+  c: C
+
+instance[A]{Cmp[A, A]} Show[Trio[A, int, int]]
+
+program def main() -> unit =
+  print("unreachable")

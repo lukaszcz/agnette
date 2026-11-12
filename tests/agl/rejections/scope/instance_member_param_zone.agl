@@ -1,0 +1,5 @@
+trait Show[A]
+  def show(x: A) -> text
+
+instance Show[int]
+  def show(@arg-named x) = "int"

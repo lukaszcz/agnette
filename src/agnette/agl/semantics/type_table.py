@@ -210,6 +210,18 @@ class TraitMember:
 
 
 @dataclass(frozen=True, slots=True)
+class ConstraintSpec:
+    """One entry of a constraint block: a trait application, optionally named."""
+
+    trait: TraitType
+    name: str | None = None
+
+    def substituted(self, substitution: Mapping[str, Type]) -> ConstraintSpec:
+        """This entry with *substitution* applied to its trait's arguments."""
+        return ConstraintSpec(substitute(self.trait, substitution), self.name)
+
+
+@dataclass(frozen=True, slots=True)
 class TraitDef:
     """Plain declaration data for one trait.
 
@@ -243,6 +255,27 @@ class TraitDef:
             scope_path=self.scope_path,
             decl_id=self.decl_node_id,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class InstanceDef:
+    """Plain declaration data for one instance of a user trait.
+
+    ``head`` is the trait application the instance provides over ``type_params`` and
+    ``context`` the constraints it requires of them. An unnamed instance (``is_named``
+    false) is declared under its spelling as ``name``. ``decl_node_id`` is the identity
+    of the declaration whose value (a named instance's binding, or the evidence an
+    unnamed one provides) the instance denotes.
+    """
+
+    name: str
+    module_id: ModuleId
+    scope_path: tuple[str, ...]
+    decl_node_id: DeclId
+    type_params: tuple[str, ...]
+    context: tuple[ConstraintSpec, ...]
+    head: TraitType
+    is_named: bool
 
 
 def method_receiver_match(method: MethodDef, owner: Type) -> TypeTemplateMatch | None:
@@ -675,6 +708,9 @@ class TypeTable:
         self._trait_name_index: dict[DeclKey, DeclId] = {}
         # The declaration of each builtin trait, by host trait.
         self._builtin_trait_ids: dict[BuiltinTrait, DeclId] = {}
+        # Instances by the identity of the trait they provide, then by their own.
+        self._instances: dict[DeclId, dict[DeclId, InstanceDef]] = {}
+        self._instances_by_decl: dict[DeclId, InstanceDef] = {}
         self._record_fields_cache: dict[DeclId, dict[RecordType, Mapping[str, Type]]] = {}
         self._enum_members_cache: dict[DeclId, dict[EnumType, tuple[RecordType, ...]]] = {}
         self._enum_member_names_cache: dict[DeclId, dict[EnumType, Mapping[str, RecordType]]] = {}
@@ -767,6 +803,8 @@ class TypeTable:
         result._traits = self._traits.copy()
         result._trait_name_index = self._trait_name_index.copy()
         result._builtin_trait_ids = self._builtin_trait_ids.copy()
+        result._instances = {trait: found.copy() for trait, found in self._instances.items()}
+        result._instances_by_decl = self._instances_by_decl.copy()
         result._hashable_proofs = self._hashable_proofs.copy()
         result._inline_members = {
             key: members.copy() for key, members in self._inline_members.items()
@@ -958,6 +996,23 @@ class TypeTable:
         self._trait_name_index[trait.declaration_key] = trait.decl_node_id
         if trait.builtin is not None:
             self._builtin_trait_ids[trait.builtin] = trait.decl_node_id
+
+    def register_instance(self, instance: InstanceDef) -> None:
+        """Register *instance* under the trait it provides, replacing its own identity."""
+        self._instances.setdefault(instance.head.decl_id, {})[instance.decl_node_id] = instance
+        self._instances_by_decl[instance.decl_node_id] = instance
+
+    def instances_of(self, trait: DeclId) -> tuple[InstanceDef, ...]:
+        """Return every instance of the trait declared as *trait*, in registration order."""
+        return tuple(self._instances.get(trait, {}).values())
+
+    def instance_declared_at(self, decl_node_id: DeclId) -> InstanceDef | None:
+        """Return the instance whose declaration is *decl_node_id*, if one is registered."""
+        return self._instances_by_decl.get(decl_node_id)
+
+    def instances(self) -> tuple[InstanceDef, ...]:
+        """Return every registered instance, trait by trait in registration order."""
+        return tuple(instance for found in self._instances.values() for instance in found.values())
 
     def trait_named(self, key: DeclKey) -> TraitDef | None:
         """Return the newest trait registered under the name path *key*, if any."""
@@ -2612,6 +2667,9 @@ class TypeTable:
         self._traits.update(other._traits)
         self._trait_name_index.update(other._trait_name_index)
         self._builtin_trait_ids.update(other._builtin_trait_ids)
+        for trait_id, found in other._instances.items():
+            self._instances.setdefault(trait_id, {}).update(found)
+        self._instances_by_decl.update(other._instances_by_decl)
         for enum_id, members in other._inline_members.items():
             self._inline_members.setdefault(enum_id, {}).update(members)
         # Orphan status travels with the declaration: a session seeds a fresh

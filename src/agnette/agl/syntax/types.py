@@ -8,7 +8,7 @@ appear in the source.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -228,8 +228,20 @@ def member_type_params(
     return tuple(param for param in enum_params if param in used)
 
 
-def render_type_expr(type_expr: TypeExpr, *, parenthesize_function: bool = False) -> str:
-    """Render a canonical, source-level spelling of a syntactic type expression."""
+def render_type_expr(
+    type_expr: TypeExpr,
+    *,
+    parenthesize_function: bool = False,
+    rename: Callable[[str], str] | None = None,
+) -> str:
+    """Render a canonical, source-level spelling of a syntactic type expression.
+
+    *rename* respells each unqualified bare name (in the order they are rendered).
+    """
+
+    def render(expr: TypeExpr, *, parenthesize: bool = False) -> str:
+        return render_type_expr(expr, parenthesize_function=parenthesize, rename=rename)
+
     if isinstance(type_expr, TextT):
         return "text"
     if isinstance(type_expr, JsonT):
@@ -243,21 +255,22 @@ def render_type_expr(type_expr: TypeExpr, *, parenthesize_function: bool = False
     if isinstance(type_expr, UnitT):
         return "unit"
     if isinstance(type_expr, ArrayT):
-        return f"array[{render_type_expr(type_expr.elem)}]"
+        return f"array[{render(type_expr.elem)}]"
     if isinstance(type_expr, DictT):
-        key = render_type_expr(type_expr.key)
-        return f"dict[{key}, {render_type_expr(type_expr.value)}]"
+        return f"dict[{render(type_expr.key)}, {render(type_expr.value)}]"
     if isinstance(type_expr, FuncT):
         if not type_expr.params:
             params = "()"
         elif len(type_expr.params) == 1:
-            params = render_type_expr(type_expr.params[0], parenthesize_function=True)
+            params = render(type_expr.params[0], parenthesize=True)
         else:
-            params = f"({', '.join(render_type_expr(param) for param in type_expr.params)})"
-        rendered = f"{params} -> {render_type_expr(type_expr.result)}"
+            params = f"({', '.join(render(param) for param in type_expr.params)})"
+        rendered = f"{params} -> {render(type_expr.result)}"
         return f"({rendered})" if parenthesize_function else rendered
+    if isinstance(type_expr, NameT) and type_expr.qualifier is None and rename is not None:
+        return rename(type_expr.name)
     args = (
-        "[" + ", ".join(render_type_expr(arg) for arg in type_expr.args) + "]"
+        "[" + ", ".join(render(arg) for arg in type_expr.args) + "]"
         if isinstance(type_expr, AppliedT)
         else ""
     )

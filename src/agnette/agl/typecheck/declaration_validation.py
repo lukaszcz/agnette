@@ -25,7 +25,7 @@ from agnette.agl.syntax.nodes import (
     Item,
     Program,
     RecordDef,
-    ScopedDeclaration,
+    TypeNamespaceDeclaration,
     scope_names,
     static_items,
 )
@@ -424,18 +424,18 @@ def _module_visit_order(module_id: ModuleId, entry_id: ModuleId) -> tuple[bool, 
 
 def is_bare_declaration(
     item: Item,
-) -> TypeGuard[ScopedDeclaration]:
+) -> TypeGuard[FuncDef | TypeNamespaceDeclaration]:
     """Whether *item* is one of the AST kinds sharing the bare-declaration name space.
 
     A record/enum/exception/alias type, a trait and a def share one name space
     within the declaration's scope path (see :func:`is_builtin_bare_declaration`).
     """
-    return isinstance(item, ScopedDeclaration)
+    return isinstance(item, FuncDef | TypeNamespaceDeclaration)
 
 
 def is_builtin_bare_declaration(
     item: Item,
-) -> TypeGuard[ScopedDeclaration]:
+) -> TypeGuard[FuncDef | TypeNamespaceDeclaration]:
     """Whether *item* is a builtin type, trait or def sharing the bare-declaration namespace.
 
     A ``builtin`` type (record/enum/exception/alias), ``builtin trait`` and ``builtin def``

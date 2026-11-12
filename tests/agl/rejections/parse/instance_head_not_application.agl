@@ -1,0 +1,4 @@
+instance int
+
+program def main() -> unit =
+  print("unreachable")

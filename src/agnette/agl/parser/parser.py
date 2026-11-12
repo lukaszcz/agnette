@@ -259,6 +259,7 @@ _BODYLESS_CAPABLE_DECLARATIONS = frozenset(
         "builtin_exception_def",
         "trait_def",
         "builtin_trait_def",
+        "instance_decl",
     }
 )
 

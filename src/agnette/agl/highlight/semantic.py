@@ -12,6 +12,7 @@ from agnette.agl.highlight.lexical import _source_offsets, lexical_spans
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.scope.instance_keys import declaration_name
 from agnette.agl.scope.program import ResolvedProgram
 from agnette.agl.scope.symbols import (
     BinderKind,
@@ -249,7 +250,8 @@ def name_occurrences(
                     if node.node_id in resolved.attributes.params
                     else Category.LOCAL
                 )
-            end = names.mark(node, node.name, category, after=prefixes)
+            name = declaration_name(node) if isinstance(node, ScopedDeclaration) else node.name
+            end = names.mark(node, name, category, after=prefixes)
             if isinstance(node, ScopedDeclaration):
                 for param in node.type_params:
                     end = names.mark(node, param, Category.TYPE, start_at=end)

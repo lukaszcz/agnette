@@ -69,6 +69,7 @@ from agnette.agl.scope.imports import (
     target_modules,
     validate_import_items,
 )
+from agnette.agl.scope.instance_keys import declaration_name
 from agnette.agl.scope.resolver import _Resolver, reject_declaring_beneath_retained
 from agnette.agl.scope.sources import ModuleSources, ResolvedSources
 from agnette.agl.scope.symbols import (
@@ -109,6 +110,7 @@ from agnette.agl.syntax.nodes import (
     FuncDef,
     ImportDecl,
     ImportItem,
+    InstanceDeclaration,
     Item,
     LetDecl,
     Program,
@@ -272,7 +274,7 @@ class ResolvedProgram:
 
 def _item_atom(item: ScopedDeclaration | BuiltinVarDecl, scope_path: ScopePath) -> NameAtom:
     """*item*'s name atom, declared beneath *scope_path*."""
-    return _atom((*scope_path, item.name))
+    return _atom((*scope_path, declaration_name(item)))
 
 
 def _inline_members(enum: EnumDef, path: ScopePath) -> Iterator[tuple[VariantDef, NameAtom]]:
@@ -911,6 +913,12 @@ def _module_tables(mid: ModuleId, program: Program) -> _ModuleTables:
                         decl_span=member.span,
                         kind=BinderKind.constructor_binding,
                     )
+        elif isinstance(item, InstanceDeclaration):
+            decl_info[(mid, _item_atom(item, scope_path))] = DeclInfo(
+                decl_node_id=item.node_id,
+                decl_span=item.span,
+                kind=BinderKind.instance_binding,
+            )
         elif isinstance(item, BuiltinVarDecl):
             key = (mid, _item_atom(item, scope_path))
             decl_info[key] = DeclInfo(
@@ -1303,7 +1311,12 @@ def resolve_program(
             and (
                 (info.kind is BinderKind.function_binding and not info.is_builtin)
                 or info.kind
-                in (BinderKind.let_binding, BinderKind.var_binding, BinderKind.builtin_var_binding)
+                in (
+                    BinderKind.let_binding,
+                    BinderKind.var_binding,
+                    BinderKind.builtin_var_binding,
+                    BinderKind.instance_binding,
+                )
             )
         )
 

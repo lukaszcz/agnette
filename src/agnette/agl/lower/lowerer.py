@@ -247,6 +247,8 @@ from agnette.agl.syntax.nodes import (
     IndexAccess,
     IndexTarget,
     InfixDecl,
+    InstanceDef,
+    InstanceValueDef,
     InterpSegment,
     IntLit,
     IsTest,
@@ -1237,6 +1239,8 @@ class _Lowerer:
                 | ExceptionDef()
                 | TypeAlias()
                 | TraitDef()
+                | InstanceDef()
+                | InstanceValueDef()
                 | ScopeRegion()
                 | BuiltinVarDecl()
                 | ImportDecl()
@@ -4505,6 +4509,8 @@ class _Lowerer:
                 | UseDecl()
                 | InfixDecl()
                 | BuiltinVarDecl()
+                | InstanceDef()
+                | InstanceValueDef()
                 | ScopeRegion()
             ):
                 # ``builtin var`` is declaration-only: it introduces no

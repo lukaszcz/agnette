@@ -58,6 +58,7 @@ from agnette.agl.semantics.persistent import PersistentDict
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import (
     DeclKey,
+    InstanceDef,
     MethodDef,
     NominalOwner,
     TraitDef,
@@ -504,9 +505,10 @@ class ModuleTypeInterface(_Record):
     aliases: Mapping[DeclKey, GenericAliasDef]
     definitions: tuple[TypeDef, ...]
     traits: tuple[TraitDef, ...]
+    instances: tuple[InstanceDef, ...]
 
 
-_UNMATERIALIZED_INTERFACE = ModuleTypeInterface(Map(), Map(), Map(), (), ())
+_UNMATERIALIZED_INTERFACE = ModuleTypeInterface(Map(), Map(), Map(), (), (), ())
 
 
 # ---------------------------------------------------------------------------
@@ -978,6 +980,16 @@ class TraitFact(EnvironmentFact):
 
 @_pickles_by_name
 @dataclass(frozen=True, slots=True)
+class InstanceFact(EnvironmentFact):
+    """Journaled :meth:`TypeEnvironment.register_instance` call."""
+
+    _MUTATOR = "register_instance"
+
+    instance: InstanceDef
+
+
+@_pickles_by_name
+@dataclass(frozen=True, slots=True)
 class EnvironmentFacts(_Record):
     """Ordered journal of a ``TypeEnvironment``'s journaled mutator calls.
 
@@ -1232,6 +1244,11 @@ class TypeEnvironment:
             tuple(
                 trait for trait in self._type_table.traits() if trait.module_id == self._module_id
             ),
+            tuple(
+                instance
+                for instance in self._type_table.instances()
+                if instance.module_id == self._module_id
+            ),
         )
 
     @property
@@ -1262,6 +1279,12 @@ class TypeEnvironment:
         self._type_table.register_trait(trait)
         if self._journaling:
             self._journal.append(TraitFact(trait=trait))
+
+    def register_instance(self, instance: InstanceDef) -> None:
+        """Publish an instance header in the shared table, journaled."""
+        self._type_table.register_instance(instance)
+        if self._journaling:
+            self._journal.append(InstanceFact(instance=instance))
 
     def seal(self) -> None:
         """Seal this environment as checked output by contract.

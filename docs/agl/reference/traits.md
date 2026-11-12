@@ -22,8 +22,7 @@ trait Kit::Weighed[A]
 
 A trait takes a mandatory, non-empty type-parameter list, an optional
 `extends` list of distinct trait applications, each mentioning one of the
-trait's own type parameters, and an optional member block. `instance`
-declarations are a syntax error. `trait` and `instance` are [reserved words](lexical-structure.md#keywords).
+trait's own type parameters, and an optional member block. `trait` and `instance` are [reserved words](lexical-structure.md#keywords).
 
 A trait shares its type namespace with records, enums, exceptions, and type
 aliases, so it is declared, exported, imported (`import … hiding`, `use`),
@@ -72,6 +71,52 @@ whose first constraint is its trait, so a bare call `show(1)` needs a `Show[int]
 that a [given](generics.md#constraint-blocks) of the enclosing declaration or
 [explicit evidence](generics.md#explicit-evidence) provides, and is a type error
 while none does.
+
+## Instances
+
+<!-- agl-check: fragment -->
+```agl
+trait Show[A]
+  def show(x: A) -> text
+
+record Box[T]
+  value: T
+
+instance Show[int]
+instance[A]{Show[A]} Show[array[A]]
+instance show-box[B]{Show[B]}: Show[Box[B]]
+instance def show-text: Show[text] = Show(show = fn (x: text) => x)
+```
+
+An instance declares that a type provides a trait. It is a root declaration of a
+module or scope region; it is not allowed inside a nested block. Forms:
+
+- `instance Head` and `instance[Ps]{Cs} Head` are unnamed. In the second form the
+  context `{Cs}` (a constraint block) is optional.
+- `instance name: Head` and `instance name[Ps]{Cs}: Head` are named. `name` is a
+  plain name, and a context entry may be named as in a function's constraint block.
+  A name that is a reserved call name is an error.
+- `instance def name[Ps]{Cs}: Head = expr` is a named instance given as the value of
+  its trait application.
+- The first two forms (unnamed and named) may be followed by an indented block of member
+  definitions, `def member(params) -> result = body`, whose annotations may be
+  omitted. A member's own type parameters and constraint block follow its name.
+
+`Head` is an application of a user trait, possibly through a type alias; a builtin
+trait has no user instances. A named instance is a declaration in the value
+namespace of its scope; an unnamed one cannot be named. `@doc` and `@allow` are
+the only attributes an instance, an instance member, or a parameter of an
+instance member takes; parameters of instance members have no zones.
+
+The header is checked: every type parameter occurs in the head; every context
+entry is strictly smaller than the head (fewer type constructors and variables) and
+mentions no variable more often than the head does; a context entry that another
+entry provides as a supertrait is redundant; and no two instances of one module
+have heads that unify, that is, whose variables could be chosen to make the heads
+equal.
+
+An instance is exported with its module; [instance visibility](modules.md#instance-visibility)
+follows the import route.
 
 ## Trait types
 
