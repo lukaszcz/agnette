@@ -12,13 +12,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple, cast
 
-from agnette.agl.builtin_traits import BuiltinTrait, ConstraintBounds, close_constraints
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import DeclarationKey
 from agnette.agl.semantics.persistent import PersistentDict
+from agnette.agl.semantics.traits import ConstraintSpec, entailed_entries
 from agnette.agl.semantics.type_table import MethodDef, NominalOwner
 from agnette.agl.semantics.types import (
     METHOD_TYPE_SLOT_PREFIX,
@@ -64,7 +63,7 @@ if TYPE_CHECKING:
     )
     from agnette.agl.typecheck.checker import _Checker
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.syntax.types import TYPE_PARAMETER_WILDCARD, AppliedT, NameT, TypeExpr
+from agnette.agl.syntax.types import TYPE_PARAMETER_WILDCARD, TypeExpr
 from agnette.agl.typecheck.env import (
     AglTypeError,
     FunctionSignature,
@@ -908,25 +907,31 @@ def _target_params(type_params: tuple[str, ...], params: Sequence[ParamSpec]) ->
     return tuple(name for name in type_params if name not in bound)
 
 
-def _declaration_bounds(env: TypeEnvironment, node: FuncDef) -> ConstraintBounds:
-    """Return *node*'s constraint block as a bound environment.
+def _declaration_constraints(
+    env: TypeEnvironment, node: FuncDef, type_vars: frozenset[str]
+) -> tuple[ConstraintSpec, ...]:
+    """Resolve *node*'s constraint block, rejecting an entry another entails.
 
-    Scope validation (``resolver._validate_constraints``) already admits only
-    builtin traits applied to a bare type parameter, and rejects a duplicate or
-    redundant pairing, so each parameter names at most one trait here;
-    :func:`close_constraints` still closes it (``Hashable`` implies ``Eq``).
+    Scope has validated each entry's trait, arity and arguments, and rejected
+    a duplicate; an entry that is a supertrait of another entry's trait (for
+    instance ``Eq[K]`` beside ``Hashable[K]``) adds nothing and is rejected here.
     """
-    if not node.constraints:
-        return MappingProxyType({})
-    bounds: dict[str, frozenset[BuiltinTrait]] = {}
-    for constraint in node.constraints:
-        spelling = constraint.trait
-        trait = env.selected_builtin_trait(spelling)
-        assert trait is not None and isinstance(spelling, AppliedT)
-        argument = spelling.args[0]
-        assert isinstance(argument, NameT)
-        bounds[argument.name] = close_constraints(frozenset({trait}))
-    return MappingProxyType(bounds)
+    specs = tuple(
+        ConstraintSpec(
+            env.resolve_trait_application(
+                constraint.trait, span=constraint.span, type_vars=type_vars
+            ),
+            constraint.name,
+        )
+        for constraint in node.constraints
+    )
+    for entailed, entailing in entailed_entries(specs, env.type_table):
+        raise AglTypeError(
+            f"Constraint '{specs[entailed].trait!r}' on '{node.name}' is redundant: "
+            f"'{specs[entailing].trait!r}' entails it.",
+            span=node.constraints[entailed].span,
+        )
+    return specs
 
 
 def resolve_function_header(
@@ -999,7 +1004,7 @@ def resolve_function_header(
         result=resolved_result,
         type_params=signature_type_params,
         target_params=_target_params(signature_type_params, params) if node.is_extern else (),
-        bounds=_declaration_bounds(env, node),
+        constraints=_declaration_constraints(env, node, type_vars),
         exempts=attributes.warning_exemptions.get(node.node_id, frozenset()),
         shell_quoted=node.node_id in attributes.shell_quoted,
     )

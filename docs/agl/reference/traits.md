@@ -33,6 +33,18 @@ same-named scope that holds scoped functions (`def Show::describe(x: int) -> tex
 declares an ordinary function reached as `Show::describe`). A method
 declaration under a trait (`def Show::describe(self)`) is an error.
 
+## Supertraits
+
+An `extends` entry makes a trait a *supertrait*: a declaration providing
+`Sortable[T]` also provides `Ordered[T]` and `Eq[T]`, and transitively their
+supertraits. A trait may extend traits declared in any module, and the
+declaration order does not matter. A trait cannot extend itself, directly or
+through other traits (`trait A[X] extends B[X]` with `trait B[X] extends A[X]`
+is a supertrait cycle error).
+
+Within a [constraint block](generics.md#constraint-blocks) an entry another
+entry provides as a supertrait is redundant.
+
 A trait names no type: writing one where a type is expected (`def f(x: Eq[int])`)
 is an error, as is an `extends` entry naming a non-trait.
 

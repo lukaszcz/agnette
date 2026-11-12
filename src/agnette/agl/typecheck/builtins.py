@@ -14,12 +14,12 @@ from enum import StrEnum
 from typing import Protocol, cast
 from weakref import proxy
 
-from agnette.agl.builtin_traits import ConstraintBounds
 from agnette.agl.diagnostics import warning_diagnostic
 from agnette.agl.ir.reserved_nominals import reserved_nominal_id
 from agnette.agl.modules.ids import STD_ENV_ID, spell_declaration
 from agnette.agl.scope.symbols import BuiltinKind
 from agnette.agl.semantics.analyses import nominal_references
+from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import DeclId, TypeDef, parse_classification
 from agnette.agl.semantics.types import (
     BUILTIN_PRELUDE_TYPES,
@@ -158,11 +158,12 @@ class BuiltinCheckCtx(HoleCheckCtx, Protocol):
 
     def _register_builtin_obligation(self, obligation: PendingBuiltinObligation) -> None: ...
 
-    def _register_bound_obligation(
+    def _register_trait_obligation(
         self,
-        bounds: ConstraintBounds,
+        constraints: tuple[ConstraintSpec, ...],
         type_args: Mapping[str, Type],
         *,
+        node_id: int,
         span: SourceSpan,
         subject: str,
     ) -> None: ...
@@ -386,8 +387,12 @@ class BuiltinCallChecker:
         ``node.callee``'s binding, never a copy of the declared signature.
         """
         sig = self._declared_signature(node)
-        self._ctx._register_bound_obligation(
-            sig.bounds, {sig.type_params[0]: target}, span=node.span, subject=name
+        self._ctx._register_trait_obligation(
+            sig.constraints,
+            {sig.type_params[0]: target},
+            node_id=node.node_id,
+            span=node.span,
+            subject=name,
         )
 
     # --- Session statics ---

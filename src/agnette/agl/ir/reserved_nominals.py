@@ -10,9 +10,12 @@ every such name so a handle naming one is never left without an identity to
 carry.
 
 It also fixes :data:`NO_DECL_ID`, the value a handle carries when no
-declaration identity is attached to it at all. The three ranges are disjoint
-by construction: an AST node id is non-negative, ``NO_DECL_ID`` is ``-1``,
-and every reserved identity is ``-2`` or below.
+declaration identity is attached to it at all, and the identities of the
+builtin traits (``Eq``, ``Hashable``, ``Decodable``) a session without the
+standard library declares nowhere. The ranges are disjoint by construction: an
+AST node id is non-negative, ``NO_DECL_ID`` is ``-1``, every reserved nominal
+identity is ``-2`` or below, and the reserved trait identities sit below both
+nominal ranges (including :data:`RESERVED_ENUM_MEMBER_IDS`).
 
 This module holds only that data and its lookup, so ``semantics/`` (the typed
 nominal-handle model) and the passes above it can depend on it without a
@@ -44,6 +47,7 @@ __all__ = [
     "RESERVED_NOMINAL_NAMES",
     "RESERVED_NOMINAL_IDS",
     "RESERVED_ENUM_MEMBER_IDS",
+    "RESERVED_TRAIT_IDS",
     "require_reserved_enum_member_id",
     "require_reserved_nominal_id",
     "reserved_nominal_id",
@@ -153,6 +157,14 @@ RESERVED_ENUM_MEMBER_IDS: Mapping[tuple[str, str], int] = types.MappingProxyType
         # rather than minting a fresh member id.
         ("AgentSandbox", "Sandbox"): RESERVED_NOMINAL_IDS["Sandbox"],
     }
+)
+
+#: Declaration identities of the builtin traits where the standard library
+#: declares none, keyed by bare trait name (mirrors
+#: ``builtin_traits.BuiltinTrait``). Below every nominal and enum-member
+#: identity above.
+RESERVED_TRAIT_IDS: Mapping[str, int] = types.MappingProxyType(
+    {name: -3000 - index for index, name in enumerate(("Eq", "Hashable", "Decodable"))}
 )
 
 

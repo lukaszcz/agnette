@@ -1,0 +1,30 @@
+# A `{Hashable[K]}` entry gives `K` its supertrait `Eq` too: equality, array
+# membership, array equality and dict-key use all check inside the body, and
+# the entry satisfies a callee asking only for `Eq`.
+
+def same[K]{Hashable[K]}(a: K, b: K) -> bool = a == b
+
+def has[K]{Hashable[K]}(keys: array[K], key: K) -> bool = key in keys
+
+def same-all[K]{Hashable[K]}(a: array[K], b: array[K]) -> bool = a == b
+
+def tally[K]{Hashable[K]}(keys: array[K]) -> dict[K, int] =
+  var counts: dict[K, int] = {}
+  for key in keys do
+    if key in counts =>
+      counts.set(key, counts[key] + 1)
+    else =>
+      counts.set(key, 1)
+  done
+  counts
+
+def eq-callee[A]{Eq[A]}(a: A, b: A) -> bool = a == b
+
+def via-eq[K]{Hashable[K]}(a: K, b: K) -> bool = eq-callee(a, b)
+
+program def main() -> unit =
+  print(same("a", "a"))
+  print(has([1, 2, 3], 2))
+  print(same-all([1, 2], [1, 3]))
+  print(tally(["x", "y", "x"])["x"])
+  print(via-eq(3, 4))

@@ -1,0 +1,8 @@
+# Hashable is required before a static duplicate is looked for: a non-hashable
+# key type is reported as that, not as a duplicate key.
+record Box
+  var value: int
+
+program def main() -> unit =
+  let d = {Box(value = 1): "a", Box(value = 1): "b"}
+  print d

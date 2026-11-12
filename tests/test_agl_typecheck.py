@@ -46,7 +46,6 @@ from agnette.agl.semantics.type_table import (
     MethodDef,
     TypeDef,
     TypeTable,
-    comparable_types,
 )
 from agnette.agl.semantics.types import (
     BUILTIN_EXCEPTION_NAMES,
@@ -147,7 +146,15 @@ from agnette.agl.typecheck.env import (
 from agnette.agl.typecheck.function_inference import resolve_function_header
 from agnette.agl.typecheck.program import CheckedProgram
 from agnette.agl.zones import ParamZone
-from tests._agl_helpers import all_node_ids, enum_typedef, register_typedef, strip_decl_ids
+from tests._agl_helpers import (
+    all_node_ids,
+    builtin_traits_table,
+    enum_typedef,
+    eq_comparable,
+    register_typedef,
+    strip_decl_ids,
+    type_var_givens,
+)
 from tests.agl import module_graph
 from tests.agl.module_graph import (
     check_resolved,
@@ -347,14 +354,14 @@ class TestBottomType:
 
 
 # ---------------------------------------------------------------------------
-# Types: comparable_types, is_assignable
+# Types: eq_comparable, is_assignable
 # ---------------------------------------------------------------------------
 
 
 def _table_for(*typedefs: TypeDef) -> TypeTable:
     """Build a ``TypeTable`` with each given ``TypeDef`` registered.
 
-    Lets ``comparable_types``' record/enum arms resolve field/variant shapes
+    Lets ``eq_comparable``' record/enum arms resolve field/variant shapes
     for ad hoc types constructed directly in these tests, rather than through
     a real program's type builder — handles carry no shape data of their own.
     """
@@ -369,52 +376,51 @@ _EMPTY_TABLE = TypeTable()
 
 class TestComparableTypes:
     def test_same_int(self) -> None:
-        assert comparable_types(IntType(), IntType(), _EMPTY_TABLE, bounds={})
+        assert eq_comparable(IntType(), IntType(), _EMPTY_TABLE)
 
     def test_same_text(self) -> None:
-        assert comparable_types(TextType(), TextType(), _EMPTY_TABLE, bounds={})
+        assert eq_comparable(TextType(), TextType(), _EMPTY_TABLE)
 
     def test_same_bool(self) -> None:
-        assert comparable_types(BoolType(), BoolType(), _EMPTY_TABLE, bounds={})
+        assert eq_comparable(BoolType(), BoolType(), _EMPTY_TABLE)
 
     def test_int_decimal_cross(self) -> None:
-        assert comparable_types(IntType(), DecimalType(), _EMPTY_TABLE, bounds={})
-        assert comparable_types(DecimalType(), IntType(), _EMPTY_TABLE, bounds={})
+        assert eq_comparable(IntType(), DecimalType(), _EMPTY_TABLE)
+        assert eq_comparable(DecimalType(), IntType(), _EMPTY_TABLE)
 
     def test_function_not_comparable(self) -> None:
         ft = FunctionType(params=(), result=IntType())
-        assert not comparable_types(ft, ft, _EMPTY_TABLE, bounds={})
+        assert not eq_comparable(ft, ft, _EMPTY_TABLE)
 
     def test_unit_not_comparable(self) -> None:
-        assert not comparable_types(UnitType(), UnitType(), _EMPTY_TABLE, bounds={})
+        assert not eq_comparable(UnitType(), UnitType(), _EMPTY_TABLE)
 
     def test_bottom_not_comparable_left(self) -> None:
-        assert not comparable_types(BottomType(), IntType(), _EMPTY_TABLE, bounds={})
+        assert not eq_comparable(BottomType(), IntType(), _EMPTY_TABLE)
 
     def test_bottom_not_comparable_right(self) -> None:
-        assert not comparable_types(IntType(), BottomType(), _EMPTY_TABLE, bounds={})
+        assert not eq_comparable(IntType(), BottomType(), _EMPTY_TABLE)
 
     def test_cross_type_not_comparable(self) -> None:
-        assert not comparable_types(TextType(), IntType(), _EMPTY_TABLE, bounds={})
-        assert not comparable_types(JsonType(), TextType(), _EMPTY_TABLE, bounds={})
+        assert not eq_comparable(TextType(), IntType(), _EMPTY_TABLE)
+        assert not eq_comparable(JsonType(), TextType(), _EMPTY_TABLE)
 
     # Transitive rejection: containers/records/enums holding non-comparable types.
     def test_array_of_function_not_comparable(self) -> None:
         ft = FunctionType(params=(), result=IntType())
-        assert not comparable_types(ArrayType(elem=ft), ArrayType(elem=ft), _EMPTY_TABLE, bounds={})
+        assert not eq_comparable(ArrayType(elem=ft), ArrayType(elem=ft), _EMPTY_TABLE)
 
     def test_array_of_unit_not_comparable(self) -> None:
-        assert not comparable_types(
-            ArrayType(elem=UnitType()), ArrayType(elem=UnitType()), _EMPTY_TABLE, bounds={}
+        assert not eq_comparable(
+            ArrayType(elem=UnitType()), ArrayType(elem=UnitType()), _EMPTY_TABLE
         )
 
     def test_dict_of_function_not_comparable(self) -> None:
         ft = FunctionType(params=(IntType(),), result=TextType())
-        assert not comparable_types(
+        assert not eq_comparable(
             DictType(key=TextType(), value=ft),
             DictType(key=TextType(), value=ft),
             _EMPTY_TABLE,
-            bounds={},
         )
 
     def test_record_with_function_field_not_comparable(self) -> None:
@@ -423,13 +429,13 @@ class TestComparableTypes:
             kind="record", name="R", module_id=ENTRY_ID, fields=(("f", ft),), decl_node_id=1
         )
         rt = typedef.handle()
-        assert not comparable_types(rt, rt, _table_for(typedef), bounds={})
+        assert not eq_comparable(rt, rt, _table_for(typedef))
 
     def test_enum_with_function_field_not_comparable(self) -> None:
         ft = FunctionType(params=(), result=IntType())
         typedef = enum_typedef("E", {"A": {"fn": ft}}, decl_id=1)
         et = typedef.handle()
-        assert not comparable_types(et, et, _table_for(typedef), bounds={})
+        assert not eq_comparable(et, et, _table_for(typedef))
 
     def test_exception_with_function_field_not_comparable(self) -> None:
         ft = FunctionType(params=(), result=IntType())
@@ -441,7 +447,7 @@ class TestComparableTypes:
             decl_node_id=1,
         )
         et = typedef.handle()
-        assert not comparable_types(et, et, _table_for(typedef), bounds={})
+        assert not eq_comparable(et, et, _table_for(typedef))
 
     def test_record_with_only_scalars_comparable(self) -> None:
         typedef = TypeDef(
@@ -452,25 +458,22 @@ class TestComparableTypes:
             decl_node_id=1,
         )
         rt = typedef.handle()
-        assert comparable_types(rt, rt, _table_for(typedef), bounds={})
+        assert eq_comparable(rt, rt, _table_for(typedef))
 
     def test_array_of_int_comparable(self) -> None:
-        assert comparable_types(
-            ArrayType(elem=IntType()), ArrayType(elem=IntType()), _EMPTY_TABLE, bounds={}
-        )
+        assert eq_comparable(ArrayType(elem=IntType()), ArrayType(elem=IntType()), _EMPTY_TABLE)
 
     def test_dict_of_text_comparable(self) -> None:
-        assert comparable_types(
+        assert eq_comparable(
             DictType(key=TextType(), value=TextType()),
             DictType(key=TextType(), value=TextType()),
             _EMPTY_TABLE,
-            bounds={},
         )
 
     def test_bounded_mutual_recursive_candidate_equality_accepted(self) -> None:
         """Regression: candidate-mode equality inference for a mutually recursive,
         omitted-result-type pair must consult the real bound environment, not
-        comparable_types' former open-world default — else a bounded T compared
+        eq_comparable' former open-world default — else a bounded T compared
         against an unresolved candidate type is wrongly rejected, in either
         operand order.
         """
@@ -511,21 +514,22 @@ class TestComparableTypes:
 
     def test_array_of_bound_type_variable_comparable_with_real_bounds(self) -> None:
         tv = TypeVarType("T")
-        bounds = {"T": frozenset({BuiltinTrait.EQ})}
-        assert comparable_types(ArrayType(elem=tv), ArrayType(elem=tv), _EMPTY_TABLE, bounds=bounds)
+        table = builtin_traits_table()
+        givens = type_var_givens(table, {"T": BuiltinTrait.EQ})
+        assert eq_comparable(ArrayType(elem=tv), ArrayType(elem=tv), table, givens)
 
     def test_bare_type_variable_comparable_only_when_bound(self) -> None:
         tv = TypeVarType("T")
-        assert not comparable_types(tv, tv, _EMPTY_TABLE, bounds={})
-        eq_bounds = {"T": frozenset({BuiltinTrait.EQ})}
-        hashable_bounds = {"T": frozenset({BuiltinTrait.HASHABLE, BuiltinTrait.EQ})}
-        assert comparable_types(tv, tv, _EMPTY_TABLE, bounds=eq_bounds)
-        assert comparable_types(tv, tv, _EMPTY_TABLE, bounds=hashable_bounds)
+        table = builtin_traits_table()
+        assert not eq_comparable(tv, tv, table)
+        assert eq_comparable(tv, tv, table, type_var_givens(table, {"T": BuiltinTrait.EQ}))
+        # ``Hashable`` entails ``Eq`` through its supertrait.
+        assert eq_comparable(tv, tv, table, type_var_givens(table, {"T": BuiltinTrait.HASHABLE}))
 
     def test_bottom_and_inference_var_never_comparable_with_real_bounds(self) -> None:
-        assert not comparable_types(BottomType(), IntType(), _EMPTY_TABLE, bounds={})
+        assert not eq_comparable(BottomType(), IntType(), _EMPTY_TABLE)
         iv = InferenceVarType()
-        assert not comparable_types(iv, iv, _EMPTY_TABLE, bounds={})
+        assert not eq_comparable(iv, iv, _EMPTY_TABLE)
 
 
 class TestGenericEqualityOnTypeVariableBounds:
@@ -3712,6 +3716,36 @@ class TestFuncDef:
         assert source[err.span.start_offset : err.span.end_offset] == 'recurse(n) < "x"'
         assert any("candidate return type" in message.lower() for message, _ in err.related)
         assert any("candidate return evidence" in message.lower() for message, _ in err.related)
+
+    @pytest.mark.parametrize("operation", ["mk() == mk()", "mk() in [mk()]"])
+    def test_failed_trait_goal_is_framed_by_the_inferred_return_function(
+        self, operation: str
+    ) -> None:
+        err = reject_type(
+            "def mk() = fn(value: int) -> int => value\n"
+            f"program def main() -> unit =\n  print({operation})"
+        )
+
+        assert "needs 'Eq[" in str(err)
+        assert "inferred return type" in str(err).lower()
+        assert any("candidate return type" in message.lower() for message, _ in err.related)
+
+    @pytest.mark.parametrize(
+        ("source", "suggests"),
+        [
+            ("def f[T](x: T) -> bool = x == x", True),
+            ("def f[T](xs: array[T]) -> bool = xs == [xs[0]]\n", True),
+            ("def f[T]{Hashable[T]}(xs: array[T]) -> unit =\n  let d = {xs: 1}\n  print d", False),
+            ("def f[T](fs: array[(T) -> T]) -> bool = fs == fs", False),
+        ],
+    )
+    def test_unsatisfied_goal_suggests_a_constraint_only_when_it_would_help(
+        self, source: str, suggests: bool
+    ) -> None:
+        err = reject_type(f"{source}\nprogram def main() -> unit = ()")
+
+        assert "needs '" in str(err)
+        assert ("constraint block" in str(err)) is suggests
 
     def test_nested_failed_operations_keep_the_original_candidate_frame(self) -> None:
         err = reject_type(

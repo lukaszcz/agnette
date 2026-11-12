@@ -9,7 +9,6 @@ from unittest.mock import patch
 import pytest
 
 from agnette.agl import artifact_cache, artifact_serialization, artifact_storage
-from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.lower.lowerer import _Lowerer
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
@@ -19,6 +18,7 @@ from agnette.agl.modules.loader import build_repl_graph, parse_entry_module
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
+from agnette.agl.semantics.types import TypeVarType
 from agnette.agl.syntax.nodes import static_function_items, static_type_items
 from agnette.agl.typecheck.env import (
     AglTypeError,
@@ -574,11 +574,38 @@ def test_constraint_block_bounds_round_trip_through_the_checked_cache(tmp_path: 
     restored = artifact_cache.retained_checked_modules(retainable)
 
     helper_id = next(mid for mid in graph.modules if mid != graph.entry_id)
-    original = checked.modules[helper_id].function_signatures["same"].bounds
+    original = checked.modules[helper_id].function_signatures["same"].constraints
     round_tripped = restored[helper_id]
     assert isinstance(round_tripped, CheckedModuleImage)
-    assert original == {"T": frozenset({BuiltinTrait.EQ})}
-    assert round_tripped.function_signatures["same"].bounds == original
+    assert [(spec.trait.name, spec.trait.type_args) for spec in original] == [
+        ("Eq", (TypeVarType("T"),))
+    ]
+    assert round_tripped.function_signatures["same"].constraints == original
+
+
+def test_traits_round_trip_through_the_checked_cache(tmp_path: Path) -> None:
+    """A module's trait shells and supertraits survive the disk-backed checked-module cache."""
+    graph = make_file_graph_from_files(
+        tmp_path,
+        {
+            "entry": "import helper\n\nprogram def main() -> unit = ()\n",
+            "helper": "trait Named[A]\ntrait Tagged[A] extends Named[A]\n",
+        },
+    )
+    retainable = artifact_cache.retained_module_sources(graph)
+    checked = check_program(resolve_program(graph))
+    artifact_cache.retain_checked_modules(retainable, checked.modules)
+    artifact_cache.clear_retained_artifacts()
+
+    restored = artifact_cache.retained_checked_modules(retainable)
+
+    helper_id = next(mid for mid in graph.modules if mid != graph.entry_id)
+    original = checked.modules[helper_id].interface.traits
+    round_tripped = restored[helper_id]
+    assert isinstance(round_tripped, CheckedModuleImage)
+    assert [trait.name for trait in original] == ["Named", "Tagged"]
+    assert [trait.name for trait in original[1].supertraits] == ["Named"]
+    assert round_tripped.interface.traits == original
 
 
 def test_a_params_flip_invalidates_a_warm_checked_module_cache(tmp_path: Path) -> None:

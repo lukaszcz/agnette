@@ -7,7 +7,7 @@ Coverage:
 - UnitType / FunctionType: kind, repr, structural equality.
 - repr / kind: how every type spells itself and the kind tag it carries.
 - is_assignable: exact-only for both types (positive + negative).
-- comparable_types: False for unit/function; unchanged for scalars.
+- eq_comparable: False for unit/function; unchanged for scalars.
 - TypeEnvironment: prelude types (ExecResult, Agent) and RecursionError
   exception registered in every fresh env.
 - seed_from: does not duplicate/clobber prelude types, but carries a
@@ -24,7 +24,7 @@ import pytest
 
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.semantics import types as types_module
-from agnette.agl.semantics.type_table import TypeDef, TypeTable, comparable_types, is_assignable_in
+from agnette.agl.semantics.type_table import TypeDef, TypeTable, is_assignable_in
 from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
@@ -55,10 +55,11 @@ from agnette.agl.semantics.types import (
     substitute,
 )
 from agnette.agl.typecheck.env import TypeEnvironment
+from tests._agl_helpers import eq_comparable
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
 # Comparability tests below only exercise scalar/agent/unit/function/typevar
-# operands, whose comparable_types arms never consult the TypeTable; an empty
+# operands, whose eq_comparable arms never consult the TypeTable; an empty
 # table is a valid (unused) argument for those calls.
 _EMPTY_TABLE = TypeTable()
 
@@ -245,8 +246,8 @@ class TestNominalWideningComparable:
         node_int = RecordType("Node", (IntType(),), scope_path=("Tree",), decl_id=1)
         tree_int = EnumType("Tree", (IntType(),), decl_id=4)
 
-        assert comparable_types(tree_int, node_int, table, bounds={})
-        assert comparable_types(leaf, tree_int, table, bounds={})
+        assert eq_comparable(tree_int, node_int, table)
+        assert eq_comparable(leaf, tree_int, table)
 
     def test_non_members_and_sibling_members_stay_incomparable(self) -> None:
         table, _node, leaf, other, _tree = _member_assignability_table()
@@ -254,10 +255,10 @@ class TestNominalWideningComparable:
         node_text = RecordType("Node", (TextType(),), scope_path=("Tree",), decl_id=1)
         tree_int = EnumType("Tree", (IntType(),), decl_id=4)
 
-        assert not comparable_types(other, tree_int, table, bounds={})
-        assert not comparable_types(node_text, tree_int, table, bounds={})
-        assert not comparable_types(node_int, leaf, table, bounds={})
-        assert not comparable_types(ArrayType(leaf), ArrayType(tree_int), table, bounds={})
+        assert not eq_comparable(other, tree_int, table)
+        assert not eq_comparable(node_text, tree_int, table)
+        assert not eq_comparable(node_int, leaf, table)
+        assert not eq_comparable(ArrayType(leaf), ArrayType(tree_int), table)
 
     def test_enum_compares_with_a_wider_enum_either_way(self) -> None:
         table, node, leaf, other, _tree = _member_assignability_table()
@@ -275,9 +276,9 @@ class TestNominalWideningComparable:
         wide_int = EnumType("Wide", (IntType(),), decl_id=5)
         wide_text = EnumType("Wide", (TextType(),), decl_id=5)
 
-        assert comparable_types(tree_int, wide_int, table, bounds={})
-        assert comparable_types(wide_int, tree_int, table, bounds={})
-        assert not comparable_types(tree_int, wide_text, table, bounds={})
+        assert eq_comparable(tree_int, wide_int, table)
+        assert eq_comparable(wide_int, tree_int, table)
+        assert not eq_comparable(tree_int, wide_text, table)
 
     def test_exception_compares_with_an_ancestor_either_way(self) -> None:
         table = TypeTable()
@@ -292,13 +293,13 @@ class TestNominalWideningComparable:
                 )
             )
 
-        assert comparable_types(derived, base, table, bounds={})
-        assert comparable_types(base, derived, table, bounds={})
-        assert not comparable_types(derived, sibling, table, bounds={})
+        assert eq_comparable(derived, base, table)
+        assert eq_comparable(base, derived, table)
+        assert not eq_comparable(derived, sibling, table)
 
     def test_json_still_rejects_absorbable_scalars(self) -> None:
-        assert not comparable_types(TextType(), JsonType(), _EMPTY_TABLE, bounds={})
-        assert not comparable_types(JsonType(), IntType(), _EMPTY_TABLE, bounds={})
+        assert not eq_comparable(TextType(), JsonType(), _EMPTY_TABLE)
+        assert not eq_comparable(JsonType(), IntType(), _EMPTY_TABLE)
 
 
 # ---------------------------------------------------------------------------
@@ -576,7 +577,7 @@ class TestIsAssignable:
 
 
 # ---------------------------------------------------------------------------
-# comparable_types — new types must return False; scalars unchanged
+# eq_comparable — new types must return False; scalars unchanged
 # ---------------------------------------------------------------------------
 
 
@@ -584,42 +585,42 @@ class TestComparableTypes:
     # New types: never comparable (even with themselves).
 
     def test_unit_vs_unit_not_comparable(self) -> None:
-        assert comparable_types(UnitType(), UnitType(), _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(UnitType(), UnitType(), _EMPTY_TABLE) is False
 
     def test_function_vs_same_function_not_comparable(self) -> None:
         f = FunctionType(params=(IntType(),), result=IntType())
-        assert comparable_types(f, f, _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(f, f, _EMPTY_TABLE) is False
 
     def test_function_vs_function_not_comparable(self) -> None:
         f1 = FunctionType(params=(IntType(),), result=IntType())
         f2 = FunctionType(params=(IntType(),), result=IntType())
-        assert comparable_types(f1, f2, _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(f1, f2, _EMPTY_TABLE) is False
 
     def test_unit_vs_text_not_comparable(self) -> None:
-        assert comparable_types(UnitType(), TextType(), _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(UnitType(), TextType(), _EMPTY_TABLE) is False
 
     def test_function_vs_text_not_comparable(self) -> None:
         f = FunctionType(params=(), result=UnitType())
-        assert comparable_types(f, TextType(), _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(f, TextType(), _EMPTY_TABLE) is False
 
     # Regression: existing scalar comparability is unchanged.
     def test_int_vs_int_comparable(self) -> None:
-        assert comparable_types(IntType(), IntType(), _EMPTY_TABLE, bounds={}) is True
+        assert eq_comparable(IntType(), IntType(), _EMPTY_TABLE) is True
 
     def test_text_vs_text_comparable(self) -> None:
-        assert comparable_types(TextType(), TextType(), _EMPTY_TABLE, bounds={}) is True
+        assert eq_comparable(TextType(), TextType(), _EMPTY_TABLE) is True
 
     def test_int_vs_decimal_comparable(self) -> None:
-        assert comparable_types(IntType(), DecimalType(), _EMPTY_TABLE, bounds={}) is True
+        assert eq_comparable(IntType(), DecimalType(), _EMPTY_TABLE) is True
 
     def test_decimal_vs_int_comparable(self) -> None:
-        assert comparable_types(DecimalType(), IntType(), _EMPTY_TABLE, bounds={}) is True
+        assert eq_comparable(DecimalType(), IntType(), _EMPTY_TABLE) is True
 
     def test_bool_vs_bool_comparable(self) -> None:
-        assert comparable_types(BoolType(), BoolType(), _EMPTY_TABLE, bounds={}) is True
+        assert eq_comparable(BoolType(), BoolType(), _EMPTY_TABLE) is True
 
     def test_int_vs_text_not_comparable(self) -> None:
-        assert comparable_types(IntType(), TextType(), _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(IntType(), TextType(), _EMPTY_TABLE) is False
 
 
 # ---------------------------------------------------------------------------
@@ -824,14 +825,14 @@ class TestTypeVarType:
         assert tv.name == "T"
 
     def test_not_comparable_left(self) -> None:
-        assert comparable_types(TypeVarType("T"), IntType(), _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(TypeVarType("T"), IntType(), _EMPTY_TABLE) is False
 
     def test_not_comparable_right(self) -> None:
-        assert comparable_types(IntType(), TypeVarType("T"), _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(IntType(), TypeVarType("T"), _EMPTY_TABLE) is False
 
     def test_not_comparable_with_itself(self) -> None:
         t = TypeVarType("T")
-        assert comparable_types(t, t, _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(t, t, _EMPTY_TABLE) is False
 
     def test_assignable_to_same_typevar(self) -> None:
         assert is_assignable(TypeVarType("T"), TypeVarType("T")) is True
@@ -1273,14 +1274,14 @@ class TestHelpers:
 
 class TestCapabilityGates:
     def test_typevar_not_comparable_left(self) -> None:
-        assert comparable_types(TypeVarType("T"), IntType(), _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(TypeVarType("T"), IntType(), _EMPTY_TABLE) is False
 
     def test_typevar_not_comparable_right(self) -> None:
-        assert comparable_types(IntType(), TypeVarType("T"), _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(IntType(), TypeVarType("T"), _EMPTY_TABLE) is False
 
     def test_typevar_not_comparable_with_itself(self) -> None:
         t = TypeVarType("T")
-        assert comparable_types(t, t, _EMPTY_TABLE, bounds={}) is False
+        assert eq_comparable(t, t, _EMPTY_TABLE) is False
 
     def test_typevar_assignable_to_same(self) -> None:
         assert is_assignable(TypeVarType("T"), TypeVarType("T")) is True

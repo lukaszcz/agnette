@@ -1,0 +1,8 @@
+{
+  "scenarios": [
+    {
+      "name": "hashable_entry_gives_eq",
+      "expect": {"stdout": "true\ntrue\nfalse\n2\nfalse\n"}
+    }
+  ]
+}

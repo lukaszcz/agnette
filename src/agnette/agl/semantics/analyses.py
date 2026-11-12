@@ -117,6 +117,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     TextType,
+    TraitType,
     Type,
     TypeVarType,
     UnitType,
@@ -347,6 +348,7 @@ class _InhabitationSolver:
                 | IntType()
                 | DecimalType()
                 | UnitType()
+                | TraitType()
                 | BottomType()
             ):
                 return True
@@ -612,7 +614,7 @@ def _template_is_flagged(
         )
 
     match t:
-        case UnitType():
+        case UnitType() | TraitType():
             return policy.non_data_bad
         case FunctionType():
             if policy.non_data_bad:
@@ -705,6 +707,7 @@ def _template_relevant_params(
             return result
         case (
             ExceptionType()
+            | TraitType()
             | UnitType()
             | TextType()
             | JsonType()
@@ -788,6 +791,7 @@ def _template_key_params(
             return result
         case (
             ExceptionType()
+            | TraitType()
             | UnitType()
             | TextType()
             | JsonType()
@@ -917,6 +921,7 @@ def nominal_references(t: Type) -> Iterator[RecordType | EnumType | ExceptionTyp
             | IntType()
             | DecimalType()
             | UnitType()
+            | TraitType()
             | BottomType()
             | TypeVarType()
             | InferenceVarType()
@@ -964,6 +969,7 @@ def nominal_references_for_schema(
             | IntType()
             | DecimalType()
             | UnitType()
+            | TraitType()
             | BottomType()
             | TypeVarType()
             | InferenceVarType()
@@ -1129,6 +1135,7 @@ def _param_occurrences(
             return merged
         case (
             ExceptionType()
+            | TraitType()
             | UnitType()
             | TextType()
             | JsonType()

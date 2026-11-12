@@ -1816,11 +1816,8 @@ class _Resolver(ModuleSources):
         An entry is an unnamed application of a builtin trait (``Eq`` or
         ``Hashable``) to one of *decl*'s type parameters (``type_params``, which
         for a method already includes its receiver's, see ``_receiver_type_params``
-        in the parser). Two constraints on the same parameter are rejected:
-        every two traits are the same or one implies the other
-        (:func:`~agnette.agl.builtin_traits.close_constraints`). A user trait
-        is rejected, and on an ``extern def``/``builtin def`` so is every
-        trait that is not builtin.
+        in the parser). A user trait is rejected, and on an ``extern def``/``builtin def``
+        so is every trait that is not builtin.
         """
         if not decl.constraints:
             return
@@ -1837,7 +1834,6 @@ class _Resolver(ModuleSources):
                     f"Named constraint entries are not supported on {where}.",
                     span=constraint.span,
                 )
-        constrained: set[str] = set()
         entries = self._trait_entries(
             (constraint.trait for constraint in decl.constraints),
             type_params,
@@ -1872,13 +1868,6 @@ class _Resolver(ModuleSources):
                     f"supported yet: '{name}' on {where}.",
                     span=spelling.span,
                 )
-            if argument.name in constrained:
-                raise AglScopeError(
-                    f"Constraint '{name}[{argument.name}]' on {where} is redundant "
-                    f"with an existing constraint on '{argument.name}'.",
-                    span=spelling.span,
-                )
-            constrained.add(argument.name)
 
     def _validate_extends(self, node: TraitDef) -> None:
         """Raise AglScopeError for a malformed or repeated ``extends`` entry of *node*."""

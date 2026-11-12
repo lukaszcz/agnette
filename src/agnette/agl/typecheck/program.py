@@ -129,10 +129,15 @@ from agnette.agl.syntax.nodes import (
     static_binding_node_id,
     static_function_items,
     static_items,
+    static_trait_items,
     static_type_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.typecheck.builder import _TypeBuilder, reconcile_inline_member_arities
+from agnette.agl.typecheck.builder import (
+    _TypeBuilder,
+    reconcile_inline_member_arities,
+    reject_supertrait_cycle,
+)
 from agnette.agl.typecheck.checker import (
     _check_prepared_module,
     _Checker,
@@ -513,6 +518,8 @@ def _build_program_type_table(
     for interface in interfaces.values():
         for definition in interface.definitions:
             type_table.register(definition)
+        for trait in interface.traits:
+            type_table.register_trait(trait)
 
     # Step A: register every declared name's handle for all modules.
     # For records/enums: register the handle in both the per-module env AND
@@ -708,6 +715,17 @@ def _build_program_type_table(
                     )
             raise
         resolved_bodies.add(key)
+    # Traits resolve their supertraits once every module's trait shells are
+    # registered, in any order, and may not form a cycle.
+    trait_items = {
+        (mid, scope_names(item.scope_path), item.name): item
+        for mid, rmod in resolved.modules.items()
+        if mid not in interfaces
+        for item in static_trait_items(rmod.resolved.program.body.items)
+    }
+    for key in sorted(trait_items, key=source_decl_sort_key):
+        cross_builders[key[0]].build_trait(trait_items[key])
+    reject_supertrait_cycle(type_table, {item.node_id: item.span for item in trait_items.values()})
     # A body registers no further type handle, so the program tables take each
     # module's reconciled handles once, after every body.
     for mid, env in cross_envs.items():

@@ -8,11 +8,7 @@ import sys
 
 import pytest
 
-from agnette.agl.builtin_traits import (
-    BuiltinTrait,
-    close_constraints,
-    strongest_constraint,
-)
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.typecheck.env import AglTypeError
 from tests.agl.module_graph import resolve_and_check_inline_program_ast
@@ -26,20 +22,6 @@ def test_builtin_trait_is_spelled_by_its_name(trait: BuiltinTrait) -> None:
 @pytest.mark.parametrize("name", ["Show", "eq", ""])
 def test_unknown_name_is_no_builtin_trait(name: str) -> None:
     assert BuiltinTrait.named(name) is None
-
-
-def test_close_constraints_hashable_implies_eq() -> None:
-    assert close_constraints(frozenset({BuiltinTrait.HASHABLE})) == frozenset(
-        {BuiltinTrait.HASHABLE, BuiltinTrait.EQ}
-    )
-
-
-def test_close_constraints_eq_alone_stays_eq() -> None:
-    assert close_constraints(frozenset({BuiltinTrait.EQ})) == frozenset({BuiltinTrait.EQ})
-
-
-def test_close_constraints_empty_stays_empty() -> None:
-    assert close_constraints(frozenset()) == frozenset()
 
 
 _UNBOUNDED_MERGE_PROGRAM = """\
@@ -59,8 +41,8 @@ print(" | ".join(d.message for d in result.diagnostics))
 
 
 @pytest.mark.parametrize("hash_seed", ["0", "2"])
-def test_unmet_bound_reports_strongest_kind_under_any_hash_seed(hash_seed: str) -> None:
-    """Seeds 0 and 2 give the two frozenset orders; the strongest unmet kind is named in both."""
+def test_unmet_bound_reports_the_same_kind_under_any_hash_seed(hash_seed: str) -> None:
+    """Seeds 0 and 2 give the two frozenset orders; the unmet kind is named in both."""
     done = subprocess.run(
         [sys.executable, "-c", _DIAGNOSTICS_SCRIPT, _UNBOUNDED_MERGE_PROGRAM],
         env={**os.environ, "PYTHONHASHSEED": hash_seed},
@@ -69,12 +51,6 @@ def test_unmet_bound_reports_strongest_kind_under_any_hash_seed(hash_seed: str) 
         check=True,
     )
     assert "Hashable" in done.stdout
-
-
-def test_strongest_constraint_prefers_hashable_over_eq() -> None:
-    both = close_constraints(frozenset({BuiltinTrait.HASHABLE}))
-    assert strongest_constraint(both) is BuiltinTrait.HASHABLE
-    assert strongest_constraint(frozenset({BuiltinTrait.EQ})) is BuiltinTrait.EQ
 
 
 _LOCAL_EQ = "scope Kit\n  builtin trait Eq[A]\nend Kit\n"

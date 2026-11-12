@@ -1,0 +1,4 @@
+import left
+
+program def main() -> unit =
+  print("unreachable")

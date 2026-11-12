@@ -56,7 +56,7 @@ A **program** is the entry module plus its transitive import and re-export depen
 | Scope / name resolution | `src/agnette/agl/scope/`, `src/agnette/agl/infix.py` |
 | Type checking | `src/agnette/agl/typecheck/` |
 | Match compilation | `src/agnette/agl/matchcompile/` |
-| Semantic foundation (values, types, type table, analyses, exceptions) | `src/agnette/agl/semantics/` |
+| Semantic foundation (values, types, type table, traits, analyses, exceptions) | `src/agnette/agl/semantics/` |
 | Literal lexical rules and the value-syntax reader | `src/agnette/agl/value_syntax/` |
 | Lowering / linking | `src/agnette/agl/lower/` |
 | Execution IR | `src/agnette/agl/ir/` |
@@ -74,7 +74,7 @@ A test enforces the import contract:
 - The IR's data modules and the vocabulary leaves are the foundation; `semantics` builds on them; `syntax` is an AST-only leaf.
 - `typecheck` reaches only scope's output, lower layers, and the IR identity leaves (`ir/ids`, `ir/reserved_nominals`, `ir/static_keys`); `matchcompile` imports nothing downstream.
 - The IR depends only on its own data, the engine-key catalog, and the vocabulary leaves; the evaluator imports no frontend module directly; the runtime is eval-free; the pipeline sits on top. Outside `highlight`, only the REPL and navigation import it.
-- Vocabulary leaves below every pass: `value_syntax/` (literal rules and the value-syntax reader), `keywords.py`, `operator_names.py` (operator spelling), `zones.py`, `attributes.py` (built-in attribute catalog), `modules/ids.py`, `builtin_traits.py` (`BuiltinTrait` vocabulary and structural bounds), `warnings.py` (named static warning catalog). They let scope, typecheck, and the IR share names without importing each other.
+- Vocabulary leaves below every pass: `value_syntax/` (literal rules and the value-syntax reader), `keywords.py`, `operator_names.py` (operator spelling), `zones.py`, `attributes.py` (built-in attribute catalog), `modules/ids.py`, `builtin_traits.py` (`BuiltinTrait` vocabulary), `warnings.py` (named static warning catalog). They let scope, typecheck, and the IR share names without importing each other.
 - `artifact_storage.py` is the disk-cache envelope shared by the module cache, artifact serialization, and companion bytecode.
 
 ## What To Read Next

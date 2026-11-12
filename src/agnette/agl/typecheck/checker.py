@@ -42,11 +42,10 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 from typing import Literal, Protocol, assert_never, cast
 from weakref import proxy
 
-from agnette.agl.builtin_traits import BuiltinTrait, ConstraintBounds, strongest_constraint
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import (
     Diagnostic,
     dollar_spacing_hint,
@@ -80,19 +79,28 @@ from agnette.agl.scope.symbols import (
     immutable_assignment_message,
 )
 from agnette.agl.self_validation import self_validation_enabled
+from agnette.agl.semantics.traits import (
+    NO_GIVENS,
+    ConstraintSpec,
+    Givens,
+    GoalFailure,
+    builtin_goal,
+    fixing_type_vars,
+    givens_of,
+    goal_may_hold,
+    solve_goal,
+)
 from agnette.agl.semantics.type_table import (
     OPTION_TYPE_DEF,
     MethodDef,
     TypeTable,
     cast_classification,
-    comparable_types,
+    comparable_shape,
     dict_key_is_hashable,
     is_assignable_in,
     is_extern_keyable,
     json_cast_hint,
     qualified_decl_name,
-    same_comparison_type,
-    satisfies,
 )
 from agnette.agl.semantics.types import (
     BUILTIN_EXCEPTIONS,
@@ -113,6 +121,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     TextType,
+    TraitType,
     Type,
     TypeTemplate,
     TypeVarType,
@@ -382,19 +391,30 @@ def _spell_enum(enum_type: EnumType, reader: Reader) -> str:
     )
 
 
-def _bound_failure_hint(typ: Type, kind: BuiltinTrait) -> str:
-    """Suggest adding *kind* to the enclosing declaration when *typ* carries its own type variable.
+#: What follows ``needs '<goal>'`` for each way a goal can fail.
+_GOAL_FAILURE_DETAIL: Mapping[GoalFailure, str] = {
+    GoalFailure.UNKNOWN: "but a type in it is not known yet; annotate, or use '::[…]'.",
+    GoalFailure.AMBIGUOUS: "which several constraints provide.",
+    GoalFailure.UNSATISFIED: "which does not hold.",
+}
 
-    A rigid type variable surviving to a zonked instantiation site can only be
-    one of the checked declaration's own type parameters, so the fix is
-    always to add it to that declaration's constraint block, never the
-    callee's.
+
+def _goal_failure_message(
+    goal: TraitType, failure: GoalFailure, subject: str, table: TypeTable, givens: Givens
+) -> str:
+    """Describe why *goal* has no solution at the operation named *subject*.
+
+    A rigid type variable surviving to a zonked site can only be one of the
+    checked declaration's own type parameters, so when constraining those
+    would solve the goal the fix is to add the trait to that declaration's
+    constraint block, never the callee's.
     """
-    names = sorted(free_type_vars(typ))
-    if not names:
-        return ""
-    constraints = ", ".join(f"{kind.value}[{name}]" for name in names)
-    return f" Add '{{{constraints}}}' to the enclosing declaration's constraint block."
+    detail = _GOAL_FAILURE_DETAIL[failure]
+    names = fixing_type_vars(goal, table, givens)
+    if names:
+        constraints = ", ".join(f"{goal.name}[{name}]" for name in names)
+        detail += f" Add '{{{constraints}}}' to the enclosing declaration's constraint block."
+    return f"{subject} needs '{goal!r}', {detail}"
 
 
 def _contract_targets(
@@ -469,31 +489,36 @@ class PendingTargetContractObligation:
 
 
 @dataclass(frozen=True, slots=True)
-class PendingBoundObligation:
-    """A generic instantiation's constraint bounds awaiting region finalization.
+class PendingTraitObligation:
+    """Trait goals awaiting region finalization.
 
-    The single checkpoint every instantiation site (inferred call, explicit
-    ``::[T]``, method receiver, first-class value, partial application, bound
-    method value) funnels through: type arguments may still be solver-owned
-    representatives when registered, so bounds are checked against their
-    final zonked type once the region resolves everything.
-    ``caller_bounds`` is the bound environment in force at the instantiation
-    site — a caller's own type variable satisfies a bound only if the caller
-    declares it too.
+    Every instantiation site (inferred call, explicit ``::[T]``, method
+    receiver, first-class value, partial application, bound method value) and
+    every builtin operation needing ``Eq``/``Hashable`` (``==``, ``in``,
+    literal patterns, dict keys) registers its goals through
+    :meth:`_Checker._register_trait_goals`, which queues only the goals whose
+    arguments still mention solver-owned representatives; each is solved
+    against its final zonked arguments once the region resolves everything.
+    ``givens`` is the caller's constraint environment at the site: a caller's
+    own type variable satisfies a goal only if the caller declares it too.
+    ``node_id`` is the occurrence node that registered the goals and
+    ``provenance`` the inferred-return declarations behind the operands, which
+    frame a failure as at any other operand-consuming site.
     """
 
-    bounds: ConstraintBounds
-    type_args: Mapping[str, Type]
-    caller_bounds: ConstraintBounds
+    goals: tuple[TraitType, ...]
+    givens: Givens
+    node_id: int
     span: SourceSpan
     subject: str
+    provenance: frozenset[int] = frozenset()
 
 
 _PendingFinalization = (
     PendingBuiltinObligation
     | PendingExternCallObligation
     | PendingTargetContractObligation
-    | PendingBoundObligation
+    | PendingTraitObligation
 )
 
 
@@ -1021,7 +1046,7 @@ class _Checker:
         # Type variables currently in scope (non-empty inside a generic def body).
         self._current_type_vars: frozenset[str] = frozenset()
         # The enclosing def's constraint block, empty outside a bounded body.
-        self._current_bounds: ConstraintBounds = MappingProxyType({})
+        self._current_givens: Givens = NO_GIVENS
         self._cast_specs: dict[int, CastSpec] = {}
         # A built-in call's explicit ``::[T]`` type argument, keyed by Call.node_id.
         # Absent when the call has none. Populated by BuiltinCallChecker via
@@ -1463,9 +1488,9 @@ class _Checker:
         # def resets the set to empty (defs never nest, but this stays correct
         # regardless): the body's annotations see exactly this def's type vars.
         old_type_vars = self._current_type_vars
-        old_bounds = self._current_bounds
+        old_givens = self._current_givens
         self._current_type_vars = frozenset(sig.type_params)
-        self._current_bounds = sig.bounds
+        self._current_givens = givens_of(sig.constraints, self._env.type_table)
         try:
             # Bind params in the env.
             for p, spec in zip(node.params, sig.params):
@@ -1496,7 +1521,7 @@ class _Checker:
             self._set_extern_binding_targets(node.node_id, targets)
         finally:
             self._current_type_vars = old_type_vars
-            self._current_bounds = old_bounds
+            self._current_givens = old_givens
 
     def _check_field_defaults(self, fields: tuple[Param, ...], type_vars: frozenset[str]) -> None:
         """Check a record/enum-member/exception field list's default expressions.
@@ -1623,9 +1648,9 @@ class _Checker:
         """Infer disposable evidence for one provisional component result."""
         self._candidate = CandidateBody(session, node.node_id)
         old_type_vars = self._current_type_vars
-        old_bounds = self._current_bounds
+        old_givens = self._current_givens
         self._current_type_vars = frozenset(signature.type_params)
-        self._current_bounds = signature.bounds
+        self._current_givens = givens_of(signature.constraints, self._env.type_table)
         try:
             for param, spec in zip(node.params, signature.params, strict=True):
                 self._env.set_binding_type(param.node_id, spec.type)
@@ -1649,7 +1674,7 @@ class _Checker:
             return result
         finally:
             self._current_type_vars = old_type_vars
-            self._current_bounds = old_bounds
+            self._current_givens = old_givens
             self._candidate = None
 
     def _reject_undecodable_boundary_type(self, typ: Type, span: SourceSpan) -> None:
@@ -1729,6 +1754,7 @@ class _Checker:
             schema_type,
             (
                 ExceptionType,
+                TraitType,
                 UnitType,
                 FunctionType,
                 BottomType,
@@ -1979,7 +2005,11 @@ class _Checker:
                 span=target.span,
             )
         elem_type = self._check_index_operand(
-            container_type, target.index, span=target.span, obj_expr=target.obj
+            container_type,
+            target.index,
+            node_id=target.node_id,
+            span=target.span,
+            obj_expr=target.obj,
         )
         return self._check_assigned_value(stmt, target.node_id, elem_type, target.obj)
 
@@ -2142,8 +2172,8 @@ class _Checker:
                             result_type=region.engine.zonk(obligation.result_type),
                         )
                     )
-                elif isinstance(obligation, PendingBoundObligation):
-                    self._finalize_bound_obligation(region, obligation)
+                elif isinstance(obligation, PendingTraitObligation):
+                    self._finalize_trait_obligation(region, obligation)
                 else:
                     contract_targets = tuple(
                         region.engine.zonk(target) for target in obligation.contract_targets
@@ -2203,15 +2233,16 @@ class _Checker:
         """Queue one built-in contract operation in source registration order."""
         self._active_region().finalization_obligations.append(obligation)
 
-    def _register_bound_obligation(
+    def _register_trait_obligation(
         self,
-        bounds: ConstraintBounds,
+        constraints: tuple[ConstraintSpec, ...],
         type_args: Mapping[str, Type],
         *,
+        node_id: int,
         span: SourceSpan,
         subject: str,
     ) -> None:
-        """Queue *bounds* to be checked against *type_args* once the region resolves them.
+        """Queue *constraints* at *type_args* to be solved once the region resolves them.
 
         Every instantiation site calls this once its type arguments are
         chosen, whether already concrete or still solver-owned
@@ -2224,11 +2255,11 @@ class _Checker:
         such an instantiation would report a spurious bound failure instead
         of "cannot infer".
         """
-        if not bounds:
+        if not constraints:
             return
         engine = self._active_inference_engine()
-        values: list[Type] = []
-        for name in bounds:
+        goals = tuple(substitute(spec.trait, type_args) for spec in constraints)
+        for name in sorted(set().union(*(free_type_vars(spec.trait) for spec in constraints))):
             typ = type_args[name]
             if isinstance(typ, InferenceVarType):
                 engine.require_solved(
@@ -2237,31 +2268,90 @@ class _Checker:
                         span, role=ConstraintRole.EXPECTED_RESULT, subject=subject, type_param=name
                     ),
                 )
-            values.append(typ)
-        self._active_region().finalization_obligations.append(
-            PendingBoundObligation(
-                bounds=bounds,
-                type_args=dict(zip(bounds, values, strict=True)),
-                caller_bounds=self._current_bounds,
-                span=span,
-                subject=subject,
+        self._register_trait_goals(goals, node_id=node_id, span=span, subject=f"'{subject}'")
+
+    def _register_trait_goals(
+        self,
+        goals: tuple[TraitType, ...],
+        *,
+        node_id: int,
+        span: SourceSpan,
+        subject: str,
+        provenance: frozenset[int] = frozenset(),
+    ) -> None:
+        """Register *goals* needed at one site: the single path every trait goal takes.
+
+        A goal whose arguments mention no inference variable cannot change
+        before the region closes, so it is solved at once. The rest are queued
+        for the region's close, except in a candidate region, which never
+        closes: the definitive pass decides them.
+        """
+        pending: list[TraitType] = []
+        for goal in goals:
+            if any(contains_inference_var(arg) for arg in goal.type_args):
+                pending.append(goal)
+            else:
+                self._solve_or_raise(goal, self._current_givens, span, subject, provenance)
+        if pending and self._candidate is None:
+            self._active_region().finalization_obligations.append(
+                PendingTraitObligation(
+                    goals=tuple(pending),
+                    givens=self._current_givens,
+                    node_id=node_id,
+                    span=span,
+                    subject=subject,
+                    provenance=provenance,
+                )
             )
+
+    def _require_builtin_trait(
+        self,
+        kind: BuiltinTrait,
+        types: Sequence[Type],
+        *,
+        node_id: int,
+        span: SourceSpan,
+        subject: str,
+        provenance: frozenset[int] = frozenset(),
+    ) -> None:
+        """Require *kind* of each of *types* at one builtin-operation site."""
+        self._register_trait_goals(
+            tuple(builtin_goal(kind, self._env.type_table, typ) for typ in types),
+            node_id=node_id,
+            span=span,
+            subject=subject,
+            provenance=provenance,
         )
 
-    def _finalize_bound_obligation(
-        self, region: _InferenceRegion, obligation: PendingBoundObligation
+    def _finalize_trait_obligation(
+        self, region: _InferenceRegion, obligation: PendingTraitObligation
     ) -> None:
-        """Check one instantiation's bounds against its final, zonked type arguments."""
-        for name, typ in obligation.type_args.items():
-            zonked = region.engine.zonk(typ)
-            kind = strongest_constraint(obligation.bounds[name])
-            if not satisfies(zonked, kind, self._env.type_table, obligation.caller_bounds):
-                raise AglTypeError(
-                    f"'{obligation.subject}' needs '{kind.value}' for type '{zonked!r}' "
-                    f"(type argument '{name}')."
-                    f"{_bound_failure_hint(zonked, kind)}",
-                    span=obligation.span,
-                )
+        """Solve one site's queued goals against their final, zonked arguments."""
+        for goal in obligation.goals:
+            self._solve_or_raise(
+                region.engine.zonk(goal),
+                obligation.givens,
+                obligation.span,
+                obligation.subject,
+                obligation.provenance,
+            )
+
+    def _solve_or_raise(
+        self,
+        goal: TraitType,
+        givens: Givens,
+        span: SourceSpan,
+        subject: str,
+        provenance: frozenset[int],
+    ) -> None:
+        """Solve *goal* against *givens*, or raise the (framed) error describing why not."""
+        result = solve_goal(goal, self._env.type_table, givens)
+        if isinstance(result, GoalFailure):
+            error = AglTypeError(
+                _goal_failure_message(goal, result, subject, self._env.type_table, givens),
+                span=span,
+            )
+            raise self._frame_with_provenance(error, set(provenance))
 
     def _register_extern_call_obligation(
         self,
@@ -2529,8 +2619,8 @@ class _Checker:
                             type_param=type_param,
                         ),
                     )
-            self._register_bound_obligation(
-                signature.bounds, type_args, span=span, subject=ref.name
+            self._register_trait_obligation(
+                signature.constraints, type_args, node_id=node_id, span=span, subject=ref.name
             )
         else:
             concrete = template
@@ -2603,8 +2693,12 @@ class _Checker:
                             type_param=type_param,
                         ),
                     )
-                self._register_bound_obligation(
-                    sig.bounds, instantiation.variables, span=node.span, subject=ref.name
+                self._register_trait_obligation(
+                    sig.constraints,
+                    instantiation.variables,
+                    node_id=node.node_id,
+                    span=node.span,
+                    subject=ref.name,
                 )
                 if expected is not None:
                     engine.complete_from_context(
@@ -2896,7 +2990,9 @@ class _Checker:
                 span=node.span,
             ),
         )
-        self._register_bound_obligation(sig.bounds, subst, span=node.span, subject=ref.name)
+        self._register_trait_obligation(
+            sig.constraints, subst, node_id=node.node_id, span=node.span, subject=ref.name
+        )
         self._record_node_type(node.expr.node_id, concrete)
         occurrence = self._extern_ref_targets(ref, concrete, subst)
         self._register_target_contract_obligation(node.expr.node_id, occurrence, node.span)
@@ -3408,14 +3504,18 @@ class _Checker:
         binding_node_ids: Sequence[int] = (),
     ) -> AglTypeError:
         """Add inference guidance only when a failed check consumes marked input."""
-        if isinstance(exc, _FramedCandidateEvidenceError):
-            return exc
         declaration_ids = self._inferred_return_provenance_for_exprs(exprs)
         declaration_ids.update(
             declaration_id
             for node_id in binding_node_ids
             for declaration_id in self._inferred_return_binding_provenance.get(node_id, ())
         )
+        return self._frame_with_provenance(exc, declaration_ids)
+
+    def _frame_with_provenance(self, exc: AglTypeError, declaration_ids: set[int]) -> AglTypeError:
+        """Frame *exc* by the inferred-return functions *declaration_ids* name, if any."""
+        if isinstance(exc, _FramedCandidateEvidenceError):
+            return exc
         records: list[FunctionSignatureRecord] = [
             self._candidate_records[declaration_id]
             for declaration_id in declaration_ids
@@ -3938,7 +4038,9 @@ class _Checker:
                 result=substitute(sig.result, subst),
                 span=node.span,
             )
-            self._register_bound_obligation(sig.bounds, subst, span=node.span, subject=func_name)
+            self._register_trait_obligation(
+                sig.constraints, subst, node_id=node.node_id, span=node.span, subject=func_name
+            )
             return (
                 self._finish_declared_call(node, params, result, binding, hole_indices),
                 subst,
@@ -3972,8 +4074,12 @@ class _Checker:
                     type_param=type_param,
                 ),
             )
-        self._register_bound_obligation(
-            sig.bounds, instantiation.variables, span=node.span, subject=func_name
+        self._register_trait_obligation(
+            sig.constraints,
+            instantiation.variables,
+            node_id=node.node_id,
+            span=node.span,
+            subject=func_name,
         )
 
         # Check every supplied argument before allowing expected-result context
@@ -4149,6 +4255,7 @@ class _Checker:
                 callee_type.receiver_type,
                 type_args=node.type_args or None,
                 expected=expected,
+                node_id=field_access.node_id,
                 span=field_access.span,
             )
         method = self._method_selections.get(field_access.node_id)
@@ -4900,9 +5007,7 @@ class _Checker:
             # Defer while the element type is still unresolved; a concrete
             # element type must already satisfy 'Eq' to keep deferring, or
             # '_check_in_op' raises with a precise diagnostic now.
-            return contains_inference_var(right.elem) or satisfies(
-                right.elem, BuiltinTrait.EQ, self._env.type_table, self._current_bounds
-            )
+            return self._goal_may_hold(BuiltinTrait.EQ, right.elem)
         if isinstance(right, TextType):
             return contains_inference_var(left) or isinstance(left, (TextType, BottomType))
         if isinstance(right, DictType):
@@ -4913,20 +5018,24 @@ class _Checker:
                 return True
             return contains_inference_var(left) or (
                 is_assignable_in(self._env.type_table, left, right.key)
-                and satisfies(
-                    right.key, BuiltinTrait.HASHABLE, self._env.type_table, self._current_bounds
-                )
+                and self._goal_may_hold(BuiltinTrait.HASHABLE, right.key)
             )
         return False
+
+    def _goal_may_hold(self, kind: BuiltinTrait, typ: Type) -> bool:
+        """Whether ``kind[typ]`` holds here or awaits an unsolved part of *typ*."""
+        return goal_may_hold(
+            builtin_goal(kind, self._env.type_table, typ),
+            self._env.type_table,
+            self._current_givens,
+        )
 
     def _candidate_equality_can_defer(self, left: Type, right: Type) -> bool:
         """Return whether unresolved candidate equality operands may be deferred."""
 
         def can_defer(resolved: tuple[Type, ...]) -> bool:
             return all(
-                contains_inference_var(typ)
-                or isinstance(typ, BottomType)
-                or comparable_types(typ, typ, self._env.type_table, self._current_bounds)
+                isinstance(typ, BottomType) or self._goal_may_hold(BuiltinTrait.EQ, typ)
                 for typ in resolved
             )
 
@@ -4940,9 +5049,13 @@ class _Checker:
                 node.op,
                 left_type,
                 right_type,
+                node_id=node.node_id,
                 span=node.span,
                 left_span=node.left.span,
                 right_span=node.right.span,
+                provenance=frozenset(
+                    self._inferred_return_provenance_for_exprs((node.left, node.right))
+                ),
             )
         except AglTypeError as exc:
             raise self._frame_inferred_return_error(exc, exprs=(node.left, node.right)) from exc
@@ -4987,7 +5100,13 @@ class _Checker:
                 region.operator_values.remove(pending)
                 progress = True
                 op_result = self._check_binary_operands(
-                    node.op, left, right, span=node.span, left_span=node.span, right_span=node.span
+                    node.op,
+                    left,
+                    right,
+                    node_id=node.node_id,
+                    span=node.span,
+                    left_span=node.span,
+                    right_span=node.span,
                 )
                 result = engine.zonk(function_type.result)
                 if not contains_inference_var(result):
@@ -5021,11 +5140,16 @@ class _Checker:
         left_type: Type,
         right_type: Type,
         *,
+        node_id: int,
         span: SourceSpan,
         left_span: SourceSpan,
         right_span: SourceSpan,
+        provenance: frozenset[int] = frozenset(),
     ) -> Type:
-        """Check ``left op right`` operand types; return the operation's result type."""
+        """Check ``left op right`` operand types; return the operation's result type.
+
+        *provenance* names the inferred-return functions behind the operands.
+        """
         if op in (BinOp.AND, BinOp.OR):
             if self._candidate_operation_can_defer((left_type, right_type), (BoolType,)):
                 return BoolType()
@@ -5045,23 +5169,22 @@ class _Checker:
         if op in (BinOp.EQ, BinOp.NEQ):
             if self._candidate_equality_can_defer(left_type, right_type):
                 return BoolType()
-            if not (
-                isinstance(left_type, BottomType)
-                or isinstance(right_type, BottomType)
-                or comparable_types(
-                    left_type, right_type, self._env.type_table, self._current_bounds
-                )
-            ):
-                if same_comparison_type(left_type, right_type):
-                    raise AglTypeError(
-                        f"'{op.symbol}' needs 'Eq' (or 'Hashable') for type '{left_type!r}'.",
-                        span=span,
-                    )
+            if isinstance(left_type, BottomType) or isinstance(right_type, BottomType):
+                return BoolType()
+            if not comparable_shape(left_type, right_type, self._env.type_table):
                 raise AglTypeError(
                     f"Equality operands must have the same type; "
                     f"got '{left_type!r}' and '{right_type!r}'.",
                     span=span,
                 )
+            self._require_builtin_trait(
+                BuiltinTrait.EQ,
+                (left_type, right_type),
+                node_id=node_id,
+                span=span,
+                subject=f"'{op.symbol}'",
+                provenance=provenance,
+            )
             return BoolType()
 
         if op in (BinOp.LT, BinOp.LE, BinOp.GT, BinOp.GE):
@@ -5098,7 +5221,7 @@ class _Checker:
             return BoolType()
 
         if op == BinOp.IN:
-            return self._check_in_op(left_type, right_type, span)
+            return self._check_in_op(left_type, right_type, node_id, span, provenance)
 
         if op in (BinOp.ADD, BinOp.SUB, BinOp.MUL):
             return self._check_numeric_binop(left_type, right_type, span, op.symbol)
@@ -5171,7 +5294,14 @@ class _Checker:
             return DecimalType()
         return IntType()
 
-    def _check_in_op(self, left_type: Type, right_type: Type, span: SourceSpan) -> Type:
+    def _check_in_op(
+        self,
+        left_type: Type,
+        right_type: Type,
+        node_id: int,
+        span: SourceSpan,
+        provenance: frozenset[int],
+    ) -> Type:
         if self._candidate_operation_can_defer(
             (left_type, right_type), (), can_defer=self._candidate_in_operation_can_defer
         ):
@@ -5187,7 +5317,14 @@ class _Checker:
                     f"{json_cast_hint(left_type, right_type.elem, self._env.type_table)}",
                     span=span,
                 )
-            self._require_constraint(BuiltinTrait.EQ, right_type.elem, span, subject="'in'")
+            self._require_constraint(
+                BuiltinTrait.EQ,
+                right_type.elem,
+                node_id=node_id,
+                span=span,
+                subject="'in'",
+                provenance=provenance,
+            )
             return BoolType()
         if isinstance(right_type, DictType):
             if not is_assignable_in(self._env.type_table, left_type, right_type.key):
@@ -5196,7 +5333,14 @@ class _Checker:
                     f"{json_cast_hint(left_type, right_type.key, self._env.type_table)}",
                     span=span,
                 )
-            self._require_constraint(BuiltinTrait.HASHABLE, right_type.key, span, subject="'in'")
+            self._require_constraint(
+                BuiltinTrait.HASHABLE,
+                right_type.key,
+                node_id=node_id,
+                span=span,
+                subject="'in'",
+                provenance=provenance,
+            )
             return BoolType()
         if isinstance(right_type, BottomType):
             return BoolType()
@@ -5344,6 +5488,7 @@ class _Checker:
         *,
         type_args: tuple[TypeExpr, ...] | None,
         expected: Type | None,
+        node_id: int,
         span: SourceSpan,
         required_only: bool = False,
         explicit_target: Type | None = None,
@@ -5400,8 +5545,12 @@ class _Checker:
         own_fresh: dict[str, InferenceVarType] = {name: engine.fresh() for name in own_type_params}
         combined: dict[str, Type] = {**substitutions, **own_fresh}
         declared_signature = self._env.function_signature_of(method.decl_node_id)
-        self._register_bound_obligation(
-            declared_signature.bounds, combined, span=span, subject=method.name
+        self._register_trait_obligation(
+            declared_signature.constraints,
+            combined,
+            node_id=node_id,
+            span=span,
+            subject=method.name,
         )
         specialized = substitute(method.signature, combined) if combined else method.signature
         parameter_indices = tuple(range(1, len(specialized.params)))
@@ -5508,6 +5657,7 @@ class _Checker:
             typ.receiver_type,
             type_args=type_args,
             expected=expected,
+            node_id=node.node_id,
             span=node.span,
             required_only=True,
             explicit_target=explicit_target,
@@ -5691,7 +5841,12 @@ class _Checker:
                     name=method.name, receiver_type=receiver, method=method
                 )
             bound, instantiation = self._bound_method_type(
-                method, receiver, type_args=type_args, expected=expected, span=node.span
+                method,
+                receiver,
+                type_args=type_args,
+                expected=expected,
+                node_id=node.node_id,
+                span=node.span,
             )
             if self._env.is_extern_node_id(method.decl_node_id):
                 # ``MethodDef`` omits target parameters; read them off the signature.
@@ -5768,30 +5923,37 @@ class _Checker:
     # --- index access ---
 
     def _require_constraint(
-        self, kind: BuiltinTrait, typ: Type, span: SourceSpan, *, subject: str
+        self,
+        kind: BuiltinTrait,
+        typ: Type,
+        *,
+        node_id: int,
+        span: SourceSpan,
+        subject: str,
+        provenance: frozenset[int] = frozenset(),
     ) -> None:
         """Require *kind* on *typ* at one structural-constraint operation site.
 
         Shared by dict hashing (indexing, indexed assignment, ``in``) and
-        array ``in`` (``Eq``): a concrete type is checked structurally; a
-        type-variable type needs the enclosing declaration's constraint
-        block to state *kind* (or an implication of it, e.g. ``Hashable``
-        implies ``Eq``).
+        array ``in`` (``Eq``): the goal ``kind[typ]`` is derived for a
+        concrete type, and a type-variable type needs a given of the
+        enclosing declaration (``Hashable`` supplies ``Eq`` as a supertrait).
+        It is registered as any trait goal is (:meth:`_register_trait_goals`).
         """
         if self._candidate_defers(typ):
             # Candidate return inference may not know a recursive callee's
             # result yet. The definitive body pass rechecks this constraint
             # after candidate signatures have been resolved.
             return
-        if not satisfies(typ, kind, self._env.type_table, self._current_bounds):
-            raise AglTypeError(
-                f"{subject} needs '{kind.value}' on '{typ!r}'.",
-                span=span,
-            )
+        self._require_builtin_trait(
+            kind, (typ,), node_id=node_id, span=span, subject=subject, provenance=provenance
+        )
 
     def _check_index_access(self, node: _IndexLike) -> Type:
         obj_type = self._check_expr(node.obj, expected=None)
-        result = self._check_index_operand(obj_type, node.index, span=node.span, obj_expr=node.obj)
+        result = self._check_index_operand(
+            obj_type, node.index, node_id=node.node_id, span=node.span, obj_expr=node.obj
+        )
         self._set_inferred_return_expr_provenance(
             node.node_id, self._provenance_for_container_result(result, node.obj, on="value")
         )
@@ -5802,6 +5964,7 @@ class _Checker:
         obj_type: Type,
         index: Expr,
         *,
+        node_id: int,
         span: SourceSpan,
         obj_expr: Expr,
     ) -> Type:
@@ -5829,7 +5992,11 @@ class _Checker:
             index_type = self._check_expr(index, expected=obj_type.key)
             self._assert_assignable_from(index_type, obj_type.key, index.span, index)
             self._require_constraint(
-                BuiltinTrait.HASHABLE, obj_type.key, span, subject="dict indexing"
+                BuiltinTrait.HASHABLE,
+                obj_type.key,
+                node_id=node_id,
+                span=span,
+                subject="dict indexing",
             )
             return obj_type.value
 
@@ -6081,10 +6248,17 @@ class _Checker:
             keys = tuple(entry.key for entry in node.entries)
             with self._frame_direct_candidate_use(exprs=keys):
                 key_type = self._unify_elements(keys, kind="Dict key", span=node.span)
-        # Hashable is required before a static duplicate is even looked for:
-        # a non-hashable key type (unit, a record with a non-hashable field)
-        # must report that, not a spurious duplicate.
-        self._require_constraint(BuiltinTrait.HASHABLE, key_type, node.span, subject="dict literal")
+        # Hashable is required before a static duplicate is even looked for: a
+        # non-hashable key type (unit, a record with a non-hashable field)
+        # must report that, not a spurious duplicate. A key type with an
+        # inference variable is never known to fail, so it is only queued.
+        self._require_constraint(
+            BuiltinTrait.HASHABLE,
+            key_type,
+            node_id=node.node_id,
+            span=node.span,
+            subject="dict literal",
+        )
         self._check_dict_literal_duplicate_keys(node.entries)
         val_expected = self._expected_value_type(expected)
         if val_expected is not None and not contains_inference_var(val_expected):
@@ -6226,14 +6400,20 @@ class _Checker:
             return
         if isinstance(pattern, LiteralPattern):
             lit_type = self._check_expr(pattern.literal, expected=None)
-            if not comparable_types(
-                lit_type, subj_type, self._env.type_table, self._current_bounds
-            ):
+            if not comparable_shape(lit_type, subj_type, self._env.type_table):
                 raise AglTypeError(
                     f"Literal pattern of type '{lit_type!r}' is incompatible with "
                     f"scrutinee of type '{subj_type!r}'.",
                     span=pattern.span,
                 )
+            self._require_builtin_trait(
+                BuiltinTrait.EQ,
+                (lit_type, subj_type),
+                node_id=pattern.node_id,
+                span=pattern.span,
+                subject="literal pattern",
+                provenance=frozenset(candidate_provenance or ()),
+            )
             return
         if isinstance(pattern, AsPattern):
             self._bind_pattern_types(

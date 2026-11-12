@@ -7,8 +7,8 @@ well-formedness checks: an entry must be an unnamed `Eq[P]`/`Hashable[P]`
 resolved by scope (unknown traits, named entries, and non-parameter arguments
 are rejected), a
 constrained name must be an in-scope type parameter (the declaration's own or
-its receiver's), no duplicate or redundant (`Eq` + `Hashable`) pairing on one
-parameter, and no block on a declaration with no type parameters. A block is
+its receiver's), no duplicate entry on one parameter, and no block on a
+declaration with no type parameters. A block is
 grammatically illegal on `record`/`enum`/`exception`/`type`.
 
 No typing effect is exercised here: constraints are carried on the AST and
@@ -30,7 +30,7 @@ from agnette.agl.scope.symbols import AglScopeError, TypeArgumentsError
 from agnette.agl.syntax.nodes import Constraint, FuncDef
 from agnette.agl.syntax.types import AppliedT, NameT
 from agnette.agl.syntax.visitor import walk
-from tests.agl.module_graph import resolve_inline_entry
+from tests.agl.module_graph import resolve_and_check_entry, resolve_inline_entry
 
 
 def first(source: str) -> FuncDef:
@@ -272,11 +272,16 @@ class TestConstraintScopeValidation:
         # The second, repeated "Eq[K]" clause.
         assert (span.start_line, span.start_col, span.end_line, span.end_col) == (1, 17, 1, 22)
 
-    def test_redundant_implied_pair_eq_then_hashable_rejected(self) -> None:
-        reject_scope("def f[K]{Eq[K], Hashable[K]}(x: K) -> K = x\n()\n")
-
-    def test_redundant_implied_pair_hashable_then_eq_rejected(self) -> None:
-        reject_scope("def f[K]{Hashable[K], Eq[K]}(x: K) -> K = x\n()\n")
+    @pytest.mark.parametrize(
+        ("block", "column"), [("Eq[K], Hashable[K]", 10), ("Hashable[K], Eq[K]", 23)]
+    )
+    def test_entailed_entry_rejected_at_the_entailed_entry(self, block: str, column: int) -> None:
+        """A supertrait of another entry adds nothing; typing rejects it, naming that entry."""
+        with pytest.raises(AglTypeError, match="redundant") as exc_info:
+            resolve_and_check_entry(f"def f[K]{{{block}}}(x: K) -> K = x")
+        span = exc_info.value.span
+        assert span is not None
+        assert (span.start_line, span.start_col) == (1, column)
 
     def test_block_on_declaration_without_type_parameters_rejected(self) -> None:
         err = reject_scope("def f{Eq[int]}(x: int) -> int = x\n()\n")

@@ -1,0 +1,3 @@
+import right
+
+trait Left[A] extends right::Right[A]

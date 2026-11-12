@@ -59,8 +59,12 @@ from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.scope.symbols import AttributeFacts, field_facts
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
+from agnette.agl.semantics.traits import supertrait_cycle
 from agnette.agl.semantics.type_table import (
+    DeclId,
+    TraitDef,
     TypeDef,
+    TypeTable,
 )
 from agnette.agl.semantics.types import (
     BUILTIN_ALIAS_TARGETS,
@@ -87,6 +91,9 @@ from agnette.agl.syntax.nodes import (
     scoped_public_name,
     static_trait_items,
     static_type_items,
+)
+from agnette.agl.syntax.nodes import (
+    TraitDef as TraitDeclaration,
 )
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import (
@@ -192,6 +199,18 @@ def _check_external_name_siblings(
 # ---------------------------------------------------------------------------
 # Pre-pass: collect and validate type declarations
 # ---------------------------------------------------------------------------
+
+
+def reject_supertrait_cycle(table: TypeTable, spans: Mapping[DeclId, SourceSpan]) -> None:
+    """Raise if a trait whose declaration span is in *spans* is on a supertrait cycle."""
+    cyclic = [trait for trait in supertrait_cycle(table.traits()) if trait.decl_node_id in spans]
+    if cyclic:
+        first = cyclic[0]
+        raise AglTypeError(
+            f"Trait '{first.name}' is on a supertrait cycle "
+            f"({', '.join(trait.name for trait in cyclic)}).",
+            span=spans[first.decl_node_id],
+        )
 
 
 class _ArityPass(NamedTuple):
@@ -318,6 +337,13 @@ class _TypeBuilder:
             else:
                 self._validate_alias(item)
 
+        traits = tuple(static_trait_items(program.body.items))
+        for trait in traits:
+            self.build_trait(trait)
+        reject_supertrait_cycle(
+            self._env.type_table, {trait.node_id: trait.span for trait in traits}
+        )
+
         self._finalize_exceptions()
         self._finalize_enums()
         self.validate_builtin_contracts(derived=False)
@@ -338,6 +364,17 @@ class _TypeBuilder:
         never generic.
         """
         self._validate_builtin_traits(program)
+        for trait in static_trait_items(program.body.items):
+            self._env.register_trait(
+                TraitDef(
+                    name=trait.name,
+                    module_id=self._module_id,
+                    scope_path=scope_names(trait.scope_path),
+                    decl_node_id=trait.node_id,
+                    type_params=trait.type_params,
+                    builtin=builtin_trait_of(trait),
+                )
+            )
         for item in self._static_type_items(program.body.items):
             if isinstance(item, RecordDef):
                 self._register_name(
@@ -400,6 +437,27 @@ class _TypeBuilder:
                 )
                 if item.is_builtin:
                     self._builtin_alias_defs[item.name] = item
+
+    def build_trait(self, item: TraitDeclaration) -> None:
+        """Resolve *item*'s ``extends`` entries into its registered trait's supertraits.
+
+        Every trait shell is registered in phase 1, so an entry resolves to
+        its trait whatever module declares it and in whatever order.
+        """
+        shell = self._env.type_table.trait_named(
+            (self._module_id, scope_names(item.scope_path), item.name)
+        )
+        assert shell is not None
+        type_vars = frozenset(item.type_params)
+        self._env.register_trait(
+            replace(
+                shell,
+                supertraits=tuple(
+                    self._env.resolve_trait_application(entry, span=entry.span, type_vars=type_vars)
+                    for entry in item.extends
+                ),
+            )
+        )
 
     def _validate_builtin_traits(self, program: Program) -> None:
         """Reject a ``builtin trait`` that is no host trait, or whose shape differs.

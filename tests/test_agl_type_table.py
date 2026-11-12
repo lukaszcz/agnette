@@ -29,6 +29,7 @@ from agnette.agl.semantics.analyses import (
     compute_uninhabited,
     nominal_references,
 )
+from agnette.agl.semantics.traits import Solved, builtin_goal, solve_goal
 from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_TYPE_DEFS,
     BadDictKey,
@@ -41,10 +42,10 @@ from agnette.agl.semantics.type_table import (
     TypeDef,
     TypeTable,
     cast_classification,
-    comparable_types,
     create_seeded_type_table,
     is_json_convertible,
     json_cast_hint,
+    no_type_var_satisfies,
     parse_classification,
     satisfies,
 )
@@ -82,7 +83,16 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.typecheck.env import AglTypeError, CheckedModule
 from agnette.agl.typecheck.program import check_program
 from agnette.agl.zones import ParamZone
-from tests._agl_helpers import enum_typedef, register_typedef, strip_decl_ids
+from tests._agl_helpers import (
+    builtin_traits_table,
+    declare_builtin_traits,
+    enum_typedef,
+    eq_comparable,
+    register_typedef,
+    strip_decl_ids,
+    type_var_bounds,
+    type_var_givens,
+)
 from tests.agl.ir_harness import evaluate_ir_output, make_graph_from_files
 from tests.agl.module_graph import resolve_and_check_inline_entry
 from tests.agl.qualifier_support import span_text
@@ -2854,7 +2864,7 @@ class TestReplSeeding:
 
 
 # ---------------------------------------------------------------------------
-# comparable_types / satisfies: table-aware record/enum walk
+# eq_comparable / satisfies: table-aware record/enum walk
 # ---------------------------------------------------------------------------
 
 
@@ -2871,7 +2881,7 @@ class TestComparableTypesTableAware:
             )
         )
         handle = RecordType(name="Point", module_id=ENTRY_ID, decl_id=700000)
-        assert comparable_types(handle, handle, table, bounds={}) is True
+        assert eq_comparable(handle, handle, table) is True
 
     def test_generic_enum_function_variant_via_instantiation_not_comparable(self) -> None:
         table = TypeTable()
@@ -2888,12 +2898,12 @@ class TestComparableTypesTableAware:
         fn_handle = EnumType(
             name="Holder", type_args=(fn_type,), module_id=ENTRY_ID, decl_id=700023
         )
-        assert comparable_types(fn_handle, fn_handle, table, bounds={}) is False
+        assert eq_comparable(fn_handle, fn_handle, table) is False
 
         text_handle = EnumType(
             name="Holder", type_args=(TextType(),), module_id=ENTRY_ID, decl_id=700023
         )
-        assert comparable_types(text_handle, text_handle, table, bounds={}) is True
+        assert eq_comparable(text_handle, text_handle, table) is True
 
     def test_record_with_unit_nested_in_array_field_not_comparable(self) -> None:
         # Nested depth: the record field itself is an array, whose element type
@@ -2913,7 +2923,7 @@ class TestComparableTypesTableAware:
         handle = RecordType(
             name="Wrapper", type_args=(UnitType(),), module_id=ENTRY_ID, decl_id=700024
         )
-        assert comparable_types(handle, handle, table, bounds={}) is False
+        assert eq_comparable(handle, handle, table) is False
 
     def test_exception_with_function_field_not_comparable(self) -> None:
         table = TypeTable()
@@ -2928,7 +2938,7 @@ class TestComparableTypesTableAware:
             )
         )
         exc = ExceptionType(name="Failure", module_id=ENTRY_ID, decl_id=700025)
-        assert comparable_types(exc, exc, table, bounds={}) is False
+        assert eq_comparable(exc, exc, table) is False
 
     def test_exception_with_only_scalar_fields_comparable(self) -> None:
         table = TypeTable()
@@ -2942,7 +2952,7 @@ class TestComparableTypesTableAware:
             )
         )
         exc = ExceptionType(name="Failure", module_id=ENTRY_ID, decl_id=700025)
-        assert comparable_types(exc, exc, table, bounds={}) is True
+        assert eq_comparable(exc, exc, table) is True
 
     def test_record_containing_exception_with_function_field_not_comparable(self) -> None:
         # A record field of exception type walks that exception's flattened
@@ -2969,7 +2979,7 @@ class TestComparableTypesTableAware:
             )
         )
         handle = RecordType(name="Report", module_id=ENTRY_ID, decl_id=700026)
-        assert comparable_types(handle, handle, table, bounds={}) is False
+        assert eq_comparable(handle, handle, table) is False
 
     def test_record_referencing_already_flagged_record_not_comparable(self) -> None:
         # X is unconditionally non-comparable (a function field); Y's only
@@ -2997,7 +3007,7 @@ class TestComparableTypesTableAware:
             )
         )
         handle = RecordType(name="Y", module_id=ENTRY_ID, decl_id=700027)
-        assert comparable_types(handle, handle, table, bounds={}) is False
+        assert eq_comparable(handle, handle, table) is False
 
     def test_recursive_tree_is_comparable(self) -> None:
         # A self-referential enum (array/dict guard not even needed for
@@ -3021,7 +3031,7 @@ class TestComparableTypesTableAware:
             ),
         )
         handle = EnumType(name="Tree", module_id=ENTRY_ID, decl_id=700028)
-        assert comparable_types(handle, handle, table, bounds={}) is True
+        assert eq_comparable(handle, handle, table) is True
 
     def test_recursive_type_with_function_field_at_depth_not_comparable(self) -> None:
         # Same recursive shape as above, but one variant carries a function
@@ -3045,7 +3055,7 @@ class TestComparableTypesTableAware:
             ),
         )
         handle = EnumType(name="Tree", module_id=ENTRY_ID, decl_id=700028)
-        assert comparable_types(handle, handle, table, bounds={}) is False
+        assert eq_comparable(handle, handle, table) is False
 
     def test_mutually_recursive_records_are_comparable(self) -> None:
         # A/B are mutually recursive through an array guard (inhabited) and
@@ -3075,13 +3085,13 @@ class TestComparableTypesTableAware:
         )
         a_handle = RecordType(name="A", module_id=ENTRY_ID, decl_id=700014)
         b_handle = RecordType(name="B", module_id=ENTRY_ID, decl_id=700015)
-        assert comparable_types(a_handle, a_handle, table, bounds={}) is True
-        assert comparable_types(b_handle, b_handle, table, bounds={}) is True
+        assert eq_comparable(a_handle, a_handle, table) is True
+        assert eq_comparable(b_handle, b_handle, table) is True
 
 
 # ---------------------------------------------------------------------------
 # satisfies: the structural predicate every constraint check (and
-# comparable_types, by delegation) is built on.
+# the comparable shape) is built on.
 # ---------------------------------------------------------------------------
 
 
@@ -3103,34 +3113,39 @@ class TestSatisfiesEq:
     @pytest.mark.parametrize("typ", [TextType(), JsonType(), BoolType(), IntType(), DecimalType()])
     def test_scalars_satisfy_eq(self, typ: Type) -> None:
         table = TypeTable()
-        assert satisfies(typ, BuiltinTrait.EQ, table, {}) is True
+        assert satisfies(typ, BuiltinTrait.EQ, table, no_type_var_satisfies) is True
 
     def test_array_of_scalars_satisfies_eq(self) -> None:
         table = TypeTable()
-        assert satisfies(ArrayType(IntType()), BuiltinTrait.EQ, table, {}) is True
+        assert (
+            satisfies(ArrayType(IntType()), BuiltinTrait.EQ, table, no_type_var_satisfies) is True
+        )
 
     def test_array_of_functions_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
         fn_type = FunctionType(params=(), result=IntType())
-        assert satisfies(ArrayType(fn_type), BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(ArrayType(fn_type), BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_dict_of_functions_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
         fn_type = FunctionType(params=(), result=IntType())
-        assert satisfies(DictType(TextType(), fn_type), BuiltinTrait.EQ, table, {}) is False
+        assert (
+            satisfies(DictType(TextType(), fn_type), BuiltinTrait.EQ, table, no_type_var_satisfies)
+            is False
+        )
 
     def test_function_type_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
         typ = FunctionType(params=(), result=IntType())
-        assert satisfies(typ, BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(typ, BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_unit_type_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
-        assert satisfies(UnitType(), BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(UnitType(), BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_bottom_type_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
-        assert satisfies(BottomType(), BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(BottomType(), BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_bottom_type_satisfies_eq_in_open_world_mode(self) -> None:
         table = TypeTable()
@@ -3138,7 +3153,7 @@ class TestSatisfiesEq:
 
     def test_inference_var_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
-        assert satisfies(InferenceVarType(), BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(InferenceVarType(), BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_inference_var_satisfies_eq_in_open_world_mode(self) -> None:
         table = TypeTable()
@@ -3158,7 +3173,7 @@ class TestSatisfiesEq:
             )
         )
         handle = RecordType(name="Counter", module_id=ENTRY_ID, decl_id=700100)
-        assert satisfies(handle, BuiltinTrait.EQ, table, {}) is True
+        assert satisfies(handle, BuiltinTrait.EQ, table, no_type_var_satisfies) is True
 
     def test_generic_nominal_satisfies_eq_only_for_eq_instantiation(self) -> None:
         table = TypeTable()
@@ -3170,36 +3185,43 @@ class TestSatisfiesEq:
             module_id=ENTRY_ID,
             decl_id=700101,
         )
-        assert satisfies(int_box, BuiltinTrait.EQ, table, {}) is True
-        assert satisfies(fn_box, BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(int_box, BuiltinTrait.EQ, table, no_type_var_satisfies) is True
+        assert satisfies(fn_box, BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_unbounded_type_variable_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
-        assert satisfies(TypeVarType("T"), BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(TypeVarType("T"), BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_type_variable_bounded_eq_satisfies_eq(self) -> None:
         table = TypeTable()
         bounds = {"T": frozenset({BuiltinTrait.EQ})}
-        assert satisfies(TypeVarType("T"), BuiltinTrait.EQ, table, bounds) is True
+        assert satisfies(TypeVarType("T"), BuiltinTrait.EQ, table, type_var_bounds(bounds)) is True
 
-    def test_type_variable_with_closed_hashable_bound_satisfies_eq(self) -> None:
-        table = TypeTable()
-        bounds = {"T": frozenset({BuiltinTrait.HASHABLE, BuiltinTrait.EQ})}
-        assert satisfies(TypeVarType("T"), BuiltinTrait.EQ, table, bounds) is True
+    def test_type_variable_given_hashable_satisfies_eq_through_the_supertrait(self) -> None:
+        table = builtin_traits_table()
+        givens = type_var_givens(table, {"T": BuiltinTrait.HASHABLE})
+        goal = builtin_goal(BuiltinTrait.EQ, table, TypeVarType("T"))
+        assert isinstance(solve_goal(goal, table, givens), Solved)
 
     def test_type_variable_bound_only_applies_to_its_own_name(self) -> None:
         table = TypeTable()
         bounds = {"U": frozenset({BuiltinTrait.EQ})}
-        assert satisfies(TypeVarType("T"), BuiltinTrait.EQ, table, bounds) is False
+        assert satisfies(TypeVarType("T"), BuiltinTrait.EQ, table, type_var_bounds(bounds)) is False
 
     def test_array_of_unbounded_type_variable_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
-        assert satisfies(ArrayType(TypeVarType("T")), BuiltinTrait.EQ, table, {}) is False
+        assert (
+            satisfies(ArrayType(TypeVarType("T")), BuiltinTrait.EQ, table, no_type_var_satisfies)
+            is False
+        )
 
     def test_array_of_bounded_type_variable_satisfies_eq(self) -> None:
         table = TypeTable()
         bounds = {"T": frozenset({BuiltinTrait.EQ})}
-        assert satisfies(ArrayType(TypeVarType("T")), BuiltinTrait.EQ, table, bounds) is True
+        assert (
+            satisfies(ArrayType(TypeVarType("T")), BuiltinTrait.EQ, table, type_var_bounds(bounds))
+            is True
+        )
 
     def test_array_of_unbounded_type_variable_satisfies_eq_in_open_world_mode(self) -> None:
         table = TypeTable()
@@ -3208,14 +3230,25 @@ class TestSatisfiesEq:
     def test_dict_of_unbounded_type_variable_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
         assert (
-            satisfies(DictType(TextType(), TypeVarType("T")), BuiltinTrait.EQ, table, {}) is False
+            satisfies(
+                DictType(TextType(), TypeVarType("T")),
+                BuiltinTrait.EQ,
+                table,
+                no_type_var_satisfies,
+            )
+            is False
         )
 
     def test_dict_of_bounded_type_variable_satisfies_eq(self) -> None:
         table = TypeTable()
         bounds = {"T": frozenset({BuiltinTrait.EQ})}
         assert (
-            satisfies(DictType(TextType(), TypeVarType("T")), BuiltinTrait.EQ, table, bounds)
+            satisfies(
+                DictType(TextType(), TypeVarType("T")),
+                BuiltinTrait.EQ,
+                table,
+                type_var_bounds(bounds),
+            )
             is True
         )
 
@@ -3224,9 +3257,18 @@ class TestSatisfiesEq:
         # the dict even when the value is fine, and vice versa.
         table = TypeTable()
         fn_type = FunctionType(params=(), result=IntType())
-        assert satisfies(DictType(fn_type, IntType()), BuiltinTrait.EQ, table, {}) is False
-        assert satisfies(DictType(IntType(), fn_type), BuiltinTrait.EQ, table, {}) is False
-        assert satisfies(DictType(IntType(), IntType()), BuiltinTrait.EQ, table, {}) is True
+        assert (
+            satisfies(DictType(fn_type, IntType()), BuiltinTrait.EQ, table, no_type_var_satisfies)
+            is False
+        )
+        assert (
+            satisfies(DictType(IntType(), fn_type), BuiltinTrait.EQ, table, no_type_var_satisfies)
+            is False
+        )
+        assert (
+            satisfies(DictType(IntType(), IntType()), BuiltinTrait.EQ, table, no_type_var_satisfies)
+            is True
+        )
 
     def test_record_with_bad_dict_key_is_flagged_for_eq_and_json(self) -> None:
         # The KEY position of a field's dict type is scanned by the
@@ -3245,7 +3287,7 @@ class TestSatisfiesEq:
             )
         )
         handle = RecordType(name="Mapping", module_id=ENTRY_ID, decl_id=701025)
-        assert satisfies(handle, BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(handle, BuiltinTrait.EQ, table, no_type_var_satisfies) is False
         assert is_json_convertible(handle, table) is False
 
     def test_generic_record_dict_key_position_is_relevant_for_eq(self) -> None:
@@ -3268,8 +3310,8 @@ class TestSatisfiesEq:
             name="KeyBox", type_args=(IntType(),), module_id=ENTRY_ID, decl_id=701026
         )
         fn_box = RecordType(name="KeyBox", type_args=(fn_type,), module_id=ENTRY_ID, decl_id=701026)
-        assert satisfies(int_box, BuiltinTrait.EQ, table, {}) is True
-        assert satisfies(fn_box, BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(int_box, BuiltinTrait.EQ, table, no_type_var_satisfies) is True
+        assert satisfies(fn_box, BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_generic_nominal_with_unbounded_type_variable_argument_does_not_satisfy_eq(
         self,
@@ -3281,9 +3323,9 @@ class TestSatisfiesEq:
         k_box = RecordType(
             name="Box", type_args=(TypeVarType("K"),), module_id=ENTRY_ID, decl_id=701000
         )
-        assert satisfies(k_box, BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(k_box, BuiltinTrait.EQ, table, no_type_var_satisfies) is False
         bounds = {"K": frozenset({BuiltinTrait.EQ})}
-        assert satisfies(k_box, BuiltinTrait.EQ, table, bounds) is True
+        assert satisfies(k_box, BuiltinTrait.EQ, table, type_var_bounds(bounds)) is True
 
     def test_exception_extends_inherited_function_field_does_not_satisfy_eq(self) -> None:
         table = TypeTable()
@@ -3303,7 +3345,7 @@ class TestSatisfiesEq:
             )
         )
         child = ExceptionType(name="Child", module_id=ENTRY_ID, decl_id=701002)
-        assert satisfies(child, BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(child, BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_exception_extends_non_eq_descendant_flags_ancestor(self) -> None:
         table = TypeTable()
@@ -3328,12 +3370,12 @@ class TestSatisfiesEq:
             )
         )
         root = ExceptionType(name="Root", module_id=ENTRY_ID, decl_id=701003)
-        assert satisfies(root, BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(root, BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_opaque_declaration_does_not_satisfy_eq(self) -> None:
         table = create_seeded_type_table()
         session = BUILTIN_PRELUDE_TYPES["Session"]
-        assert satisfies(session, BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(session, BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_opaque_generic_declaration_does_not_satisfy_eq_for_a_phantom_parameter(self) -> None:
         table = TypeTable()
@@ -3352,7 +3394,7 @@ class TestSatisfiesEq:
             name="Handle", module_id=ENTRY_ID, decl_id=701005, type_args=(IntType(),)
         )
         assert table.opaque_declaration_ids() == {701005}
-        assert satisfies(handle, BuiltinTrait.EQ, table, {}) is False
+        assert satisfies(handle, BuiltinTrait.EQ, table, no_type_var_satisfies) is False
 
     def test_opaque_ids_follow_later_registrations(self) -> None:
         table = TypeTable()
@@ -3377,11 +3419,14 @@ class TestSatisfiesHashable:
     @pytest.mark.parametrize("typ", [TextType(), JsonType(), BoolType(), IntType(), DecimalType()])
     def test_scalars_satisfy_hashable(self, typ: Type) -> None:
         table = TypeTable()
-        assert satisfies(typ, BuiltinTrait.HASHABLE, table, {}) is True
+        assert satisfies(typ, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is True
 
     def test_array_never_satisfies_hashable(self) -> None:
         table = TypeTable()
-        assert satisfies(ArrayType(IntType()), BuiltinTrait.HASHABLE, table, {}) is False
+        assert (
+            satisfies(ArrayType(IntType()), BuiltinTrait.HASHABLE, table, no_type_var_satisfies)
+            is False
+        )
 
     def test_array_of_unbounded_type_variable_does_not_satisfy_hashable_in_open_world_mode(
         self,
@@ -3392,25 +3437,35 @@ class TestSatisfiesHashable:
 
     def test_dict_never_satisfies_hashable(self) -> None:
         table = TypeTable()
-        assert satisfies(DictType(TextType(), IntType()), BuiltinTrait.HASHABLE, table, {}) is False
+        assert (
+            satisfies(
+                DictType(TextType(), IntType()), BuiltinTrait.HASHABLE, table, no_type_var_satisfies
+            )
+            is False
+        )
 
     def test_dict_never_satisfies_hashable_regardless_of_key_type(self) -> None:
         # dict is disqualified outright, before even looking at its key type.
         table = TypeTable()
-        assert satisfies(DictType(IntType(), IntType()), BuiltinTrait.HASHABLE, table, {}) is False
+        assert (
+            satisfies(
+                DictType(IntType(), IntType()), BuiltinTrait.HASHABLE, table, no_type_var_satisfies
+            )
+            is False
+        )
 
     def test_function_type_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
         typ = FunctionType(params=(), result=IntType())
-        assert satisfies(typ, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(typ, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_unit_type_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
-        assert satisfies(UnitType(), BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(UnitType(), BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_bottom_type_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
-        assert satisfies(BottomType(), BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(BottomType(), BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_bottom_type_satisfies_hashable_in_open_world_mode(self) -> None:
         table = TypeTable()
@@ -3418,7 +3473,10 @@ class TestSatisfiesHashable:
 
     def test_inference_var_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
-        assert satisfies(InferenceVarType(), BuiltinTrait.HASHABLE, table, {}) is False
+        assert (
+            satisfies(InferenceVarType(), BuiltinTrait.HASHABLE, table, no_type_var_satisfies)
+            is False
+        )
 
     def test_inference_var_satisfies_hashable_in_open_world_mode(self) -> None:
         table = TypeTable()
@@ -3436,7 +3494,7 @@ class TestSatisfiesHashable:
             )
         )
         handle = RecordType(name="Point", module_id=ENTRY_ID, decl_id=700102)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is True
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is True
 
     def test_var_record_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
@@ -3451,7 +3509,7 @@ class TestSatisfiesHashable:
             )
         )
         handle = RecordType(name="Counter", module_id=ENTRY_ID, decl_id=700103)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_array_field_record_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
@@ -3465,7 +3523,7 @@ class TestSatisfiesHashable:
             )
         )
         handle = RecordType(name="Items", module_id=ENTRY_ID, decl_id=701022)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_dict_field_record_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
@@ -3479,7 +3537,7 @@ class TestSatisfiesHashable:
             )
         )
         handle = RecordType(name="Mapping", module_id=ENTRY_ID, decl_id=701023)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_exception_of_scalars_satisfies_hashable(self) -> None:
         table = TypeTable()
@@ -3493,13 +3551,13 @@ class TestSatisfiesHashable:
             )
         )
         exc = ExceptionType(name="Failure", module_id=ENTRY_ID, decl_id=700104)
-        assert satisfies(exc, BuiltinTrait.HASHABLE, table, {}) is True
+        assert satisfies(exc, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is True
 
     def test_unregistered_exception_hashability_is_not_retained_as_a_proof(self) -> None:
         table = TypeTable()
         exc = ExceptionType(name="Unregistered", module_id=ENTRY_ID, decl_id=700104)
 
-        assert satisfies(exc, BuiltinTrait.HASHABLE, table, {}) is True
+        assert satisfies(exc, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is True
         assert not table.hashable_proofs
 
     def test_exception_with_function_field_does_not_satisfy_hashable(self) -> None:
@@ -3515,7 +3573,7 @@ class TestSatisfiesHashable:
             )
         )
         exc = ExceptionType(name="Failure", module_id=ENTRY_ID, decl_id=700105)
-        assert satisfies(exc, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(exc, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_recursive_enum_of_scalars_satisfies_hashable(self) -> None:
         table = TypeTable()
@@ -3535,7 +3593,7 @@ class TestSatisfiesHashable:
             ),
         )
         handle = EnumType(name="Tree", module_id=ENTRY_ID, decl_id=700106)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is True
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is True
 
     def test_enum_member_with_var_field_does_not_satisfy_hashable(self) -> None:
         # A member's own `var` field disqualifies the enum, even though an
@@ -3564,7 +3622,7 @@ class TestSatisfiesHashable:
             )
         )
         handle = EnumType(name="Holder", module_id=ENTRY_ID, decl_id=700107)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_function_containing_record_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
@@ -3579,7 +3637,7 @@ class TestSatisfiesHashable:
             )
         )
         handle = RecordType(name="Callback", module_id=ENTRY_ID, decl_id=700108)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_generic_nominal_hashable_depends_on_instantiation(self) -> None:
         table = TypeTable()
@@ -3591,8 +3649,8 @@ class TestSatisfiesHashable:
             module_id=ENTRY_ID,
             decl_id=700109,
         )
-        assert satisfies(int_box, BuiltinTrait.HASHABLE, table, {}) is True
-        assert satisfies(array_box, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(int_box, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is True
+        assert satisfies(array_box, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_generic_nominal_satisfies_hashable_in_open_world_mode(self) -> None:
         # Box[T] itself, T free: no bound is in scope, so the field's own
@@ -3606,17 +3664,26 @@ class TestSatisfiesHashable:
 
     def test_unbounded_type_variable_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
-        assert satisfies(TypeVarType("T"), BuiltinTrait.HASHABLE, table, {}) is False
+        assert (
+            satisfies(TypeVarType("T"), BuiltinTrait.HASHABLE, table, no_type_var_satisfies)
+            is False
+        )
 
     def test_type_variable_bounded_hashable_satisfies_hashable(self) -> None:
         table = TypeTable()
         bounds = {"T": frozenset({BuiltinTrait.HASHABLE})}
-        assert satisfies(TypeVarType("T"), BuiltinTrait.HASHABLE, table, bounds) is True
+        assert (
+            satisfies(TypeVarType("T"), BuiltinTrait.HASHABLE, table, type_var_bounds(bounds))
+            is True
+        )
 
     def test_type_variable_bounded_eq_only_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
         bounds = {"T": frozenset({BuiltinTrait.EQ})}
-        assert satisfies(TypeVarType("T"), BuiltinTrait.HASHABLE, table, bounds) is False
+        assert (
+            satisfies(TypeVarType("T"), BuiltinTrait.HASHABLE, table, type_var_bounds(bounds))
+            is False
+        )
 
     def test_generic_nominal_hashable_with_bounded_type_variable_argument(self) -> None:
         # Box[K] where K is the caller's own bounded type variable: the
@@ -3626,9 +3693,9 @@ class TestSatisfiesHashable:
         k_box = RecordType(
             name="Box", type_args=(TypeVarType("K"),), module_id=ENTRY_ID, decl_id=700110
         )
-        assert satisfies(k_box, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(k_box, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
         bounds = {"K": frozenset({BuiltinTrait.HASHABLE})}
-        assert satisfies(k_box, BuiltinTrait.HASHABLE, table, bounds) is True
+        assert satisfies(k_box, BuiltinTrait.HASHABLE, table, type_var_bounds(bounds)) is True
 
     def test_record_containing_hashable_exception_field_satisfies_hashable(self) -> None:
         table = TypeTable()
@@ -3652,7 +3719,7 @@ class TestSatisfiesHashable:
             )
         )
         handle = RecordType(name="Report", module_id=ENTRY_ID, decl_id=700113)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is True
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is True
 
     def test_record_containing_non_hashable_exception_field_does_not_satisfy_hashable(
         self,
@@ -3679,7 +3746,7 @@ class TestSatisfiesHashable:
             )
         )
         handle = RecordType(name="Report", module_id=ENTRY_ID, decl_id=700115)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_record_referencing_already_flagged_record_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
@@ -3703,7 +3770,7 @@ class TestSatisfiesHashable:
             )
         )
         handle = RecordType(name="Y", module_id=ENTRY_ID, decl_id=700117)
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_exception_extends_inherited_function_field_does_not_satisfy_hashable(self) -> None:
         table = TypeTable()
@@ -3723,7 +3790,7 @@ class TestSatisfiesHashable:
             )
         )
         child = ExceptionType(name="Child", module_id=ENTRY_ID, decl_id=701006)
-        assert satisfies(child, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(child, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_exception_extends_non_hashable_descendant_flags_ancestor(self) -> None:
         table = TypeTable()
@@ -3748,12 +3815,12 @@ class TestSatisfiesHashable:
             )
         )
         root = ExceptionType(name="Root", module_id=ENTRY_ID, decl_id=701007)
-        assert satisfies(root, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(root, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_opaque_declaration_does_not_satisfy_hashable(self) -> None:
         table = create_seeded_type_table()
         session = BUILTIN_PRELUDE_TYPES["Session"]
-        assert satisfies(session, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(session, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_generic_recursive_enum_hashable_depends_on_instantiation(self) -> None:
         table = TypeTable()
@@ -3781,8 +3848,8 @@ class TestSatisfiesHashable:
         array_list = EnumType(
             name="List", type_args=(ArrayType(IntType()),), module_id=ENTRY_ID, decl_id=701009
         )
-        assert satisfies(int_list, BuiltinTrait.HASHABLE, table, {}) is True
-        assert satisfies(array_list, BuiltinTrait.HASHABLE, table, {}) is False
+        assert satisfies(int_list, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is True
+        assert satisfies(array_list, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is False
 
     def test_phantom_type_parameter_does_not_affect_hashable(self) -> None:
         # T never appears in Phantom's own fields, so instantiating it with a
@@ -3804,7 +3871,7 @@ class TestSatisfiesHashable:
             module_id=ENTRY_ID,
             decl_id=701010,
         )
-        assert satisfies(handle, BuiltinTrait.HASHABLE, table, {}) is True
+        assert satisfies(handle, BuiltinTrait.HASHABLE, table, no_type_var_satisfies) is True
 
 
 class TestHashableImpliesEq:
@@ -3845,7 +3912,7 @@ class TestHashableImpliesEq:
         return table
 
     @pytest.mark.parametrize(
-        "typ, bounds",
+        "typ, held",
         [
             (TextType(), {}),
             (JsonType(), {}),
@@ -3859,8 +3926,8 @@ class TestHashableImpliesEq:
             (BottomType(), {}),
             (InferenceVarType(), {}),
             (TypeVarType("T"), {}),
-            (TypeVarType("T"), {"T": frozenset({BuiltinTrait.EQ})}),
-            (TypeVarType("T"), {"T": frozenset({BuiltinTrait.HASHABLE, BuiltinTrait.EQ})}),
+            (TypeVarType("T"), {"T": BuiltinTrait.EQ}),
+            (TypeVarType("T"), {"T": BuiltinTrait.HASHABLE}),
             (RecordType(name="Point", module_id=ENTRY_ID, decl_id=701011), {}),
             (RecordType(name="Counter", module_id=ENTRY_ID, decl_id=701012), {}),
             (ExceptionType(name="Failure", module_id=ENTRY_ID, decl_id=701013), {}),
@@ -3881,23 +3948,24 @@ class TestHashableImpliesEq:
                 RecordType(
                     name="Box", type_args=(TypeVarType("T"),), module_id=ENTRY_ID, decl_id=701014
                 ),
-                {"T": frozenset({BuiltinTrait.HASHABLE, BuiltinTrait.EQ})},
+                {"T": BuiltinTrait.HASHABLE},
             ),
             (
                 RecordType(
                     name="Box", type_args=(TypeVarType("T"),), module_id=ENTRY_ID, decl_id=701014
                 ),
-                {"T": frozenset({BuiltinTrait.EQ})},
+                {"T": BuiltinTrait.EQ},
             ),
         ],
     )
-    def test_hashable_implies_eq(
-        self, typ: Type, bounds: dict[str, frozenset[BuiltinTrait]]
-    ) -> None:
-        table = self._table()
-        assert not satisfies(typ, BuiltinTrait.HASHABLE, table, bounds) or satisfies(
-            typ, BuiltinTrait.EQ, table, bounds
-        )
+    def test_hashable_implies_eq(self, typ: Type, held: dict[str, BuiltinTrait]) -> None:
+        table = declare_builtin_traits(self._table())
+        givens = type_var_givens(table, held)
+
+        def holds(kind: BuiltinTrait) -> bool:
+            return isinstance(solve_goal(builtin_goal(kind, table, typ), table, givens), Solved)
+
+        assert not holds(BuiltinTrait.HASHABLE) or holds(BuiltinTrait.EQ)
 
 
 # ---------------------------------------------------------------------------

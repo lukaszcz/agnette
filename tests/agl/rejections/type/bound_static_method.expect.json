@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 8, "message_contains": ["'make'", "needs", "'Eq'"]}}
+{"diagnostic": {"line": 8, "message_contains": ["'make'", "needs", "Eq["]}}

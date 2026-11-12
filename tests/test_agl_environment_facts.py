@@ -22,7 +22,7 @@ import pytest
 
 from agnette.agl import artifact_serialization
 from agnette.agl.modules.ids import ENTRY_ID
-from agnette.agl.semantics.type_table import MethodDef
+from agnette.agl.semantics.type_table import MethodDef, TraitDef
 from agnette.agl.semantics.types import (
     EnumType,
     FunctionType,
@@ -161,6 +161,11 @@ _BUILTIN_METHOD = MethodDef(
 )
 
 
+_SHOW_TRAIT = TraitDef(
+    name="Show", module_id=ENTRY_ID, scope_path=(), decl_node_id=912, type_params=("A",)
+)
+
+
 def _record_set_binding_type(env: TypeEnvironment) -> None:
     env.set_binding_type(101, IntType())
 
@@ -262,6 +267,14 @@ def _query_register_builtin_method_def(env: TypeEnvironment) -> object:
     return env.type_table.method_candidates(IntType(), "tripled")
 
 
+def _record_register_trait(env: TypeEnvironment) -> None:
+    env.register_trait(_SHOW_TRAIT)
+
+
+def _query_register_trait(env: TypeEnvironment) -> object:
+    return env.type_table.traits_by_id().get(912)
+
+
 def _no_setup(env: TypeEnvironment) -> None:
     """Most mutators act on an empty environment and need no prior state."""
 
@@ -307,6 +320,7 @@ _SCENARIOS: tuple[_Scenario, ...] = (
     ),
     _Scenario("freeze_alias", _record_freeze_alias, _query_freeze_alias, setup=_setup_freeze_alias),
     _Scenario("register_method_def", _record_register_method_def, _query_register_method_def),
+    _Scenario("register_trait", _record_register_trait, _query_register_trait),
     _Scenario(
         "register_method_def_builtin",
         _record_register_builtin_method_def,

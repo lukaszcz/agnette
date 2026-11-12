@@ -1,7 +1,7 @@
 {
   "diagnostic": {
     "message_contains": [
-      "needs 'Eq'"
+      "needs 'Eq["
     ],
     "line": 9
   }

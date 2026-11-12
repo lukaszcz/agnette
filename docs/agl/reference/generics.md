@@ -303,16 +303,18 @@ def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
 def member[T]{Hashable[T]}(x: T, xs: array[T]) -> bool = x in xs
 ```
 
-`Hashable` implies `Eq`. A bound lifts the strict-parametricity restriction
-on `==`/`!=` and `in` for that parameter — and for any type that mentions it,
-such as `array[T]` or `Option[T]` — throughout the declaration's body,
-including a method's receiver parameters. A `Hashable` bound additionally
-lifts the dict [hashing operations](types.md#arrayt-and-dictk-v) on a
-`dict[T, V]`. An entry is exactly the builtin trait `Eq` or `Hashable` applied to a type
-parameter `P` in scope from the declaration or its receiver; any other entry
-(a named entry, a non-trait or user trait, another argument such as `array[P]`) is a static error. So is
-naming one parameter twice, or both `Eq` and `Hashable`, or a block on a
-declaration with no type parameters.
+`Hashable` extends `Eq`, so a `Hashable` bound also provides `Eq`. A bound lifts
+the strict-parametricity restriction on `==`/`!=` and `in` for that
+parameter — and for any type that mentions it, such as `array[T]` or
+`Option[T]` — throughout the declaration's body, including a method's receiver
+parameters. A `Hashable` bound additionally lifts the dict
+[hashing operations](types.md#arrayt-and-dictk-v) on a `dict[T, V]`. An entry
+is exactly the builtin trait `Eq` or `Hashable` applied to a type parameter `P`
+in scope from the declaration or its receiver; any other entry (a named entry,
+a non-trait or user trait, another argument such as `array[P]`) is a static
+error. So is a block on a declaration with no type
+parameters, or an entry another entry already entails through its supertraits
+(`{Hashable[K], Eq[K]}`: `Eq[K]` is redundant).
 
 `Eq` is exactly the equality [Values and
 equality](types.md#values-and-equality) defines for concrete data; an opaque
@@ -327,7 +329,8 @@ A bound is checked wherever its parameter is **instantiated** — an inferred
 call, an explicit `::[…]`, a method's receiver type argument, a function value
 fixed by its expected type, a partial application, or a bound method value —
 against the concrete type supplied there or, when that is the caller's own
-type parameter, against the caller's bound:
+type parameter, against what the caller's constraint block provides, including
+the supertraits of its entries:
 
 ```agl
 def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
@@ -335,7 +338,7 @@ def relay[T]{Eq[T]}(a: T, b: T) -> bool = same(a, b)   # relay's 'Eq[T]' covers 
 ```
 
 An unbounded caller parameter never satisfies a bound. A caller's `Hashable`
-satisfies a callee's `Eq`; the reverse does not.
+satisfies a callee's `Eq` (its supertrait); the reverse does not.
 
 ## Invariance
 

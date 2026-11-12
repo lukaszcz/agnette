@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {
+      "name": "supertraits_resolve_across_modules",
+      "module_roots": ["program_modules/traits/supertraits_across_modules"],
+      "expect": {"stdout": "2\n"}
+    }
+  ]
+}

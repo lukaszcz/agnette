@@ -22,6 +22,10 @@ Type hierarchy
 - ``ExceptionType(name, module_id, decl_id)`` — an exception nominal type
   handle (never generic); field shapes and hierarchy (``abstract``, ``base``)
   live in the shared ``TypeTable``.
+- ``TraitType(name, type_args, module_id, decl_id)`` — a trait application
+  handle (``Show[int]``); its shape lives in the ``TypeTable`` as a
+  ``TraitDef``. It is not a value type: it appears in constraint entries and
+  trait goals, never as an expression's type.
 - ``UnitType`` — the ``unit`` type (AgL; single value ``()``).
 - ``FunctionType(params, result)`` — a first-class function type (AgL),
   positional only; named/optional arguments are erased from the value type.
@@ -56,6 +60,7 @@ from itertools import count
 from threading import Lock
 from typing import TypeGuard, assert_never, overload
 
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, reserved_nominal_id
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
 from agnette.agl.modules.ids import ENTRY_ID, RESERVED_ID, ModuleId
@@ -304,6 +309,37 @@ class ExceptionType:
         return f"{self.module_id.path_str()}::{scoped_name}"
 
 
+@dataclass(frozen=True, slots=True)
+class TraitType:
+    """A trait application handle, ``Trait[args]``.
+
+    Like the nominal handles above, it carries no shape: its identity is the
+    declaration it names (``decl_id``) plus ``type_args``, and the trait's
+    parameters and supertraits live in the shared ``TypeTable`` (``TraitDef``).
+    ``name``/``module_id``/``scope_path`` are consistent with ``decl_id`` and
+    serve resolution and display. A builtin trait is the declaration
+    ``builtin_traits.builtin_trait_of`` identifies by name; where the standard
+    library declares none, the handle carries a reserved identity
+    (``ir.reserved_nominals.RESERVED_TRAIT_IDS``).
+    """
+
+    name: str
+    type_args: tuple[Type, ...] = ()
+    module_id: ModuleId = field(default_factory=lambda: ENTRY_ID)
+    scope_path: tuple[str, ...] = ()
+    decl_id: int = NO_DECL_ID
+
+    @property
+    def kind(self) -> str:
+        return "trait"
+
+    def __repr__(self) -> str:
+        prefix = "" if spells_bare(self.module_id, self.name) else f"{self.module_id.path_str()}::"
+        scoped_name = "::".join((*self.scope_path, self.name))
+        args_str = ", ".join(repr(a) for a in self.type_args)
+        return f"{prefix}{scoped_name}[{args_str}]"
+
+
 # ---------------------------------------------------------------------------
 # AgL value types
 # ---------------------------------------------------------------------------
@@ -389,8 +425,8 @@ class TypeVarType:
       convertible to ``json``: a cast is compiled once with type arguments
       erased, so the conversion could not know what the variable stands for
       (``semantics.type_table.is_json_convertible``).
-    - Comparable (``semantics.type_table.comparable_types``) only when the
-      declaration's constraint block bounds this name ``Eq`` or ``Hashable``.
+    - Comparable only when the declaration's constraint block gives it ``Eq``
+      or ``Hashable`` (``semantics.traits.solve_goal``).
     - Assignable only to an identical ``TypeVarType`` (same name); ``json``
       does NOT absorb it; ``BottomType`` is still assignable to it.
     """
@@ -438,6 +474,7 @@ Type = (
     | RecordType
     | EnumType
     | ExceptionType
+    | TraitType
     | UnitType
     | FunctionType
     | BottomType
@@ -593,7 +630,11 @@ def type_children(t: Type) -> tuple[Type, ...]:
             return (key, value)
         case FunctionType(params=params, result=result):
             return (*params, result)
-        case RecordType(type_args=type_args) | EnumType(type_args=type_args):
+        case (
+            RecordType(type_args=type_args)
+            | EnumType(type_args=type_args)
+            | TraitType(type_args=type_args)
+        ):
             return type_args
         case (
             TextType()
@@ -645,6 +686,14 @@ def replace_type_children(t: Type, children: tuple[Type, ...]) -> Type:
             )
         case EnumType(name=name, module_id=module_id, scope_path=scope_path, decl_id=decl_id):
             return EnumType(
+                name=name,
+                type_args=children,
+                module_id=module_id,
+                scope_path=scope_path,
+                decl_id=decl_id,
+            )
+        case TraitType(name=name, module_id=module_id, scope_path=scope_path, decl_id=decl_id):
+            return TraitType(
                 name=name,
                 type_args=children,
                 module_id=module_id,
@@ -843,14 +892,18 @@ def substitute(t: RecordType, subst: Mapping[str, Type]) -> RecordType: ...
 
 
 @overload
+def substitute(t: TraitType, subst: Mapping[str, Type]) -> TraitType: ...
+
+
+@overload
 def substitute(t: Type, subst: Mapping[str, Type]) -> Type: ...
 
 
 def substitute(t: Type, subst: Mapping[str, Type]) -> Type:
     """Capture-free substitution of rigid ``TypeVarType`` names only.
 
-    Only a type variable is replaced wholesale, so a function stays a function
-    and a record stays a record.
+    Only a type variable is replaced wholesale, so a function stays a function,
+    a record a record and a trait application a trait application.
     """
 
     def replace_rigid(node: Type) -> Type:
@@ -1162,7 +1215,11 @@ def is_builtin_type_name(name: str) -> bool:
 # record/enum — used by ``spells_bare`` to recognize a standard-library
 # declaration of one of them, as opposed to an ordinary, non-builtin
 # declaration in the same module.
-_BUILTIN_HOST_NAMES: frozenset[str] = BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES
+_BUILTIN_HOST_NAMES: frozenset[str] = (
+    BUILTIN_EXCEPTION_NAMES
+    | BUILTIN_PRELUDE_TYPE_NAMES
+    | frozenset(trait.value for trait in BuiltinTrait)
+)
 
 
 def terminal_name(display_name: str) -> str:
@@ -1180,13 +1237,14 @@ def spells_bare(module_id: ModuleId, name: str) -> bool:
     True for a module with no path identity, whose declarations there is no
     qualifier to write; for the host's own reserved identities, which name no
     module a reader could write; and for a standard-library module's
-    declaration of one of the built-in host names, so a built-in exception or
-    prelude record/enum reads the same in diagnostics wherever it is declared.
+    declaration of one of the built-in host names (exceptions, prelude types
+    and the builtin trait names), so a built-in exception, prelude record/enum
+    or builtin trait reads the same in diagnostics wherever it is declared.
     Any named module — including an ordinary, non-builtin standard-library
     declaration, and a named module the host happened to select as the entry —
     still qualifies, matching how a reader would write it.
 
-    Shared by ``RecordType``/``EnumType``/``ExceptionType.__repr__`` and
+    Shared by ``RecordType``/``EnumType``/``ExceptionType``/``TraitType.__repr__`` and
     ``semantics.type_table.qualified_decl_name``.
     """
     return (

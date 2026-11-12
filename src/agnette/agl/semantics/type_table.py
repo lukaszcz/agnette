@@ -29,14 +29,14 @@ declaration sharing an owner and name as one flat selection level: an
 exception's own methods plus its ancestors', and a record's own methods plus
 its counted owning enums' (:meth:`TypeTable.owning_enums_for_selection`).
 
-``comparable_types``/``satisfies`` live here rather than in ``semantics.types``
+``comparable_shape``/``satisfies`` live here rather than in ``semantics.types``
 because their record/enum/exception arms consult the table's declaration-level
 property flags instead of walking embedded fields; ``semantics.types`` cannot
 import this module without a circular import. Those flags are one fixpoint per
 :class:`~agnette.agl.semantics.type_table.DataProperty`
 (``semantics.analyses.compute_declaration_flags``, cycle-safe by
 construction), cached on :class:`TypeTable` and invalidated whenever the
-table's declarations change. ``EQ`` backs ``=``/``!=`` (``comparable_types``);
+table's declarations change. ``EQ`` backs ``=``/``!=``;
 ``JSON_CONVERTIBLE`` backs :meth:`TypeTable.nominal_is_json_convertible`;
 ``HASHABLE`` backs the ``Hashable`` trait; ``EXTERN_KEYABLE`` backs
 :func:`is_extern_keyable`. :meth:`TypeTable.nominal_satisfies` takes the
@@ -45,14 +45,14 @@ structural ``BuiltinTrait`` (``Eq``/``Hashable``) and maps it onto its
 so their table methods use the fixpoint directly.
 
 :func:`satisfies` checks a structural constraint (``Eq``/``Hashable``, see
-``agnette.agl.builtin_traits``) against a type variable's in-scope bounds, or open-world
-mode (``bounds is None``, what :meth:`TypeTable.nominal_reaches_non_data`
-uses) where a type variable, the bottom type, and an unresolved inference
-variable all count as satisfied. Its nominal case consults the same
-declaration-flags fixpoint via :meth:`TypeTable.nominal_satisfies`.
-:func:`comparable_types` instead always takes the checker's real bound
-environment. :func:`is_json_convertible`/:func:`is_extern_keyable` are
-separate structural walks with no bounds concept at all — a bare type
+``agnette.agl.builtin_traits``) with a type-variable oracle answering for every
+type-variable leaf, or in open-world mode (no oracle, what
+:meth:`TypeTable.nominal_reaches_non_data` uses) where a type variable, the
+bottom type, and an unresolved inference variable all count as satisfied. Its
+nominal case consults the same declaration-flags fixpoint via
+:meth:`TypeTable.nominal_satisfies`. The checker reaches it only through
+``semantics.traits`` goals. :func:`is_json_convertible`/:func:`is_extern_keyable` are
+separate structural walks with no oracle — a bare type
 variable is never convertible; the extern key rule instead assumes every
 type variable in a key ``Hashable``.
 
@@ -77,10 +77,11 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, assert_never, cast
 
-from agnette.agl.builtin_traits import BuiltinTrait, ConstraintBounds
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.reserved_nominals import (
     NO_DECL_ID,
+    RESERVED_TRAIT_IDS,
     require_reserved_enum_member_id,
 )
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
@@ -104,6 +105,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     TextType,
+    TraitType,
     Type,
     TypeTemplate,
     TypeTemplateMatch,
@@ -170,6 +172,42 @@ class MethodDef:
     @property
     def declaration_key(self) -> DeclKey:
         return self.module_id, self.scope_path, self.name
+
+
+@dataclass(frozen=True, slots=True)
+class TraitDef:
+    """Plain declaration data for one trait.
+
+    ``supertraits`` are :class:`TraitType` templates over ``type_params``: the
+    declaration's ``extends`` entries, resolved in the builder's second phase
+    (the shell registered in the first carries none). ``members`` are the
+    trait's own members; a trait has none yet. ``builtin`` is the host trait a
+    ``builtin trait`` declaration is
+    (:func:`~agnette.agl.builtin_traits.builtin_trait_of`).
+    """
+
+    name: str
+    module_id: ModuleId
+    scope_path: tuple[str, ...]
+    decl_node_id: DeclId
+    type_params: tuple[str, ...]
+    supertraits: tuple[TraitType, ...] = ()
+    members: tuple[()] = ()
+    builtin: BuiltinTrait | None = None
+
+    @property
+    def declaration_key(self) -> DeclKey:
+        return self.module_id, self.scope_path, self.name
+
+    def handle(self, type_args: tuple[Type, ...] = ()) -> TraitType:
+        """Return this trait applied to *type_args*."""
+        return TraitType(
+            name=self.name,
+            type_args=type_args,
+            module_id=self.module_id,
+            scope_path=self.scope_path,
+            decl_id=self.decl_node_id,
+        )
 
 
 def method_receiver_match(method: MethodDef, owner: Type) -> TypeTemplateMatch | None:
@@ -242,11 +280,6 @@ class LeafPolicy:
     dict_key_ok: Callable[[Type, "TypeTable", frozenset[str]], bool] | None
 
 
-#: ``Hashable`` with its implication (``Eq``) already applied.
-_HASHABLE_CLOSED = frozenset({BuiltinTrait.HASHABLE, BuiltinTrait.EQ})
-_NO_BOUNDS: ConstraintBounds = MappingProxyType({})
-
-
 def dict_key_is_hashable(
     key: Type, table: "TypeTable", assume_ok: frozenset[str] = frozenset()
 ) -> bool:
@@ -254,8 +287,12 @@ def dict_key_is_hashable(
 
     *assume_ok* — see :attr:`LeafPolicy.dict_key_ok`.
     """
-    bounds = {p: _HASHABLE_CLOSED for p in assume_ok} if assume_ok else _NO_BOUNDS
-    return satisfies(key, BuiltinTrait.HASHABLE, table, bounds)
+    return satisfies(
+        key,
+        BuiltinTrait.HASHABLE,
+        table,
+        lambda name, _kind: name in assume_ok,
+    )
 
 
 def dict_key_is_hashable_assuming_type_vars(
@@ -596,6 +633,13 @@ class TypeTable:
         # Retained in ``_defs`` so their linked descriptors stay derivable, but
         # excluded from every query about what the session actually declares.
         self._orphaned: set[DeclId] = set()
+        # Traits are plain declaration data apart from the type namespace: keyed
+        # by identity, with a name index to the newest declaration of a name
+        # path like ``_name_index``.
+        self._traits: dict[DeclId, TraitDef] = {}
+        self._trait_name_index: dict[DeclKey, DeclId] = {}
+        # The declaration of each builtin trait, by host trait.
+        self._builtin_trait_ids: dict[BuiltinTrait, DeclId] = {}
         self._record_fields_cache: dict[DeclId, dict[RecordType, Mapping[str, Type]]] = {}
         self._enum_members_cache: dict[DeclId, dict[EnumType, tuple[RecordType, ...]]] = {}
         self._enum_member_names_cache: dict[DeclId, dict[EnumType, Mapping[str, RecordType]]] = {}
@@ -685,6 +729,9 @@ class TypeTable:
         result._defs = self._defs.copy()
         result._name_index = self._name_index.copy()
         result._orphaned = self._orphaned.copy()
+        result._traits = self._traits.copy()
+        result._trait_name_index = self._trait_name_index.copy()
+        result._builtin_trait_ids = self._builtin_trait_ids.copy()
         result._hashable_proofs = self._hashable_proofs.copy()
         result._inline_members = {
             key: members.copy() for key, members in self._inline_members.items()
@@ -865,6 +912,53 @@ class TypeTable:
         """
         type_params, member = self._inline_members[owner.decl_id][name]
         return substitute(member, dict(zip(type_params, owner.type_args, strict=True)))
+
+    def register_trait(self, trait: TraitDef) -> None:
+        """Register *trait* under its identity and claim its name path.
+
+        Registering the identity again replaces the declaration: the builder
+        first registers a shell, then the same trait with its supertraits.
+        """
+        self._traits[trait.decl_node_id] = trait
+        self._trait_name_index[trait.declaration_key] = trait.decl_node_id
+        if trait.builtin is not None:
+            self._builtin_trait_ids[trait.builtin] = trait.decl_node_id
+
+    def trait_named(self, key: DeclKey) -> TraitDef | None:
+        """Return the newest trait registered under the name path *key*, if any."""
+        decl_id = self._trait_name_index.get(key)
+        return None if decl_id is None else self._traits[decl_id]
+
+    def builtin_trait(self, kind: BuiltinTrait, type_args: tuple[Type, ...] = ()) -> TraitType:
+        """Return the builtin trait *kind* applied to *type_args*.
+
+        Resolves to the standard library's ``builtin trait`` declaration;
+        where none is loaded, to the trait's reserved identity.
+        """
+        decl_id = self._builtin_trait_ids.get(kind)
+        if decl_id is None:
+            return TraitType(
+                kind.value, type_args, RESERVED_ID, decl_id=RESERVED_TRAIT_IDS[kind.value]
+            )
+        return self._traits[decl_id].handle(type_args)
+
+    def builtin_trait_kind(self, trait: TraitType) -> BuiltinTrait | None:
+        """Return the builtin trait *trait* applies, ``None`` for a user trait."""
+        definition = self._traits.get(trait.decl_id)
+        if definition is None:
+            return next(
+                (kind for kind in BuiltinTrait if RESERVED_TRAIT_IDS[kind.value] == trait.decl_id),
+                None,
+            )
+        return definition.builtin
+
+    def traits_by_id(self) -> Mapping[DeclId, TraitDef]:
+        """Return every registered trait by identity, as a read-only view."""
+        return MappingProxyType(self._traits)
+
+    def traits(self) -> tuple[TraitDef, ...]:
+        """Return every registered trait in registration order."""
+        return tuple(self._traits.values())
 
     def get(
         self, module_id: ModuleId, name: str, scope_path: tuple[str, ...] = ()
@@ -1865,7 +1959,7 @@ class TypeTable:
         self,
         handle: RecordType | EnumType | ExceptionType,
         kind: BuiltinTrait,
-        bounds: ConstraintBounds | None,
+        type_var_satisfies: TypeVarSatisfies | None,
     ) -> bool:
         """Return ``True`` if *handle* satisfies *kind* (cycle-safe; see :func:`satisfies`).
 
@@ -1876,7 +1970,7 @@ class TypeTable:
         result = self._nominal_satisfies_property(
             handle,
             _trait_data_property(kind),
-            lambda arg: satisfies(arg, kind, self, bounds),
+            lambda arg: satisfies(arg, kind, self, type_var_satisfies),
         )
         # Only registered declarations can acquire later exception descendants.
         if (
@@ -2083,6 +2177,7 @@ class TypeTable:
                 )
             case (
                 ExceptionType()
+                | TraitType()
                 | UnitType()
                 | TextType()
                 | JsonType()
@@ -2482,6 +2577,9 @@ class TypeTable:
             self._invalidate_cache_for(decl_id)
         for name_key, decl_id in other._name_index.items():
             self._name_index[name_key] = decl_id
+        self._traits.update(other._traits)
+        self._trait_name_index.update(other._trait_name_index)
+        self._builtin_trait_ids.update(other._builtin_trait_ids)
         for enum_id, members in other._inline_members.items():
             self._inline_members.setdefault(enum_id, {}).update(members)
         # Orphan status travels with the declaration: a session seeds a fresh
@@ -2585,10 +2683,22 @@ def _first_bad_dict_key(t: Type, table: TypeTable, assume_ok: frozenset[str]) ->
     return None
 
 
+#: Whether the type variable of a given name satisfies a structural trait: what
+#: :func:`satisfies` asks of every type-variable leaf. ``None`` in its place
+#: means open-world mode, where a type variable anywhere (along with the bottom
+#: and inference-variable types) counts as satisfied.
+TypeVarSatisfies = Callable[[str, BuiltinTrait], bool]
+
+
+def no_type_var_satisfies(name: str, kind: BuiltinTrait) -> bool:
+    """The oracle of a closed world with no givens: no type variable satisfies anything."""
+    return False
+
+
 def satisfies(
-    t: Type, kind: BuiltinTrait, table: TypeTable, bounds: ConstraintBounds | None
+    t: Type, kind: BuiltinTrait, table: TypeTable, type_var_satisfies: TypeVarSatisfies | None
 ) -> bool:
-    """Return ``True`` if a value of type ``t`` satisfies *kind*, given in-scope ``bounds``.
+    """Return ``True`` if a value of type ``t`` satisfies *kind*.
 
     Structural: every scalar satisfies both kinds; a function or ``unit`` type satisfies
     neither, transitively (a container/record/enum/exception that reaches one
@@ -2599,62 +2709,53 @@ def satisfies(
 
     A bare type variable, the bottom type, and an unresolved inference
     variable — anywhere, including nested inside an array/dict/nominal
-    argument — satisfy *kind* when ``bounds`` is ``None`` (open-world mode:
-    the bound is deferred to wherever the type is actually instantiated),
-    and otherwise only a type variable does, and only when ``bounds`` states
-    *kind* for its name (``bounds`` are implication-closed, see
-    :func:`~agnette.agl.builtin_traits.close_constraints`).
+    argument — satisfy *kind* when ``type_var_satisfies`` is ``None``
+    (open-world mode: the bound is deferred to wherever the type is actually
+    instantiated). Otherwise only a type variable does, and only when the
+    oracle says so for its name; every leaf, bare or nested, asks the same
+    oracle (:func:`~agnette.agl.semantics.traits.solve_goal` builds it from
+    the declaration's givens, which include supertraits).
     """
     match t:
         case TypeVarType():
-            return bounds is None or kind in bounds.get(t.name, frozenset())
+            return type_var_satisfies is None or type_var_satisfies(t.name, kind)
         case BottomType() | InferenceVarType():
-            return bounds is None
-        case FunctionType() | UnitType():
+            return type_var_satisfies is None
+        case FunctionType() | UnitType() | TraitType():
             return False
         case ArrayType():
-            return kind is BuiltinTrait.EQ and satisfies(t.elem, kind, table, bounds)
+            return kind is BuiltinTrait.EQ and satisfies(t.elem, kind, table, type_var_satisfies)
         case DictType():
             return (
                 kind is BuiltinTrait.EQ
-                and satisfies(t.key, kind, table, bounds)
-                and satisfies(t.value, kind, table, bounds)
+                and satisfies(t.key, kind, table, type_var_satisfies)
+                and satisfies(t.value, kind, table, type_var_satisfies)
             )
         case RecordType() | EnumType() | ExceptionType():
-            return table.nominal_satisfies(t, kind, bounds)
+            return table.nominal_satisfies(t, kind, type_var_satisfies)
         case TextType() | JsonType() | BoolType() | IntType() | DecimalType():
             return True
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 
 
-def comparable_types(left: Type, right: Type, table: TypeTable, bounds: ConstraintBounds) -> bool:
-    """Return ``True`` if ``left`` and ``right`` may be compared.
+def comparable_shape(left: Type, right: Type, table: TypeTable) -> bool:
+    """Whether ``left`` and ``right`` have comparable shapes, ``Eq`` aside.
 
-    Equality (``=``, ``!=``) and ordering comparisons require both operands to
+    Equality (``=``, ``!=``) and literal patterns require both operands to
     have the **same** type after the single ``int → decimal`` widening, or one
     operand's type to widen nominally to the other's (:func:`_nominal_widens`,
     either direction): an enum compares with its members and with a wider
     enum, an exception with its ancestors. Unlike
     :func:`~agnette.agl.semantics.types.is_assignable`, ``json`` does **not** absorb
     JSON-shaped scalars here: ``json = json`` is allowed but ``json`` vs any
-    non-``json`` type is a static error.
-
-    Thin wrapper over :func:`satisfies` (``Eq``) plus the identity/numeric-pair
-    rule. A type variable — top-level or nested — is comparable only when its
-    name is bound ``Eq``/``Hashable`` in ``bounds``; the bottom type and an
-    inference variable are then never comparable.
-    Callers always supply the checker's real bound environment (possibly
-    empty), never open-world mode.
+    non-``json`` type is a static error. Each operand must also satisfy the
+    ``Eq`` goal (``semantics.traits``).
     """
     return (
-        satisfies(left, BuiltinTrait.EQ, table, bounds)
-        and satisfies(right, BuiltinTrait.EQ, table, bounds)
-        and (
-            same_comparison_type(left, right)
-            or _nominal_widens(table, left, right)
-            or _nominal_widens(table, right, left)
-        )
+        same_comparison_type(left, right)
+        or _nominal_widens(table, left, right)
+        or _nominal_widens(table, right, left)
     )
 
 
@@ -2713,7 +2814,14 @@ def is_json_convertible(t: Type, table: TypeTable) -> bool:
             return table.nominal_is_json_convertible(t) and not any(
                 contains_type_var(arg) for arg in t.type_args
             )
-        case UnitType() | FunctionType() | BottomType() | TypeVarType() | InferenceVarType():
+        case (
+            UnitType()
+            | FunctionType()
+            | TraitType()
+            | BottomType()
+            | TypeVarType()
+            | InferenceVarType()
+        ):
             return False
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
@@ -2891,9 +2999,10 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
             return CastKind.FALLIBLE
         return CastKind.STATIC_ERROR
 
-    if isinstance(target, TypeVarType):
+    if isinstance(target, (TypeVarType, TraitType)):
         # A cast target that is still a bare type parameter (e.g. `x as T`
-        # inside a generic function) names no concrete shape to convert into.
+        # inside a generic function) names no concrete shape to convert into,
+        # and a trait is no value type.
         return CastKind.STATIC_ERROR
     assert_never(target)  # pragma: no cover
 

@@ -1,0 +1,263 @@
+"""Trait constraints, givens and goal resolution.
+
+A declaration's constraint block is a tuple of :class:`ConstraintSpec`. Inside
+the declaration each entry is a *given*, together with the supertraits it
+entails (:func:`givens_of`). A *goal* is a :class:`TraitType` an operation
+needs, and :func:`solve_goal` resolves it in the order below:
+
+1. an argument that still contains an unsolved inference variable makes the
+   goal an ambiguity (:attr:`GoalFailure.UNKNOWN`). The checker therefore
+   solves a goal free of inference variables at its site and only the rest at
+   the close of their inference region;
+2. a builtin structural trait (``Eq``/``Hashable``) is derived from the
+   argument's structure (:func:`~agnette.agl.semantics.type_table.satisfies`),
+   reading only the positions that matter to the trait; every type-variable
+   leaf, bare or nested, is solved by the givens;
+3. the givens, by exact match on the arguments. A builtin trait's evidence is
+   erased or determined by the type, so any path to it solves the goal; two
+   distinct paths to a user trait (a supertrait diamond) are an ambiguity.
+
+:func:`goal_may_hold` is the same resolution for a caller that may defer on
+unknown arguments. A builtin trait is the declaration the table indexes for it
+(:meth:`~agnette.agl.semantics.type_table.TypeTable.builtin_trait`), so a goal
+a host operation phrases (:func:`builtin_goal`) matches a given spelled
+through the standard library's declaration.
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+
+from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.semantics.type_table import (
+    DeclId,
+    TraitDef,
+    TypeTable,
+    TypeVarSatisfies,
+    satisfies,
+)
+from agnette.agl.semantics.types import (
+    TraitType,
+    Type,
+    TypeVarType,
+    contains_inference_var,
+    free_type_vars,
+    substitute,
+)
+from agnette.util.graph import sccs
+
+__all__ = [
+    "NO_GIVENS",
+    "ConstraintSpec",
+    "GoalFailure",
+    "Given",
+    "Givens",
+    "Solved",
+    "builtin_goal",
+    "entailed_entries",
+    "fixing_type_vars",
+    "givens_of",
+    "goal_may_hold",
+    "solve_goal",
+    "supertrait_cycle",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ConstraintSpec:
+    """One entry of a constraint block: a trait application, optionally named."""
+
+    trait: TraitType
+    name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Given:
+    """A trait application available inside a declaration.
+
+    ``entry`` indexes the constraint entry it comes from, and ``path`` is the
+    projection from that entry's trait through ``TraitDef.supertraits`` (empty
+    for the entry itself).
+    """
+
+    trait: TraitType
+    entry: int
+    path: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Givens:
+    """A declaration's givens: its constraint entries with their supertrait closure."""
+
+    entries: tuple[Given, ...]
+
+
+NO_GIVENS = Givens(())
+
+
+def builtin_goal(kind: BuiltinTrait, table: TypeTable, *type_args: Type) -> TraitType:
+    """Return the goal ``kind[type_args]`` a host operation needs."""
+    return table.builtin_trait(kind, type_args)
+
+
+def _supertraits(trait: TraitType, table: TypeTable) -> tuple[TraitType, ...]:
+    """Return the direct supertraits of *trait*, instantiated at its arguments."""
+    definition = table.traits_by_id().get(trait.decl_id)
+    if definition is None or not definition.supertraits:
+        return ()
+    subst: Mapping[str, Type] = dict(zip(definition.type_params, trait.type_args, strict=True))
+    return tuple(substitute(super_trait, subst) for super_trait in definition.supertraits)
+
+
+def _closure(
+    trait: TraitType, entry: int, path: tuple[int, ...], table: TypeTable
+) -> tuple[Given, ...]:
+    """Return the given for *trait* and, transitively, for each of its supertraits."""
+    found = [Given(trait, entry, path)]
+    for index, super_trait in enumerate(_supertraits(trait, table)):
+        found.extend(_closure(super_trait, entry, (*path, index), table))
+    return tuple(found)
+
+
+def givens_of(constraints: Sequence[ConstraintSpec], table: TypeTable) -> Givens:
+    """Return the givens of a constraint block: each entry with its supertrait closure."""
+    return Givens(
+        tuple(
+            given
+            for index, constraint in enumerate(constraints)
+            for given in _closure(constraint.trait, index, (), table)
+        )
+    )
+
+
+def entailed_entries(
+    constraints: Sequence[ConstraintSpec], table: TypeTable
+) -> tuple[tuple[int, int], ...]:
+    """Return ``(entailed, entailing)`` entry pairs: an entry another entails as a supertrait."""
+    pairs = []
+    for given in givens_of(constraints, table).entries:
+        if not given.path:
+            continue
+        for index, constraint in enumerate(constraints):
+            if (
+                index != given.entry
+                and constraint.trait.decl_id == given.trait.decl_id
+                and constraint.trait.type_args == given.trait.type_args
+            ):
+                pairs.append((index, given.entry))
+    return tuple(pairs)
+
+
+class GoalFailure(enum.Enum):
+    """Why a goal has no solution."""
+
+    UNKNOWN = "unknown"
+    UNSATISFIED = "unsatisfied"
+    AMBIGUOUS = "ambiguous"
+
+
+@dataclass(frozen=True, slots=True)
+class Solved:
+    """A solved goal: ``given`` is the one that solves it, ``None`` when derived."""
+
+    given: Given | None
+
+
+#: What a derived goal resolves to.
+DERIVED = Solved(None)
+
+
+def _type_var_oracle(givens: Givens, table: TypeTable) -> TypeVarSatisfies:
+    """Return the oracle answering whether a type variable has a builtin trait as a given."""
+    held = {
+        (kind, given.trait.type_args[0].name)
+        for given in givens.entries
+        if (kind := table.builtin_trait_kind(given.trait)) is not None
+        and len(given.trait.type_args) == 1
+        and isinstance(given.trait.type_args[0], TypeVarType)
+    }
+    return lambda name, kind: (kind, name) in held
+
+
+def solve_goal(goal: TraitType, table: TypeTable, givens: Givens) -> Solved | GoalFailure:
+    """Resolve *goal* against the builtin derivation and *givens* (see the module docstring)."""
+    if any(contains_inference_var(arg) for arg in goal.type_args):
+        return GoalFailure.UNKNOWN
+    kind = table.builtin_trait_kind(goal)
+    if (
+        kind is not None
+        and kind.structural
+        and satisfies(goal.type_args[0], kind, table, _type_var_oracle(givens, table))
+    ):
+        return DERIVED
+    matches = {
+        (given.entry, given.path): given
+        for given in givens.entries
+        if given.trait.decl_id == goal.decl_id and given.trait.type_args == goal.type_args
+    }
+    if not matches:
+        return GoalFailure.UNSATISFIED
+    if len(matches) > 1 and kind is None:
+        return GoalFailure.AMBIGUOUS
+    return Solved(matches[min(matches)])
+
+
+def goal_may_hold(goal: TraitType, table: TypeTable, givens: Givens) -> bool:
+    """Whether *goal* is solved, or still awaits an unsolved argument that may solve it."""
+    result = solve_goal(goal, table, givens)
+    return result is GoalFailure.UNKNOWN or isinstance(result, Solved)
+
+
+def fixing_type_vars(goal: TraitType, table: TypeTable, givens: Givens) -> tuple[str, ...]:
+    """Return the type variables of *goal* the declaration could constrain to solve it.
+
+    The variables lacking ``goal``'s trait among *givens*, sorted, when giving
+    each that trait makes the goal solvable; empty when nothing would help (a
+    single-argument goal only).
+    """
+    if len(goal.type_args) != 1:
+        return ()
+    lacking = tuple(
+        name
+        for name in sorted(free_type_vars(goal))
+        if isinstance(
+            solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens), GoalFailure
+        )
+    )
+    if not lacking:
+        return ()
+    added = givens_of(
+        [ConstraintSpec(replace(goal, type_args=(TypeVarType(name),))) for name in lacking], table
+    )
+    offset = 1 + max((given.entry for given in givens.entries), default=-1)
+    extended = Givens(
+        givens.entries
+        + tuple(replace(given, entry=given.entry + offset) for given in added.entries)
+    )
+    return lacking if isinstance(solve_goal(goal, table, extended), Solved) else ()
+
+
+def _identity(decl_id: DeclId) -> DeclId:
+    return decl_id
+
+
+def _trait_identity(trait: TraitDef) -> DeclId:
+    return trait.decl_node_id
+
+
+def supertrait_cycle(traits: Sequence[TraitDef]) -> tuple[TraitDef, ...]:
+    """Return the traits on a supertrait cycle, ordered by declaration identity; empty if none."""
+    by_id: dict[DeclId, TraitDef] = {trait.decl_node_id: trait for trait in traits}
+    edges = {
+        trait.decl_node_id: tuple(
+            super_trait.decl_id for super_trait in trait.supertraits if super_trait.decl_id in by_id
+        )
+        for trait in traits
+    }
+    cyclic: list[TraitDef] = []
+    for component in sccs(edges, key=_identity):
+        if len(component) > 1 or component[0] in edges[component[0]]:
+            cyclic.extend(by_id[decl_id] for decl_id in component)
+    return tuple(sorted(cyclic, key=_trait_identity))

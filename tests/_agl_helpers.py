@@ -68,6 +68,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agnette.agl import PipelineDriver
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.builtin_vars import builtin_var_key
 from agnette.agl.ir.contracts import (
     DecodePlan,
@@ -100,10 +101,22 @@ from agnette.agl.repl.entry import EntryResult
 from agnette.agl.runtime.engine_config import decode_engine_raw
 from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo
 from agnette.agl.scope.program import resolve_program
+from agnette.agl.semantics.traits import (
+    NO_GIVENS,
+    ConstraintSpec,
+    Givens,
+    Solved,
+    builtin_goal,
+    givens_of,
+    solve_goal,
+)
 from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_MEMBER_TYPE_DEFS,
+    TraitDef,
     TypeDef,
     TypeTable,
+    TypeVarSatisfies,
+    comparable_shape,
     create_seeded_type_table,
 )
 from agnette.agl.semantics.types import (
@@ -157,6 +170,55 @@ if TYPE_CHECKING:
 # ids (which start at 0) and from every reserved identity (<= -2, see
 # ir.reserved_nominals) so an ad-hoc type never collides with either.
 _decl_ids = itertools.count(900_000)
+
+
+def type_var_bounds(bounds: Mapping[str, frozenset[BuiltinTrait]]) -> TypeVarSatisfies:
+    """A ``satisfies`` oracle: each type variable has the structural traits *bounds* lists."""
+    return lambda name, kind: kind in bounds.get(name, frozenset())
+
+
+def declare_builtin_traits(table: TypeTable) -> TypeTable:
+    """Declare the builtin ``Eq`` and ``Hashable`` (extending ``Eq``) in *table*; return it."""
+    eq = TraitDef("Eq", ENTRY_ID, (), next(_decl_ids), ("A",), builtin=BuiltinTrait.EQ)
+    hashable = TraitDef(
+        "Hashable",
+        ENTRY_ID,
+        (),
+        next(_decl_ids),
+        ("A",),
+        supertraits=(eq.handle((TypeVarType("A"),)),),
+        builtin=BuiltinTrait.HASHABLE,
+    )
+    table.register_trait(eq)
+    table.register_trait(hashable)
+    return table
+
+
+def builtin_traits_table(*typedefs: TypeDef) -> TypeTable:
+    """A table declaring the builtin traits (see :func:`declare_builtin_traits`) and *typedefs*."""
+    table = declare_builtin_traits(TypeTable())
+    for typedef in typedefs:
+        register_typedef(table, typedef)
+    return table
+
+
+def type_var_givens(table: TypeTable, held: Mapping[str, BuiltinTrait]) -> Givens:
+    """The givens of a constraint block holding each builtin trait of *held* on its variable."""
+    return givens_of(
+        [
+            ConstraintSpec(table.builtin_trait(kind, (TypeVarType(name),)))
+            for name, kind in held.items()
+        ],
+        table,
+    )
+
+
+def eq_comparable(left: Type, right: Type, table: TypeTable, givens: Givens = NO_GIVENS) -> bool:
+    """Whether ``left == right`` type-checks: comparable shapes and each operand ``Eq``."""
+    return comparable_shape(left, right, table) and all(
+        isinstance(solve_goal(builtin_goal(BuiltinTrait.EQ, table, typ), table, givens), Solved)
+        for typ in (left, right)
+    )
 
 
 def json_contract_request(format_instructions: str) -> JsonContractRequest:

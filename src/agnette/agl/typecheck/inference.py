@@ -25,6 +25,7 @@ from agnette.agl.semantics.types import (
     FunctionType,
     InferenceVarType,
     RecordType,
+    TraitType,
     Type,
     contains_inference_var,
     replace_type_children,
@@ -185,7 +186,7 @@ class InferenceEngine:
     def zonk(self, typ: FunctionType) -> FunctionType: ...
 
     @overload
-    def zonk[N: RecordType | EnumType | ExceptionType](self, typ: N) -> N: ...
+    def zonk[N: RecordType | EnumType | ExceptionType | TraitType](self, typ: N) -> N: ...
 
     @overload
     def zonk(self, typ: Type) -> Type: ...

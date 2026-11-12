@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 2, "message_contains": ["'needs-hashable'", "needs", "'Hashable'", "Add", "'{Hashable[T]}'"]}}
+{"diagnostic": {"line": 2, "message_contains": ["'needs-hashable'", "needs", "Hashable[", "Add", "'{Hashable[T]}'"]}}

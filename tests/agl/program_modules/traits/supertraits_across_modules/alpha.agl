@@ -1,0 +1,7 @@
+import zeta
+
+trait Alpha[A] extends Hashable[A]
+
+def Alpha::tag(x: int) -> int = x + 1
+
+trait Wrapper[A] extends zeta::Zeta[A]

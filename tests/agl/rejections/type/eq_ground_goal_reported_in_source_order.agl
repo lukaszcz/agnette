@@ -1,0 +1,6 @@
+# A ground trait goal is decided at its site, so it is reported before a later
+# error rather than after it.
+program def main(n: int) -> unit =
+  let f = fn(value: int) -> int => value
+  print(f == f)
+  let x: int = "s"

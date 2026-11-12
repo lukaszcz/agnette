@@ -1,0 +1,9 @@
+# Traits resolve their supertraits in any module order, including modules that
+# import each other and a supertrait declared in a module checked later.
+import alpha
+import zeta
+
+trait Local[A] extends zeta::Zeta[A], alpha::Wrapper[A]
+
+program def main() -> unit =
+  print(alpha::Alpha::tag(1))

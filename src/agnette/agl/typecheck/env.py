@@ -23,7 +23,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from operator import attrgetter
-from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, Protocol, cast
 
 from immutables import Map
@@ -33,7 +32,7 @@ if TYPE_CHECKING:
     from agnette.agl.typecheck.function_inference import FunctionSignatureRecord
     from agnette.agl.typecheck.references import References
 
-from agnette.agl.builtin_traits import BuiltinTrait, ConstraintBounds
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import AglTypeError as AglTypeError
 from agnette.agl.diagnostics import CycleAlias, Diagnostic, alias_cycle_error
 from agnette.agl.ir.ids import NominalId
@@ -57,10 +56,12 @@ from agnette.agl.scope.type_names import (
 from agnette.agl.scope.type_owners import beneath
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.persistent import PersistentDict
+from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import (
     DeclKey,
     MethodDef,
     NominalOwner,
+    TraitDef,
     TypeDef,
     TypeTable,
     create_seeded_type_table,
@@ -82,6 +83,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     TextType,
+    TraitType,
     Type,
     TypeTemplate,
     TypeVarType,
@@ -241,9 +243,9 @@ class FunctionSignature(_Record):
                       (receiver included) mentions, in declaration order; each
                       call site resolves them and delivers their contracts.
                       Empty for every other function.
-    ``bounds``      — the declaration's constraint block, type-parameter name to
-                      its closed constraint kinds (``Hashable`` implies ``Eq``).
-                      Empty for a declaration with no ``{...}`` block.
+    ``constraints`` — the declaration's constraint block, one ``ConstraintSpec``
+                      per entry in source order. Empty for a declaration with
+                      no ``{...}`` block.
     ``exempts``     — the warnings the declaration's ``@exempts`` declares its
                       call results exempt from; part of the signature so an
                       imported or cached function keeps them.
@@ -255,7 +257,7 @@ class FunctionSignature(_Record):
     result: Type
     type_params: tuple[str, ...] = ()
     target_params: tuple[str, ...] = ()
-    bounds: ConstraintBounds = MappingProxyType({})
+    constraints: tuple[ConstraintSpec, ...] = ()
     exempts: frozenset[str] = frozenset()
     shell_quoted: bool = False
 
@@ -503,9 +505,10 @@ class ModuleTypeInterface(_Record):
     generics: Mapping[DeclKey, GenericTypeDef]
     aliases: Mapping[DeclKey, GenericAliasDef]
     definitions: tuple[TypeDef, ...]
+    traits: tuple[TraitDef, ...]
 
 
-_UNMATERIALIZED_INTERFACE = ModuleTypeInterface(Map(), Map(), Map(), ())
+_UNMATERIALIZED_INTERFACE = ModuleTypeInterface(Map(), Map(), Map(), (), ())
 
 
 # ---------------------------------------------------------------------------
@@ -970,6 +973,16 @@ class MethodHeaderFact(EnvironmentFact):
 
 @_pickles_by_name
 @dataclass(frozen=True, slots=True)
+class TraitFact(EnvironmentFact):
+    """Journaled :meth:`TypeEnvironment.register_trait` call."""
+
+    _MUTATOR = "register_trait"
+
+    trait: TraitDef
+
+
+@_pickles_by_name
+@dataclass(frozen=True, slots=True)
 class EnvironmentFacts(_Record):
     """Ordered journal of a ``TypeEnvironment``'s journaled mutator calls.
 
@@ -1231,6 +1244,9 @@ class TypeEnvironment:
             own(self._program_generic_table),
             own(self._program_alias_table),
             tuple(td for td in self._type_table.entries() if td.module_id == self._module_id),
+            tuple(
+                trait for trait in self._type_table.traits() if trait.module_id == self._module_id
+            ),
         )
 
     @property
@@ -1251,6 +1267,16 @@ class TypeEnvironment:
             self._type_table.register_method(receiver, method)
         if self._journaling:
             self._journal.append(MethodHeaderFact(receiver=receiver, method=method))
+
+    def register_trait(self, trait: TraitDef) -> None:
+        """Publish a trait declaration in the shared table, journaled.
+
+        The builder registers a shell first and the trait with its supertraits
+        later; registering an identity again replaces it.
+        """
+        self._type_table.register_trait(trait)
+        if self._journaling:
+            self._journal.append(TraitFact(trait=trait))
 
     def seal(self) -> None:
         """Seal this environment as checked output by contract.
@@ -1608,6 +1634,24 @@ class TypeEnvironment:
         """
         selection = self._owner_declarations.get(selection_node_id(type_expr))
         return selection.key if isinstance(selection, DeclarationSelection) else None
+
+    def resolve_trait_application(
+        self, spelling: NameT | AppliedT, *, span: SourceSpan, type_vars: frozenset[str]
+    ) -> TraitType:
+        """Resolve the trait application *spelling* (a constraint or ``extends`` entry).
+
+        Scope has checked that the name selects a trait of matching arity, and
+        the program pre-pass has registered every trait shell, so this only
+        resolves the arguments.
+        """
+        key = self.type_name_declaration(spelling)
+        assert key is not None
+        trait = self._type_table.trait_named(key)
+        assert trait is not None
+        arguments = spelling.args if isinstance(spelling, AppliedT) else ()
+        return trait.handle(
+            tuple(self.resolve_type_expr(arg, span=span, type_vars=type_vars) for arg in arguments)
+        )
 
     def selected_builtin_trait(self, type_expr: NameT | AppliedT) -> BuiltinTrait | None:
         """Return the builtin trait scope selected for *type_expr*'s name, if it selected one."""

@@ -11,11 +11,13 @@ from __future__ import annotations
 import pytest
 
 from agnette.agl import PipelineDriver
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import (
     NO_DECL_ID,
     RESERVED_ENUM_MEMBER_IDS,
     RESERVED_NOMINAL_IDS,
     RESERVED_NOMINAL_NAMES,
+    RESERVED_TRAIT_IDS,
     require_reserved_enum_member_id,
     reserved_nominal_id,
 )
@@ -71,6 +73,19 @@ class TestReservedNominalCatalog:
         program's very first node), and ``NO_DECL_ID`` marks a handle with no
         declaration identity, so every reserved id must sit below both."""
         assert all(value < NO_DECL_ID for value in RESERVED_NOMINAL_IDS.values())
+
+    def test_trait_ids_cover_each_builtin_trait_and_are_disjoint_from_every_other_identity(
+        self,
+    ) -> None:
+        assert set(RESERVED_TRAIT_IDS) == {kind.value for kind in BuiltinTrait}
+        trait_ids = list(RESERVED_TRAIT_IDS.values())
+        taken = {
+            NO_DECL_ID,
+            *RESERVED_NOMINAL_IDS.values(),
+            *RESERVED_ENUM_MEMBER_IDS.values(),
+        }
+        assert len(set(trait_ids)) == len(trait_ids)
+        assert not taken & set(trait_ids)
 
     def test_reserved_nominal_id_matches_the_mapping(self) -> None:
         for name, value in RESERVED_NOMINAL_IDS.items():

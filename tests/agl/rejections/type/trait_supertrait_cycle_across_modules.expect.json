@@ -1,0 +1,9 @@
+{
+  "module_roots": [
+    "program_modules/traits/supertrait_cycle_across_modules"
+  ],
+  "diagnostic": {
+    "line": 3,
+    "message_contains": ["supertrait cycle"]
+  }
+}
