@@ -7,13 +7,33 @@ import io
 import os
 import time
 import unittest.mock
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
-from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.nodes import IrBlock, IrConstUnit, IrExpr
+from agnette.agl.ir.contracts import (
+    ContractRequest,
+    DecodeRecipe,
+    ScalarDecode,
+    ScalarKind,
+    TargetContractRequest,
+    TextContractRequest,
+    TypeDescriptor,
+    TypeNode,
+    TypeNodeKind,
+    TypeTree,
+    UnitContractRequest,
+)
+from agnette.agl.ir.ids import DescriptorId, Location, NominalId
+from agnette.agl.ir.nodes import (
+    IrBlock,
+    IrConstBool,
+    IrConstText,
+    IrConstUnit,
+    IrExpr,
+    IrTypeDescriptor,
+)
 from agnette.agl.ir.program import ExecutableProgram, IrFunctionBody
 from agnette.agl.lexer import spaced_qualifier_collector
 from agnette.agl.lower.program import lower_program
@@ -368,6 +388,11 @@ def _write_extern_entry(source: str, companion_source: str, tmp_path: Path) -> P
     return entry_path
 
 
+def lower_modules(entry_source: str, modules: dict[str, str], tmp_path: Path) -> ExecutableProgram:
+    """Lower *entry_source* together with the file-backed library *modules*, without running it."""
+    return lower_program(_compiled_checked(_checked(entry_source, modules, tmp_path)))
+
+
 def lower_extern_program(source: str, companion_source: str, tmp_path: Path) -> ExecutableProgram:
     """Lower an extern-declaring *source* at its real entry path without running it."""
     entry_path = _write_extern_entry(source, companion_source, tmp_path)
@@ -689,3 +714,87 @@ def evaluate_ir_raises_with_shell(
             source, _scripted_shell(commands), get_sandbox_context=get_sandbox_context
         )
     )
+
+
+def contract_descriptor(contract: ContractRequest) -> TypeDescriptor:
+    """The consistent descriptor from which an ask (or exec) derives *contract*.
+
+    Its ``json`` contract's format instructions follow from its schema, so
+    *contract*'s own are not carried over.
+    """
+    label = contract.target_type_label
+    if isinstance(contract, UnitContractRequest):
+        return TypeDescriptor(label=label, codec="none", decode=None, target=None)
+    if isinstance(contract, TextContractRequest):
+        schema = '{"type": "string"}'
+        recipe = DecodeRecipe(schema, ScalarDecode(ScalarKind.TEXT))
+        node = TypeNode(TypeNodeKind.TEXT, label, schema)
+    else:
+        schema = contract.json_schema
+        recipe = DecodeRecipe(schema, contract.decode, contract.defs)
+        node = TypeNode(TypeNodeKind.JSON, label, schema)
+    return TypeDescriptor(
+        label=label,
+        codec=contract.codec_name,
+        decode=recipe,
+        target=TargetContractRequest(json_schema=schema, type_tree=TypeTree(root=node)),
+        structured_exec=contract.structured_exec,
+    )
+
+
+def int_descriptor(type_tree: TypeTree | None = None) -> TypeDescriptor:
+    """The descriptor of ``int``, optionally with a custom extern target *type_tree*."""
+    schema = '{"type": "integer"}'
+    return TypeDescriptor(
+        label="int",
+        codec="json",
+        decode=DecodeRecipe(schema, ScalarDecode(ScalarKind.INT)),
+        target=TargetContractRequest(
+            json_schema=schema,
+            type_tree=type_tree or TypeTree(root=TypeNode(TypeNodeKind.INT, "int", schema)),
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class OutputOperands:
+    """Hand-built ask/exec output operands plus the descriptor table backing them."""
+
+    descriptor: IrTypeDescriptor
+    format: IrExpr
+    strict_json: IrExpr | None
+    descriptors: dict[DescriptorId, TypeDescriptor]
+
+
+def output_operands(
+    contract: ContractRequest, location: Location, *, strict_json: bool | None = None
+) -> OutputOperands:
+    """Operands for an ask/exec node whose output contract is *contract*."""
+    key = DescriptorId("test")
+    return OutputOperands(
+        descriptor=IrTypeDescriptor(location, key),
+        format=IrConstText(location, ""),
+        strict_json=None if strict_json is None else IrConstBool(location, strict_json),
+        descriptors={key: contract_descriptor(contract)},
+    )
+
+
+_N = TypeVar("_N")
+
+
+def ir_nodes(obj: object) -> Iterator[object]:
+    """Yield *obj* and everything reachable through its dataclass fields and tuples."""
+    yield obj
+    if isinstance(obj, tuple):
+        for item in obj:
+            yield from ir_nodes(item)
+    elif is_dataclass(obj) and not isinstance(obj, type):
+        for field in fields(obj):
+            yield from ir_nodes(getattr(obj, field.name))
+
+
+def program_nodes(program: ExecutableProgram, node_type: type[_N]) -> list[_N]:
+    """Every *node_type* node in *program*'s module initializers and function bodies."""
+    roots: list[object] = [m.initializers for m in program.modules.values()]
+    roots.extend(f.impl for f in program.functions.values())
+    return [node for root in roots for node in ir_nodes(root) if isinstance(node, node_type)]

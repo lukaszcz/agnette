@@ -2818,7 +2818,7 @@ class TestBuildFormatInstructions:
 
     def test_unconstrained_schema_asks_for_json_without_a_fence(self) -> None:
         """With no schema to show there is nothing to fence."""
-        from agnette.agl.type_schema import build_format_instructions
+        from agnette.agl.ir.contracts import build_format_instructions
 
         result = build_format_instructions({})
         assert "Return exactly one JSON value" in result
@@ -2827,7 +2827,7 @@ class TestBuildFormatInstructions:
     def test_schema_is_embedded_verbatim_in_a_json_fence(self) -> None:
         import json
 
-        from agnette.agl.type_schema import build_format_instructions
+        from agnette.agl.ir.contracts import build_format_instructions
 
         schema: dict[str, object] = {"type": "object", "required": ["x"]}
         result = build_format_instructions(schema)

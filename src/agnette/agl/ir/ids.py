@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 __all__ = [
     "HOST_SOURCE_ID",
-    "ContractId",
+    "DescriptorId",
     "FunctionId",
     "Location",
     "NominalId",
@@ -65,13 +65,14 @@ class FunctionId:
 
 
 @dataclass(frozen=True, slots=True)
-class ContractId:
-    """Linker-allocated integer handle for a contract (pre/post condition).
+class DescriptorId:
+    """Content-addressed handle for a program-level type descriptor.
 
-    Unique within a single ``ExecutableProgram``.
+    ``key`` digests the descriptor's content, so equal descriptors share one
+    handle across independently lowered modules.
     """
 
-    value: int
+    key: str
 
 
 # ---------------------------------------------------------------------------

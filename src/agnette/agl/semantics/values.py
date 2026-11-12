@@ -26,7 +26,8 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TypeAlias
 
-from agnette.agl.ir.ids import ContractId, FunctionId, NominalId, SymbolId
+from agnette.agl.ir.contracts import TypeDescriptor
+from agnette.agl.ir.ids import FunctionId, NominalId, SymbolId
 from agnette.util.decimal import compare_numbers
 
 # ---------------------------------------------------------------------------
@@ -686,14 +687,14 @@ class IteratorValue:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class ContractValue:
-    """A type-directed extern occurrence's target contract, bound for the companion.
+class DescriptorValue:
+    """A type's runtime descriptor, read by ask, exec and decode nodes and extern companions.
 
     Opaque non-data: never rendered, compared, serialized, or crossed except
-    as a leading extern argument.
+    as a descriptor operand or a leading extern argument.
     """
 
-    contract_id: ContractId
+    descriptor: TypeDescriptor
 
 
 # ---------------------------------------------------------------------------
@@ -714,7 +715,7 @@ ObservableValue: TypeAlias = (
     | UnitValue
     | ConstructorValue
     | IrClosureValue
-    | ContractValue
+    | DescriptorValue
 )
 
 Value: TypeAlias = ObservableValue | IteratorValue
@@ -752,7 +753,7 @@ __all__ = [
     "BoolValue",
     "Cell",
     "ConstructorValue",
-    "ContractValue",
+    "DescriptorValue",
     "DecimalValue",
     "DictValue",
     "ExceptionValue",

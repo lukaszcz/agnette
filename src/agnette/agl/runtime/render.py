@@ -30,8 +30,8 @@ from agnette.agl.semantics.values import (
     ArrayValue,
     BoolValue,
     ConstructorValue,
-    ContractValue,
     DecimalValue,
+    DescriptorValue,
     DictValue,
     ExceptionValue,
     IntValue,
@@ -228,8 +228,8 @@ def _render(
             active.discard(id(value))
         return _render_sequence(f"{display_name}(", ")", items, level=level, pretty=pretty)
 
-    if isinstance(value, ContractValue):
-        raise AglNonDataValue("contract")
+    if isinstance(value, DescriptorValue):
+        raise AglNonDataValue("type descriptor")
 
     assert_never(value)  # pragma: no cover
 

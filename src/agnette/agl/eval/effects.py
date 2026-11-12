@@ -12,6 +12,7 @@ import json
 import sys
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ContextManager, Literal, NoReturn, Protocol, assert_never, cast
 
@@ -27,11 +28,13 @@ from agnette.agl.ir.contracts import (
     ContractRequest,
     JsonContractRequest,
     TextContractRequest,
+    TypeDescriptor,
     UnitContractRequest,
 )
-from agnette.agl.ir.ids import ContractId, Location
+from agnette.agl.ir.ids import Location
 from agnette.agl.ir.nodes import (
     IrAsk,
+    IrAskRequest,
     IrExec,
     IrExpr,
     IrSessionAsk,
@@ -90,6 +93,7 @@ from agnette.agl.semantics.values import (
     UNIT_VALUE,
     BoolValue,
     DecimalValue,
+    DescriptorValue,
     DictValue,
     ExceptionValue,
     FunctionValue,
@@ -167,8 +171,21 @@ def _decode_exec_streams(stdout: CapturedOutput, stderr: CapturedOutput) -> tupl
     return stdout_text, stderr_text, "; ".join(notes)
 
 
+@dataclass(frozen=True, slots=True)
+class _CallOutput:
+    """An ask/exec call's evaluated output settings.
+
+    ``contract`` is the output contract the call's descriptor and ``format``
+    select, and ``strict_json`` the call's strict-JSON override (``None`` keeps
+    the evaluator-level default; always ``None`` for a non-JSON codec).
+    """
+
+    contract: ContractRequest
+    strict_json: bool | None
+
+
 def _contract_json_schema(contract: ContractRequest) -> str | None:
-    """Return *contract*'s canonical JSON Schema string, or ``None`` for the text codec."""
+    """Return *contract*'s derivation-order JSON Schema string, or ``None`` for text."""
     if isinstance(contract, JsonContractRequest):
         return contract.json_schema
     return None
@@ -190,6 +207,10 @@ class EffectHandlers:
     def __init__(self, ctx: EffectCtx) -> None:
         self._ctx = ctx
         self._output_lock = threading.Lock()
+        # Derived output contracts, each pinning the descriptor its key's id names.
+        self._output_contracts: dict[
+            tuple[int, str, bool], tuple[TypeDescriptor, ContractRequest]
+        ] = {}
 
     def _descriptors(self) -> ValueDescriptors:
         return self._ctx._descriptors
@@ -270,7 +291,7 @@ class EffectHandlers:
                     location=location,
                     resolve_span=self._ctx._extern_trace_span,
                 ),
-                contracts=self._ctx._program.target_contracts if extern.target_count else None,
+                accepts_target_descriptors=extern.target_count > 0,
             )
 
     # ------------------------------------------------------------------
@@ -410,38 +431,48 @@ class EffectHandlers:
             )
         )
 
-    def eval_ir_ask(
-        self,
-        _node: IrAsk,
-        agent_expr: IrExpr,
-        prompt_expr: IrExpr,
-        contract_id: ContractId,
-        retries_expr: IrExpr,
-        sandbox_expr: IrExpr | None,
-        env_expr: IrExpr,
-    ) -> Value:
+    def eval_ir_ask(self, node: IrAsk) -> Value:
         """Handle IrAsk: dispatch an Agent enum value and parse output."""
-        agent_val = cast(RecordValue, self._ctx._eval(agent_expr))
-        prompt_text = self._text_of(self._ctx._eval(prompt_expr))
-        max_attempts = self._eval_max_attempts(retries_expr, contract_id)
+        agent_val = cast(RecordValue, self._ctx._eval(node.agent))
+        prompt_text = self._text_of(self._ctx._eval(node.prompt))
+        output = self._call_output(node)
+        max_attempts = self._eval_max_attempts(node.parse_error_retries, output)
         permission_mode, sandbox = self._decode_sandbox_setting(
-            self._sandbox_operand(sandbox_expr, agent_val)
+            self._sandbox_operand(node.sandbox, agent_val)
         )
-        env = self._decode_environ(self._ctx._eval(env_expr))
+        env = self._decode_environ(self._ctx._eval(node.env))
 
-        output_contract, json_schema = self._ask_contract(contract_id)
+        output_contract, json_schema = self._ask_contract(output)
         return self._eval_agent_method_ask(
             agent=agent_val,
             prompt=prompt_text,
-            contract_id=contract_id,
+            output=output,
             max_attempts=max_attempts,
-            node=_node,
+            node=node,
             output_contract=output_contract,
             json_schema=json_schema,
             permission_mode=permission_mode,
             sandbox=sandbox,
             env=env,
         )
+
+    def _call_output(self, node: IrAsk | IrSessionAsk | IrAskRequest | IrExec) -> _CallOutput:
+        """Evaluate a call's ``descriptor``, ``format`` and ``strict_json`` operands."""
+        descriptor = cast(DescriptorValue, self._ctx._eval(node.descriptor)).descriptor
+        format_name = cast(TextValue, self._ctx._eval(node.format)).value
+        is_exec = isinstance(node, IrExec)
+        cache_key = (id(descriptor), format_name, is_exec)
+        cached = self._output_contracts.get(cache_key)
+        if cached is None:
+            cached = (descriptor, descriptor.output_contract(format_name, is_exec=is_exec))
+            self._output_contracts[cache_key] = cached
+        contract = cached[1]
+        strict_json = (
+            None
+            if node.strict_json is None or contract.codec_name != "json"
+            else cast(BoolValue, self._ctx._eval(node.strict_json)).value
+        )
+        return _CallOutput(contract, strict_json)
 
     def _decode_environ(self, value: Value) -> dict[str, str]:
         """Decode an ``Environ`` (or a bare ``dict[text, text]``) into a plain dict.
@@ -457,7 +488,11 @@ class EffectHandlers:
             for name, entry in cast(DictValue, vars_value).text_items()
         }
 
-    def _eval_max_attempts(self, retries_expr: IrExpr, contract_id: ContractId) -> int:
+    def _effective_strict(self, output: _CallOutput) -> bool:
+        """Return the call's strict-JSON setting: its override, else the evaluator default."""
+        return output.strict_json if output.strict_json is not None else self._ctx._strict_json
+
+    def _eval_max_attempts(self, retries_expr: IrExpr, output: _CallOutput) -> int:
         """Evaluate a ``parse-error-retries`` operand once into the attempt budget.
 
         That is ``1 + retries``, or 1 when the contract's output can never fail
@@ -472,7 +507,7 @@ class EffectHandlers:
                     nominals=self._ctx._program.builtin_nominals,
                 )
             )
-        can_retry = isinstance(self._ctx._program.contracts[contract_id], JsonContractRequest)
+        can_retry = isinstance(output.contract, JsonContractRequest)
         return 1 + retries if can_retry else 1
 
     def _sandbox_operand(self, sandbox_expr: IrExpr | None, agent: RecordValue) -> Value:
@@ -527,10 +562,10 @@ class EffectHandlers:
         )
 
     def _ask_contract(
-        self, contract_id: ContractId
+        self, output: _CallOutput
     ) -> tuple[TextContractRequest | JsonContractRequest | None, object | None]:
         """Return the non-unit contract request of an ask and its decoded JSON schema."""
-        contract = self._ctx._program.contracts[contract_id]
+        contract = output.contract
         if isinstance(contract, UnitContractRequest):
             return None, None
         raw_schema = _contract_json_schema(contract)
@@ -758,7 +793,7 @@ class EffectHandlers:
         *,
         agent: RecordValue,
         prompt: str,
-        contract_id: ContractId,
+        output: _CallOutput,
         max_attempts: int,
         node: IrAsk,
         output_contract: TextContractRequest | JsonContractRequest | None,
@@ -774,7 +809,7 @@ class EffectHandlers:
         a fresh one-shot prompt. It is always released once the call completes
         or fails. A target that can never fail parsing opens single-prompt.
         """
-        contract = self._ctx._program.contracts[contract_id]
+        contract = output.contract
         spec = self._decode_agent_spec(agent)
         transport = self._resolve_session_transport(spec, None)
 
@@ -784,7 +819,7 @@ class EffectHandlers:
                 agent=agent,
                 spec=spec,
                 prompt=prompt,
-                contract_id=contract_id,
+                output=output,
                 max_attempts=max_attempts,
                 node=node,
                 output_contract=output_contract,
@@ -796,7 +831,7 @@ class EffectHandlers:
                     max_attempts=max_attempts,
                     target_type=contract.target_type_label,
                     codec=contract.codec_name,
-                    strict_json=contract.strict_json,
+                    strict_json=output.strict_json,
                     json_schema=json_schema,
                 ),
             )
@@ -825,19 +860,20 @@ class EffectHandlers:
             None if isinstance(node.session, IrSessionDefault) else self._ctx._eval(node.session)
         )
         prompt = self._text_of(self._ctx._eval(node.prompt))
-        max_attempts = self._eval_max_attempts(node.parse_error_retries, node.contract_id)
+        output = self._call_output(node)
+        max_attempts = self._eval_max_attempts(node.parse_error_retries, output)
         handle, agent, _transport, _sandbox = self._session_parts(
             self._ctx._eval(node.session) if session is None else session
         )
-        contract = self._ctx._program.contracts[node.contract_id]
-        output_contract, json_schema = self._ask_contract(node.contract_id)
+        contract = output.contract
+        output_contract, json_schema = self._ask_contract(output)
         spec = self._decode_agent_spec(agent)
         return self._eval_session_ask_attempts(
             handle=handle,
             agent=agent,
             spec=spec,
             prompt=prompt,
-            contract_id=node.contract_id,
+            output=output,
             max_attempts=max_attempts,
             node=node,
             output_contract=output_contract,
@@ -849,7 +885,7 @@ class EffectHandlers:
                 max_attempts=max_attempts,
                 target_type=contract.target_type_label,
                 codec=contract.codec_name,
-                strict_json=contract.strict_json,
+                strict_json=output.strict_json,
                 json_schema=json_schema,
             ),
         )
@@ -869,7 +905,7 @@ class EffectHandlers:
         agent: RecordValue,
         spec: AgentSpec,
         prompt: str,
-        contract_id: ContractId,
+        output: _CallOutput,
         max_attempts: int,
         node: IrAsk | IrSessionAsk,
         output_contract: TextContractRequest | JsonContractRequest | None,
@@ -880,14 +916,12 @@ class EffectHandlers:
         Each request carries the session's fixed-at-open sandboxing,
         transport, and environment: a session has no per-ask override.
         """
-        contract = self._ctx._program.contracts[contract_id]
+        contract = output.contract
         try:
             snapshot = self._ctx._host.sessions.snapshot(handle)
         except SessionHostError as error:
             self._session_error(error)
-        effective_strict = (
-            contract.strict_json if contract.strict_json is not None else self._ctx._strict_json
-        )
+        effective_strict = self._effective_strict(output)
         last_raw: str | None = None
         last_normalized: str | None = None
         last_errors: tuple[ReqValidationError, ...] = ()
@@ -983,24 +1017,18 @@ class EffectHandlers:
         except SessionHostError as error:
             self._session_error(error)
 
-    def eval_ir_ask_request(
-        self,
-        agent_expr: IrExpr,
-        prompt_expr: IrExpr,
-        contract_id: ContractId,
-        retries_expr: IrExpr,
-        sandbox_expr: IrExpr | None,
-    ) -> Value:
+    def eval_ir_ask_request(self, node: IrAskRequest) -> Value:
         """Handle ``IrAskRequest``: build AgentRequest record without dispatching."""
-        agent_value = cast(RecordValue, self._ctx._eval(agent_expr))
-        prompt_text = self._text_of(self._ctx._eval(prompt_expr))
-        max_attempts = self._eval_max_attempts(retries_expr, contract_id)
+        agent_value = cast(RecordValue, self._ctx._eval(node.agent))
+        prompt_text = self._text_of(self._ctx._eval(node.prompt))
+        output = self._call_output(node)
+        max_attempts = self._eval_max_attempts(node.parse_error_retries, output)
         # The AgL-visible request carries the raw AgentSandbox value verbatim,
         # exactly as it carries the raw agent value: ask-request never
         # dispatches, so nothing decodes it.
-        sandbox_value = self._sandbox_operand(sandbox_expr, agent_value)
+        sandbox_value = self._sandbox_operand(node.sandbox, agent_value)
 
-        contract = self._ctx._program.contracts[contract_id]
+        contract = output.contract
         nominals = self._ctx._program.builtin_nominals
         agent_request = nominals.resolve("AgentRequest")
         json_schema = _contract_json_schema(contract)
@@ -1024,7 +1052,7 @@ class EffectHandlers:
                 "metadata": JsonValue(
                     {
                         "codec_name": contract.codec_name,
-                        "strict_json": contract.strict_json,
+                        "strict_json": output.strict_json,
                         "structured_exec": contract.structured_exec,
                         "max_attempts": max_attempts,
                     }
@@ -1244,26 +1272,16 @@ class EffectHandlers:
         )
         return result.stdout, result.stderr, result.returncode
 
-    def eval_ir_exec(
-        self,
-        _node: IrExec,
-        command_expr: IrExpr,
-        env_expr: IrExpr,
-        cwd_expr: IrExpr,
-        timeout_expr: IrExpr,
-        sandbox_expr: IrExpr,
-        contract_id: ContractId,
-        retries_expr: IrExpr,
-    ) -> Value:
+    def eval_ir_exec(self, node: IrExec) -> Value:
         """Handle IrExec: run shell command and parse output."""
         # Evaluate every call operand once. Retried parsing reruns the shell,
         # not the argument expressions, just as an ordinary call would.
-        cmd = self._text_of(self._ctx._eval(command_expr))
-        env = self._decode_environ(self._ctx._eval(env_expr))
+        cmd = self._text_of(self._ctx._eval(node.command))
+        env = self._decode_environ(self._ctx._eval(node.env))
         nominals = self._ctx._program.builtin_nominals
-        cwd_value = cast(RecordValue, self._ctx._eval(cwd_expr))
+        cwd_value = cast(RecordValue, self._ctx._eval(node.cwd))
         cwd_text = option_text(cwd_value, nominals=nominals)
-        timeout_value = cast(RecordValue, self._ctx._eval(timeout_expr))
+        timeout_value = cast(RecordValue, self._ctx._eval(node.timeout))
         timeout_text = option_text(timeout_value, nominals=nominals)
         if timeout_text is None:
             timeout = None
@@ -1276,17 +1294,18 @@ class EffectHandlers:
                 ) from exc
         cwd = None if cwd_text is None else Path(cwd_text)
 
-        sandbox_value = self._ctx._eval(sandbox_expr)
+        sandbox_value = self._ctx._eval(node.sandbox)
         assert isinstance(sandbox_value, RecordValue)
         limits = decode_exec_sandbox(sandbox_value, nominals)
-        max_attempts = self._eval_max_attempts(retries_expr, contract_id)
+        output = self._call_output(node)
+        max_attempts = self._eval_max_attempts(node.parse_error_retries, output)
         spec = None if limits is None else limits.for_command(profile_name_for_shell(cmd))
 
-        contract = self._ctx._program.contracts[contract_id]
+        contract = output.contract
 
         # Run shell once (raises on spawn error or timeout).
         stdout, stderr, returncode = self._run_exec_shell(
-            cmd, env, cwd, timeout, spec, _node.location
+            cmd, env, cwd, timeout, spec, node.location
         )
 
         # 3. Structured exec: return ExecResult regardless of exit code
@@ -1327,9 +1346,7 @@ class EffectHandlers:
             return TextValue(captured)
 
         # 7. Parse/retry loop for typed exec
-        effective_strict = (
-            contract.strict_json if contract.strict_json is not None else self._ctx._strict_json
-        )
+        effective_strict = self._effective_strict(output)
 
         last_raw: str | None = captured
         last_errors: tuple[ReqValidationError, ...] = ()
@@ -1341,7 +1358,7 @@ class EffectHandlers:
                 # ``PreparedSandboxCommand`` (temp settings, scope name) for
                 # each spawn, never reused across attempts.
                 stdout2, stderr2, rc2 = self._run_exec_shell(
-                    cmd, env, cwd, timeout, spec, _node.location
+                    cmd, env, cwd, timeout, spec, node.location
                 )
                 if rc2 is not None and rc2 != 0:
                     self._raise_nonzero_exit_error(cmd, rc2, stdout2, stderr2)
@@ -1356,7 +1373,7 @@ class EffectHandlers:
                 normalized_raw=result.normalized_raw or (last_raw or ""),
                 error_summary=result.error_msg
                 or "; ".join(error.message for error in result.errors),
-                span=_node.location,
+                span=node.location,
             )
 
             if result.ok and result.value is not None:

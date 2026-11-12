@@ -23,6 +23,7 @@ from agnette.agl.semantics.values import (
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import run_inline_code
 from tests.agl.ir_harness import (
+    contract_descriptor,
     evaluate_ir,
     evaluate_ir_raises_with_agents,
     evaluate_ir_with_agents,
@@ -859,7 +860,6 @@ def test_enum_bad_case_raises_agent_parse_error() -> None:
         ]
     }
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=json.dumps(schema, sort_keys=True),
         decode=decode,
         target_type_label="Status",
@@ -918,10 +918,16 @@ s
 
 @pytest.mark.parametrize("request_only", (False, True))
 def test_validate_ir_ask_missing_contract(request_only: bool) -> None:
-    """validate_ir: an ask node referencing a missing contract_id → InvalidIrError."""
+    """validate_ir: an ask node referencing a missing descriptor → InvalidIrError."""
 
-    from agnette.agl.ir.ids import ContractId, Location, SourceId
-    from agnette.agl.ir.nodes import IrAsk, IrAskRequest, IrConstInt, IrConstText
+    from agnette.agl.ir.ids import DescriptorId, Location, SourceId
+    from agnette.agl.ir.nodes import (
+        IrAsk,
+        IrAskRequest,
+        IrConstInt,
+        IrConstText,
+        IrTypeDescriptor,
+    )
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
     from agnette.agl.modules.ids import ENTRY_ID
@@ -933,7 +939,9 @@ def test_validate_ir_ask_missing_contract(request_only: bool) -> None:
         location=dummy_loc,
         agent=IrConstText(location=dummy_loc, value="ask"),
         prompt=IrConstText(location=dummy_loc, value="test"),
-        contract_id=ContractId(999),
+        descriptor=IrTypeDescriptor(dummy_loc, DescriptorId("999")),
+        format=IrConstText(location=dummy_loc, value="f"),
+        strict_json=None,
         parse_error_retries=IrConstInt(location=dummy_loc, value=0),
         sandbox=IrConstText(location=dummy_loc, value="unused"),
     )
@@ -946,9 +954,9 @@ def test_validate_ir_ask_missing_contract(request_only: bool) -> None:
         symbols={},
         nominals={},
         sources={src_id: SourceFile(display_name="<test>", normalized_text="test")},
-        contracts={},  # No contracts!
+        type_descriptors={},  # No descriptors!
     )
-    with pytest.raises(InvalidIrError, match="contract_id"):
+    with pytest.raises(InvalidIrError, match="descriptor"):
         validate_ir(prog, deep=True)
 
 
@@ -983,7 +991,6 @@ def testparse_contract_output_ambiguous_multi_value() -> None:
     from agnette.agl.runtime.codec import parse_contract_output
 
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=_json.dumps({"type": "integer"}),
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
@@ -1004,7 +1011,6 @@ def testparse_contract_output_lenient_no_json_found() -> None:
     from agnette.agl.runtime.codec import parse_contract_output
 
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=_json.dumps({"type": "integer"}),
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
@@ -1021,7 +1027,6 @@ def testparse_contract_output_strict_parse_failure() -> None:
     from agnette.agl.runtime.codec import parse_contract_output
 
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=_json.dumps({"type": "integer"}),
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
@@ -1079,7 +1084,6 @@ def test_parse_agent_output_required_field_error() -> None:
         alias=None,
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=decode,
         target_type_label="Point",
@@ -1130,7 +1134,6 @@ def test_parse_agent_output_additional_properties_error() -> None:
         alias=None,
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=decode,
         target_type_label="Point",
@@ -1148,7 +1151,6 @@ def test_parse_agent_output_wrong_type_error() -> None:
     from agnette.agl.runtime.codec import parse_contract_output
 
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=_json.dumps({"type": "integer"}),
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
@@ -1168,7 +1170,6 @@ def test_parse_agent_output_unknown_validator_fallback() -> None:
     # Use a "minimum" constraint that fails — falls through to default ValidationError.
     schema = _json.dumps({"type": "integer", "minimum": 100})
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
@@ -1243,7 +1244,6 @@ def test_enum_instance_not_dict_bad_case() -> None:
         }
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=decode,
         target_type_label="Flag",
@@ -1305,7 +1305,6 @@ def test_enum_no_case_tag_bad_case() -> None:
         }
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=decode,
         target_type_label="Flag",
@@ -1339,7 +1338,6 @@ def test_enum_bad_case_no_decode_schema() -> None:
     )
     # decode=None: _find_enum_decode_at_path returns None.
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=None,
         target_type_label="Flag",
@@ -1375,7 +1373,6 @@ def test_find_enum_decode_at_path_through_array() -> None:
     )
     array_dec = ArrayDecode(elem=enum_dec)
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema="{}",
         decode=array_dec,
         target_type_label="array[Status]",
@@ -1421,7 +1418,6 @@ def test_find_enum_decode_at_path_through_dict() -> None:
     )
     dict_dec = DictDecode(DictKeyForm.OBJECT_TEXT, ScalarDecode(ScalarKind.TEXT), value=enum_dec)
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema="{}",
         decode=dict_dec,
         target_type_label="dict[Status]",
@@ -1481,7 +1477,6 @@ def test_find_enum_decode_at_path_through_record() -> None:
         alias=None,
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema="{}",
         decode=rec_dec,
         target_type_label="Wrapper",
@@ -1525,7 +1520,6 @@ def test_find_enum_decode_at_path_enum_at_top_navigated_into() -> None:
         ),
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema="{}",
         decode=enum_dec,
         target_type_label="Status",
@@ -1543,7 +1537,6 @@ def test_find_enum_decode_at_path_scalar_navigated_into() -> None:
     from agnette.agl.runtime.codec import _find_enum_decode_at_path
 
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema="{}",
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
@@ -1584,7 +1577,6 @@ def test_find_enum_decode_at_path_end_at_scalar() -> None:
         alias=None,
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema="{}",
         decode=rec_dec,
         target_type_label="Point",
@@ -1660,7 +1652,6 @@ def test_enum_known_case_with_additional_props_error() -> None:
         }
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=decode,
         target_type_label="Status",
@@ -1678,7 +1669,7 @@ def test_enum_known_case_with_additional_props_error() -> None:
 def test_validate_contract_request_json_decode_check_nominals() -> None:
     """validate.py: json codec with decode→_check_decode_nominals is called (808→exit path)."""
     from agnette.agl.ir.contracts import JsonContractRequest, ScalarDecode, ScalarKind
-    from agnette.agl.ir.ids import ContractId, Location, SourceId
+    from agnette.agl.ir.ids import DescriptorId, Location, SourceId
     from agnette.agl.ir.nodes import IrConstUnit
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
     from agnette.agl.ir.validate import validate_ir
@@ -1686,9 +1677,8 @@ def test_validate_contract_request_json_decode_check_nominals() -> None:
 
     src_id = SourceId(0)
     dummy_loc = Location(source_id=src_id, start_offset=0, end_offset=1, start_line=1, start_col=0)
-    cid = ContractId(0)
+    cid = DescriptorId("0")
     req = JsonContractRequest(
-        strict_json=None,
         json_schema=_json.dumps({"type": "integer"}),
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
@@ -1706,7 +1696,7 @@ def test_validate_contract_request_json_decode_check_nominals() -> None:
         symbols={},
         nominals={},
         sources={src_id: SourceFile(display_name="<test>", normalized_text="test")},
-        contracts={cid: req},
+        type_descriptors={cid: contract_descriptor(req)},
     )
     # Should pass validation without error (covers 808→_check_decode_nominals).
     validate_ir(prog, deep=True)
@@ -1723,7 +1713,7 @@ def test_validate_contract_request_recursive_decode_defs() -> None:
         ScalarKind,
         VariantDecode,
     )
-    from agnette.agl.ir.ids import ContractId, Location, NominalId, SourceId
+    from agnette.agl.ir.ids import DescriptorId, Location, NominalId, SourceId
     from agnette.agl.ir.nodes import IrConstUnit
     from agnette.agl.ir.program import (
         ExecutableModule,
@@ -1770,9 +1760,8 @@ def test_validate_contract_request_recursive_decode_defs() -> None:
         ),
         host_agent=False,
     )
-    cid = ContractId(0)
+    cid = DescriptorId("0")
     req = JsonContractRequest(
-        strict_json=None,
         json_schema=_json.dumps({"$ref": "#/$defs/Tree"}),
         decode=RefDecode("Tree"),
         target_type_label="Tree",
@@ -1821,7 +1810,7 @@ def test_validate_contract_request_recursive_decode_defs() -> None:
             ),
         },
         sources={src_id: SourceFile(display_name="<test>", normalized_text="test")},
-        contracts={cid: req},
+        type_descriptors={cid: contract_descriptor(req)},
     )
     validate_ir(prog, deep=True)  # no exception
 
@@ -1829,7 +1818,7 @@ def test_validate_contract_request_recursive_decode_defs() -> None:
 def test_validate_contract_request_recursive_decode_unknown_defs_key() -> None:
     """An unresolvable RefDecode key in a ContractRequest's decode → InvalidIrError."""
     from agnette.agl.ir.contracts import JsonContractRequest, RefDecode
-    from agnette.agl.ir.ids import ContractId, Location, SourceId
+    from agnette.agl.ir.ids import DescriptorId, Location, SourceId
     from agnette.agl.ir.nodes import IrConstUnit
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
@@ -1837,9 +1826,8 @@ def test_validate_contract_request_recursive_decode_unknown_defs_key() -> None:
 
     src_id = SourceId(0)
     dummy_loc = Location(source_id=src_id, start_offset=0, end_offset=1, start_line=1, start_col=0)
-    cid = ContractId(0)
+    cid = DescriptorId("0")
     req = JsonContractRequest(
-        strict_json=None,
         json_schema=_json.dumps({"$ref": "#/$defs/Tree"}),
         decode=RefDecode("Tree"),
         target_type_label="Tree",
@@ -1858,7 +1846,7 @@ def test_validate_contract_request_recursive_decode_unknown_defs_key() -> None:
         symbols={},
         nominals={},
         sources={src_id: SourceFile(display_name="<test>", normalized_text="test")},
-        contracts={cid: req},
+        type_descriptors={cid: contract_descriptor(req)},
     )
     with pytest.raises(InvalidIrError, match=r"\bTree\b"):
         validate_ir(prog, deep=True)
@@ -1913,7 +1901,6 @@ def test_parse_lenient_json_parse_failure_after_repair() -> None:
     from agnette.agl.runtime.codec import parse_contract_output
 
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=_json.dumps({"type": "integer"}),
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
@@ -1935,7 +1922,6 @@ def test_parse_value_conversion_failure() -> None:
 
     schema = _json.dumps({"type": "string"})
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=ScalarDecode(ScalarKind.INT),  # INT decode on a string value
         target_type_label="int",
@@ -1950,15 +1936,15 @@ def test_parse_value_conversion_failure() -> None:
 def test_validate_ir_ask_deep_valid_contract() -> None:
     """validate_ir: IrAsk with valid contract passes deep validation (656->exit path)."""
     from agnette.agl.ir.contracts import TextContractRequest
-    from agnette.agl.ir.ids import ContractId, Location, SourceId
-    from agnette.agl.ir.nodes import IrAsk, IrConstInt, IrConstText
+    from agnette.agl.ir.ids import DescriptorId, Location, SourceId
+    from agnette.agl.ir.nodes import IrAsk, IrConstInt, IrConstText, IrTypeDescriptor
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
     from agnette.agl.ir.validate import validate_ir
     from agnette.agl.modules.ids import ENTRY_ID
 
     src_id = SourceId(0)
     dummy_loc = Location(source_id=src_id, start_offset=0, end_offset=1, start_line=1, start_col=0)
-    cid = ContractId(0)
+    cid = DescriptorId("0")
     req = TextContractRequest(
         target_type_label="text",
         structured_exec=False,
@@ -1967,7 +1953,9 @@ def test_validate_ir_ask_deep_valid_contract() -> None:
         location=dummy_loc,
         agent=IrConstText(location=dummy_loc, value="ask"),
         prompt=IrConstText(location=dummy_loc, value="test"),
-        contract_id=cid,
+        descriptor=IrTypeDescriptor(dummy_loc, cid),
+        format=IrConstText(location=dummy_loc, value=""),
+        strict_json=None,
         parse_error_retries=IrConstInt(location=dummy_loc, value=0),
         sandbox=IrConstText(location=dummy_loc, value="unused"),
         env=IrConstText(location=dummy_loc, value="unused"),
@@ -1978,7 +1966,7 @@ def test_validate_ir_ask_deep_valid_contract() -> None:
         symbols={},
         nominals={},
         sources={src_id: SourceFile(display_name="<test>", normalized_text="test")},
-        contracts={cid: req},
+        type_descriptors={cid: contract_descriptor(req)},
     )
     # Should pass without error (covers the deep valid path 656->exit).
     validate_ir(prog, deep=True)
@@ -1987,20 +1975,22 @@ def test_validate_ir_ask_deep_valid_contract() -> None:
 def test_validate_ir_ask_request_deep_valid_contract() -> None:
     """validate_ir: a well-formed IrAskRequest passes deep validation."""
     from agnette.agl.ir.contracts import TextContractRequest
-    from agnette.agl.ir.ids import ContractId, Location, SourceId
-    from agnette.agl.ir.nodes import IrAskRequest, IrConstInt, IrConstText
+    from agnette.agl.ir.ids import DescriptorId, Location, SourceId
+    from agnette.agl.ir.nodes import IrAskRequest, IrConstInt, IrConstText, IrTypeDescriptor
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
     from agnette.agl.ir.validate import validate_ir
     from agnette.agl.modules.ids import ENTRY_ID
 
     src_id = SourceId(0)
     dummy_loc = Location(source_id=src_id, start_offset=0, end_offset=1, start_line=1, start_col=0)
-    cid = ContractId(0)
+    cid = DescriptorId("0")
     node = IrAskRequest(
         location=dummy_loc,
         agent=IrConstText(location=dummy_loc, value="ask"),
         prompt=IrConstText(location=dummy_loc, value="test"),
-        contract_id=cid,
+        descriptor=IrTypeDescriptor(dummy_loc, cid),
+        format=IrConstText(location=dummy_loc, value=""),
+        strict_json=None,
         parse_error_retries=IrConstInt(location=dummy_loc, value=0),
         sandbox=IrConstText(location=dummy_loc, value="unused"),
     )
@@ -2010,10 +2000,9 @@ def test_validate_ir_ask_request_deep_valid_contract() -> None:
         symbols={},
         nominals={},
         sources={src_id: SourceFile(display_name="<test>", normalized_text="test")},
-        contracts={
-            cid: TextContractRequest(
-                target_type_label="text",
-                structured_exec=False,
+        type_descriptors={
+            cid: contract_descriptor(
+                TextContractRequest(target_type_label="text", structured_exec=False)
             )
         },
     )
@@ -2044,21 +2033,29 @@ target
 @pytest.mark.parametrize("request_only", (False, True))
 def test_validate_ir_ask_shallow_does_not_check_contracts(request_only: bool) -> None:
     """validate_ir: shallow (deep=False) validation skips an ask node's contract checks."""
-    from agnette.agl.ir.ids import ContractId, Location, SourceId
-    from agnette.agl.ir.nodes import IrAsk, IrAskRequest, IrConstInt, IrConstText
+    from agnette.agl.ir.ids import DescriptorId, Location, SourceId
+    from agnette.agl.ir.nodes import (
+        IrAsk,
+        IrAskRequest,
+        IrConstInt,
+        IrConstText,
+        IrTypeDescriptor,
+    )
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
     from agnette.agl.ir.validate import validate_ir
     from agnette.agl.modules.ids import ENTRY_ID
 
     src_id = SourceId(0)
     dummy_loc = Location(source_id=src_id, start_offset=0, end_offset=1, start_line=1, start_col=0)
-    bad_cid = ContractId(999)
+    bad_cid = DescriptorId("999")
     node_type: type[IrAsk] | type[IrAskRequest] = IrAskRequest if request_only else IrAsk
     node_kwargs: dict[str, object] = dict(
         location=dummy_loc,
         agent=IrConstText(location=dummy_loc, value="ask"),
         prompt=IrConstText(location=dummy_loc, value="test"),
-        contract_id=bad_cid,
+        descriptor=IrTypeDescriptor(dummy_loc, bad_cid),
+        format=IrConstText(location=dummy_loc, value="f"),
+        strict_json=None,
         parse_error_retries=IrConstInt(location=dummy_loc, value=0),
         sandbox=IrConstText(location=dummy_loc, value="unused"),
     )
@@ -2071,9 +2068,9 @@ def test_validate_ir_ask_shallow_does_not_check_contracts(request_only: bool) ->
         symbols={},
         nominals={},
         sources={src_id: SourceFile(display_name="<test>", normalized_text="test")},
-        contracts={},  # Missing contract, but deep=False skips checks.
+        type_descriptors={},  # Missing descriptor, but deep=False skips checks.
     )
-    # deep=False → skips contract_id check (covers 656->exit branch).
+    # deep=False → skips descriptor check (covers 656->exit branch).
     validate_ir(prog, deep=False)
 
 
@@ -2140,7 +2137,6 @@ def test_enum_required_field_loop_partial_coverage() -> None:
         }
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=decode,
         target_type_label="Pair",
@@ -2163,7 +2159,6 @@ def test_parse_lenient_extracted_json_fails_strict_parsing(raw: str) -> None:
     from agnette.agl.runtime.codec import parse_contract_output
 
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=_json.dumps({"type": "integer"}),
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
@@ -2270,7 +2265,6 @@ def test_classify_enum_sub_error_type_only_fallback() -> None:
         }
     )
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=schema,
         decode=decode,
         target_type_label="Status",

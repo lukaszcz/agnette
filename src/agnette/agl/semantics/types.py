@@ -46,7 +46,7 @@ assignability with these coercions applied.
 Type-kind strings (for format support lookup)
 ---------------------------------------------
 Each ``Type`` exposes a ``kind`` property — a lower-cased string identifying
-the type's kind in the type checker's ``CODEC_KINDS`` map.  E.g.
+the type's kind in the ``CODEC_KINDS`` map.  E.g.
 ``TextType().kind == "text"``, ``RecordType(...).kind == "record"``.
 """
 
@@ -64,6 +64,18 @@ from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, reserved_nominal_id
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
 from agnette.agl.modules.ids import ENTRY_ID, RESERVED_ID, ModuleId
+
+#: Codec name -> the ``Type.kind`` strings that codec can encode and decode.
+CODEC_KINDS: Mapping[str, frozenset[str]] = {
+    "text": frozenset({"text"}),
+    "json": frozenset({"json", "record", "enum", "array", "dict", "int", "decimal", "bool"}),
+}
+
+
+def select_codec(kind: str) -> str | None:
+    """Return the codec a type of *kind* defaults to, or ``None`` if no codec supports it."""
+    return next((name for name, kinds in CODEC_KINDS.items() if kind in kinds), None)
+
 
 # ---------------------------------------------------------------------------
 # Primitive types (empty frozen dataclasses)

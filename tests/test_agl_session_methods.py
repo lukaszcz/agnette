@@ -91,7 +91,7 @@ def test_session_values_cannot_be_forged_through_record_update() -> None:
     )
 
 
-def test_session_ask_records_parse_options_and_output_contract_metadata() -> None:
+def test_session_ask_records_the_output_target_and_warns() -> None:
     checked = resolve_and_check_repl_entry(
         "let session = Session::default()\n"
         'let count: int = session.ask("count", format = "json", strict-json = true, '
@@ -108,11 +108,7 @@ def test_session_ask_records_parse_options_and_output_contract_metadata() -> Non
     assert isinstance(count.value, Call)
     assert isinstance(summary.value, Call)
     assert checked.contract_specs[count.value.node_id].target_type.kind == "int"
-    assert checked.contract_specs[count.value.node_id].codec_name == "json"
-    assert checked.contract_specs[count.value.node_id].strict_json is True
     assert checked.contract_specs[summary.value.node_id].target_type == TextType()
-    assert checked.contract_specs[summary.value.node_id].codec_name == "text"
-    assert checked.contract_specs[summary.value.node_id].strict_json is None
     assert len(checked.warnings) == 1
 
 

@@ -260,7 +260,6 @@ def assert_builtin_call_type_parity(
         return tuple(
             (
                 spec.target_type,
-                spec.codec_name,
                 checked.node_types[node_id],
                 spec,
             )
@@ -2708,8 +2707,6 @@ class TestAsk:
         assert isinstance(call, Call)
         spec = r.contract_specs[call.node_id]
         assert spec.target_type == TextType()
-        assert spec.codec_name == "text"
-        assert spec.strict_json is None
 
     def test_ask_with_annotation_int(self) -> None:
         # block must end with trailing expr
@@ -2720,7 +2717,6 @@ class TestAsk:
         assert isinstance(call, Call)
         spec = r.contract_specs[call.node_id]
         assert spec.target_type == IntType()
-        assert spec.codec_name == "json"
 
     def test_ask_with_unit_target_has_no_contract(self) -> None:
         r = resolve_and_check_repl_entry('let result: unit = ask("Q")\nresult')
@@ -2760,8 +2756,7 @@ class TestAsk:
         r = resolve_and_check_repl_entry('let n: int = ask("Q", format = "json")\nn')
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.codec_name == "json"
+        assert r.contract_specs[decl.value.node_id].target_type == IntType()
 
     def test_ask_strict_json_true(self) -> None:
         r = resolve_and_check_repl_entry(
@@ -2769,8 +2764,7 @@ class TestAsk:
         )
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.strict_json is True
+        assert r.contract_specs[decl.value.node_id].target_type == IntType()
 
     def test_ask_strict_json_without_json_codec_raises(self) -> None:
         err = reject_type('let x = ask("Q", strict-json = true)\nx')
@@ -2819,7 +2813,6 @@ class TestAsk:
         decl = r.resolved.program.body.items[1]
         assert isinstance(decl, LetDecl)
         spec = r.contract_specs[decl.value.node_id]
-        assert spec.codec_name == "json"
         assert spec.target_type == r.type_env.get_type("R")
 
 
@@ -2848,8 +2841,7 @@ class TestAskCodecOptions:
         )
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.strict_json is False
+        assert r.contract_specs[decl.value.node_id].target_type == IntType()
 
 
 # ---------------------------------------------------------------------------
@@ -2866,7 +2858,6 @@ class TestAskRequest:
         assert isinstance(call, Call)
         spec = r.contract_specs[call.node_id]
         assert spec.target_type == TextType()
-        assert spec.codec_name == "text"
 
     def test_returns_agent_request_type(self) -> None:
         r = resolve_and_check_repl_entry('let r: AgentRequest = ask-request("Q")\nr')
@@ -2919,7 +2910,6 @@ class TestAskRequest:
         assert isinstance(call, Call)
         spec = r.contract_specs[call.node_id]
         assert spec.target_type == IntType()
-        assert spec.codec_name == "json"
 
     def test_type_argument_leaves_the_result_type_alone(self) -> None:
         r = resolve_and_check_repl_entry('let r: AgentRequest = ask-request::[int]("Q")\nr')
@@ -2938,7 +2928,6 @@ class TestAskRequest:
         assert len(r.contract_specs) == 1
         spec = r.contract_specs[_sole_contract_node_id(r)]
         assert spec.target_type == TextType()
-        assert spec.codec_name == "text"
 
     def test_resolves_agent_request_contract_exactly_once(self) -> None:
         """A single ``ask-request`` call site must not pay the ``AgentRequest``
@@ -3050,8 +3039,7 @@ class TestExec:
         r = resolve_and_check_repl_entry('let x = exec("ls")\nx')
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.structured_exec is True
+        assert r.contract_specs[decl.value.node_id].target_type == _expected_type(r, "ExecResult")
 
     def test_exec_with_text_annotation(self) -> None:
         r = resolve_and_check_repl_entry('let x: text = exec("ls")\nx')
@@ -3059,15 +3047,12 @@ class TestExec:
         assert isinstance(decl, LetDecl)
         spec = r.contract_specs[decl.value.node_id]
         assert spec.target_type == TextType()
-        assert spec.codec_name == "text"
 
     def test_non_final_exec_uses_non_structured_unit_contract(self) -> None:
         r = resolve_and_check_repl_entry('exec("ls")\n()')
         call = r.resolved.program.body.items[0]
         assert isinstance(call, Call)
-        assert r.contract_specs[call.node_id] == OutputContractSpec(
-            UnitType(), "none", None, structured_exec=False
-        )
+        assert r.contract_specs[call.node_id] == OutputContractSpec(UnitType())
 
     def test_non_final_exec_rejects_parse_options(self) -> None:
         reject_type('exec("ls", parse-error-retries = 0)\n()')
@@ -3084,8 +3069,7 @@ class TestExec:
         r = resolve_and_check_repl_entry('let n: int = exec("ls", format = "json")\nn')
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.codec_name == "json"
+        assert r.contract_specs[decl.value.node_id].target_type == IntType()
 
     def test_exec_strict_json(self) -> None:
         r = resolve_and_check_repl_entry(
@@ -3093,8 +3077,7 @@ class TestExec:
         )
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.strict_json is True
+        assert r.contract_specs[decl.value.node_id].target_type == IntType()
 
     def test_exec_parse_error_retries_text_warns(self) -> None:
         r = resolve_and_check_repl_entry('let x: text = exec("ls", parse-error-retries = 0)\nx')
@@ -3224,20 +3207,18 @@ class TestVerbatimLiteralTypingParity:
         assert spec.target_type == _expected_type(verbatim_checked, expected_type)
 
     @pytest.mark.parametrize(
-        ("verbatim_source", "call_source", "expected_type", "structured_exec"),
+        ("verbatim_source", "call_source", "expected_type"),
         (
             pytest.param(
                 "let result = exec $ true\nresult",
                 'let result = exec("true")\nresult',
                 "ExecResult",
-                True,
                 id="exec",
             ),
             pytest.param(
                 "let result = ask $ summarize\nresult",
                 'let result = ask("summarize")\nresult',
                 TextType(),
-                False,
                 id="ask",
             ),
         ),
@@ -3247,21 +3228,17 @@ class TestVerbatimLiteralTypingParity:
         verbatim_source: str,
         call_source: str,
         expected_type: Type | str,
-        structured_exec: bool,
     ) -> None:
         verbatim_checked, _ = assert_builtin_call_type_parity(verbatim_source, call_source)
         node_id = _sole_contract_node_id(verbatim_checked)
         spec = verbatim_checked.contract_specs[node_id]
         assert spec.target_type == _expected_type(verbatim_checked, expected_type)
-        assert spec.structured_exec is structured_exec
 
     def test_exec_statement_discard_matches_call_form(self) -> None:
         verbatim_checked, _ = assert_builtin_call_type_parity("exec $ true\n()", 'exec("true")\n()')
         node_id = _sole_contract_node_id(verbatim_checked)
         assert verbatim_checked.node_types[node_id] == UnitType()
-        assert verbatim_checked.contract_specs[node_id] == OutputContractSpec(
-            UnitType(), "none", None, structured_exec=False
-        )
+        assert verbatim_checked.contract_specs[node_id] == OutputContractSpec(UnitType())
 
     def test_ask_payload_has_no_agent_slot(self) -> None:
         resolve_and_check_repl_entry("ask $ agent = reviewer")
@@ -10534,32 +10511,25 @@ class TestExecSandbox:
 
 
 # ---------------------------------------------------------------------------
-# Fix 3: structured exec rejects parse-shaping options + structured_exec flag
+# Structured exec rejects parse-shaping options
 # ---------------------------------------------------------------------------
 
 
 class TestExecStructured:
-    def test_exec_no_annotation_sets_structured_exec(self) -> None:
+    def test_exec_no_annotation_targets_exec_result(self) -> None:
         r = resolve_and_check_repl_entry('exec("ls")')
-        call = r.resolved.program.body.items[0]
-        assert isinstance(call, Call)
-        spec = r.contract_specs[call.node_id]
-        assert spec.structured_exec is True
-        assert spec.strict_json is None
+        spec = r.contract_specs[_sole_contract_node_id(r)]
+        assert spec.target_type == _expected_type(r, "ExecResult")
 
-    def test_exec_exec_result_annotation_sets_structured_exec(self) -> None:
+    def test_exec_exec_result_annotation_targets_exec_result(self) -> None:
         r = resolve_and_check_repl_entry('let x: ExecResult = exec("ls")\nx')
-        decl = r.resolved.program.body.items[0]
-        assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.structured_exec is True
+        spec = r.contract_specs[_sole_contract_node_id(r)]
+        assert spec.target_type == _expected_type(r, "ExecResult")
 
-    def test_exec_text_annotation_not_structured(self) -> None:
+    def test_exec_text_annotation_targets_text(self) -> None:
         r = resolve_and_check_repl_entry('let x: text = exec("ls")\nx')
-        decl = r.resolved.program.body.items[0]
-        assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.structured_exec is False
+        spec = r.contract_specs[_sole_contract_node_id(r)]
+        assert spec.target_type == TextType()
 
     def test_exec_structured_format_rejected(self) -> None:
         err = reject_type('exec("ls", format = "json")')
@@ -10573,20 +10543,10 @@ class TestExecStructured:
         err = reject_type('exec("ls", parse-error-retries = 0)')
         assert "ExecResult" in str(err) or "parse-error-retries" in str(err).lower()
 
-    def test_exec_parsed_form_has_no_structured_exec(self) -> None:
+    def test_exec_parsed_form_targets_the_annotation(self) -> None:
         r = resolve_and_check_repl_entry('let n: int = exec("ls", format = "json")\nn')
-        decl = r.resolved.program.body.items[0]
-        assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.structured_exec is False
-        assert spec.codec_name == "json"
-
-    def test_exec_result_contract_spec(self) -> None:
-        r = resolve_and_check_repl_entry('exec("ls")')
-        call = r.resolved.program.body.items[0]
-        assert isinstance(call, Call)
-        spec = r.contract_specs[call.node_id]
-        assert spec.structured_exec is True
+        spec = r.contract_specs[_sole_contract_node_id(r)]
+        assert spec.target_type == IntType()
 
 
 # ---------------------------------------------------------------------------
@@ -11538,7 +11498,6 @@ class TestGenerics:
         )
         assert len(result.contract_specs) == 2
         assert all(spec.target_type == IntType() for spec in result.contract_specs.values())
-        assert all(spec.codec_name == "json" for spec in result.contract_specs.values())
 
     def test_deferred_builtin_contracts_inside_generic_constructor_materialize_concrete_types(
         self,
@@ -11552,9 +11511,9 @@ class TestGenerics:
             'request = ask-request("request"))\n'
             "bundle"
         )
-        assert {(spec.target_type, spec.codec_name) for spec in result.contract_specs.values()} == {
-            (IntType(), "json"),
-            (TextType(), "text"),
+        assert {spec.target_type for spec in result.contract_specs.values()} == {
+            IntType(),
+            TextType(),
         }
 
     def test_later_solved_builtin_target_rejects_unserializable_type(self) -> None:
@@ -14222,7 +14181,6 @@ class TestBuiltinCallInGenericSlot:
         r = resolve_and_check_repl_entry('print <| exec "echo hi"')
         node_id = _sole_contract_node_id(r)
         assert r.contract_specs[node_id].target_type == _expected_type(r, "ExecResult")
-        assert r.contract_specs[node_id].structured_exec is True
 
     def test_pipe_into_print_ask(self) -> None:
         r = resolve_and_check_repl_entry('print <| ask "hi"')

@@ -147,9 +147,7 @@ def test_edited_unmarked_library_capture_reuses_only_its_checked_version(tmp_pat
     assert not old_functions & reused.functions.keys()
     assert not old_symbols & reused.symbols.keys()
     assert not old_nominals & reused.nominals.keys()
-    assert reused.contracts and not previous.contracts.keys() & reused.contracts.keys()
-    assert reused.target_contracts
-    assert not previous.target_contracts.keys() & reused.target_contracts.keys()
+    assert any(descriptor.target is not None for descriptor in reused.type_descriptors.values())
     modules = dict(compiled.checked.modules)
     modules[worker] = replace(modules[worker])
     pristine = lower_repl_program(
@@ -160,8 +158,7 @@ def test_edited_unmarked_library_capture_reuses_only_its_checked_version(tmp_pat
     assert reused.functions == pristine.functions
     assert reused.symbols == pristine.symbols
     assert reused.nominals == pristine.nominals
-    assert reused.contracts == pristine.contracts
-    assert reused.target_contracts == pristine.target_contracts
+    assert reused.type_descriptors == pristine.type_descriptors
     interp = IrInterpreter(reused)
     interp.run()
     assert interp.module_initializer_values[reused.entry_module][-1] == IntValue(42)
@@ -191,7 +188,7 @@ def test_cached_library_functions_contracts_defaults_and_mutables_are_independen
     second = lower_repl_program(compiled, image=LinkImage(), source_text=source).program
     worker = ModuleId(("worker",))
     assert first.modules[worker] is second.modules[worker]
-    assert first.contracts and first.contracts == second.contracts
+    assert first.type_descriptors and first.type_descriptors == second.type_descriptors
     assert first.functions == second.functions
     assert first.sources == second.sources
     assert first.nominals == second.nominals

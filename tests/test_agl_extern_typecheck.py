@@ -474,7 +474,7 @@ class TestExternProvenanceFinalization:
         )
         (specs,) = cp.target_contract_specs.values()
         (spec,) = specs
-        assert (spec.target_type, spec.codec_name) == (IntType(), "json")
+        assert spec.target_type == IntType()
 
     def test_failed_region_rolls_back_extern_provenance_before_checker_reuse(self) -> None:
         # Direct resolve_program_ast bypass, not resolve_and_check_entry: see

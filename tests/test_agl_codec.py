@@ -45,6 +45,7 @@ from agnette.agl.ir.contracts import (
     ScalarKind,
     TextContractRequest,
     VariantDecode,
+    build_format_instructions,
 )
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.program import ValueDescriptors
@@ -94,7 +95,6 @@ from agnette.agl.syntax.nodes import (
     TemplateSegment,
 )
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.type_schema import build_format_instructions
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import (
@@ -226,7 +226,6 @@ def _parse_typed(
     table = table if table is not None else _DEFAULT_TABLE
     decode_plan = build_decode_schema(typ, table)
     contract = JsonContractRequest(
-        strict_json=None,
         json_schema=json.dumps(
             schema if schema is not None else derive_schema(typ, table), sort_keys=True
         ),

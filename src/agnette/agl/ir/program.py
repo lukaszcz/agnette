@@ -22,13 +22,8 @@ from dataclasses import dataclass, field
 
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS, BuiltinNominals
 from agnette.agl.ir.builtin_vars import BuiltinVarKey
-from agnette.agl.ir.contracts import (
-    ContractRequest,
-    ExceptionFieldEncode,
-    ParamDecoder,
-    TargetContractRequest,
-)
-from agnette.agl.ir.ids import ContractId, FunctionId, NominalId, SourceId, SymbolId
+from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder, TypeDescriptor
+from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import IrExpr, IrFunctionParam
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
 from agnette.agl.modules.ids import ModuleId, spell_scope_path
@@ -267,7 +262,7 @@ class ExternFunctionBody:
                           module's companion, then the boundary walkers pass encoded
                           arguments positionally.
     ``target_count``    — number of target type parameters; every direct call leads
-                          with that many ``IrContract`` operands before the declared
+                          with that many ``IrTypeDescriptor`` operands before the declared
                           parameters' arguments, and the companion receives them first.
                           Its value occurrences always eta-expand around a direct call,
                           so its raw closure is bound but never loaded or called
@@ -429,9 +424,9 @@ class ExecutableProgram:
         retained to anchor host-value decode diagnostics in their source file.
       ``engine_decoders`` — every engine setting -> its host-value decoder onto the
         standard identity, honoring the loaded ``builtin`` declarations' spellings.
-      ``contracts`` — ask/exec output contracts, keyed by ``ContractId``.
-      ``target_contracts`` — type-directed extern target contracts, which
-        ``IrContract`` operands name; they share the ``ContractId`` space.
+      ``type_descriptors`` — one ``TypeDescriptor`` per type the program uses as an
+        ask, exec, decoding-cast or extern target, keyed by ``DescriptorId``; ``IrTypeDescriptor``
+        operands name them.
       ``builtin_nominals`` — bare built-in type name -> the ``NominalId`` a
         host mints for it (see ``agnette.agl.ir.builtin_nominals``), built during
         lowering from the program's ``builtin`` declarations. Defaults to
@@ -477,8 +472,7 @@ class ExecutableProgram:
     param_decoders: dict[HostParamKey, ParamDecoder] = field(default_factory=dict)
     engine_decoders: dict[str, ParamDecoder] = field(default_factory=dict)
     param_spans: Mapping[HostParamKey, object] = field(default_factory=dict)
-    contracts: dict["ContractId", "ContractRequest"] = field(default_factory=dict)
-    target_contracts: dict["ContractId", TargetContractRequest] = field(default_factory=dict)
+    type_descriptors: dict[DescriptorId, TypeDescriptor] = field(default_factory=dict)
     builtin_nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
     builtin_var_declarations: frozenset[BuiltinVarKey] = frozenset()
     exception_field_encodes: dict[NominalId, tuple[ExceptionFieldEncode, ...]] = field(

@@ -7,27 +7,25 @@ type and records one strict JSON contract spec per target parameter, in
 declaration order: a call and a declared partial application at the ``Call``
 node, a reference and a member partial application at the ``VarRef`` or
 ``FieldAccess`` naming the extern. Lowering turns each occurrence's contracts
-into leading ``IrContract`` operands of the extern call, which evaluate to
-opaque ``ContractValue``s the companion receives as ``agl.TypeContract``s.
+into leading ``IrTypeDescriptor`` operands of the extern call, which evaluate to
+opaque ``DescriptorValue``s the companion receives as ``agl.TypeContract``s.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
-from dataclasses import fields, is_dataclass
 from pathlib import Path
 
 import pytest
 
 from agnette.agl.ir.contracts import TypeNode, TypeNodeKind, TypeNodeRef, TypeTree, TypeTreeEntry
-from agnette.agl.ir.ids import ContractId, FunctionId
+from agnette.agl.ir.ids import DescriptorId, FunctionId
 from agnette.agl.ir.nodes import (
     IrConstInt,
     IrConstText,
-    IrContract,
     IrDirectCall,
     IrLoad,
+    IrTypeDescriptor,
     UseDefault,
 )
 from agnette.agl.ir.program import ExecutableProgram, ExternFunctionBody
@@ -66,6 +64,7 @@ from tests.agl.ir_harness import (
     evaluate_ir_with_externs,
     lower_extern_program,
     make_graph_from_files,
+    program_nodes,
     write_companion_file,
 )
 from tests.agl.module_graph import resolve_and_check_inline_program_ast
@@ -146,7 +145,6 @@ def _only_targets(checked: CheckedModule) -> tuple[Type, ...]:
 
 def _targets(checked: CheckedModule, node_id: int) -> tuple[Type, ...]:
     specs = checked.target_contract_specs[node_id]
-    assert all(spec == OutputContractSpec(spec.target_type, "json", True) for spec in specs)
     return tuple(spec.target_type for spec in specs)
 
 
@@ -216,9 +214,7 @@ class TestDirectCallResolution:
 
     def test_assignment_target(self) -> None:
         checked = _check(_QUERY + 'var count: int = 0\ncount := query("q")\ncount')
-        assert list(checked.target_contract_specs.values()) == [
-            (OutputContractSpec(IntType(), "json", True),)
-        ]
+        assert list(checked.target_contract_specs.values()) == [(OutputContractSpec(IntType()),)]
 
     def test_parameter_type(self) -> None:
         checked = _check(_QUERY + 'def use(flag: bool) -> bool = flag\nuse(query("q"))')
@@ -583,7 +579,7 @@ class TestInventory:
     def test_type_directed_extern_records_a_target_contract(self) -> None:
         checked = _check(_QUERY + 'let answer: int = query("q")\nanswer')
         (spec,) = checked.target_contract_specs[_let_call(checked, "answer")]
-        assert (spec.codec_name, spec.target_type) == ("json", IntType())
+        assert spec.target_type == IntType()
         assert checked.contract_specs == {}
 
     def test_ordinary_extern_records_no_target_contract(self) -> None:
@@ -615,27 +611,6 @@ _BOX = (
 )
 
 
-def _ir_nodes(node: object) -> Iterator[object]:
-    """Yield *node* and every IR node reachable through its dataclass fields."""
-    yield node
-    children: tuple[object, ...]
-    if isinstance(node, tuple):
-        children = node
-    elif is_dataclass(node) and not isinstance(node, type):
-        children = tuple(getattr(node, field.name) for field in fields(node))
-    else:
-        return
-    for child in children:
-        yield from _ir_nodes(child)
-
-
-def _program_nodes(program: ExecutableProgram) -> Iterator[object]:
-    for module in program.modules.values():
-        yield from _ir_nodes(module.initializers)
-    for function in program.functions.values():
-        yield from _ir_nodes(function.impl)
-
-
 def _extern_id(program: ExecutableProgram, name: str) -> FunctionId:
     (function_id,) = (
         function_id
@@ -655,25 +630,25 @@ def _extern_calls(program: ExecutableProgram, name: str) -> list[IrDirectCall]:
     """Return every direct call to extern *name*, in no particular order."""
     function_id = _extern_id(program, name)
     return [
-        node
-        for node in _program_nodes(program)
-        if isinstance(node, IrDirectCall) and node.function_id == function_id
+        node for node in program_nodes(program, IrDirectCall) if node.function_id == function_id
     ]
 
 
 def _leading_contracts(program: ExecutableProgram, call: IrDirectCall) -> list[str]:
     """Return the target labels of *call*'s leading contracts, checking each is registered."""
     count = _extern_body(program, call.function_id).target_count
-    assert not any(isinstance(operand, IrContract) for operand in call.arguments[count:])
+    assert not any(isinstance(operand, IrTypeDescriptor) for operand in call.arguments[count:])
     labels: list[str] = []
     for operand in call.arguments[:count]:
-        assert isinstance(operand, IrContract)
-        labels.append(program.target_contracts[operand.contract_id].target_type_label)
+        assert isinstance(operand, IrTypeDescriptor)
+        descriptor = program.type_descriptors[operand.descriptor_id]
+        assert descriptor.target is not None
+        labels.append(descriptor.label)
     return labels
 
 
-def _contract_ids(program: ExecutableProgram) -> list[ContractId]:
-    return [node.contract_id for node in _program_nodes(program) if isinstance(node, IrContract)]
+def _descriptor_ids(program: ExecutableProgram) -> list[DescriptorId]:
+    return [node.descriptor_id for node in program_nodes(program, IrTypeDescriptor)]
 
 
 def _lower(source: str, tmp_path: Path) -> ExecutableProgram:
@@ -708,15 +683,15 @@ class TestTargetLowering:
         (call,) = _extern_calls(program, "pick")
         assert _leading_contracts(program, call) == ["text", "bool"]
 
-    def test_each_occurrence_registers_its_own_contract(self, tmp_path: Path) -> None:
+    def test_each_target_type_registers_its_descriptor(self, tmp_path: Path) -> None:
         program = _lower(_QUERY + 'let a: int = query("q")\nlet b: text = query("q")\nb', tmp_path)
         calls = _extern_calls(program, "query")
         assert sorted(label for call in calls for label in _leading_contracts(program, call)) == [
             "int",
             "text",
         ]
-        ids = _contract_ids(program)
-        assert len(ids) == len(set(ids)) == 2
+        ids = _descriptor_ids(program)
+        assert len(ids) == len(set(ids)) == 2  # one entry per distinct target type
 
     def test_omitted_argument_keeps_its_declared_default_slot(self, tmp_path: Path) -> None:
         program = _lower(
@@ -764,7 +739,7 @@ class TestTargetLowering:
         (call,) = _extern_calls(program, "query")
         assert _leading_contracts(program, call) == ["int"]
         assert isinstance(call.arguments[1], IrLoad)
-        assert len(_contract_ids(program)) == 1
+        assert len(_descriptor_ids(program)) == 1
 
     def test_qualified_method_reference(self, tmp_path: Path) -> None:
         program = _lower(
@@ -787,7 +762,7 @@ class TestTargetLowering:
         (call,) = _extern_calls(program, "classify")
         assert _leading_contracts(program, call) == ["int"]
         assert len(call.arguments) == 3
-        assert len(_contract_ids(program)) == 1
+        assert len(_descriptor_ids(program)) == 1
 
     def test_member_partial_application(self, tmp_path: Path) -> None:
         program = _lower(_BOX + 'let rate-box = box.rate::[int](?)\nrate-box("q")', tmp_path)
@@ -803,7 +778,7 @@ class TestTargetLowering:
         )
         (call,) = _extern_calls(program, "same")
         assert len(call.arguments) == 1
-        assert _contract_ids(program) == []
+        assert _descriptor_ids(program) == []
 
 
 # ---------------------------------------------------------------------------
@@ -843,11 +818,14 @@ class TestContractDelivery:
         assert contract.startswith("contract:text#")
         assert (receiver, question) == ("self", "q")
 
-    def test_occurrences_deliver_distinct_contracts(self, tmp_path: Path) -> None:
+    def test_occurrences_of_one_type_share_a_contract(self, tmp_path: Path) -> None:
         bindings = self._run(
-            _QUERY + 'let a: text = query("q")\nlet b: text = query("q")\nb', tmp_path
+            _QUERY
+            + 'let a: text = query("q")\nlet b: text = query("q")\nlet c: int = query("q")\nb',
+            tmp_path,
         )
-        assert bindings["a"] != bindings["b"]
+        assert bindings["a"] == bindings["b"]
+        assert bindings["a"] != bindings["c"]
 
     def test_reference_delivers_one_contract_per_occurrence(self, tmp_path: Path) -> None:
         bindings = self._run(
@@ -884,8 +862,10 @@ def _tree(program: ExecutableProgram, name: str = "query") -> TypeTree:
     """Return the type tree of the single target contract of extern *name*'s single call."""
     (call,) = _extern_calls(program, name)
     operand = call.arguments[0]
-    assert isinstance(operand, IrContract)
-    return program.target_contracts[operand.contract_id].type_tree
+    assert isinstance(operand, IrTypeDescriptor)
+    target = program.type_descriptors[operand.descriptor_id].target
+    assert target is not None
+    return target.type_tree
 
 
 def _body(tree: TypeTree, entry: TypeTreeEntry) -> TypeNode:
@@ -1049,7 +1029,7 @@ class TestContractTypeTree:
         assert [field.node for field in node.fields] == [TypeNodeRef("Tree")] * 2
         assert _schema(root) == {"type": "array", "items": {"$ref": "#/$defs/Tree"}}
 
-    def test_only_type_directed_contracts_are_target_contracts(self, tmp_path: Path) -> None:
+    def test_extern_and_ask_targets_of_one_type_share_a_descriptor(self, tmp_path: Path) -> None:
         program = _lower(
             _QUERY + 'let answer: int = query("q")\n'
             'let agent = AgentCommand("worker")\n'
@@ -1058,10 +1038,9 @@ class TestContractTypeTree:
         )
         (call,) = _extern_calls(program, "query")
         operand = call.arguments[0]
-        assert isinstance(operand, IrContract)
-        assert set(program.target_contracts) == {operand.contract_id}
-        assert len(program.contracts) == 1
-        assert operand.contract_id not in program.contracts
+        assert isinstance(operand, IrTypeDescriptor)
+        assert [d.label for d in program.type_descriptors.values()] == ["int"]
+        assert set(program.type_descriptors) == {operand.descriptor_id}
 
     def test_inline_member_fields_carry_docs(self, tmp_path: Path) -> None:
         program = _lower(

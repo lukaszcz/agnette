@@ -13,7 +13,6 @@ Dispatch uses structural ``match`` with a final ``assert_never`` arm.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -26,17 +25,13 @@ from agnette.agl.ir.builtin_nominals import (
 )
 from agnette.agl.ir.builtin_vars import builtin_var_key
 from agnette.agl.ir.contracts import (
-    ContractRequest,
     ConversionFailureMode,
     ExceptionFieldEncode,
-    JsonContractRequest,
-    TargetContractRequest,
-    TextContractRequest,
-    UnitContractRequest,
+    TypeDescriptor,
 )
 from agnette.agl.ir.ids import (
     HOST_SOURCE_ID,
-    ContractId,
+    DescriptorId,
     FunctionId,
     Location,
     NominalId,
@@ -69,9 +64,9 @@ from agnette.agl.ir.nodes import (
     IrConstUnit,
     IrContains,
     IrContinue,
-    IrContract,
     IrConvert,
     IrCopyValue,
+    IrDecode,
     IrDirectCall,
     IrExec,
     IrExpr,
@@ -119,6 +114,7 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
+    IrTypeDescriptor,
     IrUpdateRecord,
     UseDefault,
 )
@@ -143,7 +139,13 @@ from agnette.agl.ir.program import (
 )
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
 from agnette.agl.lower.coercions import compile_coercion
-from agnette.agl.lower.conversions import RecipeCastKind, compile_recipe
+from agnette.agl.lower.conversions import (
+    ConversionCastKind,
+    DecodingConversion,
+    TotalConversion,
+    plan_conversion,
+)
+from agnette.agl.lower.descriptors import build_type_descriptor, descriptor_id, merge_descriptors
 from agnette.agl.lower.nominal_descriptors import nominal_descriptor
 from agnette.agl.matchcompile import (
     BoolConstructor,
@@ -198,7 +200,6 @@ from agnette.agl.semantics.types import (
     RecordType,
     TextType,
     Type,
-    UnitType,
 )
 from agnette.agl.semantics.values import BoolValue
 from agnette.agl.syntax.nodes import (
@@ -274,15 +275,9 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.resources import ResourceError, resolve_resource, resource_path
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.type_schema import (
-    build_format_instructions,
-    derive_schema_and_decode,
-    derive_schema_and_tree,
-)
 from agnette.agl.typecheck.env import (
     CheckedModule,
     FunctionSignature,
-    OutputContractSpec,
     PartialCallSpec,
 )
 from agnette.util.graph import toposort
@@ -443,7 +438,6 @@ class InitializerOrigin:
 class _ModuleAllocation:
     next_sym: int
     next_fn: int
-    next_contract: int
 
 
 @dataclass
@@ -451,7 +445,6 @@ class _LinkState:
     next_sym: int = 0
     next_fn: int = 0
     next_source: int = 0
-    next_contract: int = 0
     module_allocations: dict[int, _ModuleAllocation] = field(default_factory=dict)
     decl_to_sym: dict[int, SymbolId] = field(default_factory=dict)
     fn_node_to_sym: dict[int, SymbolId] = field(default_factory=dict)
@@ -472,8 +465,7 @@ class _LinkState:
     field_defaults: dict[NominalId, tuple[IrExpr | None, ...]] = field(default_factory=dict)
     builtin_nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
     sources: dict[SourceId, SourceFile] = field(default_factory=dict)
-    contracts: dict[ContractId, ContractRequest] = field(default_factory=dict)
-    target_contracts: dict[ContractId, TargetContractRequest] = field(default_factory=dict)
+    type_descriptors: dict[DescriptorId, TypeDescriptor] = field(default_factory=dict)
     exception_field_encodes: dict[NominalId, tuple[ExceptionFieldEncode, ...]] = field(
         default_factory=dict
     )
@@ -498,7 +490,6 @@ class _LinkState:
             next_sym=self.next_sym,
             next_fn=self.next_fn,
             next_source=self.next_source,
-            next_contract=self.next_contract,
             module_allocations={
                 key: replace(value) for key, value in self.module_allocations.items()
             },
@@ -511,8 +502,7 @@ class _LinkState:
             field_defaults=dict(self.field_defaults),
             builtin_nominals=self.builtin_nominals,
             sources=dict(self.sources),
-            contracts=dict(self.contracts),
-            target_contracts=dict(self.target_contracts),
+            type_descriptors=dict(self.type_descriptors),
             exception_field_encodes=dict(self.exception_field_encodes),
             initializer_origins=dict(self.initializer_origins),
         )
@@ -576,6 +566,8 @@ class _BuiltinOperands:
     target_type: Type | None = None
     path: str | None = None
     parse_error_retries: IrExpr | None = None
+    format: IrExpr | None = None
+    strict_json: IrExpr | None = None
 
     @property
     def subject(self) -> IrExpr:
@@ -646,7 +638,7 @@ class _Lowerer:
         seed = checked.resolved.program.node_id << 32
         self._allocation = (
             link.module_allocations.setdefault(
-                checked.resolved.program.node_id, _ModuleAllocation(seed, seed, seed)
+                checked.resolved.program.node_id, _ModuleAllocation(seed, seed)
             )
             if stable_ids
             else link
@@ -657,6 +649,10 @@ class _Lowerer:
         # lowering pass added (mirrors how ``lowerer.resources`` feeds
         # ``module_cache.capture``).
         self.field_defaults: dict[NominalId, tuple[IrExpr | None, ...]] = {}
+        # This module's own descriptor-table entries, captured like ``field_defaults``,
+        # and the memo mapping each target type to its entry.
+        self.type_descriptors: dict[DescriptorId, TypeDescriptor] = {}
+        self._descriptor_ids: dict[Type, DescriptorId] = {}
         self._module_id = module_id
         self._source_id = source_id
         self._source_text = normalize_newlines(source_text)
@@ -808,58 +804,41 @@ class _Lowerer:
         self._allocation.next_fn += 1
         return fn_id
 
-    def _next_contract_id(self) -> ContractId:
-        """Allocate a fresh ``ContractId``, shared by output and target contracts."""
-        cid = ContractId(self._allocation.next_contract)
-        self._allocation.next_contract += 1
-        return cid
+    def _descriptor_operand(self, target: Type, span: SourceSpan) -> IrTypeDescriptor:
+        """Return an operand reading *target*'s program-table descriptor, registering it once."""
+        key = self._descriptor_ids.get(target)
+        if key is None:
+            descriptor = build_type_descriptor(target, self._type_table)
+            key = descriptor_id(descriptor)
+            entry = {key: descriptor}
+            merge_descriptors(self._link.type_descriptors, entry)
+            merge_descriptors(self.type_descriptors, entry)
+            self._descriptor_ids[target] = key
+        return IrTypeDescriptor(location=self._loc(span), descriptor_id=key)
 
-    def _alloc_contract(self, request: ContractRequest) -> ContractId:
-        """Allocate a fresh ContractId and register the ContractRequest."""
-        cid = self._next_contract_id()
-        self._link.contracts[cid] = request
-        return cid
+    def _output_operands(
+        self,
+        target: Type,
+        format_operand: IrExpr | None,
+        strict_json: IrExpr | None,
+        span: SourceSpan,
+    ) -> tuple[IrTypeDescriptor, IrExpr, IrExpr | None]:
+        """Lower an ask/exec call's ``descriptor``, ``format`` and ``strict_json`` operands.
 
-    def _contract_request_for_spec(self, node_id: int, *, structured_exec: bool) -> ContractRequest:
-        """Build the typeless contract request for node *node_id*'s checked output contract.
-
-        A unit target maps to ``UnitContractRequest`` whatever the spec's codec name says.
+        The checker accepts only literal ``format`` and ``strict-json`` options, so the
+        operands are those literals as written: an omitted ``format`` is ``""`` (the
+        target's own codec) and an omitted ``strict-json`` is absent (the evaluator default).
         """
-        spec = self._checked.contract_specs[node_id]
-        target = spec.target_type
-        if isinstance(target, UnitType):
-            return UnitContractRequest()
-        if spec.codec_name == "json":
-            schema, decode_plan = derive_schema_and_decode(target, self._type_table)
-            return JsonContractRequest(
-                strict_json=spec.strict_json,
-                json_schema=json.dumps(schema),
-                decode=decode_plan.root,
-                target_type_label=repr(target),
-                structured_exec=structured_exec,
-                format_instructions=build_format_instructions(schema),
-                defs=decode_plan.defs,
-            )
-        return TextContractRequest(target_type_label=repr(target), structured_exec=structured_exec)
-
-    def _alloc_target_contract(self, spec: OutputContractSpec) -> ContractId:
-        """Register a type-directed extern's target contract, carrying its type tree."""
-        schema, tree = derive_schema_and_tree(spec.target_type, self._type_table)
-        cid = self._next_contract_id()
-        self._link.target_contracts[cid] = TargetContractRequest(
-            target_type_label=repr(spec.target_type),
-            json_schema=json.dumps(schema),
-            type_tree=tree,
+        return (
+            self._descriptor_operand(target, span),
+            format_operand or IrConstText(location=self._loc(span), value=""),
+            strict_json,
         )
-        return cid
 
-    def _target_contracts(self, node_id: int, span: SourceSpan) -> tuple[IrContract, ...]:
-        """Register and lower an extern occurrence's target contracts; empty for any other."""
+    def _target_descriptors(self, node_id: int, span: SourceSpan) -> tuple[IrTypeDescriptor, ...]:
+        """Lower an extern occurrence's target parameters to descriptor operands; else empty."""
         return tuple(
-            IrContract(
-                location=self._loc(span),
-                contract_id=self._alloc_target_contract(spec),
-            )
+            self._descriptor_operand(spec.target_type, span)
             for spec in self._checked.target_contract_specs.get(node_id, ())
         )
 
@@ -1572,7 +1551,7 @@ class _Lowerer:
                         source_label=repr(source_type),
                         target_label=repr(spec.target_type),
                     )
-                return self._lower_recipe_convert(
+                return self._lower_conversion(
                     inner,
                     source_type,
                     spec.target_type,
@@ -2441,6 +2420,8 @@ class _Lowerer:
                 sandbox=self._lower_optional(named.get("sandbox")),
                 target_type=self._node_type(call_node.node_id),
                 parse_error_retries=self._lower_optional(named.get("parse-error-retries")),
+                format=self._lower_optional(named.get("format")),
+                strict_json=self._lower_optional(named.get("strict-json")),
             )
         if receiver is None:
             return operands
@@ -2513,7 +2494,6 @@ class _Lowerer:
                 if session is None and operands.agent is None:
                     session = IrSessionDefault(location=loc, env=self._default_environ_operand(loc))
                 return self._lower_ask_operands(
-                    node_id=node_id,
                     span=span,
                     prompt=operands.subject,
                     target_type=cast(Type, operands.target_type),
@@ -2523,11 +2503,12 @@ class _Lowerer:
                     sandbox=operands.sandbox,
                     env=operands.env,
                     parse_error_retries=operands.parse_error_retries,
+                    format=operands.format,
+                    strict_json=operands.strict_json,
                 )
 
             case BuiltinKind.ASK_REQUEST:
                 return self._lower_ask_operands(
-                    node_id=node_id,
                     span=span,
                     prompt=operands.subject,
                     # The request's own result is always AgentRequest; its
@@ -2539,6 +2520,8 @@ class _Lowerer:
                     sandbox=operands.sandbox,
                     env=None,
                     parse_error_retries=operands.parse_error_retries,
+                    format=operands.format,
+                    strict_json=operands.strict_json,
                 )
 
             case BuiltinKind.EXEC:
@@ -2558,6 +2541,8 @@ class _Lowerer:
                         if operands.parse_error_retries is None
                         else operands.parse_error_retries
                     ),
+                    format=operands.format,
+                    strict_json=operands.strict_json,
                 )
 
             case BuiltinStaticKind.SESSION_OPEN:
@@ -2601,7 +2586,7 @@ class _Lowerer:
             )
         )
 
-    def _lower_recipe_convert(
+    def _lower_conversion(
         self,
         value_ir: IrExpr,
         source_type: Type,
@@ -2611,19 +2596,37 @@ class _Lowerer:
         *,
         failure_mode: ConversionFailureMode,
     ) -> IrExpr:
-        """Compile *kind*'s recipe and wrap *value_ir* in an ``IrConvert``.
+        """Plan *kind*'s conversion and wrap *value_ir* in an ``IrConvert`` or ``IrDecode``.
 
         Shared by ``as``/``as?`` and ``std/value::parse``/``try-parse``: all
         four run the same typeless conversion machinery and differ only in
         what a fallible failure does at runtime (*failure_mode*). A nominal
         downcast never reaches here, nor does a checker-rejected cast.
         """
-        recipe = compile_recipe(
-            source_type, target_type, cast(RecipeCastKind, kind), self._type_table
+        plan = plan_conversion(
+            source_type, target_type, cast(ConversionCastKind, kind), self._type_table
         )
-        return IrConvert(
-            location=self._loc(span), value=value_ir, recipe=recipe, failure_mode=failure_mode
-        )
+        match plan:
+            case TotalConversion():
+                return IrConvert(
+                    location=self._loc(span),
+                    value=value_ir,
+                    conversion=plan.conversion,
+                    source_label=plan.source_label,
+                    target_label=plan.target_label,
+                    failure_mode=failure_mode,
+                )
+            case DecodingConversion():
+                return IrDecode(
+                    location=self._loc(span),
+                    value=value_ir,
+                    descriptor=self._descriptor_operand(plan.target, span),
+                    source=plan.source,
+                    source_label=plan.source_label,
+                    failure_mode=failure_mode,
+                )
+            case _ as unreachable:  # pragma: no cover
+                assert_never(unreachable)
 
     def _lower_parse_call(self, node_id: int, value: IrExpr, span: "SourceSpan") -> IrExpr:
         """Lower ``std/value::parse[T](value)`` from its recorded ``CastSpec``;
@@ -2633,7 +2636,7 @@ class _Lowerer:
         spec = self._checked.cast_specs[node_id]
         if spec.kind is CastKind.TOTAL_NOOP:
             return value
-        return self._lower_recipe_convert(
+        return self._lower_conversion(
             value,
             TextType(),
             spec.target_type,
@@ -2790,7 +2793,7 @@ class _Lowerer:
         return IrDirectCall(
             location=self._loc(span),
             function_id=function_id,
-            arguments=(*self._target_contracts(occurrence, span), *arguments),
+            arguments=(*self._target_descriptors(occurrence, span), *arguments),
         )
 
     def _lower_direct_call(
@@ -3545,7 +3548,6 @@ class _Lowerer:
     def _lower_ask_operands(
         self,
         *,
-        node_id: int,
         span: SourceSpan,
         prompt: IrExpr,
         target_type: Type,
@@ -3555,15 +3557,14 @@ class _Lowerer:
         sandbox: IrExpr | None,
         env: IrExpr | None,
         parse_error_retries: IrExpr | None,
+        format: IrExpr | None,
+        strict_json: IrExpr | None,
     ) -> IrExpr:
         """Build an ask operation from already-lowered direct or closure operands."""
         loc = self._loc(span)
-        contract_req: ContractRequest = (
-            UnitContractRequest()
-            if isinstance(target_type, UnitType)
-            else self._contract_request_for_spec(node_id, structured_exec=False)
+        descriptor, format_operand, strict_json = self._output_operands(
+            target_type, format, strict_json, span
         )
-        contract_id = self._alloc_contract(contract_req)
 
         def selected_env() -> IrExpr:
             return env or self._default_environ_operand(loc)
@@ -3579,7 +3580,9 @@ class _Lowerer:
                 location=loc,
                 agent=selected_agent,
                 prompt=prompt,
-                contract_id=contract_id,
+                descriptor=descriptor,
+                format=format_operand,
+                strict_json=strict_json,
                 parse_error_retries=retries,
                 sandbox=sandbox,
             )
@@ -3590,14 +3593,18 @@ class _Lowerer:
                 location=loc,
                 session=session,
                 prompt=prompt,
-                contract_id=contract_id,
+                descriptor=descriptor,
+                format=format_operand,
+                strict_json=strict_json,
                 parse_error_retries=retries,
             )
         return IrAsk(
             location=loc,
             agent=cast(IrExpr, agent),
             prompt=prompt,
-            contract_id=contract_id,
+            descriptor=descriptor,
+            format=format_operand,
+            strict_json=strict_json,
             parse_error_retries=retries,
             sandbox=sandbox,
             env=selected_env(),
@@ -3630,10 +3637,12 @@ class _Lowerer:
         timeout: IrExpr,
         sandbox: IrExpr,
         parse_error_retries: IrExpr,
+        format: IrExpr | None,
+        strict_json: IrExpr | None,
     ) -> IrExec:
         """Build an exec operation from already-lowered direct or closure operands."""
-        contract_req = self._contract_request_for_spec(
-            node_id, structured_exec=self._checked.contract_specs[node_id].structured_exec
+        descriptor, format_operand, strict_json = self._output_operands(
+            self._checked.contract_specs[node_id].target_type, format, strict_json, span
         )
         return IrExec(
             location=self._loc(span),
@@ -3641,7 +3650,9 @@ class _Lowerer:
             env=env,
             cwd=cwd,
             timeout=timeout,
-            contract_id=self._alloc_contract(contract_req),
+            descriptor=descriptor,
+            format=format_operand,
+            strict_json=strict_json,
             parse_error_retries=parse_error_retries,
             sandbox=sandbox,
         )

@@ -3677,7 +3677,7 @@ class _Checker:
             check_schema_compilable(self, target, span, use="an extern target type")
         if targets:
             self._record_target_contract_specs(
-                node_id, tuple(OutputContractSpec(target, "json", True) for target in targets)
+                node_id, tuple(OutputContractSpec(target) for target in targets)
             )
 
     def _finalize_extern_call_obligation(self, obligation: PendingExternCallObligation) -> None:

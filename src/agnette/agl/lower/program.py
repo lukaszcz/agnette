@@ -483,6 +483,7 @@ def lower_program(
                 seed,
                 seed + (1 << 32),
                 dict(lowerer.field_defaults),
+                dict(lowerer.type_descriptors),
             )
             if session_cache:
                 module_cache.save_session(cm, key, artifact, link)
@@ -600,8 +601,7 @@ def lower_program(
                 {mid: checked_module.resolved for mid, checked_module in checked.modules.items()}
             )
         ),
-        contracts=dict(link.contracts),
-        target_contracts=dict(link.target_contracts),
+        type_descriptors=dict(link.type_descriptors),
         builtin_nominals=link.builtin_nominals,
         builtin_var_declarations=builtin_var_declarations,
         exception_field_encodes=dict(link.exception_field_encodes),

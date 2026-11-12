@@ -4,22 +4,19 @@ Each target parameter reaches the companion as an immutable ``TypeContract``
 tree (kind, label, self-contained schema, doc, nominal class, fields, members,
 items, keys, values), built once per contract and resolved into a possibly cyclic
 graph for a recursive target. A companion constructs its trusted result from
-the tree's nominal classes. The underlying ``ContractValue`` is non-data.
+the tree's nominal classes. The underlying ``DescriptorValue`` is non-data.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from agnette.agl.ir.contracts import TargetContractRequest
-from agnette.agl.ir.ids import ContractId
 from agnette.agl.ir.program import ValueDescriptors
 from agnette.agl.runtime.boundary import BoundaryViolation, encode_boundary_value
 from agnette.agl.runtime.externs import ExternRegistry
@@ -28,7 +25,7 @@ from agnette.agl.runtime.serialize import AglNonDataValue, WalkTags, value_to_js
 from agnette.agl.runtime.type_contracts import TypeContract, build_type_contract
 from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.values import (
-    ContractValue,
+    DescriptorValue,
     IntValue,
     TextValue,
     UnitValue,
@@ -39,6 +36,7 @@ from tests._agl_helpers import repl_session_with_root
 from tests.agl.ir_harness import (
     evaluate_ir_raises_with_externs,
     evaluate_ir_with_externs,
+    int_descriptor,
     lower_extern_program,
 )
 
@@ -249,11 +247,11 @@ class TestDeliveredContents:
         program = lower_extern_program(
             _DECLS + _TREE + 'let tree: Tree = capture("q")\n0', _COMPANION, tmp_path
         )
-        (request,) = program.target_contracts.values()
+        (descriptor,) = program.type_descriptors.values()
+        request = descriptor.target
+        assert request is not None
         classes = defaultdict(lambda: object)
-        contract = build_type_contract(
-            dataclasses.replace(request, target_type_label="Forest"), classes
-        )
+        contract = build_type_contract(request, "Forest", classes)
         assert (contract.kind, contract.label) == ("enum", "Forest")
         recursive = contract.members["Node"].fields["left"].contract
         assert recursive is not contract
@@ -283,18 +281,24 @@ class TestDeliveredContents:
         assert bindings["labels"] == TextValue("int,text")
         assert [contract.label for contract in probe.seen] == ["int", "text"]
 
-    def test_one_occurrence_delivers_one_cached_contract(
-        self, probe: ModuleType, tmp_path: Path
-    ) -> None:
+    def test_one_type_delivers_one_cached_contract(self, probe: ModuleType, tmp_path: Path) -> None:
         first, second, other = _delivered(
             probe,
             'def ask-int() -> int = capture("q")\n'
             'let a = ask-int()\nlet b = ask-int()\nlet c: int = capture("q")\n0',
             tmp_path,
         )
-        assert first is second
-        assert other is not first
-        assert other.label == first.label
+        assert first is second is other
+
+
+def test_extern_target_and_ask_of_one_type_share_one_table_entry(tmp_path: Path) -> None:
+    """A type-directed extern's target and an ask or cast of the same type read one entry."""
+    program = lower_extern_program(
+        _DECLS + 'let a: int = capture("q")\nlet b = "1" as int\nlet c: int = ask("p")\n0',
+        _COMPANION,
+        tmp_path,
+    )
+    assert [d.label for d in program.type_descriptors.values()].count("int") == 1
 
 
 class TestConstruction:
@@ -381,29 +385,32 @@ class TestRepl:
         assert probe.seen[0].nominal.Billing is probe.seen[0].members["billing"].nominal
 
 
-class TestContractValueIsNotData:
+_DESCRIPTOR = int_descriptor()
+
+
+class TestDescriptorValueIsNotData:
     def test_render_rejects(self) -> None:
         with pytest.raises(AglNonDataValue):
             render_value(
-                ContractValue(ContractId(0)),
+                DescriptorValue(_DESCRIPTOR),
                 ValueDescriptors(nominals={}, functions={}, exception_field_encodes={}),
             )
 
     def test_serialize_rejects(self) -> None:
         with pytest.raises(AglNonDataValue):
             value_to_json_obj(
-                ContractValue(ContractId(0)), tags=WalkTags(member_tags={}, field_names={})
+                DescriptorValue(_DESCRIPTOR), tags=WalkTags(member_tags={}, field_names={})
             )
 
     def test_compares_by_identity_only(self) -> None:
-        contract = ContractValue(ContractId(0))
+        contract = DescriptorValue(_DESCRIPTOR)
         assert values_equal(contract, contract)
-        assert not values_equal(contract, ContractValue(ContractId(0)))
+        assert not values_equal(contract, DescriptorValue(_DESCRIPTOR))
 
     def test_crosses_only_into_an_extern_call(self) -> None:
         with pytest.raises(BoundaryViolation):
             encode_boundary_value(
-                ContractValue(ContractId(0)),
+                DescriptorValue(_DESCRIPTOR),
                 ValueDescriptors(nominals={}, functions={}, exception_field_encodes={}),
             )
 
@@ -419,22 +426,22 @@ class TestContractValueIsNotData:
 def test_nested_ordinary_extern_call_resolves_no_outer_contract(tmp_path: Path) -> None:
     """A contract reaching a nested non-type-directed call is a boundary violation."""
     program = lower_extern_program(_DECLS + 'let n: int = capture("q")\n0', _COMPANION, tmp_path)
-    (contract_id,) = program.target_contracts
+    (descriptor,) = program.type_descriptors.values()
     registry = ExternRegistry()
     descriptors = ValueDescriptors(nominals={}, functions={}, exception_field_encodes={})
     nested: list[object] = []
 
     def invoke(
         fn: Callable[..., object],
-        contracts: Mapping[ContractId, TargetContractRequest] | None = None,
+        accepts_target_descriptors: bool = False,
     ) -> Value:
         return registry.invoke(
             "call",
             fn,
-            [ContractValue(contract_id)],
+            [DescriptorValue(descriptor)],
             nominals=program.builtin_nominals,
             descriptors=descriptors,
-            contracts=contracts,
+            accepts_target_descriptors=accepts_target_descriptors,
         )
 
     def outer(contract: TypeContract) -> None:
@@ -443,6 +450,6 @@ def test_nested_ordinary_extern_call_resolves_no_outer_contract(tmp_path: Path) 
         except AglRaise as exc:
             nested.append(exc)
 
-    assert isinstance(invoke(outer, program.target_contracts), UnitValue)
+    assert isinstance(invoke(outer, True), UnitValue)
     (outcome,) = nested
     assert isinstance(outcome, AglRaise)

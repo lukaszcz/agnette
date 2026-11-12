@@ -33,8 +33,8 @@ from agnette.agl.semantics.values import (
     ArrayValue,
     BoolValue,
     ConstructorValue,
-    ContractValue,
     DecimalValue,
+    DescriptorValue,
     DictValue,
     ExceptionValue,
     FunctionValue,
@@ -200,18 +200,18 @@ def extern_call_active() -> bool:
     return _ACTIVE_FUNCTION_ENCODER.get() is not None
 
 
-_ContractEncoder = Callable[[ContractValue], object] | None
+_ContractEncoder = Callable[[DescriptorValue], object] | None
 
-# The target-contract encoder for the extent of one type-directed extern call,
-# published like the closure encoder: resolving a contract needs the program's
-# contract table and the registry's classes, neither of which this module holds.
+# The target-descriptor encoder for the extent of one type-directed extern call,
+# published like the closure encoder: resolving a target contract needs the
+# registry's classes, which this module does not hold.
 _ACTIVE_CONTRACT_ENCODER: contextvars.ContextVar["_ContractEncoder"] = contextvars.ContextVar(
     "agl_active_contract_encoder", default=None
 )
 
 
 def active_contract_encoder(encoder: "_ContractEncoder") -> ScopedVar["_ContractEncoder | None"]:
-    """Publish *encoder* as the ambient target-contract encoder for a call's extent."""
+    """Publish *encoder* as the ambient target-descriptor encoder for a call's extent."""
     return ScopedVar(_ACTIVE_CONTRACT_ENCODER, encoder)
 
 
@@ -954,10 +954,10 @@ def _encode_boundary_value(
                 "on the interpreter's own thread"
             )
         return encoder(value)
-    if isinstance(value, ContractValue):
+    if isinstance(value, DescriptorValue):
         contract_encoder = _ACTIVE_CONTRACT_ENCODER.get()
         if contract_encoder is None:
-            raise BoundaryViolation("a target contract crosses only into its extern call")
+            raise BoundaryViolation("a type descriptor crosses only into its extern call")
         return contract_encoder(value)
     encoded = memo.get(id(value))
     if encoded is not None:

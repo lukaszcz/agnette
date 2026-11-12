@@ -5,7 +5,7 @@
 - The variable → Type binding table derived from the scope side tables.
 
 ``CheckedModule`` is the frozen output of the type-checking pass.
-``OutputContractSpec`` records the statically derived codec + target type per
+``OutputContractSpec`` records the statically derived target type per
 ``AgentCall`` node.
 ``AglTypeError`` is the fatal type error raised by the checker.
 ``EnvironmentFacts`` is the replayable journal of a ``TypeEnvironment``'s own facts.
@@ -381,26 +381,15 @@ class OwnerMember(NamedTuple):
 @dataclass(frozen=True, slots=True)
 class OutputContractSpec(_Record):
     """Statically derived output contract for one ``ask``/``exec`` call, or for one
-    target parameter of a type-directed extern occurrence (always strict ``json``).
+    target parameter of a type-directed extern occurrence.
 
     ``target_type``
-        The resolved semantic type the output will be parsed into.
-    ``codec_name``
-        The codec selected for this call (e.g. ``"text"`` or ``"json"``).
-        Output-discarding unit calls use ``"none"``. When ``structured_exec``
-        is ``True`` this field holds the unused placeholder ``"text"``.
-    ``strict_json``
-        The strict-JSON flag; ``None`` when unset or the codec is not JSON.
-    ``structured_exec``
-        ``True`` for the structured ``exec`` form (target is ``ExecResult``):
-        returns the raw result record, does not parse stdout, does not raise
-        on nonzero exit.  ``False`` (the default) for all other calls.
+        The resolved semantic type the output will be parsed into. Lowering
+        derives the codec and the structured-``exec`` flag from it (see
+        ``lower.descriptors``).
     """
 
     target_type: Type
-    codec_name: str
-    strict_json: bool | None
-    structured_exec: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -539,7 +528,7 @@ class CheckedModule(_Record):
         nothing.
     ``target_contract_specs``
         Maps the node id of each type-directed extern occurrence (call,
-        reference, method projection, partial application) → one strict JSON
+        reference, method projection, partial application) → one
         ``OutputContractSpec`` per target parameter of the callee
         (``FunctionSignature.target_params``), in declaration order.
     ``warnings``

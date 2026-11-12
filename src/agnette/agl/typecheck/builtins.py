@@ -22,7 +22,7 @@ from agnette.agl.semantics.analyses import nominal_references
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import DeclId, TypeDef, parse_classification
 from agnette.agl.semantics.types import (
-    BUILTIN_PRELUDE_TYPES,
+    CODEC_KINDS,
     BoolType,
     CastKind,
     CastSpec,
@@ -39,6 +39,7 @@ from agnette.agl.semantics.types import (
     contains_inference_var,
     contains_type_var,
     free_type_vars,
+    select_codec,
     substitute,
 )
 from agnette.agl.syntax.nodes import (
@@ -61,12 +62,6 @@ from agnette.agl.typecheck.inference import InferenceEngine
 from agnette.agl.typecheck.shell_holes import HoleCheckCtx, check_exec_holes
 from agnette.agl.warnings import NOOP_PARSE_RETRIES
 from agnette.agl.zones import ParamZone
-
-#: Format name -> the ``Type.kind`` strings that format can encode and decode.
-CODEC_KINDS: Mapping[str, frozenset[str]] = {
-    "text": frozenset({"text"}),
-    "json": frozenset({"json", "record", "enum", "array", "dict", "int", "decimal", "bool"}),
-}
 
 # ---------------------------------------------------------------------------
 # Deferred built-in obligations
@@ -1066,25 +1061,12 @@ class BuiltinCallChecker:
     def contract_type(self, name: str) -> RecordType | EnumType | ExceptionType:
         """Return the type this program's own ``builtin`` declaration of *name* names.
 
-        The single source of truth every checker-side resolution of a
-        host-contract built-in nominal (``ExecResult``, ``AgentRequest``,
-        ``Agent``) goes through: a program's own ``builtin
-        record``/``builtin enum`` declaration of *name* — at whatever scope
-        path it is written, so a scoped declaration is recognized at its own
-        path rather than the root — when the shared ``TypeTable`` has one
-        registered; the seeded canonical (root) handle otherwise. A program
-        loaded without the standard library declares no such ``builtin`` of
-        its own for a name it does not itself define, so that case falls
-        back to the seeded canonical handle, which is always registered.
-        This is also exactly the declaration the host's own minting table
-        (``lower.lowerer.builtin_nominals_from_declarations``) is derived
-        from, so a call's static type and the identity the host actually
-        mints can never disagree.
+        See :meth:`~agnette.agl.semantics.type_table.TypeTable.contract_type`,
+        the single resolution every checker-side use of a host-contract
+        built-in nominal (``ExecResult``, ``AgentRequest``, ``Agent``) goes
+        through.
         """
-        declared = self._ctx._env.type_table.builtin_declaration(name)
-        if declared is not None:
-            return declared.handle()
-        return BUILTIN_PRELUDE_TYPES[name]
+        return self._ctx._env.type_table.contract_type(name)
 
     def contract_record(self, name: str) -> RecordType:
         """:meth:`contract_type` for a ``builtin record`` contract *name*."""
@@ -1294,8 +1276,8 @@ class BuiltinCallChecker:
         )
         return format_name, strict_json, spans
 
-    def _resolve_codec(self, obligation: PendingBuiltinObligation) -> tuple[str, bool | None]:
-        """Select and validate the codec after the target type is concrete."""
+    def _check_codec(self, obligation: PendingBuiltinObligation) -> None:
+        """Validate the call's codec and ``strict-json`` option once the target type is concrete."""
         if obligation.format_name is None:
             codec_name = self._select_codec(obligation.target_type, obligation.span)
         else:
@@ -1308,15 +1290,14 @@ class BuiltinCallChecker:
                 f"for this call is '{codec_name}'.",
                 span=obligation.strict_json_span(),
             )
-        return codec_name, obligation.strict_json if codec_name == "json" else None
 
     def _record_parsed_contract(
         self, obligation: PendingBuiltinObligation, *, use: str
     ) -> OutputContractSpec:
         """Resolve the codec, validate the schema, and record the parsed output contract."""
-        codec_name, effective_strict = self._resolve_codec(obligation)
+        self._check_codec(obligation)
         check_schema_compilable(self._ctx, obligation.target_type, obligation.span, use=use)
-        spec = OutputContractSpec(obligation.target_type, codec_name, effective_strict)
+        spec = OutputContractSpec(obligation.target_type)
         self._ctx._record_contract_spec(obligation.node_id, spec)
         self._warn_noop_parse_error_retries_on_text(obligation)
         return spec
@@ -1333,7 +1314,7 @@ class BuiltinCallChecker:
                     "discarded and has no output contract.",
                     span=offending_span,
                 )
-            spec = OutputContractSpec(target_type, "none", None, structured_exec=False)
+            spec = OutputContractSpec(target_type)
         else:
             # ``ExecResult`` is identified as the type the program's own
             # `builtin record ExecResult` declaration names (see
@@ -1355,20 +1336,19 @@ class BuiltinCallChecker:
                     "apply only when parsing stdout into a typed value.",
                     span=offending_span,
                 )
-            spec = OutputContractSpec(target_type, "text", None, structured_exec=True)
+            spec = OutputContractSpec(target_type)
 
         self._ctx._record_contract_spec(obligation.node_id, spec)
 
     # --- codec helpers ---
 
     def _select_codec(self, target_type: Type, span: SourceSpan) -> str:
-        kind = target_type.kind
-        for codec_name, supported_kinds in CODEC_KINDS.items():
-            if kind in supported_kinds:
-                return codec_name
+        codec_name = select_codec(target_type.kind)
+        if codec_name is not None:
+            return codec_name
         raise AglTypeError(
             f"No codec supports type '{target_type!r}'. "
-            f"(Type kind '{kind}' is not handled by any available codec.)",
+            f"(Type kind '{target_type.kind}' is not handled by any available codec.)",
             span=span,
         )
 

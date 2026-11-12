@@ -36,7 +36,7 @@ from tests._agl_helpers import REPO_STDLIB_ROOT, agl_roots, run_inline_code, wri
 from tests._engine_flags import engine_flag_tokens
 from tests._http_helpers import install as install_fake_http
 from tests._process_helpers import FakeShell
-from tests.agl.ir_harness import write_companion_file, write_module_file
+from tests.agl.ir_harness import int_descriptor, write_companion_file, write_module_file
 
 if TYPE_CHECKING:
     from agnette.sandbox.prepare import SandboxContext
@@ -1010,7 +1010,7 @@ class TestRunBoundaryRecords:
         from decimal import Decimal
 
         from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
-        from agnette.agl.ir.ids import ContractId, FunctionId, NominalId
+        from agnette.agl.ir.ids import FunctionId, NominalId
         from agnette.agl.ir.program import (
             NominalDescriptor,
             NominalKind,
@@ -1022,8 +1022,8 @@ class TestRunBoundaryRecords:
             ArrayValue,
             BoolValue,
             ConstructorValue,
-            ContractValue,
             DecimalValue,
+            DescriptorValue,
             DictValue,
             ExceptionValue,
             IntValue,
@@ -1124,7 +1124,10 @@ class TestRunBoundaryRecords:
         assert encode(ConstructorValue(NominalId(7))) == "<constructor has no JSON representation>"
         assert encode(IrClosureValue(FunctionId(1), ())) == "<function has no JSON representation>"
         assert encode(IteratorValue(elements=[])) == "<iterator has no JSON representation>"
-        assert encode(ContractValue(ContractId(1))) == "<contract has no JSON representation>"
+        descriptor = int_descriptor()
+        assert encode(DescriptorValue(descriptor)) == (
+            "<type descriptor has no JSON representation>"
+        )
 
     def test_run_start_record_present(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"

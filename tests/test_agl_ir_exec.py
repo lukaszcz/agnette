@@ -28,6 +28,7 @@ from tests.agl.ir_harness import (
     evaluate_ir_with_shell,
     inline_main_items,
     lower_inline_ir,
+    output_operands,
     run_inline_ir_with_shell,
     uncaught_error,
 )
@@ -381,7 +382,7 @@ def test_t11_exec_empty_parse_failure_raises_agent_parse_error() -> None:
 
     from agnette.agl.eval.ir_interpreter import IrInterpreter
     from agnette.agl.ir.contracts import JsonContractRequest
-    from agnette.agl.ir.ids import ContractId, NominalId, SourceId
+    from agnette.agl.ir.ids import NominalId, SourceId
     from agnette.agl.ir.nodes import IrConstText, IrExec, IrMakeDict, IrMakeRecord
     from agnette.agl.ir.program import (
         ExecutableModule,
@@ -403,15 +404,14 @@ def test_t11_exec_empty_parse_failure_raises_agent_parse_error() -> None:
         start_line=1,
         start_col=0,
     )
-    cid = ContractId(value=0)
     contract = JsonContractRequest(
-        strict_json=False,
         json_schema='{"type":"integer"}',
         decode=None,
         target_type_label="int",
         structured_exec=False,
         format_instructions="",
     )
+    ops = output_operands(contract, loc, strict_json=False)
     node = IrExec(
         location=loc,
         command=IrConstText(loc, "cmd"),
@@ -435,7 +435,9 @@ def test_t11_exec_empty_parse_failure_raises_agent_parse_error() -> None:
             NominalId(require_reserved_enum_member_id("Option", "None")),
             (),
         ),
-        contract_id=cid,
+        descriptor=ops.descriptor,
+        format=ops.format,
+        strict_json=ops.strict_json,
         parse_error_retries=retries_ir(1, loc),
     )
     prog = ExecutableProgram(
@@ -445,7 +447,7 @@ def test_t11_exec_empty_parse_failure_raises_agent_parse_error() -> None:
         nominals={},
         sources={source_id: SourceFile(display_name="<test>", normalized_text="x")},
         functions={},
-        contracts={cid: contract},
+        type_descriptors=ops.descriptors,
     )
 
     ok_result = ProcessCaptureResult(

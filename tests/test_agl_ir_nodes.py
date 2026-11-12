@@ -20,7 +20,7 @@ import decimal
 import pytest
 
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS, BuiltinNominals
-from agnette.agl.ir.ids import ContractId, FunctionId, Location, NominalId, SourceId, SymbolId
+from agnette.agl.ir.ids import DescriptorId, FunctionId, Location, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import (
     IrAssign,
     IrBind,
@@ -79,7 +79,6 @@ SID0 = SourceId(value=0)
 SYM0 = SymbolId(value=0)
 SYM1 = SymbolId(value=1)
 FN0 = FunctionId(value=0)
-CT0 = ContractId(value=0)
 NOM0 = NominalId(value=100)
 
 
@@ -97,7 +96,7 @@ LOC = loc()
 
 
 # ---------------------------------------------------------------------------
-# ids.py — SourceId, SymbolId, FunctionId, ContractId
+# ids.py — SourceId, SymbolId, FunctionId, DescriptorId
 # ---------------------------------------------------------------------------
 
 
@@ -129,17 +128,17 @@ class TestIds:
         with pytest.raises(dataclasses.FrozenInstanceError):
             setattr(fn, "value", 1)
 
-    def test_contract_id(self) -> None:
-        ct = ContractId(value=3)
-        assert ct.value == 3
+    def test_descriptor_id(self) -> None:
+        key = DescriptorId(key="abc")
+        assert key.key == "abc"
 
-    def test_contract_id_frozen(self) -> None:
-        ct = ContractId(value=0)
+    def test_descriptor_id_frozen(self) -> None:
+        key = DescriptorId(key="abc")
         with pytest.raises(dataclasses.FrozenInstanceError):
-            setattr(ct, "value", 1)
+            setattr(key, "key", "def")
 
     def test_ids_hashable(self) -> None:
-        s = {SourceId(value=1), SymbolId(value=2), FunctionId(value=3), ContractId(value=4)}
+        s = {SourceId(value=1), SymbolId(value=2), FunctionId(value=3), DescriptorId(key="d")}
         assert len(s) == 4
 
 

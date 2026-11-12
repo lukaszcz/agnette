@@ -411,7 +411,13 @@ def test_precompiled_extern_type_trees_round_trip(
     for _ in range(2):
         result = compile_again('import library::*\ndef ticket() -> Ticket = query("t")\n0')
         assert result.ok, result.diagnostics
-        trees.append([request.type_tree for request in executables[-1].target_contracts.values()])
+        trees.append(
+            [
+                descriptor.target.type_tree
+                for descriptor in executables[-1].type_descriptors.values()
+                if descriptor.target is not None
+            ]
+        )
         if not artifacts:
             artifacts = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*.ir")}
     assert artifacts

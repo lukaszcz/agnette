@@ -83,14 +83,15 @@ class TypeContract:
 
 
 def build_type_contract(
-    request: TargetContractRequest, classes: Mapping[NominalId, type[object]]
+    request: TargetContractRequest, label: str, classes: Mapping[NominalId, type[object]]
 ) -> TypeContract:
-    """Build *request*'s ``TypeContract`` graph, one object per ``$defs`` key.
+    """Build the ``TypeContract`` graph of the type *label* names, one object per ``$defs`` key.
 
-    *classes* supplies each nominal's synthesized class. Every schema carries
-    the request's root ``$defs`` its ``$ref``s resolve against. A root naming a
-    ``$defs`` key is that key's shared object when their labels agree, and
-    otherwise a distinct object carrying the target's own label.
+    *request* is the type's target contract and *classes* supplies each nominal's
+    synthesized class. Every schema carries the request's root ``$defs`` its
+    ``$ref``s resolve against. A root naming a ``$defs`` key is that key's
+    shared object when their labels agree, and otherwise a distinct object
+    carrying *label*.
     """
     tree = request.type_tree
     root_defs = _load_object(request.json_schema).get("$defs")
@@ -133,7 +134,6 @@ def build_type_contract(
         return contract
 
     root = tree.root
-    label = request.target_type_label
     if isinstance(root, TypeNodeRef):
         body = bodies[root.key]
         if body.label == label:

@@ -20,11 +20,10 @@ from dataclasses import replace
 import pytest
 
 from agnette.agl.ir.contracts import (
-    ContractRequest,
     JsonContractRequest,
     ScalarDecode,
     ScalarKind,
-    TargetContractRequest,
+    TypeDescriptor,
     TypeNode,
     TypeNodeField,
     TypeNodeKind,
@@ -33,7 +32,7 @@ from agnette.agl.ir.contracts import (
 )
 from agnette.agl.ir.ids import (
     HOST_SOURCE_ID,
-    ContractId,
+    DescriptorId,
     FunctionId,
     Location,
     NominalId,
@@ -57,7 +56,6 @@ from agnette.agl.ir.nodes import (
     IrConstJsonNull,
     IrConstText,
     IrConstUnit,
-    IrContract,
     IrDirectCall,
     IrExpr,
     IrField,
@@ -82,6 +80,7 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
+    IrTypeDescriptor,
     UseDefault,
 )
 from agnette.agl.ir.operations import IndexKind, IntToDecimal
@@ -102,6 +101,7 @@ from agnette.agl.ir.static_keys import StaticBindingKey
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
 from agnette.agl.modules.ids import STD_CONFIG_ID, ModuleId
 from agnette.agl.zones import ParamZone
+from tests.agl.ir_harness import int_descriptor, output_operands
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -2207,9 +2207,9 @@ class TestConstructorFieldUseDefault:
 
 
 class TestExternTargetOperands:
-    """A type-directed extern call leads with one registered ``IrContract`` per target."""
+    """A type-directed extern call leads with one registered ``IrTypeDescriptor`` per target."""
 
-    _CID = ContractId(value=0)
+    _CID = DescriptorId("0")
 
     def _program(
         self,
@@ -2232,13 +2232,7 @@ class TestExternTargetOperands:
             initializers=initializers,
             functions={FN0: extern},
         )
-        schema = '{"type": "integer"}'
-        request = TargetContractRequest(
-            target_type_label="int",
-            json_schema=schema,
-            type_tree=type_tree or TypeTree(root=TypeNode(TypeNodeKind.INT, "int", schema)),
-        )
-        return replace(prog, target_contracts={self._CID: request})
+        return replace(prog, type_descriptors={self._CID: int_descriptor(type_tree)})
 
     def _validate(
         self, *arguments: IrExpr | UseDefault, target_count: int = 1, default: IrExpr | None = None
@@ -2249,8 +2243,8 @@ class TestExternTargetOperands:
             )
         )
 
-    def _contract(self, contract_id: ContractId | None = None) -> IrContract:
-        return IrContract(location=LOC, contract_id=contract_id or self._CID)
+    def _contract(self, descriptor_id: DescriptorId | None = None) -> IrTypeDescriptor:
+        return IrTypeDescriptor(location=LOC, descriptor_id=descriptor_id or self._CID)
 
     def test_leading_contract_passes(self) -> None:
         self._validate(self._contract(), IrConstText(location=LOC, value="q"))
@@ -2262,42 +2256,32 @@ class TestExternTargetOperands:
             default=IrConstText(location=LOC, value="q"),
         )
 
-    def test_unregistered_contract_id_raises(self) -> None:
+    def test_unregistered_descriptor_id_raises(self) -> None:
         with pytest.raises(InvalidIrError, match="9999"):
             self._validate(
-                self._contract(ContractId(value=9999)), IrConstText(location=LOC, value="q")
+                self._contract(DescriptorId("9999")), IrConstText(location=LOC, value="q")
             )
 
     def test_missing_contract_raises(self) -> None:
         with pytest.raises(InvalidIrError, match="arguments"):
             self._validate(IrConstText(location=LOC, value="q"))
 
-    def test_leading_operand_must_be_a_contract(self) -> None:
-        with pytest.raises(InvalidIrError, match="IrContract"):
+    def test_leading_operand_must_be_a_descriptor(self) -> None:
+        with pytest.raises(InvalidIrError, match="IrTypeDescriptor"):
             self._validate(
                 IrConstText(location=LOC, value="c"), IrConstText(location=LOC, value="q")
             )
 
-    def test_contract_in_a_parameter_position_raises(self) -> None:
-        with pytest.raises(InvalidIrError, match="IrContract"):
-            self._validate(self._contract(), self._contract())
+    def test_descriptor_is_a_plain_value_outside_the_leading_operands(self) -> None:
+        self._validate(self._contract(), self._contract())
+        self._validate(self._contract(), target_count=0)
+        validate_ir(self._program(self._contract()))
+        validate_ir(self._program(self._contract()), deep=False)
 
-    def test_contract_leading_an_ordinary_call_raises(self) -> None:
-        with pytest.raises(InvalidIrError, match="IrContract"):
-            self._validate(self._contract(), target_count=0)
-
-    def test_contract_outside_a_call_raises(self) -> None:
-        with pytest.raises(InvalidIrError, match="IrContract"):
-            validate_ir(self._program(self._contract()))
-
-    def test_contract_outside_a_call_raises_when_shallow(self) -> None:
-        with pytest.raises(InvalidIrError, match="IrContract"):
-            validate_ir(self._program(self._contract()), deep=False)
-
-    def test_contract_id_unchecked_when_shallow(self) -> None:
+    def test_descriptor_id_unchecked_when_shallow(self) -> None:
         call = _make_direct_call(
             FN0,
-            args=(self._contract(ContractId(value=9999)), IrConstText(location=LOC, value="q")),
+            args=(self._contract(DescriptorId("9999")), IrConstText(location=LOC, value="q")),
         )
         validate_ir(_make_program(initializers=(call,)), deep=False)
 
@@ -2555,12 +2539,12 @@ class TestCopyValidation:
 class TestIrExecValidation:
     """Validation tests for IrExec nodes."""
 
-    def _make_prog_with_contract(
+    def _make_prog_with_descriptors(
         self,
         node: IrExpr,
-        contracts: dict[ContractId, ContractRequest],
+        descriptors: dict[DescriptorId, TypeDescriptor],
     ) -> ExecutableProgram:
-        """Build a program with a custom initializer and contracts table."""
+        """Build a program with a custom initializer and descriptor table."""
 
         em = ExecutableModule(module_id=MOD_A, initializers=(node,))
         sf = SourceFile(display_name="main.agl", normalized_text='exec("x")\n()')
@@ -2578,7 +2562,7 @@ class TestIrExecValidation:
             nominals={NOM0: nom_desc},
             sources={SID0: sf},
             functions={},
-            contracts=contracts,
+            type_descriptors=descriptors,
         )
 
     def test_ir_exec_valid_cheap(self) -> None:
@@ -2586,14 +2570,13 @@ class TestIrExecValidation:
         from agnette.agl.ir.contracts import (
             TextContractRequest,
         )
-        from agnette.agl.ir.ids import ContractId
         from agnette.agl.ir.nodes import IrExec
 
-        cid = ContractId(value=0)
         contract = TextContractRequest(
             target_type_label="text",
             structured_exec=False,
         )
+        ops = output_operands(contract, LOC)
         node = IrExec(
             location=LOC,
             command=IrConstText(location=LOC, value="echo hi"),
@@ -2601,18 +2584,19 @@ class TestIrExecValidation:
             cwd=IrConstText(location=LOC, value="cwd"),
             timeout=IrConstText(location=LOC, value="timeout"),
             sandbox=IrConstText(location=LOC, value="sandbox"),
-            contract_id=cid,
+            descriptor=ops.descriptor,
+            format=ops.format,
+            strict_json=ops.strict_json,
             parse_error_retries=IrConstInt(location=LOC, value=0),
         )
-        prog = self._make_prog_with_contract(node, {cid: contract})
+        prog = self._make_prog_with_descriptors(node, ops.descriptors)
         validate_ir(prog, deep=False)  # no exception
 
-    def test_ir_exec_bad_contract_id_raises_deep(self) -> None:
-        """IrExec referencing a missing contract_id raises InvalidIrError in deep mode."""
-        from agnette.agl.ir.ids import ContractId
+    def test_ir_exec_unregistered_descriptor_raises_deep(self) -> None:
+        """IrExec referencing a missing descriptor raises InvalidIrError in deep mode."""
+        from agnette.agl.ir.ids import DescriptorId
         from agnette.agl.ir.nodes import IrExec
 
-        cid = ContractId(value=9999)
         node = IrExec(
             location=LOC,
             command=IrConstText(location=LOC, value="echo hi"),
@@ -2620,24 +2604,23 @@ class TestIrExecValidation:
             cwd=IrConstText(location=LOC, value="cwd"),
             timeout=IrConstText(location=LOC, value="timeout"),
             sandbox=IrConstText(location=LOC, value="sandbox"),
-            contract_id=cid,
+            descriptor=IrTypeDescriptor(location=LOC, descriptor_id=DescriptorId("9999")),
+            format=IrConstText(location=LOC, value=""),
+            strict_json=None,
             parse_error_retries=IrConstInt(location=LOC, value=0),
         )
-        prog = self._make_prog_with_contract(node, {})  # empty contracts
+        prog = self._make_prog_with_descriptors(node, {})  # empty descriptor table
         with pytest.raises(InvalidIrError, match="9999"):
             validate_ir(prog, deep=True)
 
-    def test_contract_refdecode_cycle_raises_deep(self) -> None:
+    def test_descriptor_refdecode_cycle_raises_deep(self) -> None:
         """Contract decoders must not contain ref-only cycles in their defs."""
         from agnette.agl.ir.contracts import (
             RefDecode,
         )
-        from agnette.agl.ir.ids import ContractId
         from agnette.agl.ir.nodes import IrExec
 
-        cid = ContractId(value=0)
         contract = JsonContractRequest(
-            strict_json=None,
             json_schema="{}",
             decode=RefDecode("A"),
             target_type_label="A",
@@ -2645,6 +2628,7 @@ class TestIrExecValidation:
             format_instructions="",
             defs=(("A", RefDecode("A")),),
         )
+        ops = output_operands(contract, LOC)
         node = IrExec(
             location=LOC,
             command=IrConstText(location=LOC, value="echo hi"),
@@ -2652,10 +2636,12 @@ class TestIrExecValidation:
             cwd=IrConstText(location=LOC, value="cwd"),
             timeout=IrConstText(location=LOC, value="timeout"),
             sandbox=IrConstText(location=LOC, value="sandbox"),
-            contract_id=cid,
+            descriptor=ops.descriptor,
+            format=ops.format,
+            strict_json=ops.strict_json,
             parse_error_retries=IrConstInt(location=LOC, value=0),
         )
-        prog = self._make_prog_with_contract(node, {cid: contract})
+        prog = self._make_prog_with_descriptors(node, ops.descriptors)
         with pytest.raises(InvalidIrError, match="RefDecode.*cycle.*A"):
             validate_ir(prog, deep=True)
 
@@ -2664,12 +2650,9 @@ class TestIrExecValidation:
         from agnette.agl.ir.contracts import (
             RefDecode,
         )
-        from agnette.agl.ir.ids import ContractId
         from agnette.agl.ir.nodes import IrExec
 
-        cid = ContractId(value=0)
         contract = JsonContractRequest(
-            strict_json=None,
             json_schema="{}",
             decode=RefDecode("A"),
             target_type_label="A",
@@ -2680,6 +2663,7 @@ class TestIrExecValidation:
                 ("A", ScalarDecode(ScalarKind.TEXT)),
             ),
         )
+        ops = output_operands(contract, LOC)
         node = IrExec(
             location=LOC,
             command=IrConstText(location=LOC, value="echo hi"),
@@ -2687,10 +2671,12 @@ class TestIrExecValidation:
             cwd=IrConstText(location=LOC, value="cwd"),
             timeout=IrConstText(location=LOC, value="timeout"),
             sandbox=IrConstText(location=LOC, value="sandbox"),
-            contract_id=cid,
+            descriptor=ops.descriptor,
+            format=ops.format,
+            strict_json=ops.strict_json,
             parse_error_retries=IrConstInt(location=LOC, value=0),
         )
-        prog = self._make_prog_with_contract(node, {cid: contract})
+        prog = self._make_prog_with_descriptors(node, ops.descriptors)
         with pytest.raises(InvalidIrError, match="duplicate.*A"):
             validate_ir(prog, deep=True)
 

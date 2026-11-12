@@ -10,11 +10,12 @@ from threading import Lock
 from agnette.agl import artifact_serialization
 from agnette.agl.artifact_cache import retain_lowered_module, retained_lowered_module
 from agnette.agl.ir.builtin_vars import BuiltinVarKey
-from agnette.agl.ir.contracts import ContractRequest, TargetContractRequest
-from agnette.agl.ir.ids import ContractId, FunctionId, NominalId, SymbolId
+from agnette.agl.ir.contracts import TypeDescriptor
+from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SymbolId
 from agnette.agl.ir.nodes import IrExpr
 from agnette.agl.ir.program import ExecutableModule, FunctionDescriptor, SymbolDescriptor
 from agnette.agl.ir.static_keys import HostParamKey
+from agnette.agl.lower.descriptors import merge_descriptors
 from agnette.agl.lower.lowerer import _LinkState, _ModuleAllocation
 from agnette.agl.syntax.resources import ResourceError, resolve_resource
 from agnette.agl.typecheck.env import CheckedModule
@@ -27,8 +28,7 @@ class LoweredModule:
     module: ExecutableModule
     symbols: dict[SymbolId, SymbolDescriptor]
     functions: dict[FunctionId, FunctionDescriptor]
-    contracts: dict[ContractId, ContractRequest]
-    target_contracts: dict[ContractId, TargetContractRequest]
+    type_descriptors: dict[DescriptorId, TypeDescriptor]
     declarations: dict[int, SymbolId]
     function_symbols: dict[int, SymbolId]
     function_ids: dict[int, FunctionId]
@@ -41,8 +41,7 @@ class LoweredModule:
         """Publish this module's declarations and bodies to the program linker."""
         link.symbols.update(self.symbols)
         link.functions.update(self.functions)
-        link.contracts.update(self.contracts)
-        link.target_contracts.update(self.target_contracts)
+        merge_descriptors(link.type_descriptors, self.type_descriptors)
         link.decl_to_sym.update(self.declarations)
         link.fn_node_to_sym.update(self.function_symbols)
         link.fn_node_to_id.update(self.function_ids)
@@ -58,6 +57,7 @@ def capture(
     allocation_start: int,
     allocation_end: int,
     field_defaults: dict[NominalId, tuple[IrExpr | None, ...]],
+    type_descriptors: dict[DescriptorId, TypeDescriptor],
 ) -> LoweredModule:
     """Extract only this checked source version's allocation namespace.
 
@@ -80,16 +80,7 @@ def capture(
         module,
         symbols,
         functions,
-        {
-            cid: value
-            for cid, value in link.contracts.items()
-            if allocation_start <= cid.value < allocation_end
-        },
-        {
-            cid: value
-            for cid, value in link.target_contracts.items()
-            if allocation_start <= cid.value < allocation_end
-        },
+        dict(type_descriptors),
         {nid: sid for nid, sid in link.decl_to_sym.items() if sid in symbols},
         {nid: sid for nid, sid in link.fn_node_to_sym.items() if sid in symbols},
         {nid: fid for nid, fid in link.fn_node_to_id.items() if fid in functions},

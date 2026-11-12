@@ -8,17 +8,18 @@ import pytest
 
 from agnette.agl.ir.builtin_vars import builtin_var_key
 from agnette.agl.ir.contracts import (
-    ContractRequest,
     JsonContractRequest,
     ScalarDecode,
     ScalarKind,
     TextContractRequest,
+    TypeDescriptor,
 )
-from agnette.agl.ir.ids import ContractId, Location, SourceId
+from agnette.agl.ir.ids import DescriptorId, Location, SourceId
 from agnette.agl.ir.nodes import (
     IrBind,
     IrBlock,
     IrBuiltinLoad,
+    IrConstBool,
     IrConstInt,
     IrConstText,
     IrExpr,
@@ -30,6 +31,7 @@ from agnette.agl.ir.nodes import (
     IrSessionOp,
     IrSessionOpen,
     IrSessionOpKind,
+    IrTypeDescriptor,
 )
 from agnette.agl.ir.program import (
     ExecutableModule,
@@ -47,21 +49,18 @@ from agnette.agl.semantics.types import (
     RecordType,
     UnitType,
 )
-from tests.agl.ir_harness import inline_main_items, lower_inline_ir
+from tests.agl.ir_harness import contract_descriptor, inline_main_items, lower_inline_ir
 
 _SRC_ID = SourceId(0)
 _LOC = Location(source_id=_SRC_ID, start_offset=0, end_offset=1, start_line=1, start_col=0)
 
 
-def _contract() -> ContractRequest:
-    return TextContractRequest(
-        target_type_label="text",
-        structured_exec=False,
-    )
+def _descriptor() -> TypeDescriptor:
+    return contract_descriptor(TextContractRequest(target_type_label="text", structured_exec=False))
 
 
 def _program(
-    *initializers: IrExpr, contracts: dict[ContractId, ContractRequest] | None = None
+    *initializers: IrExpr, descriptors: dict[DescriptorId, TypeDescriptor] | None = None
 ) -> ExecutableProgram:
     return ExecutableProgram(
         entry_module=ENTRY_ID,
@@ -69,7 +68,7 @@ def _program(
         symbols={},
         nominals={},
         sources={_SRC_ID: SourceFile(display_name="<test>", normalized_text="x")},
-        contracts={} if contracts is None else contracts,
+        type_descriptors={} if descriptors is None else descriptors,
     )
 
 
@@ -229,13 +228,15 @@ def test_session_ask_lowers_a_formatted_strict_json_contract_with_retries() -> N
     )
 
     assert isinstance(answer, IrSessionAsk)
-    assert answer.contract_id in program.contracts
+    assert isinstance(answer.descriptor, IrTypeDescriptor)
+    assert isinstance(answer.strict_json, IrConstBool)
+    assert answer.strict_json.value is True
     retries = answer.parse_error_retries
     assert isinstance(retries, IrConstInt)
     assert retries.value == 2
-    assert program.contracts == {
-        answer.contract_id: JsonContractRequest(
-            strict_json=True,
+    descriptor = program.type_descriptors[answer.descriptor.descriptor_id]
+    assert descriptor.output_contract("json", is_exec=False) == (
+        JsonContractRequest(
             json_schema='{"type": "integer"}',
             decode=ScalarDecode(kind=ScalarKind.INT),
             target_type_label="int",
@@ -246,7 +247,7 @@ def test_session_ask_lowers_a_formatted_strict_json_contract_with_retries() -> N
                 '```json\n{\n  "type": "integer"\n}\n```'
             ),
         )
-    }
+    )
 
 
 def test_session_methods_lower_to_session_nodes() -> None:
@@ -345,7 +346,7 @@ def test_session_op_defaults_its_optional_argument_to_none() -> None:
 
 
 def test_well_formed_session_nodes_pass_deep_validation() -> None:
-    contract_id = ContractId(0)
+    contract_id = DescriptorId("0")
     session = IrConstText(location=_LOC, value="session")
     program = _program(
         IrSessionOpen(
@@ -361,7 +362,9 @@ def test_well_formed_session_nodes_pass_deep_validation() -> None:
             location=_LOC,
             session=session,
             prompt=IrConstText(location=_LOC, value="prompt"),
-            contract_id=contract_id,
+            descriptor=IrTypeDescriptor(location=_LOC, descriptor_id=contract_id),
+            format=IrConstText(location=_LOC, value=""),
+            strict_json=None,
             parse_error_retries=IrConstInt(location=_LOC, value=0),
         ),
         *(
@@ -376,7 +379,7 @@ def test_well_formed_session_nodes_pass_deep_validation() -> None:
                 (IrSessionOpKind.CLOSE, None),
             )
         ),
-        contracts={contract_id: _contract()},
+        descriptors={contract_id: _descriptor()},
     )
 
     validate_ir(program, deep=False)
@@ -388,10 +391,12 @@ def test_session_ask_rejects_unknown_contract() -> None:
         location=_LOC,
         session=IrConstText(location=_LOC, value="session"),
         prompt=IrConstText(location=_LOC, value="prompt"),
-        contract_id=ContractId(99),
+        descriptor=IrTypeDescriptor(location=_LOC, descriptor_id=DescriptorId("99")),
+        format=IrConstText(location=_LOC, value=""),
+        strict_json=None,
         parse_error_retries=IrConstInt(location=_LOC, value=0),
     )
-    with pytest.raises(InvalidIrError, match="contract_id"):
+    with pytest.raises(InvalidIrError, match="descriptor"):
         validate_ir(_program(missing_contract))
 
 

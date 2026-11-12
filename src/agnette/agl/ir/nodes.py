@@ -28,8 +28,13 @@ from dataclasses import dataclass
 from typing import TypeAlias
 
 from agnette.agl.ir.builtin_vars import BuiltinVarKey
-from agnette.agl.ir.contracts import ConversionFailureMode, ConversionRecipe
-from agnette.agl.ir.ids import ContractId, FunctionId, Location, NominalId, SymbolId
+from agnette.agl.ir.contracts import (
+    ConversionFailureMode,
+    ConversionStrategy,
+    DecodeSource,
+    JsonEncoding,
+)
+from agnette.agl.ir.ids import DescriptorId, FunctionId, Location, NominalId, SymbolId
 from agnette.agl.ir.operations import (
     ArithKind,
     ArithOp,
@@ -72,10 +77,10 @@ __all__ = [
     "IrConstText",
     "IrResource",
     "IrConstUnit",
-    "IrContract",
     "IrContains",
     "IrContinue",
     "IrConvert",
+    "IrDecode",
     "IrCopyValue",
     "IrIterHasNext",
     "IrIterInit",
@@ -111,6 +116,7 @@ __all__ = [
     "IrRenderValue",
     "IrRenderTemplate",
     "IrSequence",
+    "IrTypeDescriptor",
     "IrTemplateSegment",
     "IrTemplateText",
     "IrTemplateValue",
@@ -595,19 +601,43 @@ class IrMakeConstructor:
 
 @dataclass(frozen=True, slots=True)
 class IrConvert:
-    """IR cast / conversion (``as`` and fallible ``as?``).
+    """IR cast / conversion that needs no target descriptor.
 
-    Evaluates ``value`` once, then runs ``recipe`` (a typeless
-    ``ConversionRecipe``).  ``failure_mode`` selects behavior on a fallible
-    failure: ``RAISE_CAST_ERROR`` raises a ``CastError`` (the ``as`` operator);
+    Evaluates ``value`` once, then runs ``conversion``: a ``ConversionStrategy``,
+    or a ``JsonEncoding`` for ``as json``. The labels are the user-facing source
+    and target type names reported by ``CastError``. ``failure_mode`` selects
+    behavior when the conversion cannot complete (an integer too large to widen,
+    a decimal that does not narrow to ``int``, a cyclic or non-data source):
+    ``RAISE_CAST_ERROR`` raises a ``CastError`` (the ``as`` operator);
     ``RAISE_VALUE_PARSE_ERROR`` raises a ``ValueParseError`` (``std/value::parse``);
-    ``RETURN_OPTION`` makes ``as?`` evaluate to ``Option::Some`` carrying the
-    converted value, or ``Option::None`` when the conversion fails.
+    ``RETURN_OPTION`` makes ``as?`` evaluate to
+    ``Option::Some`` carrying the converted value, or ``Option::None`` on failure.
     """
 
     location: Location
     value: "IrExpr"
-    recipe: ConversionRecipe
+    conversion: ConversionStrategy | JsonEncoding
+    source_label: str
+    target_label: str
+    failure_mode: ConversionFailureMode
+
+
+@dataclass(frozen=True, slots=True)
+class IrDecode:
+    """IR fallible cast that decodes ``value`` into the type ``descriptor`` describes.
+
+    Evaluates ``value`` once, then decodes it as a ``source`` kind value with the
+    decode recipe of ``descriptor``, an operand evaluating to the target type's
+    descriptor, whose label is the target name a failure reports. ``source_label``
+    is the user-facing source type name. ``failure_mode`` is as for ``IrConvert``,
+    here selecting behavior on a parse or validation failure.
+    """
+
+    location: Location
+    value: "IrExpr"
+    descriptor: "IrExpr"
+    source: DecodeSource
+    source_label: str
     failure_mode: ConversionFailureMode
 
 
@@ -940,7 +970,7 @@ class UseDefault:
     """Sentinel for an omitted defaulted argument/field: use the owner's own default.
 
     In ``IrDirectCall.arguments``, ``param_index`` indexes the callee's
-    ``FunctionDescriptor.params`` after any leading ``IrContract`` operands.
+    ``FunctionDescriptor.params`` after any leading ``IrTypeDescriptor`` operands.
     In ``IrMakeRecord.fields``/
     ``IrMakeException.fields``, it indexes the constructed nominal's own
     ``NominalDescriptor.field_defaults`` — the same sentinel, reused rather
@@ -972,7 +1002,7 @@ class IrMakeClosure:
 class IrDirectCall:
     """IR direct call to a named user function or extern.
 
-    A type-directed extern's call leads with one ``IrContract`` per target parameter.
+    A type-directed extern's call leads with one ``IrTypeDescriptor`` per target parameter.
     """
 
     location: Location
@@ -1044,9 +1074,14 @@ class IrAsk:
     """IR host-op: ask(prompt, agent:, parse_error_retries:, sandbox:, env:) builtin call.
 
     Evaluates ``agent`` (an ``Agent`` enum value), ``prompt`` (text), dispatches
-    through the value-driven agent runtime, parses the response via the contract,
-    and returns the typed Value.
+    through the value-driven agent runtime, parses the response via the output
+    contract, and returns the typed Value.
 
+    ``descriptor`` evaluates to the output type's descriptor, which supplies the
+    output contract. ``format`` evaluates to the requested codec name (``""``
+    selects the type's own codec); ``strict_json`` to a ``bool`` overriding the
+    evaluator-level strict-JSON default, or is absent to keep it. The other ask
+    and exec nodes carry the same three operands.
     ``parse_error_retries`` evaluates to an ``int``, read once per call; the
     attempt count is ``1 + parse_error_retries``.
     ``sandbox`` evaluates to an ``AgentSandbox`` value, decoded once and reused
@@ -1059,7 +1094,9 @@ class IrAsk:
     location: Location
     agent: "IrExpr"
     prompt: "IrExpr"
-    contract_id: "ContractId"
+    descriptor: "IrExpr"
+    format: "IrExpr"
+    strict_json: "IrExpr | None"
     parse_error_retries: "IrExpr"
     sandbox: "IrExpr | None"
     env: "IrExpr"
@@ -1088,15 +1125,16 @@ class IrSessionOpen:
 
 
 @dataclass(frozen=True, slots=True)
-class IrContract:
-    """IR operand: one target contract of a type-directed extern occurrence.
+class IrTypeDescriptor:
+    """IR operand: the program-table descriptor of one concrete type.
 
-    Leads the extern's call operands, one per target parameter in declaration
-    order; evaluates to an opaque ``ContractValue``.
+    Evaluates to an opaque ``DescriptorValue``. It is the ``descriptor``
+    operand of ask, exec and decoding-conversion nodes and leads each
+    type-directed extern call, one per target parameter in declaration order.
     """
 
     location: Location
-    contract_id: ContractId
+    descriptor_id: DescriptorId
 
 
 @dataclass(frozen=True, slots=True)
@@ -1126,7 +1164,9 @@ class IrSessionAsk:
     location: Location
     session: "IrExpr"
     prompt: "IrExpr"
-    contract_id: "ContractId"
+    descriptor: "IrExpr"
+    format: "IrExpr"
+    strict_json: "IrExpr | None"
     parse_error_retries: "IrExpr"
 
 
@@ -1170,7 +1210,9 @@ class IrAskRequest:
     location: Location
     agent: "IrExpr"
     prompt: "IrExpr"
-    contract_id: "ContractId"
+    descriptor: "IrExpr"
+    format: "IrExpr"
+    strict_json: "IrExpr | None"
     parse_error_retries: "IrExpr"
     sandbox: "IrExpr | None"
 
@@ -1189,7 +1231,9 @@ class IrExec:
     env: "IrExpr"
     cwd: "IrExpr"
     timeout: "IrExpr"
-    contract_id: "ContractId"
+    descriptor: "IrExpr"
+    format: "IrExpr"
+    strict_json: "IrExpr | None"
     parse_error_retries: "IrExpr"
     sandbox: "IrExpr"
 
@@ -1270,6 +1314,7 @@ IrExpr = (
     | IrNominalCast
     | IrNominalIs
     | IrConvert
+    | IrDecode
     | IrIf
     | IrRaise
     | IrReturn
@@ -1284,7 +1329,7 @@ IrExpr = (
     | IrMakeClosure
     | IrDirectCall
     | IrIndirectCall
-    | IrContract
+    | IrTypeDescriptor
     | IrPrint
     | IrRenderValue
     | IrCopyValue

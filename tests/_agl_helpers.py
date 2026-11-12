@@ -224,7 +224,6 @@ def eq_comparable(left: Type, right: Type, table: TypeTable, givens: Givens = NO
 def json_contract_request(format_instructions: str) -> JsonContractRequest:
     """A ``json`` contract request whose only meaningful field is *format_instructions*."""
     return JsonContractRequest(
-        strict_json=None,
         json_schema="{}",
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",

@@ -22,13 +22,15 @@ import pytest
 from agnette.agl.ir.contracts import (
     ConversionFailureMode,
     ConversionStrategy,
+    JsonEncoding,
     RecordEncode,
-    ToJsonRecipe,
+    TypeDescriptor,
 )
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.nodes import (
     IrArith,
     IrAsk,
+    IrAskRequest,
     IrAssign,
     IrBind,
     IrBlock,
@@ -46,6 +48,7 @@ from agnette.agl.ir.nodes import (
     IrContains,
     IrConvert,
     IrDirectCall,
+    IrExec,
     IrField,
     IrIf,
     IrIndex,
@@ -70,6 +73,7 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
+    IrTypeDescriptor,
     UseDefault,
 )
 from agnette.agl.ir.operations import (
@@ -254,6 +258,17 @@ def _lower(source: str, *, default_stdlib: bool = True) -> ExecutableProgram:
     """Parse → check → lower the source; return ExecutableProgram."""
     checked = resolve_and_check_inline_entry(source, default_stdlib=default_stdlib)
     return lower_compiled_module(compile_checked_module(checked), source_text=source)
+
+
+def _descriptor_operand_of(node: IrAsk | IrAskRequest | IrExec) -> IrTypeDescriptor:
+    """An ask/exec node's descriptor operand."""
+    assert isinstance(node.descriptor, IrTypeDescriptor)
+    return node.descriptor
+
+
+def _descriptor_of(prog: ExecutableProgram, node: IrAsk | IrAskRequest | IrExec) -> TypeDescriptor:
+    """The table entry behind an ask/exec node's descriptor operand."""
+    return prog.type_descriptors[_descriptor_operand_of(node).descriptor_id]
 
 
 def test_scoped_only_function_has_no_public_name() -> None:
@@ -2697,7 +2712,7 @@ class TestHostOpLowering:
             if isinstance(n, (IrSequence, IrBind)) and isinstance(_let_root_capture(n).value, IrAsk)
         ]
         assert len(ask_binds) == 1
-        assert len(prog.contracts) == 1
+        assert len(prog.type_descriptors) == 1
 
     def test_exec_lowers_to_ir_exec(self) -> None:
         """exec() lowers to IrExec."""
@@ -2719,7 +2734,7 @@ class TestHostOpLowering:
             for initializer in prog.modules[prog.entry_module].initializers
             if isinstance(initializer, IrExec)
         ]
-        contract = prog.contracts[node.contract_id]
+        contract = _descriptor_of(prog, node).output_contract("", is_exec=True)
 
         assert isinstance(contract, UnitContractRequest)
 
@@ -2747,7 +2762,7 @@ class TestHostOpLowering:
         assert isinstance(ask_req, IrAskRequest)
         # The request describes the contract its ask would have dispatched, so
         # lowering allocates that contract even though nothing dispatches it.
-        assert prog.contracts[ask_req.contract_id].target_type_label == "int"
+        assert _descriptor_of(prog, ask_req).label == "int"
 
     def test_ask_request_method_form_allocates_the_same_contract(self) -> None:
         """Agent::ask-request(...) goes through the same contract lowering path."""
@@ -2768,33 +2783,26 @@ class TestHostOpLowering:
         assert len(requests) == 1, "Expected the method form to lower to an IrAskRequest"
         request = requests[0]
         assert isinstance(request, IrAskRequest)
-        assert prog.contracts[request.contract_id].target_type_label == "text"
+        assert _descriptor_of(prog, request).label == "text"
 
-    def test_ask_request_does_not_shift_the_contracts_of_other_host_calls(self) -> None:
-        """Mixing ask-request with ask/exec leaves every allocated contract resolvable."""
-        from agnette.agl.ir.nodes import IrAsk, IrAskRequest, IrExec
+    def test_text_ask_and_ask_request_share_one_descriptor_entry(self) -> None:
+        """Host calls of one target type read one table entry, whatever the call kind."""
+        from agnette.agl.ir.nodes import IrAsk, IrAskRequest
 
         source = (
             'let worker = AgentCommand("worker")\n'
             'let req = ask-request("my prompt", agent = worker)\n'
-            'let answer: text = ask("question", agent = worker)\n'
-            'exec("ls")\n()'
+            'let answer: text = ask("question", agent = worker)\n()'
         )
         prog = _lower(source)
         nodes = [
             _let_root_capture(n).value if isinstance(n, (IrSequence, IrBind)) else n
             for n in prog.modules[prog.entry_module].initializers
         ]
-        contract_nodes = [n for n in nodes if isinstance(n, (IrAsk, IrAskRequest, IrExec))]
-        assert len(contract_nodes) == 3, (
-            f"Expected one IrAsk, one IrAskRequest and one IrExec, got {contract_nodes!r}"
-        )
-        # Every host op with an output contract allocates its own, and each resolves.
-        assert len(prog.contracts) == 3, f"Expected exactly 3 contracts, got {prog.contracts!r}"
-        for node in contract_nodes:
-            assert node.contract_id in prog.contracts, (
-                f"{type(node).__name__}.contract_id {node.contract_id} not in program.contracts"
-            )
+        calls = [n for n in nodes if isinstance(n, (IrAsk, IrAskRequest))]
+        assert len(calls) == 2
+        assert len({_descriptor_operand_of(call).descriptor_id for call in calls}) == 1
+        assert len(prog.type_descriptors) == 1
 
     def test_ask_sandbox_lowers_the_explicit_operand(self) -> None:
         """ask(..., sandbox = ...) lowers the operand rather than loading the default."""
@@ -3193,7 +3201,7 @@ class TestIrConvertLowering:
         conv = bind.value
         assert isinstance(conv, IrConvert)
         assert conv.failure_mode is ConversionFailureMode.RAISE_CAST_ERROR
-        assert conv.recipe.strategy is ConversionStrategy.WIDEN_INT_TO_DECIMAL
+        assert conv.conversion is ConversionStrategy.WIDEN_INT_TO_DECIMAL
 
     def test_fallible_as_test_lowers_to_ir_convert_return_bool(self) -> None:
         prog = _lower("let r = 1.5 as? int\n()")
@@ -3201,7 +3209,7 @@ class TestIrConvertLowering:
         conv = bind.value
         assert isinstance(conv, IrConvert)
         assert conv.failure_mode is ConversionFailureMode.RETURN_OPTION
-        assert conv.recipe.strategy is ConversionStrategy.NARROW_DECIMAL_TO_INT
+        assert conv.conversion is ConversionStrategy.NARROW_DECIMAL_TO_INT
 
     def test_total_as_test_lowers_to_ir_convert_return_bool(self) -> None:
         prog = _lower("let r = 1 as? decimal\n()")
@@ -3209,7 +3217,7 @@ class TestIrConvertLowering:
         conv = bind.value
         assert isinstance(conv, IrConvert)
         assert conv.failure_mode is ConversionFailureMode.RETURN_OPTION
-        assert conv.recipe.strategy is ConversionStrategy.WIDEN_INT_TO_DECIMAL
+        assert conv.conversion is ConversionStrategy.WIDEN_INT_TO_DECIMAL
 
     def test_render_to_text_as_lowers_to_ir_convert_render_strategy(self) -> None:
         """'as text' (total render cast) → IrConvert with strategy=RENDER_TO_TEXT."""
@@ -3218,7 +3226,7 @@ class TestIrConvertLowering:
         conv = bind.value
         assert isinstance(conv, IrConvert)
         assert conv.failure_mode is ConversionFailureMode.RAISE_CAST_ERROR
-        assert conv.recipe.strategy is ConversionStrategy.RENDER_TO_TEXT
+        assert conv.conversion is ConversionStrategy.RENDER_TO_TEXT
 
     def test_render_as_test_lowers_to_ir_convert_return_bool(self) -> None:
         """`as? text` returns an `Option` over its conversion trial."""
@@ -3229,7 +3237,7 @@ class TestIrConvertLowering:
             f"'as? text' must emit IrConvert, not {type(conv).__name__}"
         )
         assert conv.failure_mode is ConversionFailureMode.RETURN_OPTION
-        assert conv.recipe.strategy is ConversionStrategy.RENDER_TO_TEXT
+        assert conv.conversion is ConversionStrategy.RENDER_TO_TEXT
 
     def test_member_record_json_cast_uses_its_exact_record_encode_plan(self) -> None:
         """A member-record value serializes as its record, not its enum owner."""
@@ -3237,8 +3245,8 @@ class TestIrConvertLowering:
         bind = _let_root_capture(prog.modules[prog.entry_module].initializers[0])
         conv = bind.value
         assert isinstance(conv, IrConvert)
-        assert isinstance(conv.recipe, ToJsonRecipe)
-        assert isinstance(conv.recipe.encode, RecordEncode)
+        assert isinstance(conv.conversion, JsonEncoding)
+        assert isinstance(conv.conversion.encode, RecordEncode)
 
     def test_json_as_test_lowers_to_ir_convert_return_bool(self) -> None:
         """`as? json` returns an `Option` over its conversion trial."""
@@ -3249,7 +3257,7 @@ class TestIrConvertLowering:
             f"'as? json' must emit IrConvert, not {type(conv).__name__}"
         )
         assert conv.failure_mode is ConversionFailureMode.RETURN_OPTION
-        assert isinstance(conv.recipe, ToJsonRecipe)
+        assert isinstance(conv.conversion, JsonEncoding)
 
 
 # ---------------------------------------------------------------------------

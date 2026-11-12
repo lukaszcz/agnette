@@ -3,8 +3,9 @@
 This module holds closed tagged-data descriptors that the lowerer compiles
 while checker types are still available, and that the evaluator executes
 WITHOUT any checker ``Type``.  It defines the cast/conversion descriptors
-(``ConversionRecipe`` and the ``DecodeSchema`` union), and the ``TypeTree``
-describing a type-directed extern's target.
+(``ConversionStrategy``, ``JsonEncoding``, ``DecodeSource`` and the ``DecodeSchema`` union), the
+``TypeTree`` describing a type-directed extern's target, and the per-type
+``TypeDescriptor`` that bundles everything a target position needs.
 
 Dependency rule: ``agnette.agl.ir`` imports
 only stdlib + ``ir.ids`` / ``ir.operations`` + ``modules.ids`` + ``zones``
@@ -16,9 +17,10 @@ descriptor is immutable, runtime-neutral data.
 from __future__ import annotations
 
 import enum
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import ClassVar, Literal, TypeVar
+from typing import ClassVar, Literal, TypeVar, cast
 
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.zones import ParamZone
@@ -28,11 +30,10 @@ __all__ = [
     "ArrayEncode",
     "ContractRequest",
     "ConversionFailureMode",
-    "ConversionRecipe",
     "ConversionStrategy",
-    "DecodeConversionKind",
-    "DecodeConversionRecipe",
     "DecodePlan",
+    "DecodeRecipe",
+    "DecodeSource",
     "DecodeSchema",
     "DictDecode",
     "DictEncode",
@@ -47,6 +48,7 @@ __all__ = [
     "FieldDecode",
     "FieldEncode",
     "JsonContractRequest",
+    "JsonEncoding",
     "ParamDecoder",
     "RecordDecode",
     "RecordEncode",
@@ -55,14 +57,12 @@ __all__ = [
     "ScalarDecode",
     "ScalarEncode",
     "ScalarKind",
-    "SimpleConversionKind",
-    "SimpleConversionRecipe",
     "TargetContractRequest",
     "UnitContractRequest",
     "TextContractRequest",
-    "ToJsonRecipe",
     "TypeNode",
     "TypeNodeField",
+    "TypeDescriptor",
     "TypeNodeKind",
     "TypeNodeRef",
     "TypeParameterEncode",
@@ -70,6 +70,7 @@ __all__ = [
     "TypeTreeEntry",
     "VariantDecode",
     "VariantEncode",
+    "build_format_instructions",
     "dict_key_form",
     "forwarded_encode_key",
     "is_plain_enum",
@@ -237,7 +238,7 @@ class DecodePlan:
     hashable like every other IR descriptor. Empty by default for a non-recursive type.
 
     Carriers that persist a decode schema (``ContractRequest``,
-    ``ConversionRecipe``, ``ParamDecoder``) store ``decode``/``defs`` as sibling
+    ``DecodeRecipe``, ``ParamDecoder``) store ``decode``/``defs`` as sibling
     fields. A non-recursive carrier needs only a bare ``DecodeSchema``;
     ``defs`` defaults to an empty tuple.
     """
@@ -478,19 +479,24 @@ class ParamDecoder:
 
 
 # ---------------------------------------------------------------------------
-# Conversion recipe — the executable descriptor carried by ``IrConvert``.
+# Conversion strategy and decode recipe — what ``IrConvert`` and ``IrDecode`` execute.
 # ---------------------------------------------------------------------------
 
 
 class ConversionStrategy(enum.Enum):
-    """How a cast realizes its conversion (resolved at lowering)."""
+    """How a total cast other than ``as json`` realizes its conversion (resolved at lowering)."""
 
     NOOP = "noop"  # identity / already-assignable (return value unchanged)
     WIDEN_INT_TO_DECIMAL = "widen_int_to_decimal"
-    RENDER_TO_TEXT = "render_to_text"  # total
-    NARROW_DECIMAL_TO_INT = "narrow_decimal_to_int"  # fallible
-    PARSE_TEXT_THEN_DECODE = "parse_text_then_decode"  # fallible
-    DECODE_JSON = "decode_json"  # fallible
+    NARROW_DECIMAL_TO_INT = "narrow_decimal_to_int"  # fallible: a non-integral decimal fails
+    RENDER_TO_TEXT = "render_to_text"
+
+
+class DecodeSource(enum.Enum):
+    """The runtime kind of the value an ``IrDecode`` decodes."""
+
+    TEXT = "text"  # parsed as host text, then validated and decoded
+    JSON = "json"  # a ``json`` value, validated and decoded
 
 
 class ConversionFailureMode(enum.Enum):
@@ -501,72 +507,32 @@ class ConversionFailureMode(enum.Enum):
     RETURN_OPTION = "return_option"  # `as?`
 
 
-#: Strategies that need no conversion payload beyond the source/target labels.
-type SimpleConversionKind = Literal[
-    ConversionStrategy.NOOP,
-    ConversionStrategy.WIDEN_INT_TO_DECIMAL,
-    ConversionStrategy.RENDER_TO_TEXT,
-]
-
-#: Fallible strategies that validate a JSON document against ``json_schema``
-#: then walk ``decode`` to build the target value.
-type DecodeConversionKind = Literal[
-    ConversionStrategy.NARROW_DECIMAL_TO_INT,
-    ConversionStrategy.PARSE_TEXT_THEN_DECODE,
-    ConversionStrategy.DECODE_JSON,
-]
-
-
 @dataclass(frozen=True, slots=True)
-class SimpleConversionRecipe:
-    """A cast conversion with no payload beyond its strategy and labels.
+class JsonEncoding:
+    """The conversion of an ``as json`` cast: its encode plan for the source type.
 
-    ``source_label`` / ``target_label`` are the user-facing type names used in
-    ``CastError``, derived from ``repr(Type)`` during lowering.
+    ``definitions`` carries the plan's ``$defs``, whose parameters a source
+    with growing polymorphic recursion binds at each reference.
     """
 
-    strategy: SimpleConversionKind
-    source_label: str
-    target_label: str
-
-
-@dataclass(frozen=True, slots=True)
-class ToJsonRecipe:
-    """An ``as json`` cast conversion: an encode plan for the source type.
-
-    ``encode_definitions`` carries the plan's ``$defs``, whose parameters a
-    source with growing polymorphic recursion binds at each reference.
-    """
-
-    source_label: str
-    target_label: str
     encode: EncodeSchema
-    encode_definitions: "tuple[EncodeDefinition, ...]" = ()
+    definitions: "tuple[EncodeDefinition, ...]" = ()
 
 
 @dataclass(frozen=True, slots=True)
-class DecodeConversionRecipe:
-    """A fallible cast conversion: JSON-Schema validate, then decode.
+class DecodeRecipe:
+    """Decode a JSON document into one target type: validate against ``json_schema``, then walk.
 
-    ``json_schema`` carries the JSON Schema derived from the target type —
-    serialized as a canonical JSON **string** so the recipe stays frozen and
-    hashable (a bare ``dict`` would break ``__hash__``, the invariant every IR
-    node maintains) — and ``decode`` carries the typeless decode walk; ``defs``
-    carries the ``$defs`` table for a recursive target type (empty for a
-    non-recursive one, see ``DecodePlan``).
+    ``json_schema`` is the target's JSON Schema serialized as a **key-sorted** JSON
+    string, so validation errors list in a canonical order and the recipe stays
+    frozen and hashable (a bare ``dict`` would break ``__hash__``, the invariant
+    every IR node maintains); ``decode`` is the typeless decode walk and ``defs``
+    its ``$defs`` table for a recursive target (empty otherwise, see ``DecodePlan``).
     """
 
-    strategy: DecodeConversionKind
-    source_label: str
-    target_label: str
     json_schema: str
     decode: DecodeSchema
     defs: "tuple[tuple[str, DecodeSchema], ...]" = ()
-
-
-#: Closed tagged-data describing one cast conversion, one variant per strategy
-#: family. All unrelated payload is structurally absent for each variant.
-type ConversionRecipe = SimpleConversionRecipe | ToJsonRecipe | DecodeConversionRecipe
 
 
 # ---------------------------------------------------------------------------
@@ -657,7 +623,6 @@ class UnitContractRequest:
     """
 
     codec_name: ClassVar[Literal["none"]] = "none"
-    strict_json: ClassVar[None] = None
     target_type_label: ClassVar[str] = "unit"
     structured_exec: ClassVar[bool] = False
     format_instructions: ClassVar[str] = ""
@@ -672,7 +637,6 @@ class TextContractRequest:
     """
 
     codec_name: ClassVar[Literal["text"]] = "text"
-    strict_json: ClassVar[None] = None
     format_instructions: ClassVar[str] = ""
     target_type_label: str
     structured_exec: bool
@@ -683,23 +647,21 @@ class JsonContractRequest:
     """Contract descriptor for the built-in ``json`` codec: ``json_schema``
     and ``decode`` are always derived and present.
 
-    Built at lowering while checker types are available; evaluated WITHOUT any
-    checker ``Type``.  The evaluator parses agent output using only this descriptor.
+    Derived by ``TypeDescriptor.output_contract``; evaluated WITHOUT any
+    checker ``Type``.  The evaluator parses agent output using only this descriptor;
+    the per-call ``strict-json`` setting is a separate operand of the call.
 
-    ``strict_json``         — per-call strict_json override; ``None`` → use the
-                              evaluator-level default.
-    ``json_schema``         — canonical JSON string of the derived schema
-                              (``json.dumps(..., sort_keys=True)``).
+    ``json_schema``         — JSON string of the derived schema, in derivation
+                              key order.
     ``decode``              — typeless ``DecodeSchema`` walk for the target type.
     ``target_type_label``   — ``repr(target_type)`` stored for ``AgentParseError``
                               field text and failure-message formatting.
     ``structured_exec``     — ``True`` for structured exec; ``False`` for ``ask``.
-    ``format_instructions`` — pre-computed format instructions string.
+    ``format_instructions`` — format instructions embedding the schema.
     ``defs``                — ``$defs`` table for a recursive target type (empty
                               for a non-recursive one, see ``DecodePlan``).
     """
 
-    strict_json: bool | None
     json_schema: str
     decode: "DecodeSchema"
     target_type_label: str
@@ -715,18 +677,80 @@ class JsonContractRequest:
 type ContractRequest = UnitContractRequest | TextContractRequest | JsonContractRequest
 
 
+def build_format_instructions(schema: dict[str, object]) -> str:
+    """Build agent instructions embedding the authoritative JSON schema."""
+    if not schema:
+        return "Return exactly one JSON value.\nDo not include Markdown, prose, or code fences."
+    schema_text = json.dumps(schema, indent=2, ensure_ascii=False)
+    return (
+        "Return exactly one JSON value conforming to the following JSON Schema.\n"
+        "Do not include Markdown, prose, or code fences.\n"
+        "\n"
+        f"```json\n{schema_text}\n```"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class TargetContractRequest:
     """A type-directed extern's target contract, passed to its companion.
 
-    ``json_schema`` is the target's canonical JSON Schema string and
-    ``type_tree`` its ``TypeTree``; ``target_type_label`` is the target's
-    display label.
+    ``json_schema`` is the target's JSON Schema string and ``type_tree`` its
+    ``TypeTree``.
     """
 
-    target_type_label: str
     json_schema: str
     type_tree: TypeTree
+
+
+@dataclass(frozen=True, slots=True)
+class TypeDescriptor:
+    """Everything every target position needs to know about one type.
+
+    One entry per type in the program's descriptor table, referenced by
+    ``IrTypeDescriptor`` and read by the evaluator through a ``DescriptorValue``.
+    The JSON Schema is stored twice, deliberately: key-sorted in
+    ``decode.json_schema`` so decode errors list in a canonical order, and in
+    derivation order in ``target.json_schema`` for ask schemas and extern
+    targets. Ask and exec contracts are derived from the descriptor by
+    ``output_contract``.
+
+    The table is content-addressed by the whole descriptor, so every field must
+    be a deterministic, repr-complete value.
+
+    ``label`` is the type's display spelling. ``decode`` decodes a JSON document
+    into the type and ``target`` is the type-directed extern contract; both are
+    ``None`` exactly for ``unit``, which has no JSON form. ``codec`` is the
+    codec the type defaults to (``none`` for ``unit``). ``structured_exec`` is
+    set for ``ExecResult``, whose ``exec`` returns the raw result record instead
+    of parsing output.
+    """
+
+    label: str
+    codec: str
+    decode: DecodeRecipe | None
+    target: TargetContractRequest | None
+    structured_exec: bool = False
+
+    def output_contract(self, format_name: str, *, is_exec: bool) -> ContractRequest:
+        """Derive the output contract of an ``ask`` (or ``exec``) targeting this type.
+
+        *format_name* is the call's codec, where ``""`` selects the type's own.
+        """
+        if self.decode is None or self.target is None:
+            return UnitContractRequest()
+        if is_exec and self.structured_exec:
+            return TextContractRequest(target_type_label=self.label, structured_exec=True)
+        if (format_name or self.codec) == "text":
+            return TextContractRequest(target_type_label=self.label, structured_exec=False)
+        schema = cast("dict[str, object]", json.loads(self.target.json_schema))
+        return JsonContractRequest(
+            json_schema=self.target.json_schema,
+            decode=self.decode.decode,
+            target_type_label=self.label,
+            structured_exec=False,
+            format_instructions=build_format_instructions(schema),
+            defs=self.decode.defs,
+        )
 
 
 _SchemaT = TypeVar("_SchemaT")

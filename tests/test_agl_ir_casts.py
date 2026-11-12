@@ -1,39 +1,42 @@
-"""IR evaluation tests for casts (`as` / `as?`) via IrConvert and ConversionRecipe.
+"""IR evaluation tests for casts (`as` / `as?`) via IrConvert and descriptor-backed conversions.
 
 Exercises the IR pipeline across the full conversion matrix.  Golden lowering tests pin
-the resolved recipe/strategy shapes.  Unit tests exercise the typeless decode walk directly
+the resolved conversion/strategy shapes.  Unit tests exercise the typeless decode walk directly
 (its error branches are shadowed by JSON-Schema validation on the real cast path).
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from decimal import Decimal
 
 import pytest
 
-from agnette.agl.eval.conversions import AglCastConversion
+from agnette.agl.eval.conversions import AglCastConversion, run_convert, run_decode
 from agnette.agl.eval.conversions import decode_value as _decode
-from agnette.agl.eval.conversions import run_recipe as _run_recipe
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.ir.contracts import (
     ArrayDecode,
     ArrayEncode,
     ConversionFailureMode,
-    ConversionRecipe,
     ConversionStrategy,
-    DecodeConversionRecipe,
+    DecodeRecipe,
+    DecodeSchema,
+    DecodeSource,
     DictDecode,
     DictEncode,
     DictKeyForm,
     EncodeDefinition,
     EncodePlan,
+    EncodeSchema,
     EnumDecode,
     EnumEncode,
     ExceptionEncode,
     ExceptionFieldEncode,
     FieldDecode,
     FieldEncode,
+    JsonEncoding,
     RecordDecode,
     RecordEncode,
     RefDecode,
@@ -41,14 +44,26 @@ from agnette.agl.ir.contracts import (
     ScalarDecode,
     ScalarEncode,
     ScalarKind,
-    SimpleConversionRecipe,
-    ToJsonRecipe,
+    TargetContractRequest,
+    TypeDescriptor,
+    TypeNode,
+    TypeNodeKind,
     TypeParameterEncode,
+    TypeTree,
     VariantDecode,
     VariantEncode,
 )
-from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.nodes import IrBind, IrConvert, IrLoad, IrNominalCast, IrSequence
+from agnette.agl.ir.ids import DescriptorId, Location, NominalId, SourceId
+from agnette.agl.ir.nodes import (
+    IrBind,
+    IrConstText,
+    IrConvert,
+    IrDecode,
+    IrLoad,
+    IrNominalCast,
+    IrSequence,
+    IrTypeDescriptor,
+)
 from agnette.agl.ir.program import (
     NominalDescriptor,
     NominalKind,
@@ -56,8 +71,11 @@ from agnette.agl.ir.program import (
     VariantDescriptor,
 )
 from agnette.agl.ir.validate import validate_ir
+from agnette.agl.lower.descriptors import build_type_descriptor
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.runtime.option import none_value, some_value
+from agnette.agl.semantics.type_table import TypeTable
+from agnette.agl.semantics.types import IntType
 from agnette.agl.semantics.values import (
     ArrayValue,
     BoolValue,
@@ -85,8 +103,84 @@ def _no_defaults(nominal: NominalId, field_index: int) -> Value:
     raise AssertionError("no field default expected")
 
 
-def run_recipe(recipe: ConversionRecipe, value: Value, descriptors: ValueDescriptors) -> Value:
-    return _run_recipe(recipe, value, descriptors, default_resolver=_no_defaults)
+@dataclass(frozen=True)
+class _Cast:
+    """A hand-built cast node with the descriptor table entry backing a decoding one."""
+
+    node: IrConvert | IrDecode
+    descriptor: TypeDescriptor | None = None
+
+
+_LOC = Location(source_id=SourceId(0), start_offset=0, end_offset=1, start_line=1, start_col=0)
+_DESCRIPTOR_KEY = DescriptorId("test")
+
+
+def _convert(conversion: ConversionStrategy | JsonEncoding, source: str, target: str) -> _Cast:
+    return _Cast(
+        IrConvert(
+            location=_LOC,
+            value=IrConstText(_LOC, "x"),
+            conversion=conversion,
+            source_label=source,
+            target_label=target,
+            failure_mode=ConversionFailureMode.RAISE_CAST_ERROR,
+        )
+    )
+
+
+def _simple(strategy: ConversionStrategy, source_label: str, target_label: str) -> _Cast:
+    """A total cast realized by *strategy*."""
+    return _convert(strategy, source_label, target_label)
+
+
+def _to_json(
+    source_label: str,
+    target_label: str,
+    encode: EncodeSchema,
+    definitions: tuple[EncodeDefinition, ...] = (),
+) -> _Cast:
+    """An ``as json`` cast encoding by *encode* and its *definitions*."""
+    return _convert(JsonEncoding(encode, definitions), source_label, target_label)
+
+
+def _decode_cast(
+    source: DecodeSource,
+    source_label: str,
+    target_label: str,
+    json_schema: str,
+    decode: DecodeSchema,
+    defs: tuple[tuple[str, DecodeSchema], ...] = (),
+) -> _Cast:
+    """A fallible cast decoding a *source* kind value into the described target type."""
+    return _Cast(
+        IrDecode(
+            location=_LOC,
+            value=IrConstText(_LOC, "x"),
+            descriptor=IrTypeDescriptor(_LOC, _DESCRIPTOR_KEY),
+            source=source,
+            source_label=source_label,
+            failure_mode=ConversionFailureMode.RAISE_CAST_ERROR,
+        ),
+        TypeDescriptor(
+            label=target_label,
+            codec="json",
+            decode=DecodeRecipe(json_schema, decode, defs),
+            target=TargetContractRequest(
+                json_schema=json_schema,
+                type_tree=TypeTree(root=TypeNode(TypeNodeKind.JSON, target_label, json_schema)),
+            ),
+        ),
+    )
+
+
+def _run(cast: _Cast, value: Value) -> Value:
+    """Execute *cast*'s conversion against *value*."""
+    if isinstance(cast.node, IrConvert):
+        return run_convert(cast.node, value, _EMPTY_DESCRIPTORS, default_resolver=_no_defaults)
+    assert cast.descriptor is not None
+    return run_decode(
+        cast.node, value, cast.descriptor, _EMPTY_DESCRIPTORS, default_resolver=_no_defaults
+    )
 
 
 def _lower(source: str):
@@ -351,6 +445,20 @@ def test_as_question_is_none_for_undeclared_property(shape: str) -> None:
     assert evaluate_ir(source, default_stdlib=False)["x"] == _none()
 
 
+def test_cast_reports_schema_errors_in_canonical_keyword_order() -> None:
+    """A cast validates against the key-sorted schema, so errors list in that keyword order."""
+    source = """\
+record Node
+  tag: text
+  v: int
+let x = "{\\"v\\": \\"z\\", \\"extra\\": 1}" as Node
+()
+"""
+    message = str(evaluate_ir_raises(source).fields["message"])
+    positions = [message.index(part) for part in ("extra", "'z'", "tag")]
+    assert positions == sorted(positions)
+
+
 # ---------------------------------------------------------------------------
 # IR evaluation tests — `as?` yields `Option`
 #
@@ -433,18 +541,27 @@ def _bound_value(source: str, name: str):
     return _program_bound_value(_lower(source), name)
 
 
+def _decode_recipe(program, node: IrDecode) -> DecodeRecipe:
+    assert isinstance(node.descriptor, IrTypeDescriptor)
+    recipe = program.type_descriptors[node.descriptor.descriptor_id].decode
+    assert recipe is not None
+    return recipe
+
+
 def test_golden_as_lowers_to_ir_convert_raise() -> None:
-    value = _bound_value('let x = "42" as int\n()\n', "x")
-    assert isinstance(value, IrConvert)
+    program = _lower('let x = "42" as int\n()\n')
+    value = _program_bound_value(program, "x")
+    assert isinstance(value, IrDecode)
     assert value.failure_mode is ConversionFailureMode.RAISE_CAST_ERROR
-    assert value.recipe.strategy is ConversionStrategy.PARSE_TEXT_THEN_DECODE
-    assert value.recipe.json_schema is not None
-    assert value.recipe.decode == ScalarDecode(ScalarKind.INT)
+    assert value.source is DecodeSource.TEXT
+    recipe = _decode_recipe(program, value)
+    assert recipe.json_schema
+    assert recipe.decode == ScalarDecode(ScalarKind.INT)
 
 
 def test_golden_fallible_as_question_lowers_to_ir_convert_return_bool() -> None:
     value = _bound_value('let r = "42" as? int\n()\n', "r")
-    assert isinstance(value, IrConvert)
+    assert isinstance(value, IrDecode)
     assert value.failure_mode is ConversionFailureMode.RETURN_OPTION
 
 
@@ -507,7 +624,7 @@ let root = d as Exception
 
 
 def test_exception_upcast_as_question_lowers_to_noop_convert() -> None:
-    """An `as?` upcast still runs the NOOP recipe (wrapped in `Some`), never a nominal test."""
+    """An `as?` upcast still runs the NOOP conversion (wrapped in `Some`), never a nominal test."""
     source = f"""\
 {_HIERARCHY}
 let p = Problem(message = "m", code = 1)
@@ -517,7 +634,7 @@ let r = p as? Exception
     program = lower_inline_ir(source, default_stdlib=False)
     r_lowered = _program_bound_value(program, "r")
     assert isinstance(r_lowered, IrConvert)
-    assert r_lowered.recipe.strategy is ConversionStrategy.NOOP
+    assert r_lowered.conversion is ConversionStrategy.NOOP
     assert r_lowered.failure_mode is ConversionFailureMode.RETURN_OPTION
     validate_ir(program, deep=True)
     values = evaluate_ir(source, default_stdlib=False)
@@ -606,13 +723,14 @@ def test_golden_total_as_question_lowers_to_ir_convert() -> None:
     value = _bound_value("let r = 3 as? decimal\n()\n", "r")
     assert isinstance(value, IrConvert)
     assert value.failure_mode is ConversionFailureMode.RETURN_OPTION
-    assert value.recipe.strategy is ConversionStrategy.WIDEN_INT_TO_DECIMAL
+    assert value.conversion is ConversionStrategy.WIDEN_INT_TO_DECIMAL
 
 
 def _strategy_of(program, name: str) -> ConversionStrategy:
     value = _program_bound_value(program, name)
     assert isinstance(value, IrConvert)
-    return value.recipe.strategy
+    assert isinstance(value.conversion, ConversionStrategy)
+    return value.conversion
 
 
 def test_golden_widen_and_render_and_tojson_strategies() -> None:
@@ -629,15 +747,15 @@ def test_golden_widen_and_render_and_tojson_strategies() -> None:
     assert _strategy_of(program, "rendered") is ConversionStrategy.RENDER_TO_TEXT
     encoded = _program_bound_value(program, "encoded")
     assert isinstance(encoded, IrConvert)
-    assert isinstance(encoded.recipe, ToJsonRecipe)
+    assert isinstance(encoded.conversion, JsonEncoding)
 
 
 def test_golden_finite_scalar_json_cast_uses_a_static_plan() -> None:
     value = _bound_value("let x = 42 as json\n()\n", "x")
     assert isinstance(value, IrConvert)
-    assert isinstance(value.recipe, ToJsonRecipe)
-    assert value.recipe.encode == ScalarEncode(ScalarKind.INT)
-    assert value.recipe.encode_definitions == ()
+    assert isinstance(value.conversion, JsonEncoding)
+    assert value.conversion.encode == ScalarEncode(ScalarKind.INT)
+    assert value.conversion.definitions == ()
 
 
 def test_golden_finite_recursive_json_cast_uses_a_static_plan() -> None:
@@ -647,9 +765,9 @@ def test_golden_finite_recursive_json_cast_uses_a_static_plan() -> None:
         "x",
     )
     assert isinstance(value, IrConvert)
-    assert isinstance(value.recipe, ToJsonRecipe)
-    assert isinstance(value.recipe.encode, RefEncode)
-    assert value.recipe.encode_definitions
+    assert isinstance(value.conversion, JsonEncoding)
+    assert isinstance(value.conversion.encode, RefEncode)
+    assert value.conversion.definitions
 
 
 def test_golden_growing_recursive_json_cast_uses_a_generic_template_plan() -> None:
@@ -666,11 +784,11 @@ def test_golden_growing_recursive_json_cast_uses_a_generic_template_plan() -> No
         "encoded",
     )
     assert isinstance(value, IrConvert)
-    assert isinstance(value.recipe, ToJsonRecipe)
+    assert isinstance(value.conversion, JsonEncoding)
     # A growing source cannot name a concrete instantiation, so its plan is a
     # reference into parameterized declaration templates rather than a walk.
-    assert isinstance(value.recipe.encode, RefEncode)
-    assert any(definition.parameter_count > 0 for definition in value.recipe.encode_definitions)
+    assert isinstance(value.conversion.encode, RefEncode)
+    assert any(definition.parameter_count > 0 for definition in value.conversion.definitions)
 
 
 _BOTTOM_JSON_CAST_SOURCES = (
@@ -683,8 +801,7 @@ _BOTTOM_JSON_CAST_SOURCES = (
 def test_golden_bottom_json_cast_lowers_to_noop(source: str) -> None:
     value = _bound_value(source, "result")
     assert isinstance(value, IrConvert)
-    assert isinstance(value.recipe, SimpleConversionRecipe)
-    assert value.recipe.strategy is ConversionStrategy.NOOP
+    assert value.conversion is ConversionStrategy.NOOP
 
 
 @pytest.mark.parametrize("source", _BOTTOM_JSON_CAST_SOURCES)
@@ -695,9 +812,10 @@ def test_bottom_json_cast_preserves_the_raised_source(source: str) -> None:
 
 
 def test_golden_nested_decode_schema_shape() -> None:
-    value = _bound_value('let x = "{\\"k\\": [1, 2]}" as dict[text, array[int]]\n()\n', "x")
-    assert isinstance(value, IrConvert)
-    assert value.recipe.decode == DictDecode(
+    program = _lower('let x = "{\\"k\\": [1, 2]}" as dict[text, array[int]]\n()\n')
+    value = _program_bound_value(program, "x")
+    assert isinstance(value, IrDecode)
+    assert _decode_recipe(program, value).decode == DictDecode(
         DictKeyForm.OBJECT_TEXT,
         ScalarDecode(ScalarKind.TEXT),
         ArrayDecode(ScalarDecode(ScalarKind.INT)),
@@ -707,7 +825,38 @@ def test_golden_nested_decode_schema_shape() -> None:
 def test_golden_decimal_to_int_strategy() -> None:
     value = _bound_value("let x = 4.0 as int\n()\n", "x")
     assert isinstance(value, IrConvert)
-    assert value.recipe.strategy is ConversionStrategy.NARROW_DECIMAL_TO_INT
+    assert value.conversion is ConversionStrategy.NARROW_DECIMAL_TO_INT
+
+
+_NARROW_FAILURES = [Decimal("4.5"), Decimal("-0.1")]
+
+
+@pytest.mark.parametrize("narrowed", _NARROW_FAILURES + [Decimal("4"), Decimal("1E+400")])
+def test_decimal_narrowing_agrees_with_decoding_the_int_descriptor(narrowed: Decimal) -> None:
+    """Narrowing succeeds or fails exactly as decoding the value into ``int`` would."""
+    int_descriptor = build_type_descriptor(IntType(), TypeTable())
+    via_decode = _Cast(
+        IrDecode(
+            location=_LOC,
+            value=IrConstText(_LOC, "x"),
+            descriptor=IrTypeDescriptor(_LOC, _DESCRIPTOR_KEY),
+            source=DecodeSource.JSON,
+            source_label="decimal",
+            failure_mode=ConversionFailureMode.RAISE_CAST_ERROR,
+        ),
+        int_descriptor,
+    )
+    narrow = _convert(ConversionStrategy.NARROW_DECIMAL_TO_INT, "decimal", "int")
+
+    def outcome(cast: _Cast, value: Value) -> object:
+        try:
+            return _run(cast, value)
+        except AglCastConversion as exc:
+            return type(exc), exc.message, exc.source_label, exc.target_label, exc.raw
+
+    assert outcome(narrow, DecimalValue(narrowed)) == outcome(via_decode, JsonValue(narrowed))
+    if narrowed in _NARROW_FAILURES:
+        assert isinstance(outcome(narrow, DecimalValue(narrowed)), tuple)
 
 
 # ---------------------------------------------------------------------------
@@ -914,56 +1063,49 @@ def test_decode_nested_record_and_enum_success() -> None:
     assert variant_with_field == RecordValue(nominal=NominalId(999), fields={"r": IntValue(5)})
 
 
-def test_run_recipe_value_conversion_failed_when_schema_permits() -> None:
+def test_run_decode_value_conversion_failed_when_schema_permits() -> None:
     """A permissive schema that the decode walk still rejects → 'Value conversion failed'."""
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="int",
         json_schema="{}",  # accepts anything
         decode=ScalarDecode(ScalarKind.INT),
     )
     with pytest.raises(AglCastConversion, match="Value conversion failed"):
-        run_recipe(recipe, JsonValue("not-an-int"), _EMPTY_DESCRIPTORS)
+        _run(conversion, JsonValue("not-an-int"))
 
 
-def test_run_recipe_return_bool_on_failure() -> None:
+def test_run_decode_text_failure_surfaces_as_cast_conversion() -> None:
     """A failing conversion surfaces via AglCastConversion for its caller."""
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.PARSE_TEXT_THEN_DECODE,
+    conversion = _decode_cast(
+        source=DecodeSource.TEXT,
         source_label="text",
         target_label="int",
         json_schema='{"type": "integer"}',
         decode=ScalarDecode(ScalarKind.INT),
     )
     with pytest.raises(AglCastConversion):
-        run_recipe(recipe, TextValue("not json"), _EMPTY_DESCRIPTORS)
+        _run(conversion, TextValue("not json"))
 
 
 # ---------------------------------------------------------------------------
-# Validate — recipe consistency
+# Validate — conversion consistency
 # ---------------------------------------------------------------------------
 
 
-def _convert_program(recipe: ConversionRecipe):
-    from agnette.agl.ir.ids import Location, SourceId
-    from agnette.agl.ir.nodes import IrConstText
+def _convert_program(conversion: _Cast):
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
 
-    sid = SourceId(0)
-    loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
-    node = IrConvert(
-        location=loc,
-        value=IrConstText(loc, "x"),
-        recipe=recipe,
-        failure_mode=ConversionFailureMode.RAISE_CAST_ERROR,
-    )
     return ExecutableProgram(
         entry_module=ENTRY_ID,
-        modules={ENTRY_ID: ExecutableModule(module_id=ENTRY_ID, initializers=(node,))},
+        modules={ENTRY_ID: ExecutableModule(module_id=ENTRY_ID, initializers=(conversion.node,))},
         symbols={},
         nominals={},
-        sources={sid: SourceFile(display_name="<test>", normalized_text=" ")},
+        sources={SourceId(0): SourceFile(display_name="<test>", normalized_text=" ")},
+        type_descriptors=(
+            {} if conversion.descriptor is None else {_DESCRIPTOR_KEY: conversion.descriptor}
+        ),
     )
 
 
@@ -971,88 +1113,88 @@ def test_validate_walks_a_dict_encode_plans_key_and_value() -> None:
     """A ``DictEncode`` validates its key schema too, not only its value."""
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
-    recipe = ToJsonRecipe(
+    conversion = _to_json(
         source_label="dict[int, text]",
         target_label="json",
         encode=DictEncode(RefEncode("missing"), ScalarEncode(ScalarKind.TEXT)),
     )
     with pytest.raises(InvalidIrError):
-        validate_ir(_convert_program(recipe), deep=True)
+        validate_ir(_convert_program(conversion), deep=True)
 
 
 def test_validate_rejects_to_json_with_malformed_encode_plan() -> None:
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
-    bad_recipes = (
-        ToJsonRecipe(
+    bad_conversions = (
+        _to_json(
             source_label="Tree",
             target_label="json",
             encode=RefEncode("missing"),
         ),
-        ToJsonRecipe(
+        _to_json(
             source_label="Tree",
             target_label="json",
             encode=RefEncode("loop"),
-            encode_definitions=(EncodeDefinition("loop", 0, RefEncode("loop")),),
+            definitions=(EncodeDefinition("loop", 0, RefEncode("loop")),),
         ),
-        ToJsonRecipe(
+        _to_json(
             source_label="Tree",
             target_label="json",
             encode=RefEncode("same"),
-            encode_definitions=(
+            definitions=(
                 EncodeDefinition("same", 0, ScalarEncode(ScalarKind.JSON)),
                 EncodeDefinition("same", 0, ScalarEncode(ScalarKind.JSON)),
             ),
         ),
         # A parameter at the root, which binds none.
-        ToJsonRecipe(
+        _to_json(
             source_label="Perfect[int]",
             target_label="json",
             encode=TypeParameterEncode(0),
         ),
         # A parameter index past its own definition's arity.
-        ToJsonRecipe(
+        _to_json(
             source_label="Perfect[int]",
             target_label="json",
             encode=RefEncode("Box", (ScalarEncode(ScalarKind.JSON),)),
-            encode_definitions=(EncodeDefinition("Box", 1, TypeParameterEncode(1)),),
+            definitions=(EncodeDefinition("Box", 1, TypeParameterEncode(1)),),
         ),
         # A reference whose arguments disagree with the definition's arity.
-        ToJsonRecipe(
+        _to_json(
             source_label="Perfect[int]",
             target_label="json",
             encode=RefEncode("Box"),
-            encode_definitions=(EncodeDefinition("Box", 1, TypeParameterEncode(0)),),
+            definitions=(EncodeDefinition("Box", 1, TypeParameterEncode(0)),),
         ),
-        ToJsonRecipe(
+        _to_json(
             source_label="Perfect[int]",
             target_label="json",
             encode=RefEncode("Box", (ScalarEncode(ScalarKind.JSON),)),
-            encode_definitions=(EncodeDefinition("Box", -1, ScalarEncode(ScalarKind.JSON)),),
+            definitions=(EncodeDefinition("Box", -1, ScalarEncode(ScalarKind.JSON)),),
         ),
         # A definition no reference reaches.
-        ToJsonRecipe(
+        _to_json(
             source_label="Tree",
             target_label="json",
             encode=ScalarEncode(ScalarKind.JSON),
-            encode_definitions=(EncodeDefinition("Orphan", 0, ScalarEncode(ScalarKind.JSON)),),
+            definitions=(EncodeDefinition("Orphan", 0, ScalarEncode(ScalarKind.JSON)),),
         ),
     )
-    for recipe in bad_recipes:
+    for conversion in bad_conversions:
         with pytest.raises(InvalidIrError):
-            validate_ir(_convert_program(recipe), deep=True)
+            validate_ir(_convert_program(conversion), deep=True)
 
 
 def test_validate_rejects_to_json_encode_with_unregistered_nominal() -> None:
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
-    recipe = ToJsonRecipe(
+    conversion = _to_json(
         source_label="Ghost",
         target_label="json",
         encode=ArrayEncode(RecordEncode(NominalId(4), ())),
     )
     with pytest.raises(InvalidIrError, match="not in program.nominals"):
-        validate_ir(_convert_program(recipe), deep=True)
+        validate_ir(_convert_program(conversion), deep=True)
 
 
 def test_validate_rejects_malformed_encode_nominal_shapes() -> None:
@@ -1108,12 +1250,12 @@ def test_validate_rejects_malformed_encode_nominal_shapes() -> None:
         RecordEncode(record, ()),
     )
     for encode in bad_encodes:
-        recipe = ToJsonRecipe(
+        conversion = _to_json(
             source_label="Bad",
             target_label="json",
             encode=encode,
         )
-        program = _convert_program(recipe)
+        program = _convert_program(conversion)
         program.nominals.update(program_nominals)
         program.exception_field_encodes[exception] = (
             ExceptionFieldEncode("field", "field", EncodePlan(ScalarEncode(ScalarKind.JSON))),
@@ -1133,12 +1275,12 @@ def test_validate_rejects_encode_variant_whose_json_name_disagrees_with_enum_nom
 
     enum = NominalId(10)
     member = NominalId(11)
-    recipe = ToJsonRecipe(
+    conversion = _to_json(
         source_label="Color",
         target_label="json",
         encode=EnumEncode(enum, (VariantEncode("Red", "wrong", member, ()),)),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals.update(
         {
             enum: NominalDescriptor(
@@ -1162,8 +1304,8 @@ def test_validate_rejects_record_encode_for_non_record_nominal() -> None:
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
     nominal = NominalId(10)
-    recipe = ToJsonRecipe(source_label="Bad", target_label="json", encode=RecordEncode(nominal, ()))
-    program = _convert_program(recipe)
+    conversion = _to_json(source_label="Bad", target_label="json", encode=RecordEncode(nominal, ()))
+    program = _convert_program(conversion)
     # ENUM (rather than EXCEPTION): an EXCEPTION descriptor with no registered
     # exception_field_encodes entry would raise independently of the
     # RecordEncode kind check this test targets, passing vacuously.
@@ -1179,8 +1321,8 @@ def test_validate_rejects_exception_encode_for_non_exception_nominal() -> None:
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
     nominal = NominalId(10)
-    recipe = ToJsonRecipe(source_label="Bad", target_label="json", encode=ExceptionEncode(nominal))
-    program = _convert_program(recipe)
+    conversion = _to_json(source_label="Bad", target_label="json", encode=ExceptionEncode(nominal))
+    program = _convert_program(conversion)
     program.nominals[nominal] = NominalDescriptor(
         nominal,
         ENTRY_ID,
@@ -1199,8 +1341,8 @@ def test_validate_rejects_enum_encode_for_non_enum_nominal() -> None:
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
     nominal = NominalId(10)
-    recipe = ToJsonRecipe(source_label="Bad", target_label="json", encode=EnumEncode(nominal, ()))
-    program = _convert_program(recipe)
+    conversion = _to_json(source_label="Bad", target_label="json", encode=EnumEncode(nominal, ()))
+    program = _convert_program(conversion)
     program.nominals[nominal] = NominalDescriptor(
         nominal,
         ENTRY_ID,
@@ -1220,12 +1362,12 @@ def test_validate_rejects_enum_encode_variant_count_disagreeing_with_enum_nomina
 
     enum = NominalId(10)
     member = NominalId(11)
-    recipe = ToJsonRecipe(
+    conversion = _to_json(
         source_label="Color",
         target_label="json",
         encode=EnumEncode(enum, (VariantEncode("Red", "Red", member, ()),)),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals[enum] = NominalDescriptor(
         enum, ENTRY_ID, (), "Color", NominalKind.ENUM, variants=()
     )
@@ -1239,7 +1381,7 @@ def test_validate_rejects_record_descriptor_field_json_names_length_mismatch() -
 
     nominal = NominalId(10)
     program = _convert_program(
-        SimpleConversionRecipe(ConversionStrategy.NOOP, source_label="int", target_label="int")
+        _simple(ConversionStrategy.NOOP, source_label="int", target_label="int")
     )
     program.nominals[nominal] = NominalDescriptor(
         nominal,
@@ -1265,7 +1407,7 @@ def test_validate_rejects_exception_descriptor_field_json_names_length_mismatch(
 
     nominal = NominalId(10)
     program = _convert_program(
-        SimpleConversionRecipe(ConversionStrategy.NOOP, source_label="int", target_label="int")
+        _simple(ConversionStrategy.NOOP, source_label="int", target_label="int")
     )
     program.nominals[nominal] = NominalDescriptor(
         nominal,
@@ -1290,7 +1432,7 @@ def test_validate_rejects_enum_descriptor_with_nonempty_field_json_names() -> No
 
     enum = NominalId(10)
     program = _convert_program(
-        SimpleConversionRecipe(ConversionStrategy.NOOP, source_label="int", target_label="int")
+        _simple(ConversionStrategy.NOOP, source_label="int", target_label="int")
     )
     program.nominals[enum] = NominalDescriptor(
         enum, ENTRY_ID, (), "Enum", NominalKind.ENUM, field_json_names=("x",)
@@ -1312,7 +1454,7 @@ def test_validate_rejects_enum_variant_field_json_names_disagreeing_with_member_
     enum = NominalId(10)
     member = NominalId(11)
     program = _convert_program(
-        SimpleConversionRecipe(ConversionStrategy.NOOP, source_label="int", target_label="int")
+        _simple(ConversionStrategy.NOOP, source_label="int", target_label="int")
     )
     program.nominals.update(
         {
@@ -1344,12 +1486,12 @@ def test_validate_rejects_record_encode_field_whose_json_name_disagrees_with_des
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
     record = NominalId(10)
-    recipe = ToJsonRecipe(
+    conversion = _to_json(
         source_label="Record",
         target_label="json",
         encode=RecordEncode(record, (FieldEncode("value", "wrong", ScalarEncode(ScalarKind.INT)),)),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals[record] = NominalDescriptor(
         record,
         ENTRY_ID,
@@ -1368,8 +1510,8 @@ def test_validate_rejects_record_decode_field_whose_json_name_disagrees_with_des
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
     record = NominalId(10)
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Record",
         json_schema="{}",
@@ -1389,7 +1531,7 @@ def test_validate_rejects_record_decode_field_whose_json_name_disagrees_with_des
             alias=None,
         ),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals[record] = NominalDescriptor(
         record,
         ENTRY_ID,
@@ -1409,7 +1551,7 @@ def test_validate_rejects_enum_encode_variant_field_whose_json_name_disagrees_wi
 
     enum = NominalId(10)
     member = NominalId(11)
-    recipe = ToJsonRecipe(
+    conversion = _to_json(
         source_label="Color",
         target_label="json",
         encode=EnumEncode(
@@ -1424,7 +1566,7 @@ def test_validate_rejects_enum_encode_variant_field_whose_json_name_disagrees_wi
             ),
         ),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals.update(
         {
             enum: NominalDescriptor(
@@ -1468,14 +1610,14 @@ def test_validate_rejects_enum_decode_variant_field_whose_json_name_disagrees_wi
         ),
         alias=None,
     )
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Color",
         json_schema="{}",
         decode=EnumDecode(enum, "Color", (variant,), "Color", host_agent=False),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals.update(
         {
             enum: NominalDescriptor(
@@ -1509,7 +1651,7 @@ def test_validate_rejects_exception_field_encode_whose_json_name_disagrees_with_
 
     exception = NominalId(5)
     program = _convert_program(
-        SimpleConversionRecipe(ConversionStrategy.NOOP, source_label="int", target_label="int")
+        _simple(ConversionStrategy.NOOP, source_label="int", target_label="int")
     )
     program.nominals[exception] = NominalDescriptor(
         exception,
@@ -1532,7 +1674,7 @@ def test_validate_accepts_exception_encode_with_field_encodes() -> None:
 
     exception = NominalId(5)
     program = _convert_program(
-        ToJsonRecipe(source_label="Problem", target_label="json", encode=ExceptionEncode(exception))
+        _to_json(source_label="Problem", target_label="json", encode=ExceptionEncode(exception))
     )
     program.nominals[exception] = NominalDescriptor(
         exception,
@@ -1560,7 +1702,7 @@ def test_validate_rejects_exception_nominal_without_field_encodes() -> None:
 
     exception = NominalId(5)
     program = _convert_program(
-        SimpleConversionRecipe(ConversionStrategy.NOOP, source_label="int", target_label="int")
+        _simple(ConversionStrategy.NOOP, source_label="int", target_label="int")
     )
     program.nominals[exception] = NominalDescriptor(
         exception,
@@ -1580,11 +1722,11 @@ def test_validate_accepts_recursive_to_json_encode_plan() -> None:
     from agnette.agl.ir.validate import validate_ir
 
     tree = NominalId(4)
-    recipe = ToJsonRecipe(
+    conversion = _to_json(
         source_label="Tree",
         target_label="json",
         encode=RefEncode("Tree"),
-        encode_definitions=(
+        definitions=(
             EncodeDefinition(
                 "Tree",
                 0,
@@ -1603,7 +1745,7 @@ def test_validate_accepts_recursive_to_json_encode_plan() -> None:
             ),
         ),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals.update(
         {
             tree: NominalDescriptor(
@@ -1640,11 +1782,11 @@ def test_validate_accepts_a_parameterized_to_json_encode_plan() -> None:
 
     box = NominalId(4)
     inner = NominalId(5)
-    recipe = ToJsonRecipe(
+    conversion = _to_json(
         source_label="Box[int]",
         target_label="json",
         encode=RefEncode("Box", (ScalarEncode(ScalarKind.JSON),)),
-        encode_definitions=(
+        definitions=(
             EncodeDefinition(
                 "Box",
                 1,
@@ -1660,7 +1802,7 @@ def test_validate_accepts_a_parameterized_to_json_encode_plan() -> None:
             ),
         ),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals.update(
         {
             box: NominalDescriptor(
@@ -1689,10 +1831,10 @@ def test_validate_accepts_a_parameterized_to_json_encode_plan() -> None:
 def test_validate_accepts_well_formed_convert() -> None:
     from agnette.agl.ir.validate import validate_ir
 
-    recipe = SimpleConversionRecipe(
+    conversion = _simple(
         strategy=ConversionStrategy.RENDER_TO_TEXT, source_label="int", target_label="text"
     )
-    validate_ir(_convert_program(recipe), deep=True)  # no exception
+    validate_ir(_convert_program(conversion), deep=True)  # no exception
 
 
 def test_run_error_encodes_attached_nominal_plan() -> None:
@@ -1826,7 +1968,7 @@ def test_validate_rejects_exception_field_encodes_for_non_exception_nominal(
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
     program = _convert_program(
-        SimpleConversionRecipe(ConversionStrategy.NOOP, source_label="int", target_label="int")
+        _simple(ConversionStrategy.NOOP, source_label="int", target_label="int")
     )
     nominal = NominalId(1)
     program.exception_field_encodes[nominal] = ()
@@ -1890,7 +2032,7 @@ def test_validate_rejects_invalid_exception_field_encode_metadata() -> None:
     )
     for case_descriptor, field_encodes in bad_cases:
         program = _convert_program(
-            SimpleConversionRecipe(ConversionStrategy.NOOP, source_label="int", target_label="int")
+            _simple(ConversionStrategy.NOOP, source_label="int", target_label="int")
         )
         program.nominals[nominal] = case_descriptor
         program.exception_field_encodes[nominal] = field_encodes
@@ -1902,8 +2044,8 @@ def test_validate_rejects_decode_with_unregistered_nominal() -> None:
     """Deep validate rejects a decode schema referencing a nominal not in program.nominals."""
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Ghost",
         json_schema="{}",
@@ -1912,7 +2054,7 @@ def test_validate_rejects_decode_with_unregistered_nominal() -> None:
         ),
     )
     with pytest.raises(InvalidIrError, match="not in program.nominals"):
-        validate_ir(_convert_program(recipe), deep=True)
+        validate_ir(_convert_program(conversion), deep=True)
 
 
 @pytest.mark.parametrize(
@@ -2012,14 +2154,14 @@ def test_validate_rejects_record_decode_that_disagrees_with_linked_record(
     """A record decode must exactly describe its linked record nominal."""
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Record",
         json_schema="{}",
         decode=decode,
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals[descriptor.nominal] = descriptor
 
     with pytest.raises(InvalidIrError, match=error):
@@ -2058,14 +2200,14 @@ def test_validate_rejects_decode_variant_that_disagrees_with_linked_member(
 
     enum = NominalId(10)
     member = NominalId(11)
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Tree",
         json_schema="{}",
         decode=EnumDecode(enum, "Tree", (variant,), "Tree", host_agent=False),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals.update(
         {
             enum: NominalDescriptor(
@@ -2097,14 +2239,14 @@ def test_validate_rejects_decode_variant_whose_name_disagrees_with_member_declar
     enum = NominalId(10)
     member = NominalId(11)
     variant = VariantDecode("Leaf", "Leaf", member, "Tree::Leaf", (), alias=None)
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Tree",
         json_schema="{}",
         decode=EnumDecode(enum, "Tree", (variant,), "Tree", host_agent=False),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals.update(
         {
             enum: NominalDescriptor(
@@ -2135,14 +2277,14 @@ def test_validate_rejects_decode_variant_whose_json_name_disagrees_with_enum_nom
     enum = NominalId(10)
     member = NominalId(11)
     variant = VariantDecode("Red", "wrong", member, "Color::Red", (), alias=None)
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Color",
         json_schema="{}",
         decode=EnumDecode(enum, "Color", (variant,), "Color", host_agent=False),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals.update(
         {
             enum: NominalDescriptor(
@@ -2173,8 +2315,8 @@ def test_validate_accepts_record_decode_field_default_index_matching_declared_de
     """A FieldDecode.default_index matching the nominal's own defaulted position passes."""
     from agnette.agl.ir.validate import validate_ir
 
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Record",
         json_schema="{}",
@@ -2195,7 +2337,7 @@ def test_validate_accepts_record_decode_field_default_index_matching_declared_de
             alias=None,
         ),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals[NominalId(10)] = NominalDescriptor(
         NominalId(10),
         ENTRY_ID,
@@ -2213,8 +2355,8 @@ def test_validate_rejects_record_decode_field_default_index_out_of_position() ->
     """A FieldDecode.default_index that disagrees with the field's own position is rejected."""
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Record",
         json_schema="{}",
@@ -2235,7 +2377,7 @@ def test_validate_rejects_record_decode_field_default_index_out_of_position() ->
             alias=None,
         ),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals[NominalId(10)] = NominalDescriptor(
         NominalId(10),
         ENTRY_ID,
@@ -2254,8 +2396,8 @@ def test_validate_rejects_record_decode_default_index_for_field_with_no_declared
     """A FieldDecode.default_index set where the nominal declares no default is rejected."""
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Record",
         json_schema="{}",
@@ -2276,7 +2418,7 @@ def test_validate_rejects_record_decode_default_index_for_field_with_no_declared
             alias=None,
         ),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals[NominalId(10)] = NominalDescriptor(
         NominalId(10),
         ENTRY_ID,
@@ -2314,14 +2456,14 @@ def test_validate_rejects_enum_variant_decode_default_index_for_field_with_no_de
         ),
         alias=None,
     )
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Tree",
         json_schema="{}",
         decode=EnumDecode(enum, "Tree", (variant,), "Tree", host_agent=False),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals.update(
         {
             enum: NominalDescriptor(
@@ -2405,8 +2547,8 @@ def test_validate_rejects_decode_with_invalid_linked_enum_metadata(
 
     enum = NominalId(10)
     member = NominalId(11)
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Tree",
         json_schema="{}",
@@ -2418,7 +2560,7 @@ def test_validate_rejects_decode_with_invalid_linked_enum_metadata(
             host_agent=False,
         ),
     )
-    program = _convert_program(recipe)
+    program = _convert_program(conversion)
     program.nominals[enum] = enum_descriptor
     if member_descriptor is not None:
         program.nominals[member] = member_descriptor
@@ -2464,9 +2606,8 @@ def _tree_decode_defs() -> tuple[tuple[str, EnumDecode], ...]:
 
 
 def test_validate_accepts_recursive_recipe_with_matching_defs() -> None:
-    """A recursive ConversionRecipe (RefDecode root + defs) validates when the nominal exists."""
-    from agnette.agl.ir.ids import Location, SourceId
-    from agnette.agl.ir.nodes import IrConstText
+    """A recursive decode (RefDecode root + defs) validates when the nominal exists."""
+    from agnette.agl.ir.ids import SourceId
     from agnette.agl.ir.program import (
         ExecutableModule,
         ExecutableProgram,
@@ -2478,8 +2619,8 @@ def test_validate_accepts_recursive_recipe_with_matching_defs() -> None:
     from agnette.agl.ir.validate import validate_ir
 
     tree_nominal = _TREE
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Tree",
         json_schema="{}",
@@ -2487,16 +2628,10 @@ def test_validate_accepts_recursive_recipe_with_matching_defs() -> None:
         defs=_tree_decode_defs(),
     )
     sid = SourceId(0)
-    loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
-    node = IrConvert(
-        location=loc,
-        value=IrConstText(loc, "x"),
-        recipe=recipe,
-        failure_mode=ConversionFailureMode.RAISE_CAST_ERROR,
-    )
+    assert conversion.descriptor is not None
     prog = ExecutableProgram(
         entry_module=ENTRY_ID,
-        modules={ENTRY_ID: ExecutableModule(module_id=ENTRY_ID, initializers=(node,))},
+        modules={ENTRY_ID: ExecutableModule(module_id=ENTRY_ID, initializers=(conversion.node,))},
         symbols={},
         nominals={
             tree_nominal: NominalDescriptor(
@@ -2530,6 +2665,7 @@ def test_validate_accepts_recursive_recipe_with_matching_defs() -> None:
             ),
         },
         sources={sid: SourceFile(display_name="<test>", normalized_text=" ")},
+        type_descriptors={_DESCRIPTOR_KEY: conversion.descriptor},
     )
     validate_ir(prog, deep=True)  # no exception
 
@@ -2538,8 +2674,8 @@ def test_validate_rejects_refdecode_with_unknown_defs_key() -> None:
     """A RefDecode whose key has no matching defs entry → InvalidIrError."""
     from agnette.agl.ir.validate import InvalidIrError, validate_ir
 
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Tree",
         json_schema="{}",
@@ -2547,13 +2683,13 @@ def test_validate_rejects_refdecode_with_unknown_defs_key() -> None:
         defs=(),  # missing the "Tree" entry the root RefDecode names
     )
     with pytest.raises(InvalidIrError, match=r"unknown \$defs key"):
-        validate_ir(_convert_program(recipe), deep=True)
+        validate_ir(_convert_program(conversion), deep=True)
 
 
-def test_run_recipe_decode_json_resolves_recursive_defs() -> None:
-    """run_recipe (the IR evaluator's cast executor) resolves RefDecode via recipe.defs."""
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+def test_run_decode_json_resolves_recursive_defs() -> None:
+    """``run_decode`` resolves a ``RefDecode`` through the descriptor recipe's ``defs``."""
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="Tree",
         json_schema="{}",  # permissive: exercises the decode walk, not schema validation
@@ -2566,19 +2702,19 @@ def test_run_recipe_decode_json_resolves_recursive_defs() -> None:
         "left": {"$case": "Leaf"},
         "right": {"$case": "Leaf"},
     }
-    result = run_recipe(recipe, JsonValue(payload), _EMPTY_DESCRIPTORS)
+    result = _run(conversion, JsonValue(payload))
     assert isinstance(result, RecordValue)
     assert result.nominal == NominalId(2)  # the "Node" record, per _tree_decode_defs
     assert result.fields["value"] == IntValue(1)
 
 
-def test_recipe_is_hashable() -> None:
-    """A decode-strategy recipe (and the IrConvert holding it) must be hashable."""
-    recipe = DecodeConversionRecipe(
-        strategy=ConversionStrategy.DECODE_JSON,
+def test_decode_node_is_hashable() -> None:
+    """An ``IrDecode`` is hashable like every other IR node."""
+    conversion = _decode_cast(
+        source=DecodeSource.JSON,
         source_label="json",
         target_label="int",
         json_schema='{"type": "integer"}',
         decode=ScalarDecode(ScalarKind.INT),
     )
-    assert len({recipe, recipe}) == 1
+    assert len({conversion.node, conversion.node}) == 1

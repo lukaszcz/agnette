@@ -6,7 +6,6 @@ Two tiers (validate_ir runs ONLY when explicitly called):
     * Location fields: ``start_offset >= 0``, ``start_line >= 1``,
       ``start_col >= 0``, ``start_offset <= end_offset``.
     * ``IrSequence`` and ``IrBlock`` must be non-empty.
-    * ``IrContract`` appears only among a direct call's leading operands.
     * An ``IrTry`` with no handlers has a finalizer.
 
 - **deep** — cheap checks PLUS cross-reference checks against the
@@ -32,11 +31,10 @@ Two tiers (validate_ir runs ONLY when explicitly called):
        there; extern boundary contracts are checked for internal consistency
        (registered nominals, type-variable positions matching their declared
        type parameters). A direct call to an extern leads with one
-       ``IrContract`` per target parameter, registered in
-       ``program.target_contracts``;
-       ``IrContract`` appears nowhere else, and no ``IrLoad`` reads the function
-       symbol of an extern with target parameters. A contract's type tree
-       references only its own definitions and registered nominals.
+       ``IrTypeDescriptor`` per target parameter, and no ``IrLoad`` reads the function
+       symbol of an extern with target parameters. Every ``IrTypeDescriptor``
+       names an entry of ``program.type_descriptors``, whose decode recipes and
+       type tree reference only their own definitions and registered nominals.
     8. Every non-engine module-qualified ``IrBuiltinLoad``/``IrBuiltinStore``
        and declared builtin-default key identifies a loaded host-backed binding
        declaration, including its scope path. Canonical root ``std/config``
@@ -73,8 +71,6 @@ from agnette.agl.ir.builtin_vars import BuiltinVarKey, is_engine_builtin_var_key
 from agnette.agl.ir.contracts import (
     ArrayDecode,
     ArrayEncode,
-    ContractRequest,
-    DecodeConversionRecipe,
     DecodeSchema,
     DictDecode,
     DictEncode,
@@ -85,14 +81,14 @@ from agnette.agl.ir.contracts import (
     ExceptionEncode,
     FieldDecode,
     FieldEncode,
-    JsonContractRequest,
+    JsonEncoding,
     RecordDecode,
     RecordEncode,
     RefDecode,
     RefEncode,
     ScalarDecode,
     ScalarEncode,
-    ToJsonRecipe,
+    TypeDescriptor,
     TypeNodeRef,
     TypeParameterEncode,
     TypeTree,
@@ -131,9 +127,9 @@ from agnette.agl.ir.nodes import (
     IrConstUnit,
     IrContains,
     IrContinue,
-    IrContract,
     IrConvert,
     IrCopyValue,
+    IrDecode,
     IrDirectCall,
     IrExec,
     IrExpr,
@@ -179,6 +175,7 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
+    IrTypeDescriptor,
     IrUpdateRecord,
     UseDefault,
     is_canonical_literal_scalar,
@@ -788,32 +785,32 @@ def _check_ref_chain(
         current = next_key
 
 
-def _leading_contract_count(
+def _leading_descriptor_count(
     fn_id: FunctionId, arguments: tuple[IrExpr | UseDefault, ...], ctx: _Context
 ) -> int:
-    """Return how many leading operands of a direct call are its extern's target contracts.
+    """Return how many leading operands of a direct call are its extern's target descriptors.
 
     Deep: the callee's ``target_count``, checked against arity and operand kinds.
-    Cheap: the run of leading ``IrContract`` operands, as no table is consulted.
+    Cheap: the run of leading ``IrTypeDescriptor`` operands, as no table is consulted.
     """
     if not ctx.deep:
         return next(
-            (i for i, arg in enumerate(arguments) if not isinstance(arg, IrContract)),
+            (i for i, arg in enumerate(arguments) if not isinstance(arg, IrTypeDescriptor)),
             len(arguments),
         )
     fn_desc = _resolve_callable(fn_id, ctx)
     impl = fn_desc.impl
     targets = impl.target_count if isinstance(impl, ExternFunctionBody) else 0
     if len(arguments) != targets + len(fn_desc.params):
-        contracts = f"{targets} target contracts and " if targets else ""
+        descriptors = f"{targets} target descriptors and " if targets else ""
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r} has {len(arguments)}"
-            f" arguments but the function has {contracts}{len(fn_desc.params)} parameters"
+            f" arguments but the function has {descriptors}{len(fn_desc.params)} parameters"
         )
-    if not all(isinstance(arg, IrContract) for arg in arguments[:targets]):
+    if not all(isinstance(arg, IrTypeDescriptor) for arg in arguments[:targets]):
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r}: each of its {targets}"
-            " leading operands must be an IrContract"
+            " leading operands must be an IrTypeDescriptor"
         )
     return targets
 
@@ -1231,12 +1228,18 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                 _check_nominal_is_target(nominal, ctx)
             _validate_expr(val, ctx)
 
-        case IrConvert(value=val, recipe=recipe):
+        case IrConvert(value=val, conversion=conversion):
             _validate_location(node.location, ctx)
-            if ctx.deep and isinstance(recipe, DecodeConversionRecipe):
-                _check_decode_nominals(recipe.decode, recipe.defs, ctx)
-            if ctx.deep and isinstance(recipe, ToJsonRecipe):
-                _check_encode_nominals(recipe.encode, recipe.encode_definitions, ctx)
+            if ctx.deep and isinstance(conversion, JsonEncoding):
+                _check_encode_nominals(conversion.encode, conversion.definitions, ctx)
+            _validate_expr(val, ctx)
+
+        case IrDecode(value=val, descriptor=descriptor):
+            _validate_location(node.location, ctx)
+            _validate_expr(descriptor, ctx)
+            referenced = _literal_descriptor(descriptor, ctx)
+            if referenced is not None and referenced.decode is None:
+                raise InvalidIrError("IrDecode descriptor has no decode recipe")
             _validate_expr(val, ctx)
 
         case IrIf(branches=branches):
@@ -1292,14 +1295,9 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
 
         case IrDirectCall(function_id=fn_id, arguments=arguments):
             _validate_location(node.location, ctx)
-            targets = _leading_contract_count(fn_id, arguments, ctx)
-            for contract in cast("tuple[IrContract, ...]", arguments[:targets]):
-                _validate_location(contract.location, ctx)
-                if ctx.deep and contract.contract_id not in ctx.program.target_contracts:
-                    raise InvalidIrError(
-                        f"IrContract references contract_id={contract.contract_id!r}"
-                        " which is not in program.target_contracts"
-                    )
+            targets = _leading_descriptor_count(fn_id, arguments, ctx)
+            for descriptor_operand in cast("tuple[IrExpr, ...]", arguments[:targets]):
+                _validate_expr(descriptor_operand, ctx)
             params = ctx.program.functions[fn_id].params if ctx.deep else None
             for index, arg in enumerate(arguments[targets:]):
                 if isinstance(arg, UseDefault):
@@ -1314,10 +1312,13 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                 else:
                     _validate_expr(arg, ctx)
 
-        case IrContract():
-            raise InvalidIrError(
-                "IrContract is legal only as a leading operand of an IrDirectCall to an extern"
-            )
+        case IrTypeDescriptor(descriptor_id=descriptor_id):
+            _validate_location(node.location, ctx)
+            if ctx.deep and descriptor_id not in ctx.program.type_descriptors:
+                raise InvalidIrError(
+                    f"IrTypeDescriptor references descriptor_id={descriptor_id!r}"
+                    " which is not in program.type_descriptors"
+                )
 
         case IrIndirectCall(callee=callee, arguments=arguments):
             _validate_location(node.location, ctx)
@@ -1344,7 +1345,6 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
         case IrAsk(
             agent=agent_expr,
             prompt=prompt_expr,
-            contract_id=contract_id,
             parse_error_retries=retries_expr,
             sandbox=sandbox_expr,
             env=env_expr,
@@ -1352,16 +1352,11 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
             _validate_location(node.location, ctx)
             _validate_expr(agent_expr, ctx)
             _validate_expr(prompt_expr, ctx)
+            _validate_output_operands(node, ctx)
             _validate_expr(retries_expr, ctx)
             if sandbox_expr is not None:
                 _validate_expr(sandbox_expr, ctx)
             _validate_expr(env_expr, ctx)
-            if ctx.deep:
-                if contract_id not in ctx.program.contracts:
-                    raise InvalidIrError(
-                        f"IrAsk references contract_id={contract_id!r}"
-                        " which is not in program.contracts"
-                    )
 
         case IrSessionOpen(
             agent=agent_expr,
@@ -1386,19 +1381,13 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
         case IrSessionAsk(
             session=session_expr,
             prompt=prompt_expr,
-            contract_id=contract_id,
             parse_error_retries=retries_expr,
         ):
             _validate_location(node.location, ctx)
             _validate_expr(session_expr, ctx)
             _validate_expr(prompt_expr, ctx)
+            _validate_output_operands(node, ctx)
             _validate_expr(retries_expr, ctx)
-            if ctx.deep:
-                if contract_id not in ctx.program.contracts:
-                    raise InvalidIrError(
-                        f"IrSessionAsk references contract_id={contract_id!r}"
-                        " which is not in program.contracts"
-                    )
 
         case IrSessionOp(session=session_expr, op=op, arg=arg_expr):
             _validate_location(node.location, ctx)
@@ -1418,29 +1407,22 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
         case IrAskRequest(
             agent=agent_expr,
             prompt=prompt_expr,
-            contract_id=contract_id,
             parse_error_retries=retries_expr,
             sandbox=sandbox_expr,
         ):
             _validate_location(node.location, ctx)
             _validate_expr(agent_expr, ctx)
             _validate_expr(prompt_expr, ctx)
+            _validate_output_operands(node, ctx)
             _validate_expr(retries_expr, ctx)
             if sandbox_expr is not None:
                 _validate_expr(sandbox_expr, ctx)
-            if ctx.deep:
-                if contract_id not in ctx.program.contracts:
-                    raise InvalidIrError(
-                        f"IrAskRequest references contract_id={contract_id!r}"
-                        " which is not in program.contracts"
-                    )
 
         case IrExec(
             command=command_expr,
             env=env_expr,
             cwd=cwd_expr,
             timeout=timeout_expr,
-            contract_id=contract_id,
             parse_error_retries=retries_expr,
             sandbox=sandbox_expr,
         ):
@@ -1449,14 +1431,9 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
             _validate_expr(env_expr, ctx)
             _validate_expr(cwd_expr, ctx)
             _validate_expr(timeout_expr, ctx)
+            _validate_output_operands(node, ctx)
             _validate_expr(retries_expr, ctx)
             _validate_expr(sandbox_expr, ctx)
-            if ctx.deep:
-                if contract_id not in ctx.program.contracts:
-                    raise InvalidIrError(
-                        f"IrExec references contract_id={contract_id!r}"
-                        " which is not in program.contracts"
-                    )
 
         case IrBuiltinLoad(key=key):
             _validate_location(node.location, ctx)
@@ -1788,11 +1765,9 @@ def _validate_program_tables(ctx: _Context) -> None:
                 )
             _validate_expr(value, ctx)
 
-    # 6. contracts table — each ContractRequest must be consistent.
-    for contract_req in program.contracts.values():
-        _validate_contract_request(contract_req, ctx)
-    for target_request in program.target_contracts.values():
-        _check_type_tree(target_request.type_tree, ctx)
+    # 6. type descriptor table — each entry must be consistent.
+    for type_descriptor in program.type_descriptors.values():
+        _validate_type_descriptor(type_descriptor, ctx)
 
     # (Sources table has no key/id consistency invariant beyond being keyed by
     # SourceId; key consistency is structural to dict construction.)
@@ -1807,15 +1782,69 @@ def _validate_program_param(param: IrProgramParam, ctx: _Context) -> None:
     _check_decode_nominals(param.external_decoder.decode, param.external_decoder.defs, ctx)
 
 
-def _validate_contract_request(req: ContractRequest, ctx: _Context) -> None:
-    """Validate a ContractRequest entry (deep tier).
+_CONSTANT_NODES = (
+    IrConstInt,
+    IrConstDecimal,
+    IrConstBool,
+    IrConstText,
+    IrConstUnit,
+    IrConstJsonNull,
+)
 
-    A ``UnitContractRequest`` or ``TextContractRequest`` carries no schema to
-    check. A ``JsonContractRequest`` always carries ``decode`` (the type split
-    makes that state unrepresentable), so only its nominals need checking.
+
+def _literal_descriptor(operand: IrExpr, ctx: _Context) -> TypeDescriptor | None:
+    """Deep tier: the table entry a literal ``IrTypeDescriptor`` operand names, else ``None``."""
+    if ctx.deep and isinstance(operand, IrTypeDescriptor):
+        return ctx.program.type_descriptors.get(operand.descriptor_id)
+    return None
+
+
+def _validate_output_operands(
+    node: IrAsk | IrAskRequest | IrSessionAsk | IrExec, ctx: _Context
+) -> None:
+    """Validate the ``descriptor``, ``format`` and ``strict_json`` operands of an output node.
+
+    Deep tier: constant ``format`` / ``strict_json`` operands must be of their type, and a
+    constant ``format`` must be ``""`` or the codec the descriptor selects. Non-constant
+    operands are not constrained.
     """
-    if isinstance(req, JsonContractRequest):
-        _check_decode_nominals(req.decode, req.defs, ctx)
+    _validate_expr(node.descriptor, ctx)
+    _validate_expr(node.format, ctx)
+    if node.strict_json is not None:
+        _validate_expr(node.strict_json, ctx)
+    if not ctx.deep:
+        return
+    if isinstance(node.format, _CONSTANT_NODES):
+        if not isinstance(node.format, IrConstText):
+            raise InvalidIrError("output format operand constant must be text")
+        referenced = _literal_descriptor(node.descriptor, ctx)
+        if referenced is not None:
+            own = "text" if isinstance(node, IrExec) and referenced.structured_exec else None
+            allowed = {""} if referenced.decode is None else {"", own or referenced.codec}
+            if node.format.value not in allowed:
+                raise InvalidIrError("output format operand names a codec the descriptor rejects")
+    if isinstance(node.strict_json, _CONSTANT_NODES) and not isinstance(
+        node.strict_json, IrConstBool
+    ):
+        raise InvalidIrError("output strict_json operand constant must be bool")
+
+
+def _validate_type_descriptor(descriptor: TypeDescriptor, ctx: _Context) -> None:
+    """Validate a ``TypeDescriptor`` entry (deep tier).
+
+    The decode recipe and the extern target are both present or both absent
+    (``unit``); their decode walk and type tree reference only registered nominals.
+    """
+    if (descriptor.codec == "none") != (descriptor.decode is None):
+        raise InvalidIrError(f"TypeDescriptor {descriptor.label!r} codec disagrees with its decode")
+    if (descriptor.decode is None) != (descriptor.target is None):
+        raise InvalidIrError(
+            f"TypeDescriptor {descriptor.label!r} has only one of a decode recipe and a target"
+        )
+    if descriptor.decode is not None:
+        _check_decode_nominals(descriptor.decode.decode, descriptor.decode.defs, ctx)
+    if descriptor.target is not None:
+        _check_type_tree(descriptor.target.type_tree, ctx)
 
 
 def _check_type_tree(tree: TypeTree, ctx: _Context) -> None:

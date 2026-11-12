@@ -99,6 +99,7 @@ from agnette.agl.semantics.values import (
     Value,
 )
 from tests._agl_helpers import retries_ir
+from tests.agl.ir_harness import output_operands
 
 # ---------------------------------------------------------------------------
 # Helper factories
@@ -2081,13 +2082,14 @@ class TestIrAsk:
     def test_ir_ask_preserves_a_prompt_expression_raise_span(self) -> None:
         """An ask node does not replace an exception's source span."""
         from agnette.agl.ir.contracts import TextContractRequest
-        from agnette.agl.ir.ids import ContractId
         from agnette.agl.ir.nodes import IrAsk
         from agnette.agl.semantics.exceptions import AglRaise
 
         prompt_location = _loc_at_line(4)
         ask_location = _loc_at_line(8)
-        contract_id = ContractId(0)
+        ops = output_operands(
+            TextContractRequest(target_type_label="text", structured_exec=False), ask_location
+        )
         program = _make_program(
             (
                 IrAsk(
@@ -2105,7 +2107,9 @@ class TestIrAsk:
                             fields=(("message", IrConstText(prompt_location, "boom")),),
                         ),
                     ),
-                    contract_id=contract_id,
+                    descriptor=ops.descriptor,
+                    format=ops.format,
+                    strict_json=ops.strict_json,
                     parse_error_retries=retries_ir(1, prompt_location),
                     sandbox=IrConstText(_LOC, "unused"),
                     env=IrConstText(_LOC, "unused"),
@@ -2114,12 +2118,7 @@ class TestIrAsk:
         )
         program = dataclasses.replace(
             program,
-            contracts={
-                contract_id: TextContractRequest(
-                    target_type_label="text",
-                    structured_exec=False,
-                )
-            },
+            type_descriptors=ops.descriptors,
         )
 
         with pytest.raises(AglRaise) as raised:
@@ -2146,14 +2145,13 @@ class TestIrExec:
     ) -> ExecutableProgram:
         """Build a minimal program with a single IrExec initializer (text contract)."""
         from agnette.agl.ir.contracts import TextContractRequest
-        from agnette.agl.ir.ids import ContractId
         from agnette.agl.ir.nodes import IrExec
 
-        cid = ContractId(value=0)
         contract = TextContractRequest(
             target_type_label="text",
             structured_exec=structured_exec,
         )
+        ops = output_operands(contract, location)
         node = IrExec(
             location=location,
             command=command,
@@ -2161,7 +2159,9 @@ class TestIrExec:
             cwd=_none_option(location),
             timeout=_none_option(location),
             sandbox=_none_option(location),
-            contract_id=cid,
+            descriptor=ops.descriptor,
+            format=ops.format,
+            strict_json=ops.strict_json,
             parse_error_retries=retries_ir(max_attempts, location),
         )
         return ExecutableProgram(
@@ -2171,7 +2171,7 @@ class TestIrExec:
             nominals={},
             sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
             functions={},
-            contracts={cid: contract},
+            type_descriptors=ops.descriptors,
         )
 
     def test_ir_exec_non_text_command_renders_via_render_value(self) -> None:
@@ -2208,13 +2208,12 @@ class TestIrExec:
         rather than recurse forever, before any shell command is spawned.
         """
         from agnette.agl.ir.contracts import UnitContractRequest
-        from agnette.agl.ir.ids import ContractId, SymbolId
+        from agnette.agl.ir.ids import SymbolId
         from agnette.agl.ir.nodes import IrConstInt, IrExec, IrIndexSet, IrLoad, IrMakeArray
         from agnette.agl.ir.operations import IndexKind
         from agnette.agl.ir.program import SymbolDescriptor
         from agnette.agl.semantics.exceptions import AglRaise
 
-        cid = ContractId(value=0)
         contract = UnitContractRequest()
         sym_xs = SymbolId(0)
         array_lit = IrMakeArray(location=_LOC, items=(IrConstInt(_LOC, 0),))
@@ -2226,6 +2225,7 @@ class TestIrExec:
             kind=IndexKind.ARRAY,
             value=IrLoad(location=_LOC, symbol=sym_xs),
         )
+        ops = output_operands(contract, _LOC)
         exec_node = IrExec(
             location=_LOC,
             command=IrLoad(location=_LOC, symbol=sym_xs),
@@ -2233,7 +2233,9 @@ class TestIrExec:
             cwd=_none_option(_LOC),
             timeout=_none_option(_LOC),
             sandbox=_none_option(_LOC),
-            contract_id=cid,
+            descriptor=ops.descriptor,
+            format=ops.format,
+            strict_json=ops.strict_json,
             parse_error_retries=retries_ir(1, _LOC),
         )
         sym_desc = SymbolDescriptor(
@@ -2250,7 +2252,7 @@ class TestIrExec:
             nominals={},
             sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
             functions={},
-            contracts={cid: contract},
+            type_descriptors=ops.descriptors,
         )
         with pytest.raises(AglRaise) as exc_info:
             IrInterpreter(prog).run()
@@ -2302,22 +2304,20 @@ class TestIrExec:
         import json
 
         from agnette.agl.ir.contracts import JsonContractRequest
-        from agnette.agl.ir.ids import ContractId
         from agnette.agl.ir.nodes import IrExec
         from agnette.agl.semantics.type_table import create_seeded_type_table
         from agnette.agl.semantics.types import IntType
         from tests._agl_helpers import build_decode_schema
 
-        cid = ContractId(value=0)
         decode_schema = build_decode_schema(IntType(), create_seeded_type_table()).root
         contract = JsonContractRequest(
-            strict_json=False,
             json_schema=json.dumps({"type": "integer"}),
             decode=decode_schema,
             target_type_label="int",
             structured_exec=False,
             format_instructions="",
         )
+        ops = output_operands(contract, _LOC, strict_json=False)
         node = IrExec(
             location=_LOC,
             command=IrConstText(_LOC, "dummy"),
@@ -2325,7 +2325,9 @@ class TestIrExec:
             cwd=_none_option(_LOC),
             timeout=_none_option(_LOC),
             sandbox=_none_option(_LOC),
-            contract_id=cid,
+            descriptor=ops.descriptor,
+            format=ops.format,
+            strict_json=ops.strict_json,
             parse_error_retries=retries_ir(2, _LOC),
         )
         prog = ExecutableProgram(
@@ -2335,7 +2337,7 @@ class TestIrExec:
             nominals={},
             sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
             functions={},
-            contracts={cid: contract},
+            type_descriptors=ops.descriptors,
         )
         with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=fake_rcr):
             with pytest.raises(AglRaise) as exc_info:
@@ -2438,7 +2440,6 @@ class TestIrExec:
         import unittest.mock
 
         from agnette.agl.ir.contracts import JsonContractRequest
-        from agnette.agl.ir.ids import ContractId
         from agnette.agl.ir.nodes import IrExec
         from agnette.agl.semantics.exceptions import AglRaise
         from agnette.agl.semantics.type_table import create_seeded_type_table
@@ -2478,16 +2479,15 @@ class TestIrExec:
                 spawn_error=None,
             )
 
-        cid = ContractId(value=0)
         decode_schema = build_decode_schema(IntType(), create_seeded_type_table()).root
         contract = JsonContractRequest(
-            strict_json=False,
             json_schema=json.dumps({"type": "integer"}),
             decode=decode_schema,
             target_type_label="int",
             structured_exec=False,
             format_instructions="",
         )
+        ops = output_operands(contract, _LOC, strict_json=False)
         node = IrExec(
             location=_LOC,
             command=IrConstText(_LOC, "dummy"),
@@ -2495,7 +2495,9 @@ class TestIrExec:
             cwd=_none_option(_LOC),
             timeout=_none_option(_LOC),
             sandbox=_none_option(_LOC),
-            contract_id=cid,
+            descriptor=ops.descriptor,
+            format=ops.format,
+            strict_json=ops.strict_json,
             parse_error_retries=retries_ir(2, _LOC),
         )
         prog = ExecutableProgram(
@@ -2505,7 +2507,7 @@ class TestIrExec:
             nominals={},
             sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
             functions={},
-            contracts={cid: contract},
+            type_descriptors=ops.descriptors,
         )
         with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=fake_rcr):
             with pytest.raises(AglRaise) as exc_info:
@@ -2521,7 +2523,6 @@ class TestIrExec:
         import unittest.mock
 
         from agnette.agl.ir.contracts import JsonContractRequest
-        from agnette.agl.ir.ids import ContractId
         from agnette.agl.ir.nodes import IrExec
         from agnette.agl.semantics.exceptions import AglRaise
         from agnette.agl.semantics.type_table import create_seeded_type_table
@@ -2561,16 +2562,15 @@ class TestIrExec:
                 spawn_error=None,
             )
 
-        cid = ContractId(value=0)
         decode_schema = build_decode_schema(IntType(), create_seeded_type_table()).root
         contract = JsonContractRequest(
-            strict_json=False,
             json_schema=json.dumps({"type": "integer"}),
             decode=decode_schema,
             target_type_label="int",
             structured_exec=False,
             format_instructions="",
         )
+        ops = output_operands(contract, _LOC, strict_json=False)
         node = IrExec(
             location=_LOC,
             command=IrConstText(_LOC, "dummy"),
@@ -2578,7 +2578,9 @@ class TestIrExec:
             cwd=_none_option(_LOC),
             timeout=_none_option(_LOC),
             sandbox=_none_option(_LOC),
-            contract_id=cid,
+            descriptor=ops.descriptor,
+            format=ops.format,
+            strict_json=ops.strict_json,
             parse_error_retries=retries_ir(2, _LOC),
         )
         prog = ExecutableProgram(
@@ -2588,7 +2590,7 @@ class TestIrExec:
             nominals={},
             sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
             functions={},
-            contracts={cid: contract},
+            type_descriptors=ops.descriptors,
         )
         with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=fake_rcr):
             with pytest.raises(AglRaise) as exc_info:
@@ -2601,7 +2603,6 @@ class TestIrExec:
         import unittest.mock
 
         from agnette.agl.ir.contracts import JsonContractRequest
-        from agnette.agl.ir.ids import ContractId
         from agnette.agl.ir.nodes import IrExec
         from agnette.agl.semantics.exceptions import AglRaise
         from agnette.agl.semantics.type_table import create_seeded_type_table
@@ -2630,16 +2631,15 @@ class TestIrExec:
                 spawn_error=None,
             )
 
-        cid = ContractId(value=0)
         decode_schema = build_decode_schema(IntType(), create_seeded_type_table()).root
         contract = JsonContractRequest(
-            strict_json=True,
             json_schema=json.dumps({"type": "integer"}),
             decode=decode_schema,
             target_type_label="int",
             structured_exec=False,
             format_instructions="",
         )
+        ops = output_operands(contract, _LOC, strict_json=True)
         node = IrExec(
             location=_LOC,
             command=IrConstText(_LOC, "dummy"),
@@ -2647,7 +2647,9 @@ class TestIrExec:
             cwd=_none_option(_LOC),
             timeout=_none_option(_LOC),
             sandbox=_none_option(_LOC),
-            contract_id=cid,
+            descriptor=ops.descriptor,
+            format=ops.format,
+            strict_json=ops.strict_json,
             parse_error_retries=retries_ir(1, _LOC),
         )
         prog = ExecutableProgram(
@@ -2657,7 +2659,7 @@ class TestIrExec:
             nominals={},
             sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
             functions={},
-            contracts={cid: contract},
+            type_descriptors=ops.descriptors,
         )
         with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=fake_rcr):
             with pytest.raises(AglRaise) as exc_info:

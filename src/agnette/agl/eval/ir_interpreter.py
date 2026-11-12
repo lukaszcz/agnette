@@ -37,7 +37,7 @@ from agnette.agl.eval.arith import (
     sub,
     value_eq,
 )
-from agnette.agl.eval.conversions import AglCastConversion, run_recipe
+from agnette.agl.eval.conversions import AglCastConversion, run_convert, run_decode
 from agnette.agl.eval.effects import EffectHandlers
 from agnette.agl.eval.indexing import AglIndexOutOfRange, AglMissingKey, index_get, index_set
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
@@ -71,9 +71,9 @@ from agnette.agl.ir.nodes import (
     IrConstUnit,
     IrContains,
     IrContinue,
-    IrContract,
     IrConvert,
     IrCopyValue,
+    IrDecode,
     IrDirectCall,
     IrExec,
     IrExpr,
@@ -119,6 +119,7 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
+    IrTypeDescriptor,
     IrUpdateRecord,
     UseDefault,
 )
@@ -179,8 +180,8 @@ from agnette.agl.semantics.values import (
     BoolValue,
     Cell,
     ConstructorValue,
-    ContractValue,
     DecimalValue,
+    DescriptorValue,
     DictValue,
     ExceptionValue,
     Frame,
@@ -765,6 +766,63 @@ class IrInterpreter:
             )
         except AglCyclicValue:
             raise self._cyclic_failure()
+
+    def _eval_conversion(self, node: IrConvert | IrDecode) -> Value:
+        """Evaluate a cast, mapping its failure per the node's ``failure_mode``."""
+        failure_mode = node.failure_mode
+        source_value = self._eval(node.value)
+        if isinstance(node, IrConvert):
+            target_label = node.target_label
+        else:
+            target = cast(DescriptorValue, self._eval(node.descriptor)).descriptor
+            target_label = target.label
+        try:
+            if isinstance(node, IrConvert):
+                converted = run_convert(
+                    node,
+                    source_value,
+                    self._descriptors,
+                    default_resolver=self.default_for_field,
+                )
+            else:
+                converted = run_decode(
+                    node,
+                    source_value,
+                    target,
+                    self._descriptors,
+                    default_resolver=self.default_for_field,
+                )
+        except AglCastConversion as exc:
+            return self._on_cast_failure(failure_mode, exc)
+        except AglCyclicValue:
+            # A conversion test reports a cycle as failure; ordinary
+            # `as` still reports the catchable CyclicValueError.
+            if failure_mode is ConversionFailureMode.RETURN_OPTION:
+                return self._option_none()
+            raise self._cyclic_failure()
+        except AglNonDataValue as exc:
+            # `as json` on a runtime exception subtype whose own
+            # field has no JSON form fails like any other cast.
+            return self._on_cast_failure(
+                failure_mode,
+                AglCastConversion(
+                    f"cannot cast '{node.source_label}' to '{target_label}': {exc}",
+                    source_label=node.source_label,
+                    target_label=target_label,
+                    raw=self._cast_raw(source_value),
+                ),
+            )
+        except AglArithmeticSignal as exc:
+            # `as decimal` on an int too large for the pinned
+            # context (``WIDEN_INT_TO_DECIMAL``) mirrors the cycle
+            # case: a conversion test reports failure, ordinary `as`
+            # raises the catchable ArithmeticError.
+            if failure_mode is ConversionFailureMode.RETURN_OPTION:
+                return self._option_none()
+            raise self._arithmetic_failure(exc)
+        if failure_mode is ConversionFailureMode.RETURN_OPTION:
+            return self._option_some(converted)
+        return converted
 
     def _on_cast_failure(
         self, failure_mode: ConversionFailureMode, exc: AglCastConversion
@@ -1690,47 +1748,8 @@ class IrInterpreter:
                     )
                     return BoolValue(matched != negated)
 
-                case IrConvert(value=val_expr, recipe=recipe, failure_mode=failure_mode):
-                    source_value = self._eval(val_expr)
-                    try:
-                        converted = run_recipe(
-                            recipe,
-                            source_value,
-                            self._descriptors,
-                            default_resolver=self.default_for_field,
-                        )
-                    except AglCastConversion as exc:
-                        return self._on_cast_failure(failure_mode, exc)
-                    except AglCyclicValue:
-                        # A conversion test reports a cycle as failure; ordinary
-                        # `as` still reports the catchable CyclicValueError.
-                        if failure_mode is ConversionFailureMode.RETURN_OPTION:
-                            return self._option_none()
-                        raise self._cyclic_failure()
-                    except AglNonDataValue as exc:
-                        # `as json` on a runtime exception subtype whose own
-                        # field has no JSON form fails like any other cast.
-                        return self._on_cast_failure(
-                            failure_mode,
-                            AglCastConversion(
-                                f"cannot cast '{recipe.source_label}' to"
-                                f" '{recipe.target_label}': {exc}",
-                                source_label=recipe.source_label,
-                                target_label=recipe.target_label,
-                                raw=self._cast_raw(source_value),
-                            ),
-                        )
-                    except AglArithmeticSignal as exc:
-                        # `as decimal` on an int too large for the pinned
-                        # context (``WIDEN_INT_TO_DECIMAL``) mirrors the cycle
-                        # case: a conversion test reports failure, ordinary `as`
-                        # raises the catchable ArithmeticError.
-                        if failure_mode is ConversionFailureMode.RETURN_OPTION:
-                            return self._option_none()
-                        raise self._arithmetic_failure(exc)
-                    if failure_mode is ConversionFailureMode.RETURN_OPTION:
-                        return self._option_some(converted)
-                    return converted
+                case IrConvert() | IrDecode():
+                    return self._eval_conversion(node)
 
                 case IrIf(branches=branches, has_else=has_else):
                     for branch in branches:
@@ -1888,8 +1907,8 @@ class IrInterpreter:
                         )
                     return self._execute_indirect_call(node.callee, node.arguments, node.location)
 
-                case IrContract(contract_id=contract_id):
-                    return ContractValue(contract_id)
+                case IrTypeDescriptor(descriptor_id=descriptor_id):
+                    return DescriptorValue(self._program.type_descriptors[descriptor_id])
 
                 case IrPrint(value=val_expr):
                     rendered = self._render_or_raise(self._eval(val_expr))
@@ -1924,57 +1943,17 @@ class IrInterpreter:
                         return deep_copy_value(value)
                     return shallow_copy_value(value)
 
-                case IrAsk(
-                    env=env_expr,
-                    agent=agent_expr,
-                    prompt=prompt_expr,
-                    contract_id=contract_id,
-                    parse_error_retries=retries_expr,
-                    sandbox=sandbox_expr,
-                ):
-                    return self._effects.eval_ir_ask(
-                        node,
-                        agent_expr,
-                        prompt_expr,
-                        contract_id,
-                        retries_expr,
-                        sandbox_expr,
-                        env_expr,
-                    )
+                case IrAsk():
+                    return self._effects.eval_ir_ask(node)
 
                 case IrSessionOpen() | IrSessionDefault() | IrSessionAsk() | IrSessionOp():
                     return self._eval_session_effect(node)
 
-                case IrAskRequest(
-                    agent=agent_expr,
-                    prompt=prompt_expr,
-                    contract_id=contract_id,
-                    parse_error_retries=retries_expr,
-                    sandbox=sandbox_expr,
-                ):
-                    return self._effects.eval_ir_ask_request(
-                        agent_expr, prompt_expr, contract_id, retries_expr, sandbox_expr
-                    )
+                case IrAskRequest():
+                    return self._effects.eval_ir_ask_request(node)
 
-                case IrExec(
-                    command=command_expr,
-                    env=env_expr,
-                    cwd=cwd_expr,
-                    timeout=timeout_expr,
-                    contract_id=contract_id,
-                    parse_error_retries=retries_expr,
-                    sandbox=sandbox_expr,
-                ):
-                    return self._effects.eval_ir_exec(
-                        node,
-                        command_expr,
-                        env_expr,
-                        cwd_expr,
-                        timeout_expr,
-                        sandbox_expr,
-                        contract_id,
-                        retries_expr,
-                    )
+                case IrExec():
+                    return self._effects.eval_ir_exec(node)
 
                 case IrBuiltinLoad(key=key):
                     try:

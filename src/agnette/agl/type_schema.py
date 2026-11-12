@@ -19,7 +19,7 @@ The decode plan (a :class:`~agnette.agl.ir.contracts.DecodeSchema` root plus its
 ``$defs`` table) is used by the IR evaluator to reconstruct typed ``Value``
 objects from validated JSON without holding checker ``Type`` references.
 
-:func:`derive_schema_and_tree` describes a type-directed extern's
+:func:`derive_schema_decode_and_tree` describes a type-directed extern's
 target as a typeless :class:`~agnette.agl.ir.contracts.TypeTree` from the same
 recursion plan, keyed and ordered like the decode plan's ``$defs``.
 
@@ -236,8 +236,10 @@ def derive_schema_and_decode(
     return _emit_schema_with_plan(typ, type_table, plan), _build_decode_plan(typ, type_table, plan)
 
 
-def derive_schema_and_tree(typ: Type, type_table: TypeTable) -> tuple[dict[str, object], TypeTree]:
-    """Derive *typ*'s JSON Schema and ``TypeTree`` from one shared recursion plan.
+def derive_schema_decode_and_tree(
+    typ: Type, type_table: TypeTable
+) -> tuple[dict[str, object], DecodePlan, TypeTree]:
+    """Derive *typ*'s JSON Schema, decode plan and ``TypeTree`` from one shared recursion plan.
 
     See :func:`derive_schema_and_decode`; the tree's ``defs`` are keyed and
     ordered like the schema's ``$defs``.
@@ -245,6 +247,7 @@ def derive_schema_and_tree(typ: Type, type_table: TypeTable) -> tuple[dict[str, 
     plan = _plan_schema(typ, type_table)
     return (
         _emit_schema_with_plan(typ, type_table, plan),
+        _build_decode_plan(typ, type_table, plan),
         _build_type_tree(typ, type_table, plan),
     )
 
@@ -1261,16 +1264,3 @@ def engine_setting_decoders(names: Mapping[DeclId, DeclarationNames]) -> dict[st
         name: build_param_decoder(key_type, type_table)
         for name, key_type in ENGINE_KEY_TYPES.items()
     }
-
-
-def build_format_instructions(schema: dict[str, object]) -> str:
-    """Build agent instructions embedding the authoritative JSON schema."""
-    if not schema:
-        return "Return exactly one JSON value.\nDo not include Markdown, prose, or code fences."
-    schema_text = json.dumps(schema, indent=2, ensure_ascii=False)
-    return (
-        "Return exactly one JSON value conforming to the following JSON Schema.\n"
-        "Do not include Markdown, prose, or code fences.\n"
-        "\n"
-        f"```json\n{schema_text}\n```"
-    )

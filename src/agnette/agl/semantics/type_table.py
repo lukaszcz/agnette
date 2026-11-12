@@ -89,6 +89,7 @@ from agnette.agl.modules.ids import RESERVED_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
 from agnette.agl.semantics.types import (
+    BUILTIN_PRELUDE_TYPES,
     EXCEPTION_BASE,
     ArrayType,
     BoolType,
@@ -1854,6 +1855,26 @@ class TypeTable:
                 else:
                     override = typedef
         return override if override is not None else standard
+
+    def contract_type(self, name: str) -> RecordType | EnumType | ExceptionType:
+        """Return the type this program's own ``builtin`` declaration of *name* names.
+
+        The single resolution of a host-contract built-in nominal (``ExecResult``,
+        ``AgentRequest``, ``Agent``) shared by the checker and the lowerer: a
+        program's own ``builtin record``/``builtin enum`` declaration of *name*
+        -- at whatever scope path it is written -- when one is registered, else
+        the seeded canonical (root) handle. A program loaded without the standard
+        library declares no such ``builtin`` of its own for a name it does not
+        itself define, so that case falls back to the seeded canonical handle,
+        which is always registered. This is exactly the declaration the host's
+        own minting table (``lower.lowerer.builtin_nominals_from_declarations``)
+        is derived from, so a call's static type and the identity the host
+        actually mints can never disagree.
+        """
+        declared = self.builtin_declaration(name)
+        if declared is not None:
+            return declared.handle()
+        return BUILTIN_PRELUDE_TYPES[name]
 
     def standard_builtin_declaration(self, name: str) -> TypeDef | None:
         """Return the loaded standard-library source declaration for *name*.
