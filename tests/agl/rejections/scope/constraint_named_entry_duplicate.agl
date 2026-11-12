@@ -1,0 +1,4 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def keep[T, U]{s: Show[T], s: Show[U]}(a: T, b: U) -> T = a

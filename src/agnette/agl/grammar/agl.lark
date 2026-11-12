@@ -757,6 +757,7 @@ juxt_var_ref: NAME -> var_ref
         | postfix DOT field_name       -> field_access
         | postfix INDEX_LSQB expr RSQB -> index_access
         | postfix type_args            -> type_apply
+        | postfix evidence_args        -> evidence_apply
         | leading_dot_expr
         | atom
 
@@ -888,6 +889,11 @@ template_segment: STRING_FRAGMENT    -> tmpl_text
                 | QUOTED_ENV_HOLE    -> tmpl_quoted_env
 
 type_args: DCOLON LSQB type_arg_list RSQB
+
+// evidence_args: explicit evidence `f::{d, _}`. An entry is any argument expression; the
+// bare name `_` is a hole. It follows any type_args (the tree builder rejects other orders).
+evidence_args: DCOLON LBRACE evidence_entry (COMMA evidence_entry)* COMMA? RBRACE
+evidence_entry: arg_expr
 
 interp: INTERP_START expr INTERP_END
 

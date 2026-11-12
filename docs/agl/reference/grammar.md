@@ -305,9 +305,9 @@ required for the body-less `builtin def` and `extern def`. Before a suite
 body, the `=` is optional. `_` is a type parameter only in a built-in method's
 receiver (`array[_]::name`), where the method leaves it unnamed. A constraint block follows the type parameters, or
 the method name when the declaration has none of its own
-(`array[E]::name{Eq[E]}`). A constraint entry is a named, optionally qualified and applied, type that
-scope resolves to a trait; only `Eq[P]` and `Hashable[P]` over a type parameter `P` are
-accepted. A trait entry must be a type name. A `builtin trait` has no `trait_body`; a member's annotations are required except on `self`. Semantics: [Functions](functions.md),
+(`array[E]::name{Eq[E]}`). A constraint entry is an optionally qualified and applied type name that
+scope resolves to a trait, builtin or user, over type expressions of the
+declaration's type parameters; only an entry of a user trait may be named. A `builtin trait` has no `trait_body`; a member's annotations are required except on `self`. Semantics: [Functions](functions.md),
 [Methods](functions.md#methods),
 [Constraint blocks](generics.md#constraint-blocks), [Python FFI](ffi.md).
 
@@ -470,6 +470,8 @@ postfix_suffix ::= "." field_name                     (* member selection *)
                  | "(" arg_list? ")"                  (* call *)
                  | "[" expr "]"                       (* indexing; adjacent bracket only *)
                  | "::" "[" type_expr ("," type_expr)* "]"   (* explicit type arguments *)
+                 | "::" "{" evidence_entry ("," evidence_entry)* ","? "}"   (* explicit evidence *)
+evidence_entry   ::= "_" | arg_expr
 leading_dot_expr ::= "." field_name postfix_suffix*
 
 atom           ::= INT | DECIMAL | "true" | "false" | "null"
@@ -503,7 +505,9 @@ A leading-dot expression is a unary function whose omitted receiver is the
 start of its postfix chain: `.trim().size()` behaves like
 `fn(receiver: text) => receiver.trim().size()`
 ([Methods](functions.md#methods)). The `::[…]` suffix gives a generic callee
-explicit type arguments (`id::[int](5)`); a member selected through its owning
+explicit type arguments (`id::[int](5)`), and the `::{…}` suffix, which follows them,
+gives it explicit [evidence](generics.md#explicit-evidence)
+(`show::{shower}(5)`, `f::[int]::{shower}`); a member selected through its owning
 generic type writes them on the type segment instead
 (`Option[int]::Some(value = 1)`) — see [Generics](generics.md). A
 `"." field_name` suffix is always member selection; constructor qualification

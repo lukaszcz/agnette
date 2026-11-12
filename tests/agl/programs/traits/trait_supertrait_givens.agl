@@ -1,0 +1,45 @@
+# A given's supertraits are givens too, reached through the hidden field of the value that
+# holds them. Constructing a trait with a user supertrait takes the supertrait's evidence
+# from a given or from `::{…}`.
+trait Named[A]
+  def name(x: A) -> text
+
+trait Greeter[A] extends Named[A]
+  def greet(x: A) -> text
+
+trait Leaf[A] extends Greeter[A]
+  def leaf(x: A) -> text
+
+def named-int() -> Named[int] = Named(name = fn(x: int) => "n%{x}")
+
+def greeter-explicit() -> Greeter[int] =
+  Greeter::{named-int()}(greet = fn(x: int) => "hi")
+
+def greeter-of[A]{Named[A]}(prefix: text) -> Greeter[A] =
+  Greeter(greet = fn(x: A) => prefix)
+
+def greeter-from-named[A]{n: Named[A]}(prefix: text) -> Greeter[A] =
+  Greeter::{n}(greet = fn(x: A) => prefix ++ name(x))
+
+def leaf-of[A]{Greeter[A]}() -> Leaf[A] = Leaf(leaf = fn(x: A) => greet(x) ++ "!" ++ name(x))
+
+def hello[A]{Greeter[A]}(x: A) -> text = greet(x) ++ " " ++ name(x)
+
+def deep[A]{Leaf[A]}(x: A) -> text = leaf(x) ++ " " ++ greet(x) ++ " " ++ name(x)
+
+def supertrait-value[A]{g: Greeter[A]}(x: A) -> text = g.greet(x) ++ name(x) ++ g.name(x)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "explicit" => print(hello::{greeter-explicit()}(1))
+    | mode == "from-given" =>
+        let g: Greeter[int] = greeter-of::{named-int()}("yo")
+        print(hello::{g}(2))
+    | mode == "named-given" =>
+        let g: Greeter[int] = greeter-from-named::{named-int()}("pre-")
+        print(hello::{g}(3))
+    | mode == "two-levels" =>
+        let g: Greeter[int] = greeter-explicit()
+        let l: Leaf[int] = leaf-of::{g}()
+        print(deep::{l}(4))
+    | else => print(supertrait-value::{greeter-explicit()}(5))

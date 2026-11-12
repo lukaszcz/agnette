@@ -250,6 +250,19 @@ class TestConstraintScopeValidation:
     def test_same_kind_on_distinct_params_accepted(self) -> None:
         parse_and_resolve("def f[K, V]{Eq[K], Eq[V]}(k: K, v: V) -> K = k\n()\n")
 
+    def test_compound_argument_accepted(self) -> None:
+        parse_and_resolve("def f[K]{Eq[array[K]]}(x: array[K]) -> bool = x == x\n()\n")
+
+    def test_user_trait_entry_accepted_named_or_not(self) -> None:
+        source = "trait Show[A]\n  def show(x: A) -> text\n"
+        parse_and_resolve(source + "def f[K]{Show[K]}(x: K) -> text = show(x)\n()\n")
+        parse_and_resolve(source + "def f[K]{s: Show[K]}(x: K) -> text = show(x)\n()\n")
+
+    def test_named_entry_clashing_with_a_parameter_rejected(self) -> None:
+        source = "trait Show[A]\n  def show(x: A) -> text\n"
+        with pytest.raises(AglScopeError):
+            parse_and_resolve(source + "def f[K]{x: Show[K]}(x: K) -> K = x\n()\n")
+
     def test_builtin_receiver_method_constraint_accepted(self) -> None:
         parse_and_resolve("def array[E]::probe{Eq[E]}(self) -> bool = true\n()\n")
 
@@ -334,7 +347,7 @@ class TestConstraintScopeValidation:
 
 
 class TestConstraintEntryRejections:
-    """Entries other than ``Eq[P]`` / ``Hashable[P]`` over a type parameter are static errors."""
+    """A malformed constraint entry is a static error."""
 
     @pytest.mark.parametrize(
         "source",
@@ -342,7 +355,6 @@ class TestConstraintEntryRejections:
             "def f[K]{k: Eq[K]}(x: K) -> K = x\n()\n",
             "def f[K]{Eq}(x: K) -> K = x\n()\n",
             "def f[K]{Eq[K, K]}(x: K) -> K = x\n()\n",
-            "def f[K]{Eq[array[K]]}(x: K) -> K = x\n()\n",
             "def f[K]{Eq[int]}(x: K) -> K = x\n()\n",
             "extern def f[K]{Decodable[K]}(x: K) -> K\n()\n",
         ],

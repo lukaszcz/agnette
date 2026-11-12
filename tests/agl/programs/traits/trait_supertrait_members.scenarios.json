@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {"name": "call_supertrait_member", "params": {"mode": "call"},
+     "expect": {"stdout": "n1hi\n"}},
+    {"name": "supertrait_member_value", "params": {"mode": "value"},
+     "expect": {"stdout": "n2\n"}},
+    {"name": "partial_supertrait_member", "params": {"mode": "partial"},
+     "expect": {"stdout": "3-4\n"}},
+    {"name": "member_two_supertraits_up", "params": {"mode": "two-levels"},
+     "expect": {"stdout": "n5hileaf\n6-7\n"}},
+    {"name": "supertrait_applied_to_own_arguments", "params": {"mode": "applied"},
+     "expect": {"stdout": "len2/8\n"}}
+  ]
+}

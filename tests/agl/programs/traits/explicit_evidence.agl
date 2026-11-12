@@ -1,0 +1,50 @@
+# `f::{e, …}` supplies one entry per constraint of the callee, in order, as a call, as a
+# function value, after `::[…]`, on a member call, and on a trait member. `_` leaves an
+# entry to resolution, and an entry's type takes part in inference.
+trait Show[A]
+  def show(x: A) -> text
+
+record Item
+  name: text
+
+def show-int(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
+
+def show-text(prefix: text) -> Show[text] = Show(show = fn(x: text) => prefix ++ x)
+
+def combine[A, B]{Show[A], Show[B]}(a: A, b: B) -> text = show(a) ++ "+" ++ show(b)
+
+def combine-hashed[K, V]{Hashable[K], Show[V]}(k: K, v: V) -> text =
+  show(v) ++ "%{k in [k]}"
+
+def partly[A]{Show[A]}(a: A) -> text = combine::{_, show-text("t:")}(a, "x")
+
+def partly-typed[A]{Show[A]}(a: A) -> text = combine::[A, text]::{_, show-text("u:")}(a, "y")
+
+def Item::label[A]{Show[A]}(self, x: A) -> text = self.name ++ show(x)
+
+def uses-member[A]{Show[A]}(x: A) -> text = show::{show-int("m:")}(1) ++ show(x)
+
+def paren-call() -> text = (combine)::{show-int("s:"), show-text("t:")}(11, "p")
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "call" => print(combine::{show-int("a:"), show-text("b:")}(1, "z"))
+    | mode == "hole" => print(partly::{show-int("c:")}(2))
+    | mode == "type-arguments" =>
+        print(combine::[int, text]::{show-int("d:"), show-text("e:")}(3, "w"))
+    | mode == "inference-from-evidence" =>
+        let f = combine::{show-int("f:"), show-text("g:")}
+        print(f(4, "v"))
+    | mode == "evidence-fixes-parameters" =>
+        let f = partly-typed::{show-int("h:")}
+        print(f(5))
+    | mode == "builtin-hole" => print(combine-hashed::{_, show-text("i:")}(1, "u"))
+    | mode == "member-call" => print(Item(name = "n").label::{show-int("j:")}(6))
+    | mode == "trait-member" => print(show::{show-text("k:")}("s"))
+    | mode == "trait-member-in-generic" => print(uses-member::{show-int("l:")}(7))
+    | mode == "value-then-call" => print((combine::{show-int("p:"), show-text("q:")})(8, "t"))
+    | mode == "parenthesized-callee" => print(paren-call())
+    | mode == "value-with-type-arguments" =>
+        let f = combine::[int, text]::{show-int("x:"), show-text("y:")}
+        print(f(10, "q"))
+    | else => print(partly-typed::{show-int("r:")}(9))

@@ -399,6 +399,19 @@ def _remap(tokens: Iterator[Token]) -> Iterator[Token]:
 _HEADER_TYPES = frozenset({IMPORT, USE, EXPORT})
 
 
+def _header_after(header: str | None, token_type: str) -> str | None:
+    """Return the header keyword still open after a token of *token_type*, else ``None``.
+
+    A header runs from its keyword to the next item boundary; *header* is the one open before
+    the token.
+    """
+    if token_type in _HEADER_TYPES:
+        return token_type
+    if token_type in ITEM_BOUNDARY_TOKENS:
+        return None
+    return header
+
+
 def _retype(tok: Token, new_type: str) -> Token:
     """Return a copy of *tok* with a new token type, preserving value and span."""
     return Token(
@@ -565,14 +578,12 @@ def _promote_hiding(tokens: list[Token]) -> list[Token]:
     saw_dcolon = False
     saw_alias = False
     for tok in tokens:
+        header = _header_after(header, tok.type)
         if tok.type in _HEADER_TYPES:
-            header = tok.type
             hiding_promoted = False
             brace_depth = 0
             saw_dcolon = False
             saw_alias = False
-        elif tok.type in ITEM_BOUNDARY_TOKENS:
-            header = None
         elif tok.type == LBRACE:
             brace_depth += 1
         elif tok.type == "RBRACE":
@@ -775,13 +786,21 @@ def _record_spaced_qualifier(
     )
 
 
+# Tokens after ``NAME DCOLON`` that leave the name unmerged from its ``::``.
+_HEADER_UNMERGED = frozenset({LSQB})
+_EXPRESSION_UNMERGED = frozenset({LSQB, LBRACE})
+
+
 def _merge_modqual(tokens: list[Token], source: str) -> list[Token]:
     """Merge byte-adjacent slash-qualified prefixes into ``MODQUAL`` tokens.
 
     A qualifier is ``[SLASH] NAME (SLASH NAME)* DCOLON`` with every pair in
     that run adjacent in the source. The token value retains its optional
     leading slash so the AST builder can distinguish anchored references.
-    ``NAME DCOLON LSQB`` remains unmerged for typed calls.
+    ``NAME DCOLON LSQB`` remains unmerged for typed calls, and so does
+    ``NAME DCOLON LBRACE`` outside an import/use/export header, where it opens
+    explicit evidence (``f::{d}``); in a header it opens a member list
+    (``use a::B::{c}``).
 
     A run whose only defect is whitespace before the ``::`` emits its tokens
     unchanged — the grammar must not see a qualifier there — but is recorded as
@@ -790,10 +809,13 @@ def _merge_modqual(tokens: list[Token], source: str) -> list[Token]:
     """
     result: list[Token] = []
     seen_dcolons: set[int] = set()
+    header: str | None = None
     i = 0
     n = len(tokens)
     while i < n:
         start = tokens[i]
+        header = _header_after(header, start.type)
+        unmerged_after = _EXPRESSION_UNMERGED if header is None else _HEADER_UNMERGED
         name_index = i
         if start.type == SLASH:
             name_index += 1
@@ -831,7 +853,7 @@ def _merge_modqual(tokens: list[Token], source: str) -> list[Token]:
             j < n
             and tokens[j].type == DCOLON
             and last_name.end_pos == tokens[j].start_pos
-            and (j + 1 >= n or tokens[j + 1].type != LSQB)
+            and (j + 1 >= n or tokens[j + 1].type not in unmerged_after)
         ):
             qualifier_value = "/".join(segments)
             if start.type == SLASH:

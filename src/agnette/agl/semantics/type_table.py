@@ -75,7 +75,7 @@ import enum
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, assert_never, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, assert_never, cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.contracts import DecodeSource
@@ -147,6 +147,13 @@ DeclId = int
 NominalOwner = RecordType | EnumType | ExceptionType
 
 
+class SuperStep(NamedTuple):
+    """One projection from the trait declaration *trait* to its supertrait number *position*."""
+
+    trait: DeclId
+    position: int
+
+
 @dataclass(frozen=True, slots=True)
 class MethodDef:
     """Plain declaration data for one nominal or built-in receiver method.
@@ -165,7 +172,9 @@ class MethodDef:
     A trait member selected on a trait value (``is_trait_member``) is a synthetic
     ``MethodDef`` over the member's declared header: its ``signature`` leads with the trait
     value as receiver, which stands for the member scheme's first constraint (the trait
-    itself) rather than a declared parameter.
+    itself) rather than a declared parameter. When a supertrait declares the member,
+    ``supertrait_application`` is that supertrait over the selected trait's own parameters
+    and ``supertrait_path`` projects a value of the selected trait to a value of it.
     """
 
     module_id: ModuleId
@@ -177,6 +186,8 @@ class MethodDef:
     type_params: tuple[str, ...] = ()
     is_builtin: bool = False
     is_trait_member: bool = False
+    supertrait_application: TraitType | None = None
+    supertrait_path: tuple[SuperStep, ...] = ()
 
     @property
     def declaration_key(self) -> DeclKey:

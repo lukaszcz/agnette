@@ -1,4 +1,0 @@
-def keep[T]{Eq[array[T]]}(a: T) -> T = a
-
-program def main() -> unit =
-  print("unreachable")

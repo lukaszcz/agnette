@@ -27,13 +27,14 @@ through the standard library's declaration.
 from __future__ import annotations
 
 import enum
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.type_table import (
     DeclId,
+    SuperStep,
     TraitDef,
     TraitMember,
     TypeTable,
@@ -59,10 +60,12 @@ __all__ = [
     "Given",
     "Givens",
     "Solved",
+    "SuperStep",
     "builtin_goal",
     "decodable",
     "entailed_entries",
     "fixing_type_vars",
+    "find_trait_member",
     "givens_of",
     "goal_may_hold",
     "inherited_members",
@@ -90,7 +93,7 @@ class Given:
 
     trait: TraitType
     entry: int
-    path: tuple[int, ...] = ()
+    path: tuple[SuperStep, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,12 +121,12 @@ def _supertraits(trait: TraitType, table: TypeTable) -> tuple[TraitType, ...]:
 
 
 def _closure(
-    trait: TraitType, entry: int, path: tuple[int, ...], table: TypeTable
+    trait: TraitType, entry: int, path: tuple[SuperStep, ...], table: TypeTable
 ) -> tuple[Given, ...]:
     """Return the given for *trait* and, transitively, for each of its supertraits."""
     found = [Given(trait, entry, path)]
     for index, super_trait in enumerate(_supertraits(trait, table)):
-        found.extend(_closure(super_trait, entry, (*path, index), table))
+        found.extend(_closure(super_trait, entry, (*path, SuperStep(trait.decl_id, index)), table))
     return tuple(found)
 
 
@@ -238,6 +241,20 @@ def decodable(typ: Type, table: TypeTable, givens: Givens) -> bool:
     return decoding_obstacle(typ, table, givens) is None
 
 
+def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:
+    """Order givens by constraint entry, then supertrait path."""
+    return given.entry, given.path
+
+
+def _providing(goal: TraitType, candidates: Iterable[Given]) -> tuple[Given, ...]:
+    """Return the *candidates* that spell *goal*, one per supertrait path reaching it."""
+    return tuple(
+        given
+        for given in candidates
+        if given.trait.decl_id == goal.decl_id and given.trait.type_args == goal.type_args
+    )
+
+
 def solve_goal(goal: TraitType, table: TypeTable, givens: Givens) -> Solved | GoalFailure:
     """Resolve *goal* against the builtin derivation and *givens* (see the module docstring).
 
@@ -255,16 +272,12 @@ def solve_goal(goal: TraitType, table: TypeTable, givens: Givens) -> Solved | Go
         )
         if derived:
             return DERIVED
-    matches = {
-        (given.entry, given.path): given
-        for given in givens.entries
-        if given.trait.decl_id == goal.decl_id and given.trait.type_args == goal.type_args
-    }
+    matches = _providing(goal, givens.entries)
     if not matches:
         return GoalFailure.UNSATISFIED
     if len(matches) > 1 and kind is None:
         return GoalFailure.AMBIGUOUS
-    return Solved(matches[min(matches)])
+    return Solved(min(matches, key=_given_order))
 
 
 def goal_may_hold(goal: TraitType, table: TypeTable, givens: Givens) -> bool:
@@ -324,6 +337,29 @@ def inherited_members(
         found.extend((application, member) for member in declaring.members)
         pending.extend(_supertraits(application, table))
     return tuple(found)
+
+
+def find_trait_member(
+    trait: TraitDef, name: str, table: TypeTable
+) -> tuple[TraitType, tuple[SuperStep, ...], TraitMember] | GoalFailure | None:
+    """Find member *name* of *trait* or of its supertrait closure.
+
+    Return the application declaring it (over *trait*'s own parameters), the projection
+    from a value of *trait* to a value of that application, and the member; ``None`` if
+    there is none. The trait's own members come first; trait declaration rejects a name
+    two supertraits supply differently. Like a given, the declaring application must
+    be reached along one supertrait path, else the result is ``GoalFailure.AMBIGUOUS``.
+    """
+    start = trait.handle(tuple(TypeVarType(param) for param in trait.type_params))
+    closure = _closure(start, 0, (), table)
+    for given in closure:
+        declaring = table.traits_by_id()[given.trait.decl_id]
+        for member in declaring.members:
+            if member.name == name:
+                if len(_providing(given.trait, closure)) > 1:
+                    return GoalFailure.AMBIGUOUS
+                return given.trait, given.path, member
+    return None
 
 
 def _identity(decl_id: DeclId) -> DeclId:

@@ -1,0 +1,24 @@
+# A user trait that extends `Decodable` holds the descriptor in a hidden field, and a
+# given of that trait supplies `Decodable` evidence for its parameter.
+record Item
+  name: text
+
+trait Reader[A] extends Decodable[A]
+  def label(x: A) -> text
+
+def int-reader() -> Reader[int] = Reader(label = fn(x: int) => "int")
+
+def item-reader() -> Reader[Item] = Reader(label = fn(x: Item) => "item " ++ x.name)
+
+def read[T]{r: Reader[T]}(source: text) -> text = r.label(parse(source))
+
+def read-cast[T]{Reader[T]}(source: text) -> T = source as T
+
+def read-all[T]{Reader[T]}(sources: array[text]) -> array[text] =
+  sources.map(fn s => label(read-cast::[T]::{_}(s)))
+
+program def main(mode: text, source: text) -> unit =
+  if
+    | mode == "parse" => print(read::{int-reader()}(source))
+    | mode == "cast" => print(read-cast::{item-reader()}(source).name)
+    | else => print(read-all::{int-reader()}([source, "2"]))

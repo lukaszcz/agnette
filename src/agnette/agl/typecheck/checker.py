@@ -79,7 +79,7 @@ from agnette.agl.scope.symbols import (
     immutable_assignment_message,
 )
 from agnette.agl.self_validation import self_validation_enabled
-from agnette.agl.semantics.evidence import EvidenceTerm, evidence_term, takes_evidence
+from agnette.agl.semantics.evidence import EvidenceTerm, ExplicitEv, evidence_term, takes_evidence
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     ConstraintSpec,
@@ -87,6 +87,7 @@ from agnette.agl.semantics.traits import (
     GoalFailure,
     builtin_goal,
     decoding_obstacle,
+    find_trait_member,
     fixing_type_vars,
     givens_of,
     goal_may_hold,
@@ -163,6 +164,7 @@ from agnette.agl.syntax.nodes import (
     DictLit,
     ElseSentinel,
     EnumDef,
+    EvidenceApply,
     ExceptionDef,
     ExportDecl,
     Expr,
@@ -397,31 +399,68 @@ def _spell_enum(enum_type: EnumType, reader: Reader) -> str:
     )
 
 
+def _evidence_occurrence(callee: Expr) -> tuple[str, tuple[int, ...]]:
+    """Return the name of *callee* and the nodes at which its goals may be registered.
+
+    A callee's constraint block is registered at the callee itself, or at the expression
+    a type application wraps. Only a name or a field selection has a constraint block:
+    any other expression (a call result, say) offers no node and no name, so explicit
+    evidence written after it is rejected.
+    """
+    ids = [callee.node_id]
+    while isinstance(callee, TypeApply):
+        callee = callee.expr
+        ids.append(callee.node_id)
+    match callee:
+        case VarRef(name=name):
+            return name, tuple(ids)
+        case FieldAccess(field=name):
+            return name, tuple(ids)
+        case _:
+            return "", ()
+
+
 #: What follows ``needs '<goal>'`` for each way a goal can fail.
 _GOAL_FAILURE_DETAIL: Mapping[GoalFailure, str] = {
     GoalFailure.UNKNOWN: "but a type in it is not known yet; annotate, or use '::[…]'.",
-    GoalFailure.AMBIGUOUS: "which several constraints provide.",
+    GoalFailure.AMBIGUOUS: "which the givens provide along several supertrait paths.",
     GoalFailure.UNSATISFIED: "which does not hold.",
 }
 
 
 def _goal_failure_message(
-    goal: TraitType, failure: GoalFailure, subject: str, table: TypeTable, givens: Givens
+    goal: TraitType,
+    failure: GoalFailure,
+    subject: str,
+    table: TypeTable,
+    givens: Givens,
+    *,
+    hole: bool,
 ) -> str:
     """Describe why *goal* has no solution at the operation named *subject*.
+
+    A user trait's goal can be repaired by explicit evidence: ``::{…}``, or, when the
+    failing entry is a ``_`` hole already written, an entry in its place.
 
     A rigid type variable surviving to a zonked site can only be one of the
     checked declaration's own type parameters, so when constraining those
     would solve the goal the fix is to add the trait to that declaration's
     constraint block, never the callee's.
     """
-    if table.builtin_trait_kind(goal) is None and failure is GoalFailure.UNSATISFIED:
-        # No user instance exists, and a constraint block cannot name a user trait.
-        return f"{subject} needs '{goal!r}', which has no instance."
     detail = _GOAL_FAILURE_DETAIL[failure]
-    hints = [f"{goal.name}[{name}]" for name in fixing_type_vars(goal, table, givens)]
+    user_trait = table.builtin_trait_kind(goal) is None
+    unsatisfied = failure is GoalFailure.UNSATISFIED
+    repair = "replace '_' with an explicit entry" if hole else "pass it with '::{…}'"
+    if user_trait:
+        # A user trait has no instances: a constraint spelling the goal, or explicit evidence,
+        # provides it; the goal's own variables are the declaration's, so it can be constrained.
+        hints = [repr(goal)] if unsatisfied and free_type_vars(goal) else []
+        if unsatisfied and not hints:
+            return f"{subject} needs '{goal!r}', which no constraint provides; {repair}."
+    else:
+        hints = [f"{goal.name}[{name}]" for name in fixing_type_vars(goal, table, givens)]
     if (
-        failure is GoalFailure.UNSATISFIED
+        unsatisfied
         and table.builtin_trait_kind(goal) is BuiltinTrait.DECODABLE
         and (obstacle := decoding_obstacle(goal.type_args[0], table, givens)) is not None
     ):
@@ -429,7 +468,10 @@ def _goal_failure_message(
         hints.extend(f"{trait.value}[{name}]" for trait, name in obstacle.missing)
     if hints:
         bounds = ", ".join(sorted(set(hints)))
-        detail += f" Add '{{{bounds}}}' to the enclosing declaration's constraint block."
+        detail += f" Add '{{{bounds}}}' to the enclosing declaration's constraint block"
+        detail += f", or {repair}." if user_trait else "."
+    elif user_trait and failure is GoalFailure.AMBIGUOUS:
+        detail = f"{detail[:-1]}; {repair}."
     return f"{subject} needs '{goal!r}', {detail}"
 
 
@@ -457,6 +499,20 @@ class _SlottedGoal:
 
     goal: TraitType
     slot: int
+    hole: bool = False
+
+
+@dataclass(slots=True)
+class _ExplicitEvidence:
+    """The ``::{…}`` entries of one callee occurrence.
+
+    ``consumed`` is set once the occurrence's constraint block is registered; a scope
+    that exits without it applied the entries to a callee with no constraints.
+    """
+
+    entries: tuple[Expr | None, ...]
+    span: SourceSpan
+    consumed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1044,6 +1100,8 @@ class _Checker:
         self._evidence: dict[int, tuple[EvidenceTerm, ...]] = {}
         # The terms recorded so far per occurrence by slot (``_record_evidence``).
         self._evidence_slots: dict[int, dict[int, EvidenceTerm]] = {}
+        # The ``::{…}`` entries being applied, by the occurrence nodes registering their goals.
+        self._explicit_evidence: dict[int, _ExplicitEvidence] = {}
         self._warnings: list[Diagnostic] = []
         # Type variables currently in scope (non-empty inside a generic def body).
         self._current_type_vars: frozenset[str] = frozenset()
@@ -1481,6 +1539,7 @@ class _Checker:
         self._current_type_vars = frozenset(sig.type_params)
         self._current_givens = givens_of(sig.constraints, self._env.type_table)
         try:
+            self._bind_named_constraints(node, sig)
             # Bind params in the env.
             for p, spec in zip(node.params, sig.params):
                 self._env.set_binding_type(p.node_id, spec.type)
@@ -1502,6 +1561,13 @@ class _Checker:
         finally:
             self._current_type_vars = old_type_vars
             self._current_givens = old_givens
+
+    def _bind_named_constraints(self, node: FuncDef, sig: FunctionSignature) -> None:
+        """Type each named constraint entry of *node* as a value of its trait."""
+        named = {spec.name: spec.trait for spec in sig.constraints if spec.name is not None}
+        for constraint in node.constraints:
+            if constraint.name is not None:
+                self._env.set_binding_type(constraint.node_id, named[constraint.name])
 
     def _check_field_defaults(self, fields: tuple[Param, ...], type_vars: frozenset[str]) -> None:
         """Check a record/enum-member/exception field list's default expressions.
@@ -1632,6 +1698,7 @@ class _Checker:
         self._current_type_vars = frozenset(signature.type_params)
         self._current_givens = givens_of(signature.constraints, self._env.type_table)
         try:
+            self._bind_named_constraints(node, signature)
             for param, spec in zip(node.params, signature.params, strict=True):
                 self._env.set_binding_type(param.node_id, spec.type)
             try:
@@ -2138,6 +2205,7 @@ class _Checker:
             return
         engine = self._active_inference_engine()
         goals = tuple(substitute(spec.trait, type_args) for spec in constraints)
+        explicit = self._take_explicit_evidence(node_id, len(goals), subject)
         # A variable outside *type_args* is the caller's own rigid one (a constraint
         # substituted through an applied owner): its goal is solved against the givens.
         mentioned = set().union(*(free_type_vars(spec.trait) for spec in constraints))
@@ -2150,7 +2218,59 @@ class _Checker:
                         span, role=ConstraintRole.EXPECTED_RESULT, subject=subject, type_param=name
                     ),
                 )
-        self._register_trait_goals(goals, node_id=node_id, span=span, subject=f"'{subject}'")
+        self._register_trait_goals(
+            goals, node_id=node_id, span=span, subject=f"'{subject}'", explicit=explicit
+        )
+
+    def _take_explicit_evidence(
+        self, node_id: int, count: int, subject: str
+    ) -> tuple[Expr | None, ...]:
+        """Return the ``::{…}`` entries applied at *node_id* (none if absent), one per goal."""
+        holder = self._explicit_evidence.get(node_id)
+        if holder is None:
+            return ()
+        holder.consumed = True
+        if len(holder.entries) != count:
+            raise AglTypeError(
+                f"'{subject}' takes {count} evidence "
+                f"{'entry' if count == 1 else 'entries'}, but {len(holder.entries)} "
+                f"{'was' if len(holder.entries) == 1 else 'were'} given.",
+                span=holder.span,
+            )
+        return holder.entries
+
+    @contextmanager
+    def _explicit_evidence_scope(
+        self,
+        entries: tuple[Expr | None, ...],
+        span: SourceSpan,
+        node_ids: tuple[int, ...],
+        subject: str,
+    ) -> Iterator[None]:
+        """Offer the ``::{…}`` *entries* to the registration at any of *node_ids*.
+
+        Raises if there is no node to offer them to (no callee name), or at exit if no
+        constraint block took them: the callee has no constraints.
+        """
+        if not entries:
+            yield
+            return
+        if not node_ids:
+            raise AglTypeError(
+                "Explicit evidence must follow a function or method name.", span=span
+            )
+        holder = _ExplicitEvidence(entries, span)
+        self._explicit_evidence.update(dict.fromkeys(node_ids, holder))
+        try:
+            yield
+            if not holder.consumed:
+                raise AglTypeError(
+                    f"'{subject}' has no constraints, so it takes no explicit evidence.",
+                    span=span,
+                )
+        finally:
+            for node_id in node_ids:
+                del self._explicit_evidence[node_id]
 
     def _register_trait_goals(
         self,
@@ -2160,6 +2280,7 @@ class _Checker:
         span: SourceSpan,
         subject: str,
         provenance: frozenset[int] = frozenset(),
+        explicit: tuple[Expr | None, ...] = (),
     ) -> None:
         """Register *goals* needed at one site: the single path every trait goal takes.
 
@@ -2168,14 +2289,19 @@ class _Checker:
         are queued for the region's close, except in a candidate region, which never
         closes: the definitive pass decides them. Goal *i* records its evidence
         (:meth:`_record_evidence`) at the slot after the evidence-taking goals before it.
+        An *explicit* entry for a goal is checked against the goal's trait, which it may
+        fix by inference, and is its evidence instead of a solution.
         """
         table = self._env.type_table
         deferred: list[_SlottedGoal] = []
         slot = 0
-        for goal in goals:
-            slotted = _SlottedGoal(goal, slot)
+        for index, goal in enumerate(goals):
+            entry = explicit[index] if explicit else None
+            slotted = _SlottedGoal(goal, slot, hole=bool(explicit) and entry is None)
             slot += takes_evidence(goal, table)
-            if any(contains_inference_var(arg) for arg in goal.type_args):
+            if entry is not None:
+                self._record_explicit_evidence(slotted, entry, node_id, subject)
+            elif any(contains_inference_var(arg) for arg in goal.type_args):
                 deferred.append(slotted)
             else:
                 self._solve_goal(slotted, self._current_givens, node_id, span, subject, provenance)
@@ -2210,13 +2336,32 @@ class _Checker:
             provenance=provenance,
         )
 
+    def _record_explicit_evidence(
+        self, slotted: _SlottedGoal, entry: Expr, node_id: int, subject: str
+    ) -> None:
+        """Check *entry* as the evidence of *slotted*'s goal at *subject* and record it."""
+        goal = slotted.goal
+        if not takes_evidence(goal, self._env.type_table):
+            raise AglTypeError(
+                f"The evidence of builtin trait '{goal.name}' is derived; give '_' for it.",
+                span=entry.span,
+            )
+        self._constrain_argument(
+            goal,
+            entry,
+            role=ConstraintRole.FUNCTION_ARGUMENT,
+            subject=subject,
+            error_subject=f"the evidence of {subject}",
+        )
+        self._record_evidence(node_id, slotted.slot, ExplicitEv(entry.node_id))
+
     def _finalize_trait_obligation(
         self, region: _InferenceRegion, obligation: PendingTraitObligation
     ) -> None:
         """Solve one site's queued goals against their final, zonked arguments."""
         for slotted in obligation.goals:
             self._solve_goal(
-                _SlottedGoal(region.engine.zonk(slotted.goal), slotted.slot),
+                replace(slotted, goal=region.engine.zonk(slotted.goal)),
                 obligation.givens,
                 obligation.node_id,
                 obligation.span,
@@ -2239,7 +2384,8 @@ class _Checker:
         result = solve_goal(goal, table, givens)
         if isinstance(result, GoalFailure):
             error = AglTypeError(
-                _goal_failure_message(goal, result, subject, table, givens), span=span
+                _goal_failure_message(goal, result, subject, table, givens, hole=slotted.hole),
+                span=span,
             )
             raise self._frame_with_provenance(error, set(provenance))
         term = evidence_term(goal, result, table, givens)
@@ -2293,6 +2439,8 @@ class _Checker:
             return self._check_varref(expr, expected=expected)
         if isinstance(expr, TypeApply):
             return self._check_type_apply(expr, expected=expected)
+        if isinstance(expr, EvidenceApply):
+            return self._check_evidence_apply(expr, expected=expected)
         if isinstance(expr, Call):
             return self._check_call(expr, expected=expected)
         if isinstance(expr, Lambda):
@@ -2947,7 +3095,17 @@ class _Checker:
     def _check_call(self, node: Call, *, expected: Type | None) -> Type:
         """Dispatch a Call node to the appropriate checker."""
         holes = self._partial_hole_indices(node)
-        return self._check_call_dispatch(node, expected=expected, hole_indices=holes)
+        subject, callee_ids = _evidence_occurrence(node.callee)
+        with self._explicit_evidence_scope(
+            node.evidence, node.span, (node.node_id, *callee_ids) if callee_ids else (), subject
+        ):
+            return self._check_call_dispatch(node, expected=expected, hole_indices=holes)
+
+    def _check_evidence_apply(self, node: EvidenceApply, *, expected: Type | None) -> Type:
+        """Check a callee value with explicit evidence, ``f::{…}``, that is not called."""
+        subject, callee_ids = _evidence_occurrence(node.expr)
+        with self._explicit_evidence_scope(node.entries, node.span, callee_ids, subject):
+            return self._check_expr(node.expr, expected=expected)
 
     @staticmethod
     def _partial_hole_indices(node: Call) -> dict[int, int]:
@@ -5086,6 +5244,13 @@ class _Checker:
         receiver_template = method.signature.params[0]
         substitutions: dict[str, Type] = {}
         engine = self._active_inference_engine()
+        if method.supertrait_application is not None:
+            # A supertrait's member takes the supertrait at the receiver's arguments.
+            selected = self._env.type_table.traits_by_id()[cast(TraitType, receiver).decl_id]
+            receiver = substitute(
+                method.supertrait_application,
+                dict(zip(selected.type_params, cast(TraitType, receiver).type_args, strict=True)),
+            )
         if isinstance(receiver_template, (RecordType, EnumType, TraitType)):
             # Selection matched the receiver to the method's nominal receiver.
             nominal_receiver = cast(RecordType | EnumType | TraitType, receiver)
@@ -5269,16 +5434,20 @@ class _Checker:
         return bound
 
     def _select_trait_member(self, obj_type: TraitType, name: str, span: SourceSpan) -> MethodDef:
-        """Select the member *name* of the trait *obj_type* applies, as a method."""
-        trait = self._env.type_table.traits_by_id().get(obj_type.decl_id)
-        member = (
-            None
-            if trait is None
-            else next((candidate for candidate in trait.members if candidate.name == name), None)
-        )
-        if trait is None or member is None:
+        """Select the member *name* of the trait *obj_type* applies or of a supertrait."""
+        table = self._env.type_table
+        trait = table.traits_by_id().get(obj_type.decl_id)
+        found = None if trait is None else find_trait_member(trait, name, table)
+        if trait is None or found is None:
             raise _no_member(obj_type, name, span)
-        return trait_member_method(self._env, trait, member)
+        if isinstance(found, GoalFailure):
+            raise AglTypeError(
+                f"Member '{name}' of '{obj_type!r}' is ambiguous: it is reached along several "
+                "supertrait paths, which may hold different values.",
+                span=span,
+            )
+        declaring, path, member = found
+        return trait_member_method(self._env, trait, member, declaring, path)
 
     def _select_member(self, obj_type: Type, name: str, span: SourceSpan) -> Type | MethodDef:
         """Select a field (its type) or visible method, rejecting a field/method kind clash.

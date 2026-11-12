@@ -2277,11 +2277,8 @@ class TestEvidenceOperands:
         with pytest.raises(InvalidIrError, match="leading"):
             self._validate(deep=deep)
 
-    def test_leading_operand_must_be_evidence(self) -> None:
-        with pytest.raises(InvalidIrError, match="evidence"):
-            self._validate(
-                IrConstText(location=LOC, value="c"), IrConstText(location=LOC, value="v")
-            )
+    def test_leading_operand_may_be_any_expression(self) -> None:
+        self._validate(IrConstText(location=LOC, value="c"), IrConstText(location=LOC, value="v"))
 
     def test_default_index_counts_value_parameters(self) -> None:
         with pytest.raises(InvalidIrError, match="param_index"):

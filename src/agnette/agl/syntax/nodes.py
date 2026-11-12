@@ -415,6 +415,22 @@ class TypeApply:
 
 
 @dataclass(frozen=True, slots=True)
+class EvidenceApply:
+    """Explicit evidence applied to a value: ``expr::{d, _}``.
+
+    ``entries`` are the written expressions in order, ``None`` being the hole ``_``, which
+    leaves its entry to resolution; matching them one-to-one with the callee's constraints
+    is checked by the type checker. ``expr`` is the callee, possibly with type arguments
+    (``f::[T]::{d}``). A call folds both into :class:`Call`.
+    """
+
+    expr: Expr
+    entries: tuple[Expr | None, ...]
+    span: SourceSpan = dc_field(compare=False)
+    node_id: int = dc_field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
 class CallFields[A: CallArg]:
     """The fields of a call whose arguments have type ``A``.
 
@@ -428,6 +444,7 @@ class CallFields[A: CallArg]:
     span: SourceSpan = dc_field(compare=False)
     node_id: int = dc_field(compare=False)
     type_args: tuple[TypeExpr, ...] = ()
+    evidence: tuple[Expr | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -440,7 +457,8 @@ class Call(CallFields["CallArg"]):
     ``type_args`` is set by the typed-call syntax ``callee::[T](args)``
     (e.g. ``ask::[Review](...)``); it is ``()`` for ordinary calls.
     The type arguments are static ``TypeExpr`` values resolved by the type checker —
-    they are never evaluated at runtime.
+    they are never evaluated at runtime. ``evidence`` is set by ``callee::{d, _}(args)``,
+    after any type arguments (see :class:`EvidenceApply`); it is ``()`` when absent.
     """
 
 
@@ -893,6 +911,7 @@ Expr = (
     | Cast
     | IsTest
     | TypeApply
+    | EvidenceApply
     | Call
     | RecordUpdate
     | Lambda

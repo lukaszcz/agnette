@@ -1,0 +1,1 @@
+{"diagnostic": {"line": 6, "message_contains": ["display", "does not hold", "{Show[array[B]]}", "constraint block", "::{"]}}

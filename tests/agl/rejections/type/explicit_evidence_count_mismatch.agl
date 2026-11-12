@@ -1,0 +1,8 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def show-int() -> Show[int] = Show(show = fn(x: int) => "i")
+
+def two[A, B]{Show[A], Show[B]}(a: A, b: B) -> text = show(a)
+
+def main() -> text = two::{show-int()}(1, 2)

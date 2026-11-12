@@ -18,6 +18,9 @@ from agnette.agl.highlight.unicode_vocabulary import unicode_character_classes
 from agnette.agl.keywords import (
     CONSTANT_KEYWORDS,
     KEYWORDS,
+    KW_EXPORT,
+    KW_IMPORT,
+    KW_USE,
     OPERATOR_SOFT_KEYWORDS,
     SOFT_KEYWORDS,
     TYPE_DECLARATION_KEYWORDS,
@@ -49,7 +52,8 @@ _OPERATOR_END = f"(?!{_OPERATOR})"
 _CALL = keyword_rule(BUILTIN_CALL_NAMES, Category.BUILTIN_CALL, token_start=True)
 _RESERVED = keyword_rule(KEYWORDS, Category.KEYWORD, token_start=True).pattern
 _PLAIN = f"(?!{_RESERVED}){_NAME}"
-_QUALIFIER = r"::(?![ \t]*\[)"  # Type arguments are core call syntax, not paths.
+_QUALIFIER = r"::(?![ \t]*[\[{])"  # Type and evidence arguments are core call syntax, not paths.
+_HEADER = "|".join((KW_IMPORT, KW_USE, KW_EXPORT))
 _DECLARATION = keyword_rule(TYPE_DECLARATION_KEYWORDS, Category.KEYWORD, token_start=True).pattern
 
 # These same-line captures deliberately do not track declarations, enum owners,
@@ -66,6 +70,11 @@ _CONTEXT = (
     Rule(
         r"(\|" + _OPERATOR_END + r")([ \t]*)(" + _PLAIN + ")",
         captures=(Capture(1, Category.OPERATOR), Capture(3, Category.CONSTRUCTOR)),
+    ),
+    # A header's route before a member list (`use a/b::Inner::{mk}`) is a path, unlike evidence.
+    Rule(
+        f"({_HEADER})([ \\t]+)(/?{_PLAIN}(?:/{_PLAIN})*::(?:{_PLAIN}::)*)(?=[ \\t]*\\{{)",
+        captures=(Capture(1, Category.KEYWORD), Capture(3, Category.MODULE)),
     ),
     Rule(
         f"(?:{_PLAIN}(?:/{_PLAIN})*/\\*{_OPERATOR_END}(?:{_QUALIFIER})?"

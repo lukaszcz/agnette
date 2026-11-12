@@ -1,0 +1,8 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def show-int() -> Show[int] = Show(show = fn(x: int) => "i")
+
+def display[A]{Show[A]}(x: A) -> text = show(x)
+
+def main() -> text = display(1)

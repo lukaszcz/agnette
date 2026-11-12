@@ -21,11 +21,12 @@ class ResourceError(ValueError):
 def resource_path(call: Call | CompleteCall, *, is_directory: bool) -> str | None:
     """Validate *call* syntax and return its relative path, if it has one."""
     if is_directory:
-        if call.type_args or call.args or call.named_args:
+        if call.type_args or call.evidence or call.args or call.named_args:
             raise ResourceError("resource-dir() accepts no arguments")
         return None
     if (
         call.type_args
+        or call.evidence
         or len(call.args) != 1
         or call.named_args
         or not isinstance(call.args[0], StringLit)

@@ -348,6 +348,8 @@ class BinderKind(enum.Enum):
         A ``for``-loop iteration variable (immutable, loop-body-local).
     ``pattern_slot``
         A branch-local field-directed pattern binding selected by type checking.
+    ``evidence_binding``
+        A named ``{name: Trait[args]}`` constraint entry (immutable).
     """
 
     let_binding = "let_binding"
@@ -360,6 +362,7 @@ class BinderKind(enum.Enum):
     constructor_binding = "constructor_binding"
     loop_var_binding = "loop_var_binding"
     pattern_slot = "pattern_slot"
+    evidence_binding = "evidence_binding"
 
 
 # Per-binder phrasing for the ``:=``-on-immutable rejection.  Mutable binder
@@ -373,6 +376,7 @@ _IMMUTABLE_BINDER_PHRASES: dict[BinderKind, str] = {
     BinderKind.param_binding: "it is a parameter binding",
     BinderKind.constructor_binding: "it is a constructor binding",
     BinderKind.loop_var_binding: "it is a for-loop variable binding",
+    BinderKind.evidence_binding: "it is a named constraint entry",
 }
 
 

@@ -26,6 +26,7 @@ from agnette.agl.syntax.nodes import (
     AssignStmt,
     BuiltinVarDecl,
     CatchClause,
+    Constraint,
     ConstructorPattern,
     ExceptionDef,
     ExportDecl,
@@ -72,6 +73,7 @@ _BINDING_CATEGORIES = {
     BinderKind.function_binding: Category.FUNCTION,
     BinderKind.constructor_binding: Category.CONSTRUCTOR,
     BinderKind.param_binding: Category.PARAMETER,
+    BinderKind.evidence_binding: Category.PARAMETER,
 }
 
 
@@ -260,6 +262,8 @@ def name_occurrences(
                 Category.PARAMETER if node.node_id in parameters else Category.NAME,
                 after=(a.span for a in node.attributes),
             )
+        elif isinstance(node, Constraint) and node.name is not None:
+            names.mark(node, node.name, Category.PARAMETER)
         elif isinstance(node, (FieldAccess, FieldTarget)):
             names.mark(node, node.field, Category.NAME, after=(node.obj.span,))
         elif isinstance(node, (NamedArg, PatternField)):

@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {"name": "construct_with_explicit_supertrait_evidence", "params": {"mode": "explicit"},
+     "expect": {"stdout": "hi n1\n"}},
+    {"name": "construct_from_given", "params": {"mode": "from-given"},
+     "expect": {"stdout": "yo n2\n"}},
+    {"name": "construct_from_named_given", "params": {"mode": "named-given"},
+     "expect": {"stdout": "pre-n3 n3\n"}},
+    {"name": "projection_through_two_supertraits", "params": {"mode": "two-levels"},
+     "expect": {"stdout": "hi!n4 hi n4\n"}},
+    {"name": "named_given_selects_supertrait_member", "params": {"mode": "value"},
+     "expect": {"stdout": "hin5n5\n"}}
+  ]
+}

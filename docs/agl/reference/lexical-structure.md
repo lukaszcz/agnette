@@ -293,7 +293,9 @@ selects one of that type's inline members (a record's own name counts:
 on any other segment — a plain scope, a non-generic type, or a type followed by
 another declaration beneath it — are a static error. The type-argument form
 `callee::[T]` and typed-call form `callee::[T](args)` (e.g. `ask::[Review](…)`)
-instead apply to the complete callee and are not qualifier segments.
+instead apply to the complete callee and are not qualifier segments, as is the
+explicit-evidence form `callee::{d}`; only in an `import`, `use` or `export`
+header does `name::{` continue a route (`use kit::{a, b}`).
 
 ## Identifiers
 
@@ -491,11 +493,13 @@ Multi-character operators are matched greedily.
 **branch and lambda-body arrow**: it separates a condition, pattern, or lambda
 head from its body.
 
-`::` is both the [qualifier-chain](#qualifier-chains) separator and the
-type-argument introducer `callee::[Type]` / `callee::[Type](args)`. It is one
+`::` is the [qualifier-chain](#qualifier-chains) separator, the
+type-argument introducer `callee::[Type]` / `callee::[Type](args)`, and the
+explicit-evidence introducer `callee::{entry, …}`. It is one
 token, distinct from two `:`. A `::` after a tightly written route or chain
 segment separates qualifier segments; a `::` after a complete callee and
-directly followed by `[` introduces type arguments.
+directly followed by `[` introduces type arguments, and by `{`, outside a module
+header, evidence.
 
 `==` is equality and `!=` inequality. A single `=` is never a comparison: it
 separates a binder, named argument, or field from its value (`let x = …`,
@@ -574,7 +578,7 @@ every infix operator:
 | | `as`, `as?` (casts) | left |
 | | `-` (unary prefix) | — |
 | | function application `f x` | **non-chaining** |
-| | `.name`, `[index]`, `(args)`, `::[T]` (postfix) | left |
+| | `.name`, `[index]`, `(args)`, `::[T]`, `::{d}` (postfix) | left |
 | | atoms: literals, names, `( expr )`, `(op)` operator values, `()`, templates, `break`, `continue` | — |
 
 [User-defined operators](#user-defined-operators) take any integer priority

@@ -1,0 +1,10 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def show-int() -> Show[int] = Show(show = fn(x: int) => "i%{x}")
+
+def display[A]{Show[A]}(x: A) -> text = show(x)
+
+def curry[A]{Show[A]}(x: A) -> (int) -> text = fn (n: int) => show(x) ++ "%{n}"
+
+def main() -> text = curry(1)::{show-int()}(5)

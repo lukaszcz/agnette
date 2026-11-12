@@ -1,0 +1,8 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def show-int() -> Show[int] = Show(show = fn(x: int) => "i")
+
+def keys[K]{Hashable[K]}(k: K) -> K = k
+
+def main() -> int = keys::{show-int()}(1)

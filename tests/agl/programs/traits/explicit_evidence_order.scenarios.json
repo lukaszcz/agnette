@@ -1,0 +1,17 @@
+{
+  "scenarios": [
+    {"name": "call_evaluates_entries_before_arguments", "params": {"mode": "call"},
+     "expect": {"stdout": "entry e1\nentry e2\narg a1\narg a2\ne1:1+e2:2\n"}},
+    {"name": "method_call_evaluates_receiver_then_entries_then_arguments",
+     "params": {"mode": "method"},
+     "expect": {"stdout": "receiver r\nentry e\narg a\nre:3\n"}},
+    {"name": "function_value_evaluates_entries_once_at_creation", "params": {"mode": "value"},
+     "expect": {"stdout": "entry e1\nentry e2\nmade\ne1:4+e2:5\ne1:6+e2:7\n"}},
+    {"name": "partial_application_evaluates_entries_once_at_creation",
+     "params": {"mode": "partial"},
+     "expect": {"stdout": "entry e1\nentry e2\narg a1\nmade\ne1:8+e2:9\ne1:8+e2:10\n"}},
+    {"name": "bound_method_evaluates_receiver_and_entries_once_at_creation",
+     "params": {"mode": "bound"},
+     "expect": {"stdout": "receiver r\nentry e\nmade\nre:11\nre:12\n"}}
+  ]
+}

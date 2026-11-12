@@ -36,6 +36,11 @@ exception Oops extends Exception
 
 def keep[T](value: T) -> T = value
 
+trait Show[A]
+  def show(x: A) -> text
+
+def show-with[T]{shower: Show[T]}(x: T) -> text = show::{shower}(x)
+
 def fallback(o: Option[int]) -> int =
   case o of
     | None => 0
@@ -168,6 +173,8 @@ def _at(
         ("main.agl", "p.x)", 2, "lib.agl", "x: int", 0),
         ("main.agl", "p.norm", 2, "lib.agl", "Point::norm", 7),
         ("lib.agl", "self.x", 5, "lib.agl", "x: int", 0),
+        # A named constraint entry.
+        ("lib.agl", "::{shower}", 3, "lib.agl", "shower: Show", 0),
         # Patterns, annotations, and scope closers.
         ("lib.agl", "Circle(r) =>", 0, "lib.agl", "Circle(r: int)", 0),
         ("lib.agl", "r * r", 0, "lib.agl", "Circle(r) =>", 7),

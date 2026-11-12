@@ -513,7 +513,8 @@ class CheckedModule(_Record):
     ``evidence``
         Maps the node id of each occurrence of a constrained callee → one
         ``EvidenceTerm`` per evidence-taking constraint entry (builtin
-        structural traits are erased), in constraint-block order. The key is the
+        structural traits are erased), in constraint-block order; an entry
+        passed with ``::{…}`` is an ``ExplicitEv``. The key is the
         node whose check instantiates the callee's scheme: the call node for a plain
         call or partial application, the name (or ``TypeApply.expr``) for a function
         value, the callee ``FieldAccess`` for a method call, bound method or

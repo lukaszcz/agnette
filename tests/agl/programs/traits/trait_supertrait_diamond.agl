@@ -1,0 +1,38 @@
+# A trait reached along two supertrait paths is an ambiguity only when a goal needs it.
+# Selecting a member through the shared supertrait of a trait value is ambiguous
+# (a rejection); the sides stay selectable. Evidence written with `::{…}` repairs it.
+trait Base[A]
+  def label(x: A) -> text
+
+trait Left[A] extends Base[A]
+  def left(x: A) -> text
+
+trait Right[A] extends Base[A]
+  def right(x: A) -> text
+
+def base-int(tag: text) -> Base[int] = Base(label = fn(x: int) => tag ++ "%{x}")
+
+def left-int() -> Left[int] = Left::{base-int("L")}(left = fn(x: int) => "l")
+
+def right-int() -> Right[int] = Right::{base-int("R")}(right = fn(x: int) => "r")
+
+trait Both[A] extends Left[A], Right[A]
+  def both(x: A) -> text
+
+def both-int() -> Both[int] =
+  Both::{left-int(), right-int()}(both = fn(x: int) => "b")
+
+def sides-of(v: Both[int], x: int) -> text = v.left(x) ++ v.right(x) ++ v.both(x)
+
+def sides[A]{Left[A], Right[A]}(x: A) -> text = left(x) ++ right(x)
+
+def repaired[A]{Left[A], Right[A]}(b: Base[A], x: A) -> text = label::{b}(x)
+
+def either[A]{Left[A]}(x: A) -> text = label(x)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "unambiguous" => print(sides::{left-int(), right-int()}(1))
+    | mode == "value-sides" => print(sides-of(both-int(), 5))
+    | mode == "repair" => print(repaired::{left-int(), right-int()}(base-int("B"), 2))
+    | else => print(either::{left-int()}(4))

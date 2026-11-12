@@ -1,0 +1,39 @@
+# Givens of multi-parameter traits match by every argument, including compound ones.
+trait Convert[A, B]
+  def convert(x: A) -> B
+
+def int-to-text() -> Convert[int, text] = Convert(convert = fn(x: int) => "#%{x}")
+
+def int-to-int() -> Convert[int, int] = Convert(convert = fn(x: int) => x * 2)
+
+def text-to-int() -> Convert[text, int] = Convert(convert = fn(x: text) => x.size())
+
+def array-to-int() -> Convert[array[int], int] = Convert(convert = fn(x: array[int]) => x.size())
+
+def go[A, B]{Convert[A, B]}(x: A) -> B = convert(x)
+
+def go-text[A]{Convert[A, text]}(x: A) -> text = convert(x) ++ "!"
+
+def forth[A, B]{Convert[A, B], Convert[B, A]}(x: A) -> B = convert(x)
+
+def back[A, B]{Convert[A, B], Convert[B, A]}(y: B) -> A = convert(y)
+
+def go-array[A]{Convert[array[A], int]}(xs: array[A]) -> int = convert(xs)
+
+def go-eq[T]{Eq[array[T]]}(a: array[T], b: array[T]) -> bool = a == b
+
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "parameters" =>
+        print(go::{int-to-text()}(1))
+        print(go::{int-to-int()}(2))
+    | mode == "compound-argument" =>
+        print(go-text::{int-to-text()}(3))
+        print(go-array::{array-to-int()}([1, 2, 3]))
+    | mode == "two-directions" =>
+        print(forth::{int-to-text(), text-to-int()}(1))
+        print(back::{int-to-text(), text-to-int()}("abcd"))
+    | else =>
+        print(go-eq([1], [1]))
+        print(go-eq(["a"], ["b"]))

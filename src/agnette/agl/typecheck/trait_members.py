@@ -7,7 +7,13 @@ from typing import TYPE_CHECKING
 
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.semantics.traits import ConstraintSpec, inherited_members
-from agnette.agl.semantics.type_table import MethodDef, TraitDef, TraitMember, TypeTable
+from agnette.agl.semantics.type_table import (
+    MethodDef,
+    SuperStep,
+    TraitDef,
+    TraitMember,
+    TypeTable,
+)
 from agnette.agl.semantics.types import FunctionType, TraitType, Type, TypeVarType, substitute
 from agnette.agl.syntax.nodes import FuncDef, scope_names, static_trait_items
 from agnette.agl.syntax.nodes import TraitDef as TraitDeclaration
@@ -118,9 +124,9 @@ def prepare_module_trait_members(
 
 
 def reject_unconstructible_trait(env: TypeEnvironment, trait: TraitDef, span: SourceSpan) -> None:
-    """Reject, at *span*, constructing *trait* when a member or supertrait forbids it.
+    """Reject, at *span*, constructing *trait* when a member forbids it.
 
-    A member with its own type parameters or constraints, and a user supertrait, do.
+    A member with its own type parameters or constraints does.
     """
     for member in trait.members:
         signature = env.member_signature(member)
@@ -128,13 +134,6 @@ def reject_unconstructible_trait(env: TypeEnvironment, trait: TraitDef, span: So
             raise AglTypeError(
                 f"Member '{member.name}' of trait '{trait.name}' has its own type parameters "
                 "or constraints, so the trait cannot be constructed.",
-                span=span,
-            )
-    for supertrait in trait.supertraits:
-        if env.type_table.builtin_trait_kind(supertrait) is None:
-            raise AglTypeError(
-                f"Trait '{trait.name}' extends the user trait '{supertrait.name}', so it "
-                "cannot be constructed.",
                 span=span,
             )
 
@@ -182,25 +181,37 @@ def trait_member_types(env: TypeEnvironment, owner: TraitType) -> dict[str, Type
     }
 
 
-def trait_member_method(env: TypeEnvironment, trait: TraitDef, member: TraitMember) -> MethodDef:
+def trait_member_method(
+    env: TypeEnvironment,
+    trait: TraitDef,
+    member: TraitMember,
+    declaring: TraitType,
+    path: tuple[SuperStep, ...],
+) -> MethodDef:
     """Return the method *member* is selected as on a value of *trait*.
 
-    Its receiver is the trait applied to its own parameters, over which the member's scheme
-    is generic like a nominal method's receiver prefix.
+    *declaring* is the application of the trait declaring *member* over *trait*'s own
+    parameters, reached from *trait* by *path* (both trivial for *trait*'s own member).
+    The receiver is the declaring trait applied to its own parameters, over which the
+    member's scheme is generic like a nominal method's receiver prefix.
     """
     signature = env.member_signature(member)
-    receiver = trait.handle(tuple(TypeVarType(param) for param in trait.type_params))
+    owner = env.type_table.traits_by_id()[declaring.decl_id]
+    receiver = owner.handle(tuple(TypeVarType(param) for param in owner.type_params))
+    inherited = declaring.decl_id != trait.decl_node_id
     return MethodDef(
-        module_id=trait.module_id,
-        scope_path=(*trait.scope_path, trait.name),
+        module_id=owner.module_id,
+        scope_path=(*owner.scope_path, owner.name),
         name=member.name,
         decl_node_id=member.decl_node_id,
         signature=FunctionType(
             params=(receiver, *signature.value_type.params), result=signature.result
         ),
-        receiver_type_param_arity=len(trait.type_params),
+        receiver_type_param_arity=len(owner.type_params),
         type_params=signature.type_params,
         is_trait_member=True,
+        supertrait_application=declaring if inherited else None,
+        supertrait_path=path,
     )
 
 

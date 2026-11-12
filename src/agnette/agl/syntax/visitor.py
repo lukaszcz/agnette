@@ -46,9 +46,11 @@ from agnette.agl.syntax.nodes import (
     DictLit,
     ElseSentinel,
     EnumDef,
+    EvidenceApply,
     ExceptionDef,
     ExportDecl,
     ExportItem,
+    Expr,
     FieldAccess,
     FieldTarget,
     FuncDef,
@@ -184,6 +186,7 @@ type SyntaxNode = (
     | Cast
     | IsTest
     | TypeApply
+    | EvidenceApply
     | Call
     | RecordUpdate
     | Param
@@ -554,6 +557,17 @@ def _walk_type_apply(node: TypeApply, callback: Callback) -> None:
         walk(ta, callback)
 
 
+def _walk_evidence_apply(node: EvidenceApply, callback: Callback) -> None:
+    walk(node.expr, callback)
+    _walk_evidence(node.entries, callback)
+
+
+def _walk_evidence(entries: tuple[Expr | None, ...], callback: Callback) -> None:
+    for entry in entries:
+        if entry is not None:
+            walk(entry, callback)
+
+
 def _walk_call(node: Call, callback: Callback) -> None:
     walk(node.callee, callback)
     for call_arg in node.args:
@@ -562,6 +576,7 @@ def _walk_call(node: Call, callback: Callback) -> None:
         walk(call_named, callback)
     for ta in node.type_args:
         walk(ta, callback)
+    _walk_evidence(node.evidence, callback)
 
 
 def _walk_record_update(node: RecordUpdate, callback: Callback) -> None:
@@ -732,6 +747,7 @@ _walks(UnaryNeg, _walk_unary_neg)
 _walks(Cast, _walk_cast)
 _walks(IsTest, _walk_is_test)
 _walks(TypeApply, _walk_type_apply)
+_walks(EvidenceApply, _walk_evidence_apply)
 _walks(Call, _walk_call)
 _walks(RecordUpdate, _walk_record_update)
 _walks(Param, _walk_param)

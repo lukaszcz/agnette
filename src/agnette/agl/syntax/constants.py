@@ -19,6 +19,7 @@ from agnette.agl.syntax.nodes import (
     Call,
     DecimalLit,
     DictLit,
+    EvidenceApply,
     Expr,
     InterpSegment,
     IntLit,
@@ -82,6 +83,8 @@ def is_constant_expression(
         return is_constructor(expr.node_id) or is_module_constant(expr.node_id)
     if isinstance(expr, TypeApply):
         return recur(expr.expr)
+    if isinstance(expr, EvidenceApply):
+        return recur(expr.expr) and all(entry is None or recur(entry) for entry in expr.entries)
     if isinstance(expr, Call):
         # Builtin provenance is attached to calls speculatively for member
         # selection, so only a VarRef-rooted call can prove constancy here.
@@ -90,6 +93,7 @@ def is_constant_expression(
             is_root_builtin
             or (
                 recur(expr.callee)
+                and all(entry is None or recur(entry) for entry in expr.evidence)
                 and all(recur(argument) for argument in expr.args)
                 and all(recur(argument.value) for argument in expr.named_args)
             )

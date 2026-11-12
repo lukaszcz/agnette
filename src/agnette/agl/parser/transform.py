@@ -307,6 +307,20 @@ def _continue_postfix(base: _PostfixExpr, body: syntax.Expr) -> _PostfixExpr:
 
 
 @dataclass(frozen=True, slots=True)
+class _EvidenceEntry:
+    """Transformer-internal evidence entry: an expression, or ``None`` for the hole ``_``."""
+
+    value: syntax.Expr | None
+
+
+@dataclass(frozen=True, slots=True)
+class _EvidenceArgs:
+    """Transformer-internal ``::{…}`` group."""
+
+    entries: tuple[syntax.Expr | None, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class _QualifierChainSegment:
     """Transformer-internal qualifier segment retaining its leading anchor."""
 
@@ -1583,7 +1597,7 @@ class AstBuilder(Transformer):
     def call(self, meta: Meta, args: _Args) -> _PostfixExpr:
         """Append a parenthesized call to a postfix chain."""
         base = cast(_PostfixExpr, args[0])
-        callee, type_args = _split_type_apply(_postfix_body(base))
+        callee, type_args, evidence = _split_applications(_postfix_body(base))
         span = self._span_from_meta(meta)
         pos_args, named_args = self._call_args_from_children(args[1:], span)
         body = syntax.Call(
@@ -1593,6 +1607,7 @@ class AstBuilder(Transformer):
             span=span,
             node_id=self._next_id(),
             type_args=type_args,
+            evidence=evidence,
         )
         return _continue_postfix(base, body)
 
@@ -1636,20 +1651,23 @@ class AstBuilder(Transformer):
         `f x` desugars to `Call(callee=f, args=(arg,), named_args=())`, where
         the second argument is the juxtaposed expression (the ``juxt_arg`` Expr).
 
-        A ``::[T]`` suffix on the callee is folded into the call's own type
-        arguments, exactly as :meth:`call` folds it for the parenthesized form:
-        ``f::[int] x`` and ``f::[int](x)`` are one call spelled two ways. Left
+        A ``::[T]`` or ``::{d}`` suffix on the callee is folded into the call's own type
+        arguments and evidence, exactly as :meth:`call` folds it for the parenthesized
+        form: ``f::[int] x`` and ``f::[int](x)`` are one call spelled two ways. Left
         as a ``TypeApply`` callee, the call would instead read as a specialized
         *value* being applied, which the built-ins — callable but never values —
         have no form for.
         """
         # args[0] is the callee (postfix result); args[1] is the juxtaposed
         # expression (a juxt_arg Expr).
-        callee, type_args = _split_type_apply(self._finish_postfix(cast(_PostfixExpr, args[0])))
+        callee, type_args, evidence = _split_applications(
+            self._finish_postfix(cast(_PostfixExpr, args[0]))
+        )
         arg_expr = cast(syntax.Expr, args[1])
         return syntax.Call(
             callee=callee,
             type_args=type_args,
+            evidence=evidence,
             args=(arg_expr,),
             named_args=(),
             span=self._span_from_meta(meta),
@@ -1776,13 +1794,40 @@ class AstBuilder(Transformer):
     def type_apply(self, meta: Meta, args: _Args) -> _PostfixExpr:
         """Append explicit type arguments to a postfix chain."""
         base = cast(_PostfixExpr, args[0])
+        span = self._span_from_meta(meta)
+        if isinstance(_postfix_body(base), syntax.EvidenceApply):
+            raise AglSyntaxError("Type arguments must come before explicit evidence.", span=span)
         body = syntax.TypeApply(
             expr=_postfix_body(base),
             type_args=_find_type_args(args),
-            span=self._span_from_meta(meta),
+            span=span,
             node_id=self._next_id(),
         )
         return _continue_postfix(base, body)
+
+    def evidence_apply(self, meta: Meta, args: _Args) -> _PostfixExpr:
+        """Append explicit evidence to a postfix chain."""
+        base = cast(_PostfixExpr, args[0])
+        span = self._span_from_meta(meta)
+        if isinstance(_postfix_body(base), syntax.EvidenceApply):
+            raise AglSyntaxError("Explicit evidence can be given only once.", span=span)
+        group = next(arg for arg in args if isinstance(arg, _EvidenceArgs))
+        body = syntax.EvidenceApply(
+            expr=_postfix_body(base), entries=group.entries, span=span, node_id=self._next_id()
+        )
+        return _continue_postfix(base, body)
+
+    def evidence_args(self, meta: Meta, args: _Args) -> _EvidenceArgs:
+        """Collect a ``::{…}`` group's entries."""
+        del meta
+        return _EvidenceArgs(tuple(arg.value for arg in args if isinstance(arg, _EvidenceEntry)))
+
+    def evidence_entry(self, meta: Meta, args: _Args) -> _EvidenceEntry:
+        """One evidence entry; the bare name ``_`` is the hole."""
+        del meta
+        entry = cast(syntax.Expr, args[0])
+        is_hole = isinstance(entry, syntax.VarRef) and entry.name == "_" and entry.qualifier is None
+        return _EvidenceEntry(None if is_hole else entry)
 
     def _finalize_call_args(
         self,
@@ -3337,11 +3382,19 @@ def _is_attribute_tuple(a: object) -> bool:
     return isinstance(a, tuple) and len(a) > 0 and isinstance(a[0], syntax.Attribute)
 
 
-def _split_type_apply(callee: syntax.Expr) -> tuple[syntax.Expr, tuple[TypeExpr, ...]]:
-    """Split a call's callee from the type arguments a ``TypeApply`` supplies it."""
+def _split_applications(
+    callee: syntax.Expr,
+) -> tuple[syntax.Expr, tuple[TypeExpr, ...], tuple[syntax.Expr | None, ...]]:
+    """Split a call's callee from the evidence and type arguments applied to it."""
+    evidence: tuple[syntax.Expr | None, ...] = ()
+    if isinstance(callee, syntax.EvidenceApply):
+        evidence = callee.entries
+        callee = callee.expr
+    type_args: tuple[TypeExpr, ...] = ()
     if isinstance(callee, syntax.TypeApply):
-        return callee.expr, callee.type_args
-    return callee, ()
+        type_args = callee.type_args
+        callee = callee.expr
+    return callee, type_args, evidence
 
 
 def _pattern_fields(

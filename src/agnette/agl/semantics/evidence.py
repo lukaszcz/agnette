@@ -10,6 +10,7 @@ non-erased entries; lowering turns the terms into operands.
 - :class:`DecodableEv` is a type descriptor: the closed *type*, or a template over the type
   variables it mentions, whose descriptors ``args`` supply (one per variable of
   :func:`type_var_leaves`).
+- :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from agnette.agl.semantics.traits import (
     ConstraintSpec,
     Givens,
     Solved,
+    SuperStep,
     solve_goal,
 )
 from agnette.agl.semantics.type_table import TypeTable
@@ -29,6 +31,7 @@ from agnette.agl.semantics.types import TraitType, Type, TypeVarType, free_type_
 __all__ = [
     "DecodableEv",
     "EvidenceTerm",
+    "ExplicitEv",
     "GivenEv",
     "evidence_entries",
     "evidence_term",
@@ -43,7 +46,7 @@ class GivenEv:
     """Evidence the enclosing declaration holds: constraint entry *entry*, projected by *path*."""
 
     entry: int
-    path: tuple[int, ...] = ()
+    path: tuple[SuperStep, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +57,14 @@ class DecodableEv:
     args: tuple[EvidenceTerm, ...] = ()
 
 
-EvidenceTerm = GivenEv | DecodableEv
+@dataclass(frozen=True, slots=True)
+class ExplicitEv:
+    """The trait value of the explicit evidence entry whose expression has node id *entry*."""
+
+    entry: int
+
+
+EvidenceTerm = GivenEv | DecodableEv | ExplicitEv
 
 
 def type_var_leaves(typ: Type) -> tuple[str, ...]:
@@ -67,7 +77,7 @@ def given_entries(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
     for term in terms:
         if isinstance(term, GivenEv):
             yield term.entry
-        else:
+        elif isinstance(term, DecodableEv):
             yield from given_entries(term.args)
 
 

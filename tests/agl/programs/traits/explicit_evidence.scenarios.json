@@ -1,0 +1,30 @@
+{
+  "scenarios": [
+    {"name": "call_with_every_entry", "params": {"mode": "call"},
+     "expect": {"stdout": "a:1+b:z\n"}},
+    {"name": "hole_resolves_from_the_caller_given", "params": {"mode": "hole"},
+     "expect": {"stdout": "c:2+t:x\n"}},
+    {"name": "type_arguments_then_evidence", "params": {"mode": "type-arguments"},
+     "expect": {"stdout": "d:3+e:w\n"}},
+    {"name": "function_value_with_evidence", "params": {"mode": "inference-from-evidence"},
+     "expect": {"stdout": "f:4+g:v\n"}},
+    {"name": "evidence_type_fixes_a_type_parameter", "params": {"mode": "evidence-fixes-parameters"},
+     "expect": {"stdout": "h:5+u:y\n"}},
+    {"name": "builtin_entry_is_a_hole", "params": {"mode": "builtin-hole"},
+     "expect": {"stdout": "i:utrue\n"}},
+    {"name": "member_call_with_evidence", "params": {"mode": "member-call"},
+     "expect": {"stdout": "nj:6\n"}},
+    {"name": "trait_member_with_evidence", "params": {"mode": "trait-member"},
+     "expect": {"stdout": "k:s\n"}},
+    {"name": "trait_member_in_a_generic_body", "params": {"mode": "trait-member-in-generic"},
+     "expect": {"stdout": "m:1l:7\n"}},
+    {"name": "evidence_application_is_called_later", "params": {"mode": "value-then-call"},
+     "expect": {"stdout": "p:8+q:t\n"}},
+    {"name": "parenthesized_callee_takes_evidence", "params": {"mode": "parenthesized-callee"},
+     "expect": {"stdout": "s:11+t:p\n"}},
+    {"name": "type_arguments_then_evidence_on_a_value", "params": {"mode": "value-with-type-arguments"},
+     "expect": {"stdout": "x:10+y:q\n"}},
+    {"name": "type_arguments_and_hole_in_one_call", "params": {"mode": "other"},
+     "expect": {"stdout": "r:9+u:y\n"}}
+  ]
+}

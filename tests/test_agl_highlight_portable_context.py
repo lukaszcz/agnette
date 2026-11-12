@@ -24,6 +24,11 @@ def _at(source: str, spelling: str) -> list[Category]:
         ('std/text::split("x")', "std/text::", Category.MODULE),
         ("Option::Yes", "Option::", Category.MODULE),
         ("import tools/*::*", "tools/*::", Category.MODULE),
+        ("use Inner::{mk}", "Inner::", Category.MODULE),
+        ("use a/b::Inner::{c}", "Inner::", Category.MODULE),
+        ("use library::Outer::{mk}", "Outer::", Category.MODULE),
+        ("import kit::{a, b}", "kit::", Category.MODULE),
+        ("export std/text::{a}", "std/text::", Category.MODULE),
         ("import codecs/* as codec", "codecs/*", Category.MODULE),
         ("record Box", "Box", Category.TYPE),
         ("enum Choice = | Yes | No", "Choice", Category.TYPE),
@@ -113,6 +118,11 @@ def test_softword_policy_is_lexical_inventory_not_layout_history() -> None:
         ("print::[int](1)", "::", Category.OPERATOR),
         ("int:: [int]", "int", Category.TYPE),
         ("name::[int]", "name", Category.NAME),
+        ("print::{d}(1)", "print", Category.BUILTIN_CALL),
+        ("name::{d}", "name", Category.NAME),
+        ("let x = f::{d}", "f", Category.NAME),
+        ("name::{d}", "::", Category.OPERATOR),
+        ("name::{d}", "{", Category.PUNCTUATION),
     ],
 )
 def test_context_rules_leave_lexical_core_and_literal_hosts_intact(

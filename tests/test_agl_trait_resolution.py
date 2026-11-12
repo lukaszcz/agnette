@@ -116,14 +116,18 @@ class TestGivens:
     def test_an_entry_is_given_with_every_supertrait_and_its_path(self, table: TypeTable) -> None:
         givens = givens_of([_spec(table, "Top")], table)
 
-        reached = [(given.trait.name, given.entry, given.path) for given in givens.entries]
+        reached = [
+            (given.trait.name, given.entry, [(step.trait, step.position) for step in given.path])
+            for given in givens.entries
+        ]
+        top, left, right = (_by_name(table, name).decl_node_id for name in ("Top", "Left", "Right"))
 
         assert reached == [
-            ("Top", 0, ()),
-            ("Left", 0, (0,)),
-            ("Base", 0, (0, 0)),
-            ("Right", 0, (1,)),
-            ("Base", 0, (1, 0)),
+            ("Top", 0, []),
+            ("Left", 0, [(top, 0)]),
+            ("Base", 0, [(top, 0), (left, 0)]),
+            ("Right", 0, [(top, 1)]),
+            ("Base", 0, [(top, 1), (right, 0)]),
         ]
 
     def test_supertraits_apply_the_entry_arguments(self) -> None:

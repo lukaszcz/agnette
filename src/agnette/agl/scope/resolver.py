@@ -199,6 +199,7 @@ from agnette.agl.syntax.nodes import (
     DecimalLit,
     DictLit,
     EnumDef,
+    EvidenceApply,
     ExceptionDef,
     ExportDecl,
     Expr,
@@ -1841,11 +1842,11 @@ class _Resolver(ModuleSources):
     def _validate_constraints(self, decl: FuncDef, type_params: tuple[str, ...]) -> None:
         """Raise AglScopeError for a malformed ``{…}`` constraint block on *decl*.
 
-        An entry is an unnamed application of a builtin trait (``Eq``,
-        ``Hashable`` or ``Decodable``) to one of *type_params*, *decl*'s in scope (for
-        a method they include its receiver's, see ``_receiver_type_params`` in the
-        parser; for a trait member, the trait's). A user trait is rejected, and on an
-        ``extern def``/``builtin def`` so is every trait that is not builtin.
+        An entry applies a trait (builtin or user) to type expressions over
+        *type_params*, *decl*'s in scope (for a method they include its receiver's, see
+        ``_receiver_type_params`` in the parser; for a trait member, the trait's). Only a
+        user-trait entry may be named, and on an ``extern def``/``builtin def`` every
+        entry must be a builtin trait.
         """
         if not decl.constraints:
             return
@@ -1856,39 +1857,23 @@ class _Resolver(ModuleSources):
                 span=decl.constraints[0].span,
             )
         where = f"'{decl.name}'"
-        for constraint in decl.constraints:
-            if constraint.name is not None:
-                raise AglScopeError(
-                    f"Named constraint entries are not supported on {where}.",
-                    span=constraint.span,
-                )
         entries = self._trait_entries(
             (constraint.trait for constraint in decl.constraints),
             bound,
             where,
             "constraint",
         )
-        for spelling, name, owner in entries:
-            builtin = owner.builtin_trait
-            if builtin is None:
-                if decl.is_extern or decl.is_builtin:
-                    message = (
-                        f"{'extern' if decl.is_extern else 'builtin'} def '{decl.name}' may "
-                        f"constrain only builtin traits; '{name}' is a user trait."
+        for constraint, (spelling, name, owner) in zip(decl.constraints, entries, strict=True):
+            if owner.builtin_trait is not None:
+                if constraint.name is not None:
+                    raise AglScopeError(
+                        f"The evidence of builtin trait '{name}' cannot be named on {where}.",
+                        span=constraint.span,
                     )
-                else:
-                    message = f"A user trait cannot constrain {where} yet: '{name}'."
-                raise AglScopeError(message, span=spelling.span)
-            assert isinstance(spelling, AppliedT)  # a trait takes at least one argument
-            argument = spelling.args[0]
-            if not (
-                isinstance(argument, NameT)
-                and argument.qualifier is None
-                and argument.name in type_params
-            ):
+            elif decl.is_extern or decl.is_builtin:
                 raise AglScopeError(
-                    f"A constraint argument other than a bare type parameter is not "
-                    f"supported yet: '{name}' on {where}.",
+                    f"{'extern' if decl.is_extern else 'builtin'} def '{decl.name}' may "
+                    f"constrain only builtin traits; '{name}' is a user trait.",
                     span=spelling.span,
                 )
 
@@ -2969,6 +2954,9 @@ class _Resolver(ModuleSources):
                 self._resolve_expr(expr.expr)
             case TypeApply():
                 self._resolve_expr(expr.expr)
+            case EvidenceApply():
+                self._resolve_expr(expr.expr)
+                self._resolve_evidence(expr.entries)
             case ArrayLit():
                 for elem in expr.elements:
                     self._resolve_expr(elem)
@@ -3550,10 +3538,17 @@ class _Resolver(ModuleSources):
                 self._builtin_calls[node.node_id] = kind
         else:
             self._resolve_expr(callee)
+        self._resolve_evidence(node.evidence)
         # Resolve argument expressions; a placeholder refers to nothing.
         for arg in (*node.args, *(named.value for named in node.named_args)):
             if not isinstance(arg, Placeholder):
                 self._resolve_expr(arg)
+
+    def _resolve_evidence(self, entries: tuple[Expr | None, ...]) -> None:
+        """Resolve explicit-evidence *entries*; a hole refers to nothing."""
+        for entry in entries:
+            if entry is not None:
+                self._resolve_expr(entry)
 
     def _resolve_callee(self, callee: VarRef, call_node_id: int) -> None:
         """Resolve *callee* of the call *call_node_id*, classifying a built-in callee."""
@@ -3721,21 +3716,36 @@ class _Resolver(ModuleSources):
             loop_exit=_ExitContext.ABSENT, function_exit=_ExitContext.ABSENT, in_handler=False
         ):
             with self._child_scope(node.node_id) as param_scope:
+
+                def bind(name: str, span: SourceSpan, node_id: int, kind: BinderKind) -> None:
+                    self._check_not_reserved(name, span)
+                    if name in param_scope.bindings:
+                        raise DuplicateDeclarationError(name, span=span)
+                    param_scope.define(
+                        name,
+                        BindingRef(
+                            name=name,
+                            mutable=False,
+                            decl_span=span,
+                            decl_node_id=node_id,
+                            kind=kind,
+                            module_id=self._module_id,
+                        ),
+                    )
+
+                if isinstance(node, FuncDef):
+                    for constraint in node.constraints:
+                        if constraint.name is not None:
+                            bind(
+                                constraint.name,
+                                constraint.span,
+                                constraint.node_id,
+                                BinderKind.evidence_binding,
+                            )
                 for param in node.params:
                     if param.default is not None:
                         self._resolve_expr(param.default)
-                    self._check_not_reserved(param.name, param.span)
-                    ref = BindingRef(
-                        name=param.name,
-                        mutable=False,
-                        decl_span=param.span,
-                        decl_node_id=param.node_id,
-                        kind=BinderKind.param_binding,
-                        module_id=self._module_id,
-                    )
-                    if param.name in param_scope.bindings:
-                        raise DuplicateDeclarationError(param.name, span=param.span)
-                    param_scope.define(param.name, ref)
+                    bind(param.name, param.span, param.node_id, BinderKind.param_binding)
                 if node.body is not None:
                     with self._resolution_flags_ctx(function_exit=_ExitContext.OPEN):
                         self._resolve_expr_or_block(node.body)

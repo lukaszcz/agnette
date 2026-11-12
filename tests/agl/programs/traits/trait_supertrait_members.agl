@@ -1,0 +1,47 @@
+# A trait value selects the members of its trait and of its supertraits: `g.m` on a
+# `Greeter` reaches `Named`'s member through the projection the value holds for it.
+trait Named[A]
+  def name(x: A) -> text
+  def tag(x: A, y: A) -> text
+
+trait Greeter[A] extends Named[A]
+  def greet(x: A) -> text
+
+trait Leaf[A] extends Greeter[A]
+  def leaf(x: A) -> text
+
+trait Lists[A] extends Named[array[A]]
+  def size(x: A) -> int
+
+def named-int() -> Named[int] =
+  Named(name = fn(x: int) => "n%{x}", tag = fn(x: int, y: int) => "%{x}-%{y}")
+
+def greeter() -> Greeter[int] = Greeter::{named-int()}(greet = fn(x: int) => "hi")
+
+def leaf() -> Leaf[int] = Leaf::{greeter()}(leaf = fn(x: int) => "leaf")
+
+def lists() -> Lists[int] =
+  Lists::{Named(name = fn(x: array[int]) => "len%{x.size()}",
+                tag = fn(x: array[int], y: array[int]) => "t")}(size = fn(x: int) => x)
+
+def call[A]{g: Greeter[A]}(x: A) -> text = g.name(x) ++ g.greet(x)
+
+def value[A]{g: Greeter[A]}() -> (A) -> text = g.name
+
+def partial[A]{g: Greeter[A]}(x: A) -> (A) -> text = g.tag(x, ?)
+
+def deep[A]{l: Leaf[A]}(x: A) -> text = l.name(x) ++ l.greet(x) ++ l.leaf(x)
+
+def deep-value[A]{l: Leaf[A]}() -> (A, A) -> text = l.tag
+
+def applied[A]{l: Lists[A]}(x: A) -> text = l.name([x, x]) ++ "/%{l.size(x)}"
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "call" => print(call::{greeter()}(1))
+    | mode == "value" => print(value::{greeter()}()(2))
+    | mode == "partial" => print(partial::{greeter()}(3)(4))
+    | mode == "two-levels" =>
+        print(deep::{leaf()}(5))
+        print(deep-value::{leaf()}()(6, 7))
+    | else => print(applied::{lists()}(8))

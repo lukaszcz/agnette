@@ -210,6 +210,17 @@ def test_known_names_and_buffer_declarations() -> None:
     assert any(source[a:b] == "wrap" and c == Category.CONSTRUCTOR for a, b, c in spans)
 
 
+def test_explicit_evidence_leaves_the_callee_a_name_and_the_braces_punctuation() -> None:
+    source = "combine::{show-int, _}(1)"
+    spans = lexical_spans(source)
+    categories = {source[a:b]: category for a, b, category in spans}
+
+    assert categories["combine"] == Category.NAME
+    assert categories["::"] == Category.OPERATOR
+    assert categories["{"] == Category.PUNCTUATION
+    assert categories["}"] == Category.PUNCTUATION
+
+
 def test_qualified_declarations_retain_lexical_classification_and_names() -> None:
     source = "record S::Point\n  x: int\nenum S::Color\n  | Red\n"
 

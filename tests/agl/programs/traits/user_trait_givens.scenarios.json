@@ -1,0 +1,20 @@
+{
+  "scenarios": [
+    {"name": "bare_member_through_given", "params": {"mode": "bare-member"},
+     "expect": {"stdout": "int 3\n"}},
+    {"name": "generic_caller_forwards_evidence", "params": {"mode": "forwarded"},
+     "expect": {"stdout": "text a,text a\n"}},
+    {"name": "bare_member_value_through_given", "params": {"mode": "member-value"},
+     "expect": {"stdout": "[\"int 1\", \"int 2\"]\n"}},
+    {"name": "named_given_selects_members", "params": {"mode": "named"},
+     "expect": {"stdout": "int 4\n"}},
+    {"name": "named_given_as_explicit_evidence", "params": {"mode": "named-forwarded"},
+     "expect": {"stdout": "text b\n"}},
+    {"name": "several_entries_in_order", "params": {"mode": "two-entries"},
+     "expect": {"stdout": "int 5/text c/int 5\n"}},
+    {"name": "named_given_is_a_value", "params": {"mode": "named-as-value"},
+     "expect": {"stdout": "int 6\n"}},
+    {"name": "method_with_constraint", "params": {"mode": "method"},
+     "expect": {"stdout": "int 7@t\n"}}
+  ]
+}

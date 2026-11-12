@@ -3336,6 +3336,52 @@ class TestModuleSystemLexer:
         assert "MODQUAL" not in types
         assert "DCOLON" in types
 
+    def test_evidence_dcolon_lbrace_not_merged_outside_headers(self) -> None:
+        # NAME DCOLON LBRACE — explicit evidence, not a qualifier
+        assert lark_tok("f::{d}(x)")[:4] == [
+            ("NAME", "f"),
+            ("DCOLON", "::"),
+            ("LBRACE", "{"),
+            ("NAME", "d"),
+        ]
+
+    def test_evidence_after_a_qualified_name_keeps_only_the_qualifier(self) -> None:
+        assert lark_tok("A/b::f::{d}")[:4] == [
+            ("MODQUAL", "A/b"),
+            ("NAME", "f"),
+            ("DCOLON", "::"),
+            ("LBRACE", "{"),
+        ]
+
+    def test_evidence_after_type_arguments_is_unmerged(self) -> None:
+        types = [t for t, _ in lark_tok("f::[int]::{d}")]
+        assert "MODQUAL" not in types
+        assert types.count("DCOLON") == 2
+
+    @pytest.mark.parametrize(
+        "source",
+        ("use a::B::{c}", "import a::B::{c}", "export a::B::{c}", "use a::B::{c} hiding d"),
+    )
+    def test_dcolon_lbrace_still_merges_in_module_headers(self, source: str) -> None:
+        assert ("MODQUAL", "B") in lark_tok(source)
+
+    def test_header_state_ends_at_the_item_boundary(self) -> None:
+        result = lark_tok("use a::B::{c}\nlet x = f::{d}")
+        assert ("MODQUAL", "B") in result
+        assert ("NAME", "f") in result
+        assert result.count(("MODQUAL", "f")) == 0
+
+    def test_header_state_spans_a_multi_line_braced_member_list(self) -> None:
+        result = lark_tok("use a::B::{\n  c,\n  d\n}\nlet x = f::{g}")
+        assert ("MODQUAL", "B") in result
+        assert ("MODQUAL", "f") not in result
+
+    def test_header_state_ends_at_a_semicolon(self) -> None:
+        result = lark_tok("use a::B::{c}; f::{d}")
+        assert ("MODQUAL", "B") in result
+        assert ("MODQUAL", "f") not in result
+        assert ("DCOLON", "::") in result
+
     def test_bare_dcolon_not_merged(self) -> None:
         # Leading :: (self-reference) — no preceding name, no merge
         result = lark_tok("::foo")

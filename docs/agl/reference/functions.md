@@ -609,13 +609,15 @@ A `def` may declare type parameters in square brackets after its name
 Type parameters, inference, explicit `::[…]` type arguments, generic functions
 as values, and strict parametricity are specified in [Generics](generics.md).
 
-A bound that carries run-time data (`Decodable`) makes the function take it as
-an implicit leading argument. A call supplies it from the type arguments it
-resolves; a function value, partial application, or bound method value of such a
-function evaluates it once, when the value is made, and captures it, so the value's
-own type and calls are unchanged; evidence that cannot be built (a composed target
-with no wire form) raises at creation, not at the first call. A lambda inside the
-generic body captures the enclosing bound it uses.
+A bound that carries run-time data (`Decodable`, or a user trait, whose entry is a
+trait value) makes the function take it as an implicit leading argument. A call
+supplies it from the type arguments it resolves, the caller's givens, or
+[explicit evidence](generics.md#explicit-evidence); a function value, partial
+application, or bound method value of such a function evaluates it once, when the
+value is made, and captures it, so the value's own type and calls are unchanged;
+evidence that cannot be built (a composed `Decodable` target with no wire form, or
+an explicit entry that raises) raises at creation, not at the first call. A lambda
+inside the generic body captures the enclosing bound it uses.
 
 The evidence belongs to the callee: it is evaluated after the callee and, for a dot or
 leading-dot method call, after the receiver, and before any argument. Evidence that
@@ -628,7 +630,8 @@ order in which arguments are evaluated.
 All calls use the same parenthesized syntax, whether the callee is a user
 `def`, a constructor, a [built-in function](#built-in-functions) such as `ask`,
 `exec`, or `print`, or a function value. The callee may carry explicit type arguments, so
-`id::[int](5)` is a typed call. An argument is an expression without a bare
+`id::[int](5)` is a typed call, and `::{…}` after them supplies a constrained callee's
+[evidence](generics.md#explicit-evidence). An argument is an expression without a bare
 record update, which must be parenthesized ([Record
 update](expressions.md#record-update)).
 

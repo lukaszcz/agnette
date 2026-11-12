@@ -140,6 +140,8 @@ program def main() -> unit =
         'resource("prompts//review.md")',
         'resource("prompts/")',
         'resource-dir("prompt.md")',
+        'resource::{_}("prompt.md")',
+        "resource-dir::{_}()",
     ),
 )
 def test_resource_calls_require_safe_literal_paths(call: str) -> None:

@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "second_parameter_from_the_result", "params": {"mode": "parameters"},
+     "expect": {"stdout": "#1\n4\n"}},
+    {"name": "compound_arguments_match_exactly", "params": {"mode": "compound-argument"},
+     "expect": {"stdout": "#3!\n3\n"}},
+    {"name": "two_entries_over_the_same_parameters", "params": {"mode": "two-directions"},
+     "expect": {"stdout": "#1\n4\n"}},
+    {"name": "builtin_entries_over_compound_types", "params": {"mode": "builtin"},
+     "expect": {"stdout": "true\nfalse\n"}}
+  ]
+}

@@ -244,10 +244,10 @@ class TestPersistence:
 
         assert declared.ok, declared.diagnostics
         assert not later.ok
-        assert "no instance" in later.diagnostics[0].message
+        assert "no constraint provides" in later.diagnostics[0].message
         assert typed.ok, typed.diagnostics
         assert not qualified.ok
-        assert "no instance" in qualified.diagnostics[0].message
+        assert "no constraint provides" in qualified.diagnostics[0].message
 
     def test_trait_values_persist_across_entries(self) -> None:
         s = open_session()
@@ -265,13 +265,15 @@ class TestPersistence:
         assert rebuilt.ok, rebuilt.diagnostics
         assert later.value == TextValue("7!")
 
-    def test_retained_user_trait_cannot_constrain_a_function(self) -> None:
+    def test_retained_user_trait_constrains_a_function_given_explicit_evidence(self) -> None:
         s = open_session()
-        assert s.eval_entry("trait Show[A]").ok
+        assert s.eval_entry("trait Show[A]\n  def show(x: A) -> text").ok
+        assert s.eval_entry("def display[T]{Show[T]}(a: T) -> text = show(a)").ok
+        assert s.eval_entry('def show-int() -> Show[int] = Show(show = fn(x: int) => "i%{x}")').ok
 
-        result = s.eval_entry("def keep[T]{Show[T]}(a: T) -> T = a")
+        result = s.eval_entry("display::{show-int()}(7)")
 
-        assert not result.ok
+        assert result.value == TextValue("i7")
 
     def test_scoped_type_persists_with_a_same_named_root_type(self) -> None:
         s = open_session()

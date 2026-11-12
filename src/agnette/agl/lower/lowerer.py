@@ -177,12 +177,13 @@ from agnette.agl.scope.symbols import (
 from agnette.agl.semantics.evidence import (
     DecodableEv,
     EvidenceTerm,
+    ExplicitEv,
     GivenEv,
     evidence_entries,
     given_entries,
     type_var_leaves,
 )
-from agnette.agl.semantics.traits import ConstraintSpec
+from agnette.agl.semantics.traits import ConstraintSpec, SuperStep
 from agnette.agl.semantics.type_table import (
     RESERVED_FIELD_DEFAULT_VALUES,
     MethodDef,
@@ -232,6 +233,7 @@ from agnette.agl.syntax.nodes import (
     DictLit,
     ElseSentinel,
     EnumDef,
+    EvidenceApply,
     ExceptionDef,
     ExportDecl,
     Expr,
@@ -697,6 +699,10 @@ class _Lowerer:
         # Occurrences whose evidence a closure under construction captured at creation:
         # their operands load these symbols instead of recomputing the evidence per call.
         self._created_evidence: dict[int, tuple[SymbolId, ...]] = {}
+        # The explicit ``::{…}`` entry expressions met so far, by node id (``ExplicitEv``).
+        self._explicit_entries: dict[int, Expr] = {}
+        # The constraint-block entry each named constraint entry binds, by its node id.
+        self._named_entries: dict[int, int] = {}
 
     @contextmanager
     def _return_context(self, expected: Type) -> Iterator[None]:
@@ -774,25 +780,47 @@ class _Lowerer:
         )
 
     def _evidence_can_fail(self, node_id: int) -> bool:
-        """Whether building occurrence *node_id*'s evidence can raise: a composed template."""
+        """Whether building occurrence *node_id*'s evidence can raise: a composed descriptor."""
         return any(
             isinstance(term, DecodableEv) and term.args
             for term in self._checked.evidence.get(node_id, ())
         )
 
+    def _note_explicit_entries(self, entries: tuple[Expr | None, ...]) -> None:
+        """Index the explicit ``::{…}`` *entries* of an occurrence about to be lowered."""
+        self._explicit_entries.update(
+            (entry.node_id, entry) for entry in entries if entry is not None
+        )
+
+    @staticmethod
+    def _project_supertrait(
+        value: IrExpr, path: tuple[SuperStep, ...], location: Location
+    ) -> IrExpr:
+        """Project the trait value *value* along *path* to the value of a supertrait."""
+        for step in path:
+            value = IrField(
+                location=location,
+                value=value,
+                nominal=NominalId(step.trait),
+                field=f"${step.position}",
+            )
+        return value
+
     def _evidence_operand(self, term: EvidenceTerm, location: Location) -> IrExpr:
         """Lower *term* to the operand evaluating to the type descriptor it denotes."""
-        match term:
-            case GivenEv(entry=entry, path=()):
-                return IrLoad(location=location, symbol=self._evidence_env[entry])
-            case DecodableEv(type=typ, args=args):
-                leaves = {
-                    TypeVarType(name): self._evidence_operand(arg, location)
-                    for name, arg in zip(type_var_leaves(typ), args, strict=True)
-                }
-                return self._descriptors.operand(typ, leaves, location)
-            case _:  # pragma: no cover
-                raise AssertionError("supertrait projections of Decodable do not exist")
+        if isinstance(term, GivenEv):
+            return self._project_supertrait(
+                IrLoad(location=location, symbol=self._evidence_env[term.entry]),
+                term.path,
+                location,
+            )
+        if isinstance(term, ExplicitEv):
+            return self.lower_expr(self._explicit_entries[term.entry])
+        leaves = {
+            TypeVarType(name): self._evidence_operand(arg, location)
+            for name, arg in zip(type_var_leaves(term.type), term.args, strict=True)
+        }
+        return self._descriptors.operand(term.type, leaves, location)
 
     def _evidence_operands(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
         """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""
@@ -996,12 +1024,22 @@ class _Lowerer:
 
     def _record_capture(self, node_id: int, local_ids: set[int], captured: _FreeUses) -> None:
         ref = self._checked.binding_for(node_id)
-        if (
+        if ref is not None and ref.kind is BinderKind.evidence_binding:
+            captured.evidence.add(self._named_entries[ref.decl_node_id])
+        elif (
             ref is not None
             and ref.decl_node_id not in local_ids
             and ref.kind in self._CAPTURABLE_KINDS
         ):
             captured.bindings[ref.decl_node_id] = ref
+
+    def _scan_evidence_entries(
+        self, entries: tuple[Expr | None, ...], local_ids: set[int], captured: _FreeUses
+    ) -> None:
+        """Scan the explicit ``::{…}`` *entries* of an occurrence for captures."""
+        for entry in entries:
+            if entry is not None:
+                self._scan_captures(entry, local_ids, captured)
 
     def _scan_nested_lambda(self, node: Lambda, local_ids: set[int], captured: _FreeUses) -> None:
         """Propagate the free variables of a nested lambda to the enclosing function."""
@@ -1095,8 +1133,12 @@ class _Lowerer:
                 self._scan_captures(node.expr, local_ids, captured)
             case TypeApply():
                 self._scan_captures(node.expr, local_ids, captured)
+            case EvidenceApply():
+                self._scan_captures(node.expr, local_ids, captured)
+                self._scan_evidence_entries(node.entries, local_ids, captured)
             case Call():
                 self._scan_captures(node.callee, local_ids, captured)
+                self._scan_evidence_entries(node.evidence, local_ids, captured)
                 for arg in (*node.args, *(na.value for na in node.named_args)):
                     if not isinstance(arg, Placeholder):
                         self._scan_captures(arg, local_ids, captured)
@@ -1251,10 +1293,15 @@ class _Lowerer:
         fn_sym = self._link.fn_node_to_sym[funcdef.node_id]
 
         body = cast(Expr, funcdef.body)
-        captures = self._compute_captures_for(body, funcdef.params, funcdef.node_id)
-        evidence_env = self._allocate_evidence_params(
-            self._function_signature(funcdef.node_id).constraints, fn_id
+        constraints = self._function_signature(funcdef.node_id).constraints
+        entries = {spec.name: index for index, spec in enumerate(constraints)}
+        self._named_entries.update(
+            (constraint.node_id, entries[constraint.name])
+            for constraint in funcdef.constraints
+            if constraint.name is not None
         )
+        captures = self._compute_captures_for(body, funcdef.params, funcdef.node_id)
+        evidence_env = self._allocate_evidence_params(constraints, fn_id)
         with (
             self._evidence_scope(evidence_env),
             self._function_body(fn_id),
@@ -1620,6 +1667,11 @@ class _Lowerer:
                         location=self._loc(span),
                         key=builtin_var_key(ref.module_id, ref.scope_path, ref.name),
                     )
+                if ref.kind is BinderKind.evidence_binding:
+                    return IrLoad(
+                        location=self._loc(span),
+                        symbol=self._evidence_env[self._named_entries[ref.decl_node_id]],
+                    )
                 if ref.kind is BinderKind.function_binding and ref.is_builtin:
                     return self._lower_builtin_value(ref, nid, span)
                 if nid in self._checked.evidence:
@@ -1724,10 +1776,15 @@ class _Lowerer:
             # ----------------------------------------------------------
             # Call — constructor calls lowered here; all other calls deferred
             # ----------------------------------------------------------
-            case Call(node_id=nid, span=span) as call_node:
+            case Call(node_id=nid, span=span, evidence=entries) as call_node:
+                self._note_explicit_entries(entries)
                 return self._lower_call(call_node, nid, span)
 
             case TypeApply(expr=applied_expr):
+                return self.lower_expr(applied_expr)
+
+            case EvidenceApply(expr=applied_expr, entries=entries):
+                self._note_explicit_entries(entries)
                 return self.lower_expr(applied_expr)
 
             case Cast(expr=operand, test_only=test_only, span=span, node_id=nid):
@@ -3115,7 +3172,7 @@ class _Lowerer:
         receiver_arg = self.lower_expr(cast(FieldAccess, call_node.callee).obj)
         # The call evaluates the receiver, then the evidence, then the arguments; the evidence
         # operands lead the argument list, so a receiver ahead of evidence is bound first. A trait
-        # member's receiver is itself a leading evidence operand, which IR requires to be a load.
+        # member's receiver is itself a leading evidence operand.
         receiver_bind: IrBind | None = None
         if method.is_trait_member or self._checked.evidence.get(call_node.callee.node_id):
             receiver_arg, receiver_bind = self._bound_receiver(receiver_arg, span)
@@ -3134,7 +3191,11 @@ class _Lowerer:
             span=span,
             arguments=tuple(ir_args),
             evidence_node=call_node.callee.node_id,
-            trait_value=receiver_arg if method.is_trait_member else None,
+            trait_value=(
+                self._project_supertrait(receiver_arg, method.supertrait_path, self._loc(span))
+                if method.is_trait_member
+                else None
+            ),
         )
         if receiver_bind is None:
             return call
@@ -3434,7 +3495,11 @@ class _Lowerer:
                 span=node.span,
                 arguments=operands if method.is_trait_member else (receiver, *operands),
                 evidence_node=node.node_id,
-                trait_value=receiver if method.is_trait_member else None,
+                trait_value=(
+                    self._project_supertrait(receiver, method.supertrait_path, loc)
+                    if method.is_trait_member
+                    else None
+                ),
             )
 
         receiver_bind = IrBind(

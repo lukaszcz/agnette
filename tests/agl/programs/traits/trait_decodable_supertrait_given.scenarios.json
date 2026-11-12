@@ -1,0 +1,11 @@
+{
+  "scenarios": [
+    {"name": "parse_through_the_hidden_descriptor", "params": {"mode": "parse", "source": "5"},
+     "expect": {"stdout": "int\n"}},
+    {"name": "cast_through_the_hidden_descriptor",
+     "params": {"mode": "cast", "source": "{\"name\": \"pen\"}"},
+     "expect": {"stdout": "pen\n"}},
+    {"name": "descriptor_in_a_lambda", "params": {"mode": "all", "source": "1"},
+     "expect": {"stdout": "[\"int\", \"int\"]\n"}}
+  ]
+}

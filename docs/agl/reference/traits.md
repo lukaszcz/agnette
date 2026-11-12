@@ -68,8 +68,10 @@ renamed. Injection follows the same rules as
 [enum members](scopes.md#injected-enum-members): an own declaration of the
 name wins, hiding the trait removes its members, and a trait inside a scope
 region injects only where the trait itself is bare. The member is a function
-whose first constraint is its trait, so a bare call `show(1)` asks for a
-`Show[int]` instance and is a type error while none exists.
+whose first constraint is its trait, so a bare call `show(1)` needs a `Show[int]`
+that a [given](generics.md#constraint-blocks) of the enclosing declaration or
+[explicit evidence](generics.md#explicit-evidence) provides, and is a type error
+while none does.
 
 ## Trait types
 
@@ -106,16 +108,20 @@ application. An alias of a trait constructs like a record alias
 admits no further ones. A trait without members is built by `Marker()` or the bare
 `Marker`. A trait constructor is never a pattern or an `is` candidate. A
 built-in trait has no constructor. A trait whose members have their own type
-parameters or constraints, or that extends a user trait, cannot be constructed;
-the constructor *value* of a trait extending `Decodable` (the bare name, or its
-partial application) captures that evidence when the constructor value is made,
-as a generic function value does.
+parameters or constraints cannot be constructed. The constructor of a trait with
+supertraits takes the evidence of each, as a constraint on the constructor:
+from the enclosing declaration's givens, or by hand,
+`Greeter::{named-int()}(greet = …)`. The constructor *value* (the bare name, or its
+partial application) captures that evidence when it is made, as a generic function
+value does.
 
-`s.m(…)` calls the member `m` of a trait-typed value with the member's declared
-header: named arguments, zones and parameter defaults apply, defaults run at
+`s.m(…)` calls the member `m` of a trait-typed value, or of one of its
+supertraits, with the member's declared header: named arguments, zones and parameter defaults apply, defaults run at
 each call that omits them, and `self` is an ordinary first argument. `s.m`
 without a call is an ordinary function value of the member's full parameter list
-that keeps `s`, and `s.m(1, ?)` a partial application of it.
+that keeps `s`, and `s.m(1, ?)` a partial application of it. A member with
+constraints of its own takes them as `s.m::{…}(…)`, whose entries supply only
+those: `s` is the member's trait entry.
 
 A trait value is an opaque handle: it renders as `<Show>` wherever it occurs,
 type arguments erased, `copy` and `shallow-copy` return it as is, and it has no
@@ -132,7 +138,14 @@ through other traits (`trait A[X] extends B[X]` with `trait B[X] extends A[X]`
 is a supertrait cycle error).
 
 Within a [constraint block](generics.md#constraint-blocks) an entry another
-entry provides as a supertrait is redundant.
+entry provides as a supertrait is redundant. A value of a trait holds a value of
+each of its supertraits that carries evidence, so a given provides its supertraits
+too, reached through it; a user supertrait reachable along two paths is ambiguous
+to a goal that needs it. Selecting a member on a trait value follows the same rule:
+a member whose declaring supertrait the value reaches along two paths, which may hold
+different values, is ambiguous, as a call, a function value, a partial application
+or a leading-dot selection (`d.pair(x, x)` for `D` extending `L` and `R`, both
+extending `Base`); a value of the supertrait itself (`b.pair(x, x)`) selects it unambiguously.
 
 An `extends` entry naming a non-trait is an error.
 
@@ -174,8 +187,9 @@ the same scope lookup as any type name, so every spelling that reaches the
 trait works: `Eq[T]`, `value::Eq[T]`, or a renamed import
 (`import std/value::{Hashable as Hash}`, then `{Hash[K]}`). Hiding a trait
 (`import std/prelude::* hiding Eq`) removes its bare spelling. Entries are
-rejected when they name a non-trait or a user trait, have the wrong number of
-type arguments, repeat, mention no type parameter of the declaration, or apply a
-trait to anything but a bare type parameter (`{Eq[array[T]]}` is not
-supported). An
+rejected when they name a non-trait, have the wrong number of type arguments,
+repeat, or mention no type parameter of the declaration. A trait may be applied
+to any type over the declaration's parameters (`{Eq[array[T]]}`), and a goal is
+solved by the entry that spells it exactly. A user-trait entry may be named
+(`{shower: Show[T]}`). An
 `extern def` or `builtin def` may name builtin traits only.

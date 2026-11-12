@@ -1,0 +1,40 @@
+# A user-trait constraint is an evidence parameter. A bare member call or value in a
+# generic body resolves through the given, a named entry also binds the evidence as a
+# value, and a generic caller forwards the evidence it holds.
+trait Show[A]
+  def show(x: A) -> text
+
+record Box
+  tag: text
+
+def show-int() -> Show[int] = Show(show = fn(x: int) => "int %{x}")
+
+def show-text() -> Show[text] = Show(show = fn(x: text) => "text %{x}")
+
+def display[A]{Show[A]}(x: A) -> text = show(x)
+
+def display-twice[A]{Show[A]}(x: A) -> text = display(x) ++ "," ++ display(x)
+
+def display-all[A]{Show[A]}(xs: array[A]) -> array[text] = xs.map(show)
+
+def display-named[A]{s: Show[A]}(x: A) -> text = s.show(x)
+
+def display-forwarded[A]{s: Show[A]}(x: A) -> text = display::{s}(x)
+
+def display-pair[A, B]{sa: Show[A], sb: Show[B]}(a: A, b: B) -> text =
+  sa.show(a) ++ "/" ++ sb.show(b) ++ "/" ++ show(a)
+
+def display-value[A]{s: Show[A]}() -> Show[A] = s
+
+def Box::display[A]{Show[A]}(self, x: A) -> text = show(x) ++ "@" ++ self.tag
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "bare-member" => print(display::{show-int()}(3))
+    | mode == "forwarded" => print(display-twice::{show-text()}("a"))
+    | mode == "member-value" => print(display-all::{show-int()}([1, 2]))
+    | mode == "named" => print(display-named::{show-int()}(4))
+    | mode == "named-forwarded" => print(display-forwarded::{show-text()}("b"))
+    | mode == "two-entries" => print(display-pair::{show-int(), show-text()}(5, "c"))
+    | mode == "named-as-value" => print(display-value::{show-int()}().show(6))
+    | else => print(Box(tag = "t").display::{show-int()}(7))

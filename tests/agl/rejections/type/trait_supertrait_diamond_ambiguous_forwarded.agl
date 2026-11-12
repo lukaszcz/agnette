@@ -1,0 +1,12 @@
+trait Base[A]
+  def label(x: A) -> text
+
+trait Left[A] extends Base[A]
+  def left(x: A) -> text
+
+trait Right[A] extends Base[A]
+  def right(x: A) -> text
+
+def uses-base[A]{Base[A]}(x: A) -> text = label(x)
+
+def both[A]{Left[A], Right[A]}(x: A) -> text = uses-base(x)

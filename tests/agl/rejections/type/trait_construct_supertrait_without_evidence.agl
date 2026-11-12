@@ -1,0 +1,7 @@
+trait Named[A]
+  def name(x: A) -> text
+
+trait Greeter[A] extends Named[A]
+  def greet(x: A) -> text
+
+def build() -> Greeter[int] = Greeter(greet = fn(x: int) => "hi")

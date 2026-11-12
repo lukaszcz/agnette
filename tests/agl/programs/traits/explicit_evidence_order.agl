@@ -1,0 +1,45 @@
+# Explicit entries are expressions with effects. A call evaluates the callee (a method's
+# receiver), then the entries in order, then the arguments. A function value, a partial
+# application and a bound method evaluate their entries once, when they are made.
+trait Show[A]
+  def show(x: A) -> text
+
+record Item
+  name: text
+
+def shower(label: text) -> Show[int] =
+  print "entry %{label}"
+  Show(show = fn(x: int) => "%{label}:%{x}")
+
+def arg(label: text, n: int) -> int =
+  print "arg %{label}"
+  n
+
+def item(label: text) -> Item =
+  print "receiver %{label}"
+  Item(name = label)
+
+def combine[A, B]{Show[A], Show[B]}(a: A, b: B) -> text = show(a) ++ "+" ++ show(b)
+
+def Item::label[A]{Show[A]}(self, x: A) -> text = self.name ++ show(x)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "call" =>
+        print(combine::{shower("e1"), shower("e2")}(arg("a1", 1), arg("a2", 2)))
+    | mode == "method" => print(item("r").label::{shower("e")}(arg("a", 3)))
+    | mode == "value" =>
+        let f = combine::{shower("e1"), shower("e2")}
+        print "made"
+        print(f(4, 5))
+        print(f(6, 7))
+    | mode == "partial" =>
+        let g = combine::{shower("e1"), shower("e2")}(arg("a1", 8), ?)
+        print "made"
+        print(g(9))
+        print(g(10))
+    | else =>
+        let h = item("r").label::{shower("e")}
+        print "made"
+        print(h(11))
+        print(h(12))

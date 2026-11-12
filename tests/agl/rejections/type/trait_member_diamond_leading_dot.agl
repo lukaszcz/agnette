@@ -1,0 +1,13 @@
+trait Base[A]
+  def pair(x: A, y: A) -> text
+
+trait Left[A] extends Base[A]
+  def left(x: A) -> text
+
+trait Right[A] extends Base[A]
+  def right(x: A) -> text
+
+trait Both[A] extends Left[A], Right[A]
+  def both(x: A) -> text
+
+def use[A](bs: array[Both[A]], x: A) -> array[text] = bs.map(.pair(x, x))

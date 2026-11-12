@@ -32,9 +32,9 @@ Two tiers (validate_ir runs ONLY when explicitly called):
        there; extern boundary contracts are checked for internal consistency
        (registered nominals, type-variable positions matching their declared
        type parameters). A direct call to an extern leads with one
-       ``IrTypeDescriptor`` or ``IrComposeDescriptor`` per ``Decodable`` entry, a direct call to
-       an evidence-taking function leads with one such descriptor or an ``IrLoad`` of its own
-       evidence per ``evidence_count``, and no
+       ``IrTypeDescriptor``, ``IrComposeDescriptor``, or a load or ``IrField`` projection of
+       evidence per ``Decodable`` entry, a direct call to an evidence-taking function leads
+       with one operand of any kind per ``evidence_count``, and no
        ``IrLoad`` reads the function symbol of a function taking leading operands (an extern
        with ``Decodable`` entries, an evidence-taking function). Every
        ``IrTypeDescriptor`` names an entry of ``program.type_descriptors`` and every
@@ -833,17 +833,19 @@ def _leading_operand_count(
         )
     if not ctx.deep:
         return evidence, occupied
-    operands = (IrTypeDescriptor, IrComposeDescriptor, IrLoad)
+    operands = (IrTypeDescriptor, IrComposeDescriptor, IrLoad, IrField)
     if len(arguments) != evidence + len(fn_desc.params) - occupied:
         descriptors = f"{evidence} leading operands and " if evidence else ""
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r} has {len(arguments)}"
             f" arguments but the function has {descriptors}{len(fn_desc.params)} parameters"
         )
-    if not all(isinstance(arg, operands) for arg in arguments[:evidence]):
+    if isinstance(impl, ExternFunctionBody) and not all(
+        isinstance(arg, operands) for arg in arguments[:evidence]
+    ):
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r}: each of its {evidence}"
-            " leading operands must be a descriptor operand or an IrLoad of evidence"
+            " leading operands must be a descriptor operand or a load or projection of evidence"
         )
     return evidence, occupied
 

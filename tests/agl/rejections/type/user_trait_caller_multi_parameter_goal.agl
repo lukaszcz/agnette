@@ -1,0 +1,6 @@
+trait Pair[A, B]
+  def pair(x: A, y: B) -> text
+
+def both[A, B]{Pair[A, B]}(x: A, y: B) -> text = pair(x, y)
+
+def wrapper[C, D](x: C, y: D) -> text = both(x, y)

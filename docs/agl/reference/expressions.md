@@ -146,6 +146,9 @@ enclosing call, or pinned with `::[…]` (`Box::[int](value = 1)`) or an applied
 owner (`Option[int]::Some(value = 2)`). See [Constructor type
 arguments](generics.md#constructor-type-arguments).
 
+A trait constructor, like a function with a constraint block, takes explicit
+[evidence](generics.md#explicit-evidence) with `::{…}`.
+
 ### Fieldless and all-defaulted constructor references
 
 A fieldless constructor reference — a standalone record or an enum member,

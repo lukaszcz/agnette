@@ -297,6 +297,7 @@ class TestIsIncomplete:
             "do agent",
             "if x == 1 =>",
             "1 +",
+            "f::{d",
         ],
     )
     def test_incomplete_sources(self, source: str) -> None:
@@ -315,6 +316,8 @@ class TestIsIncomplete:
             "record R()",
             "record R\nlet x = 1",
             "scope S\n  record R\nend S",
+            "f::{d}(1)",
+            "let g = f::[int]::{_, d}",
         ],
     )
     def test_complete_sources(self, source: str) -> None:

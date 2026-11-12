@@ -291,9 +291,9 @@ descriptors](ffi.md#type-descriptors)).
 
 A generic function declaration — `def`, `extern def`, `builtin def`, or a
 method, including a builtin-receiver method — may follow its type parameters
-with a `{…}` constraint block of entries `Eq[T]`, `Hashable[T]` or
-`Decodable[T]`, each naming one of them. An entry names a [trait](traits.md), resolved by scope like any
-type name.
+with a `{…}` constraint block of entries, each applying a [trait](traits.md),
+builtin (`Eq`, `Hashable`, `Decodable`) or user-declared, resolved by scope like
+any type name.
 Type declarations (`record`, `enum`, `exception`, `type`) carry no bounds, and
 `program def` cannot declare type parameters. A bound belongs to the operation
 that needs it, never to the type that carries the parameter.
@@ -309,12 +309,79 @@ parameter — and for any type that mentions it, such as `array[T]` or
 `Option[T]` — throughout the declaration's body, including a method's receiver
 parameters. A `Hashable` bound additionally lifts the dict
 [hashing operations](types.md#arrayt-and-dictk-v) on a `dict[T, V]`. An entry
-is exactly the builtin trait `Eq`, `Hashable` or `Decodable` applied to a type parameter `P`
-in scope from the declaration or its receiver; any other entry (a named entry,
-a non-trait or user trait, another argument such as `array[P]`) is a static
-error. So is a block on a declaration with no type
+is a trait applied to types over the type parameters in scope from the
+declaration or its receiver; an entry that is not a trait, or mentions no type
+parameter, is a static error. So is a block on a declaration with no type
 parameters, or an entry another entry already entails through its supertraits
-(`{Hashable[K], Eq[K]}`: `Eq[K]` is redundant).
+(`{Hashable[K], Eq[K]}`: `Eq[K]` is redundant). A goal is solved by the entry
+that spells it exactly, so `{Eq[array[T]]}` provides `Eq[array[T]]` and nothing
+about `T`.
+
+A user-trait entry may be named, `{shower: Show[T]}`: the name is a value of
+`Show[T]` in the declaration's body and parameter defaults, and it cannot repeat
+a parameter's or another entry's name. An entry of a builtin trait cannot be
+named, and an `extern def` or `builtin def` may constrain builtin traits only.
+
+A user-trait entry is a *given*: the declaration holds a value of the trait for the
+type, with its supertraits. Inside the body a bare call of a trait's member
+(`show(x)`) or reference to it (`xs.map(show)`) resolves through the givens, and a call
+of a generic function whose own entries a given spells passes the given on. A goal
+no entry provides is an error, as is one the givens provide along two different
+supertrait paths when it is a user trait (a builtin trait's evidence is determined
+by the type, so any path serves):
+
+```agl
+trait Show[A]
+  def show(x: A) -> text
+
+def display[A]{Show[A]}(x: A) -> text = show(x)
+def twice[A]{Show[A]}(x: A) -> text = display(x) ++ display(x)
+```
+
+The caller of a function with a user-trait entry supplies the value with
+[explicit evidence](#explicit-evidence), or forwards its own given.
+
+### Explicit evidence
+
+A callee with a constraint block takes its evidence from the caller's givens,
+derived for a builtin trait and never invented for a user trait. `::{…}` after a
+callee supplies it by hand, one entry per entry of the callee's block in order
+(a trait member's own trait comes first). Each entry is an expression whose value
+is a trait value of exactly the entry's trait, or `_` to leave that entry to
+resolution:
+
+```agl
+trait Show[A]
+  def show(x: A) -> text
+
+record Item
+  name: text
+
+def int-shower(tag: text) -> Show[int] = Show(show = fn(x: int) => tag ++ "%{x}")
+def text-shower(tag: text) -> Show[text] = Show(show = fn(x: text) => tag ++ x)
+
+def combine[A, B]{Show[A], Show[B]}(a: A, b: B) -> text = show(a) ++ show(b)
+def Item::label[T]{Show[T]}(self, x: T) -> text = self.name ++ show(x)
+
+def partly[B]{Show[B]}(b: B) -> text =
+  combine::[int, B]::{int-shower("a"), _}(1, b)   # _ resolves from partly's given
+
+program def main() -> unit =
+  print(combine::{int-shower("a"), text-shower("b")}(1, "x"))
+  print(partly::{text-shower("b")}("x"))
+  let f = combine::{int-shower("a"), text-shower("b")}        # a function value
+  print(show::{int-shower("c")}(2))                           # a trait member's own trait is first
+  print(Item(name = "n").label::{int-shower("d")}(3))         # a method call
+```
+
+The form follows any `::[…]` and applies to a call, a function value or a method.
+The entries take part in inference: an entry of type `Show[int]` fixes the
+parameter it spells to `int`. A builtin trait's entry must be `_`, since its
+evidence is derived. A count other than the callee's, or `::{…}` on a callee with
+no constraints, is a static error. Evidence for a trait with user supertraits
+(`Greeter::{named-int()}(greet = …)`) is given the same way, or taken from the
+constructing declaration's givens. An explicit entry also settles a supertrait
+ambiguity: pass a value of the ambiguous trait as the entry.
 
 `Eq` is exactly the equality [Values and
 equality](types.md#values-and-equality) defines for concrete data; an opaque
@@ -522,6 +589,11 @@ options](agent-calls.md#named-parameters)).
 Generics add **no run-time type information**: one generic body, and one
 generic constructor, serves every instantiation, and there is no reflection
 over a value's type arguments at run time.
+
+Constraint evidence is the exception: a trait entry's value (and a `Decodable`
+entry's type descriptor) is passed to the generic body at run time, as an implicit
+leading argument, so the body can use it. It is data the caller supplies, not
+information read from a value.
 
 ## See also
 

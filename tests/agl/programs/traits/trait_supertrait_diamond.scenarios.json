@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "diamond_unused_is_fine", "params": {"mode": "unambiguous"},
+     "expect": {"stdout": "lr\n"}},
+    {"name": "sides_of_a_diamond_value_are_selectable", "params": {"mode": "value-sides"},
+     "expect": {"stdout": "lrb\n"}},
+    {"name": "repair_with_explicit_evidence", "params": {"mode": "repair"},
+     "expect": {"stdout": "B2\n"}},
+    {"name": "single_path_needs_no_repair", "params": {"mode": "single"},
+     "expect": {"stdout": "L4\n"}}
+  ]
+}

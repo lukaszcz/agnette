@@ -67,7 +67,7 @@ Local captures apply only in code, including brackets and interpolation:
 | Attributes | `@` or `@!` and an identifier on the same line; arguments remain ordinary code. |
 | Declarations | Identifier immediately after `record`, `enum`, `type`, or `exception`; no intervening attributes/comments or reference seeding. |
 | Variants | Identifier immediately after standalone `\|`, without enum-owner tracking. |
-| Modules | Contiguous slash paths, wildcard suffixes and qualifiers anywhere in code, not just module headers; qualifier type arguments remain call syntax. |
+| Modules | Contiguous slash paths, wildcard suffixes and qualifiers anywhere in code, not just module headers; type and evidence arguments (`::[…]`, `::{…}`) remain call syntax, except that a same-line `import`/`use`/`export` route before `::{` is a path. |
 | Softwords | Inventory coloring regardless of layout/member/argument position; infix `at` remains a name. |
 
 Verbatim dedent is approximated at column zero. Line delimiters are trivia.
