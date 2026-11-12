@@ -825,8 +825,8 @@ class _Lowerer:
     ) -> tuple[IrTypeDescriptor, IrExpr, IrExpr | None]:
         """Lower an ask/exec call's ``descriptor``, ``format`` and ``strict_json`` operands.
 
-        The checker accepts only literal ``format`` and ``strict-json`` options, so the
-        operands are those literals as written: an omitted ``format`` is ``""`` (the
+        The operands are the ``format`` and ``strict-json`` source expressions as written
+        (literal or computed): an omitted ``format`` is ``""`` (the
         target's own codec) and an omitted ``strict-json`` is absent (the evaluator default).
         """
         return (

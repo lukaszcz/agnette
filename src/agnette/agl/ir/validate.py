@@ -1804,9 +1804,9 @@ def _validate_output_operands(
 ) -> None:
     """Validate the ``descriptor``, ``format`` and ``strict_json`` operands of an output node.
 
-    Deep tier: constant ``format`` / ``strict_json`` operands must be of their type, and a
-    constant ``format`` must be ``""`` or the codec the descriptor selects. Non-constant
-    operands are not constrained.
+    Deep tier: constant ``format`` / ``strict_json`` operands must be of their type and, against
+    a literal descriptor, must not conflict with it (``TypeDescriptor.option_conflict``).
+    Non-constant operands are not constrained.
     """
     _validate_expr(node.descriptor, ctx)
     _validate_expr(node.format, ctx)
@@ -1814,19 +1814,24 @@ def _validate_output_operands(
         _validate_expr(node.strict_json, ctx)
     if not ctx.deep:
         return
-    if isinstance(node.format, _CONSTANT_NODES):
-        if not isinstance(node.format, IrConstText):
-            raise InvalidIrError("output format operand constant must be text")
-        referenced = _literal_descriptor(node.descriptor, ctx)
-        if referenced is not None:
-            own = "text" if isinstance(node, IrExec) and referenced.structured_exec else None
-            allowed = {""} if referenced.decode is None else {"", own or referenced.codec}
-            if node.format.value not in allowed:
-                raise InvalidIrError("output format operand names a codec the descriptor rejects")
+    if isinstance(node.format, _CONSTANT_NODES) and not isinstance(node.format, IrConstText):
+        raise InvalidIrError("output format operand constant must be text")
     if isinstance(node.strict_json, _CONSTANT_NODES) and not isinstance(
         node.strict_json, IrConstBool
     ):
         raise InvalidIrError("output strict_json operand constant must be bool")
+    referenced = _literal_descriptor(node.descriptor, ctx)
+    if (
+        referenced is not None
+        and isinstance(node.format, IrConstText)
+        and (node.strict_json is None or isinstance(node.strict_json, IrConstBool))
+    ):
+        strict = None if node.strict_json is None else node.strict_json.value
+        conflict = referenced.option_conflict(
+            node.format.value, strict, is_exec=isinstance(node, IrExec)
+        )
+        if conflict is not None:
+            raise InvalidIrError(f"output operands conflict with the descriptor: {conflict}")
 
 
 def _validate_type_descriptor(descriptor: TypeDescriptor, ctx: _Context) -> None:

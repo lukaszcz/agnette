@@ -2790,7 +2790,7 @@ class TestAsk:
 
     def test_ask_format_non_string_raises(self) -> None:
         err = reject_type('let n: int = ask("Q", format = 42)\nn')
-        assert "format" in str(err).lower() or "static" in str(err).lower()
+        assert "text" in str(err).lower()
 
     def test_ask_strict_json_non_bool_raises(self) -> None:
         err = reject_type('let n: int = ask("Q", format = "json", strict-json = "yes")\nn')
@@ -3103,10 +3103,9 @@ class TestExec:
 
     def test_exec_format_non_string_raises(self) -> None:
         err = reject_type('let n: int = exec("ls", format = 42)\nn')
-        assert "format" in str(err).lower() or "static" in str(err).lower()
+        assert "text" in str(err).lower()
 
     def test_exec_strict_json_non_bool_raises(self) -> None:
-        # Exercises line 815: strict_json non-BoolLit in exec
         err = reject_type('let n: int = exec("ls", format = "json", strict-json = "yes")\nn')
         assert "strict-json" in str(err).lower() or "bool" in str(err).lower()
 

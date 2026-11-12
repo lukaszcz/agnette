@@ -1,0 +1,10 @@
+# exec's format and strict-json are ordinary expressions checked against the
+# target's codec at each call.
+program def main(mode: int, fmt: text, strict: bool) -> unit =
+  case mode of
+    | 0 =>
+        let n: int = exec("echo x", format = fmt, strict-json = strict)
+        print n
+    | _ =>
+        let s: text = exec("echo x", format = fmt, strict-json = strict)
+        print s

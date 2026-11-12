@@ -1,0 +1,3 @@
+program def main(fmt: text) -> unit =
+  let r: ExecResult = exec("true", format = fmt)
+  print r.stdout

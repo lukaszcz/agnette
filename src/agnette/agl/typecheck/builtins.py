@@ -92,6 +92,7 @@ class PendingBuiltinObligation:
     result_type: Type
     span: SourceSpan
     kind: BuiltinObligationKind
+    # ``None`` also covers a computed operand, checked at runtime against the descriptor.
     format_name: str | None
     strict_json: bool | None
     # (name, span) of every parse-shaping named arg present, in canonical order.
@@ -926,7 +927,7 @@ class BuiltinCallChecker:
             env_type = self._resolve_environ_type()
             env_type_actual = self._ctx._check_expr(env_na.value, expected=env_type)
             self._ctx._assert_assignable_from(env_type_actual, env_type, env_na.span, env_na.value)
-        self._check_parse_error_retries_option(named)
+        self._check_parse_option_values(named)
         return named
 
     def finalize(self, obligation: PendingBuiltinObligation) -> None:
@@ -997,7 +998,7 @@ class BuiltinCallChecker:
         cmd_type = self._ctx._check_expr(node.args[0], expected=TextType())
         self._ctx._assert_assignable_from(cmd_type, TextType(), node.args[0].span, node.args[0])
         self._check_exec_spawn_options(named)
-        self._check_parse_error_retries_option(named)
+        self._check_parse_option_values(named)
         format_name, strict_json, parse_option_spans = self._parse_options(named)
         self._ctx._register_builtin_obligation(
             PendingBuiltinObligation(
@@ -1046,13 +1047,20 @@ class BuiltinCallChecker:
                 actual, sandbox_type, named["sandbox"].span, named["sandbox"].value
             )
 
-    def _check_parse_error_retries_option(self, named: dict[str, NamedArg[Expr]]) -> None:
-        """Check a ``parse-error-retries`` argument as an ordinary ``int`` expression."""
-        if "parse-error-retries" not in named:
-            return
-        retries = named["parse-error-retries"]
-        actual = self._ctx._check_expr(retries.value, expected=IntType())
-        self._ctx._assert_assignable_from(actual, IntType(), retries.span, retries.value)
+    def _check_parse_option_values(self, named: dict[str, NamedArg[Expr]]) -> None:
+        """Check the ``format``, ``strict-json`` and ``parse-error-retries`` values.
+
+        Each is an ordinary expression of its declared type (``text``, ``bool``, ``int``).
+        """
+        for name, expected in (
+            ("format", TextType()),
+            ("strict-json", BoolType()),
+            ("parse-error-retries", IntType()),
+        ):
+            if name in named:
+                option = named[name]
+                actual = self._ctx._check_expr(option.value, expected=expected)
+                self._ctx._assert_assignable_from(actual, expected, option.span, option.value)
 
     def _standard_option_text_type(self) -> EnumType:
         """Return the loaded ``std/option::Option[text]`` handle when present."""
@@ -1245,30 +1253,27 @@ class BuiltinCallChecker:
     def _parse_options(
         self, named: dict[str, NamedArg[Expr]]
     ) -> tuple[str | None, bool | None, tuple[tuple[str, SourceSpan], ...]]:
-        """Validate static option syntax without selecting a target-dependent codec.
+        """Collect the static view of the parse-shaping options.
 
         Returns the codec name, the ``strict-json`` flag and the spans of the
-        parse-shaping options present. Passing the declared default ``format = ""`` is
-        omitting it; ``strict-json = false`` stays a per-call override of the global
-        default, but is inert on a non-JSON target and not a parse-shaping option.
+        parse-shaping options present. A literal option yields its value (so literal
+        codecs keep every static check); a computed one yields ``None`` and is checked
+        by the evaluator against the target's descriptor. Passing the declared default
+        ``format = ""`` is omitting it; ``strict-json = false`` stays a per-call override
+        of the global default, but is inert on a non-JSON target and not a parse-shaping
+        option. A computed option is always parse-shaping.
         """
         format_name: str | None = None
-        if "format" in named:
-            format_na = named["format"]
-            if not isinstance(format_na.value, StringLit):
-                raise AglTypeError(
-                    "'format' must be a static text literal (codec name).", span=format_na.span
-                )
-            format_name = format_na.value.value or None
+        format_shaping = "format" in named
+        if "format" in named and isinstance(named["format"].value, StringLit):
+            format_name = named["format"].value.value or None
+            format_shaping = bool(format_name)
         strict_json: bool | None = None
-        if "strict-json" in named:
-            strict_na = named["strict-json"]
-            if not isinstance(strict_na.value, BoolLit):
-                raise AglTypeError(
-                    "'strict-json' must be a static bool literal.", span=strict_na.span
-                )
-            strict_json = strict_na.value.value
-        shaping = {"format": bool(format_name), "strict-json": bool(strict_json)}
+        strict_shaping = "strict-json" in named
+        if "strict-json" in named and isinstance(named["strict-json"].value, BoolLit):
+            strict_json = named["strict-json"].value.value
+            strict_shaping = strict_json
+        shaping = {"format": format_shaping, "strict-json": strict_shaping}
         spans = tuple(
             (name, named[name].span)
             for name in ("format", "strict-json", "parse-error-retries")

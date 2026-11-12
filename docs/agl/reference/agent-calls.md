@@ -265,7 +265,8 @@ A `unit` target has no output contract: the call is dispatched once, its
 response is ignored, and the expression evaluates to `()`. A bare `ask` in a
 discarded-value position is therefore a fire-and-forget call (`ask "Notify the
 reviewer."`). `format`, `strict-json`, and `parse-error-retries` are static
-errors on a `unit` target.
+errors on a `unit` target, whether literal or computed, except the literal
+defaults `format = ""` and `strict-json = false`.
 
 When another part of the same enclosing expression constrains the target, AgL
 first resolves that expression's types and builds the contract from the
@@ -296,17 +297,20 @@ program def main() -> unit =
 
 ### `format`
 
-Names the output codec with a text literal, `"text"` or `"json"`. It is
+A `text` expression naming the output codec, `"text"` or `"json"`. It is
 redundant: `text` targets use the `text` codec, and every other target —
 `json`, records, enums, arrays, dicts, numbers, and `bool` — the `json` codec.
-A non-literal value, an unknown name, or a codec that does not support the
-target type is a static error; the default `""` equals omitting the option.
+A literal unknown name, or a literal codec that does not support the target
+type, is a static error. A computed value is checked at the call instead: any
+value other than `""` or the target's codec raises `RangeError` before
+dispatch. The default `""` equals omitting the option.
 
 ### `strict-json`
 
 A `bool` that opts a JSON-codec call into [strict parsing](#strict-parsing);
-`false` explicitly selects lenient parsing, overriding a host default. `true`
-is a static error unless the codec is `json`; `false` has no effect on a
+`false` explicitly selects lenient parsing, overriding a host default. A
+literal `true` is a static error unless the codec is `json`; a computed `true`
+raises `RangeError` at the call in that case. `false` has no effect on a
 `text` codec. When omitted, the host default applies; the portable default is
 [lenient recovery](#lenient-recovery).
 

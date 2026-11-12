@@ -1,0 +1,308 @@
+{
+  "scenarios": [
+    {
+      "name": "computed_codec_matching_the_target_is_accepted",
+      "params": {
+        "mode": 0,
+        "fmt": "json",
+        "strict": false
+      },
+      "agents": {
+        "reviewer": [
+          "5"
+        ]
+      },
+      "expect": {
+        "stdout": "5\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "empty_computed_format_selects_the_target_codec",
+      "params": {
+        "mode": 0,
+        "fmt": "",
+        "strict": false
+      },
+      "agents": {
+        "reviewer": [
+          "Sure:\n```json\n6\n```"
+        ]
+      },
+      "expect": {
+        "stdout": "6\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "computed_strict_json_makes_parsing_strict",
+      "params": {
+        "mode": 0,
+        "fmt": "",
+        "strict": true
+      },
+      "agents": {
+        "reviewer": [
+          "Sure:\n```json\n6\n```",
+          "Sure:\n```json\n6\n```",
+          "Sure:\n```json\n6\n```",
+          "Sure:\n```json\n6\n```",
+          "Sure:\n```json\n6\n```"
+        ]
+      },
+      "expect": {
+        "raises": {
+          "type": "AgentParseError",
+          "fields": {
+            "attempts": 5
+          }
+        },
+        "calls": {
+          "reviewer": 5
+        }
+      }
+    },
+    {
+      "name": "computed_text_codec_on_a_text_target",
+      "params": {
+        "mode": 1,
+        "fmt": "text",
+        "strict": false
+      },
+      "agents": {
+        "reviewer": [
+          "hello"
+        ]
+      },
+      "expect": {
+        "stdout": "hello\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "strict_json_false_is_inert_on_a_text_target",
+      "params": {
+        "mode": 1,
+        "fmt": "",
+        "strict": false
+      },
+      "agents": {
+        "reviewer": [
+          "hello"
+        ]
+      },
+      "expect": {
+        "stdout": "hello\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "text_format_on_a_json_target_raises_before_the_call",
+      "params": {
+        "mode": 0,
+        "fmt": "text",
+        "strict": false
+      },
+      "agents": {
+        "reviewer": [
+          "5"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "json_format_on_a_text_target_raises",
+      "params": {
+        "mode": 1,
+        "fmt": "json",
+        "strict": false
+      },
+      "agents": {
+        "reviewer": [
+          "5"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "unknown_format_raises",
+      "params": {
+        "mode": 0,
+        "fmt": "yaml",
+        "strict": false
+      },
+      "agents": {
+        "reviewer": [
+          "5"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "strict_json_on_a_text_target_raises",
+      "params": {
+        "mode": 1,
+        "fmt": "",
+        "strict": true
+      },
+      "agents": {
+        "reviewer": [
+          "5"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "ask_request_checks_its_options",
+      "params": {
+        "mode": 2,
+        "fmt": "text",
+        "strict": false
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "ask_request_accepts_matching_options",
+      "params": {
+        "mode": 2,
+        "fmt": "json",
+        "strict": true
+      },
+      "expect": {
+        "stdout": "request\n"
+      }
+    },
+    {
+      "name": "session_ask_checks_its_options",
+      "params": {
+        "mode": 3,
+        "fmt": "text",
+        "strict": false
+      },
+      "runtime": {
+        "session_host": true
+      },
+      "agents": {
+        "reviewer": [
+          "5"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "session_ask_accepts_matching_options",
+      "params": {
+        "mode": 3,
+        "fmt": "json",
+        "strict": true
+      },
+      "runtime": {
+        "session_host": true
+      },
+      "agents": {
+        "reviewer": [
+          "5"
+        ]
+      },
+      "expect": {
+        "stdout": "5\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "agent_method_computed_strict_json_is_strict",
+      "params": {
+        "mode": 4,
+        "fmt": "",
+        "strict": true
+      },
+      "agents": {
+        "reviewer": [
+          "Sure:\n```json\n6\n```",
+          "Sure:\n```json\n6\n```",
+          "Sure:\n```json\n6\n```",
+          "Sure:\n```json\n6\n```",
+          "Sure:\n```json\n6\n```"
+        ]
+      },
+      "expect": {
+        "raises": {
+          "type": "AgentParseError"
+        },
+        "calls": {
+          "reviewer": 5
+        }
+      }
+    },
+    {
+      "name": "agent_method_conflict_raises",
+      "params": {
+        "mode": 4,
+        "fmt": "text",
+        "strict": false
+      },
+      "agents": {
+        "reviewer": [
+          "6"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    }
+  ]
+}

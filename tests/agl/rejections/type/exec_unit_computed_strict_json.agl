@@ -1,0 +1,2 @@
+program def main(strict: bool) -> unit =
+  exec("true", strict-json = strict)

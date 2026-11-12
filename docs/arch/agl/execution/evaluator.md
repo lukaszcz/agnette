@@ -19,7 +19,7 @@ Direct, indirect, extern, and program-entry calls share parameter-order argument
 
 ## Host-Backed Operations
 
-Effects dispatch through `eval/effects.py`, which reads each call's descriptor, `format` and `strict_json` operands to derive its output contract, composes prompts and records requests and responses for tracing. Interpreter-owned helpers borrow their context; escaped callbacks retain it. Host debug fallbacks retain only live registers, not interpreter scratch.
+Effects dispatch through `eval/effects.py`, which reads each call's descriptor, `format` and `strict_json` operands to derive its output contract (raising `RangeError` when `format` or `strict-json` conflicts with the descriptor's codec), composes prompts and records requests and responses for tracing. Interpreter-owned helpers borrow their context; escaped callbacks retain it. Host debug fallbacks retain only live registers, not interpreter scratch.
 
 - **Agents.** An explicit-agent `ask` opens an ephemeral session spanning its parse-retry loop; a free `ask` uses the default session, whose environment is fixed on first use in each process; session nodes drive persistent handles ([runtime.md](runtime.md)).
 - **Shell.** `exec` returns `ExecResult` for any exit code or decodes stdout per its descriptor operand's contract; spawn failures, timeouts, sandbox-preparation failures and, for other targets, non-zero exits and exhausted parse retries raise `ExecError`. A `sandbox` operand routes through the shared sandbox library ([../../sandbox.md](../../sandbox.md)).

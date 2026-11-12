@@ -386,14 +386,39 @@ def test_validation_rejects_a_constant_format_on_a_unit_descriptor() -> None:
         )
 
 
-def test_validation_judges_a_structured_exec_format_by_the_selected_contract() -> None:
+def test_validation_judges_a_structured_exec_format_by_the_descriptor() -> None:
     key, int_descriptor = _real_descriptor()
     descriptor = replace(int_descriptor, structured_exec=True)
     operand = IrTypeDescriptor(location=_LOC, descriptor_id=key)
-    ask, _request, _session, exec_node = _askprogram_nodes(operand, format=_text("text"))
+    exec_node = _askprogram_nodes(operand, format=_text(""))[3]
     validate_ir(_program(exec_node, {key: descriptor}), deep=True)
+    for node in (
+        _askprogram_nodes(operand, format=_text("text"))[3],
+        _askprogram_nodes(
+            operand, format=_text(""), strict_json=IrConstBool(location=_LOC, value=True)
+        )[3],
+    ):
+        with pytest.raises(InvalidIrError):
+            validate_ir(_program(node, {key: descriptor}), deep=True)
+    ask = _askprogram_nodes(operand, format=_text("text"))[0]
     with pytest.raises(InvalidIrError):
         validate_ir(_program(ask, {key: descriptor}), deep=True)
+
+
+def test_validation_judges_a_constant_strict_json_by_the_descriptor() -> None:
+    key, json_descriptor = _real_descriptor()
+    descriptor = replace(json_descriptor, codec="text")
+    operand = IrTypeDescriptor(location=_LOC, descriptor_id=key)
+    for index in range(4):
+        node = _askprogram_nodes(
+            operand, format=_text(""), strict_json=IrConstBool(location=_LOC, value=True)
+        )[index]
+        with pytest.raises(InvalidIrError):
+            validate_ir(_program(node, {key: descriptor}), deep=True)
+        node = _askprogram_nodes(
+            operand, format=_text(""), strict_json=IrConstBool(location=_LOC, value=False)
+        )[index]
+        validate_ir(_program(node, {key: descriptor}), deep=True)
 
 
 @pytest.mark.parametrize("index", range(4))
@@ -428,3 +453,32 @@ def test_validation_leaves_a_non_literal_descriptor_operand_unchecked(deep: bool
     )
     for node in (ask, decode):
         validate_ir(_program(node, {}), deep=deep)
+
+
+def test_option_conflicts_follow_the_descriptors_codec() -> None:
+    source = _AGENT + 'let a: int = ask("p", agent = impl)\nlet t: text = ask("t", agent = impl)\n'
+    number = _lowered_descriptor(source, "int")
+    text = _lowered_descriptor(source, "text")
+    for fmt, strict in (("", None), ("json", None), ("", False), ("json", True)):
+        assert number.option_conflict(fmt, strict, is_exec=False) is None
+    assert number.option_conflict("text", None, is_exec=False) is not None
+    assert number.option_conflict("yaml", None, is_exec=False) is not None
+    assert text.option_conflict("text", False, is_exec=True) is None
+    assert text.option_conflict("json", None, is_exec=True) is not None
+    assert text.option_conflict("", True, is_exec=True) is not None
+
+
+def test_option_conflicts_of_unit_reject_any_option() -> None:
+    unit = _lowered_descriptor(_AGENT + 'ask("fire", agent = impl)\n()', "unit")
+    assert unit.option_conflict("", None, is_exec=False) is None
+    assert unit.option_conflict("", False, is_exec=True) is None
+    assert unit.option_conflict("json", None, is_exec=False) is not None
+    assert unit.option_conflict("", True, is_exec=True) is not None
+
+
+def test_option_conflicts_of_a_structured_exec_reject_any_option() -> None:
+    descriptor = _lowered_descriptor('let r = exec("echo")\n()', "ExecResult")
+    assert descriptor.option_conflict("", False, is_exec=True) is None
+    assert descriptor.option_conflict("text", None, is_exec=True) is not None
+    assert descriptor.option_conflict("", True, is_exec=True) is not None
+    assert descriptor.option_conflict("json", None, is_exec=False) is None

@@ -731,6 +731,27 @@ class TypeDescriptor:
     target: TargetContractRequest | None
     structured_exec: bool = False
 
+    def option_conflict(
+        self, format_name: str, strict_json: bool | None, *, is_exec: bool
+    ) -> str | None:
+        """Describe how a call's ``format``/``strict-json`` conflict with this type, else ``None``.
+
+        A ``format`` must be ``""`` or the type's own codec, and ``strict-json = true`` needs
+        the ``json`` codec. ``unit`` and a structured ``exec`` (``ExecResult``) have no
+        user-selectable codec, so they accept neither a ``format`` nor ``strict-json = true``.
+        """
+        if self.decode is None or (is_exec and self.structured_exec):
+            if format_name:
+                return f"format {format_name!r} is not accepted by a {self.label} target"
+            if strict_json:
+                return f"strict-json is not accepted by a {self.label} target"
+            return None
+        if format_name not in ("", self.codec):
+            return f"format {format_name!r} does not match the {self.codec!r} codec of {self.label}"
+        if strict_json and self.codec != "json":
+            return f"strict-json requires the 'json' codec, but {self.label} uses {self.codec!r}"
+        return None
+
     def output_contract(self, format_name: str, *, is_exec: bool) -> ContractRequest:
         """Derive the output contract of an ``ask`` (or ``exec``) targeting this type.
 

@@ -1,0 +1,3 @@
+program def main(fmt: text) -> unit =
+  let reviewer: Agent = AgentCommand("reviewer")
+  ask("notify", agent = reviewer, format = fmt)

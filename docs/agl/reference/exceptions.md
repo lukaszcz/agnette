@@ -592,7 +592,9 @@ A range `for` whose `step` evaluates to a non-positive `int` at loop entry
 ([Loops](control-flow.md)), a negative `parse-error-retries` write
 ([Engine settings](host-environment.md#engine-settings)), or a negative
 `parse-error-retries` call option, raised before dispatch
-([Agent calls](agent-calls.md#parse-error-retries)). Carries only `message`.
+([Agent calls](agent-calls.md#parse-error-retries)), or a computed `format` or
+`strict-json` call option that conflicts with the target
+([Agent calls](agent-calls.md#format)). Carries only `message`.
 
 ### `Abort`
 
@@ -620,7 +622,7 @@ operations tolerate a cycle instead.
 | Session prompt transport failure | `AgentCallError` |
 | Extern companion raised, or its return value violated the contract | `ExternError` |
 | `[n]` loop bound exhausted | `MaxIterationsExceeded` |
-| Non-positive range `step`; negative `parse-error-retries` write or call option | `RangeError` |
+| Non-positive range `step`; negative `parse-error-retries` write or call option; computed `format`/`strict-json` conflicting with the target | `RangeError` |
 | Call-depth limit exceeded | `RecursionError` |
 | Division by zero; decimal result or `int`-to-`decimal` conversion outside the decimal range | `ArithmeticError` |
 | Engine-setting write the host rejects (unparseable `timeout`, blank `trace-file`) | `TypeError` |

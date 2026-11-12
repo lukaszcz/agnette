@@ -1,0 +1,21 @@
+# format and strict-json are ordinary expressions evaluated at each call; a
+# conflict with the target's codec raises RangeError before anything runs.
+program def main(mode: int, fmt: text, strict: bool) -> unit =
+  let reviewer: Agent = AgentCommand("reviewer")
+  case mode of
+    | 0 =>
+        let a: int = ask("count", agent = reviewer, format = fmt, strict-json = strict)
+        print a
+    | 1 =>
+        let a: text = ask("say", agent = reviewer, format = fmt, strict-json = strict)
+        print a
+    | 2 =>
+        let request = ask-request::[int]("request", format = fmt, strict-json = strict)
+        print request.prompt
+    | 3 =>
+        let session = Session::open(reviewer)
+        let a: int = session.ask("session", format = fmt, strict-json = strict)
+        print a
+    | _ =>
+        let a: int = reviewer.ask("method", format = fmt, strict-json = strict)
+        print a

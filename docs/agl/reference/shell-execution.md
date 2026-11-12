@@ -259,10 +259,14 @@ message names the stream and the byte offset of the first invalid byte
 `exec` accepts the same parsing options as `ask`
 ([Named parameters](agent-calls.md#named-parameters)), only in the parsed
 form; in the structured and unit forms each is a static error, except that
-passing a default (`format = ""`, `strict-json = false`) equals omitting it.
+passing a literal default (`format = ""`, `strict-json = false`) equals omitting it.
 
-- `format` — codec name, a `"text"` or `"json"` literal matching the target.
-- `strict-json` — `bool`; opts the JSON codec into strict parsing.
+- `format` — `text` codec name, `"text"` or `"json"`, matching the target. An
+  expression: a mismatching computed value raises `RangeError` before the
+  command is spawned.
+- `strict-json` — `bool`; opts the JSON codec into strict parsing. A computed
+  `true` on a non-`json` codec raises `RangeError` before the command is
+  spawned.
 - `parse-error-retries` — `int`; the number of retries after a parse
   failure. It defaults to `0` and, unlike `ask`'s, never reads
   `std/config::parse-error-retries`. A negative count raises `RangeError`

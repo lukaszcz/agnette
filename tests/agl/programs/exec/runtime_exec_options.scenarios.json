@@ -1,0 +1,37 @@
+{
+  "scenarios": [
+    {
+      "name": "computed_json_format_parses_stdout",
+      "params": {"mode": 0, "fmt": "json", "strict": true},
+      "shell": [{"command": "echo x", "stdout": "7"}],
+      "expect": {"stdout": "7\n"}
+    },
+    {
+      "name": "computed_strict_json_rejects_fenced_stdout",
+      "params": {"mode": 0, "fmt": "", "strict": true},
+      "shell": [{"command": "echo x", "stdout": "```json\n7\n```"}],
+      "expect": {"raises": {"type": "ExecError"}}
+    },
+    {
+      "name": "computed_text_format_on_text_target",
+      "params": {"mode": 1, "fmt": "text", "strict": false},
+      "shell": [{"command": "echo x", "stdout": "raw"}],
+      "expect": {"stdout": "raw\n"}
+    },
+    {
+      "name": "text_format_on_a_json_target_raises_before_spawning",
+      "params": {"mode": 0, "fmt": "text", "strict": false},
+      "expect": {"raises": {"type": "RangeError"}}
+    },
+    {
+      "name": "json_format_on_a_text_target_raises",
+      "params": {"mode": 1, "fmt": "json", "strict": false},
+      "expect": {"raises": {"type": "RangeError"}}
+    },
+    {
+      "name": "strict_json_on_a_text_target_raises",
+      "params": {"mode": 1, "fmt": "", "strict": true},
+      "expect": {"raises": {"type": "RangeError"}}
+    }
+  ]
+}

@@ -460,18 +460,26 @@ class EffectHandlers:
         """Evaluate a call's ``descriptor``, ``format`` and ``strict_json`` operands."""
         descriptor = cast(DescriptorValue, self._ctx._eval(node.descriptor)).descriptor
         format_name = cast(TextValue, self._ctx._eval(node.format)).value
+        requested = (
+            None
+            if node.strict_json is None
+            else cast(BoolValue, self._ctx._eval(node.strict_json)).value
+        )
         is_exec = isinstance(node, IrExec)
+        conflict = descriptor.option_conflict(format_name, requested, is_exec=is_exec)
+        if conflict is not None:
+            raise AglRaise(
+                _make_exc_value(
+                    "RangeError", conflict, nominals=self._ctx._program.builtin_nominals
+                )
+            )
         cache_key = (id(descriptor), format_name, is_exec)
         cached = self._output_contracts.get(cache_key)
         if cached is None:
             cached = (descriptor, descriptor.output_contract(format_name, is_exec=is_exec))
             self._output_contracts[cache_key] = cached
         contract = cached[1]
-        strict_json = (
-            None
-            if node.strict_json is None or contract.codec_name != "json"
-            else cast(BoolValue, self._ctx._eval(node.strict_json)).value
-        )
+        strict_json = requested if contract.codec_name == "json" else None
         return _CallOutput(contract, strict_json)
 
     def _decode_environ(self, value: Value) -> dict[str, str]:
