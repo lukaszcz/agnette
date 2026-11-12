@@ -1,0 +1,4 @@
+def fetch[T]{Decodable[T]}(prompt: text) -> T = ask(prompt, format = "yaml")
+
+program def main() -> unit =
+  print(fetch::[int]("n"))

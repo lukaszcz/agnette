@@ -1,0 +1,4 @@
+def fetch[T](session: Session, prompt: text) -> T = session.ask(prompt)
+
+program def main() -> unit =
+  print(fetch::[int](Session::default(), "n"))

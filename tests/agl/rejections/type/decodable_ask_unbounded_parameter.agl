@@ -1,0 +1,4 @@
+def fetch[T](prompt: text) -> T = ask(prompt)
+
+program def main() -> unit =
+  print(fetch::[int]("n"))

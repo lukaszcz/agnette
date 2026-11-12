@@ -67,7 +67,7 @@ from tests.agl.ir_harness import (
     program_nodes,
     write_companion_file,
 )
-from tests.agl.module_graph import resolve_and_check_inline_program_ast
+from tests.agl.module_graph import decodable_targets, resolve_and_check_inline_program_ast
 
 _PATH = Path("/virtual/extern_targets.agl")
 
@@ -426,22 +426,26 @@ class TestResolutionErrors:
         )
 
     def test_no_default_for_a_target_absent_from_the_result(self) -> None:
-        _reject('extern def poll[T](question: text) -> int\nlet polled = poll("q")\npolled')
+        err = _reject('extern def poll[T](question: text) -> int\nlet polled = poll("q")\npolled')
+        assert "Cannot infer type arguments" in str(err)
 
     def test_contextual_type_variable_rejected(self) -> None:
-        _reject(_QUERY + "def relay[U](question: text) -> U = query(question)\n0")
+        err = _reject(_QUERY + "def relay[U](question: text) -> U = query(question)\n0")
+        assert "contains a type variable" in str(err)
 
     def test_explicit_nested_type_variable_rejected(self) -> None:
-        _reject(
+        err = _reject(
             _QUERY + "def relay[U](question: text) -> array[U] = query::[array[U]](question)\n0"
         )
+        assert "contains a type variable" in str(err)
 
     def test_method_type_variable_rejected(self) -> None:
-        _reject(
+        err = _reject(
             "record Box\n"
             "  value: int\nextern def Box::convert[T](self) -> T\n"
             "def relay[U](box: Box) -> U = box.convert()\n0"
         )
+        assert "contains a type variable" in str(err)
 
     def test_target_without_finite_schema_rejected(self) -> None:
         err = _reject(
@@ -455,33 +459,47 @@ class TestResolutionErrors:
         assert "finite json schema" in str(err).lower()
 
     @pytest.mark.parametrize(
-        "target", ["(int) -> int", "array[(int) -> int]", "Oops", "dict[text, Oops]", "unit"]
+        ("target", "needle"),
+        [
+            ("(int) -> int", "cannot be parsed into a function value"),
+            ("array[(int) -> int]", "not JSON-serializable"),
+            ("Oops", "not JSON-serializable"),
+            ("dict[text, Oops]", "not JSON-serializable"),
+            ("unit", "not JSON-serializable"),
+        ],
     )
-    def test_target_outside_the_json_contract_rejected(self, target: str) -> None:
-        _reject(_QUERY + f'exception Oops\n  detail: text\nlet answer = query::[{target}]("q")\n0')
+    def test_target_outside_the_json_contract_rejected(self, target: str, needle: str) -> None:
+        err = _reject(
+            _QUERY + f'exception Oops\n  detail: text\nlet answer = query::[{target}]("q")\n0'
+        )
+        assert needle in str(err)
 
     def test_method_function_target_rejected(self) -> None:
-        _reject(
+        err = _reject(
             "record Box\n"
             "  value: int\nextern def Box::convert[T](self) -> T\n"
             "let converted: (int) -> int = Box(value = 1).convert()\n0"
         )
+        assert "cannot be parsed into a function value" in str(err)
 
     def test_unresolved_reference(self) -> None:
-        _reject(_QUERY + "let ask-it = query\n0")
+        err = _reject(_QUERY + "let ask-it = query\n0")
+        assert "Cannot infer type arguments" in str(err)
 
     def test_unresolved_partial_application(self) -> None:
-        _reject(
+        err = _reject(
             "extern def classify[T](question: text, context: text) -> T\n"
             'let classify-q = classify("q", ?)\n0'
         )
+        assert "Cannot infer type arguments" in str(err)
 
     def test_unresolved_bound_method_reference(self) -> None:
-        _reject(
+        err = _reject(
             "record Box\n"
             "  value: int\nextern def Box::convert[T](self) -> T\n"
             "let converted = Box(value = 1).convert\n0"
         )
+        assert "Cannot infer type arguments" in str(err)
 
     @pytest.mark.parametrize(
         "occurrence",
@@ -495,13 +513,14 @@ class TestResolutionErrors:
         ],
     )
     def test_value_occurrence_type_variable_rejected(self, occurrence: str) -> None:
-        _reject(
+        err = _reject(
             _QUERY + "extern def classify[T](question: text, context: text) -> T\n"
             "record Box\n"
             "  value: int\nextern def Box::convert[T](self) -> T\n"
             "extern def Box::rate[T](self, question: text) -> T\n"
             f"def relay[U](question: text) -> U =\n  {occurrence}\n0"
         )
+        assert "contains a type variable" in str(err)
 
     @pytest.mark.parametrize(
         "occurrence", ["query::[Perfect[int]]", 'classify::[Perfect[int]]("q", ?)']
@@ -580,7 +599,7 @@ class TestInventory:
         checked = _check(_QUERY + 'let answer: int = query("q")\nanswer')
         (spec,) = checked.target_contract_specs[_let_call(checked, "answer")]
         assert spec.target_type == IntType()
-        assert checked.contract_specs == {}
+        assert decodable_targets(checked) == {}
 
     def test_ordinary_extern_records_no_target_contract(self) -> None:
         checked = _check("extern def id[T](value: T) -> T\nlet same = id(1)\nsame")

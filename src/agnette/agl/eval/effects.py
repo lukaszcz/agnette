@@ -172,6 +172,16 @@ def _decode_exec_streams(stdout: CapturedOutput, stderr: CapturedOutput) -> tupl
 
 
 @dataclass(frozen=True, slots=True)
+class _OutputOperands:
+    """An ask/exec call's evaluated output operands, before any call-time check."""
+
+    descriptor: TypeDescriptor
+    format_name: str
+    strict_json: bool | None
+    retries: int
+
+
+@dataclass(frozen=True, slots=True)
 class _CallOutput:
     """An ask/exec call's evaluated output settings.
 
@@ -435,12 +445,12 @@ class EffectHandlers:
         """Handle IrAsk: dispatch an Agent enum value and parse output."""
         agent_val = cast(RecordValue, self._ctx._eval(node.agent))
         prompt_text = self._text_of(self._ctx._eval(node.prompt))
-        output = self._call_output(node)
-        max_attempts = self._eval_max_attempts(node.parse_error_retries, output)
-        permission_mode, sandbox = self._decode_sandbox_setting(
-            self._sandbox_operand(node.sandbox, agent_val)
-        )
-        env = self._decode_environ(self._ctx._eval(node.env))
+        operands = self._eval_output_operands(node)
+        sandbox_value = self._sandbox_operand(node.sandbox, agent_val)
+        env_value = self._ctx._eval(node.env)
+        output, max_attempts = self._call_output(node, operands)
+        permission_mode, sandbox = self._decode_sandbox_setting(sandbox_value)
+        env = self._decode_environ(env_value)
 
         output_contract, json_schema = self._ask_contract(output)
         return self._eval_agent_method_ask(
@@ -456,8 +466,10 @@ class EffectHandlers:
             env=env,
         )
 
-    def _call_output(self, node: IrAsk | IrSessionAsk | IrAskRequest | IrExec) -> _CallOutput:
-        """Evaluate a call's ``descriptor``, ``format`` and ``strict_json`` operands."""
+    def _eval_output_operands(
+        self, node: IrAsk | IrSessionAsk | IrAskRequest | IrExec
+    ) -> _OutputOperands:
+        """Evaluate a call's ``descriptor``, ``format``, ``strict_json`` and retries operands."""
         descriptor = cast(DescriptorValue, self._ctx._eval(node.descriptor)).descriptor
         format_name = cast(TextValue, self._ctx._eval(node.format)).value
         requested = (
@@ -465,14 +477,27 @@ class EffectHandlers:
             if node.strict_json is None
             else cast(BoolValue, self._ctx._eval(node.strict_json)).value
         )
+        retries = cast(IntValue, self._ctx._eval(node.parse_error_retries)).value
+        return _OutputOperands(descriptor, format_name, requested, retries)
+
+    def _call_output(
+        self, node: IrAsk | IrSessionAsk | IrAskRequest | IrExec, operands: _OutputOperands
+    ) -> tuple[_CallOutput, int]:
+        """Check a call's evaluated output operands; return its output and attempt budget.
+
+        Every operand of the call is evaluated first, as an ordinary call evaluates its
+        arguments before the callee runs. An option conflict or a negative retry count raises
+        the catchable ``RangeError``; the attempt budget is ``1 + retries``, or 1 when the
+        contract's output can never fail parsing.
+        """
+        descriptor = operands.descriptor
+        format_name = operands.format_name
+        requested = operands.strict_json
         is_exec = isinstance(node, IrExec)
+        nominals = self._ctx._program.builtin_nominals
         conflict = descriptor.option_conflict(format_name, requested, is_exec=is_exec)
         if conflict is not None:
-            raise AglRaise(
-                _make_exc_value(
-                    "RangeError", conflict, nominals=self._ctx._program.builtin_nominals
-                )
-            )
+            raise AglRaise(_make_exc_value("RangeError", conflict, nominals=nominals))
         cache_key = (id(descriptor), format_name, is_exec)
         cached = self._output_contracts.get(cache_key)
         if cached is None:
@@ -480,7 +505,16 @@ class EffectHandlers:
             self._output_contracts[cache_key] = cached
         contract = cached[1]
         strict_json = requested if contract.codec_name == "json" else None
-        return _CallOutput(contract, strict_json)
+        if operands.retries < 0:
+            raise AglRaise(
+                _make_exc_value(
+                    "RangeError",
+                    f"parse-error-retries must not be negative, got {operands.retries}",
+                    nominals=nominals,
+                )
+            )
+        can_retry = isinstance(contract, JsonContractRequest)
+        return _CallOutput(contract, strict_json), (1 + operands.retries if can_retry else 1)
 
     def _decode_environ(self, value: Value) -> dict[str, str]:
         """Decode an ``Environ`` (or a bare ``dict[text, text]``) into a plain dict.
@@ -499,24 +533,6 @@ class EffectHandlers:
     def _effective_strict(self, output: _CallOutput) -> bool:
         """Return the call's strict-JSON setting: its override, else the evaluator default."""
         return output.strict_json if output.strict_json is not None else self._ctx._strict_json
-
-    def _eval_max_attempts(self, retries_expr: IrExpr, output: _CallOutput) -> int:
-        """Evaluate a ``parse-error-retries`` operand once into the attempt budget.
-
-        That is ``1 + retries``, or 1 when the contract's output can never fail
-        parsing. A negative count raises the catchable ``RangeError``.
-        """
-        retries = cast(IntValue, self._ctx._eval(retries_expr)).value
-        if retries < 0:
-            raise AglRaise(
-                _make_exc_value(
-                    "RangeError",
-                    f"parse-error-retries must not be negative, got {retries}",
-                    nominals=self._ctx._program.builtin_nominals,
-                )
-            )
-        can_retry = isinstance(output.contract, JsonContractRequest)
-        return 1 + retries if can_retry else 1
 
     def _sandbox_operand(self, sandbox_expr: IrExpr | None, agent: RecordValue) -> Value:
         """Evaluate a call's ``sandbox`` operand; omitted (``None``), *agent*'s default."""
@@ -868,8 +884,8 @@ class EffectHandlers:
             None if isinstance(node.session, IrSessionDefault) else self._ctx._eval(node.session)
         )
         prompt = self._text_of(self._ctx._eval(node.prompt))
-        output = self._call_output(node)
-        max_attempts = self._eval_max_attempts(node.parse_error_retries, output)
+        operands = self._eval_output_operands(node)
+        output, max_attempts = self._call_output(node, operands)
         handle, agent, _transport, _sandbox = self._session_parts(
             self._ctx._eval(node.session) if session is None else session
         )
@@ -1029,12 +1045,12 @@ class EffectHandlers:
         """Handle ``IrAskRequest``: build AgentRequest record without dispatching."""
         agent_value = cast(RecordValue, self._ctx._eval(node.agent))
         prompt_text = self._text_of(self._ctx._eval(node.prompt))
-        output = self._call_output(node)
-        max_attempts = self._eval_max_attempts(node.parse_error_retries, output)
+        operands = self._eval_output_operands(node)
         # The AgL-visible request carries the raw AgentSandbox value verbatim,
         # exactly as it carries the raw agent value: ask-request never
         # dispatches, so nothing decodes it.
         sandbox_value = self._sandbox_operand(node.sandbox, agent_value)
+        output, max_attempts = self._call_output(node, operands)
 
         contract = output.contract
         nominals = self._ctx._program.builtin_nominals
@@ -1291,9 +1307,12 @@ class EffectHandlers:
         cwd_text = option_text(cwd_value, nominals=nominals)
         timeout_value = cast(RecordValue, self._ctx._eval(node.timeout))
         timeout_text = option_text(timeout_value, nominals=nominals)
-        if timeout_text is None:
-            timeout = None
-        else:
+        sandbox_value = self._ctx._eval(node.sandbox)
+        assert isinstance(sandbox_value, RecordValue)
+        operands = self._eval_output_operands(node)
+        # Every operand is evaluated; now the call-time checks.
+        timeout = None
+        if timeout_text is not None:
             try:
                 timeout = parse_timeout(timeout_text)
             except ValueError as exc:
@@ -1301,12 +1320,8 @@ class EffectHandlers:
                     _make_exc_value("TypeError", f"invalid timeout: {exc}", nominals=nominals)
                 ) from exc
         cwd = None if cwd_text is None else Path(cwd_text)
-
-        sandbox_value = self._ctx._eval(node.sandbox)
-        assert isinstance(sandbox_value, RecordValue)
         limits = decode_exec_sandbox(sandbox_value, nominals)
-        output = self._call_output(node)
-        max_attempts = self._eval_max_attempts(node.parse_error_retries, output)
+        output, max_attempts = self._call_output(node, operands)
         spec = None if limits is None else limits.for_command(profile_name_for_shell(cmd))
 
         contract = output.contract

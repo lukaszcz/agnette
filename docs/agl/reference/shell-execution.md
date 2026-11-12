@@ -173,6 +173,14 @@ operator is not checked.
 for `ask` ([Target types](agent-calls.md#target-types-types-as-contracts)),
 except that the default is `ExecResult` instead of `text`.
 
+A target that is a `Decodable`-bounded type parameter
+([Decodable agent targets](generics.md#decodable-agent-targets)) takes the form
+of its instantiation: a call whose parameter is instantiated at `ExecResult` is
+structured, at `unit` it is the unit form, and at any other type it is
+parsed. In the structured and unit forms a non-empty `format` or a true
+`strict-json` raises `RangeError` at the call, after its arguments are evaluated,
+and `parse-error-retries` is ignored (a negative count still raises `RangeError`).
+
 ### Structured form — target is `ExecResult`
 
 Without an expected type (also as in `print <| exec "…"`; see [Built-in

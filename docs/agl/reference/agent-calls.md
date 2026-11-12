@@ -266,19 +266,23 @@ response is ignored, and the expression evaluates to `()`. A bare `ask` in a
 discarded-value position is therefore a fire-and-forget call (`ask "Notify the
 reviewer."`). `format`, `strict-json`, and `parse-error-retries` are static
 errors on a `unit` target, whether literal or computed, except the literal
-defaults `format = ""` and `strict-json = false`.
+defaults `format = ""` and `strict-json = false`. For a target that is a
+bounded type parameter instantiated at `unit`, the call is the same
+fire-and-forget form; a non-empty `format` or a true `strict-json` raises
+`RangeError` at the call instead, and `parse-error-retries` is ignored (a
+negative count still raises `RangeError`).
 
 When another part of the same enclosing expression constrains the target, AgL
 first resolves that expression's types and builds the contract from the
 resolved concrete target, so `select(ask("Choose a count."), 1)` with
 `def select[T](first: T, second: T) -> T` asks for an `int`.
 
-The target must be concrete — it may not be or contain a type variable of an
-enclosing generic `def` ([No generic agent
-targets](generics.md#no-generic-agent-targets)) — and must have a finite JSON
+The target must be concrete, or built from `Decodable`-bounded type
+parameters of an enclosing generic `def` ([Decodable agent
+targets](generics.md#decodable-agent-targets)), and must have a finite JSON
 Schema, which every non-generic [recursive type](types.md#recursive-types) has
 ([The finite-schema boundary](generics.md#the-finite-schema-boundary)). The
-same holds for an `exec` target.
+same holds for `ask-request`, a session's `ask` and an `exec` target.
 
 ## Named parameters
 
@@ -300,8 +304,8 @@ program def main() -> unit =
 A `text` expression naming the output codec, `"text"` or `"json"`. It is
 redundant: `text` targets use the `text` codec, and every other target —
 `json`, records, enums, arrays, dicts, numbers, and `bool` — the `json` codec.
-A literal unknown name, or a literal codec that does not support the target
-type, is a static error. A computed value is checked at the call instead: any
+A literal unknown name, or a literal codec that does not support a concrete
+target type, is a static error. A computed value is checked at the call instead: any
 value other than `""` or the target's codec raises `RangeError` before
 dispatch. The default `""` equals omitting the option.
 

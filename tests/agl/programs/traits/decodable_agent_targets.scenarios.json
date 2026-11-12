@@ -1,0 +1,670 @@
+{
+  "scenarios": [
+    {
+      "name": "ask_int",
+      "params": {
+        "mode": "ask-int"
+      },
+      "agents": {
+        "reviewer": [
+          "5"
+        ]
+      },
+      "expect": {
+        "stdout": "6\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "ask_explicit_text",
+      "params": {
+        "mode": "ask-explicit"
+      },
+      "agents": {
+        "reviewer": [
+          "plain words"
+        ]
+      },
+      "expect": {
+        "stdout": "plain words\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "ask_record",
+      "params": {
+        "mode": "ask-record"
+      },
+      "agents": {
+        "reviewer": [
+          "{\"name\": \"a\", \"qty\": 2}"
+        ]
+      },
+      "expect": {
+        "stdout": "a\n",
+        "calls": {
+          "reviewer": 1
+        },
+        "prompts": [
+          {
+            "agent": "reviewer",
+            "call": 0,
+            "schema_contains": [
+              "qty"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ask_array",
+      "params": {
+        "mode": "ask-array"
+      },
+      "agents": {
+        "reviewer": [
+          "[{\"name\": \"a\", \"qty\": 1}, {\"name\": \"b\", \"qty\": 2}]"
+        ]
+      },
+      "expect": {
+        "stdout": "[1, 2]\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "ask_dict",
+      "params": {
+        "mode": "ask-dict"
+      },
+      "agents": {
+        "reviewer": [
+          "{\"x\": 1}"
+        ]
+      },
+      "expect": {
+        "stdout": "{\"x\": 1}\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "agent_method_ask",
+      "params": {
+        "mode": "method"
+      },
+      "agents": {
+        "reviewer": [
+          "7"
+        ]
+      },
+      "expect": {
+        "stdout": "8\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "session_ask",
+      "params": {
+        "mode": "session"
+      },
+      "agents": {
+        "reviewer": [
+          "{\"name\": \"a\", \"qty\": 9}"
+        ]
+      },
+      "expect": {
+        "stdout": "9\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "ask_request_carries_the_forwarded_schema",
+      "params": {
+        "mode": "request"
+      },
+      "agents": {
+        "reviewer": []
+      },
+      "expect": {
+        "stdout_contains": [
+          "array[int]",
+          "integer"
+        ],
+        "calls": {
+          "reviewer": 0
+        }
+      }
+    },
+    {
+      "name": "free_ask_request",
+      "params": {
+        "mode": "free-request"
+      },
+      "agents": {
+        "reviewer": []
+      },
+      "expect": {
+        "stdout": "r\n",
+        "calls": {
+          "reviewer": 0
+        }
+      }
+    },
+    {
+      "name": "exec_int",
+      "params": {
+        "mode": "exec-int"
+      },
+      "shell": [
+        {
+          "command": "echo 4",
+          "stdout": "4\n"
+        }
+      ],
+      "expect": {
+        "stdout": "5\n"
+      }
+    },
+    {
+      "name": "exec_record",
+      "params": {
+        "mode": "exec-record"
+      },
+      "shell": [
+        {
+          "command": "item",
+          "stdout": "{\"name\": \"z\", \"qty\": 1}"
+        }
+      ],
+      "expect": {
+        "stdout": "z\n"
+      }
+    },
+    {
+      "name": "exec_array",
+      "params": {
+        "mode": "exec-array"
+      },
+      "shell": [
+        {
+          "command": "items",
+          "stdout": "[{\"name\": \"p\", \"qty\": 1}, {\"name\": \"q\", \"qty\": 2}]"
+        }
+      ],
+      "expect": {
+        "stdout": "[\"p\", \"q\"]\n"
+      }
+    },
+    {
+      "name": "exec_dict",
+      "params": {
+        "mode": "exec-dict"
+      },
+      "shell": [
+        {
+          "command": "dict",
+          "stdout": "{\"k\": 3}"
+        }
+      ],
+      "expect": {
+        "stdout": "{\"k\": 3}\n"
+      }
+    },
+    {
+      "name": "exec_text",
+      "params": {
+        "mode": "exec-text"
+      },
+      "shell": [
+        {
+          "command": "echo hi",
+          "stdout": "hi\n"
+        }
+      ],
+      "expect": {
+        "stdout": "hi\n"
+      }
+    },
+    {
+      "name": "exec_result_is_structured",
+      "params": {
+        "mode": "exec-result"
+      },
+      "shell": [
+        {
+          "command": "make",
+          "stdout": "out",
+          "stderr": "err",
+          "returncode": 2
+        }
+      ],
+      "expect": {
+        "stdout": "2\nout\nerr\n"
+      }
+    },
+    {
+      "name": "unit_ask_ignores_the_response_and_the_retry_count",
+      "params": {
+        "mode": "ask-unit"
+      },
+      "agents": {
+        "reviewer": [
+          "whatever, not json"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 1
+        },
+        "stdout": ""
+      }
+    },
+    {
+      "name": "unit_ask_negative_retries_still_raise",
+      "params": {
+        "mode": "ask-unit-negative"
+      },
+      "agents": {
+        "reviewer": [
+          "x"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "unit_exec_discards_output",
+      "params": {
+        "mode": "exec-unit"
+      },
+      "shell": [
+        {
+          "command": "true",
+          "stdout": "ignored"
+        }
+      ],
+      "expect": {
+        "stdout": ""
+      }
+    },
+    {
+      "name": "unit_exec_rejects_a_format",
+      "params": {
+        "mode": "exec-unit-format"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "retries_recover_a_forwarded_target",
+      "params": {
+        "mode": "retry"
+      },
+      "agents": {
+        "reviewer": [
+          "bad",
+          "bad",
+          "3"
+        ]
+      },
+      "expect": {
+        "stdout": "3\n",
+        "calls": {
+          "reviewer": 3
+        }
+      }
+    },
+    {
+      "name": "retries_exhaust_with_the_target_label",
+      "params": {
+        "mode": "retry"
+      },
+      "agents": {
+        "reviewer": [
+          "bad",
+          "bad",
+          "bad"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 3
+        },
+        "raises": {
+          "type": "AgentParseError",
+          "fields": {
+            "attempts": 3,
+            "target-type": "int"
+          }
+        }
+      }
+    },
+    {
+      "name": "retries_apply_to_a_record_target",
+      "params": {
+        "mode": "retry-record"
+      },
+      "agents": {
+        "reviewer": [
+          "bad",
+          "{\"name\": \"r\", \"qty\": 1}"
+        ]
+      },
+      "expect": {
+        "stdout": "r\n",
+        "calls": {
+          "reviewer": 2
+        },
+        "prompts": [
+          {
+            "agent": "reviewer",
+            "call": 1,
+            "contains": [
+              "Validation errors"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "negative_retries_raise_before_any_call",
+      "params": {
+        "mode": "retry-negative"
+      },
+      "agents": {
+        "reviewer": [
+          "1"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "layered_generics_forward_the_descriptor",
+      "params": {
+        "mode": "layered"
+      },
+      "agents": {
+        "reviewer": [
+          "[1, 2]"
+        ]
+      },
+      "expect": {
+        "stdout": "[1, 2]\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "format_matching_the_codec_is_accepted",
+      "params": {
+        "mode": "format-match"
+      },
+      "agents": {
+        "reviewer": [
+          "4"
+        ]
+      },
+      "expect": {
+        "stdout": "4\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "format_other_than_the_codec_raises",
+      "params": {
+        "mode": "format-mismatch"
+      },
+      "agents": {
+        "reviewer": [
+          "4"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "strict_json_on_a_text_target_raises",
+      "params": {
+        "mode": "strict-text"
+      },
+      "agents": {
+        "reviewer": [
+          "4"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "strict_json_on_a_unit_target_raises",
+      "params": {
+        "mode": "strict-unit"
+      },
+      "agents": {
+        "reviewer": [
+          "4"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "exec_format_other_than_the_codec_raises",
+      "params": {
+        "mode": "exec-format"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "session_ask_array",
+      "params": {
+        "mode": "session-array"
+      },
+      "agents": {
+        "reviewer": [
+          "[1, 2]"
+        ]
+      },
+      "expect": {
+        "stdout": "[1, 2]\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "session_ask_dict",
+      "params": {
+        "mode": "session-dict"
+      },
+      "agents": {
+        "reviewer": [
+          "{\"x\": 1}"
+        ]
+      },
+      "expect": {
+        "stdout": "{\"x\": 1}\n",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "unit_session_ask_ignores_the_response_and_the_retry_count",
+      "params": {
+        "mode": "session-unit"
+      },
+      "agents": {
+        "reviewer": [
+          "whatever, not json"
+        ]
+      },
+      "expect": {
+        "stdout": "",
+        "calls": {
+          "reviewer": 1
+        }
+      }
+    },
+    {
+      "name": "unit_session_ask_negative_retries_still_raise",
+      "params": {
+        "mode": "session-unit-negative"
+      },
+      "agents": {
+        "reviewer": [
+          "x"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "ask_request_over_a_dict_carries_the_forwarded_schema",
+      "params": {
+        "mode": "request-dict"
+      },
+      "agents": {
+        "reviewer": []
+      },
+      "expect": {
+        "stdout_contains": [
+          "dict[text, int]",
+          "integer"
+        ],
+        "calls": {
+          "reviewer": 0
+        }
+      }
+    },
+    {
+      "name": "unit_ask_request_ignores_the_retry_count",
+      "params": {
+        "mode": "request-unit"
+      },
+      "agents": {
+        "reviewer": []
+      },
+      "expect": {
+        "stdout_contains": [
+          "unit"
+        ],
+        "calls": {
+          "reviewer": 0
+        }
+      }
+    },
+    {
+      "name": "unit_ask_request_negative_retries_still_raise",
+      "params": {
+        "mode": "request-unit-negative"
+      },
+      "agents": {
+        "reviewer": []
+      },
+      "expect": {
+        "calls": {
+          "reviewer": 0
+        },
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "unit_exec_ignores_the_retry_count",
+      "params": {
+        "mode": "exec-unit-retries"
+      },
+      "shell": [
+        {
+          "command": "true",
+          "stdout": "ignored"
+        }
+      ],
+      "expect": {
+        "stdout": ""
+      }
+    },
+    {
+      "name": "unit_exec_negative_retries_still_raise",
+      "params": {
+        "mode": "exec-unit-negative"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    },
+    {
+      "name": "exec_result_rejects_a_format",
+      "params": {
+        "mode": "exec-result-format"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError"
+        }
+      }
+    }
+  ]
+}

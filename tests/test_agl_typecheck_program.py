@@ -58,7 +58,11 @@ from tests._agl_helpers import (
 )
 from tests.agl.ir_harness import evaluate_ir_graph
 from tests.agl.ir_harness import make_graph_from_files as _make_graph_from_files
-from tests.agl.module_graph import resolve_and_check_inline_entry, resolve_and_check_repl_entry
+from tests.agl.module_graph import (
+    decodable_targets,
+    resolve_and_check_inline_entry,
+    resolve_and_check_repl_entry,
+)
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -1160,7 +1164,7 @@ def test_program_type_table_populated(tmp_path: Path) -> None:
 
 
 def test_checked_module_shape(tmp_path: Path) -> None:
-    """CheckedModule has node_types, contract_specs, warnings, function_signatures."""
+    """CheckedModule has node_types, evidence, warnings, function_signatures."""
     modules = {
         "entry": ("import mylib\ndef foo() -> int = mylib::getValue()\nlet x = foo()\nx"),
         "mylib": ("def getValue() -> int = 42"),
@@ -1169,7 +1173,7 @@ def test_checked_module_shape(tmp_path: Path) -> None:
     entry_mod = cg.modules[ENTRY_ID]
     assert isinstance(entry_mod, CheckedModule)
     assert hasattr(entry_mod, "node_types")
-    assert hasattr(entry_mod, "contract_specs")
+    assert hasattr(entry_mod, "evidence")
     assert hasattr(entry_mod, "warnings")
     assert hasattr(entry_mod, "function_signatures")
     assert _binding_value_type(cg, ENTRY_ID, "x") == IntType()
@@ -4539,7 +4543,7 @@ def test_imported_generic_occurrences_are_fresh_and_checked_output_is_closed(
                 for parameter_types in module.argument_bindings.function_param_types.values()
                 for param_type in parameter_types
             ),
-            *(spec.target_type for spec in module.contract_specs.values()),
+            *decodable_targets(module).values(),
         ]
         assert not any(contains_inference_var(typ) for typ in published_types)
 
@@ -4690,6 +4694,21 @@ def test_builtin_def_constraint_block_must_match_the_canonical_signature(
 ) -> None:
     """A parse target's ``Decodable`` bound is part of the host signature: a declaration
     without it (or with other constraints) would reach lowering with no evidence slot."""
+    with pytest.raises(AglTypeError, match="invalid signature"):
+        check_agl_program(tmp_path, {"entry": f"scope s\n  {declaration}\nend s\n()"})
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "builtin def exec[T](command: text) -> T",
+        "builtin def exec[T]{Eq[T]}(command: text) -> T",
+    ],
+)
+def test_exec_builtin_def_constraint_block_must_match_the_canonical_signature(
+    tmp_path: Path, declaration: str
+) -> None:
+    """An exec target's ``Decodable`` bound is part of the host signature."""
     with pytest.raises(AglTypeError, match="invalid signature"):
         check_agl_program(tmp_path, {"entry": f"scope s\n  {declaration}\nend s\n()"})
 

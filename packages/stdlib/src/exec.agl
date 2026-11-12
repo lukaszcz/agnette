@@ -6,6 +6,7 @@ import std/option::Option
 import std/path::path
 import std/sandbox::Sandbox
 import std/text::{join, ++}
+import std/value::Decodable
 
 builtin
 record ExecResult
@@ -34,7 +35,7 @@ exception ExecError extends Exception
   Non-zero exit statuses are returned in `ExecResult`. Raises `ExecError` on spawn or sandbox
   preparation failure, timeout, or invalid UTF-8 output; raises `TypeError` for an invalid timeout.
 """)
-builtin def exec[T](
+builtin def exec[T]{Decodable[T]}(
   command: text,
   env: Environ = std/env::environ,
   cwd: Option[path] = None,

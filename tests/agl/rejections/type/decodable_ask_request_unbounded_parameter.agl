@@ -1,0 +1,4 @@
+def build[T](prompt: text) -> AgentRequest = ask-request::[T](prompt)
+
+program def main() -> unit =
+  print(build::[int]("n").prompt)

@@ -71,6 +71,8 @@ from agnette.agl.parser.wrap import wrap_inline_program
 from agnette.agl.scope import ModuleResolution
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import ScopeNode, ScopePath, TypeOwner
+from agnette.agl.semantics.evidence import DecodableEv
+from agnette.agl.semantics.types import Type
 from agnette.agl.syntax.advisories import SpacedQualifier
 from agnette.agl.syntax.nodes import Block, ExportDecl, FuncDef, ImportDecl, Program, static_items
 from agnette.agl.typecheck.checker import _check_prepared_module
@@ -383,6 +385,16 @@ def resolve_and_check_repl_entry(
     checked = checked_program.modules[graph.entry_id]
     stripped_resolved = _without_synthetic_import(checked.resolved, import_node_id)
     return dataclasses.replace(checked, resolved=stripped_resolved)
+
+
+def decodable_targets(checked: CheckedModule) -> dict[int, Type]:
+    """Map each evidence-taking occurrence to the type its first ``Decodable`` term describes."""
+    return {
+        node_id: term.type
+        for node_id, terms in checked.evidence.items()
+        for term in terms[:1]
+        if isinstance(term, DecodableEv)
+    }
 
 
 def resolve_and_check_inline_entry(

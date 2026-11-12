@@ -366,7 +366,8 @@ parameter a decoded type mentions needs the bound, including one used only
 phantomly (`Tag[T]`). A bound is satisfied by a concrete type with a wire form,
 or by the caller's own bound; the error for a type that has none names the
 missing `Decodable[…]` goal. A bound is not defaulted: the call must fix `T`,
-by argument, `::[…]` or expected type.
+by argument, `::[…]` or expected type. The bound also serves
+[agent and `exec` targets](#decodable-agent-targets).
 
 `unit` is decodable. Decoding into a runtime `unit` — `T` instantiated at
 `unit` — succeeds exactly when the source is `()`. Any other source fails: a
@@ -492,12 +493,31 @@ Nothing else about `Perfect[int]` is restricted: it can be constructed,
 matched, compared, passed, returned, rendered, and converted **to** `json` (a
 finite runtime value always converts).
 
-## No generic agent targets
+## Decodable agent targets
 
-An `ask` response type becomes a wire-serialized output contract, and a bare
-type parameter has no wire representation, so a type parameter (or a type
-containing one) may not be an `ask` response type. Instantiate the generic at
-a concrete type before the value crosses the agent boundary.
+`ask`, `ask-request`, a session's `ask` and `exec` accept a target built from
+[`Decodable`-bounded](#decodable-type-parameters) type parameters. The bound's
+descriptor is the call's output contract, so a call has the schema, format
+instructions, `format`, `strict-json` and `parse-error-retries` semantics, and
+the `unit` and `ExecResult` forms of its instantiation of `T` (see
+[`ask`](agent-calls.md#target-types-types-as-contracts) and
+[`exec`](shell-execution.md#the-three-forms-of-exec)):
+
+```agl
+def ask-all[T]{Decodable[T]}(prompt: text) -> array[T] = ask(prompt)
+def run[T]{Decodable[T]}(command: text) -> T = exec(command)
+def request[T]{Decodable[T]}(agent: Agent, prompt: text) -> AgentRequest =
+  agent.ask-request::[T](prompt)
+```
+
+Without the bound the target is an unsolved `Decodable[…]` goal, a static
+error. A bounded parameter is never defaulted: `ask` defaults to `text` and
+`exec` to `ExecResult` only for an otherwise unconstrained call-site target.
+Options that depend on the target are checked statically when it is concrete;
+for a target built from a bounded parameter, an option the instantiation does
+not accept raises `RangeError` at the call instead, and the
+`noop-parse-retries` warning is not issued (see [`ask`'s
+options](agent-calls.md#named-parameters)).
 
 ## Erasure
 

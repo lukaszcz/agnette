@@ -3,6 +3,7 @@ import std/config
 import std/env::Environ
 import std/errors::Exception
 import std/option::Option
+import std/value::Decodable
 
 builtin
 enum SessionTransport
@@ -52,7 +53,7 @@ builtin def Session::default() -> Session
   Raises `SessionError` for an unavailable session, `AgentCallError` on invocation failure, or
   `AgentParseError` after parsing retries are exhausted.
 """)
-builtin def Session::ask[T](
+builtin def Session::ask[T]{Decodable[T]}(
   self,
   prompt: text,
   format: text = "",

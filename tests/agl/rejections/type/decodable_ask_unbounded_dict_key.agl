@@ -1,0 +1,4 @@
+def fetch[K, V]{Decodable[K], Decodable[V]}(prompt: text) -> dict[K, V] = ask(prompt)
+
+program def main() -> unit =
+  print(fetch::[text, int]("n"))

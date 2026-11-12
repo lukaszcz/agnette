@@ -70,8 +70,10 @@ _MODULES: dict[str, str] = {
         "builtin var trace-file: Option[text] = None\n"
     ),
     "io.agl": ("builtin def print[T](value: T) -> unit\nbuiltin def render[T](value: T) -> text\n"),
+    "value.agl": "builtin trait Decodable[A]\n",
     "exec.agl": (
         "import std/errors::{Exception}\n"
+        "import std/value::Decodable\n"
         "\n"
         "builtin\n"
         "record ExecResult\n"
@@ -88,12 +90,13 @@ _MODULES: dict[str, str] = {
         "  stderr: text\n"
         "  timed-out: bool\n"
         "\n"
-        "builtin def exec[T](command: text) -> T\n"
+        "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
     ),
     "agent.agl": (
         "import std/errors::{Exception}\n"
         "import std/option::{Option}\n"
         "import std/sandbox::Sandbox\n"
+        "import std/value::Decodable\n"
         "\n"
         "builtin\n"
         "enum Agent\n"
@@ -137,7 +140,7 @@ _MODULES: dict[str, str] = {
         "  attempts: int\n"
         "  metadata: json\n"
         "\n"
-        "builtin def ask(prompt: text) -> text\n"
+        "builtin def ask[T]{Decodable[T]}(prompt: text) -> T\n"
     ),
     "sandbox.agl": (
         "import std/option::{Option}\n"

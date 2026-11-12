@@ -488,7 +488,6 @@ class EntryPipeline:
         return CheckedModule(
             resolved=entry.resolved,
             node_types=entry.node_types,
-            contract_specs=entry.contract_specs,
             target_contract_specs=entry.target_contract_specs,
             evidence=entry.evidence,
             warnings=entry.warnings,

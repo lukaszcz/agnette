@@ -7,7 +7,7 @@ import pytest
 from agnette.agl.semantics.types import TextType
 from agnette.agl.syntax.nodes import Call, LetDecl
 from agnette.agl.typecheck.env import AglTypeError
-from tests.agl.module_graph import resolve_and_check_repl_entry
+from tests.agl.module_graph import decodable_targets, resolve_and_check_repl_entry
 
 
 def _reject(source: str) -> AglTypeError:
@@ -52,7 +52,7 @@ def test_session_ask_infers_targets_like_agent_ask() -> None:
     text_response = checked.resolved.program.body.items[1]
     assert isinstance(text_response, LetDecl)
     assert checked.node_types[text_response.value.node_id] == TextType()
-    assert [spec.target_type.kind for spec in checked.contract_specs.values()] == [
+    assert [target.kind for target in decodable_targets(checked).values()] == [
         "text",
         "int",
         "bool",
@@ -107,8 +107,8 @@ def test_session_ask_records_the_output_target_and_warns() -> None:
     assert isinstance(summary, LetDecl)
     assert isinstance(count.value, Call)
     assert isinstance(summary.value, Call)
-    assert checked.contract_specs[count.value.node_id].target_type.kind == "int"
-    assert checked.contract_specs[summary.value.node_id].target_type == TextType()
+    assert decodable_targets(checked)[count.value.node_id].kind == "int"
+    assert decodable_targets(checked)[summary.value.node_id] == TextType()
     assert len(checked.warnings) == 1
 
 
@@ -126,7 +126,7 @@ def test_session_ask_infers_a_generic_target_from_a_sibling_argument() -> None:
     ask = count.value.args[0]
     assert isinstance(ask, Call)
     assert checked.node_types[ask.node_id].kind == "int"
-    assert checked.contract_specs[ask.node_id].target_type.kind == "int"
+    assert decodable_targets(checked)[ask.node_id].kind == "int"
 
 
 def test_session_ask_rejects_a_rigid_generic_target() -> None:
@@ -164,7 +164,7 @@ def test_session_dollar_literal_ask_uses_session_ask_typechecking() -> None:
     count = checked.resolved.program.body.items[1]
     assert isinstance(count, LetDecl)
     assert isinstance(count.value, Call)
-    assert checked.contract_specs[count.value.node_id].target_type.kind == "int"
+    assert decodable_targets(checked)[count.value.node_id].kind == "int"
 
 
 def test_agent_builtin_ask_keeps_its_existing_dispatch() -> None:
@@ -175,7 +175,7 @@ def test_agent_builtin_ask_keeps_its_existing_dispatch() -> None:
     response = checked.resolved.program.body.items[1]
     assert isinstance(response, LetDecl)
     assert isinstance(response.value, Call)
-    assert checked.contract_specs[response.value.node_id].target_type == TextType()
+    assert decodable_targets(checked)[response.value.node_id] == TextType()
 
 
 def test_non_session_receivers_do_not_gain_session_methods() -> None:
@@ -194,7 +194,7 @@ def test_nested_session_constructor_and_regular_method_remain_user_defined() -> 
     )
 
     assert checked.node_types[checked.resolved.program.body.items[-1].node_id] == TextType()
-    assert checked.contract_specs == {}
+    assert decodable_targets(checked) == {}
 
 
 def test_redeclared_session_builtin_method_is_not_a_host_method() -> None:

@@ -580,7 +580,6 @@ class _BuiltinOperands:
     cwd: IrExpr | None = None
     timeout: IrExpr | None = None
     sandbox: IrExpr | None = None
-    target_type: Type | None = None
     path: str | None = None
     parse_error_retries: IrExpr | None = None
     format: IrExpr | None = None
@@ -725,6 +724,31 @@ class _Lowerer:
             for entry in evidence_entries(constraints, self._type_table)
         }
 
+    def _with_evidence_bound(
+        self,
+        node_id: int,
+        span: SourceSpan,
+        build: Callable[[tuple[IrExpr, ...], tuple[SymbolId, ...]], IrExpr],
+    ) -> IrExpr:
+        """Bind occurrence *node_id*'s evidence to symbols and lower the code reading them.
+
+        *build* receives the evidence bindings, to be placed where the evidence is to be
+        evaluated, and their symbols; the occurrence's operands load those symbols while
+        *build* runs.
+        """
+        loc = self._loc(span)
+        terms = self._checked.evidence.get(node_id, ())
+        symbols = tuple(self._alloc_synthetic_sym(mutable=False) for _ in terms)
+        binds = tuple(
+            IrBind(location=loc, symbol=sym, value=self._evidence_operand(term, loc))
+            for sym, term in zip(symbols, terms, strict=True)
+        )
+        self._created_evidence[node_id] = symbols
+        try:
+            return build(binds, symbols)
+        finally:
+            del self._created_evidence[node_id]
+
     def _closure_over_evidence(
         self,
         node_id: int,
@@ -736,21 +760,23 @@ class _Lowerer:
         The evidence is evaluated once, when the value is created, into bound symbols
         the closure captures, so unsatisfiable evidence fails at creation and calls reuse
         it. *build* receives the evidence bindings to place before the closure and the
-        captures to give it, and the occurrence's operands load the symbols while it runs.
-        Every function value of an occurrence with evidence is built through here.
+        captures to give it. Every function value of an occurrence with evidence is built
+        through here.
         """
-        loc = self._loc(span)
-        terms = self._checked.evidence.get(node_id, ())
-        symbols = tuple(self._alloc_synthetic_sym(mutable=False) for _ in terms)
-        binds = tuple(
-            IrBind(location=loc, symbol=sym, value=self._evidence_operand(term, loc))
-            for sym, term in zip(symbols, terms, strict=True)
+        return self._with_evidence_bound(
+            node_id,
+            span,
+            lambda binds, symbols: build(
+                binds, tuple(IrCapture(symbol=sym, by_cell=False) for sym in symbols)
+            ),
         )
-        self._created_evidence[node_id] = symbols
-        try:
-            return build(binds, tuple(IrCapture(symbol=sym, by_cell=False) for sym in symbols))
-        finally:
-            del self._created_evidence[node_id]
+
+    def _evidence_can_fail(self, node_id: int) -> bool:
+        """Whether building occurrence *node_id*'s evidence can raise: a composed template."""
+        return any(
+            isinstance(term, DecodableEv) and term.args
+            for term in self._checked.evidence.get(node_id, ())
+        )
 
     def _evidence_operand(self, term: EvidenceTerm, location: Location) -> IrExpr:
         """Lower *term* to the operand evaluating to the type descriptor it denotes."""
@@ -905,19 +931,21 @@ class _Lowerer:
 
     def _output_operands(
         self,
-        target: Type,
+        node_id: int,
         format_operand: IrExpr | None,
         strict_json: IrExpr | None,
         span: SourceSpan,
     ) -> tuple[IrExpr, IrExpr, IrExpr | None]:
-        """Lower an ask/exec call's ``descriptor``, ``format`` and ``strict_json`` operands.
+        """Lower an ask/exec occurrence's ``descriptor``, ``format`` and ``strict_json`` operands.
 
-        The operands are the ``format`` and ``strict-json`` source expressions as written
+        The descriptor is the target's, from the ``Decodable`` evidence recorded at *node_id*:
+        a concrete target's table descriptor, or the one forwarded by the enclosing function.
+        The other operands are the ``format`` and ``strict-json`` source expressions as written
         (literal or computed): an omitted ``format`` is ``""`` (the
         target's own codec) and an omitted ``strict-json`` is absent (the evaluator default).
         """
         return (
-            self._descriptor_operand(target, span),
+            self._evidence_operands(node_id, span)[0],
             format_operand or IrConstText(location=self._loc(span), value=""),
             strict_json,
         )
@@ -2397,12 +2425,10 @@ class _Lowerer:
             loads = tuple(IrLoad(location=loc, symbol=symbol) for symbol in param_symbols)
             op = static_kind if static_kind is not None else _BUILTIN_OPS[ref.name]
             if ref.is_method:
-                operands = self._method_operands(op, loads[1:], function_type.result)
+                operands = self._method_operands(op, loads[1:])
                 operands = operands.with_receiver(op, loads[0], is_session=is_session)
             else:
-                operands = _BuiltinOperands(
-                    value=loads[0] if loads else None, target_type=function_type.result
-                )
+                operands = _BuiltinOperands(value=loads[0] if loads else None)
             return self._lower_builtin_operands(op, operands, node_id=node_id, span=span)
 
         return self._closure_over_evidence(
@@ -2453,9 +2479,7 @@ class _Lowerer:
         return IrResource(location=self._loc(span), path=str(resolved))
 
     @staticmethod
-    def _method_operands(
-        op: _BuiltinOp, rest: tuple[IrExpr, ...], result_type: Type
-    ) -> _BuiltinOperands:
+    def _method_operands(op: _BuiltinOp, rest: tuple[IrExpr, ...]) -> _BuiltinOperands:
         """Place a built-in method's operands other than its receiver.
 
         A session operation takes at most one argument; an ``ask`` takes its
@@ -2464,10 +2488,7 @@ class _Lowerer:
         """
         if isinstance(op, IrSessionOpKind):
             return _BuiltinOperands(argument=rest[0] if rest else None)
-        return _BuiltinOperands(
-            value=rest[0] if rest else None,
-            target_type=result_type,
-        )
+        return _BuiltinOperands(value=rest[0] if rest else None)
 
     def _call_subject(self, op: _BuiltinOp, call_node: CompleteCall) -> IrExpr:
         """Lower a built-in call's leading argument under its explicit target.
@@ -2542,7 +2563,6 @@ class _Lowerer:
                 cwd=self._lower_optional(named.get("cwd")),
                 timeout=self._lower_optional(named.get("timeout")),
                 sandbox=self._lower_optional(named.get("sandbox")),
-                target_type=self._node_type(call_node.node_id),
                 parse_error_retries=self._lower_optional(named.get("parse-error-retries")),
                 format=self._lower_optional(named.get("format")),
                 strict_json=self._lower_optional(named.get("strict-json")),
@@ -2562,13 +2582,42 @@ class _Lowerer:
         *,
         receiver: IrExpr | None = None,
         is_session: bool = False,
+        dotted: bool = False,
     ) -> IrExpr:
-        """Lower a built-in call by collecting its arguments as host operands."""
-        return self._lower_builtin_operands(
-            op,
-            self._call_operands(op, call_node, receiver=receiver, is_session=is_session),
-            node_id=call_node.node_id,
-            span=span,
+        """Lower a built-in call by collecting its arguments as host operands.
+
+        Evidence that can raise is evaluated after a dotted call's *receiver* and before
+        every argument, as for a user call; a qualified call's receiver is an argument.
+        """
+        loc = self._loc(span)
+        node_id = call_node.node_id
+        if not self._evidence_can_fail(node_id):
+            operands = self._call_operands(op, call_node, receiver=receiver, is_session=is_session)
+            return self._lower_builtin_operands(op, operands, node_id=node_id, span=span)
+        binds: list[IrExpr] = []
+        if dotted and receiver is not None:
+            receiver, receiver_bind = self._bound_receiver(receiver, span)
+            binds.append(receiver_bind)
+        operands = self._call_operands(op, call_node, receiver=receiver, is_session=is_session)
+        return self._with_evidence_bound(
+            node_id,
+            span,
+            lambda evidence_binds, _symbols: IrBlock(
+                location=loc,
+                items=(
+                    *binds,
+                    *evidence_binds,
+                    self._lower_builtin_operands(op, operands, node_id=node_id, span=span),
+                ),
+            ),
+        )
+
+    def _bound_receiver(self, receiver: IrExpr, span: SourceSpan) -> tuple[IrExpr, IrBind]:
+        """Bind a method receiver to a temporary so it evaluates ahead of the evidence."""
+        symbol = self._alloc_synthetic_sym(mutable=False)
+        loc = self._loc(span)
+        return IrLoad(location=loc, symbol=symbol), IrBind(
+            location=loc, symbol=symbol, value=receiver
         )
 
     def _lower_builtin_operands(
@@ -2618,9 +2667,9 @@ class _Lowerer:
                 if session is None and operands.agent is None:
                     session = IrSessionDefault(location=loc, env=self._default_environ_operand(loc))
                 return self._lower_ask_operands(
+                    node_id=node_id,
                     span=span,
                     prompt=operands.subject,
-                    target_type=cast(Type, operands.target_type),
                     is_request=False,
                     agent=operands.agent,
                     session=session,
@@ -2633,11 +2682,9 @@ class _Lowerer:
 
             case BuiltinKind.ASK_REQUEST:
                 return self._lower_ask_operands(
+                    node_id=node_id,
                     span=span,
                     prompt=operands.subject,
-                    # The request's own result is always AgentRequest; its
-                    # contract target is the explicit ``::[T]``, or text.
-                    target_type=self._checked.explicit_builtin_targets.get(node_id, TextType()),
                     is_request=True,
                     agent=operands.agent,
                     session=None,
@@ -2845,6 +2892,7 @@ class _Lowerer:
                     span,
                     receiver=self.lower_expr(callee.obj),
                     is_session=True,
+                    dotted=True,
                 )
 
         builtin_kind = self._checked.resolved.builtin_calls.get(nid)
@@ -2858,6 +2906,7 @@ class _Lowerer:
                         call_node,
                         span,
                         receiver=self.lower_expr(callee.obj),
+                        dotted=True,
                     )
             else:
                 return self._lower_builtin_call(builtin_kind, call_node, span)
@@ -2977,11 +3026,7 @@ class _Lowerer:
         # operands lead the argument list, so a receiver ahead of evidence is bound first.
         receiver_bind: IrBind | None = None
         if self._checked.evidence.get(call_node.callee.node_id):
-            receiver_symbol = self._alloc_synthetic_sym(mutable=False)
-            receiver_bind = IrBind(
-                location=self._loc(span), symbol=receiver_symbol, value=receiver_arg
-            )
-            receiver_arg = IrLoad(location=self._loc(span), symbol=receiver_symbol)
+            receiver_arg, receiver_bind = self._bound_receiver(receiver_arg, span)
         binding = self._checked.argument_bindings.function_calls[call_node.node_id]
         param_types = self._checked.argument_bindings.function_param_types[call_node.node_id]
         ir_args: list[IrExpr | UseDefault] = [receiver_arg]
@@ -3260,7 +3305,7 @@ class _Lowerer:
                 op = _BUILTIN_OPS[method.name]
                 return self._lower_builtin_operands(
                     op,
-                    self._method_operands(op, operands, bound_type.result).with_receiver(
+                    self._method_operands(op, operands).with_receiver(
                         op, receiver, is_session=self._is_session_builtin_method(method)
                     ),
                     node_id=node.node_id,
@@ -3723,9 +3768,9 @@ class _Lowerer:
     def _lower_ask_operands(
         self,
         *,
+        node_id: int,
         span: SourceSpan,
         prompt: IrExpr,
-        target_type: Type,
         is_request: bool,
         agent: IrExpr | None,
         session: IrExpr | None,
@@ -3738,7 +3783,7 @@ class _Lowerer:
         """Build an ask operation from already-lowered direct or closure operands."""
         loc = self._loc(span)
         descriptor, format_operand, strict_json = self._output_operands(
-            target_type, format, strict_json, span
+            node_id, format, strict_json, span
         )
 
         def selected_env() -> IrExpr:
@@ -3817,7 +3862,7 @@ class _Lowerer:
     ) -> IrExec:
         """Build an exec operation from already-lowered direct or closure operands."""
         descriptor, format_operand, strict_json = self._output_operands(
-            self._checked.contract_specs[node_id].target_type, format, strict_json, span
+            node_id, format, strict_json, span
         )
         return IrExec(
             location=self._loc(span),

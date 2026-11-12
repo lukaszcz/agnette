@@ -1,0 +1,4 @@
+def run[T](command: text) -> T = exec(command)
+
+program def main() -> unit =
+  print(run::[int]("echo 1"))

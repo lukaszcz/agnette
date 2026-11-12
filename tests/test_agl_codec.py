@@ -146,7 +146,8 @@ def _ask_builtin_items() -> tuple[Item, ...]:
         '  | AgentCodex(model: text = "", thinking: text = "")\n'
         '  | AgentPi(provider: text = "", model: text = "", thinking: text = "")\n'
         "\n"
-        "builtin def ask[T](\n"
+        "builtin trait Decodable[A]\n"
+        "builtin def ask[T]{Decodable[T]}(\n"
         "  prompt: text,\n"
         '  agent: Agent = AgentCommand(command = "x"),\n'
         '  format: text = "",\n'

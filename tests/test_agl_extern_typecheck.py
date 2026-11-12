@@ -32,7 +32,6 @@ from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
     FunctionSignature,
-    OutputContractSpec,
     PartialCallSpec,
 )
 from agnette.agl.typecheck.program import CheckedProgram, check_program
@@ -60,7 +59,8 @@ _ASK_BUILTIN_SOURCE = (
     '  | AgentCodex(model: text = "", thinking: text = "")\n'
     '  | AgentPi(provider: text = "", model: text = "", thinking: text = "")\n'
     "\n"
-    "builtin def ask[T](\n"
+    "builtin trait Decodable[A]\n"
+    "builtin def ask[T]{Decodable[T]}(\n"
     "  prompt: text,\n"
     '  agent: Agent = AgentCommand(command = "x"),\n'
     '  format: text = "",\n'
@@ -496,7 +496,7 @@ class TestExternProvenanceFinalization:
             ),
             origin_path=_PATH,
         )
-        env = TypeEnvironment()
+        env = TypeEnvironment(owner_declarations=resolved.owner_declarations)
         _TypeBuilder(
             env,
             attributes=resolved.attributes,
@@ -516,7 +516,7 @@ class TestExternProvenanceFinalization:
         checker._constructor_call_bindings[-2] = {}
         checker._constructor_pattern_bindings[-3] = ()
         checker._partial_calls[-4] = cast(PartialCallSpec, object())
-        checker._contract_specs[-5] = cast(OutputContractSpec, object())
+        checker._evidence[-5] = ()
         checker._cast_specs[-6] = cast(CastSpec, object())
         checker._extern_expr_targets[-7] = ()
         checker._extern_binding_targets[-8] = ()
@@ -526,7 +526,7 @@ class TestExternProvenanceFinalization:
             checker._constructor_call_bindings.copy(),
             checker._constructor_pattern_bindings.copy(),
             checker._partial_calls.copy(),
-            checker._contract_specs.copy(),
+            checker._evidence.copy(),
             checker._cast_specs.copy(),
             checker._extern_expr_targets.copy(),
             checker._extern_binding_targets.copy(),
@@ -539,7 +539,7 @@ class TestExternProvenanceFinalization:
             checker._constructor_call_bindings,
             checker._constructor_pattern_bindings,
             checker._partial_calls,
-            checker._contract_specs,
+            checker._evidence,
             checker._cast_specs,
             checker._extern_expr_targets,
             checker._extern_binding_targets,

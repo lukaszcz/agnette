@@ -38,7 +38,6 @@ from agnette.agl.semantics.types import (
     UnitType,
     contains_inference_var,
     contains_type_var,
-    free_type_vars,
     substitute,
 )
 from agnette.agl.syntax.nodes import (
@@ -54,7 +53,6 @@ from agnette.agl.typecheck.arguments import bind_call_args
 from agnette.agl.typecheck.env import (
     AglTypeError,
     FunctionSignature,
-    OutputContractSpec,
     ParamSpec,
 )
 from agnette.agl.typecheck.inference import InferenceEngine
@@ -135,8 +133,6 @@ class PendingBuiltinObligation:
 class BuiltinCheckCtx(HoleCheckCtx, Protocol):
     """The minimal _Checker surface the built-in call checker needs."""
 
-    def _record_contract_spec(self, node_id: int, spec: OutputContractSpec) -> None: ...
-
     def _record_explicit_builtin_target(self, node_id: int, target_type: Type) -> None: ...
 
     _current_type_vars: frozenset[str]
@@ -187,25 +183,14 @@ class BuiltinCheckCtx(HoleCheckCtx, Protocol):
 # ---------------------------------------------------------------------------
 
 
-def reject_type_var_target(name: str, target_type: Type, span: SourceSpan) -> None:
-    """A *name* builtin's or extern's target type may not contain a type variable.
-
-    Applied to the final resolved target — whether it came from an explicit
-    ``::[…]`` argument or was inferred from the contextual expected type
-    (e.g. a generic ``def``'s return type) — so a type variable never reaches
-    codec selection or schema generation (which cannot serialise one).
-    """
+def reject_unparseable_target(name: str, target_type: Type, span: SourceSpan) -> None:
+    """Reject an extern *name*'s target that contains a type variable or is a function."""
     if contains_type_var(target_type):
-        tv = next(iter(free_type_vars(target_type)))
         raise AglTypeError(
-            f"'{name}' target type cannot contain a type variable ('{tv}').",
+            f"An extern target type '{target_type!r}' contains a type variable; "
+            "use a concrete type.",
             span=span,
         )
-
-
-def reject_unparseable_target(name: str, target_type: Type, span: SourceSpan) -> None:
-    """Reject a resolved *name* output target containing a type variable or being a function."""
-    reject_type_var_target(name, target_type, span)
     if isinstance(target_type, FunctionType):
         raise AglTypeError(f"'{name}' output cannot be parsed into a function value.", span=span)
 
@@ -318,7 +303,8 @@ class BuiltinCallChecker:
                 "render() requires exactly one positional argument.",
                 span=node.span,
             )
-        allowed = self._declared_options(self._declared_signature(node))
+        signature = self._declared_signature(node)
+        allowed = self._declared_options(signature)
         for named in node.named_args:
             if named.name not in allowed:
                 raise AglTypeError(
@@ -374,14 +360,20 @@ class BuiltinCallChecker:
         """Return the names of *signature*'s defaulted parameters: its named options."""
         return frozenset(param.name for param in signature.params if param.has_default)
 
-    def _register_declared_bound(self, node: CompleteCall, name: str, target: Type) -> None:
+    def _register_declared_bound(
+        self,
+        node: CompleteCall,
+        name: str,
+        target: Type,
+        signature: FunctionSignature | None = None,
+    ) -> None:
         """Check *name*'s declared ``{…}`` constraint block, if any, against *target*.
 
-        A direct call to a generic built-in free function resolves its own
-        declaration the same way a method call resolves the receiver's: by
-        ``node.callee``'s binding, never a copy of the declared signature.
+        *signature* is the resolved declaration of a method call; a direct call to a
+        generic built-in free function resolves its own the same way, by ``node.callee``'s
+        binding, never a copy of the declared signature.
         """
-        sig = self._declared_signature(node)
+        sig = signature or self._declared_signature(node)
         self._ctx._register_trait_obligation(
             sig.constraints,
             {sig.type_params[0]: target},
@@ -760,14 +752,15 @@ class BuiltinCallChecker:
                 expected, self.default_target(BuiltinKind.ASK), node.span, "ask"
             )
         )
-        reject_type_var_target("ask", target_type, node.span)
+        signature = signature or self._declared_signature(node)
+        self._register_declared_bound(node, "ask", target_type, signature)
         self._register_ask_like_obligation(
             node,
             target_type=target_type,
             result_type=target_type,
             kind=BuiltinObligationKind.ASK,
             receiver_type=receiver_type,
-            signature=signature or self._declared_signature(node),
+            signature=signature,
         )
         return target_type
 
@@ -803,7 +796,8 @@ class BuiltinCallChecker:
         agent_request_type = self._resolve_host_record_contract(span=node.span)
         explicit = self._resolve_explicit_target(node, "ask-request")
         target_type: Type = explicit if explicit is not None else TextType()
-        reject_type_var_target("ask-request", target_type, node.span)
+        signature = signature or self._declared_signature(node)
+        self._register_declared_bound(node, "ask-request", target_type, signature)
         # The contract resolved above is threaded through so the coherence walk
         # does not run a second time for this call site.
         self._register_ask_like_obligation(
@@ -812,7 +806,7 @@ class BuiltinCallChecker:
             result_type=agent_request_type,
             kind=BuiltinObligationKind.ASK_REQUEST,
             receiver_type=receiver_type,
-            signature=signature or self._declared_signature(node),
+            signature=signature,
             agent_request_type=agent_request_type,
         )
         return agent_request_type
@@ -936,7 +930,7 @@ class BuiltinCallChecker:
             raise AglTypeError(
                 "Cannot infer a concrete target type for this built-in call.", span=obligation.span
             )
-        reject_unparseable_target(obligation.kind.value, target_type, obligation.span)
+        self._check_codec_name(obligation)
         if obligation.kind is BuiltinObligationKind.EXEC:
             self._finalize_exec(obligation)
         else:
@@ -944,6 +938,8 @@ class BuiltinCallChecker:
 
     def _finalize_ask_like(self, obligation: PendingBuiltinObligation) -> None:
         target_type = obligation.target_type
+        if contains_type_var(target_type):
+            return  # codec, schema and unit form are the forwarded descriptor's
         callee = obligation.kind.value
         if isinstance(target_type, UnitType):
             if obligation.has_parse_shaping_option:
@@ -954,7 +950,7 @@ class BuiltinCallChecker:
                     span=offending_span,
                 )
             return
-        self._record_parsed_contract(obligation, use="an agent output type")
+        self._check_parsed_contract(obligation)
 
     def _warn_noop_parse_error_retries_on_text(self, obligation: PendingBuiltinObligation) -> None:
         """Warn when ``parse-error-retries`` is set on a text target, where it can never fire."""
@@ -975,7 +971,8 @@ class BuiltinCallChecker:
     # --- exec ---
 
     def check_exec(self, node: CompleteCall, *, expected: Type | None) -> Type:
-        allowed = self._declared_options(self._declared_signature(node))
+        signature = self._declared_signature(node)
+        allowed = self._declared_options(signature)
         # Explicit type argument overrides context.
         explicit = self._resolve_explicit_target(node, "exec")
         target_type: Type = (
@@ -985,7 +982,7 @@ class BuiltinCallChecker:
                 expected, self.default_target(BuiltinKind.EXEC), node.span, "exec"
             )
         )
-        reject_type_var_target("exec", target_type, node.span)
+        self._register_declared_bound(node, "exec", target_type, signature)
         named = {na.name: na for na in node.named_args}
         for arg_name, na in named.items():
             if arg_name not in allowed:
@@ -1193,11 +1190,11 @@ class BuiltinCallChecker:
         its contextual/default target logic).
 
         Raises ``AglTypeError`` when more than one type argument is provided
-        (arity error). The ask/ask-request/exec callers apply the
-        type-variable guard (see :func:`reject_type_var_target`) to the
-        *final* target type, covering both the explicit and the
-        contextual/inferred target paths; ``print``, ``render``, ``copy``,
-        and ``shallow-copy`` do not apply that guard, because none of them
+        (arity error). A target built from type variables is accepted only
+        where the callee's declared ``Decodable`` bound holds for it (the
+        ask/ask-request/exec callers register that bound on the *final*
+        target, whether explicit or inferred); ``print``, ``render``,
+        ``copy`` and ``shallow-copy`` have no bound, because none of them
         schema-compile their target — a bare type variable in
         ``copy::[T](v)`` is exactly what makes it work inside a generic
         ``def``.
@@ -1280,10 +1277,20 @@ class BuiltinCallChecker:
         )
         return format_name, strict_json, spans
 
+    def _check_codec_name(self, obligation: PendingBuiltinObligation) -> None:
+        """Reject a literal ``format`` that names no codec, whatever the target."""
+        name = obligation.format_name
+        if name is not None and name not in CODEC_KINDS:
+            raise AglTypeError(
+                f"Unknown codec '{name}' in 'format' option. Known codecs: {sorted(CODEC_KINDS)}.",
+                span=obligation.span,
+            )
+
     def _check_codec(self, obligation: PendingBuiltinObligation) -> None:
         """Validate the call's codec and ``strict-json`` option once the target type is concrete."""
         if obligation.format_name is None:
-            codec_name = self._select_codec(obligation.target_type, obligation.span)
+            # A ``Decodable`` target's kind always has a default codec.
+            codec_name = select_codec(obligation.target_type.kind)
         else:
             codec_name = self._validate_format_option(
                 obligation.format_name, obligation.target_type, obligation.span
@@ -1295,21 +1302,20 @@ class BuiltinCallChecker:
                 span=obligation.strict_json_span(),
             )
 
-    def _record_parsed_contract(
-        self, obligation: PendingBuiltinObligation, *, use: str
-    ) -> OutputContractSpec:
-        """Resolve the codec, validate the schema, and record the parsed output contract."""
+    def _check_parsed_contract(self, obligation: PendingBuiltinObligation) -> None:
+        """Check the codec and options of a call parsing its output into the target.
+
+        The target's wire form and schema are guaranteed by its ``Decodable`` bound.
+        """
         self._check_codec(obligation)
-        check_schema_compilable(self._ctx, obligation.target_type, obligation.span, use=use)
-        spec = OutputContractSpec(obligation.target_type)
-        self._ctx._record_contract_spec(obligation.node_id, spec)
         self._warn_noop_parse_error_retries_on_text(obligation)
-        return spec
 
     def _finalize_exec(self, obligation: PendingBuiltinObligation) -> None:
         if obligation.command is not None:
             check_exec_holes(obligation.command, self._ctx)
         target_type = obligation.target_type
+        if contains_type_var(target_type):
+            return
         if isinstance(target_type, UnitType):
             if obligation.has_parse_shaping_option:
                 option_name, offending_span = obligation.first_parse_option()
@@ -1318,7 +1324,6 @@ class BuiltinCallChecker:
                     "discarded and has no output contract.",
                     span=offending_span,
                 )
-            spec = OutputContractSpec(target_type)
         else:
             # ``ExecResult`` is identified as the type the program's own
             # `builtin record ExecResult` declaration names (see
@@ -1326,7 +1331,7 @@ class BuiltinCallChecker:
             # recognized at its own path rather than the root canonical one.
             exec_result = self.contract_record("ExecResult")
             if target_type != exec_result:
-                self._record_parsed_contract(obligation, use="an exec output type")
+                self._check_parsed_contract(obligation)
                 return
             # ``exec`` will mint an ``ExecResult`` record directly: apply the
             # same host-coherence check as ``ask``/``ask-request`` (currently
@@ -1340,29 +1345,10 @@ class BuiltinCallChecker:
                     "apply only when parsing stdout into a typed value.",
                     span=offending_span,
                 )
-            spec = OutputContractSpec(target_type)
-
-        self._ctx._record_contract_spec(obligation.node_id, spec)
 
     # --- codec helpers ---
 
-    def _select_codec(self, target_type: Type, span: SourceSpan) -> str:
-        codec_name = select_codec(target_type.kind)
-        if codec_name is not None:
-            return codec_name
-        raise AglTypeError(
-            f"No codec supports type '{target_type!r}'. "
-            f"(Type kind '{target_type.kind}' is not handled by any available codec.)",
-            span=span,
-        )
-
     def _validate_format_option(self, format_name: str, target_type: Type, span: SourceSpan) -> str:
-        if format_name not in CODEC_KINDS:
-            known = sorted(CODEC_KINDS)
-            raise AglTypeError(
-                f"Unknown codec '{format_name}' in 'format' option. Known codecs: {known}.",
-                span=span,
-            )
         supported_kinds = CODEC_KINDS[format_name]
         if target_type.kind not in supported_kinds:
             raise AglTypeError(

@@ -652,6 +652,11 @@ def _session_static_signature(kind: BuiltinStaticKind) -> FunctionSignature:
             assert_never(unreachable)
 
 
+_DECODABLE_T: tuple[ConstraintSpec, ...] = (
+    ConstraintSpec(TraitType(BuiltinTrait.DECODABLE.value, (TypeVarType("T"),))),
+)
+
+
 def _ask_signature(name: str) -> FunctionSignature:
     """Return the root signature of ``ask`` or, for any other *name*, ``ask-request``."""
     return FunctionSignature(
@@ -670,6 +675,7 @@ def _ask_signature(name: str) -> FunctionSignature:
         ),
         result=TypeVarType("T") if name == "ask" else BUILTIN_PRELUDE_TYPES["AgentRequest"],
         type_params=("T",),
+        constraints=_DECODABLE_T,
     )
 
 
@@ -741,7 +747,7 @@ def _builtin_function_signature(
                 params=(_std_param("value", TextType()),),
                 result=t,
                 type_params=("T",),
-                constraints=(ConstraintSpec(TraitType(BuiltinTrait.DECODABLE.value, (t,))),),
+                constraints=_DECODABLE_T,
             )
         case "try-parse":
             return FunctionSignature(
@@ -750,7 +756,7 @@ def _builtin_function_signature(
                     name="Result", type_args=(t, BUILTIN_EXCEPTIONS["ValueParseError"])
                 ),
                 type_params=("T",),
-                constraints=(ConstraintSpec(TraitType(BuiltinTrait.DECODABLE.value, (t,))),),
+                constraints=_DECODABLE_T,
             )
         case "resource":
             return FunctionSignature(params=(_std_param("path", TextType()),), result=TextType())
@@ -776,6 +782,7 @@ def _builtin_function_signature(
                 ),
                 result=t,
                 type_params=("T",),
+                constraints=_DECODABLE_T,
             )
         case _:
             return None
@@ -823,7 +830,12 @@ def _builtin_function_signature_alternates(
         return (
             expected,
             replace(expected, params=tuple(p for p in expected.params if p.name != "env")),
-            FunctionSignature(params=(_std_param("prompt", TextType()),), result=TextType()),
+            FunctionSignature(
+                params=(_std_param("prompt", TextType()),),
+                result=TypeVarType("T"),
+                type_params=("T",),
+                constraints=_DECODABLE_T,
+            ),
         )
     if name == "exec":
         return (
@@ -832,6 +844,7 @@ def _builtin_function_signature_alternates(
                 params=(_std_param("command", TextType()),),
                 result=TypeVarType("T"),
                 type_params=("T",),
+                constraints=_DECODABLE_T,
             ),
         )
     if name == "render":
@@ -1081,7 +1094,6 @@ class _Checker:
         self._node_types: dict[int, Type] = {}
         self._module_constants: ModuleConstantBindings | None = None
         self._inference_region: _InferenceRegion | None = None
-        self._contract_specs: dict[int, OutputContractSpec] = {}
         self._target_contract_specs: dict[int, tuple[OutputContractSpec, ...]] = {}
         self._evidence: dict[int, tuple[EvidenceTerm, ...]] = {}
         # The terms recorded so far per occurrence by slot (``_record_evidence``).
@@ -3140,7 +3152,6 @@ class _Checker:
             ("pattern_constructor_owners", self._pattern_constructor_owners),
             ("partial_calls", self._partial_calls),
             ("method_selections", self._method_selections),
-            ("contract_specs", self._contract_specs),
             ("target_contract_specs", self._target_contract_specs),
             ("evidence", self._evidence),
             ("evidence_slots", self._evidence_slots),
@@ -3156,10 +3167,6 @@ class _Checker:
             self._return_extern_targets_stack, region.return_target_lengths, strict=True
         ):
             del targets[start:]
-
-    def _record_contract_spec(self, node_id: int, spec: OutputContractSpec) -> None:
-        self._record_side_table_addition("contract_specs", self._contract_specs, node_id)
-        self._contract_specs[node_id] = spec
 
     def _record_target_contract_specs(
         self, node_id: int, specs: tuple[OutputContractSpec, ...]
@@ -7094,7 +7101,6 @@ class _Checker:
         return CheckedModule(
             resolved=self._resolved,
             node_types=self._node_types,
-            contract_specs=self._contract_specs,
             target_contract_specs=self._target_contract_specs,
             evidence=self._evidence,
             warnings=tuple(warnings),

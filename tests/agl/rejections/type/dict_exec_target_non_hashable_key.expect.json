@@ -2,8 +2,9 @@
   "diagnostic": {
     "line": 2,
     "message_contains": [
-      "exec output type",
-      "not JSON-serializable"
+      "Decodable",
+      "not Hashable",
+      "dict key"
     ]
   }
 }

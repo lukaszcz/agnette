@@ -3353,7 +3353,9 @@ _ASK_REQUEST_FREE_OPTIONS = (
     "  parse-error-retries: int = 0,\n"
     "  sandbox: AgentSandbox = Disabled,\n"
 )
-_ASK_REQUEST_DECL = f"builtin def ask-request[T](\n{_ASK_REQUEST_FREE_OPTIONS}) -> AgentRequest\n"
+_ASK_REQUEST_DECL = (
+    f"builtin def ask-request[T]{{Decodable[T]}}(\n{_ASK_REQUEST_FREE_OPTIONS}) -> AgentRequest\n"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -3777,7 +3779,8 @@ class TestBuiltinIdentityAcrossEntries:
             "scope Stdlib\n"
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin def print[T](value: T) -> unit\n"
-            "builtin def exec[T](command: text) -> T\n"
+            "builtin trait Decodable[A]\n"
+            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
             "end Stdlib\n"
         )
         assert declare.ok, declare.diagnostics
@@ -3801,13 +3804,15 @@ class TestBuiltinIdentityAcrossEntries:
         first = s.eval_entry(
             "scope A\n"
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin def exec[T](command: text) -> T\n"
+            "builtin trait Decodable[A]\n"
+            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
             "end A\n"
         )
         second = s.eval_entry(
             "scope B\n"
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin def exec[T](command: text) -> T\n"
+            "builtin trait Decodable[A]\n"
+            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
             "end B\n"
         )
         assert first.ok, first.diagnostics
@@ -3906,7 +3911,8 @@ class TestBuiltinIdentityAcrossEntries:
         s = open_session(default_stdlib=False)
         declare = s.eval_entry(
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin def exec[T](command: text) -> T\n"
+            "builtin trait Decodable[A]\n"
+            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
             "builtin\nexception Exception\n  @arg-named message: text\n"
             "builtin exception Abort extends Exception\n"
         )
@@ -4130,7 +4136,8 @@ class TestBuiltinIdentityWithStandardLibrary:
         s = open_session(default_stdlib=False)
         declare = s.eval_entry(
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin def exec[T](command: text) -> T\n"
+            "builtin trait Decodable[A]\n"
+            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
         )
         assert declare.ok, declare.diagnostics
 
@@ -4369,6 +4376,7 @@ class TestAgentRequestBuiltinIdentity:
             f"{_OPTION_DECL}"
             f"builtin\nenum Agent\n{_AGENT_VARIANTS}"
             f"builtin\nrecord AgentRequest\n{_AGENT_REQUEST_FIELDS}"
+            "builtin trait Decodable[A]\n"
             f"{_ASK_REQUEST_DECL}"
         )
         assert declare.ok, declare.diagnostics
@@ -4490,6 +4498,7 @@ class TestAgentArgumentBuiltinIdentity:
             f"{_OPTION_DECL}"
             f"builtin\nenum Agent\n{_AGENT_VARIANTS}"
             f"builtin\nrecord AgentRequest\n{_AGENT_REQUEST_FIELDS}"
+            "builtin trait Decodable[A]\n"
             f"{_ASK_REQUEST_DECL}"
         )
         assert declare.ok, declare.diagnostics
@@ -4549,7 +4558,7 @@ class TestAgentArgumentBuiltinIdentity:
         s = open_session()
         declare = s.eval_entry(
             f"scope A\nbuiltin\nenum Agent\n{_AGENT_VARIANTS}"
-            "builtin def Agent::ask-request[T](\n"
+            "builtin def Agent::ask-request[T]{Decodable[T]}(\n"
             "  self,\n"
             f"{_ASK_REQUEST_OPTIONS}"
             ") -> AgentRequest\n"
@@ -5568,7 +5577,8 @@ enum Agent
         session = open_session(default_stdlib=False)
         declared = session.eval_entry(
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin def exec[T](command: text) -> T\n"
+            "builtin trait Decodable[A]\n"
+            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
         )
         assert declared.ok, declared.diagnostics
 

@@ -3,6 +3,7 @@ import std/env::Environ
 import std/errors::Exception
 import std/option::Option
 import std/sandbox::Sandbox
+import std/value::Decodable
 
 builtin
 enum Agent
@@ -54,7 +55,7 @@ exception AgentParseError extends Exception
   Raises `AgentCallError` on invocation failure or `AgentParseError` when parsing fails after the
   configured retries.
 """)
-builtin def ask[T](
+builtin def ask[T]{Decodable[T]}(
   prompt: text,
   agent: Agent = std/config::agent,
   format: text = "",
@@ -70,7 +71,7 @@ builtin def ask[T](
   Raises `AgentCallError` on invocation failure or `AgentParseError` when parsing fails after the
   configured retries.
 """)
-builtin def Agent::ask[T](
+builtin def Agent::ask[T]{Decodable[T]}(
   self,
   prompt: text,
   format: text = "",
@@ -81,7 +82,7 @@ builtin def Agent::ask[T](
 ) -> T
 
 @doc("Build an agent request for the requested response type without invoking the agent.")
-builtin def Agent::ask-request[T](
+builtin def Agent::ask-request[T]{Decodable[T]}(
   self,
   prompt: text,
   format: text = "",
@@ -91,7 +92,7 @@ builtin def Agent::ask-request[T](
 ) -> AgentRequest
 
 @doc("Build an agent request for the requested response type without invoking the agent.")
-builtin def ask-request[T](
+builtin def ask-request[T]{Decodable[T]}(
   prompt: text,
   agent: Agent = std/config::agent,
   format: text = "",

@@ -617,13 +617,11 @@ own type and calls are unchanged; evidence that cannot be built (a composed targ
 with no wire form) raises at creation, not at the first call. A lambda inside the
 generic body captures the enclosing bound it uses.
 
-Evaluation follows the written text left to right, and the evidence belongs to the
-callee. A dot or leading-dot method call writes the receiver before the method, so
-it evaluates the receiver, then the evidence, then the arguments. A qualified call
-(`Shelf::read-as(shelf(), "[]")`) writes the receiver as an ordinary argument, so it
-evaluates the callee, then the evidence, then the written arguments, receiver
-included. Evidence that cannot be built raises before any of those arguments is
-evaluated.
+The evidence belongs to the callee: it is evaluated after the callee and, for a dot or
+leading-dot method call, after the receiver, and before any argument. Evidence that
+cannot be built raises before any argument is evaluated. A qualified call's receiver
+(`Shelf::read-as(shelf(), "[]")`) is an ordinary argument. Traits do not change the
+order in which arguments are evaluated.
 
 ## Calling functions
 

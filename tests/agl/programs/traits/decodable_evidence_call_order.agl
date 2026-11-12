@@ -1,8 +1,8 @@
-# Evaluation follows the written text left to right, and the evidence belongs to the callee: a
-# dot call writes the receiver before the method (receiver, evidence, arguments), a qualified call
-# writes it as an ordinary argument (callee, evidence, arguments with the receiver first).
-# Evidence with no wire form (an array of `unit`) raises `TypeError` at that point, so only the
-# operands that precede it have printed.
+# The evidence belongs to the callee: it evaluates after the callee and, for a dot call, after the
+# receiver, and before any argument; a qualified call's receiver is an ordinary argument. Evidence
+# with no wire form (an array of `unit`) raises `TypeError` before any argument is evaluated. The
+# built-in `ask`, `ask-request`, `exec` and `parse` follow the same rule, and a built-in call
+# evaluates all its operands before its call-time option checks.
 record Shelf[T]
   label: text
 
@@ -13,6 +13,18 @@ def Shelf::read-as[E, R]{Decodable[R]}(self, source: text) -> R = parse(source)
 def say(word: text) -> text =
   print("arg " ++ word)
   word
+
+def agent-of(label: text) -> Agent =
+  print("agent " ++ label)
+  AgentCommand("reviewer")
+
+def session-of(label: text) -> Session =
+  print("session " ++ label)
+  Session::open(AgentCommand("reviewer"))
+
+def tick() -> int =
+  print("retries")
+  0
 
 def shelf-of[T](label: text) -> Shelf[T] =
   print("receiver")
@@ -28,14 +40,36 @@ def go[T]{Decodable[T]}(mode: text) -> unit =
     | mode == "qualified" =>
         let out: array[array[T]] = Shelf::read-as(shelf-of::[T]("l"), say("[[1]]"))
         print(out)
+    | mode == "free-ask" =>
+        print(ask::[array[T]](say("prompt"), agent = AgentCommand("reviewer")))
+    | mode == "agent-ask" => print(agent-of("agent").ask::[array[T]](say("prompt")))
+    | mode == "qualified-ask" =>
+        print(Agent::ask::[array[T]](agent-of("agent"), say("prompt")))
+    | mode == "qualified-session-ask" =>
+        print(Session::ask::[array[T]](session-of("session"), say("prompt")))
+    | mode == "session-ask" => print(session-of("session").ask::[array[T]](say("prompt")))
+    | mode == "free-request" =>
+        print(ask-request::[array[T]](say("prompt"), agent = AgentCommand("reviewer")).prompt)
+    | mode == "agent-request" =>
+        print(agent-of("agent").ask-request::[array[T]](say("prompt")).prompt)
+    | mode == "exec" => print(exec::[array[T]](say("cmd")))
+    | mode == "parse" => print(parse::[array[T]](say("[1]")))
     | else =>
         let f: (text) -> array[array[T]] = shelf-of::[T]("l").read-as
         print(f(say("1")))
 
+def run[T]{Decodable[T]}(mode: text) -> unit =
+  if
+    | mode == "exec-options" => print(exec::[T]("cmd", format = "json", parse-error-retries = tick()))
+    | else => print(ask::[T]("p", format = "json", parse-error-retries = tick()))
+
 program def main(mode: text, wire: bool) -> unit =
   try
     if
+      | mode == "exec-options" or mode == "ask-options" => run::[unit](mode)
       | wire => go::[int](mode)
       | else => go::[unit](mode)
   catch TypeError =>
     print("TypeError")
+  catch RangeError =>
+    print("RangeError")

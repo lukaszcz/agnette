@@ -5,8 +5,7 @@
 - The variable → Type binding table derived from the scope side tables.
 
 ``CheckedModule`` is the frozen output of the type-checking pass.
-``OutputContractSpec`` records the statically derived target type per
-``AgentCall`` node.
+``OutputContractSpec`` records the statically derived target type per extern target.
 ``AglTypeError`` is the fatal type error raised by the checker.
 ``EnvironmentFacts`` is the replayable journal of a ``TypeEnvironment``'s own facts.
 ``CheckedModuleImage`` is a data-only ``CheckedModule`` for cache persistence;
@@ -374,20 +373,18 @@ class OwnerMember(NamedTuple):
 
 
 # ---------------------------------------------------------------------------
-# OutputContractSpec — per-call contract descriptor
+# OutputContractSpec — per-target contract descriptor
 # ---------------------------------------------------------------------------
 
 
 @_pickles_by_name
 @dataclass(frozen=True, slots=True)
 class OutputContractSpec(_Record):
-    """Statically derived output contract for one ``ask``/``exec`` call, or for one
-    target parameter of a type-directed extern occurrence.
+    """Statically derived output contract for one target parameter of a type-directed
+    extern occurrence.
 
     ``target_type``
-        The resolved semantic type the output will be parsed into. Lowering
-        derives the codec and the structured-``exec`` flag from it (see
-        ``lower.descriptors``).
+        The resolved semantic type the output is parsed into.
     """
 
     target_type: Type
@@ -523,10 +520,6 @@ class CheckedModule(_Record):
     ``node_types``
         Maps ``node_id`` → resolved ``Type`` for every expression node that
         was type-checked.  Statement nodes are not entered here.
-    ``contract_specs``
-        Maps the call-site node id → ``OutputContractSpec`` for ``ask``/``ask-request``/
-        ``exec`` calls. A unit ``exec`` records codec ``"none"``; a unit ``ask`` records
-        nothing.
     ``target_contract_specs``
         Maps the node id of each type-directed extern occurrence (call,
         reference, method projection, partial application) → one
@@ -604,7 +597,6 @@ class CheckedModule(_Record):
 
     resolved: ModuleResolution
     node_types: dict[int, Type]
-    contract_specs: dict[int, OutputContractSpec]
     warnings: tuple[Diagnostic, ...]
     type_env: TypeEnvironment
     function_signatures: dict[str, FunctionSignature]
@@ -702,7 +694,6 @@ def _assert_checked_types_closed(types: Iterable[Type], *, owner: str) -> None:
 def assert_checked_output_closed(
     *,
     node_types: Mapping[int, Type],
-    contract_specs: Mapping[int, OutputContractSpec],
     target_contract_specs: Mapping[int, tuple[OutputContractSpec, ...]],
     evidence: Mapping[int, tuple[EvidenceTerm, ...]],
     function_signatures: Mapping[str, FunctionSignature],
@@ -724,7 +715,6 @@ def assert_checked_output_closed(
     _assert_checked_types_closed(
         (
             *node_types.values(),
-            *(spec.target_type for spec in contract_specs.values()),
             *(spec.target_type for specs in target_contract_specs.values() for spec in specs),
             *(
                 term.type
@@ -754,7 +744,6 @@ def _assert_checked_module_annotations_closed(checked: CheckedModule) -> None:
     """Validate type-bearing annotations independently of environment sealing."""
     assert_checked_output_closed(
         node_types=checked.node_types,
-        contract_specs=checked.contract_specs,
         target_contract_specs=checked.target_contract_specs,
         evidence=checked.evidence,
         function_signatures=checked.function_signatures,
@@ -1027,7 +1016,6 @@ class CheckedModuleImage(_Record):
     """
 
     node_types: dict[int, Type]
-    contract_specs: dict[int, OutputContractSpec]
     warnings: tuple[Diagnostic, ...]
     function_signatures: dict[str, FunctionSignature]
     cast_specs: dict[int, CastSpec]

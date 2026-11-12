@@ -1,0 +1,4 @@
+def fetch[T](agent: Agent, prompt: text) -> array[T] = agent.ask(prompt)
+
+program def main() -> unit =
+  print(fetch::[int](AgentCommand("a"), "n"))

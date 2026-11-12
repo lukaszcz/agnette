@@ -1,0 +1,125 @@
+# `ask`, `ask-request`, session asks and `exec` accept a `Decodable`-bounded target: the bound
+# carries the target's descriptor, so a generic call parses, retries and shapes its output
+# exactly as the same call at the concrete instantiation does.
+record Item
+  name: text
+  qty: int
+
+def ask-as[T]{Decodable[T]}(prompt: text, agent: Agent) -> T = ask(prompt, agent = agent)
+
+def ask-explicit[T]{Decodable[T]}(prompt: text, agent: Agent) -> T =
+  ask::[T](prompt, agent = agent)
+
+def ask-array[T]{Decodable[T]}(prompt: text, agent: Agent) -> array[T] = ask(prompt, agent = agent)
+
+def ask-dict[V]{Decodable[V]}(prompt: text, agent: Agent) -> dict[text, V] =
+  ask(prompt, agent = agent)
+
+def method-ask[T]{Decodable[T]}(agent: Agent, prompt: text) -> T = agent.ask(prompt)
+
+def session-ask[T]{Decodable[T]}(session: Session, prompt: text) -> T = session.ask(prompt)
+
+def session-ask-array[T]{Decodable[T]}(session: Session, prompt: text) -> array[T] =
+  session.ask(prompt)
+
+def session-ask-dict[V]{Decodable[V]}(session: Session, prompt: text) -> dict[text, V] =
+  session.ask(prompt)
+
+def session-retrying[T]{Decodable[T]}(session: Session, prompt: text, retries: int) -> T =
+  session.ask(prompt, parse-error-retries = retries)
+
+def request-for[T]{Decodable[T]}(agent: Agent, prompt: text) -> AgentRequest =
+  agent.ask-request::[T](prompt)
+
+def request-retrying[T]{Decodable[T]}(agent: Agent, prompt: text, retries: int) -> AgentRequest =
+  agent.ask-request::[T](prompt, parse-error-retries = retries)
+
+def free-request-for[T]{Decodable[T]}(agent: Agent, prompt: text) -> AgentRequest =
+  ask-request::[T](prompt, agent = agent)
+
+def run[T]{Decodable[T]}(command: text) -> T = exec(command)
+
+def run-array[T]{Decodable[T]}(command: text) -> array[T] = exec(command)
+
+def run-dict[V]{Decodable[V]}(command: text) -> dict[text, V] = exec(command)
+
+def run-retrying[T]{Decodable[T]}(command: text, retries: int) -> T =
+  exec(command, parse-error-retries = retries)
+
+def retrying[T]{Decodable[T]}(prompt: text, agent: Agent, retries: int) -> T =
+  ask(prompt, agent = agent, parse-error-retries = retries)
+
+def layered[T]{Decodable[T]}(prompt: text, agent: Agent) -> array[T] = ask-array(prompt, agent)
+
+def with-format[T]{Decodable[T]}(prompt: text, agent: Agent, fmt: text, strict: bool) -> T =
+  ask(prompt, agent = agent, format = fmt, strict-json = strict)
+
+def run-with-format[T]{Decodable[T]}(command: text, fmt: text) -> T = exec(command, format = fmt)
+
+program def main(mode: text) -> unit =
+  let reviewer: Agent = AgentCommand("reviewer")
+  if
+    | mode == "ask-int" => print(ask-as::[int]("n", reviewer) + 1)
+    | mode == "ask-explicit" => print(ask-explicit::[text]("t", reviewer))
+    | mode == "ask-record" =>
+        let item: Item = ask-as("item", reviewer)
+        print(item.name)
+    | mode == "ask-array" => print(ask-array::[Item]("items", reviewer).map(fn i => i.qty))
+    | mode == "ask-dict" => print(ask-dict::[int]("d", reviewer))
+    | mode == "method" => print(method-ask::[int](reviewer, "m") + 1)
+    | mode == "session" =>
+        let session = Session::open(reviewer)
+        print(session-ask::[Item](session, "s").qty)
+    | mode == "session-array" =>
+        let session = Session::open(reviewer)
+        print(session-ask-array::[int](session, "s"))
+    | mode == "session-dict" =>
+        let session = Session::open(reviewer)
+        print(session-ask-dict::[int](session, "s"))
+    | mode == "session-unit" =>
+        let session = Session::open(reviewer)
+        session-retrying::[unit](session, "notify", 3)
+    | mode == "session-unit-negative" =>
+        let session = Session::open(reviewer)
+        session-retrying::[unit](session, "notify", -1)
+    | mode == "request-dict" =>
+        let request = request-for::[dict[text, int]](reviewer, "r")
+        print(request.target-type)
+        print(request.json-schema)
+    | mode == "request-unit" => print(request-retrying::[unit](reviewer, "notify", 3).target-type)
+    | mode == "request-unit-negative" => print(request-retrying::[unit](reviewer, "n", -1).prompt)
+    | mode == "request" =>
+        let request = request-for::[array[int]](reviewer, "r")
+        print(request.target-type)
+        print(request.json-schema)
+    | mode == "free-request" => print(free-request-for::[int](reviewer, "r").prompt)
+    | mode == "exec-int" => print(run::[int]("echo 4") + 1)
+    | mode == "exec-record" => print(run::[Item]("item").name)
+    | mode == "exec-array" => print(run-array::[Item]("items").map(fn i => i.name))
+    | mode == "exec-dict" => print(run-dict::[int]("dict"))
+    | mode == "exec-text" => print(run::[text]("echo hi"))
+    | mode == "exec-result" =>
+        let result = run::[ExecResult]("make")
+        print(result.exit-code)
+        print(result.stdout)
+        print(result.stderr)
+    | mode == "ask-unit" => run-ask-unit(reviewer, 3)
+    | mode == "ask-unit-negative" => run-ask-unit(reviewer, -1)
+    | mode == "exec-unit" => run::[unit]("true")
+    | mode == "exec-unit-retries" => run-retrying::[unit]("true", 3)
+    | mode == "exec-unit-negative" => run-retrying::[unit]("true", -1)
+    | mode == "exec-result-format" =>
+        print(run-with-format::[ExecResult]("make", "json").exit-code)
+    | mode == "exec-unit-format" => run-with-format::[unit]("true", "json")
+    | mode == "retry" => print(retrying::[int]("n", reviewer, 2))
+    | mode == "retry-record" => print(retrying::[Item]("n", reviewer, 1).name)
+    | mode == "retry-negative" => print(retrying::[int]("n", reviewer, -1))
+    | mode == "layered" => print(layered::[int]("l", reviewer))
+    | mode == "format-match" => print(with-format::[int]("f", reviewer, "json", false))
+    | mode == "format-mismatch" => print(with-format::[int]("f", reviewer, "yaml", false))
+    | mode == "strict-text" => print(with-format::[text]("f", reviewer, "", true))
+    | mode == "strict-unit" => print(with-format::[unit]("f", reviewer, "", true))
+    | mode == "exec-format" => print(run-with-format::[int]("echo 1", "yaml"))
+    | else => raise Abort(message = "unknown mode " ++ mode)
+
+def run-ask-unit(agent: Agent, retries: int) -> unit = retrying::[unit]("notify", agent, retries)

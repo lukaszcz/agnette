@@ -40,7 +40,12 @@ from agnette.agl.typecheck.program import check_program
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import agl_roots, run_inline_code
 from tests._process_helpers import FakeShell
-from tests.agl.module_graph import load_graph, resolve_and_check_inline_entry, resolve_inline_entry
+from tests.agl.module_graph import (
+    decodable_targets,
+    load_graph,
+    resolve_and_check_inline_entry,
+    resolve_inline_entry,
+)
 
 _ROOTS = agl_roots()
 _STD_DIR = Path(__file__).resolve().parents[1] / "packages" / "stdlib" / "src"
@@ -201,7 +206,10 @@ def test_scoped_render_declaration_with_options_accepts_them() -> None:
 
 def test_scoped_exec_declaration_without_options_rejects_them() -> None:
     with pytest.raises(AglTypeError):
-        _check("scope H\n  builtin def exec[T](command: text) -> T\nend H\n" + _EXEC_WITH_OPTIONS)
+        _check(
+            "scope H\n  builtin def exec[T]{Decodable[T]}(command: text) -> T\nend H\n"
+            + _EXEC_WITH_OPTIONS
+        )
 
 
 def test_scoped_exec_declaration_with_options_accepts_them() -> None:
@@ -210,7 +218,7 @@ def test_scoped_exec_declaration_with_options_accepts_them() -> None:
         "import std/path::path\n"
         "\n"
         "scope H\n"
-        "  builtin def exec[T](\n"
+        "  builtin def exec[T]{Decodable[T]}(\n"
         "    command: text,\n"
         "    env: Environ = std/env::environ,\n"
         "    cwd: Option[path] = None,\n"
@@ -264,7 +272,7 @@ _OMITTED_AND_DEFAULT_OPTIONS = [
 def test_passing_a_declared_default_option_equals_omitting_it(omitted: str, defaulted: str) -> None:
     def specs(call: str) -> list[object]:
         checked = resolve_and_check_inline_entry(f"let r = {call}\n()\n")
-        return list(checked.contract_specs.values())
+        return list(decodable_targets(checked).values())
 
     assert specs(defaulted) == specs(omitted)
 

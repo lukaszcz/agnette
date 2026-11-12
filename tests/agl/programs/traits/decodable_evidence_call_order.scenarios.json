@@ -1,18 +1,360 @@
 {
   "scenarios": [
-    {"name": "direct_call_evidence_precedes_arguments",
-     "params": {"mode": "direct", "wire": false}, "expect": {"stdout": "TypeError\n"}},
-    {"name": "partial_application_evidence_precedes_written_arguments",
-     "params": {"mode": "partial", "wire": false}, "expect": {"stdout": "TypeError\n"}},
-    {"name": "method_call_receiver_precedes_evidence",
-     "params": {"mode": "method", "wire": false}, "expect": {"stdout": "receiver\nTypeError\n"}},
-    {"name": "bound_method_receiver_precedes_evidence",
-     "params": {"mode": "bound", "wire": false}, "expect": {"stdout": "receiver\nTypeError\n"}},
-    {"name": "qualified_call_evidence_precedes_receiver_argument",
-     "params": {"mode": "qualified", "wire": false}, "expect": {"stdout": "TypeError\n"}},
-    {"name": "method_call_with_a_wire_form",
-     "params": {"mode": "method", "wire": true}, "expect": {"stdout": "receiver\narg [[1]]\n[[1]]\n"}},
-    {"name": "qualified_call_with_a_wire_form",
-     "params": {"mode": "qualified", "wire": true}, "expect": {"stdout": "receiver\narg [[1]]\n[[1]]\n"}}
+    {
+      "name": "direct_call_evidence_precedes_arguments",
+      "params": {
+        "mode": "direct",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "TypeError\n"
+      }
+    },
+    {
+      "name": "partial_application_evidence_precedes_written_arguments",
+      "params": {
+        "mode": "partial",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "TypeError\n"
+      }
+    },
+    {
+      "name": "method_call_receiver_precedes_evidence",
+      "params": {
+        "mode": "method",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "receiver\nTypeError\n"
+      }
+    },
+    {
+      "name": "bound_method_receiver_precedes_evidence",
+      "params": {
+        "mode": "bound",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "receiver\nTypeError\n"
+      }
+    },
+    {
+      "name": "qualified_call_evidence_precedes_arguments",
+      "params": {
+        "mode": "qualified",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "TypeError\n"
+      }
+    },
+    {
+      "name": "method_call_with_a_wire_form",
+      "params": {
+        "mode": "method",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "receiver\narg [[1]]\n[[1]]\n"
+      }
+    },
+    {
+      "name": "qualified_call_with_a_wire_form",
+      "params": {
+        "mode": "qualified",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "receiver\narg [[1]]\n[[1]]\n"
+      }
+    },
+    {
+      "name": "free_ask_evidence_precedes_arguments",
+      "params": {
+        "mode": "free-ask",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "TypeError\n",
+        "calls": {
+          "reviewer": 0
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "free_ask_with_a_wire_form",
+      "params": {
+        "mode": "free-ask",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "arg prompt\n[1]\n",
+        "calls": {
+          "reviewer": 1
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "agent_ask_receiver_precedes_evidence",
+      "params": {
+        "mode": "agent-ask",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "agent agent\nTypeError\n",
+        "calls": {
+          "reviewer": 0
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "agent_ask_with_a_wire_form",
+      "params": {
+        "mode": "agent-ask",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "agent agent\narg prompt\n[1]\n",
+        "calls": {
+          "reviewer": 1
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "qualified_ask_evidence_precedes_receiver_argument",
+      "params": {
+        "mode": "qualified-ask",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "TypeError\n",
+        "calls": {
+          "reviewer": 0
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "qualified_ask_with_a_wire_form",
+      "params": {
+        "mode": "qualified-ask",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "agent agent\narg prompt\n[1]\n",
+        "calls": {
+          "reviewer": 1
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "session_ask_receiver_precedes_evidence",
+      "params": {
+        "mode": "session-ask",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "session session\nTypeError\n",
+        "calls": {
+          "reviewer": 0
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "qualified_session_ask_evidence_precedes_receiver_argument",
+      "params": {
+        "mode": "qualified-session-ask",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "TypeError\n",
+        "calls": {
+          "reviewer": 0
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "qualified_session_ask_with_a_wire_form",
+      "params": {
+        "mode": "qualified-session-ask",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "session session\narg prompt\n[1]\n",
+        "calls": {
+          "reviewer": 1
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "session_ask_with_a_wire_form",
+      "params": {
+        "mode": "session-ask",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "session session\narg prompt\n[1]\n",
+        "calls": {
+          "reviewer": 1
+        }
+      },
+      "agents": {
+        "reviewer": [
+          "[1]"
+        ]
+      }
+    },
+    {
+      "name": "free_ask_request_evidence_precedes_arguments",
+      "params": {
+        "mode": "free-request",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "TypeError\n"
+      }
+    },
+    {
+      "name": "free_ask_request_with_a_wire_form",
+      "params": {
+        "mode": "free-request",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "arg prompt\nprompt\n"
+      }
+    },
+    {
+      "name": "agent_ask_request_receiver_precedes_evidence",
+      "params": {
+        "mode": "agent-request",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "agent agent\nTypeError\n"
+      }
+    },
+    {
+      "name": "agent_ask_request_with_a_wire_form",
+      "params": {
+        "mode": "agent-request",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "agent agent\narg prompt\nprompt\n"
+      }
+    },
+    {
+      "name": "exec_evidence_precedes_arguments",
+      "params": {
+        "mode": "exec",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "TypeError\n"
+      }
+    },
+    {
+      "name": "exec_with_a_wire_form",
+      "params": {
+        "mode": "exec",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "arg cmd\n[1]\n"
+      },
+      "shell": [
+        {
+          "command": "cmd",
+          "stdout": "[1]"
+        }
+      ]
+    },
+    {
+      "name": "parse_evidence_precedes_argument",
+      "params": {
+        "mode": "parse",
+        "wire": false
+      },
+      "expect": {
+        "stdout": "TypeError\n"
+      }
+    },
+    {
+      "name": "parse_with_a_wire_form",
+      "params": {
+        "mode": "parse",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "arg [1]\n[1]\n"
+      }
+    },
+    {
+      "name": "exec_operands_evaluate_before_option_checks",
+      "params": {
+        "mode": "exec-options",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "retries\nRangeError\n"
+      }
+    },
+    {
+      "name": "ask_operands_evaluate_before_option_checks",
+      "params": {
+        "mode": "ask-options",
+        "wire": true
+      },
+      "expect": {
+        "stdout": "retries\nRangeError\n"
+      }
+    }
   ]
 }

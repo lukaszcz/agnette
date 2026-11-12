@@ -41,6 +41,7 @@ from agnette.agl.scope.symbols import (
     UnknownQualifierError,
 )
 from agnette.agl.scope.symbols import ModuleResolution as _ModuleResolution
+from agnette.agl.semantics.evidence import DecodableEv
 from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_TYPE_DEFS,
     MethodDef,
@@ -136,7 +137,6 @@ from agnette.agl.typecheck.env import (
     CheckedModuleImage,
     FunctionSignature,
     GenericTypeDef,
-    OutputContractSpec,
     ParamSpec,
     PartialCallSpec,
     TypeEnvironment,
@@ -158,6 +158,7 @@ from tests._agl_helpers import (
 from tests.agl import module_graph
 from tests.agl.module_graph import (
     check_resolved,
+    decodable_targets,
     resolve_and_check_entry,
     resolve_and_check_inline_entry,
     resolve_and_check_repl_entry,
@@ -243,9 +244,9 @@ def _expected_type(checked: CheckedModule, expected: Type | str) -> Type | None:
     return declared.handle() if declared is not None else checked.type_env.get_type(expected)
 
 
-def _sole_contract_node_id(checked: CheckedModule) -> int:
-    """Return the single node id carrying a contract spec, for single-call snippets."""
-    (node_id,) = checked.contract_specs.keys()
+def _sole_evidence_node_id(checked: CheckedModule) -> int:
+    """Return the sole node id carrying Decodable evidence, for single-call snippets."""
+    (node_id,) = decodable_targets(checked)
     return node_id
 
 
@@ -258,12 +259,8 @@ def assert_builtin_call_type_parity(
 
     def selected_builtin_behavior(checked: CheckedModule) -> tuple[object, ...]:
         return tuple(
-            (
-                spec.target_type,
-                checked.node_types[node_id],
-                spec,
-            )
-            for node_id, spec in checked.contract_specs.items()
+            (target, checked.node_types[node_id])
+            for node_id, target in decodable_targets(checked).items()
         )
 
     assert selected_builtin_behavior(sugared_checked) == selected_builtin_behavior(call_checked)
@@ -1124,7 +1121,7 @@ class TestCheckedOutputClosure:
             "node",
             "binding_environment",
             "direct_call_parameters",
-            "contract",
+            "evidence",
             "cast",
             "signature_parameter",
             "signature",
@@ -1153,14 +1150,11 @@ class TestCheckedOutputClosure:
                 },
             )
             checked = replace(checked, argument_bindings=bindings)
-        elif category == "contract":
-            node_id, spec = next(iter(checked.contract_specs.items()))
+        elif category == "evidence":
+            node_id = next(iter(decodable_targets(checked)))
             checked = replace(
                 checked,
-                contract_specs={
-                    **checked.contract_specs,
-                    node_id: replace(spec, target_type=flexible),
-                },
+                evidence={**checked.evidence, node_id: (DecodableEv(flexible),)},
             )
         elif category == "cast":
             node_id, spec = next(iter(checked.cast_specs.items()))
@@ -1865,8 +1859,8 @@ class TestScopedBuiltinTypes:
         carries that region's scope path and must validate against the
         canonical (path-``()``) signature once re-rooted."""
         r = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin def exec[T](command: text) -> T\nend A\n()\n",
+            f"scope A\nbuiltin trait Decodable[A]\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+            "builtin def exec[T]{Decodable[T]}(command: text) -> T\nend A\n()\n",
             default_stdlib=False,
         )
         assert r.resolved.program is not None
@@ -1910,7 +1904,8 @@ class TestScopedBuiltinTypes:
             '    | AgentClaude(model: text = "", thinking: text = "")\n'
             '    | AgentCodex(model: text = "", thinking: text = "")\n'
             '    | AgentPi(provider: text = "", model: text = "", thinking: text = "")\n'
-            "  builtin def Agent::ask[T](\n"
+            "  builtin trait Decodable[A]\n"
+            "  builtin def Agent::ask[T]{Decodable[T]}(\n"
             "    self,\n"
             "    prompt: text,\n"
             '    format: text = "",\n'
@@ -1942,7 +1937,8 @@ class TestScopedBuiltinTypes:
         err = reject_type(
             f"scope A\nbuiltin enum Agent\n{_AGENT_VARIANTS_TC}end A\n"
             "scope B\n"
-            "  builtin def ask[T](\n"
+            "  builtin trait Decodable[A]\n"
+            "  builtin def ask[T]{Decodable[T]}(\n"
             "    prompt: text,\n"
             '    agent: A::Agent = A::Agent::AgentCommand("x"),\n'
             '    format: text = "",\n'
@@ -2550,7 +2546,7 @@ class TestUnitPropagation:
         call = r.resolved.program.body.items[0]
         assert isinstance(call, Call)
         assert r.node_types[call.node_id] == UnitType()
-        assert call.node_id not in r.contract_specs
+        assert decodable_targets(r)[call.node_id] == UnitType()
 
 
 # ---------------------------------------------------------------------------
@@ -2705,8 +2701,7 @@ class TestAsk:
         r = resolve_and_check_repl_entry('ask("hello")')
         call = r.resolved.program.body.items[0]
         assert isinstance(call, Call)
-        spec = r.contract_specs[call.node_id]
-        assert spec.target_type == TextType()
+        assert decodable_targets(r)[call.node_id] == TextType()
 
     def test_ask_with_annotation_int(self) -> None:
         # block must end with trailing expr
@@ -2715,14 +2710,13 @@ class TestAsk:
         assert isinstance(decl, LetDecl)
         call = decl.value
         assert isinstance(call, Call)
-        spec = r.contract_specs[call.node_id]
-        assert spec.target_type == IntType()
+        assert decodable_targets(r)[call.node_id] == IntType()
 
-    def test_ask_with_unit_target_has_no_contract(self) -> None:
+    def test_ask_with_unit_target_carries_unit_evidence(self) -> None:
         r = resolve_and_check_repl_entry('let result: unit = ask("Q")\nresult')
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        assert decl.value.node_id not in r.contract_specs
+        assert decodable_targets(r)[decl.value.node_id] == UnitType()
         assert r.node_types[decl.value.node_id] == UnitType()
 
     @pytest.mark.parametrize("binder", ("let", "var"))
@@ -2756,7 +2750,7 @@ class TestAsk:
         r = resolve_and_check_repl_entry('let n: int = ask("Q", format = "json")\nn')
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        assert r.contract_specs[decl.value.node_id].target_type == IntType()
+        assert decodable_targets(r)[decl.value.node_id] == IntType()
 
     def test_ask_strict_json_true(self) -> None:
         r = resolve_and_check_repl_entry(
@@ -2764,7 +2758,7 @@ class TestAsk:
         )
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        assert r.contract_specs[decl.value.node_id].target_type == IntType()
+        assert decodable_targets(r)[decl.value.node_id] == IntType()
 
     def test_ask_strict_json_without_json_codec_raises(self) -> None:
         err = reject_type('let x = ask("Q", strict-json = true)\nx')
@@ -2798,7 +2792,7 @@ class TestAsk:
 
     def test_ask_function_target_rejected(self) -> None:
         err = reject_type('let f: (int) -> int = ask("Q")\nf(1)')
-        assert "function" in str(err).lower() or "agent" in str(err).lower()
+        assert "decodable" in str(err).lower() and "no json representation" in str(err).lower()
 
     def test_ask_agent_target_rejected(self) -> None:
         err = reject_type('let a: agent = ask("Q")\na')
@@ -2812,8 +2806,7 @@ class TestAsk:
         r = resolve_and_check_repl_entry('record R\n  x: int\nlet r: R = ask("Q")\nr')
         decl = r.resolved.program.body.items[1]
         assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.target_type == r.type_env.get_type("R")
+        assert decodable_targets(r)[decl.value.node_id] == r.type_env.get_type("R")
 
 
 # ---------------------------------------------------------------------------
@@ -2841,7 +2834,7 @@ class TestAskCodecOptions:
         )
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        assert r.contract_specs[decl.value.node_id].target_type == IntType()
+        assert decodable_targets(r)[decl.value.node_id] == IntType()
 
 
 # ---------------------------------------------------------------------------
@@ -2856,8 +2849,7 @@ class TestAskRequest:
         r = resolve_and_check_repl_entry('ask-request("Q")')
         call = r.resolved.program.body.items[0]
         assert isinstance(call, Call)
-        spec = r.contract_specs[call.node_id]
-        assert spec.target_type == TextType()
+        assert decodable_targets(r)[call.node_id] == TextType()
 
     def test_returns_agent_request_type(self) -> None:
         r = resolve_and_check_repl_entry('let r: AgentRequest = ask-request("Q")\nr')
@@ -2908,8 +2900,7 @@ class TestAskRequest:
         r = resolve_and_check_repl_entry('ask-request::[int]("Q")')
         call = r.resolved.program.body.items[0]
         assert isinstance(call, Call)
-        spec = r.contract_specs[call.node_id]
-        assert spec.target_type == IntType()
+        assert decodable_targets(r)[call.node_id] == IntType()
 
     def test_type_argument_leaves_the_result_type_alone(self) -> None:
         r = resolve_and_check_repl_entry('let r: AgentRequest = ask-request::[int]("Q")\nr')
@@ -2921,13 +2912,12 @@ class TestAskRequest:
 
     def test_typed_call_site_contract(self) -> None:
         r = resolve_and_check_repl_entry('ask-request::[int]("Q")')
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == IntType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == IntType()
 
     def test_call_site_contract(self) -> None:
         r = resolve_and_check_repl_entry('ask-request("Q")')
-        assert len(r.contract_specs) == 1
-        spec = r.contract_specs[_sole_contract_node_id(r)]
-        assert spec.target_type == TextType()
+        assert len(decodable_targets(r)) == 1
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_resolves_agent_request_contract_exactly_once(self) -> None:
         """A single ``ask-request`` call site must not pay the ``AgentRequest``
@@ -3039,27 +3029,26 @@ class TestExec:
         r = resolve_and_check_repl_entry('let x = exec("ls")\nx')
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        assert r.contract_specs[decl.value.node_id].target_type == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[decl.value.node_id] == _expected_type(r, "ExecResult")
 
     def test_exec_with_text_annotation(self) -> None:
         r = resolve_and_check_repl_entry('let x: text = exec("ls")\nx')
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        spec = r.contract_specs[decl.value.node_id]
-        assert spec.target_type == TextType()
+        assert decodable_targets(r)[decl.value.node_id] == TextType()
 
     def test_non_final_exec_uses_non_structured_unit_contract(self) -> None:
         r = resolve_and_check_repl_entry('exec("ls")\n()')
         call = r.resolved.program.body.items[0]
         assert isinstance(call, Call)
-        assert r.contract_specs[call.node_id] == OutputContractSpec(UnitType())
+        assert decodable_targets(r)[call.node_id] == UnitType()
 
     def test_non_final_exec_rejects_parse_options(self) -> None:
         reject_type('exec("ls", parse-error-retries = 0)\n()')
 
     def test_exec_function_target_rejected(self) -> None:
         err = reject_type('let f: (int) -> int = exec("ls")\nf(1)')
-        assert "function" in str(err).lower() or "agent" in str(err).lower()
+        assert "decodable" in str(err).lower() and "no json representation" in str(err).lower()
 
     def test_exec_no_command_raises(self) -> None:
         err = reject_type("exec()")
@@ -3069,7 +3058,7 @@ class TestExec:
         r = resolve_and_check_repl_entry('let n: int = exec("ls", format = "json")\nn')
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        assert r.contract_specs[decl.value.node_id].target_type == IntType()
+        assert decodable_targets(r)[decl.value.node_id] == IntType()
 
     def test_exec_strict_json(self) -> None:
         r = resolve_and_check_repl_entry(
@@ -3077,7 +3066,7 @@ class TestExec:
         )
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        assert r.contract_specs[decl.value.node_id].target_type == IntType()
+        assert decodable_targets(r)[decl.value.node_id] == IntType()
 
     def test_exec_parse_error_retries_text_warns(self) -> None:
         r = resolve_and_check_repl_entry('let x: text = exec("ls", parse-error-retries = 0)\nx')
@@ -3145,8 +3134,11 @@ class TestVerbatimLiteralTypingParity:
         self, verbatim_source: str, call_source: str, expected_type: Type | str
     ) -> None:
         verbatim_checked, _ = assert_builtin_call_type_parity(verbatim_source, call_source)
-        spec = verbatim_checked.contract_specs[_sole_contract_node_id(verbatim_checked)]
-        assert spec.target_type == _expected_type(verbatim_checked, expected_type)
+        expected = _expected_type(verbatim_checked, expected_type)
+        assert (
+            decodable_targets(verbatim_checked)[_sole_evidence_node_id(verbatim_checked)]
+            == expected
+        )
 
     @pytest.mark.parametrize(
         ("verbatim_source", "call_source", "expected_type"),
@@ -3202,8 +3194,11 @@ class TestVerbatimLiteralTypingParity:
         self, verbatim_source: str, call_source: str, expected_type: Type | str
     ) -> None:
         verbatim_checked, _ = assert_builtin_call_type_parity(verbatim_source, call_source)
-        spec = verbatim_checked.contract_specs[_sole_contract_node_id(verbatim_checked)]
-        assert spec.target_type == _expected_type(verbatim_checked, expected_type)
+        expected = _expected_type(verbatim_checked, expected_type)
+        assert (
+            decodable_targets(verbatim_checked)[_sole_evidence_node_id(verbatim_checked)]
+            == expected
+        )
 
     @pytest.mark.parametrize(
         ("verbatim_source", "call_source", "expected_type"),
@@ -3229,15 +3224,16 @@ class TestVerbatimLiteralTypingParity:
         expected_type: Type | str,
     ) -> None:
         verbatim_checked, _ = assert_builtin_call_type_parity(verbatim_source, call_source)
-        node_id = _sole_contract_node_id(verbatim_checked)
-        spec = verbatim_checked.contract_specs[node_id]
-        assert spec.target_type == _expected_type(verbatim_checked, expected_type)
+        node_id = _sole_evidence_node_id(verbatim_checked)
+        assert decodable_targets(verbatim_checked)[node_id] == _expected_type(
+            verbatim_checked, expected_type
+        )
 
     def test_exec_statement_discard_matches_call_form(self) -> None:
         verbatim_checked, _ = assert_builtin_call_type_parity("exec $ true\n()", 'exec("true")\n()')
-        node_id = _sole_contract_node_id(verbatim_checked)
+        node_id = _sole_evidence_node_id(verbatim_checked)
         assert verbatim_checked.node_types[node_id] == UnitType()
-        assert verbatim_checked.contract_specs[node_id] == OutputContractSpec(UnitType())
+        assert decodable_targets(verbatim_checked)[node_id] == UnitType()
 
     def test_ask_payload_has_no_agent_slot(self) -> None:
         resolve_and_check_repl_entry("ask $ agent = reviewer")
@@ -3677,7 +3673,7 @@ class TestFuncDef:
         # Candidate discovery visits ``ask`` too, but the authoritative pass
         # is its sole publisher, so no temporary contract artifact leaks or
         # duplicates the final one.
-        assert len(checked.contract_specs) == 1
+        assert len(decodable_targets(checked)) == 1
         assert_checked_module_closed(checked)
 
     def test_candidate_validation_error_is_framed_with_original_and_candidate_spans(self) -> None:
@@ -9099,14 +9095,16 @@ _ASK_REQUEST_FREE_OPTIONS_TC = (
     "  sandbox: AgentSandbox = Disabled,\n"
 )
 _ASK_REQUEST_DECL_TC = (
-    f"builtin def ask-request[T](\n{_ASK_REQUEST_FREE_OPTIONS_TC}) -> AgentRequest\n"
+    "builtin def ask-request[T]{Decodable[T]}(\n"
+    f"{_ASK_REQUEST_FREE_OPTIONS_TC}) -> AgentRequest\n"
 )
 # Without the standard library there is no ``std/config::agent`` to name
 # and a program may not declare a ``builtin var`` of its own, so this
 # declaration's ``agent`` default is a stand-in: a ``builtin def`` default is
 # resolved but never checked, since the host supplies the value.
 _ASK_REQUEST_NO_STDLIB_DECL_TC = (
-    "builtin def ask-request[T](\n"
+    "builtin trait Decodable[A]\n"
+    "builtin def ask-request[T]{Decodable[T]}(\n"
     "  prompt: text,\n"
     '  agent: Agent = "",\n'
     '  format: text = "",\n'
@@ -9244,7 +9242,8 @@ class TestHostContractBuiltinIdentity:
             "scope A\n"
             f"builtin enum Agent\n{_AGENT_VARIANTS_TC}"
             f"builtin record AgentRequest\n{_AGENT_REQUEST_FIELDS_TC}"
-            f"builtin def ask-request[T](\n{_ASK_REQUEST_FREE_OPTIONS_TC}) -> Agent\n"
+            "builtin def ask-request[T]{Decodable[T]}(\n"
+            f"{_ASK_REQUEST_FREE_OPTIONS_TC}) -> Agent\n"
             "end A\n()\n"
         )
         assert "ask-request" in err.to_diagnostic().message
@@ -9259,7 +9258,7 @@ class TestHostContractBuiltinIdentity:
         err = reject_type(
             "scope A\n"
             f"builtin enum Agent\n{_AGENT_VARIANTS_TC}"
-            "builtin def Agent::ask-request[T](\n"
+            "builtin def Agent::ask-request[T]{Decodable[T]}(\n"
             "  self,\n"
             f"{_ASK_REQUEST_OPTIONS_TC}"
             ") -> AgentRequest\n"
@@ -9273,7 +9272,7 @@ class TestHostContractBuiltinIdentity:
         reject_type(
             "scope A\n"
             f"builtin enum Agent\n{_AGENT_VARIANTS_TC}"
-            "builtin def Agent::ask-request[T](\n"
+            "builtin def Agent::ask-request[T]{Decodable[T]}(\n"
             "  self,\n"
             f"{_ASK_REQUEST_OPTIONS_TC}"
             ") -> AgentRequest\n"
@@ -9291,7 +9290,7 @@ class TestHostContractBuiltinIdentity:
             "import std/env::{Environ, environ}\n"
             "scope A\n"
             f"builtin enum Agent\n{_AGENT_VARIANTS_TC}"
-            "builtin def Agent::ask[T](\n"
+            "builtin def Agent::ask[T]{Decodable[T]}(\n"
             "  self,\n"
             "  prompt: text,\n"
             '  format: text = "",\n'
@@ -9555,9 +9554,9 @@ class TestCheckedModule:
         r = resolve_and_check_repl_entry("let x = 42\nx")
         assert len(r.node_types) > 0
 
-    def test_contract_specs_populated_for_ask(self) -> None:
+    def test_decodable_evidence_recorded_for_ask(self) -> None:
         r = resolve_and_check_repl_entry('ask("hello")')
-        assert len(r.contract_specs) == 1
+        assert len(decodable_targets(r)) == 1
 
     def test_warnings_empty_when_no_issues(self) -> None:
         r = resolve_and_check_repl_entry("let x = 1\nx")
@@ -10517,18 +10516,15 @@ class TestExecSandbox:
 class TestExecStructured:
     def test_exec_no_annotation_targets_exec_result(self) -> None:
         r = resolve_and_check_repl_entry('exec("ls")')
-        spec = r.contract_specs[_sole_contract_node_id(r)]
-        assert spec.target_type == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
 
     def test_exec_exec_result_annotation_targets_exec_result(self) -> None:
         r = resolve_and_check_repl_entry('let x: ExecResult = exec("ls")\nx')
-        spec = r.contract_specs[_sole_contract_node_id(r)]
-        assert spec.target_type == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
 
     def test_exec_text_annotation_targets_text(self) -> None:
         r = resolve_and_check_repl_entry('let x: text = exec("ls")\nx')
-        spec = r.contract_specs[_sole_contract_node_id(r)]
-        assert spec.target_type == TextType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_exec_structured_format_rejected(self) -> None:
         err = reject_type('exec("ls", format = "json")')
@@ -10544,8 +10540,7 @@ class TestExecStructured:
 
     def test_exec_parsed_form_targets_the_annotation(self) -> None:
         r = resolve_and_check_repl_entry('let n: int = exec("ls", format = "json")\nn')
-        spec = r.contract_specs[_sole_contract_node_id(r)]
-        assert spec.target_type == IntType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == IntType()
 
 
 # ---------------------------------------------------------------------------
@@ -11350,12 +11345,12 @@ class TestGenerics:
         resolve_and_check_repl_entry("def id[T](x: T) -> T = x\nid(42)")
 
     # ------------------------------------------------------------------
-    # Agent/exec target may not contain a type variable
+    # A generic agent/exec target needs a Decodable bound
     # ------------------------------------------------------------------
 
     def test_d3_ask_with_type_var_target_rejected(self) -> None:
         err = reject_type("def fetch[T](p: text) -> T = ask::[T](p)")
-        assert "type variable" in str(err).lower() or "cannot" in str(err).lower()
+        assert "Decodable[T]" in str(err)
 
     def test_d3_ask_explicit_concrete_target_accepted(self) -> None:
         r = resolve_and_check_repl_entry('let n: int = ask::[int]("Q")\nn')
@@ -11458,24 +11453,44 @@ class TestGenerics:
     def test_d3_ask_with_array_of_T_rejected(self) -> None:
         # array[T] as target also contains a type var
         err = reject_type("def fetch[T](p: text) -> array[T] = ask::[array[T]](p)")
-        assert "type variable" in str(err).lower() or "cannot" in str(err).lower()
+        assert "Decodable[array[T]]" in str(err)
 
     def test_d3_ask_contextual_type_var_target_rejected(self) -> None:
         # Regression: a bare type-var target inferred from the generic def's
         # return type (no explicit ::[…]) must give the clean  error, not a
         # codec-selection error.
         err = reject_type("def fetch[T](p: text) -> T = ask(p)")
-        assert "type variable" in str(err).lower()
+        assert "Decodable[T]" in str(err)
 
     def test_d3_ask_contextual_composite_type_var_target_rejected(self) -> None:
         # Regression: a composite contextual target (array[T]) previously crashed
         # in schema generation; it must now be a clean static error.
         err = reject_type("def fetch[T](p: text) -> array[T] = ask(p)")
-        assert "type variable" in str(err).lower()
+        assert "Decodable[array[T]]" in str(err)
 
     def test_d3_exec_contextual_type_var_target_rejected(self) -> None:
         err = reject_type("def run[T](cmd: text) -> T = exec(cmd)")
-        assert "type variable" in str(err).lower()
+        assert "Decodable[T]" in str(err)
+
+    def test_bounded_targets_are_accepted_and_record_their_evidence(self) -> None:
+        source = (
+            "def a[T]{Decodable[T]}(p: text) -> T = ask(p)\n"
+            "def b[T]{Decodable[T]}(p: text) -> array[T] = exec(p)\n"
+            "def c[T]{Decodable[T]}(p: text) -> AgentRequest = ask-request::[T](p)\n"
+            "def d[T]{Decodable[T]}(s: Session, p: text) -> T = s.ask(p)\n"
+            "def e[T]{Decodable[T]}(g: Agent, p: text) -> T = g.ask(p)\n"
+            "def f[T]{Decodable[T]}(g: Agent, p: text) -> AgentRequest = g.ask-request::[T](p)\n"
+            "()"
+        )
+        checked = resolve_and_check_repl_entry(source)
+        assert len(checked.evidence) == 6
+        assert all(len(terms) == 1 for terms in checked.evidence.values())
+
+    def test_bounded_target_function_values_are_accepted(self) -> None:
+        resolve_and_check_repl_entry(
+            "def pick[T]{Decodable[T]}() -> (text) -> T = ask\n"
+            "def pick-exec[T]{Decodable[T]}() -> (text) -> T = exec\n()"
+        )
 
     def test_d3_ask_contextual_concrete_generic_instance_accepted(self) -> None:
         # A concrete generic instance (no free type var) is a valid ask target.
@@ -11495,8 +11510,8 @@ class TestGenerics:
             'let value = select(ask("ask"), exec("exec"), 1)\n'
             "value"
         )
-        assert len(result.contract_specs) == 2
-        assert all(spec.target_type == IntType() for spec in result.contract_specs.values())
+        assert len(decodable_targets(result)) == 2
+        assert all(target == IntType() for target in decodable_targets(result).values())
 
     def test_deferred_builtin_contracts_inside_generic_constructor_materialize_concrete_types(
         self,
@@ -11510,7 +11525,7 @@ class TestGenerics:
             'request = ask-request("request"))\n'
             "bundle"
         )
-        assert {spec.target_type for spec in result.contract_specs.values()} == {
+        assert {target for target in decodable_targets(result).values()} == {
             IntType(),
             TextType(),
         }
@@ -11520,7 +11535,7 @@ class TestGenerics:
             "def select[T](first: T, second: T) -> T = first\n"
             'select(ask("Q"), fn(x: int) -> int => x)'
         )
-        assert "function" in str(err).lower() or "agent" in str(err).lower()
+        assert "decodable" in str(err).lower() and "no json representation" in str(err).lower()
 
     def test_unresolved_builtin_target_fails_at_region_close(self) -> None:
         err = reject_type('def select[T](first: T, second: T) -> T = first\nselect(ask("Q"), [])')
@@ -13443,14 +13458,14 @@ class TestNoFiniteSchemaUseSites:
         err = reject_type(_GROWING_TYPE_SRC + 'ask::[Perfect[int]]("Q")')
         msg = str(err).lower()
         assert "perfect[int]" in msg
-        assert "agent output type" in msg
+        assert "decodable" in msg
         assert "no finite json schema" in msg
 
     def test_exec_growing_type_rejected(self) -> None:
         err = reject_type(_GROWING_TYPE_SRC + 'exec::[Perfect[int]]("cmd")')
         msg = str(err).lower()
         assert "perfect[int]" in msg
-        assert "exec output type" in msg
+        assert "decodable" in msg
 
     def test_cast_growing_type_target_rejected(self) -> None:
         err = reject_type(_GROWING_TYPE_SRC + 'let raw: text = "{}"\nraw as Perfect[int]')
@@ -13532,8 +13547,8 @@ class TestNoFiniteSchemaUseSites:
     def test_ask_record_with_nested_function_field_rejected(self) -> None:
         err = reject_type('record Holder\n  f: int -> text\nask::[Holder]("Q")')
         msg = str(err).lower()
-        assert "agent output type" in msg
-        assert "json-serializable" in msg
+        assert "decodable" in msg
+        assert "no json representation" in msg
 
     def test_cast_record_with_nested_function_field_rejected(self) -> None:
         err = reject_type('record Holder\n  f: int -> text\nlet raw: text = "{}"\nraw as Holder')
@@ -13570,7 +13585,7 @@ class TestNoFiniteSchemaUseSites:
         r = resolve_and_check_repl_entry(_TREE_SRC + 'ask::[Tree]("Q")')
         call = r.resolved.program.body.items[-1]
         assert isinstance(call, Call)
-        assert strip_decl_ids(r.contract_specs[call.node_id].target_type) == EnumType(name="Tree")
+        assert strip_decl_ids(decodable_targets(r)[call.node_id]) == EnumType(name="Tree")
 
     def test_exec_finite_recursive_type_accepted(self) -> None:
         r = resolve_and_check_repl_entry(_TREE_SRC + 'exec::[Tree]("cmd")')
@@ -14177,59 +14192,49 @@ class TestBuiltinCallInGenericSlot:
 
     def test_pipe_into_print_exec(self) -> None:
         r = resolve_and_check_repl_entry('print <| exec "echo hi"')
-        node_id = _sole_contract_node_id(r)
-        assert r.contract_specs[node_id].target_type == _expected_type(r, "ExecResult")
+        node_id = _sole_evidence_node_id(r)
+        assert decodable_targets(r)[node_id] == _expected_type(r, "ExecResult")
 
     def test_pipe_into_print_ask(self) -> None:
         r = resolve_and_check_repl_entry('print <| ask "hi"')
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == TextType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_forward_pipe_exec_into_print(self) -> None:
         r = resolve_and_check_repl_entry('exec "echo hi" |> print')
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == _expected_type(
-            r, "ExecResult"
-        )
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
 
     def test_generic_function_argument_exec(self) -> None:
         r = resolve_and_check_repl_entry('def id[A](x: A) -> A = x\nid(exec "echo hi")')
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == _expected_type(
-            r, "ExecResult"
-        )
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
 
     def test_generic_function_argument_ask(self) -> None:
         r = resolve_and_check_repl_entry('def id[A](x: A) -> A = x\nid(ask "hi")')
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == TextType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_constructor_argument_exec(self) -> None:
         r = resolve_and_check_repl_entry('Some(exec "echo hi")')
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == _expected_type(
-            r, "ExecResult"
-        )
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
 
     def test_annotated_binder_through_generic_still_infers_annotation(self) -> None:
         """A concrete binder annotation still wins over the builtin default (no regression)."""
         r = resolve_and_check_repl_entry(
             'def id[A](x: A) -> A = x\nlet x: text = id(exec "echo hi")\nx'
         )
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == TextType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_higher_order_apply_print_exec(self) -> None:
         src = 'def apply[A, B](f: (A) -> B, x: A) -> B = f(x)\napply(print, exec "echo hi")'
         r = resolve_and_check_repl_entry(src)
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == _expected_type(
-            r, "ExecResult"
-        )
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
 
     def test_dollar_verbatim_exec_in_generic_slot(self) -> None:
         r = resolve_and_check_repl_entry("print <| exec $ echo hi")
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == _expected_type(
-            r, "ExecResult"
-        )
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
 
     def test_dollar_verbatim_session_ask_in_generic_slot(self) -> None:
         src = "let s = Session::default()\nprint <| s.ask $ hi"
         r = resolve_and_check_repl_entry(src)
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == TextType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_conflicting_defaults_on_shared_generic_slot_is_a_type_error(self) -> None:
         """ask's text default and exec's ExecResult default can't share one variable.
@@ -14246,13 +14251,13 @@ class TestBuiltinCallInGenericSlot:
     def test_sibling_argument_overrides_default(self) -> None:
         """A sibling argument sharing the generic slot pins the type before defaults apply."""
         r = resolve_and_check_repl_entry('def f[A](a: A, b: A) -> A = a\nf(exec "echo 1", 2)')
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == IntType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == IntType()
 
     def test_two_defaults_agreeing_on_a_shared_generic_slot_is_not_a_conflict(self) -> None:
         """Two ``ask`` calls sharing one generic slot both default to ``text`` — no conflict."""
         r = resolve_and_check_repl_entry('def f[A](a: A, b: A) -> unit = ()\nf(ask "x", ask "y")')
-        assert len(r.contract_specs) == 2
-        assert {spec.target_type for spec in r.contract_specs.values()} == {TextType()}
+        assert len(decodable_targets(r)) == 2
+        assert {target for target in decodable_targets(r).values()} == {TextType()}
 
     def test_inferred_return_function_with_local_generic_defaults(self) -> None:
         """A candidate (inferred-return) body still defaults a generic-slot builtin call."""
@@ -14262,24 +14267,22 @@ class TestBuiltinCallInGenericSlot:
             "g(0)"
         )
         r = resolve_and_check_repl_entry(src)
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == _expected_type(
-            r, "ExecResult"
-        )
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
 
     def test_explicit_type_argument_through_generic_slot(self) -> None:
         """An explicit ``::[T]`` on the builtin call itself overrides the generic default."""
         r = resolve_and_check_repl_entry('def id[A](x: A) -> A = x\nid(exec::[int] "echo 1")')
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == IntType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == IntType()
 
     def test_ask_in_lambda_passed_to_generic_defaults_to_text(self) -> None:
         r = resolve_and_check_repl_entry(
             'def apply[A](f: () -> A) -> A = f()\napply(fn () => ask "x")'
         )
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == TextType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_receiver_ask_in_generic_slot_defaults_to_text(self) -> None:
         r = resolve_and_check_repl_entry('let r = AgentCommand("worker")\nprint <| r.ask("hi")')
-        assert r.contract_specs[_sole_contract_node_id(r)].target_type == TextType()
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_if_branches_with_conflicting_defaults_in_generic_slot_is_a_type_error(self) -> None:
         """exec's and ask's defaults can't share the if-expression's single result slot."""
