@@ -1,14 +1,11 @@
-"""Type-directed externs: target type parameters and their per-occurrence resolution.
+"""Decodable-bounded externs: per-occurrence evidence and its delivery to companions.
 
-A target parameter is an extern type parameter no value parameter (receiver
-included) mentions. Each occurrence (direct or method call, value reference,
-partial application) resolves it from explicit type arguments or the expected
-type and records one strict JSON contract spec per target parameter, in
-declaration order: a call and a declared partial application at the ``Call``
-node, a reference and a member partial application at the ``VarRef`` or
-``FieldAccess`` naming the extern. Lowering turns each occurrence's contracts
-into leading ``IrTypeDescriptor`` operands of the extern call, which evaluate to
-opaque ``DescriptorValue``s the companion receives as ``agl.TypeContract``s.
+Each ``Decodable`` entry of an extern's constraint block is resolved per occurrence
+(direct or method call, value reference, partial application) from explicit type
+arguments or the expected type, and recorded as evidence at the call node (a
+method call at its ``FieldAccess``). Lowering turns each occurrence's evidence
+into leading descriptor operands of the extern call, which the companion
+receives as ``agl.TypeContract``s.
 """
 
 from __future__ import annotations
@@ -21,6 +18,7 @@ import pytest
 from agnette.agl.ir.contracts import TypeNode, TypeNodeKind, TypeNodeRef, TypeTree, TypeTreeEntry
 from agnette.agl.ir.ids import DescriptorId, FunctionId
 from agnette.agl.ir.nodes import (
+    IrBind,
     IrConstInt,
     IrConstText,
     IrDirectCall,
@@ -31,6 +29,7 @@ from agnette.agl.ir.nodes import (
 from agnette.agl.ir.program import ExecutableProgram, ExternFunctionBody
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.scope.program import resolve_program
+from agnette.agl.semantics.evidence import DecodableEv
 from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
@@ -40,6 +39,8 @@ from agnette.agl.semantics.types import (
     RecordType,
     TextType,
     Type,
+    UnitType,
+    free_type_vars,
 )
 from agnette.agl.semantics.values import TextValue
 from agnette.agl.syntax.nodes import (
@@ -57,7 +58,6 @@ from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
     FunctionSignature,
-    OutputContractSpec,
 )
 from agnette.agl.typecheck.program import check_program
 from tests.agl.ir_harness import (
@@ -71,12 +71,15 @@ from tests.agl.module_graph import decodable_targets, resolve_and_check_inline_p
 
 _PATH = Path("/virtual/extern_targets.agl")
 
-_QUERY = "extern def query[T](question: text) -> T\n"
+_DECODABLE = "builtin trait Decodable[A]\n"
+_QUERY = "extern def query[T]{Decodable[T]}(question: text) -> T\n"
 _TEAM = "enum Team =\n  | Billing\n  | Technical\n"
 
 
 def _check(source: str) -> CheckedModule:
-    return resolve_and_check_inline_program_ast(parse_program(source), origin_path=_PATH)
+    return resolve_and_check_inline_program_ast(
+        parse_program(_DECODABLE + source), origin_path=_PATH
+    )
 
 
 def _reject(source: str) -> AglTypeError:
@@ -116,6 +119,13 @@ def _let_call(checked: CheckedModule, binding: str) -> int:
     return value.node_id
 
 
+def _let_method_call(checked: CheckedModule, binding: str) -> int:
+    """Return the node id of the method reference called by ``let <binding>``."""
+    value = _let_value(checked, binding)
+    assert isinstance(value, Call)
+    return value.callee.node_id
+
+
 def _let_reference(checked: CheckedModule, binding: str) -> int:
     """Return the node id naming the extern referenced by ``let <binding>``."""
     value = _let_value(checked, binding)
@@ -138,14 +148,19 @@ def _references(checked: CheckedModule, name: str) -> list[int]:
 
 
 def _only_targets(checked: CheckedModule) -> tuple[Type, ...]:
-    """Return the targets of the program's single recorded extern occurrence."""
-    ((_node_id, specs),) = checked.target_contract_specs.items()
-    return tuple(spec.target_type for spec in specs)
+    """Return the first-term target of the program's single evidence-taking occurrence."""
+    ((_node_id, target),) = decodable_targets(checked).items()
+    return (target,)
 
 
 def _targets(checked: CheckedModule, node_id: int) -> tuple[Type, ...]:
-    specs = checked.target_contract_specs[node_id]
-    return tuple(spec.target_type for spec in specs)
+    """Return the type of every ``Decodable`` term recorded at *node_id*, in block order."""
+    return tuple(term.type for term in checked.evidence[node_id] if isinstance(term, DecodableEv))
+
+
+def _occurrences(checked: CheckedModule) -> list[int]:
+    """Return the node ids carrying ``Decodable`` evidence."""
+    return sorted(decodable_targets(checked))
 
 
 def _nominal_name(typ: Type) -> str:
@@ -153,50 +168,46 @@ def _nominal_name(typ: Type) -> str:
     return typ.name
 
 
-class TestTargetParameterMarker:
-    def test_unmentioned_type_parameter_is_a_target(self) -> None:
-        checked = _check(_QUERY + "0")
-        assert _signature(checked, "query").target_params == ("T",)
+class TestEvidenceBlock:
+    def test_evidence_count_follows_decodable_entries(self) -> None:
+        checked = _check(_QUERY + 'let a: int = query("q")\na')
+        assert len(checked.evidence[_let_call(checked, "a")]) == 1
 
-    def test_value_bound_type_parameter_is_not_a_target(self) -> None:
-        checked = _check("extern def id[T](value: T) -> T\n0")
-        assert _signature(checked, "id").target_params == ()
+    def test_unbounded_type_parameter_takes_no_evidence(self) -> None:
+        checked = _check('extern def query[T](question: text) -> T\nlet a: int = query("q")\na')
+        assert checked.evidence == {}
 
-    def test_callback_mention_binds_a_type_parameter(self) -> None:
-        checked = _check("extern def run[T](callback: (T) -> int) -> T\n0")
-        assert _signature(checked, "run").target_params == ()
+    def test_value_bound_extern_takes_no_evidence(self) -> None:
+        checked = _check("extern def id[T](value: T) -> T\nid(1)")
+        assert checked.evidence == {}
 
-    def test_multiple_targets_keep_declaration_order(self) -> None:
-        checked = _check("extern def f[U, A, T](value: A) -> int\n0")
-        assert _signature(checked, "f").target_params == ("U", "T")
-
-    def test_receiver_mentioned_type_parameters_are_not_targets(self) -> None:
-        checked = _check("record Box[E]\n  value: E\nextern def Box::convert[E, T](self) -> T\n0")
-        assert _signature(checked, "convert").target_params == ("T",)
-
-    def test_non_extern_def_is_unmarked(self) -> None:
-        checked = _check("def empty[T](size: int) -> array[T] = []\n0")
-        assert _signature(checked, "empty").target_params == ()
-
-    def test_standard_library_externs_are_all_value_bound(self, tmp_path: Path) -> None:
+    def test_standard_library_extern_type_parameters_are_all_typed_by_the_caller(
+        self, tmp_path: Path
+    ) -> None:
+        """Every stdlib extern type parameter is mentioned by a value parameter or Decodable."""
         stdlib = Path(__file__).resolve().parents[1] / "packages" / "stdlib" / "src"
         imports = "".join(f"import std/{path.stem}\n" for path in sorted(stdlib.glob("*.agl")))
         checked = check_program(
             resolve_program(make_graph_from_files(tmp_path, {"entry": imports + "()"})),
         )
-        externs = [
-            (module_id, item)
-            for module_id, module in checked.modules.items()
-            for item in module.resolved.program.body.items
-            if isinstance(item, FuncDef) and item.is_extern
-        ]
-        assert any(item.type_param_slots for _module_id, item in externs)
-        for module_id, item in externs:
-            signature = checked.modules[module_id].type_env.get_function_signature_by_node_id(
-                item.node_id
-            )
-            assert signature is not None
-            assert signature.target_params == (), (module_id, item.name)
+        generic = 0
+        for module in checked.modules.values():
+            for item in module.resolved.program.body.items:
+                if not (isinstance(item, FuncDef) and item.is_extern and item.type_param_slots):
+                    continue
+                signature = module.type_env.get_function_signature_by_node_id(item.node_id)
+                assert signature is not None
+                typed = {name for param in signature.params for name in free_type_vars(param.type)}
+                typed |= {
+                    name
+                    for spec in signature.constraints
+                    if spec.trait.name == "Decodable"
+                    for argument in spec.trait.type_args
+                    for name in free_type_vars(argument)
+                }
+                assert set(signature.type_params) <= typed, item.name
+                generic += 1
+        assert generic
 
 
 class TestDirectCallResolution:
@@ -214,24 +225,24 @@ class TestDirectCallResolution:
 
     def test_assignment_target(self) -> None:
         checked = _check(_QUERY + 'var count: int = 0\ncount := query("q")\ncount')
-        assert list(checked.target_contract_specs.values()) == [(OutputContractSpec(IntType()),)]
+        assert list(decodable_targets(checked).values()) == [IntType()]
 
     def test_parameter_type(self) -> None:
         checked = _check(_QUERY + 'def use(flag: bool) -> bool = flag\nuse(query("q"))')
-        assert [specs[0].target_type for specs in checked.target_contract_specs.values()] == [
-            BoolType()
-        ]
+        assert list(decodable_targets(checked).values()) == [BoolType()]
 
     def test_multiple_targets_resolve_in_declaration_order(self) -> None:
         checked = _check(
-            "extern def pick[A, B](question: text) -> int\n"
+            "extern def pick[A, B]{Decodable[A], Decodable[B]}(question: text) -> int\n"
             'let picked = pick::[text, bool]("q")\n'
             "picked"
         )
         assert _targets(checked, _let_call(checked, "picked")) == (TextType(), BoolType())
 
     def test_value_bound_parameters_are_not_contracts(self) -> None:
-        checked = _check("extern def tag[V, T](value: V) -> T\nlet tagged: text = tag(1)\ntagged")
+        checked = _check(
+            "extern def tag[V, T]{Decodable[T]}(value: V) -> T\nlet tagged: text = tag(1)\ntagged"
+        )
         assert _targets(checked, _let_call(checked, "tagged")) == (TextType(),)
 
     def test_each_occurrence_resolves_independently(self) -> None:
@@ -241,9 +252,7 @@ class TestDirectCallResolution:
 
     def test_concrete_target_inside_a_generic_def(self) -> None:
         checked = _check(_QUERY + 'def keep[U](value: U) -> int = query("q")\nkeep(true)')
-        assert [specs[0].target_type for specs in checked.target_contract_specs.values()] == [
-            IntType()
-        ]
+        assert list(decodable_targets(checked).values()) == [IntType()]
 
     def test_imported_extern(self, tmp_path: Path) -> None:
         write_companion_file(tmp_path / "root", "lib/jev", "def ask(question):\n    return 0\n")
@@ -253,7 +262,7 @@ class TestDirectCallResolution:
                     tmp_path,
                     {
                         "entry": 'import lib/jev\nlet answer: int = jev::ask("q")\nanswer',
-                        "lib/jev": "extern def ask[T](question: text) -> T",
+                        "lib/jev": "extern def ask[T]{Decodable[T]}(question: text) -> T",
                     },
                 )
             ),
@@ -263,25 +272,26 @@ class TestDirectCallResolution:
 
 
 class TestMethodCallResolution:
-    _BOX = "record Box[E]\n  value: E\nextern def Box::convert[E, T](self) -> T\n"
+    _BOX = "record Box[E]\n  value: E\nextern def Box::convert[E, T]{Decodable[T]}(self) -> T\n"
 
     def test_explicit_type_argument(self) -> None:
         checked = _check(
             self._BOX + "let box = Box(value = 1)\nlet converted = box.convert::[text]()\nconverted"
         )
-        assert _targets(checked, _let_call(checked, "converted")) == (TextType(),)
+        assert _targets(checked, _let_method_call(checked, "converted")) == (TextType(),)
 
     def test_annotation(self) -> None:
         checked = _check(
             self._BOX + "let box = Box(value = 1)\nlet converted: bool = box.convert()\nconverted"
         )
-        assert _targets(checked, _let_call(checked, "converted")) == (BoolType(),)
+        assert _targets(checked, _let_method_call(checked, "converted")) == (BoolType(),)
 
     def test_builtin_receiver(self) -> None:
         checked = _check(
-            "extern def int::convert[T](self) -> T\nlet converted: text = 1.convert()\nconverted"
+            "extern def int::convert[T]{Decodable[T]}(self) -> T\n"
+            "let converted: text = 1.convert()\nconverted"
         )
-        assert _targets(checked, _let_call(checked, "converted")) == (TextType(),)
+        assert _targets(checked, _let_method_call(checked, "converted")) == (TextType(),)
 
     def test_value_bound_method_records_no_contract(self) -> None:
         checked = _check(
@@ -289,11 +299,11 @@ class TestMethodCallResolution:
             "  value: E\nextern def Box::get[E](self) -> E\n"
             "let got = Box(value = 1).get()\ngot"
         )
-        assert checked.target_contract_specs == {}
+        assert checked.evidence == {}
 
 
 class TestReferenceResolution:
-    _BOX = "record Box[E]\n  value: E\nextern def Box::convert[E, T](self) -> T\n"
+    _BOX = "record Box[E]\n  value: E\nextern def Box::convert[E, T]{Decodable[T]}(self) -> T\n"
 
     def test_explicit_type_argument(self) -> None:
         checked = _check(_QUERY + 'let ask-int = query::[int]\nask-int("q")')
@@ -305,14 +315,14 @@ class TestReferenceResolution:
 
     def test_invocation_records_only_the_reference(self) -> None:
         checked = _check(_QUERY + 'let ask-int = query::[int]\nask-int("q") + ask-int("r")')
-        assert list(checked.target_contract_specs) == [_let_reference(checked, "ask-int")]
+        assert _occurrences(checked) == [_let_reference(checked, "ask-int")]
 
     def test_argument_position(self) -> None:
         checked = _check(
             _QUERY + 'def apply(ask-it: (text) -> text) -> text = ask-it("q")\napply(query)'
         )
         (argument,) = _references(checked, "query")
-        assert list(checked.target_contract_specs) == [argument]
+        assert _occurrences(checked) == [argument]
         assert _only_targets(checked) == (TextType(),)
 
     def test_each_branch_occurrence_records(self) -> None:
@@ -320,7 +330,7 @@ class TestReferenceResolution:
             _QUERY + 'let ask-it = if true => query\n  | else => query::[int]\nask-it("q")'
         )
         first, second = _references(checked, "query")
-        assert sorted(checked.target_contract_specs) == sorted([first, second])
+        assert _occurrences(checked) == sorted([first, second])
         assert _targets(checked, first) == (IntType(),)
         assert _targets(checked, second) == (IntType(),)
 
@@ -336,7 +346,7 @@ class TestReferenceResolution:
                     tmp_path,
                     {
                         "entry": f'import lib/jev\n{binding}\nf("q")',
-                        "lib/jev": "extern def ask[T](question: text) -> T",
+                        "lib/jev": "extern def ask[T]{Decodable[T]}(question: text) -> T",
                     },
                 )
             ),
@@ -364,18 +374,21 @@ class TestReferenceResolution:
         )
         assert _targets(checked, _let_reference(checked, "converted")) == (TextType(),)
 
-    def test_direct_method_call_records_only_the_call(self) -> None:
+    def test_direct_method_call_records_only_the_method_reference(self) -> None:
         checked = _check(self._BOX + "let converted: text = Box(value = 1).convert()\nconverted")
-        assert list(checked.target_contract_specs) == [_let_call(checked, "converted")]
+        assert _occurrences(checked) == [_let_method_call(checked, "converted")]
 
     def test_value_bound_reference_records_no_contract(self) -> None:
         checked = _check("extern def id[T](value: T) -> T\nlet same: (int) -> int = id\nsame(1)")
-        assert checked.target_contract_specs == {}
+        assert checked.evidence == {}
 
 
 class TestPartialApplicationResolution:
-    _CLASSIFY = "extern def classify[T](question: text, context: text) -> T\n"
-    _BOX = "record Box[E]\n  value: E\nextern def Box::rate[E, T](self, question: text) -> T\n"
+    _CLASSIFY = "extern def classify[T]{Decodable[T]}(question: text, context: text) -> T\n"
+    _BOX = (
+        "record Box[E]\n  value: E\n"
+        "extern def Box::rate[E, T]{Decodable[T]}(self, question: text) -> T\n"
+    )
 
     def test_explicit_type_argument(self) -> None:
         checked = _check(
@@ -393,7 +406,7 @@ class TestPartialApplicationResolution:
         checked = _check(
             self._CLASSIFY + 'let classify-q = classify::[int]("q", ?)\nclassify-q("c")'
         )
-        assert list(checked.target_contract_specs) == [_let_call(checked, "classify-q")]
+        assert _occurrences(checked) == [_let_call(checked, "classify-q")]
 
     def test_member_partial_records_at_the_method_reference(self) -> None:
         checked = _check(
@@ -402,7 +415,7 @@ class TestPartialApplicationResolution:
         )
         call = _let_value(checked, "rate-box")
         assert isinstance(call, Call)
-        assert list(checked.target_contract_specs) == [call.callee.node_id]
+        assert _occurrences(checked) == [call.callee.node_id]
         assert _targets(checked, call.callee.node_id) == (TextType(),)
 
     def test_member_partial_explicit_type_argument(self) -> None:
@@ -421,31 +434,34 @@ class TestResolutionErrors:
     def test_no_default_target_for_a_method(self) -> None:
         _reject(
             "record Box\n"
-            "  value: int\nextern def Box::convert[T](self) -> T\n"
+            "  value: int\nextern def Box::convert[T]{Decodable[T]}(self) -> T\n"
             "let converted = Box(value = 1).convert()\nconverted"
         )
 
     def test_no_default_for_a_target_absent_from_the_result(self) -> None:
-        err = _reject('extern def poll[T](question: text) -> int\nlet polled = poll("q")\npolled')
+        err = _reject(
+            "extern def poll[T]{Decodable[T]}(question: text) -> int\n"
+            'let polled = poll("q")\npolled'
+        )
         assert "Cannot infer type arguments" in str(err)
 
     def test_contextual_type_variable_rejected(self) -> None:
         err = _reject(_QUERY + "def relay[U](question: text) -> U = query(question)\n0")
-        assert "contains a type variable" in str(err)
+        assert "may stand for a type with no JSON representation" in str(err)
 
     def test_explicit_nested_type_variable_rejected(self) -> None:
         err = _reject(
             _QUERY + "def relay[U](question: text) -> array[U] = query::[array[U]](question)\n0"
         )
-        assert "contains a type variable" in str(err)
+        assert "may stand for a type with no JSON representation" in str(err)
 
     def test_method_type_variable_rejected(self) -> None:
         err = _reject(
             "record Box\n"
-            "  value: int\nextern def Box::convert[T](self) -> T\n"
+            "  value: int\nextern def Box::convert[T]{Decodable[T]}(self) -> T\n"
             "def relay[U](box: Box) -> U = box.convert()\n0"
         )
-        assert "contains a type variable" in str(err)
+        assert "may stand for a type with no JSON representation" in str(err)
 
     def test_target_without_finite_schema_rejected(self) -> None:
         err = _reject(
@@ -461,11 +477,10 @@ class TestResolutionErrors:
     @pytest.mark.parametrize(
         ("target", "needle"),
         [
-            ("(int) -> int", "cannot be parsed into a function value"),
-            ("array[(int) -> int]", "not JSON-serializable"),
-            ("Oops", "not JSON-serializable"),
-            ("dict[text, Oops]", "not JSON-serializable"),
-            ("unit", "not JSON-serializable"),
+            ("(int) -> int", "has no JSON representation"),
+            ("array[(int) -> int]", "has no JSON representation"),
+            ("Oops", "has no JSON representation"),
+            ("dict[text, Oops]", "has no JSON representation"),
         ],
     )
     def test_target_outside_the_json_contract_rejected(self, target: str, needle: str) -> None:
@@ -477,10 +492,10 @@ class TestResolutionErrors:
     def test_method_function_target_rejected(self) -> None:
         err = _reject(
             "record Box\n"
-            "  value: int\nextern def Box::convert[T](self) -> T\n"
+            "  value: int\nextern def Box::convert[T]{Decodable[T]}(self) -> T\n"
             "let converted: (int) -> int = Box(value = 1).convert()\n0"
         )
-        assert "cannot be parsed into a function value" in str(err)
+        assert "has no JSON representation" in str(err)
 
     def test_unresolved_reference(self) -> None:
         err = _reject(_QUERY + "let ask-it = query\n0")
@@ -488,7 +503,7 @@ class TestResolutionErrors:
 
     def test_unresolved_partial_application(self) -> None:
         err = _reject(
-            "extern def classify[T](question: text, context: text) -> T\n"
+            "extern def classify[T]{Decodable[T]}(question: text, context: text) -> T\n"
             'let classify-q = classify("q", ?)\n0'
         )
         assert "Cannot infer type arguments" in str(err)
@@ -496,7 +511,7 @@ class TestResolutionErrors:
     def test_unresolved_bound_method_reference(self) -> None:
         err = _reject(
             "record Box\n"
-            "  value: int\nextern def Box::convert[T](self) -> T\n"
+            "  value: int\nextern def Box::convert[T]{Decodable[T]}(self) -> T\n"
             "let converted = Box(value = 1).convert\n0"
         )
         assert "Cannot infer type arguments" in str(err)
@@ -514,20 +529,20 @@ class TestResolutionErrors:
     )
     def test_value_occurrence_type_variable_rejected(self, occurrence: str) -> None:
         err = _reject(
-            _QUERY + "extern def classify[T](question: text, context: text) -> T\n"
+            _QUERY + "extern def classify[T]{Decodable[T]}(question: text, context: text) -> T\n"
             "record Box\n"
-            "  value: int\nextern def Box::convert[T](self) -> T\n"
-            "extern def Box::rate[T](self, question: text) -> T\n"
+            "  value: int\nextern def Box::convert[T]{Decodable[T]}(self) -> T\n"
+            "extern def Box::rate[T]{Decodable[T]}(self, question: text) -> T\n"
             f"def relay[U](question: text) -> U =\n  {occurrence}\n0"
         )
-        assert "contains a type variable" in str(err)
+        assert "may stand for a type with no JSON representation" in str(err)
 
     @pytest.mark.parametrize(
         "occurrence", ["query::[Perfect[int]]", 'classify::[Perfect[int]]("q", ?)']
     )
     def test_value_occurrence_without_finite_schema_rejected(self, occurrence: str) -> None:
         err = _reject(
-            _QUERY + "extern def classify[T](question: text, context: text) -> T\n"
+            _QUERY + "extern def classify[T]{Decodable[T]}(question: text, context: text) -> T\n"
             "record Pair[A, B]\n"
             "  first: A\n"
             "  second: B\n"
@@ -542,16 +557,18 @@ class TestResolutionErrors:
         "occurrence",
         [
             "query::[(int) -> int]",
-            "query::[unit]",
-            'classify::[unit](?, "c")',
             'classify::[array[(int) -> int]]("q", ?)',
         ],
     )
     def test_value_occurrence_outside_the_json_contract_rejected(self, occurrence: str) -> None:
         _reject(
-            _QUERY + "extern def classify[T](question: text, context: text) -> T\n"
+            _QUERY + "extern def classify[T]{Decodable[T]}(question: text, context: text) -> T\n"
             f"let ask-it = {occurrence}\n0"
         )
+
+    def test_unit_target_accepted(self) -> None:
+        checked = _check(_QUERY + 'let answer = query::[unit]("q")\nanswer')
+        assert _targets(checked, _let_call(checked, "answer")) == (UnitType(),)
 
     def test_json_target_accepted(self) -> None:
         checked = _check(_QUERY + 'let answer = query::[json]("q")\nanswer')
@@ -562,7 +579,7 @@ class TestNestedGenericTargets:
     def test_generic_record_result_resolves_its_argument(self) -> None:
         checked = _check(
             _TEAM + "record Choice[C]\n  choice: C\n  confidence: decimal\n"
-            "extern def choose[C](question: text) -> Choice[C]\n"
+            "extern def choose[C]{Decodable[C]}(question: text) -> Choice[C]\n"
             'let chosen: Choice[Team] = choose("q")\n'
             "chosen"
         )
@@ -595,15 +612,13 @@ class TestNestedGenericTargets:
 
 
 class TestInventory:
-    def test_type_directed_extern_records_a_target_contract(self) -> None:
+    def test_decodable_extern_records_evidence(self) -> None:
         checked = _check(_QUERY + 'let answer: int = query("q")\nanswer')
-        (spec,) = checked.target_contract_specs[_let_call(checked, "answer")]
-        assert spec.target_type == IntType()
-        assert decodable_targets(checked) == {}
+        assert _targets(checked, _let_call(checked, "answer")) == (IntType(),)
 
-    def test_ordinary_extern_records_no_target_contract(self) -> None:
+    def test_ordinary_extern_records_no_evidence(self) -> None:
         checked = _check("extern def id[T](value: T) -> T\nlet same = id(1)\nsame")
-        assert checked.target_contract_specs == {}
+        assert checked.evidence == {}
 
 
 # ---------------------------------------------------------------------------
@@ -620,12 +635,12 @@ _COMPANION = (
     "def grade(*args):\n    return args[0]\n"
     "def tally(*args):\n    return args[0]\n"
 )
-_CLASSIFY = "extern def classify[T](question: text, context: text) -> T\n"
+_CLASSIFY = "extern def classify[T]{Decodable[T]}(question: text, context: text) -> T\n"
 _BOX = (
     "record Box\n"
     "  value: int\n"
-    "extern def Box::convert[T](self) -> T\n"
-    "extern def Box::rate[T](self, question: text) -> T\n"
+    "extern def Box::convert[T]{Decodable[T]}(self) -> T\n"
+    "extern def Box::rate[T]{Decodable[T]}(self, question: text) -> T\n"
     "let box = Box(value = 1)\n"
 )
 
@@ -655,14 +670,30 @@ def _extern_calls(program: ExecutableProgram, name: str) -> list[IrDirectCall]:
 
 def _leading_contracts(program: ExecutableProgram, call: IrDirectCall) -> list[str]:
     """Return the target labels of *call*'s leading contracts, checking each is registered."""
-    count = _extern_body(program, call.function_id).target_count
+    count = _extern_body(program, call.function_id).evidence_count
     assert not any(isinstance(operand, IrTypeDescriptor) for operand in call.arguments[count:])
     labels: list[str] = []
     for operand in call.arguments[:count]:
         assert isinstance(operand, IrTypeDescriptor)
         descriptor = program.type_descriptors[operand.descriptor_id]
-        assert descriptor.target is not None
         labels.append(descriptor.label)
+    return labels
+
+
+def _captured_contracts(program: ExecutableProgram, call: IrDirectCall) -> list[str]:
+    """Return the labels of the descriptors bound to the symbols *call* leads with as loads."""
+    count = _extern_body(program, call.function_id).evidence_count
+    bound = {
+        bind.symbol: bind.value
+        for bind in program_nodes(program, IrBind)
+        if isinstance(bind.value, IrTypeDescriptor)
+    }
+    labels: list[str] = []
+    for operand in call.arguments[:count]:
+        assert isinstance(operand, IrLoad)
+        descriptor = bound[operand.symbol]
+        assert isinstance(descriptor, IrTypeDescriptor)
+        labels.append(program.type_descriptors[descriptor.descriptor_id].label)
     return labels
 
 
@@ -675,14 +706,14 @@ def _lower(source: str, tmp_path: Path) -> ExecutableProgram:
 
 
 class TestTargetLowering:
-    def test_target_count_follows_the_target_parameters(self, tmp_path: Path) -> None:
+    def test_evidence_count_follows_the_decodable_entries(self, tmp_path: Path) -> None:
         program = _lower(
-            _QUERY + "extern def pick[A, B](question: text) -> int\n"
+            _QUERY + "extern def pick[A, B]{Decodable[A], Decodable[B]}(question: text) -> int\n"
             "extern def same[T](value: T) -> T\n0",
             tmp_path,
         )
         counts = {
-            name: _extern_body(program, _extern_id(program, name)).target_count
+            name: _extern_body(program, _extern_id(program, name)).evidence_count
             for name in ("query", "pick", "same")
         }
         assert counts == {"query": 1, "pick": 2, "same": 0}
@@ -695,7 +726,7 @@ class TestTargetLowering:
 
     def test_contracts_keep_declaration_order(self, tmp_path: Path) -> None:
         program = _lower(
-            "extern def pick[A, B](question: text) -> int\n"
+            "extern def pick[A, B]{Decodable[A], Decodable[B]}(question: text) -> int\n"
             'let picked = pick::[text, bool]("q")\npicked',
             tmp_path,
         )
@@ -714,7 +745,7 @@ class TestTargetLowering:
 
     def test_omitted_argument_keeps_its_declared_default_slot(self, tmp_path: Path) -> None:
         program = _lower(
-            "extern def query[T](question: text, retries: int = 1) -> T\n"
+            "extern def query[T]{Decodable[T]}(question: text, retries: int = 1) -> T\n"
             'let answer: int = query("q")\nanswer',
             tmp_path,
         )
@@ -730,7 +761,9 @@ class TestTargetLowering:
 
     def test_method_default_follows_the_leading_contract(self, tmp_path: Path) -> None:
         program = _lower(
-            _BOX + "extern def Box::grade[T](self, question: text, retries: int = 1) -> T\n"
+            _BOX + "extern def Box::grade[T]{Decodable[T]}(\n"
+            "  self, question: text, retries: int = 1\n"
+            ") -> T\n"
             'let graded: int = box.grade("q")\ngraded',
             tmp_path,
         )
@@ -741,7 +774,7 @@ class TestTargetLowering:
 
     def test_named_arguments_follow_the_leading_contract(self, tmp_path: Path) -> None:
         program = _lower(
-            "extern def tally[T](question: text, n: int) -> T\n"
+            "extern def tally[T]{Decodable[T]}(question: text, n: int) -> T\n"
             'let counted: int = tally(n = 3, question = "q")\ncounted',
             tmp_path,
         )
@@ -756,8 +789,7 @@ class TestTargetLowering:
             _QUERY + 'let ask-int = query::[int]\nask-int("q") + ask-int("r")', tmp_path
         )
         (call,) = _extern_calls(program, "query")
-        assert _leading_contracts(program, call) == ["int"]
-        assert isinstance(call.arguments[1], IrLoad)
+        assert _captured_contracts(program, call) == ["int"]
         assert len(_descriptor_ids(program)) == 1
 
     def test_qualified_method_reference(self, tmp_path: Path) -> None:
@@ -765,13 +797,12 @@ class TestTargetLowering:
             _BOX + "let convert-box: (Box) -> bool = Box::convert\nconvert-box(box)", tmp_path
         )
         (call,) = _extern_calls(program, "convert")
-        assert _leading_contracts(program, call) == ["bool"]
-        assert isinstance(call.arguments[1], IrLoad)
+        assert _captured_contracts(program, call) == ["bool"]
 
     def test_bound_method_reference(self, tmp_path: Path) -> None:
         program = _lower(_BOX + "let converted = box.convert::[text]\nconverted()", tmp_path)
         (call,) = _extern_calls(program, "convert")
-        assert _leading_contracts(program, call) == ["text"]
+        assert _captured_contracts(program, call) == ["text"]
         assert len(call.arguments) == 2
 
     def test_declared_partial_application(self, tmp_path: Path) -> None:
@@ -779,14 +810,14 @@ class TestTargetLowering:
             _CLASSIFY + 'let classify-q = classify::[int]("q", ?)\nclassify-q("c")', tmp_path
         )
         (call,) = _extern_calls(program, "classify")
-        assert _leading_contracts(program, call) == ["int"]
+        assert _captured_contracts(program, call) == ["int"]
         assert len(call.arguments) == 3
         assert len(_descriptor_ids(program)) == 1
 
     def test_member_partial_application(self, tmp_path: Path) -> None:
         program = _lower(_BOX + 'let rate-box = box.rate::[int](?)\nrate-box("q")', tmp_path)
         (call,) = _extern_calls(program, "rate")
-        assert _leading_contracts(program, call) == ["int"]
+        assert _captured_contracts(program, call) == ["int"]
         assert len(call.arguments) == 3
 
     def test_ordinary_extern_lowers_without_contracts(self, tmp_path: Path) -> None:
@@ -857,7 +888,7 @@ class TestContractDelivery:
 
     def test_partial_application_delivers_captured_contract(self, tmp_path: Path) -> None:
         bindings = self._run(
-            "extern def query[T](question: text, context: text) -> T\n"
+            "extern def query[T]{Decodable[T]}(question: text, context: text) -> T\n"
             'let ask-q = query::[text]("q", ?)\nlet a = ask-q("c")\na',
             tmp_path,
         )

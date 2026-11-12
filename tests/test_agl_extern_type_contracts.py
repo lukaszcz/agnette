@@ -1,6 +1,6 @@
 """Type-directed externs at run time: the ``agl.TypeContract`` a companion receives.
 
-Each target parameter reaches the companion as an immutable ``TypeContract``
+Each ``Decodable`` entry's descriptor reaches the companion as an immutable ``TypeContract``
 tree (kind, label, self-contained schema, doc, nominal class, fields, members,
 items, keys, values), built once per contract and resolved into a possibly cyclic
 graph for a recursive target. A companion constructs its trusted result from
@@ -59,9 +59,9 @@ _BILLING = "let billing: Team = Team::Billing\n"
 _TREE = "enum Tree\n  | Leaf(value: int)\n  | Node(left: Tree, right: Tree)\n"
 
 _DECLS = (
-    "extern def capture[T](question: text) -> T\n"
-    "extern def build[T](question: text) -> T\n"
-    "extern def both[A, B](question: text) -> B\n"
+    "extern def capture[T]{Decodable[T]}(question: text) -> T\n"
+    "extern def build[T]{Decodable[T]}(question: text) -> T\n"
+    "extern def both[A, B]{Decodable[A], Decodable[B]}(question: text) -> B\n"
 )
 
 #: Records every delivered contract in the probe; builds a value of any target.
@@ -90,6 +90,8 @@ def build(contract, question):
         return Decimal("1.5")
     if kind == "bool":
         return True
+    if kind == "unit":
+        return None
     if kind == "json":
         return agl.json({{"q": question}})
     if kind == "array":
@@ -140,6 +142,7 @@ class TestDeliveredContents:
             ("decimal", {"type": "number"}),
             ("bool", {"type": "boolean"}),
             ("json", {}),
+            ("unit", {"type": "null"}),
         ],
     )
     def test_scalar(self, probe: ModuleType, tmp_path: Path, target: str, schema: object) -> None:
@@ -360,7 +363,7 @@ class TestConstruction:
     def test_return_stays_unchecked(self, tmp_path: Path) -> None:
         companion = "def build(contract, question):\n    return question\n"
         bindings, _ = evaluate_ir_with_externs(
-            'extern def build[T](question: text) -> T\nlet n: int = build("q")\n0',
+            'extern def build[T]{Decodable[T]}(question: text) -> T\nlet n: int = build("q")\n0',
             companion,
             tmp_path,
         )
@@ -416,7 +419,8 @@ class TestDescriptorValueIsNotData:
 
     def test_companion_cannot_return_a_contract(self, tmp_path: Path) -> None:
         error = evaluate_ir_raises_with_externs(
-            _DECLS + 'extern def leak[T](question: text) -> T\nlet n: int = leak("q")\n0',
+            _DECLS
+            + 'extern def leak[T]{Decodable[T]}(question: text) -> T\nlet n: int = leak("q")\n0',
             _COMPANION,
             tmp_path,
         )
@@ -433,7 +437,7 @@ def test_nested_ordinary_extern_call_resolves_no_outer_contract(tmp_path: Path) 
 
     def invoke(
         fn: Callable[..., object],
-        accepts_target_descriptors: bool = False,
+        accepts_descriptors: bool = False,
     ) -> Value:
         return registry.invoke(
             "call",
@@ -441,7 +445,7 @@ def test_nested_ordinary_extern_call_resolves_no_outer_contract(tmp_path: Path) 
             [DescriptorValue(descriptor)],
             nominals=program.builtin_nominals,
             descriptors=descriptors,
-            accepts_target_descriptors=accepts_target_descriptors,
+            accepts_descriptors=accepts_descriptors,
         )
 
     def outer(contract: TypeContract) -> None:
@@ -453,3 +457,11 @@ def test_nested_ordinary_extern_call_resolves_no_outer_contract(tmp_path: Path) 
     assert isinstance(invoke(outer, True), UnitValue)
     (outcome,) = nested
     assert isinstance(outcome, AglRaise)
+
+
+def test_equal_descriptors_share_one_contract() -> None:
+    """The contract cache is keyed by descriptor value, so it stays bounded by distinct types."""
+    registry = ExternRegistry()
+    first = registry._type_contract(DescriptorValue(int_descriptor()))
+    second = registry._type_contract(DescriptorValue(int_descriptor()))
+    assert first is second

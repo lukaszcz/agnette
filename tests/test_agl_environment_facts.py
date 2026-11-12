@@ -190,14 +190,6 @@ def _query_register_function_signature_by_node_id(env: TypeEnvironment) -> objec
     return env.get_function_signature_by_node_id(202)
 
 
-def _record_register_extern_node_id(env: TypeEnvironment) -> None:
-    env.register_extern_node_id(303)
-
-
-def _query_register_extern_node_id(env: TypeEnvironment) -> object:
-    return env.is_extern_node_id(303)
-
-
 def _record_register_type(env: TypeEnvironment) -> None:
     env.register_type("Shapes::Color", _SCOPED_ENUM_TYPE)
 
@@ -305,9 +297,6 @@ _SCENARIOS: tuple[_Scenario, ...] = (
         "register_function_signature_by_node_id",
         _record_register_function_signature_by_node_id,
         _query_register_function_signature_by_node_id,
-    ),
-    _Scenario(
-        "register_extern_node_id", _record_register_extern_node_id, _query_register_extern_node_id
     ),
     _Scenario("register_type", _record_register_type, _query_register_type),
     _Scenario("register_generic_type", _record_register_generic_type, _query_register_generic_type),

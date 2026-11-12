@@ -284,7 +284,7 @@ def _opaque_names(module: CheckedModule, mid: ModuleId) -> set[str]:
 class TestRehydrationParity:
     """Every declaration query a rehydrated module answers matches the original."""
 
-    def test_function_signature_and_extern_queries_match(
+    def test_function_signature_queries_match(
         self, compiled: _Compiled, rehydrated: dict[ModuleId, CheckedModule]
     ) -> None:
         for mid in _non_entry_module_ids(compiled):
@@ -294,9 +294,6 @@ class TestRehydrationParity:
                 assert rehydrated_module.type_env.get_function_signature_by_node_id(
                     item.node_id
                 ) == cm.type_env.get_function_signature_by_node_id(item.node_id)
-                assert rehydrated_module.type_env.is_extern_node_id(
-                    item.node_id
-                ) == cm.type_env.is_extern_node_id(item.node_id)
                 for param in item.params:
                     assert rehydrated_module.type_env.get_binding_type(
                         param.node_id

@@ -1,0 +1,1 @@
+extern def query[T]{Decodable[T]}(question: text) -> T

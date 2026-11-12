@@ -2272,15 +2272,15 @@ class TestEvidenceOperands:
         validate_ir(self._program(IrLoad(location=LOC, symbol=SYM0), evidence_count=0))
 
 
-class TestExternTargetOperands:
-    """A type-directed extern call leads with one registered ``IrTypeDescriptor`` per target."""
+class TestExternEvidenceOperands:
+    """A Decodable-bounded extern call leads with one descriptor operand per evidence entry."""
 
     _CID = DescriptorId("0")
 
     def _program(
         self,
         *initializers: IrExpr,
-        target_count: int = 1,
+        evidence_count: int = 1,
         default: IrExpr | None = None,
         type_tree: TypeTree | None = None,
     ) -> ExecutableProgram:
@@ -2290,7 +2290,7 @@ class TestExternTargetOperands:
             module_id=MOD_A,
             params=(IrFunctionParam(symbol=SYM1, default=default),),
             impl=ExternFunctionBody(
-                name="query", companion_name="query", target_count=target_count
+                name="query", companion_name="query", evidence_count=evidence_count
             ),
         )
         prog = _make_program(
@@ -2301,11 +2301,16 @@ class TestExternTargetOperands:
         return replace(prog, type_descriptors={self._CID: int_descriptor(type_tree)})
 
     def _validate(
-        self, *arguments: IrExpr | UseDefault, target_count: int = 1, default: IrExpr | None = None
+        self,
+        *arguments: IrExpr | UseDefault,
+        evidence_count: int = 1,
+        default: IrExpr | None = None,
     ) -> None:
         validate_ir(
             self._program(
-                _make_direct_call(FN0, args=arguments), target_count=target_count, default=default
+                _make_direct_call(FN0, args=arguments),
+                evidence_count=evidence_count,
+                default=default,
             )
         )
 
@@ -2338,9 +2343,30 @@ class TestExternTargetOperands:
                 IrConstText(location=LOC, value="c"), IrConstText(location=LOC, value="q")
             )
 
+    def test_leading_operand_may_be_a_load_of_bound_evidence(self) -> None:
+        evidence = SymbolId(value=2)
+        program = self._program(
+            IrBind(location=LOC, symbol=evidence, value=self._contract()),
+            _make_direct_call(
+                FN0,
+                args=(IrLoad(location=LOC, symbol=evidence), IrConstText(location=LOC, value="q")),
+            ),
+        )
+        validate_ir(
+            replace(
+                program,
+                symbols={
+                    **program.symbols,
+                    evidence: SymbolDescriptor(
+                        symbol_id=evidence, mutable=False, public_name="e", owner=MOD_A
+                    ),
+                },
+            )
+        )
+
     def test_descriptor_is_a_plain_value_outside_the_leading_operands(self) -> None:
         self._validate(self._contract(), self._contract())
-        self._validate(self._contract(), target_count=0)
+        self._validate(self._contract(), evidence_count=0)
         validate_ir(self._program(self._contract()))
         validate_ir(self._program(self._contract()), deep=False)
 
@@ -2352,11 +2378,11 @@ class TestExternTargetOperands:
         validate_ir(_make_program(initializers=(call,)), deep=False)
 
     def test_loading_the_raw_extern_closure_raises(self) -> None:
-        with pytest.raises(InvalidIrError, match="target"):
+        with pytest.raises(InvalidIrError, match="leading"):
             validate_ir(self._program(IrLoad(location=LOC, symbol=SYM0)))
 
     def test_loading_an_ordinary_extern_closure_passes(self) -> None:
-        validate_ir(self._program(IrLoad(location=LOC, symbol=SYM0), target_count=0))
+        validate_ir(self._program(IrLoad(location=LOC, symbol=SYM0), evidence_count=0))
 
     @staticmethod
     def _tree(root: TypeNode | TypeNodeRef, nominal: NominalId | None = None) -> TypeTree:

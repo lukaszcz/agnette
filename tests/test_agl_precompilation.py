@@ -342,7 +342,8 @@ def test_precompiled_extern_target_contracts_round_trip(
     """A reloaded library still delivers its type-directed extern calls' ``TypeContract``s."""
     (tmp_path / "library.agl").write_text(
         "builtin def print[T](value: T) -> unit\n"
-        "extern def query[T](question: text, context: text) -> T\n"
+        "builtin trait Decodable[A]\n"
+        "extern def query[T]{Decodable[T]}(question: text, context: text) -> T\n"
         "record Pair\n"
         "  left: text\n"
         "  right: text\n"
@@ -402,7 +403,8 @@ def test_precompiled_extern_type_trees_round_trip(
         "  | Technical\n"
         "enum Tree\n  | Leaf(team: Team)\n  | Node(children: array[Tree])\n"
         'record Ticket\n  @doc("Who owns it.") team: Team\n  title: text\n'
-        "extern def query[T](question: text) -> T\n"
+        "builtin trait Decodable[A]\n"
+        "extern def query[T]{Decodable[T]}(question: text) -> T\n"
         'def tree() -> Tree = query("q")\n'
     )
     (tmp_path / "library.py").write_text("def query(*args):\n    return args[0]\n")
@@ -415,7 +417,6 @@ def test_precompiled_extern_type_trees_round_trip(
             [
                 descriptor.target.type_tree
                 for descriptor in executables[-1].type_descriptors.values()
-                if descriptor.target is not None
             ]
         )
         if not artifacts:

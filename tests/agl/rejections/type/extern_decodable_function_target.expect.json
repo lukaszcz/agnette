@@ -1,0 +1,1 @@
+{"module_roots": ["program_modules/externs/decodable_kit"], "diagnostic": {"line": 4, "message_contains": ["Decodable", "does not hold"]}}

@@ -1,0 +1,3 @@
+trait Show[A]
+
+builtin def keep[T]{Show[T]}(a: T) -> T

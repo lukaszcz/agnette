@@ -193,9 +193,9 @@ values](types.md#parsing-values)).
 ### Externally implemented functions
 
 `extern def` declares a function implemented by a co-located Python companion
-file. Like `builtin def`, it has no body and a mandatory return type. A type
-parameter that no parameter mentions makes it **type-directed**: each call
-site's resolved type reaches the companion. See [Python FFI](ffi.md) for the
+file. Like `builtin def`, it has no body and a mandatory return type. A
+`Decodable[T]` entry in its constraint block makes it **type-directed**: each
+occurrence's resolved `T` reaches the companion as a descriptor. See [Python FFI](ffi.md) for the
 declaration rules, the type mapping, and the error model.
 
 ### Parameters

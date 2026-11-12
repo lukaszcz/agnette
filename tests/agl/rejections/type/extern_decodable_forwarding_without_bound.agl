@@ -1,0 +1,6 @@
+import kit
+
+def outer[T](question: text) -> T = kit::query::[T](question)
+
+program def main() -> unit =
+  print(outer::[int]("1"))

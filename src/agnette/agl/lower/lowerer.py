@@ -925,10 +925,6 @@ class _Lowerer:
         self._allocation.next_fn += 1
         return fn_id
 
-    def _descriptor_operand(self, target: Type, span: SourceSpan) -> IrExpr:
-        """Return an operand evaluating to *target*'s descriptor, registering it once."""
-        return self._descriptors.operand(target, {}, self._loc(span))
-
     def _output_operands(
         self,
         node_id: int,
@@ -948,13 +944,6 @@ class _Lowerer:
             self._evidence_operands(node_id, span)[0],
             format_operand or IrConstText(location=self._loc(span), value=""),
             strict_json,
-        )
-
-    def _target_descriptors(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
-        """Lower an extern occurrence's target parameters to descriptor operands; else empty."""
-        return tuple(
-            self._descriptor_operand(spec.target_type, span)
-            for spec in self._checked.target_contract_specs.get(node_id, ())
         )
 
     def _prealloc_funcdef(self, funcdef: "FuncDef") -> None:
@@ -1309,8 +1298,8 @@ class _Lowerer:
         boundary crossing reads only its own arguments).  Its top-level binding
         is initialized exactly like an ordinary function's — a closure value
         referencing its ``function_id`` — so forward references and exports are
-        unchanged. A value occurrence of a type-directed extern is instead
-        eta-expanded around its occurrence's contracts (``_lower_occurrence_value``).
+        unchanged. A value occurrence of an extern with evidence is instead
+        eta-expanded around its occurrence's evidence (``_lower_occurrence_value``).
         """
         fn_id = self._link.fn_node_to_id[funcdef.node_id]
         fn_sym = self._link.fn_node_to_sym[funcdef.node_id]
@@ -1327,7 +1316,7 @@ class _Lowerer:
             impl=ExternFunctionBody(
                 name=funcdef.name,
                 companion_name=self._checked.resolved.attributes.extern_names[funcdef.node_id],
-                target_count=len(signature.target_params),
+                evidence_count=len(evidence_entries(signature.constraints, self._type_table)),
             ),
             param_labels=param_labels,
             result_label=result_label,
@@ -1562,7 +1551,7 @@ class _Lowerer:
                     )
                 if ref.kind is BinderKind.function_binding and ref.is_builtin:
                     return self._lower_builtin_value(ref, nid, span)
-                if nid in self._checked.target_contract_specs or nid in self._checked.evidence:
+                if nid in self._checked.evidence:
                     return self._lower_occurrence_value(ref, nid, span)
                 declaration = self._binding_references.declarations.get(ref.decl_node_id)
                 if self._substituting_constants and declaration is not None:
@@ -2440,10 +2429,10 @@ class _Lowerer:
         )
 
     def _lower_occurrence_value(self, ref: BindingRef, node_id: int, span: SourceSpan) -> IrExpr:
-        """Eta-expand a function reference around its occurrence's contracts and evidence.
+        """Eta-expand a function reference around its occurrence's evidence.
 
         A function value carries no implicit arguments: the closure it becomes passes the
-        occurrence's target descriptors on every call and the evidence it captured at creation.
+        evidence it captured at creation on every call.
         """
         function_type = cast(FunctionType, self._node_type(node_id))
         loc = self._loc(span)
@@ -2453,7 +2442,7 @@ class _Lowerer:
                 function_id=self._link.fn_node_to_id[ref.decl_node_id],
                 span=span,
                 arguments=tuple(IrLoad(location=loc, symbol=symbol) for symbol in param_symbols),
-                occurrence=node_id,
+                evidence_node=node_id,
             )
 
         return self._closure_over_evidence(
@@ -2966,21 +2955,13 @@ class _Lowerer:
         function_id: FunctionId,
         span: SourceSpan,
         arguments: tuple[IrExpr | UseDefault, ...],
-        occurrence: int,
-        evidence_occurrence: int | None = None,
+        evidence_node: int,
     ) -> IrDirectCall:
-        """Build a direct call led by the target contracts recorded at *occurrence* and the
-        evidence recorded at *evidence_occurrence* (default: *occurrence*)."""
+        """Build a direct call led by the evidence recorded at *evidence_node*."""
         return IrDirectCall(
             location=self._loc(span),
             function_id=function_id,
-            arguments=(
-                *self._target_descriptors(occurrence, span),
-                *self._evidence_operands(
-                    occurrence if evidence_occurrence is None else evidence_occurrence, span
-                ),
-                *arguments,
-            ),
+            arguments=(*self._evidence_operands(evidence_node, span), *arguments),
         )
 
     def _lower_direct_call(
@@ -3006,7 +2987,7 @@ class _Lowerer:
             function_id=fn_id,
             span=span,
             arguments=tuple(ir_args),
-            occurrence=result_node_id,
+            evidence_node=result_node_id,
         )
 
     def _lower_direct_method_call(
@@ -3039,8 +3020,7 @@ class _Lowerer:
             function_id=self._link.fn_node_to_id[method.decl_node_id],
             span=span,
             arguments=tuple(ir_args),
-            occurrence=call_node.node_id,
-            evidence_occurrence=call_node.callee.node_id,
+            evidence_node=call_node.callee.node_id,
         )
         if receiver_bind is None:
             return call
@@ -3211,7 +3191,7 @@ class _Lowerer:
             function_id=fn_id,
             span=span,
             arguments=arguments,
-            occurrence=call_node.node_id,
+            evidence_node=call_node.node_id,
         )
 
     def _partial_value_body(
@@ -3315,7 +3295,7 @@ class _Lowerer:
                 function_id=self._link.fn_node_to_id[method.decl_node_id],
                 span=node.span,
                 arguments=(receiver, *operands),
-                occurrence=node.node_id,
+                evidence_node=node.node_id,
             )
 
         receiver_bind = IrBind(

@@ -1242,12 +1242,12 @@ class IrInterpreter:
         desc = self._program.functions[fn_id]
         match desc.impl:
             case ExternFunctionBody() as extern:
-                # Leading target contracts precede the declared parameters' arguments.
-                contracts = arguments[: extern.target_count]
-                extern_bound_values = [self._eval(cast(IrExpr, arg)) for arg in contracts]
+                # Leading evidence (type descriptors) precedes the declared parameters' arguments.
+                evidence = arguments[: extern.evidence_count]
+                extern_bound_values = [self._eval(cast(IrExpr, arg)) for arg in evidence]
                 extern_bound_values.extend(
                     self._resolve_call_arguments(
-                        desc, arguments[extern.target_count :], self._eval, {}, location
+                        desc, arguments[extern.evidence_count :], self._eval, {}, location
                     )
                 )
                 return self._effects.eval_extern_call(

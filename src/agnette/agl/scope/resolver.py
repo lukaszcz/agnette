@@ -53,7 +53,6 @@ from itertools import takewhile
 from typing import TYPE_CHECKING, TypeVar, assert_never, cast
 
 from agnette.agl.attributes import CONFIG_ATTRIBUTE, is_param_declaration
-from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import (
     AglError,
     AglSyntaxError,
@@ -1813,8 +1812,8 @@ class _Resolver(ModuleSources):
     def _validate_constraints(self, decl: FuncDef) -> None:
         """Raise AglScopeError for a malformed ``{…}`` constraint block on *decl*.
 
-        An entry is an unnamed application of a builtin trait (``Eq`` or
-        ``Hashable``) to one of *decl*'s type parameters (``type_params``, which
+        An entry is an unnamed application of a builtin trait (``Eq``,
+        ``Hashable`` or ``Decodable``) to one of *decl*'s type parameters (``type_params``, which
         for a method already includes its receiver's, see ``_receiver_type_params``
         in the parser). A user trait is rejected, and on an ``extern def``/``builtin def``
         so is every trait that is not builtin.
@@ -1851,11 +1850,6 @@ class _Resolver(ModuleSources):
                 else:
                     message = f"A user trait cannot constrain {where} yet: '{name}'."
                 raise AglScopeError(message, span=spelling.span)
-            if builtin is BuiltinTrait.DECODABLE and decl.is_extern:
-                raise AglScopeError(
-                    f"Constraint '{name}' on {where} is not supported yet.",
-                    span=spelling.span,
-                )
             assert isinstance(spelling, AppliedT)  # a trait takes at least one argument
             argument = spelling.args[0]
             if not (

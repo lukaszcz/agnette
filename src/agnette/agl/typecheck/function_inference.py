@@ -35,7 +35,6 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     contains_inference_var,
-    free_type_vars,
     substitute,
 )
 from agnette.agl.syntax.nodes import (
@@ -200,7 +199,6 @@ class FunctionSignatureRecord:
     signature: FunctionSignature
     function_type: FunctionType
     is_builtin: bool
-    is_extern: bool
     return_source: FunctionReturnSource
     module_id: ModuleId
     declaration_span: SourceSpan
@@ -652,7 +650,6 @@ def _infer_function_component(
                 signature=concrete_signature,
                 function_type=function_type,
                 is_builtin=False,
-                is_extern=False,
                 return_source=FunctionReturnSource.CANDIDATE,
                 module_id=module.module_id,
                 declaration_span=node.span,
@@ -901,12 +898,6 @@ def register_method_header(
     )
 
 
-def _target_params(type_params: tuple[str, ...], params: Sequence[ParamSpec]) -> tuple[str, ...]:
-    """Return the type parameters no value parameter mentions, in declaration order."""
-    bound = {name for param in params for name in free_type_vars(param.type)}
-    return tuple(name for name in type_params if name not in bound)
-
-
 def _declaration_constraints(
     env: TypeEnvironment, node: FuncDef, type_vars: frozenset[str]
 ) -> tuple[ConstraintSpec, ...]:
@@ -1003,7 +994,6 @@ def resolve_function_header(
         params=tuple(params),
         result=resolved_result,
         type_params=signature_type_params,
-        target_params=_target_params(signature_type_params, params) if node.is_extern else (),
         constraints=_declaration_constraints(env, node, type_vars),
         exempts=attributes.warning_exemptions.get(node.node_id, frozenset()),
         shell_quoted=node.node_id in attributes.shell_quoted,

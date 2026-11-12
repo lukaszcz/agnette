@@ -1,0 +1,49 @@
+# An extern's `Decodable` entries each hand the companion one leading descriptor
+# (an `agl.TypeContract`), in block order; erased entries (`Hashable`) hand none,
+# and a type parameter that value parameters mention may carry one too. A generic
+# caller forwards its own descriptors, composed at run time for `array[T]` and
+# `dict[text, T]`; function values and partial applications capture them at creation.
+record Item
+  name: text
+  qty: int
+
+enum Team
+  | Billing
+  | Technical
+
+extern def pair[A, B]{Decodable[A], Decodable[B]}() -> text
+extern def mixed[A, B]{Decodable[B], Hashable[A], Decodable[A]}() -> text
+extern def echo[T]{Decodable[T]}(value: T) -> text
+extern def lookup[K, V]{Hashable[K], Decodable[V]}(key: K, table: dict[K, V]) -> text
+extern def describe[T]{Decodable[T]}() -> text
+
+def label-of[T]{Decodable[T]}() -> text = describe::[T]()
+
+def label-array[T]{Decodable[T]}() -> text = describe::[array[T]]()
+
+def label-dict[T]{Decodable[T]}() -> text = describe::[dict[text, T]]()
+
+def label-pair[A, B]{Decodable[B], Decodable[A]}() -> text = pair::[A, B]()
+
+def deferred[T]{Decodable[T]}() -> () -> text = describe::[T]
+
+def holder[T]{Decodable[T]}() -> (T) -> text = echo(?)
+
+program def main() -> unit =
+  print pair::[int, Item]()
+  print mixed::[int, Item]()
+  print echo(Item(name = "bolt", qty = 3))
+  print echo(Team::Billing)
+  print lookup(1, {1: "a"})
+  print lookup("k", {"k": Item(name = "nut", qty = 1)})
+  print describe::[unit]()
+  print label-of::[Team]()
+  print label-array::[Item]()
+  print label-dict::[Team]()
+  print label-pair::[text, Item]()
+  let late = deferred::[Team]()
+  print late()
+  let stored = holder::[int]()
+  print stored(4)
+  let by-ref: () -> text = describe::[array[int]]
+  print by-ref()

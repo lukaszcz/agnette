@@ -14,7 +14,7 @@ output.  The derived schema is used:
 
 The decode plan (a :class:`~agnette.agl.ir.contracts.DecodeSchema` root plus its ``$defs``
 table) lets the evaluator rebuild typed values from validated JSON, and
-:func:`derive_schema_decode_and_tree` describes a type-directed extern's target as a
+:func:`derive_schema_decode_and_tree` describes a type as an extern companion sees it, as a
 :class:`~agnette.agl.ir.contracts.TypeTree` from the same recursion plan, keyed and
 ordered like the decode plan's ``$defs``.
 
@@ -154,6 +154,12 @@ _SCALAR_NODE_KINDS: dict[ScalarKind, TypeNodeKind] = {
     ScalarKind.BOOL: TypeNodeKind.BOOL,
     ScalarKind.JSON: TypeNodeKind.JSON,
 }
+
+_UNIT_SCHEMA = '{"type": "null"}'
+_UNIT_TARGET = TargetContractRequest(
+    json_schema=_UNIT_SCHEMA,
+    type_tree=TypeTree(root=TypeNode(kind=TypeNodeKind.UNIT, label="unit", schema=_UNIT_SCHEMA)),
+)
 
 
 def schema_ref(key: str) -> dict[str, object]:
@@ -309,11 +315,13 @@ def derive_descriptor(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) 
     """Derive the descriptor of the closed type *term*.
 
     Raises :class:`NoWireFormError` when *term* mentions ``unit`` in a wire position.
-    ``unit`` itself is a descriptor without a wire form.
+    ``unit`` itself is a descriptor without a wire form or decode recipe.
     """
     label = render_term(term, shapes)
     if isinstance(term, UnitTerm):
-        return TypeDescriptor(label=label, codec="none", decode=None, target=None, term=term)
+        return TypeDescriptor(
+            label=label, codec="none", decode=None, target=_UNIT_TARGET, term=term
+        )
     try:
         schema, decode_plan, tree = derive_schema_decode_and_tree(term, shapes)
     except NoWireFormError as error:

@@ -1,0 +1,1 @@
+{"module_roots": ["program_modules/traits/builtin_user_trait"], "diagnostic": {"message_contains": ["may constrain only builtin"], "line": 3}}

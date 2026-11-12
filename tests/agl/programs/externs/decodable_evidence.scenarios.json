@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "descriptors_by_entry",
+      "expect": {
+        "stdout": "int:int,record:Item\nItem,int\necho Item\necho Team::Billing\nlookup text\nlookup Item\nunit unit\nenum Team\narray array[Item] of Item\ndict dict[text, Team] of text to Team\ntext:text,record:Item\nenum Team\necho int\narray array[int] of int\n"
+      }
+    }
+  ]
+}

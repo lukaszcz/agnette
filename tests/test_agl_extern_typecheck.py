@@ -27,7 +27,6 @@ from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.types import CastSpec, FunctionType, IntType
 from agnette.agl.syntax.nodes import Block, FuncDef
-from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
@@ -37,8 +36,8 @@ from agnette.agl.typecheck.env import (
 from agnette.agl.typecheck.program import CheckedProgram, check_program
 from tests.agl.ir_harness import make_graph_from_files
 from tests.agl.module_graph import (
+    decodable_targets,
     resolve_and_check_inline_program_ast,
-    resolve_inline_entry,
     resolve_inline_program_ast,
 )
 
@@ -456,27 +455,25 @@ def _extern_signature(cp: CheckedModule, name: str) -> FunctionSignature:
 # ---------------------------------------------------------------------------
 
 
-class TestExternProvenanceFinalization:
-    def test_type_directed_extern_returned_from_a_function_keeps_its_contract(self) -> None:
-        """A type-directed extern's target contract survives ``return`` through a def.
+class TestExternEvidenceFinalization:
+    def test_decodable_extern_returned_from_a_function_keeps_its_evidence(self) -> None:
+        """A Decodable extern's evidence survives ``return`` through a def.
 
         ``get``'s declared result type instantiates ``query``'s ``T`` at ``int``
-        when it is returned; that provenance is what the finalized target
-        contract reports, even though the annotation lives on ``get``, not on
+        when it is returned, though the annotation lives on ``get``, not on
         the ``return`` statement itself.
         """
         cp = check_extern(
-            "extern def query[T](question: text) -> T\n"
+            "builtin trait Decodable[A]\n"
+            "extern def query[T]{Decodable[T]}(question: text) -> T\n"
             "def get() -> (text) -> int\n"
             "  return query::[int]\n"
             "let apply = get()\n"
             'apply("q")'
         )
-        (specs,) = cp.target_contract_specs.values()
-        (spec,) = specs
-        assert spec.target_type == IntType()
+        assert list(decodable_targets(cp).values()) == [IntType()]
 
-    def test_failed_region_rolls_back_extern_provenance_before_checker_reuse(self) -> None:
+    def test_failed_region_rolls_back_provisional_side_tables_before_checker_reuse(self) -> None:
         # Direct resolve_program_ast bypass, not resolve_and_check_entry: see
         # check_extern's docstring -- this builds a _Checker by hand from a
         # virtual origin_path with no real companion file, which is exactly
@@ -491,8 +488,12 @@ class TestExternProvenanceFinalization:
             parse_program(
                 _ASK_BUILTIN_SOURCE + "extern def id[T](value: T) -> T\n"
                 "extern def same[T](left: T, right: T) -> T\n"
-                "def choose[T](first: T, second: T) -> T = first\n"
-                'choose(id(same(?, fn(value: int) -> int => value)), ask("answer"))'
+                "def choose[T, U](first: T, second: T, third: U) -> T = first\n"
+                "choose(\n"
+                "  id(same(?, fn(value: int) -> int => value)),\n"
+                '  ask::[int]("known"),\n'
+                '  ask("ambiguous"),\n'
+                ")"
             ),
             origin_path=_PATH,
         )
@@ -518,8 +519,6 @@ class TestExternProvenanceFinalization:
         checker._partial_calls[-4] = cast(PartialCallSpec, object())
         checker._evidence[-5] = ()
         checker._cast_specs[-6] = cast(CastSpec, object())
-        checker._extern_expr_targets[-7] = ()
-        checker._extern_binding_targets[-8] = ()
         checker._warnings.append(cast(Diagnostic, object()))
         before = (
             checker._function_call_bindings.copy(),
@@ -528,8 +527,6 @@ class TestExternProvenanceFinalization:
             checker._partial_calls.copy(),
             checker._evidence.copy(),
             checker._cast_specs.copy(),
-            checker._extern_expr_targets.copy(),
-            checker._extern_binding_targets.copy(),
             checker._warnings.copy(),
         )
         with pytest.raises(AglTypeError):
@@ -541,8 +538,6 @@ class TestExternProvenanceFinalization:
             checker._partial_calls,
             checker._evidence,
             checker._cast_specs,
-            checker._extern_expr_targets,
-            checker._extern_binding_targets,
             checker._warnings,
         ) == before
         checker._warnings.clear()
@@ -550,50 +545,3 @@ class TestExternProvenanceFinalization:
         successful_call = failed_call.args[0]
         assert isinstance(successful_call, Call)
         assert isinstance(checker._check_expr(successful_call, expected=None), FunctionType)
-
-    def test_region_finalization_zonks_only_added_extern_provenance(self) -> None:
-        from agnette.agl.modules.ids import ENTRY_ID
-        from agnette.agl.typecheck.checker import _Checker, _ExternTarget, _InferenceRegion
-        from agnette.agl.typecheck.env import TypeEnvironment
-        from agnette.agl.typecheck.inference import InferenceEngine
-
-        checker = _Checker(TypeEnvironment(), resolve_inline_entry("()"))
-        target = _ExternTarget("id", IntType(), 1, ENTRY_ID)
-        checker._extern_expr_targets[10] = (target,)
-        checker._extern_binding_targets[11] = (target,)
-        checker._return_extern_targets_stack.append([target])
-        region = _InferenceRegion(
-            engine=InferenceEngine(),
-            node_types={},
-            function_call_param_types={},
-            finalization_obligations=[],
-            added_side_table_keys={
-                "extern_expr_targets": {10, 12},
-                "extern_binding_targets": {11, 13},
-            },
-            warnings_start=0,
-            return_target_lengths=(0,),
-        )
-
-        checker._finalize_extern_provenance(region)
-
-        assert checker._extern_expr_targets[10] == (target,)
-        assert checker._extern_binding_targets[11] == (target,)
-        assert checker._return_extern_targets_stack == [[target]]
-
-    def test_finalization_defensively_rejects_an_unresolved_extern_obligation(self) -> None:
-        from agnette.agl.typecheck.checker import PendingExternCallObligation, _Checker
-        from agnette.agl.typecheck.env import TypeEnvironment
-        from agnette.agl.typecheck.inference import InferenceEngine
-
-        checker = _Checker(TypeEnvironment(), resolve_inline_entry("()"))
-        unresolved = InferenceEngine().fresh()
-        with pytest.raises(AglTypeError, match="concrete target"):
-            checker._finalize_extern_call_obligation(
-                PendingExternCallObligation(
-                    node_id=1,
-                    callee="id",
-                    target_type=unresolved,
-                    span=SourceSpan(1, 1, 1, 1, 0, 0),
-                )
-            )

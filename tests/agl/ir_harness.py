@@ -725,7 +725,17 @@ def contract_descriptor(contract: ContractRequest) -> TypeDescriptor:
     """
     label = contract.target_type_label
     if isinstance(contract, UnitContractRequest):
-        return TypeDescriptor(label=label, codec="none", decode=None, target=None, term=UnitTerm())
+        schema = '{"type": "null"}'
+        return TypeDescriptor(
+            label=label,
+            codec="none",
+            decode=None,
+            target=TargetContractRequest(
+                json_schema=schema,
+                type_tree=TypeTree(root=TypeNode(TypeNodeKind.UNIT, label, schema)),
+            ),
+            term=UnitTerm(),
+        )
     if isinstance(contract, TextContractRequest):
         schema = '{"type": "string"}'
         recipe = DecodeRecipe(schema, ScalarDecode(ScalarKind.TEXT))

@@ -609,8 +609,10 @@ class ExternRegistry:
         self._nominal_by_id: dict[NominalId, NominalDescriptor] = {}
         self._function_by_id: dict[FunctionId, FunctionDescriptor] = {}
         self._exception_field_encodes: dict[NominalId, tuple[ExceptionFieldEncode, ...]] = {}
-        # Keyed by descriptor identity; the entry pins its descriptor so the id stays unique.
-        self._type_contracts: dict[int, tuple[TypeDescriptor, TypeContract]] = {}
+        # Keyed by descriptor value (hash cached on the descriptor), so the cache is bounded by
+        # the distinct types a session sees: a composed descriptor is a fresh object per run
+        # but equal to its twins.
+        self._type_contracts: dict[TypeDescriptor, TypeContract] = {}
         # One token per registry, i.e. per host session: a forked child shares it.
         self._transfer = ImageTransfer()
 
@@ -863,7 +865,7 @@ class ExternRegistry:
         descriptors: ValueDescriptors,
         function_encoder: Callable[[FunctionValue], object] | None = None,
         active_call: ActiveCall | None = None,
-        accepts_target_descriptors: bool = False,
+        accepts_descriptors: bool = False,
     ) -> Value:
         """Cross the boundary for one extern call: encode, call, and decode.
 
@@ -905,14 +907,14 @@ class ExternRegistry:
         encodes through the interpreter it is running under. Like
         *active_call*, it is scoped to this call's context: a thread the
         companion spawns sees it only if it runs in a copy of that context.
-        *accepts_target_descriptors* lets the leading target descriptors of a
-        type-directed extern call cross as their cached :class:`TypeContract`,
+        *accepts_descriptors* lets the leading evidence descriptors of an
+        extern call cross as their cached :class:`TypeContract`,
         likewise scoped; ``False`` (any other call) shadows an enclosing call's resolver.
         """
         with (
             active_function_encoder(function_encoder),
             active_descriptors(descriptors),
-            active_contract_encoder(self._type_contract if accepts_target_descriptors else None),
+            active_contract_encoder(self._type_contract if accepts_descriptors else None),
         ):
             try:
                 encoded_args = [encode_boundary_value(arg, descriptors) for arg in args]
@@ -968,16 +970,13 @@ class ExternRegistry:
     def _type_contract(self, value: DescriptorValue) -> TypeContract:
         """Return *value*'s ``TypeContract``, built once per descriptor alongside the classes."""
         descriptor = value.descriptor
-        cached = self._type_contracts.get(id(descriptor))
-        if cached is None:
-            request = descriptor.target
-            assert request is not None
-            cached = (
-                descriptor,
-                build_type_contract(request, descriptor.label, self._nominal_classes),
+        contract = self._type_contracts.get(descriptor)
+        if contract is None:
+            contract = build_type_contract(
+                descriptor.target, descriptor.label, self._nominal_classes
             )
-            self._type_contracts[id(descriptor)] = cached
-        return cached[1]
+            self._type_contracts[descriptor] = contract
+        return contract
 
 
 def _nominal_identity_path(descriptor: NominalDescriptor) -> tuple[str, ...]:

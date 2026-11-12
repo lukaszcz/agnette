@@ -28,7 +28,6 @@ from agnette.agl.semantics.types import (
     CastSpec,
     EnumType,
     ExceptionType,
-    FunctionType,
     InferenceVarType,
     IntType,
     RecordType,
@@ -145,8 +144,6 @@ class BuiltinCheckCtx(HoleCheckCtx, Protocol):
 
     def _assert_assignable(self, value_type: Type, target_type: Type, span: SourceSpan) -> None: ...
 
-    def _type_is_wire_serializable(self, typ: Type) -> bool: ...
-
     def _register_builtin_obligation(self, obligation: PendingBuiltinObligation) -> None: ...
 
     def _register_trait_obligation(
@@ -176,38 +173,6 @@ class BuiltinCheckCtx(HoleCheckCtx, Protocol):
         *,
         exprs: tuple[Expr, ...],
     ) -> CastKind: ...
-
-
-# ---------------------------------------------------------------------------
-# Output-target rules shared with type-directed extern targets
-# ---------------------------------------------------------------------------
-
-
-def reject_unparseable_target(name: str, target_type: Type, span: SourceSpan) -> None:
-    """Reject an extern *name*'s target that contains a type variable or is a function."""
-    if contains_type_var(target_type):
-        raise AglTypeError(
-            f"An extern target type '{target_type!r}' contains a type variable; "
-            "use a concrete type.",
-            span=span,
-        )
-    if isinstance(target_type, FunctionType):
-        raise AglTypeError(f"'{name}' output cannot be parsed into a function value.", span=span)
-
-
-def check_schema_compilable(
-    ctx: BuiltinCheckCtx, target_type: Type, span: SourceSpan, *, use: str
-) -> None:
-    """Reject *target_type* if lowering will schema-compile it but cannot."""
-    message = ctx._env.type_table.no_finite_schema_message(target_type, use=use)
-    if message is not None:
-        raise AglTypeError(message, span=span)
-    if not ctx._type_is_wire_serializable(target_type):
-        raise AglTypeError(
-            f"{use.capitalize()} '{target_type!r}' is not JSON-serializable; "
-            "use a JSON-serializable data type.",
-            span=span,
-        )
 
 
 # ---------------------------------------------------------------------------

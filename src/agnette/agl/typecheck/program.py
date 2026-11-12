@@ -838,7 +838,6 @@ def _build_program_func_sig_table(
                 signature=signature,
                 function_type=function_type,
                 is_builtin=item.is_builtin,
-                is_extern=item.is_extern,
                 return_source=FunctionReturnSource.DECLARED,
                 module_id=mid,
                 declaration_span=item.span,
@@ -1053,19 +1052,15 @@ def _declared_header_seed(
     binding_types: PersistentDict[int, Type] = PersistentDict()
     signatures: dict[str, FunctionSignature] = {}
     signatures_by_node_id: dict[int, FunctionSignature] = {}
-    extern_node_ids: set[int] = set()
     for node_id, record in declared_func_sig_table.items():
         binding_types[node_id] = record.function_type
         signatures_by_node_id[node_id] = record.signature
         if not record.scope_path:
             signatures[record.name] = record.signature
-        if record.is_extern:
-            extern_node_ids.add(node_id)
     return DeclaredHeaderSeed(
         binding_types=binding_types,
         signatures=signatures,
         signatures_by_node_id=signatures_by_node_id,
-        extern_node_ids=extern_node_ids,
     )
 
 
@@ -1165,8 +1160,6 @@ def _prepare_module_environment(
             env.register_function_signature(
                 record.name, record.signature, scope_path=record.scope_path
             )
-            if record.is_extern:
-                env.register_extern_node_id(node_id)
 
     return env
 

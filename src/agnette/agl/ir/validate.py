@@ -32,11 +32,11 @@ Two tiers (validate_ir runs ONLY when explicitly called):
        there; extern boundary contracts are checked for internal consistency
        (registered nominals, type-variable positions matching their declared
        type parameters). A direct call to an extern leads with one
-       ``IrTypeDescriptor`` or ``IrComposeDescriptor`` per target parameter, a direct call to
+       ``IrTypeDescriptor`` or ``IrComposeDescriptor`` per ``Decodable`` entry, a direct call to
        an evidence-taking function leads with one such descriptor or an ``IrLoad`` of its own
        evidence per ``evidence_count``, and no
        ``IrLoad`` reads the function symbol of a function taking leading operands (an extern
-       with target parameters, an evidence-taking function). Every
+       with ``Decodable`` entries, an evidence-taking function). Every
        ``IrTypeDescriptor`` names an entry of ``program.type_descriptors`` and every
        ``IrComposeDescriptor`` an entry of ``program.descriptor_templates`` with as many
        parameters as arguments; a descriptor's decode recipes and type tree reference only
@@ -269,14 +269,14 @@ class _Context:
         self.program = program
         self.deep = deep
         self.check_payload_dominance = check_payload_dominance
-        # Function symbols of functions taking implicit leading arguments (an extern's target
-        # descriptors, a function's evidence): never loaded, as every value occurrence
-        # eta-expands around its own contracts and evidence. The module-level closure of a
-        # function with evidence is the exception, built by the program itself.
+        # Function symbols of functions taking evidence as implicit leading arguments: never
+        # loaded, as every value occurrence eta-expands around its own evidence. The
+        # module-level closure of a function with evidence is the exception, built by the
+        # program itself.
         self.leading_operand_symbols = frozenset(
             function.function_symbol
             for function in program.functions.values()
-            if deep and _leading_operand_total(function) > 0
+            if deep and function.impl.evidence_count > 0
         )
         # Every symbol bound by an IrCase arm, inventoried as the traversal
         # meets each arm; complete once the traversal finishes.
@@ -807,58 +807,45 @@ def _check_ref_chain(
         current = next_key
 
 
-def _leading_operand_total(function: FunctionDescriptor) -> int:
-    """Return how many implicit leading arguments *function* takes."""
-    impl = function.impl
-    return impl.target_count if isinstance(impl, ExternFunctionBody) else impl.evidence_count
-
-
 def _leading_operand_count(
     fn_id: FunctionId, arguments: tuple[IrExpr | UseDefault, ...], ctx: _Context
 ) -> tuple[int, int]:
     """Return how many leading operands of a direct call are not declared-parameter arguments.
 
-    Those are an extern's target descriptors (never among its descriptor's parameters) or an
-    evidence-taking function's evidence arguments (its leading parameters), and
-    ``UseDefault.param_index`` counts past them. The second result is how many of the
-    descriptor's parameters they occupy.
+    Those are the callee's evidence arguments (the leading parameters of an ordinary function,
+    none of an extern's), and ``UseDefault.param_index`` counts past them. The second result
+    is how many of the descriptor's parameters they occupy.
 
-    Both tiers take the count from the callee's ``target_count`` or ``evidence_count`` (cheap: a
-    callee missing from the table has none) and reject one beyond the arguments; deep also
-    checks arity and operand kinds.
+    Both tiers take the count from the callee's ``evidence_count`` (cheap: a callee missing
+    from the table has none) and reject one beyond the arguments; deep also checks arity and
+    operand kinds.
     """
     fn_desc = _resolve_callable(fn_id, ctx) if ctx.deep else ctx.program.functions.get(fn_id)
     if fn_desc is None:
         return 0, 0
     impl = fn_desc.impl
-    is_extern = isinstance(impl, ExternFunctionBody)
-    targets = _leading_operand_total(fn_desc)
-    occupied = 0 if is_extern else targets
-    if targets > len(arguments):
+    evidence = impl.evidence_count
+    occupied = 0 if isinstance(impl, ExternFunctionBody) else evidence
+    if evidence > len(arguments):
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r} has {len(arguments)} arguments"
-            f" but the function takes {targets} leading operands"
+            f" but the function takes {evidence} leading operands"
         )
     if not ctx.deep:
-        return targets, occupied
-    operands: tuple[type[IrExpr], ...] = (
-        (IrTypeDescriptor, IrComposeDescriptor)
-        if is_extern
-        else (IrTypeDescriptor, IrComposeDescriptor, IrLoad)
-    )
-    if len(arguments) != targets + len(fn_desc.params) - occupied:
-        descriptors = f"{targets} leading operands and " if targets else ""
+        return evidence, occupied
+    operands = (IrTypeDescriptor, IrComposeDescriptor, IrLoad)
+    if len(arguments) != evidence + len(fn_desc.params) - occupied:
+        descriptors = f"{evidence} leading operands and " if evidence else ""
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r} has {len(arguments)}"
             f" arguments but the function has {descriptors}{len(fn_desc.params)} parameters"
         )
-    if not all(isinstance(arg, operands) for arg in arguments[:targets]):
+    if not all(isinstance(arg, operands) for arg in arguments[:evidence]):
         raise InvalidIrError(
-            f"IrDirectCall to function_id={fn_id!r}: each of its {targets}"
-            " leading operands must be a descriptor operand"
-            + ("" if is_extern else " or an IrLoad of evidence")
+            f"IrDirectCall to function_id={fn_id!r}: each of its {evidence}"
+            " leading operands must be a descriptor operand or an IrLoad of evidence"
         )
-    return targets, occupied
+    return evidence, occupied
 
 
 def _resolve_callable(fn_id: FunctionId, ctx: _Context) -> FunctionDescriptor:
@@ -1066,7 +1053,7 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                     raise InvalidIrError(
                         f"IrLoad of symbol_id={node.symbol.value!r} loads the raw closure of"
                         " a function taking implicit leading arguments"
-                        " (target descriptors or evidence)"
+                        " (descriptor evidence)"
                     )
                 if ctx.check_payload_dominance and _is_payload_candidate(node.symbol, ctx):
                     ctx.requirement_collectors[-1].add(node.symbol)
@@ -1342,11 +1329,11 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
 
         case IrDirectCall(function_id=fn_id, arguments=arguments):
             _validate_location(node.location, ctx)
-            targets, occupied = _leading_operand_count(fn_id, arguments, ctx)
-            for descriptor_operand in cast("tuple[IrExpr, ...]", arguments[:targets]):
+            evidence, occupied = _leading_operand_count(fn_id, arguments, ctx)
+            for descriptor_operand in cast("tuple[IrExpr, ...]", arguments[:evidence]):
                 _validate_expr(descriptor_operand, ctx)
             params = ctx.program.functions[fn_id].params[occupied:] if ctx.deep else None
-            for index, arg in enumerate(arguments[targets:]):
+            for index, arg in enumerate(arguments[evidence:]):
                 if isinstance(arg, UseDefault):
                     _validate_use_default_slot(
                         f"IrDirectCall to function_id={fn_id!r}",
@@ -1905,19 +1892,13 @@ def _validate_output_operands(
 def _validate_type_descriptor(descriptor: TypeDescriptor, ctx: _Context) -> None:
     """Validate a ``TypeDescriptor`` entry (deep tier).
 
-    The decode recipe and the extern target are both present or both absent
-    (``unit``); their decode walk and type tree reference only registered nominals.
+    The decode walk and type tree reference only registered nominals.
     """
     if (descriptor.codec == "none") != (descriptor.decode is None):
         raise InvalidIrError(f"TypeDescriptor {descriptor.label!r} codec disagrees with its decode")
-    if (descriptor.decode is None) != (descriptor.target is None):
-        raise InvalidIrError(
-            f"TypeDescriptor {descriptor.label!r} has only one of a decode recipe and a target"
-        )
     if descriptor.decode is not None:
         _check_decode_nominals(descriptor.decode.decode, descriptor.decode.defs, ctx)
-    if descriptor.target is not None:
-        _check_type_tree(descriptor.target.type_tree, ctx)
+    _check_type_tree(descriptor.target.type_tree, ctx)
     _check_term(descriptor.term, None, ctx)
 
 

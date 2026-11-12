@@ -1,0 +1,5 @@
+import kit
+
+program def main() -> unit =
+  let f = kit::query
+  print(f("n"))

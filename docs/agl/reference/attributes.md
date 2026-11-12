@@ -149,8 +149,8 @@ opening paragraph.
 An inline enum member's `@doc`, or a referenced member record's own `@doc`, is
 the `description` of that member's `oneOf` alternative in a
 [derived JSON Schema](agent-calls.md#derived-json-schema). A record's, enum's,
-member's, or field's `@doc` also reaches a type-directed extern's companion
-through its [target contract](ffi.md#target-type-parameters).
+member's, or field's `@doc` also reaches the companion of an extern with a `Decodable` entry
+through its [type descriptor](ffi.md#type-descriptors).
 
 ## `@extern-name`
 

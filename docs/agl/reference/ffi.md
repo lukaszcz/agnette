@@ -25,7 +25,7 @@ def to_slug(title):
 An extern declaration has the same parameters, type parameters, defaults, and
 first-class behavior as an ordinary `def`, but has no body and requires a
 return annotation. Arguments are passed positionally in declaration order, after
-any [target contracts](#target-type-parameters), once AgL has applied its own
+any [type descriptors](#type-descriptors), once AgL has applied its own
 defaults and named-argument rules.
 
 The companion callable is found by name. By default that is the extern's final
@@ -575,11 +575,17 @@ Type-variable positions receive their ordinary runtime representation; the
 boundary does not enforce parametricity itself. A companion is trusted to
 respect the same parametricity rules that its AgL declaration promises;
 violations are latent and can produce an incorrect result later. One value
-may fill two distinct type-variable positions (`f[T, U](xs, xs)`). A type parameter that no parameter mentions is the one
-exception: its instantiation crosses too, as a
-[target contract](#target-type-parameters).
+may fill two distinct type-variable positions (`f[T, U](xs, xs)`). The one
+exception is a type a `Decodable` entry names, which crosses too, as a
+[type descriptor](#type-descriptors).
 
-Likewise, a companion must honor the declared argument and return types, and
+A type parameter that no value parameter mentions and no `Decodable` entry
+names gives the companion no runtime type information. The companion must then
+return a value valid at every instantiation (for `-> array[T]`, an empty
+array); any other return is a trust violation, as below. For a result type the caller
+chooses, declare a `Decodable` entry instead.
+
+A companion must also honor the declared argument and return types, and
 the same obligation covers a value written into a live `array`, `dict`, or
 mutable-record view. This is trusted, not checked: a representable value of the wrong type
 is accepted at the boundary, and the program is then free to fail later, at
@@ -593,16 +599,15 @@ return value outside the fixed decimal context's range, or non-finite, raises
 `ExternError`
 ([Numbers: int and decimal](types.md#numbers-int-and-decimal)).
 
-## Target type parameters
+## Type descriptors
 
-A type parameter of an `extern def` that no value parameter mentions, the
-receiver `self` included, is a **target type parameter**. Like `ask`, such a
-**type-directed** extern returns a type its caller chooses: every call site
-resolves each target parameter to a concrete type, and the companion receives
-it as an `agl.TypeContract`. The contracts lead the companion's arguments, one
-per target parameter in declaration order (the order of an explicit `::[…]`
-list), before the receiver and the declared arguments. There is no attribute
-to write and no AgL value for a contract.
+A `Decodable[T]` entry in an `extern def`'s [constraint
+block](generics.md#constraint-blocks) makes the companion receive `T`'s
+descriptor as an `agl.TypeContract`, so a **type-directed** extern can
+produce a value of a type that no argument fixes. The descriptors lead the companion's
+arguments, one per `Decodable` entry in block order, before the receiver and the
+declared arguments; `Eq` and `Hashable` entries pass nothing. There is no
+attribute to write and no AgL value for a descriptor.
 
 <!-- agl-check: fragment -->
 ```agl
@@ -615,7 +620,7 @@ record Triage
   team: Team
   urgent: bool
 
-extern def classify[T](question: text) -> T
+extern def classify[T]{Decodable[T]}(question: text) -> T
 
 program def main() -> unit =
   let team: Team = classify("Which team?")
@@ -645,28 +650,28 @@ def classify(target, question):
     return build(target)
 ```
 
-A target resolves as an [`ask` target](agent-calls.md#target-types-types-as-contracts)
-does: an explicit `::[…]` type argument wins, else the expected type — an
-annotation, a `:=` target, a parameter type, or an expected function type.
-Unlike `ask`, there is **no default**: a target that neither supplies is a
-static error asking for `::[…]`, so a target parameter the result does not
-mention is always explicit. The resolved target must also be a valid JSON
-output contract, as for a JSON-decoded `ask`: concrete, containing no type
-variable of an enclosing generic `def` (a generic wrapper cannot forward its
-own type parameter), with a finite JSON Schema, and JSON-serializable — never
-`unit`, a function, or an exception.
+A type parameter a `Decodable` entry names resolves like any type argument:
+from the arguments, an explicit `::[…]` type argument, or the expected type — an
+annotation, a `:=` target, a parameter type, or an expected function type. It has
+no default, so an unresolved one is a static error asking for `::[…]`. The entry
+may name any type parameter, including one the value parameters mention
+(`extern def f[T]{Decodable[T]}(value: T) -> text`), and its type is decodable
+as for [`Decodable`](generics.md#decodable-type-parameters): a function,
+exception, or type without a finite JSON Schema is a static error. An enclosing
+generic `def` forwards its own `Decodable`-bounded parameter: the descriptor of
+`array[T]` or `dict[text, T]` is composed from the caller's at run time.
 
-A target is resolved per **occurrence**. A reference (`let f: (text) -> Team =
-classify`, `classify::[Team]`), a method projection, and a partial application
-(`classify::[Team](?)`) resolve it where they occur, and every call through
-the resulting function value delivers that occurrence's contract. Each
-occurrence resolves independently of the others.
+A descriptor is resolved per **occurrence**. A reference (`let f: (text) ->
+Team = classify`, `classify::[Team]`), a method projection, and a partial
+application (`classify::[Team](?)`) resolve it where they occur, and every call
+through the resulting function value delivers that occurrence's descriptor.
+Each occurrence resolves independently of the others.
 
-A `TypeContract` describes the resolved target:
+A `TypeContract` describes the resolved type:
 
 | Attribute | Meaning |
 |---|---|
-| `kind` | `"text"`, `"int"`, `"decimal"`, `"bool"`, `"json"`, `"array"`, `"dict"`, `"record"`, `"enum"`, or `"member"` |
+| `kind` | `"text"`, `"int"`, `"decimal"`, `"bool"`, `"json"`, `"array"`, `"dict"`, `"record"`, `"enum"`, `"member"`, or `"unit"` |
 | `label` | the type's printed name, such as `array[Team]`; library types are qualified, such as `std/option::Option[Team]` |
 | `doc` | a record's, enum's, or member's `@doc`, else `None` |
 | `nominal` | a record's or member's synthesized class, an enum's namespace class, else `None` |
@@ -674,17 +679,17 @@ A `TypeContract` describes the resolved target:
 | `members` | enum member contracts keyed by JSON tag, in declaration order |
 | `items` | an array's element contract, else `None` |
 | `keys`, `values` | a dict's key and value contracts, else `None` |
-| `schema` | a fresh copy of the target's self-contained [derived JSON Schema](agent-calls.md#derived-json-schema) |
+| `schema` | a fresh copy of the type's self-contained [derived JSON Schema](agent-calls.md#derived-json-schema); `{"type": "null"}` for `unit` |
 
 `Option[T]` and every other enum, generic or not, have kind `"enum"`. A
-recursive target is a cyclic graph: each recursive type is one shared contract
+recursive type is a cyclic graph: each recursive type is one shared contract
 object wherever it recurs, so a walk over one keeps a visited set. A contract
 is immutable, only the host creates one, and contracts compare by identity.
 `TypeContract` is importable from `agl` for annotations and `isinstance`
 checks.
 
 The return is trusted like every extern's: the companion constructs a value of
-the target, and nothing checks it. It builds a record or member by calling
+the type, and nothing checks it. It builds a record or member by calling
 `nominal` with declared field names, as in the example above, and everything
 else as the [value mapping](#value-mapping) prescribes.
 

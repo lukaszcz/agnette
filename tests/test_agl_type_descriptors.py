@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import pickle
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -15,6 +16,7 @@ from agnette.agl.ir.contracts import (
     JsonContractRequest,
     TextContractRequest,
     TypeDescriptor,
+    TypeNodeKind,
     UnitContractRequest,
 )
 from agnette.agl.ir.ids import DescriptorId, Location, SourceId
@@ -127,9 +129,9 @@ def test_exec_of_exec_result_is_structured_and_ask_is_not() -> None:
 def test_unit_and_value_descriptors_hold_each_piece_once() -> None:
     program = _AGENT + 'ask("fire", agent = impl)\nlet a: int = ask("p", agent = impl)\n()'
     unit = _lowered_descriptor(program, "unit")
-    assert unit.decode is None and unit.target is None
+    assert unit.decode is None and unit.target.type_tree.root.kind is TypeNodeKind.UNIT
     value = _lowered_descriptor(program, "int")
-    assert value.decode is not None and value.target is not None
+    assert value.decode is not None
     assert value.decode.json_schema == json.dumps(
         json.loads(value.decode.json_schema), sort_keys=True
     )
@@ -170,10 +172,10 @@ def test_merge_rejects_one_key_naming_two_descriptors() -> None:
         merge_table(table, {DescriptorId("k"): other})
 
 
-def test_validation_rejects_a_half_present_descriptor() -> None:
+def test_validation_rejects_a_codec_that_disagrees_with_its_decode() -> None:
     key, descriptor = _real_descriptor()
     operand = IrTypeDescriptor(location=_LOC, descriptor_id=key)
-    broken = replace(descriptor, target=None)
+    broken = replace(descriptor, decode=None)
     with pytest.raises(InvalidIrError):
         validate_ir(_program(_askprogram_nodes(operand)[0], {key: broken}), deep=True)
 
@@ -337,6 +339,14 @@ def test_merge_keeps_the_first_object_of_an_equal_entry() -> None:
     merge_table(table, {DescriptorId("k"): equal, DescriptorId("new"): equal})
     assert table[DescriptorId("k")] is first
     assert table[DescriptorId("new")] is equal
+
+
+def test_equal_descriptors_hash_alike_and_survive_pickling() -> None:
+    first = _lowered_descriptor(_AGENT + 'let a: int = ask("p", agent = impl)', "int")
+    equal = replace(first)
+    assert equal is not first and hash(equal) == hash(first)
+    revived = pickle.loads(pickle.dumps(first))
+    assert revived == first and hash(revived) == hash(first)
 
 
 def _unit_descriptor() -> tuple[DescriptorId, TypeDescriptor]:

@@ -283,18 +283,16 @@ or `in` over `array[T]`.
 
 This guarantee does not extend to a Python companion behind `extern def`,
 which receives the ordinary runtime representation and is trusted to preserve
-parametricity ([Python FFI](ffi.md#generics-and-trust)). An extern type
-parameter that no parameter mentions reaches its companion as a contract, so
-its instantiation may not be a type variable ([Target type
-parameters](ffi.md#target-type-parameters)).
+parametricity ([Python FFI](ffi.md#generics-and-trust)). A `Decodable`-bounded
+extern type parameter reaches its companion as a descriptor ([Type
+descriptors](ffi.md#type-descriptors)).
 
 ### Constraint blocks
 
 A generic function declaration — `def`, `extern def`, `builtin def`, or a
 method, including a builtin-receiver method — may follow its type parameters
 with a `{…}` constraint block of entries `Eq[T]`, `Hashable[T]` or
-`Decodable[T]`, each naming one of them (`Decodable` is rejected on
-`extern def`). An entry names a [trait](traits.md), resolved by scope like any
+`Decodable[T]`, each naming one of them. An entry names a [trait](traits.md), resolved by scope like any
 type name.
 Type declarations (`record`, `enum`, `exception`, `type`) carry no bounds, and
 `program def` cannot declare type parameters. A bound belongs to the operation
@@ -461,8 +459,8 @@ target of a fallible `as` or `as?` cast
 value parameter ([Host environment](host-environment.md#program-arguments)),
 and an `extern def` parameter or result ([Python FFI](ffi.md)). The first three
 derive a **finite JSON Schema**; the FFI requires the same closure without
-deriving one, except for a [target type
-parameter](ffi.md#target-type-parameters), which derives one like an `ask`
+deriving one, except for a type a `Decodable` entry names ([type
+descriptors](ffi.md#type-descriptors)), which derives one like an `ask`
 target.
 
 Uniform recursion (`Tree[T]` referencing `Tree[T]`), permutation (`Swap[B, A]`

@@ -64,8 +64,7 @@ A `builtin trait` declaration is identified by its bare name, wherever it is
 declared: the name must be that of a host-known trait, and the declaration must
 match it in parameter count and in the traits its `extends` list resolves to,
 however they are spelled. A builtin trait is declared once per program. All three
-may appear in a [constraint block](generics.md#constraint-blocks) (`Decodable` not on an
-`extern def`).
+may appear in a [constraint block](generics.md#constraint-blocks).
 
 `Eq` and `Hashable` are decided from the type alone and cost nothing at run
 time. `Decodable[T]` holds for a type with a wire form — `unit`, or a finite
@@ -77,6 +76,8 @@ for a function, an exception, a trait, an
 implicit leading argument; the caller supplies it at every call, and a function
 value, partial application, or bound method value captures it when made, and
 [`parse`, `try-parse` and casts](generics.md#decodable-type-parameters) read it.
+An `extern def`'s companion receives it as a
+[type descriptor](ffi.md#type-descriptors).
 
 ## Constraint entries
 

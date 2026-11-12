@@ -975,7 +975,7 @@ class UseDefault:
     """Sentinel for an omitted defaulted argument/field: use the owner's own default.
 
     In ``IrDirectCall.arguments``, ``param_index`` indexes the callee's declared (value)
-    parameters, past the implicit leading arguments: an extern's target descriptors are not
+    parameters, past the implicit leading arguments: an extern's evidence descriptors are not
     among ``FunctionDescriptor.params`` at all, while an ``IrFunctionBody``'s evidence
     occupies its first ``evidence_count`` params, so the parameter is
     ``params[evidence_count + param_index]``.
@@ -1010,7 +1010,7 @@ class IrMakeClosure:
 class IrDirectCall:
     """IR direct call to a named user function or extern.
 
-    A type-directed extern's call leads with one ``IrTypeDescriptor`` per target parameter.
+    A type-directed extern's call leads with one descriptor operand per ``Decodable`` entry.
     """
 
     location: Location
@@ -1138,7 +1138,7 @@ class IrTypeDescriptor:
 
     Evaluates to an opaque ``DescriptorValue``. It is the ``descriptor``
     operand of ask, exec and decoding-conversion nodes and leads each
-    type-directed extern call, one per target parameter in declaration order.
+    type-directed extern call, one per ``Decodable`` entry in block order.
     """
 
     location: Location

@@ -39,7 +39,7 @@ The checker raises ``AglTypeError`` on the first error (first-error abort).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol, assert_never, cast
@@ -227,8 +227,6 @@ from agnette.agl.typecheck.builder import _TypeBuilder
 from agnette.agl.typecheck.builtins import (
     BuiltinCallChecker,
     PendingBuiltinObligation,
-    check_schema_compilable,
-    reject_unparseable_target,
 )
 from agnette.agl.typecheck.constant_bindings import ModuleConstantBindings
 from agnette.agl.typecheck.constructors import (
@@ -245,7 +243,6 @@ from agnette.agl.typecheck.env import (
     CheckedModule,
     ConstructorSignature,
     FunctionSignature,
-    OutputContractSpec,
     ParamSpec,
     PartialCallSpec,
     TypeEnvironment,
@@ -427,31 +424,6 @@ def _goal_failure_message(
     return f"{subject} needs '{goal!r}', {detail}"
 
 
-def _contract_targets(
-    signature: FunctionSignature, instantiation: Mapping[str, Type]
-) -> tuple[Type, ...]:
-    """Instantiate *signature*'s target parameters at one occurrence, in declaration order."""
-    return tuple(instantiation[name] for name in signature.target_params)
-
-
-@dataclass(frozen=True, slots=True)
-class _ExternTarget:
-    """Extern identity carried by first-class function provenance.
-
-    ``contract_targets`` instantiates the extern's target parameters at the
-    occurrence that selected it, in declaration order.
-    """
-
-    name: str
-    result_type: Type
-    decl_node_id: int
-    module_id: ModuleId
-    contract_targets: tuple[Type, ...] = ()
-
-
-_ExternTargets = tuple[_ExternTarget, ...]
-
-
 @dataclass(frozen=True, slots=True)
 class _SelectedBuiltinMethod:
     """A host method selected by member access.
@@ -468,34 +440,6 @@ class _SelectedBuiltinMethod:
     name: str
     receiver_type: Type
     method: MethodDef
-
-
-@dataclass(frozen=True, slots=True)
-class PendingExternCallObligation:
-    """Syntax-derived extern call metadata awaiting region finalization.
-
-    ``contract_targets`` are the callee's target-parameter instantiations.
-    """
-
-    node_id: int
-    callee: str
-    target_type: Type
-    span: SourceSpan
-    contract_targets: tuple[Type, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class PendingTargetContractObligation:
-    """A type-directed extern value occurrence's target contracts awaiting region finalization.
-
-    A value occurrence (reference or partial application) is not a call, so it
-    emits no inventory record.
-    """
-
-    node_id: int
-    callee: str
-    contract_targets: tuple[Type, ...]
-    span: SourceSpan
 
 
 @dataclass(frozen=True, slots=True)
@@ -532,12 +476,7 @@ class PendingTraitObligation:
     provenance: frozenset[int] = frozenset()
 
 
-_PendingFinalization = (
-    PendingBuiltinObligation
-    | PendingExternCallObligation
-    | PendingTargetContractObligation
-    | PendingTraitObligation
-)
+_PendingFinalization = PendingBuiltinObligation | PendingTraitObligation
 
 
 @dataclass(slots=True)
@@ -550,7 +489,6 @@ class _InferenceRegion:
     finalization_obligations: list[_PendingFinalization]
     added_side_table_keys: dict[str, set[int]] = field(default_factory=dict)
     warnings_start: int = 0
-    return_target_lengths: tuple[int, ...] = ()
     builtin_defaults: list[tuple[InferenceVarType, Type, SourceSpan, str]] = field(
         default_factory=list
     )
@@ -1094,7 +1032,6 @@ class _Checker:
         self._node_types: dict[int, Type] = {}
         self._module_constants: ModuleConstantBindings | None = None
         self._inference_region: _InferenceRegion | None = None
-        self._target_contract_specs: dict[int, tuple[OutputContractSpec, ...]] = {}
         self._evidence: dict[int, tuple[EvidenceTerm, ...]] = {}
         # The terms recorded so far per occurrence by slot (``_record_evidence``).
         self._evidence_slots: dict[int, dict[int, EvidenceTerm]] = {}
@@ -1149,12 +1086,6 @@ class _Checker:
         # rather than independently deciding whether a dot access was a field
         # or a bound method.  A dot access absent here selected a field.
         self._method_selections: dict[int, MethodDef] = {}
-        # Extern provenance for first-class function values.  A value can name
-        # one or more externs (e.g. through a branch); when such a function
-        # value is actually called, its target contracts are validated the
-        # same way a direct extern call's are.
-        self._extern_expr_targets: dict[int, _ExternTargets] = {}
-        self._extern_binding_targets: dict[int, _ExternTargets] = {}
         self._builtins = BuiltinCallChecker(self)
         # Agent method declarations may be scoped and retain their established
         # host-contract checks. Session methods, by contrast, are available
@@ -1188,7 +1119,6 @@ class _Checker:
         self._return_expected_stack: list[Type | None] = []
         self._return_collected_stack: list[list[Type]] = []
         self._return_collected_provenance_stack: list[list[tuple[Type, set[int]]]] = []
-        self._return_extern_targets_stack: list[list[_ExternTarget]] = []
 
     # ------------------------------------------------------------------
     # Pre-registration of function signatures
@@ -1215,7 +1145,6 @@ class _Checker:
         )
         if node.is_extern:
             self._validate_extern_signature(node, sig)
-            self._env.register_extern_node_id(node.node_id)
         self._validate_program_signature(node, sig)
         self._validate_host_parameters(node, sig)
         self._register_funcdef_signature(
@@ -1449,9 +1378,6 @@ class _Checker:
             if is_final:
                 result_type = item_type
         if isinstance(last, Expr):
-            self._set_extern_expr_targets(
-                block.node_id, self._extern_targets_for_expr(last, result_type)
-            )
             self._set_inferred_return_expr_provenance(
                 block.node_id,
                 set(self._inferred_return_expr_provenance.get(last.node_id, ())),
@@ -1514,11 +1440,9 @@ class _Checker:
         self._return_expected_stack.append(expected)
         self._return_collected_stack.append(collected)
         self._return_collected_provenance_stack.append([])
-        self._return_extern_targets_stack.append([])
         try:
             yield collected
         finally:
-            self._return_extern_targets_stack.pop()
             self._return_collected_provenance_stack.pop()
             self._return_collected_stack.pop()
             self._return_expected_stack.pop()
@@ -1564,17 +1488,8 @@ class _Checker:
                 body_type = self._check_boundary_expr(
                     body, expected=None if node.is_synthetic else sig.result
                 )
-                return_targets = self._current_return_extern_targets()
             if not node.is_synthetic and not isinstance(body_type, BottomType):
                 self._assert_assignable_from(body_type, sig.result, node.span, body)
-            targets = (
-                self._merge_extern_targets(
-                    self._extern_targets_for_expr(body, body_type), return_targets
-                )
-                if isinstance(sig.result, FunctionType)
-                else ()
-            )
-            self._set_extern_binding_targets(node.node_id, targets)
         finally:
             self._current_type_vars = old_type_vars
             self._current_givens = old_givens
@@ -1934,12 +1849,6 @@ class _Checker:
                 else set()
             ),
         )
-        targets = (
-            self._extern_expr_targets.get(value.node_id, ())
-            if isinstance(typ, FunctionType)
-            else ()
-        )
-        self._set_extern_binding_targets(node_id, targets)
 
     def _check_assign_stmt(self, stmt: AssignStmt) -> Type:
         if isinstance(stmt.target, NameTarget):
@@ -1960,12 +1869,6 @@ class _Checker:
                 stmt.value,
                 binding_node_ids=(ref.decl_node_id,),
             )
-            targets = (
-                self._extern_expr_targets.get(stmt.value.node_id, ())
-                if isinstance(target_type, FunctionType)
-                else ()
-            )
-            self._set_extern_binding_targets(ref.decl_node_id, targets)
             return self._binder_result(val_type)
 
         if isinstance(stmt.target, IndexTarget):
@@ -2118,7 +2021,6 @@ class _Checker:
             [],
             {},
             len(self._warnings),
-            tuple(len(targets) for targets in self._return_extern_targets_stack),
         )
         # Candidate sessions share their solver across the function body, but
         # never finalize or publish an expression region. Their checker and
@@ -2161,25 +2063,8 @@ class _Checker:
                             result_type=region.engine.zonk(obligation.result_type),
                         )
                     )
-                elif isinstance(obligation, PendingTraitObligation):
-                    self._finalize_trait_obligation(region, obligation)
                 else:
-                    contract_targets = tuple(
-                        region.engine.zonk(target) for target in obligation.contract_targets
-                    )
-                    if isinstance(obligation, PendingExternCallObligation):
-                        self._finalize_extern_call_obligation(
-                            replace(
-                                obligation,
-                                target_type=region.engine.zonk(obligation.target_type),
-                                contract_targets=contract_targets,
-                            )
-                        )
-                    else:
-                        self._finalize_target_contracts(
-                            obligation.node_id, obligation.callee, contract_targets, obligation.span
-                        )
-            self._finalize_extern_provenance(region)
+                    self._finalize_trait_obligation(region, obligation)
             if region.engine.has_variables():
                 final_type = region.engine.zonk(typ)
                 final_node_types = {
@@ -2190,10 +2075,6 @@ class _Checker:
                     node_id: tuple(region.engine.zonk(param_type) for param_type in param_types)
                     for node_id, param_types in region.function_call_param_types.items()
                 }
-                # Extern-target result types are already validated for leaked
-                # inference variables by ``_finalize_extern_provenance`` above (via
-                # ``_zonk_extern_targets``), so they are deliberately not re-walked
-                # here — this pass covers only node/param types.
                 if self_validation_enabled():
                     region.engine.assert_no_inference_vars(
                         (
@@ -2367,45 +2248,6 @@ class _Checker:
             self._record_side_table_addition("evidence", self._evidence, node_id)
             self._evidence[node_id] = tuple(slots[index] for index in range(len(slots)))
 
-    def _register_extern_call_obligation(
-        self,
-        node: Call | CompleteCall,
-        callee: str,
-        target_type: Type,
-        contract_targets: tuple[Type, ...] = (),
-    ) -> None:
-        """Queue one extern call's target-contract metadata in source registration order."""
-        self._active_region().finalization_obligations.append(
-            PendingExternCallObligation(
-                node_id=node.node_id,
-                callee=callee,
-                target_type=target_type,
-                span=node.span,
-                contract_targets=contract_targets,
-            )
-        )
-
-    def _register_target_contract_obligation(
-        self, node_id: int, targets: _ExternTargets, span: SourceSpan
-    ) -> None:
-        """Queue the target contracts of the type-directed extern value occurrence at *node_id*."""
-        self._active_region().finalization_obligations.extend(
-            PendingTargetContractObligation(
-                node_id=node_id,
-                callee=target.name,
-                contract_targets=target.contract_targets,
-                span=span,
-            )
-            for target in targets
-            if target.contract_targets
-        )
-
-    def _register_member_target_contract_obligation(self, node: FieldAccess) -> None:
-        """Queue the target contracts of the extern method value occurrence *node* selects."""
-        self._register_target_contract_obligation(
-            node.node_id, self._extern_expr_targets.get(node.node_id, ()), node.span
-        )
-
     def _record_node_type(self, node_id: int, typ: Type) -> None:
         """Store a node type provisionally while its inference region is open."""
         if self._inference_region is None:
@@ -2481,13 +2323,11 @@ class _Checker:
         if isinstance(expr, IsTest):
             return self._check_is_test(expr)
         if isinstance(expr, FieldAccess):
-            typ = self._require_field_access_type(
+            return self._require_field_access_type(
                 expr,
                 self._check_field_access(expr, expected=expected),
                 expected=expected,
             )
-            self._register_member_target_contract_obligation(expr)
-            return typ
         if isinstance(expr, RecordUpdate):
             return self._check_record_update(expr, expected=expected)
         if isinstance(expr, IndexAccess):
@@ -2722,11 +2562,6 @@ class _Checker:
                             node.span, role=ConstraintRole.EXPECTED_RESULT, subject=ref.name
                         ),
                     )
-                occurrence = self._extern_ref_targets(ref, concrete, instantiation.variables)
-                self._register_target_contract_obligation(node.node_id, occurrence, node.span)
-                self._set_extern_expr_targets(
-                    node.node_id, self._extern_targets_for_ref(ref, occurrence)
-                )
                 self._set_generic_function_expr_result_dependencies(
                     node.node_id, self._generic_function_result_dependencies(sig)
                 )
@@ -2738,10 +2573,6 @@ class _Checker:
                         self._inferred_return_binding_provenance.get(ref.decl_node_id, set()),
                     )
                 return concrete
-        # A non-generic extern has no target parameters, so this occurrence queues nothing.
-        self._set_extern_expr_targets(
-            node.node_id, self._extern_targets_for_ref(ref, self._extern_ref_targets(ref, typ, {}))
-        )
         if isinstance(typ, FunctionType):
             self._set_generic_function_expr_result_dependencies(
                 node.node_id,
@@ -2934,14 +2765,12 @@ class _Checker:
             self._record_node_type(node.expr.node_id, typ)
             return typ
         if isinstance(node.expr, FieldAccess):
-            typ = self._require_field_access_type(
+            return self._require_field_access_type(
                 node.expr,
                 self._check_specialized_field_access(node.expr, type_args=node.type_args),
                 expected=expected,
                 type_args=node.type_args,
             )
-            self._register_member_target_contract_obligation(node.expr)
-            return typ
 
         if not isinstance(node.expr, VarRef):
             raise AglTypeError(
@@ -3008,9 +2837,6 @@ class _Checker:
             sig.constraints, subst, node_id=node.expr.node_id, span=node.span, subject=ref.name
         )
         self._record_node_type(node.expr.node_id, concrete)
-        occurrence = self._extern_ref_targets(ref, concrete, subst)
-        self._register_target_contract_obligation(node.expr.node_id, occurrence, node.span)
-        self._set_extern_expr_targets(node.node_id, self._extern_targets_for_ref(ref, occurrence))
         self._set_generic_function_expr_result_dependencies(
             node.node_id, self._generic_function_result_dependencies(sig)
         )
@@ -3152,33 +2978,14 @@ class _Checker:
             ("pattern_constructor_owners", self._pattern_constructor_owners),
             ("partial_calls", self._partial_calls),
             ("method_selections", self._method_selections),
-            ("target_contract_specs", self._target_contract_specs),
             ("evidence", self._evidence),
             ("evidence_slots", self._evidence_slots),
             ("cast_specs", self._cast_specs),
             ("explicit_builtin_targets", self._explicit_builtin_targets),
-            ("extern_expr_targets", self._extern_expr_targets),
-            ("extern_binding_targets", self._extern_binding_targets),
         ):
             for node_id in region.added_side_table_keys.get(table_name, set()):
                 table.pop(node_id, None)
         del self._warnings[region.warnings_start :]
-        for targets, start in zip(
-            self._return_extern_targets_stack, region.return_target_lengths, strict=True
-        ):
-            del targets[start:]
-
-    def _record_target_contract_specs(
-        self, node_id: int, specs: tuple[OutputContractSpec, ...]
-    ) -> None:
-        """Store target contracts per type-directed extern occurrence node.
-
-        An occurrence is a call, reference, method projection, or partial application.
-        """
-        self._record_side_table_addition(
-            "target_contract_specs", self._target_contract_specs, node_id
-        )
-        self._target_contract_specs[node_id] = specs
 
     def _record_cast_spec(self, node_id: int, spec: CastSpec) -> None:
         self._record_side_table_addition("cast_specs", self._cast_specs, node_id)
@@ -3567,164 +3374,6 @@ class _Checker:
             related=related,
         )
 
-    def _set_extern_expr_targets(self, node_id: int, targets: _ExternTargets) -> None:
-        """Record or clear extern provenance for a function-valued expression."""
-        if targets:
-            self._record_side_table_addition(
-                "extern_expr_targets", self._extern_expr_targets, node_id
-            )
-            self._extern_expr_targets[node_id] = targets
-        else:
-            self._extern_expr_targets.pop(node_id, None)
-
-    def _set_extern_binding_targets(self, node_id: int, targets: _ExternTargets) -> None:
-        """Record or clear extern provenance for a function-valued binding."""
-        if targets:
-            self._record_side_table_addition(
-                "extern_binding_targets", self._extern_binding_targets, node_id
-            )
-            self._extern_binding_targets[node_id] = targets
-        else:
-            self._extern_binding_targets.pop(node_id, None)
-
-    @staticmethod
-    def _merge_extern_targets(
-        *target_groups: Sequence[_ExternTarget],
-    ) -> _ExternTargets:
-        """Merge extern provenance groups in source order, removing duplicates."""
-        merged: list[_ExternTarget] = []
-        for targets in target_groups:
-            for target in targets:
-                if target not in merged:
-                    merged.append(target)
-        return tuple(merged)
-
-    def _extern_targets_for_expr(self, expr: Expr, result_type: Type) -> _ExternTargets:
-        """Return extern provenance for a function-valued expression result."""
-        if not isinstance(result_type, FunctionType):
-            return ()
-        return self._extern_expr_targets.get(expr.node_id, ())
-
-    def _current_return_extern_targets(self) -> _ExternTargets:
-        """Return merged extern provenance from the active return context."""
-        return tuple(self._return_extern_targets_stack[-1])
-
-    def _record_return_extern_targets(self, targets: _ExternTargets) -> None:
-        """Accumulate returned function provenance for the active function/lambda."""
-        if not targets:
-            return
-        self._return_extern_targets_stack[-1].extend(targets)
-
-    def _extern_ref_targets(
-        self, ref: BindingRef, typ: Type, instantiation: Mapping[str, Type]
-    ) -> _ExternTargets:
-        """Return the target a reference to extern *ref* selects under *instantiation*.
-
-        Empty unless *ref* names an extern.
-        """
-        if ref.kind is not BinderKind.function_binding or not self._env.is_extern_node_id(
-            ref.decl_node_id
-        ):
-            return ()
-        signature = self._env.function_signature_of(ref.decl_node_id)
-        return (
-            _ExternTarget(
-                name=ref.name,
-                # An extern binding has a function type.
-                result_type=cast(FunctionType, typ).result,
-                decl_node_id=ref.decl_node_id,
-                module_id=ref.module_id,
-                contract_targets=_contract_targets(signature, instantiation),
-            ),
-        )
-
-    def _extern_targets_for_ref(
-        self, ref: BindingRef, occurrence: _ExternTargets
-    ) -> _ExternTargets:
-        """Return a reference's extern provenance: its *occurrence* target, else its binding's."""
-        return occurrence or self._extern_binding_targets.get(ref.decl_node_id, ())
-
-    def _extern_targets_for_function_exprs(
-        self, exprs: Sequence[Expr], result_type: Type
-    ) -> _ExternTargets:
-        """Merge extern provenance from branches of a function-valued expression."""
-        if not isinstance(result_type, FunctionType):
-            return ()
-        return self._merge_extern_targets(
-            *(self._extern_expr_targets.get(expr.node_id, ()) for expr in exprs)
-        )
-
-    @staticmethod
-    def _reject_unresolved_extern_types(types: Iterable[Type], span: SourceSpan) -> None:
-        """Reject an extern occurrence whose *types* inference left unsolved."""
-        if any(contains_inference_var(typ) for typ in types):
-            raise AglTypeError(
-                "Cannot infer a concrete target type for this extern call.", span=span
-            )
-
-    def _finalize_target_contracts(
-        self, node_id: int, callee: str, targets: tuple[Type, ...], span: SourceSpan
-    ) -> None:
-        """Validate and record one extern occurrence's target contracts at region close.
-
-        Each target must be concrete and meet ``ask``'s JSON output-contract rule.
-        Records nothing for an extern without target parameters.
-        """
-        self._reject_unresolved_extern_types(targets, span)
-        for target in targets:
-            reject_unparseable_target(callee, target, span)
-            check_schema_compilable(self, target, span, use="an extern target type")
-        if targets:
-            self._record_target_contract_specs(
-                node_id, tuple(OutputContractSpec(target) for target in targets)
-            )
-
-    def _finalize_extern_call_obligation(self, obligation: PendingExternCallObligation) -> None:
-        """Validate one concrete extern call's target contracts at region close."""
-        self._finalize_target_contracts(
-            obligation.node_id, obligation.callee, obligation.contract_targets, obligation.span
-        )
-        self._reject_unresolved_extern_types((obligation.target_type,), obligation.span)
-
-    def _zonk_extern_targets(
-        self, targets: _ExternTargets, engine: InferenceEngine
-    ) -> _ExternTargets:
-        """Zonk one function-provenance target group, self-validating it when enabled."""
-        zonked = tuple(
-            replace(
-                target,
-                result_type=engine.zonk(target.result_type),
-                contract_targets=tuple(engine.zonk(typ) for typ in target.contract_targets),
-            )
-            for target in targets
-        )
-        if self_validation_enabled():
-            engine.assert_no_inference_vars(
-                typ for target in zonked for typ in (target.result_type, *target.contract_targets)
-            )
-        return self._merge_extern_targets(zonked)
-
-    def _finalize_extern_provenance(self, region: _InferenceRegion) -> None:
-        """Publish only the completed region's zonked extern provenance."""
-        for node_id in region.added_side_table_keys.get("extern_expr_targets", set()):
-            targets = self._extern_expr_targets.get(node_id)
-            if targets is not None:
-                self._extern_expr_targets[node_id] = self._zonk_extern_targets(
-                    targets, region.engine
-                )
-        for node_id in region.added_side_table_keys.get("extern_binding_targets", set()):
-            targets = self._extern_binding_targets.get(node_id)
-            if targets is not None:
-                self._extern_binding_targets[node_id] = self._zonk_extern_targets(
-                    targets, region.engine
-                )
-        for return_targets, start in zip(
-            self._return_extern_targets_stack, region.return_target_lengths, strict=True
-        ):
-            return_targets[start:] = self._zonk_extern_targets(
-                tuple(return_targets[start:]), region.engine
-            )
-
     def _check_call_dispatch(
         self,
         node: Call,
@@ -4004,11 +3653,8 @@ class _Checker:
         *,
         callee_declaration_id: int,
         expected: Type | None,
-    ) -> tuple[Type, Mapping[str, Type]]:
-        """Check a generic declared call with fresh expression-local variables.
-
-        Returns the call's type and its type-parameter instantiation.
-        """
+    ) -> Type:
+        """Check a generic declared call with fresh expression-local variables."""
         if node.type_args:
             if len(node.type_args) != len(sig.type_params):
                 raise AglTypeError(
@@ -4040,10 +3686,7 @@ class _Checker:
             self._register_trait_obligation(
                 sig.constraints, subst, node_id=node.node_id, span=node.span, subject=func_name
             )
-            return (
-                self._finish_declared_call(node, params, result, binding, hole_indices),
-                subst,
-            )
+            return self._finish_declared_call(node, params, result, binding, hole_indices)
 
         engine = self._active_inference_engine()
         templates = (*tuple(param.type for param in sig.params), sig.result)
@@ -4105,11 +3748,8 @@ class _Checker:
                         node.span, role=ConstraintRole.EXPECTED_RESULT, subject=func_name
                     ),
                 )
-            return (
-                self._finish_declared_call(
-                    node, params, result, binding, hole_indices, check_args=False
-                ),
-                instantiation.variables,
+            return self._finish_declared_call(
+                node, params, result, binding, hole_indices, check_args=False
             )
         except AglTypeError as exc:
             framed = self._frame_generic_constraint_error(exc, participants)
@@ -4140,9 +3780,8 @@ class _Checker:
         binding = self._bind_call_args(sig.params, node, func_name)
 
         # Dispatch to the generic path when the function has type parameters.
-        instantiation: Mapping[str, Type] = {}
         if sig.type_params:
-            result_type, instantiation = self._check_generic_declared_call(
+            result_type = self._check_generic_declared_call(
                 node,
                 func_name,
                 sig,
@@ -4160,38 +3799,6 @@ class _Checker:
                 )
             result_type = self._finish_declared_call(
                 node, sig.params, sig.result, binding, hole_indices
-            )
-
-        # Calls to a known extern are recorded like ask/exec call sites, for
-        # own-module AND imported (program) externs alike. A partial call
-        # only builds a function value, so carry extern provenance forward and
-        # record the eventual invocation site instead.
-        if self._env.is_extern_node_id(callee_ref.decl_node_id):
-            extern_target_type = (
-                result_type.result
-                if hole_indices and isinstance(result_type, FunctionType)
-                else result_type
-            )
-            contract_targets = _contract_targets(sig, instantiation)
-            if hole_indices:
-                partial_targets = (
-                    _ExternTarget(
-                        name=func_name,
-                        result_type=extern_target_type,
-                        decl_node_id=callee_ref.decl_node_id,
-                        module_id=callee_ref.module_id,
-                        contract_targets=contract_targets,
-                    ),
-                )
-                self._set_extern_expr_targets(node.node_id, partial_targets)
-                self._register_target_contract_obligation(node.node_id, partial_targets, node.span)
-            else:
-                self._register_extern_call_obligation(
-                    node, func_name, extern_target_type, contract_targets
-                )
-        elif isinstance(result_type, FunctionType):
-            self._set_extern_expr_targets(
-                node.node_id, self._extern_binding_targets.get(callee_ref.decl_node_id, ())
             )
 
         provenance = (
@@ -4249,7 +3856,7 @@ class _Checker:
                     receiver_type=callee_type.receiver_type,
                     signature=self._env.function_signature_of(callee_type.method.decl_node_id),
                 )
-            callee_type, _instantiation = self._bound_method_type(
+            callee_type = self._bound_method_type(
                 callee_type.method,
                 callee_type.receiver_type,
                 type_args=node.type_args or None,
@@ -4297,11 +3904,6 @@ class _Checker:
                 result_type,
                 expected,
                 engine.origin(node.span, role=ConstraintRole.EXPECTED_RESULT, subject=method.name),
-            )
-        if self._env.is_extern_node_id(method.decl_node_id):
-            (target,) = self._extern_expr_targets[field_access.node_id]
-            self._register_extern_call_obligation(
-                node, method.name, result_type, target.contract_targets
             )
         return result_type
 
@@ -4352,8 +3954,6 @@ class _Checker:
                         expected=expected,
                     )
                     self._record_node_type(node.callee.node_id, callee_type)
-                # Only a partial member call reaches here: the method is a value occurrence.
-                self._register_member_target_contract_obligation(node.callee)
             else:
                 callee_type = self._check_expr(node.callee, expected=None)
         with self._frame_direct_candidate_use(exprs=(node.callee,)):
@@ -4414,24 +4014,6 @@ class _Checker:
         provenance = set(self._inferred_return_expr_provenance.get(node.callee.node_id, ()))
         provenance.update(self._result_dependent_provenance(dependencies, binding))
         self._set_inferred_return_expr_provenance(node.node_id, provenance)
-        extern_targets = self._extern_expr_targets.get(node.callee.node_id, ())
-        if extern_targets:
-            invocation_targets = tuple(
-                _ExternTarget(
-                    name=target.name,
-                    result_type=callee_type.result,
-                    decl_node_id=target.decl_node_id,
-                    module_id=target.module_id,
-                )
-                for target in extern_targets
-            )
-            if hole_indices:
-                self._set_extern_expr_targets(node.node_id, invocation_targets)
-            elif isinstance(result_type, FunctionType):
-                self._set_extern_expr_targets(node.node_id, invocation_targets)
-            else:
-                for target in invocation_targets:
-                    self._register_extern_call_obligation(node, target.name, target.result_type)
         return result_type
 
     # --- Lambda ---
@@ -4610,12 +4192,6 @@ class _Checker:
             raise self._frame_inferred_return_error(
                 exc, exprs=tuple(branch.body for branch in node.branches)
             ) from exc
-        self._set_extern_expr_targets(
-            node.node_id,
-            self._extern_targets_for_function_exprs(
-                tuple(branch.body for branch in node.branches), result
-            ),
-        )
         self._set_inferred_return_expr_provenance(
             node.node_id,
             self._provenance_for_result(result, tuple(branch.body for branch in node.branches)),
@@ -4644,12 +4220,6 @@ class _Checker:
             raise self._frame_inferred_return_error(
                 exc, exprs=tuple(branch.body for branch in node.branches)
             ) from exc
-        self._set_extern_expr_targets(
-            node.node_id,
-            self._extern_targets_for_function_exprs(
-                tuple(branch.body for branch in node.branches), result
-            ),
-        )
         self._set_inferred_return_expr_provenance(
             node.node_id,
             self._provenance_for_result(result, tuple(branch.body for branch in node.branches)),
@@ -4764,10 +4334,6 @@ class _Checker:
             raise self._frame_inferred_return_error(
                 exc, exprs=(node.body, *handler_bodies)
             ) from exc
-        self._set_extern_expr_targets(
-            node.node_id,
-            self._extern_targets_for_function_exprs((node.body, *handler_bodies), result),
-        )
         self._set_inferred_return_expr_provenance(
             node.node_id, self._provenance_for_result(result, (node.body, *handler_bodies))
         )
@@ -4852,11 +4418,6 @@ class _Checker:
         value_type = (
             UnitType() if node.value is None else self._check_expr(node.value, expected=expected)
         )
-        targets = (
-            self._extern_targets_for_expr(node.value, value_type) if node.value is not None else ()
-        )
-        self._set_extern_expr_targets(node.node_id, targets)
-        self._record_return_extern_targets(targets)
         if expected is None:
             self._return_collected_stack[-1].append(value_type)
             self._return_collected_provenance_stack[-1].append(
@@ -5491,13 +5052,8 @@ class _Checker:
         span: SourceSpan,
         required_only: bool = False,
         explicit_target: Type | None = None,
-    ) -> tuple[FunctionType, Mapping[str, Type]]:
-        """Specialize *method* for *receiver* and remove its receiver parameter.
-
-        Also returns the instantiation of the method's own type parameters, which
-        callers specializing a builtin method discard: builtin methods are never
-        type-directed externs, so they have no target contracts.
-        """
+    ) -> FunctionType:
+        """Specialize *method* for *receiver* and remove its receiver parameter."""
         receiver_template = method.signature.params[0]
         substitutions: dict[str, Type] = {}
         engine = self._active_inference_engine()
@@ -5586,9 +5142,9 @@ class _Checker:
                         type_param=name,
                     ),
                 )
-            return engine.zonk(bound), own_fresh
+            return engine.zonk(bound)
         if not own_type_params:
-            return bound, own_fresh
+            return bound
 
         if required_only and method.is_builtin and method.name in {"ask", "ask-request"}:
             default = self._builtins.default_target(BuiltinKind.ASK)
@@ -5610,7 +5166,7 @@ class _Checker:
                 expected,
                 engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject=method.name),
             )
-        return bound, own_fresh
+        return bound
 
     def _check_specialized_field_access(
         self, field_access: FieldAccess, *, type_args: tuple[TypeExpr, ...]
@@ -5651,7 +5207,7 @@ class _Checker:
             explicit_target = self._env.resolve_type_expr(
                 type_args[0], span=node.span, type_vars=self._current_type_vars
             )
-        bound, _instantiation = self._bound_method_type(
+        bound = self._bound_method_type(
             method,
             typ.receiver_type,
             type_args=type_args,
@@ -5839,7 +5395,7 @@ class _Checker:
                 return _SelectedBuiltinMethod(
                     name=method.name, receiver_type=receiver, method=method
                 )
-            bound, instantiation = self._bound_method_type(
+            bound = self._bound_method_type(
                 method,
                 receiver,
                 type_args=type_args,
@@ -5847,21 +5403,6 @@ class _Checker:
                 node_id=node.node_id,
                 span=node.span,
             )
-            if self._env.is_extern_node_id(method.decl_node_id):
-                # ``MethodDef`` omits target parameters; read them off the signature.
-                signature = self._env.function_signature_of(method.decl_node_id)
-                self._set_extern_expr_targets(
-                    node.node_id,
-                    (
-                        _ExternTarget(
-                            name=method.name,
-                            result_type=bound.result,
-                            decl_node_id=method.decl_node_id,
-                            module_id=method.module_id,
-                            contract_targets=_contract_targets(signature, instantiation),
-                        ),
-                    ),
-                )
             return bound
         except AglTypeError as exc:
             raise self._frame_inferred_return_error(exc, exprs=(node.obj,)) from exc
@@ -7101,7 +6642,6 @@ class _Checker:
         return CheckedModule(
             resolved=self._resolved,
             node_types=self._node_types,
-            target_contract_specs=self._target_contract_specs,
             evidence=self._evidence,
             warnings=tuple(warnings),
             type_env=self._env,

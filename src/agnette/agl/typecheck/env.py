@@ -5,7 +5,6 @@
 - The variable → Type binding table derived from the scope side tables.
 
 ``CheckedModule`` is the frozen output of the type-checking pass.
-``OutputContractSpec`` records the statically derived target type per extern target.
 ``AglTypeError`` is the fatal type error raised by the checker.
 ``EnvironmentFacts`` is the replayable journal of a ``TypeEnvironment``'s own facts.
 ``CheckedModuleImage`` is a data-only ``CheckedModule`` for cache persistence;
@@ -239,10 +238,6 @@ class FunctionSignature(_Record):
     ``result``      — the declared return type.
     ``type_params`` — tuple of type-parameter names for generic functions
                       (empty for non-generic functions).
-    ``target_params`` — an ``extern def``'s type parameters no value parameter
-                      (receiver included) mentions, in declaration order; each
-                      call site resolves them and delivers their contracts.
-                      Empty for every other function.
     ``constraints`` — the declaration's constraint block, one ``ConstraintSpec``
                       per entry in source order. Empty for a declaration with
                       no ``{...}`` block.
@@ -256,7 +251,6 @@ class FunctionSignature(_Record):
     params: tuple[ParamSpec, ...]
     result: Type
     type_params: tuple[str, ...] = ()
-    target_params: tuple[str, ...] = ()
     constraints: tuple[ConstraintSpec, ...] = ()
     exempts: frozenset[str] = frozenset()
     shell_quoted: bool = False
@@ -370,24 +364,6 @@ class OwnerMember(NamedTuple):
 
     member: RecordType
     type_params: tuple[str, ...]
-
-
-# ---------------------------------------------------------------------------
-# OutputContractSpec — per-target contract descriptor
-# ---------------------------------------------------------------------------
-
-
-@_pickles_by_name
-@dataclass(frozen=True, slots=True)
-class OutputContractSpec(_Record):
-    """Statically derived output contract for one target parameter of a type-directed
-    extern occurrence.
-
-    ``target_type``
-        The resolved semantic type the output is parsed into.
-    """
-
-    target_type: Type
 
 
 # ---------------------------------------------------------------------------
@@ -520,11 +496,6 @@ class CheckedModule(_Record):
     ``node_types``
         Maps ``node_id`` → resolved ``Type`` for every expression node that
         was type-checked.  Statement nodes are not entered here.
-    ``target_contract_specs``
-        Maps the node id of each type-directed extern occurrence (call,
-        reference, method projection, partial application) → one
-        ``OutputContractSpec`` per target parameter of the callee
-        (``FunctionSignature.target_params``), in declaration order.
     ``evidence``
         Maps the node id of each occurrence of a constrained callee → one
         ``EvidenceTerm`` per evidence-taking constraint entry (builtin
@@ -617,7 +588,6 @@ class CheckedModule(_Record):
     method_selections: dict[int, MethodDef] = field(default_factory=dict)
     explicit_builtin_targets: dict[int, Type] = field(default_factory=dict)
     program_config_targets: dict[int, HostParamKey] = field(default_factory=dict)
-    target_contract_specs: dict[int, tuple[OutputContractSpec, ...]] = field(default_factory=dict)
     evidence: dict[int, tuple[EvidenceTerm, ...]] = field(default_factory=dict)
     declaration_references: dict[DeclarationKey, References] = field(default_factory=dict)
     binding_references: dict[StaticBindingKey, References] = field(default_factory=dict)
@@ -694,7 +664,6 @@ def _assert_checked_types_closed(types: Iterable[Type], *, owner: str) -> None:
 def assert_checked_output_closed(
     *,
     node_types: Mapping[int, Type],
-    target_contract_specs: Mapping[int, tuple[OutputContractSpec, ...]],
     evidence: Mapping[int, tuple[EvidenceTerm, ...]],
     function_signatures: Mapping[str, FunctionSignature],
     cast_specs: Mapping[int, CastSpec],
@@ -715,7 +684,6 @@ def assert_checked_output_closed(
     _assert_checked_types_closed(
         (
             *node_types.values(),
-            *(spec.target_type for specs in target_contract_specs.values() for spec in specs),
             *(
                 term.type
                 for terms in evidence.values()
@@ -744,7 +712,6 @@ def _assert_checked_module_annotations_closed(checked: CheckedModule) -> None:
     """Validate type-bearing annotations independently of environment sealing."""
     assert_checked_output_closed(
         node_types=checked.node_types,
-        target_contract_specs=checked.target_contract_specs,
         evidence=checked.evidence,
         function_signatures=checked.function_signatures,
         cast_specs=checked.cast_specs,
@@ -877,16 +844,6 @@ class FunctionSignatureByNodeIdFact(EnvironmentFact):
 
     def apply(self, env: TypeEnvironment) -> None:
         env.register_function_signature_by_node_id(node_id=self.node_id, sig=self.sig)
-
-
-@_pickles_by_name
-@dataclass(frozen=True, slots=True)
-class ExternNodeIdFact(EnvironmentFact):
-    """Journaled :meth:`TypeEnvironment.register_extern_node_id` call."""
-
-    _MUTATOR = "register_extern_node_id"
-
-    node_id: int
 
 
 @_pickles_by_name
@@ -1036,7 +993,6 @@ class CheckedModuleImage(_Record):
     method_selections: dict[int, MethodDef]
     explicit_builtin_targets: dict[int, Type]
     program_config_targets: dict[int, HostParamKey]
-    target_contract_specs: dict[int, tuple[OutputContractSpec, ...]]
     evidence: dict[int, tuple[EvidenceTerm, ...]]
     declaration_references: dict[DeclarationKey, References]
     binding_references: dict[StaticBindingKey, References]
@@ -1088,7 +1044,6 @@ class DeclaredHeaderSeed(_Record):
     binding_types: PersistentDict[int, Type]
     signatures: dict[str, FunctionSignature]
     signatures_by_node_id: dict[int, FunctionSignature]
-    extern_node_ids: set[int]
 
 
 class TypeEnvironment:
@@ -1179,15 +1134,6 @@ class TypeEnvironment:
         # collide when modules define different same-named functions).
         self._function_signatures_by_node_id: dict[int, FunctionSignature] = (
             {} if declared_seed is None else dict(declared_seed.signatures_by_node_id)
-        )
-        # Declaration node_ids of ``extern def``s, keyed by the same globally-unique
-        # decl_node_id as ``_function_signatures_by_node_id``.  Populated by
-        # ``_preregister_funcdef`` (this module's own externs) and by the program
-        # function-signature pre-pass seeding (imported externs).  Consulted by
-        # ``_check_declared_name_call`` to decide whether a declared-name call
-        # site is an extern call site to record.
-        self._extern_node_ids: set[int] = (
-            set() if declared_seed is None else set(declared_seed.extern_node_ids)
         )
         # Cross-module nominal types; empty outside a module graph.
         self._program_type_table: Mapping[DeclKey, Type] = (
@@ -1842,20 +1788,6 @@ class TypeEnvironment:
         """Return the signature of a function declaration a checked program resolved to."""
         return self._function_signatures_by_node_id[node_id]
 
-    def register_extern_node_id(self, node_id: int) -> None:
-        """Mark a function declaration ``node_id`` as an ``extern def``.
-
-        Consulted by ``_check_declared_name_call`` so that direct calls to an
-        extern (own-module or imported) get the same target-contract validation
-        ``ask``/``exec`` calls do.
-        """
-        self._extern_node_ids.add(node_id)
-        if self._journaling:
-            self._journal.append(ExternNodeIdFact(node_id=node_id))
-
-    def is_extern_node_id(self, node_id: int) -> bool:
-        return node_id in self._extern_node_ids
-
     # --- Binding type table ---
 
     def set_binding_type(self, node_id: int, typ: Type) -> None:
@@ -1883,7 +1815,6 @@ class TypeEnvironment:
         for node_id in node_ids:
             self._binding_types.pop(node_id, None)
             self._function_signatures_by_node_id.pop(node_id, None)
-            self._extern_node_ids.discard(node_id)
 
     def assert_closed(self) -> None:
         """Assert that this env's module-local metadata has no solver variables.
@@ -2453,7 +2384,6 @@ class TypeEnvironment:
         self._alias_type_params.update(kept(other._alias_type_params))
         self._alias_spans.update(kept(other._alias_spans))
         self._function_signatures_by_node_id.update(other._function_signatures_by_node_id)
-        self._extern_node_ids.update(other._extern_node_ids)
 
     def rewind_from(
         self,
@@ -2548,8 +2478,6 @@ class TypeEnvironment:
             signature = previous._function_signatures_by_node_id.get(node_id)
             if signature is not None:
                 self._function_signatures_by_node_id[node_id] = signature
-            if node_id in previous._extern_node_ids:
-                self._extern_node_ids.add(node_id)
         for function_name in functions.values():
             self._function_signatures.pop(function_name, None)
             function_signature = previous._function_signatures.get(function_name)

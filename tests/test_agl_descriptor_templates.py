@@ -16,6 +16,7 @@ from agnette.agl.ir.contracts import (
     DictDecode,
     DictKeyForm,
     TypeDescriptor,
+    TypeNodeKind,
 )
 from agnette.agl.ir.ids import DescriptorId, Location, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import (
@@ -291,7 +292,8 @@ def test_composition_of_composed_arguments() -> None:
 def test_unit_is_the_descriptor_of_a_bare_unit_leaf_only() -> None:
     unit = build_type_descriptor(UnitType(), _TABLE)
     assert unit.term == UnitTerm()
-    assert unit.decode is None and unit.target is None
+    assert unit.decode is None
+    assert unit.target.type_tree.root.kind is TypeNodeKind.UNIT
 
 
 # ---------------------------------------------------------------------------

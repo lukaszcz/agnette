@@ -1,4 +1,4 @@
-"""``agl.TypeContract``: a type-directed extern's target type as its companion sees it."""
+"""``agl.TypeContract``: a ``Decodable`` descriptor as an extern companion sees it."""
 
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ class TypeContractField(NamedTuple):
 
 
 class TypeContract:
-    """Immutable description of one target type, possibly cyclic for a recursive target.
+    """Immutable description of one type, possibly cyclic for a recursive type.
 
-    ``kind`` is ``text``/``int``/``decimal``/``bool``/``json``/``array``/``dict``/
+    ``kind`` is ``text``/``int``/``decimal``/``bool``/``json``/``unit``/``array``/``dict``/
     ``record``/``enum``/``member``. ``nominal`` is the synthesized class of a
     record, enum, or member (``None`` otherwise); a companion constructs a
     record or member by calling it with declared field names. ``fields`` maps

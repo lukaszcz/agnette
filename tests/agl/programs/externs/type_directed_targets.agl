@@ -1,7 +1,7 @@
-# Type-directed externs: a type parameter no value parameter mentions is a
-# target the caller chooses. Every occurrence resolves it (annotation,
-# explicit `::[…]`, parameter type, expected function type) and the companion
-# builds a value of the target from the `agl.TypeContract` it receives:
+# Type-directed externs: a `Decodable` constraint on a type parameter hands the
+# companion that type's descriptor, an `agl.TypeContract`. Every occurrence
+# resolves the type (annotation, explicit `::[…]`, parameter type, expected
+# function type) and the companion builds a value of it from the contract:
 # scalars, enum members, records whose text fields take their `@doc`, and a
 # recursive chain. `describe` reads only the contract's label and doc.
 @doc("The owning team.")
@@ -23,9 +23,9 @@ enum Chain
 record Oracle
   depth: int
 
-extern def guess[T](depth: int) -> T
-extern def Oracle::divine[T](self) -> T
-extern def describe[T]() -> text
+extern def guess[T]{Decodable[T]}(depth: int) -> T
+extern def Oracle::divine[T]{Decodable[T]}(self) -> T
+extern def describe[T]{Decodable[T]}() -> text
 
 def route(pick: (int) -> Team, depth: int) -> Team = pick(depth)
 

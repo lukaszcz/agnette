@@ -592,7 +592,6 @@ def test_program_signature_prepass_preserves_builtin_header_metadata(tmp_path: P
     assert record.declaration_node_id == builtin.node_id
     assert record.name == "print"
     assert record.is_builtin is True
-    assert record.is_extern is False
     assert record.return_source is FunctionReturnSource.DECLARED
     assert record.candidate_evidence == ()
     assert record.signature.result == UnitType()

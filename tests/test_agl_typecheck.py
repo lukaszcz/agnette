@@ -804,7 +804,6 @@ class TestTypeEnvironment:
         previous.set_binding_type(1, IntType())
         previous.register_function_signature_by_node_id(1, signature)
         previous.register_function_signature("f", signature)
-        previous.register_extern_node_id(1)
 
         current = TypeEnvironment()
         current.set_binding_type(1, TextType())
@@ -812,13 +811,11 @@ class TestTypeEnvironment:
             1, FunctionSignature(params=(), result=TextType())
         )
         current.register_function_signature("f", FunctionSignature(params=(), result=TextType()))
-        current.register_extern_node_id(1)
         current.rewind_from(previous, type_names=(), binding_node_ids=(1,), functions={1: "f"})
 
         assert current.get_binding_type(1) == IntType()
         assert current.get_function_signature_by_node_id(1) == signature
         assert current.all_function_signatures().get("f") == signature
-        assert current.is_extern_node_id(1)
 
     def test_rewind_discards_an_uncommitted_function_signature(self) -> None:
         previous = TypeEnvironment()

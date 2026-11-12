@@ -301,7 +301,7 @@ class EffectHandlers:
                     location=location,
                     resolve_span=self._ctx._extern_trace_span,
                 ),
-                accepts_target_descriptors=extern.target_count > 0,
+                accepts_descriptors=extern.evidence_count > 0,
             )
 
     # ------------------------------------------------------------------

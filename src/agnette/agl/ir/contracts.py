@@ -528,7 +528,7 @@ class DecodeRecipe:
 
 
 # ---------------------------------------------------------------------------
-# Type tree — typeless description of a type-directed extern's target type.
+# Type tree — typeless description of the type a `Decodable` entry names for an extern.
 # ---------------------------------------------------------------------------
 
 
@@ -545,6 +545,7 @@ class TypeNodeKind(enum.Enum):
     RECORD = "record"
     ENUM = "enum"
     MEMBER = "member"
+    UNIT = "unit"
 
 
 @dataclass(frozen=True, slots=True)
@@ -684,10 +685,11 @@ def build_format_instructions(schema: dict[str, object]) -> str:
 
 @dataclass(frozen=True, slots=True)
 class TargetContractRequest:
-    """A type-directed extern's target contract, passed to its companion.
+    """A type's description for an extern companion.
 
-    ``json_schema`` is the target's JSON Schema string and ``type_tree`` its
-    ``TypeTree``.
+    ``json_schema`` is the type's JSON Schema string and ``type_tree`` its ``TypeTree``.
+    ``unit`` has no JSON form: its schema admits only ``null`` and its tree is one
+    ``TypeNodeKind.UNIT`` node.
     """
 
     json_schema: str
@@ -710,22 +712,44 @@ class TypeDescriptor:
     be a deterministic, repr-complete value.
 
     ``label`` is the type's display spelling. ``decode`` decodes a JSON document
-    into the type and ``target`` is the type-directed extern contract; both are
-    ``None`` exactly for ``unit``, which has no JSON form. ``codec`` is the
+    into the type and is ``None`` exactly for ``unit``, which has no JSON form.
+    ``target`` is the type as an extern companion sees it. ``codec`` is the
     codec the type defaults to (``none`` for ``unit``). ``structured_exec`` is
     set for ``ExecResult``, whose ``exec`` returns the raw result record instead
     of parsing output.
 
     ``term`` is the type itself, which lets the descriptor be an argument of a template
     composition (see ``DescriptorTemplate``).
+
+    The content hash is computed once at construction, so a descriptor used as a dict key
+    costs O(1) to hash however deep its tree. It is process-local and never pickled.
     """
 
     label: str
     codec: str
     decode: DecodeRecipe | None
-    target: TargetContractRequest | None
+    target: TargetContractRequest
     term: TypeTerm
     structured_exec: bool = False
+    _hash: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "_hash",
+            hash(
+                (self.label, self.codec, self.decode, self.target, self.term, self.structured_exec)
+            ),
+        )
+
+    def __hash__(self) -> int:
+        return self._hash
+
+    def __reduce__(self) -> tuple[type[TypeDescriptor], tuple[object, ...]]:
+        return (
+            TypeDescriptor,
+            (self.label, self.codec, self.decode, self.target, self.term, self.structured_exec),
+        )
 
     def option_conflict(
         self, format_name: str, strict_json: bool | None, *, is_exec: bool
@@ -753,7 +777,7 @@ class TypeDescriptor:
 
         *format_name* is the call's codec, where ``""`` selects the type's own.
         """
-        if self.decode is None or self.target is None:
+        if self.decode is None:
             return UnitContractRequest()
         if is_exec and self.structured_exec:
             return TextContractRequest(target_type_label=self.label, structured_exec=True)
