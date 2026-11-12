@@ -1,0 +1,74 @@
+import std/result::Result
+
+# A cast into a `Decodable`-bounded type parameter behaves exactly like the same cast at the
+# concrete instantiation: `text` as `json` embeds a string, `json` as `text` renders, and the
+# other targets decode. `parse` keeps its decoding meaning at `json` and `text`. A `unit`
+# target accepts only a `unit` source.
+record Item
+  name: text
+  qty: int
+
+def from-text[T]{Decodable[T]}(source: text) -> Option[T] = source as? T
+
+def from-json[T]{Decodable[T]}(raw: json) -> Option[T] = raw as? T
+
+def from-unit[T]{Decodable[T]}() -> Option[T] = () as? T
+
+def parsed[T]{Decodable[T]}(source: text) -> Result[T, ValueParseError] = try-parse::[T](source)
+
+def cast-failure[T]{Decodable[T]}(source: text) -> text =
+  try
+    render(source as T)
+  catch CastError as e =>
+    "CastError: %{e.message}"
+
+def cast-failure-int(source: text) -> text =
+  try
+    render(source as int)
+  catch CastError as e =>
+    "CastError: %{e.message}"
+
+def parse-failure[T]{Decodable[T]}(source: text) -> text =
+  try
+    render(parse::[T](source))
+  catch ValueParseError as e =>
+    "ValueParseError: %{e.message}"
+
+def parse-failure-int(source: text) -> text =
+  try
+    render(parse::[int](source))
+  catch ValueParseError as e =>
+    "ValueParseError: %{e.message}"
+
+def same(label: text, generic: text, concrete: text) -> unit =
+  print("%{label}: %{generic == concrete} %{generic}")
+
+program def main() -> unit =
+  let item-text = "Item(name = \"a\", qty = 1)"
+  let item-json: json = {"name": "a", "qty": 1}
+  same("text-json", render(from-text::[json]("5")), render("5" as? json))
+  same("text-text", render(from-text::[text]("5")), render("5" as? text))
+  same("text-int", render(from-text::[int]("5")), render("5" as? int))
+  same("text-item", render(from-text::[Item](item-text)), render(item-text as? Item))
+  same("text-int-bad", render(from-text::[int]("x")), render("x" as? int))
+  print("text-unit: %{render(from-text::[unit]("5"))}")
+  same("json-json", render(from-json::[json](item-json)), render(item-json as? json))
+  same("json-text", render(from-json::[text](item-json)), render(item-json as? text))
+  same("json-text-string", render(from-json::[text]("5" as json)), render(("5" as json) as? text))
+  same("json-int", render(from-json::[int](5 as json)), render((5 as json) as? int))
+  same("json-int-bad", render(from-json::[int]("5" as json)), render(("5" as json) as? int))
+  same("json-item", render(from-json::[Item](item-json)), render(item-json as? Item))
+  print("json-unit: %{render(from-json::[unit](item-json))}")
+  print("unit-unit: %{render(from-unit::[unit]())}")
+  print("unit-int: %{render(from-unit::[int]())}")
+  print("unit-json: %{render(from-unit::[json]())}")
+  same("parse-json", render(parsed::[json]("[1]")), render(try-parse::[json]("[1]")))
+  same("parse-text", render(parsed::[text]("5")), render(try-parse::[text]("5")))
+  same("parse-int", render(parsed::[int]("5")), render(try-parse::[int]("5")))
+  same("parse-int-bad", render(parsed::[int]("x")), render(try-parse::[int]("x")))
+  same("parse-item", render(parsed::[Item](item-text)), render(try-parse::[Item](item-text)))
+  same("parse-item-bad", render(parsed::[Item]("x")), render(try-parse::[Item]("x")))
+  same("as-raises", cast-failure::[int]("x"), cast-failure-int("x"))
+  same("parse-raises", parse-failure::[int]("x"), parse-failure-int("x"))
+  print(cast-failure::[int]("x"))
+  print(parse-failure::[int]("x"))

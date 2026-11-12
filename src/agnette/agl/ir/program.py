@@ -248,9 +248,18 @@ class SourceFile:
 
 @dataclass(frozen=True, slots=True)
 class IrFunctionBody:
-    """Ordinary function implementation: an AgL expression evaluated per call."""
+    """Ordinary function implementation: an AgL expression evaluated per call.
+
+    ``evidence_count`` is the number of leading ``FunctionDescriptor.params`` that take
+    constraint evidence (type descriptors); a direct call supplies them as its leading
+    operands, and ``UseDefault.param_index`` counts only the parameters after them. No
+    function value takes evidence: the value of an occurrence is a synthetic closure that
+    captured it. The function's own module-level closure serves direct calls only: no
+    ``IrLoad`` reads its symbol.
+    """
 
     body: IrExpr
+    evidence_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -436,7 +445,8 @@ class ExecutableProgram:
         binding symbols. The interpreter uses this table to apply host seeds
         while initializing modules without changing the executable IR.
       ``function_param_bindings`` — ``@param`` ``def``-parameter identities -> the
-        function and AST parameter index (a method's ``self`` counts) whose omitted
+        function and declared-parameter index (a method's ``self`` counts; leading evidence
+        does not, as for ``UseDefault.param_index``) whose omitted
         argument a host seed replaces. A ``program def`` parameter is keyed alike.
       ``param_decoders`` — every ``@param`` identity (binding or ``def`` parameter)
         -> its host-value decoder, compiled alongside program parameter signatures.

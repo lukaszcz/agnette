@@ -4666,13 +4666,39 @@ def test_builtin_def_result_type_argument_mismatch_is_rejected(tmp_path: Path) -
             {
                 "entry": (
                     "scope s\n"
-                    "  builtin def try-parse[T](value: text) -> Result[int, CastError]\n"
+                    "  builtin def try-parse[T]{Decodable[T]}"
+                    "(value: text) -> Result[int, CastError]\n"
                     "end s\n"
                     "\n"
                     's::try-parse::[bool]("true")'
                 )
             },
         )
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "builtin def parse[T](value: text) -> T",
+        "builtin def try-parse[T](value: text) -> Result[T, ValueParseError]",
+        "builtin def parse[T]{Eq[T]}(value: text) -> T",
+        "builtin def parse[T]{Decodable[T], Eq[T]}(value: text) -> T",
+    ],
+)
+def test_builtin_def_constraint_block_must_match_the_canonical_signature(
+    tmp_path: Path, declaration: str
+) -> None:
+    """A parse target's ``Decodable`` bound is part of the host signature: a declaration
+    without it (or with other constraints) would reach lowering with no evidence slot."""
+    with pytest.raises(AglTypeError, match="invalid signature"):
+        check_agl_program(tmp_path, {"entry": f"scope s\n  {declaration}\nend s\n()"})
+
+
+def test_builtin_def_with_the_canonical_constraint_block_is_accepted(tmp_path: Path) -> None:
+    check_agl_program(
+        tmp_path,
+        {"entry": ("scope s\n  builtin def parse[T]{Decodable[T]}(value: text) -> T\nend s\n\n()")},
+    )
 
 
 def test_builtin_def_result_type_ordinary_exception_is_rejected(tmp_path: Path) -> None:
@@ -4687,7 +4713,8 @@ def test_builtin_def_result_type_ordinary_exception_is_rejected(tmp_path: Path) 
                 "entry": (
                     "scope s\n"
                     "  exception ValueParseError extends Exception\n"
-                    "  builtin def try-parse[T](value: text) -> Result[T, ValueParseError]\n"
+                    "  builtin def try-parse[T]{Decodable[T]}"
+                    "(value: text) -> Result[T, ValueParseError]\n"
                     "end s\n"
                     "\n"
                     's::try-parse::[bool]("true")'
@@ -4709,7 +4736,8 @@ def test_builtin_def_result_type_scoped_builtin_exception_is_accepted(tmp_path: 
                 "    source-type: text\n"
                 "    target-type: text\n"
                 "    raw: text\n"
-                "  builtin def try-parse[T](value: text) -> Result[T, ValueParseError]\n"
+                "  builtin def try-parse[T]{Decodable[T]}"
+                "(value: text) -> Result[T, ValueParseError]\n"
                 "end s\n"
                 "\n"
                 's::try-parse::[bool]("true")'

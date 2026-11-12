@@ -344,7 +344,7 @@ class TestConstraintEntryRejections:
             "def f[K]{Eq[K, K]}(x: K) -> K = x\n()\n",
             "def f[K]{Eq[array[K]]}(x: K) -> K = x\n()\n",
             "def f[K]{Eq[int]}(x: K) -> K = x\n()\n",
-            "def f[K]{Decodable[K]}(x: K) -> K = x\n()\n",
+            "extern def f[K]{Decodable[K]}(x: K) -> K\n()\n",
         ],
     )
     def test_unsupported_entry_rejected(self, source: str) -> None:

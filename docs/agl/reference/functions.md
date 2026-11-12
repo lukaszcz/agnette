@@ -609,6 +609,22 @@ A `def` may declare type parameters in square brackets after its name
 Type parameters, inference, explicit `::[…]` type arguments, generic functions
 as values, and strict parametricity are specified in [Generics](generics.md).
 
+A bound that carries run-time data (`Decodable`) makes the function take it as
+an implicit leading argument. A call supplies it from the type arguments it
+resolves; a function value, partial application, or bound method value of such a
+function evaluates it once, when the value is made, and captures it, so the value's
+own type and calls are unchanged; evidence that cannot be built (a composed target
+with no wire form) raises at creation, not at the first call. A lambda inside the
+generic body captures the enclosing bound it uses.
+
+Evaluation follows the written text left to right, and the evidence belongs to the
+callee. A dot or leading-dot method call writes the receiver before the method, so
+it evaluates the receiver, then the evidence, then the arguments. A qualified call
+(`Shelf::read-as(shelf(), "[]")`) writes the receiver as an ordinary argument, so it
+evaluates the callee, then the evidence, then the written arguments, receiver
+included. Evidence that cannot be built raises before any of those arguments is
+evaluated.
+
 ## Calling functions
 
 All calls use the same parenthesized syntax, whether the callee is a user

@@ -1,0 +1,4 @@
+def convert[T](source: text) -> T = source as T
+
+program def main() -> unit =
+  print(convert::[int]("1"))

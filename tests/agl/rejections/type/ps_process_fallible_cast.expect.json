@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 5}}
+{"diagnostic": {"line": 5, "message_contains": ["Process[int]' has no JSON representation"]}}

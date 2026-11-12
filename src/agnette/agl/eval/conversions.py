@@ -26,6 +26,7 @@ from __future__ import annotations
 from typing import assert_never, cast
 
 from agnette.agl.ir.contracts import (
+    ConversionFailureMode,
     ConversionStrategy,
     DecodeRecipe,
     DecodeSource,
@@ -37,6 +38,7 @@ from agnette.agl.ir.contracts import (
 )
 from agnette.agl.ir.nodes import IrConvert, IrDecode
 from agnette.agl.ir.program import ValueDescriptors
+from agnette.agl.ir.wire_casts import WireCast, wire_cast, wire_target_of_term
 from agnette.agl.runtime.convert import (
     DefaultResolver,
     _clean_validation_message,
@@ -130,28 +132,60 @@ def run_decode(
     *,
     default_resolver: DefaultResolver,
 ) -> Value:
-    """Decode *value* per *node* into *target*; raise ``AglCastConversion`` on failure."""
-    recipe = cast(DecodeRecipe, target.decode)
-    match node.source:
-        case DecodeSource.JSON:
-            obj: object = cast(JsonValue, value).raw
-        case DecodeSource.TEXT:
-            try:
-                obj = host_text_to_json(
-                    cast(TextValue, value).value,
-                    recipe.decode,
-                    dict(recipe.defs),
-                    agent_command_fallback=False,
-                )
-            except ValueError as exc:
-                raise AglCastConversion(
-                    f"Failed to parse text: {exc}",
-                    source_label=node.source_label,
-                    target_label=target.label,
-                    raw=render_value(value, descriptors),
-                ) from exc
+    """Convert *value* per *node* into the type *target* describes; raise
+    ``AglCastConversion`` on failure.
+
+    The conversion is the one ``wire_cast`` chooses for the source kind and the target's
+    type, so a forwarded target behaves as the same cast at the concrete type. A
+    ``RAISE_VALUE_PARSE_ERROR`` node is a ``parse``.
+    """
+    parse = node.failure_mode is ConversionFailureMode.RAISE_VALUE_PARSE_ERROR
+    match wire_cast(node.source, wire_target_of_term(target.term), parse=parse):
+        case WireCast.IDENTITY:
+            return value
+        case WireCast.EMBED_TEXT:
+            return JsonValue(cast(TextValue, value).value)
+        case WireCast.RENDER_JSON:
+            return TextValue(render_value(value, descriptors))
+        case WireCast.REJECT:
+            raise AglCastConversion(
+                f"Cannot decode a {node.source.value} value into '{target.label}'",
+                source_label=node.source_label,
+                target_label=target.label,
+                raw=render_value(value, descriptors),
+            )
+        case WireCast.DECODE:
+            return _decode_wire(node, value, target, descriptors, default_resolver)
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
+
+
+def _decode_wire(
+    node: IrDecode,
+    value: Value,
+    target: TypeDescriptor,
+    descriptors: ValueDescriptors,
+    default_resolver: DefaultResolver,
+) -> Value:
+    """Validate and decode a ``text`` or ``json`` *value* with *target*'s recipe."""
+    recipe = cast(DecodeRecipe, target.decode)
+    if node.source is DecodeSource.JSON:
+        obj: object = cast(JsonValue, value).raw
+    else:
+        try:
+            obj = host_text_to_json(
+                cast(TextValue, value).value,
+                recipe.decode,
+                dict(recipe.defs),
+                agent_command_fallback=False,
+            )
+        except ValueError as exc:
+            raise AglCastConversion(
+                f"Failed to parse text: {exc}",
+                source_label=node.source_label,
+                target_label=target.label,
+                raw=render_value(value, descriptors),
+            ) from exc
     return _decode_from_json(
         recipe,
         obj,

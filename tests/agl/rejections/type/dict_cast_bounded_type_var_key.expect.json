@@ -2,7 +2,8 @@
   "diagnostic": {
     "line": 2,
     "message_contains": [
-      "not JSON-serializable"
+      "type variable 'K'",
+      "Add '{Decodable[K]}'"
     ]
   }
 }

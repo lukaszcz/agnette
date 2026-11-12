@@ -959,6 +959,8 @@ builds an independent snapshot.
 | exception type | `text`, `json` | **static cast error** — an exception cannot be decoded |
 | `Agent` | `text` | fallible — a JSON object, an `Agent` member constructor call, or shorthand; no verbatim command fallback |
 | `Agent` | `json` | fallible — validates a tagged `Agent` member object |
+| type parameter `T` with a `Decodable[T]` bound | `text`, `json`, `unit` | as the same cast at the type `T` is instantiated with (`text` to `json` embeds a string, `json` to `text` renders, otherwise it decodes; a `unit` source reaches only `unit`) — see [Decodable type parameters](generics.md#decodable-type-parameters) |
+| type parameter `T` | `T` | total (no-op) |
 | any type | `unit`, function type | **static cast error** |
 | `unit`, function type | any type | **static cast error** |
 
@@ -984,7 +986,10 @@ exactly the targets `as T` does and convert text the same way, but raise
 error instead. A `parse::[json]` target parses strict JSON or value-syntax
 plain data. A `text` target returns the text unchanged. `T` comes from an
 explicit `::[T]` or the expected type, and a call supplying neither is a static
-error; both are call-only, never function values.
+error; both are call-only, never function values. `T` may be, or contain, a type
+parameter bounded `Decodable` ([Decodable type
+parameters](generics.md#decodable-type-parameters)); an unbounded one is a
+static error.
 
 #### `text as json` — embedding, not parsing
 

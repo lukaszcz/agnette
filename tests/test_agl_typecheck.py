@@ -13456,7 +13456,7 @@ class TestNoFiniteSchemaUseSites:
         err = reject_type(_GROWING_TYPE_SRC + 'let raw: text = "{}"\nraw as Perfect[int]')
         msg = str(err).lower()
         assert "perfect[int]" in msg
-        assert "cast target" in msg
+        assert "decoding target" in msg
 
     def test_program_parameter_growing_type_rejected(self) -> None:
         err = reject_type(_GROWING_TYPE_SRC + "program def main(p: Perfect[int]) -> unit = ()")
@@ -13519,7 +13519,7 @@ class TestNoFiniteSchemaUseSites:
         err = reject_type(_GROWING_TYPE_SRC + 'let raw: text = "{}"\nraw as array[Perfect[int]]')
         msg = str(err).lower()
         assert "perfect" in msg
-        assert "cast target" in msg
+        assert "decoding target" in msg
 
     def test_cast_growing_type_in_dict_target_rejected(self) -> None:
         err = reject_type(
@@ -13527,7 +13527,7 @@ class TestNoFiniteSchemaUseSites:
         )
         msg = str(err).lower()
         assert "perfect" in msg
-        assert "cast target" in msg
+        assert "decoding target" in msg
 
     def test_ask_record_with_nested_function_field_rejected(self) -> None:
         err = reject_type('record Holder\n  f: int -> text\nask::[Holder]("Q")')
@@ -13537,9 +13537,8 @@ class TestNoFiniteSchemaUseSites:
 
     def test_cast_record_with_nested_function_field_rejected(self) -> None:
         err = reject_type('record Holder\n  f: int -> text\nlet raw: text = "{}"\nraw as Holder')
-        msg = str(err).lower()
-        assert "cast target" in msg
-        assert "json-serializable" in msg
+        msg = str(err)
+        assert "Decodable[Holder]" in msg
 
     def test_cast_scalar_fallible_target_still_legal(self) -> None:
         # A FALLIBLE cast to a plain scalar target (no record/enum anywhere

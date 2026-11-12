@@ -33,7 +33,7 @@ builtin def shallow-copy[T](value: T) -> T
 
   Raises `ValueParseError` when the text cannot be parsed as that type.
 """)
-builtin def parse[T](value: text) -> T
+builtin def parse[T]{Decodable[T]}(value: text) -> T
 
 @doc("Parse AgL value text as the requested type, returning `ValueParseError` as `Err`.")
-builtin def try-parse[T](value: text) -> Result[T, ValueParseError]
+builtin def try-parse[T]{Decodable[T]}(value: text) -> Result[T, ValueParseError]

@@ -1,0 +1,6 @@
+def array[E]::m[R]{Hashable[E], Eq[R]}(self, r: R, c: int) -> int = c
+
+def k(f: (int) -> int) -> int = [f].m(1, "s")
+
+program def main() -> unit =
+  print("x")

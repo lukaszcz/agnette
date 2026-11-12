@@ -1,0 +1,32 @@
+# Evidence follows the constraint block's order, not the type parameters' order or the order
+# in which goals happen to be solved: a goal on a known type is solved at its site, one on a
+# type fixed later by an argument when the call resolves.
+record Item
+  name: text
+  qty: int
+
+record Shelf[E]
+  label: text
+
+def decode-pair[A, B]{Decodable[B], Decodable[A]}(first: text, second: text) -> text =
+  let a: A = parse(first)
+  let b: B = parse(second)
+  "%{a}|%{b}"
+
+def Shelf::read-both[E, R]{Decodable[R], Decodable[E]}(
+  self,
+  proto: R,
+  source-e: text,
+  source-r: text,
+) -> text =
+  let e: E = parse(source-e)
+  let r: R = parse(source-r)
+  "%{e}|%{r}"
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "explicit" => print(decode-pair::[int, Item]("7", "Item(name = \"n\", qty = 1)"))
+    | mode == "swapped" => print(decode-pair::[Item, int]("Item(name = \"n\", qty = 1)", "7"))
+    | else =>
+        let shelf: Shelf[Item] = Shelf(label = "s")
+        print(shelf.read-both(0, "Item(name = \"m\", qty = 2)", "5"))

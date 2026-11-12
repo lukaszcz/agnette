@@ -491,8 +491,11 @@ operation: text    # the operator or conversion, e.g. "/" or "as decimal"
 
 An engine-setting write the host rejects — a `timeout` whose text is not a
 duration, or a blank `trace-file` ([Engine
-settings](host-environment.md#engine-settings)). Other type errors are static.
-Carries only `message`.
+settings](host-environment.md#engine-settings)) — or a decoding target with no
+wire form at a `Decodable` instantiation: `parse::[array[T]]` in a function bounded
+`Decodable[T]`, called at `T = unit` ([Decodable type
+parameters](generics.md#decodable-type-parameters)). Other type errors are
+static. Carries only `message`.
 
 ### `IndexError`
 
@@ -625,7 +628,7 @@ operations tolerate a cycle instead.
 | Non-positive range `step`; negative `parse-error-retries` write or call option; computed `format`/`strict-json` conflicting with the target | `RangeError` |
 | Call-depth limit exceeded | `RecursionError` |
 | Division by zero; decimal result or `int`-to-`decimal` conversion outside the decimal range | `ArithmeticError` |
-| Engine-setting write the host rejects (unparseable `timeout`, blank `trace-file`) | `TypeError` |
+| Engine-setting write the host rejects (unparseable `timeout`, blank `trace-file`); a `Decodable` instantiation whose composed target has no wire form | `TypeError` |
 | Fallible `as` cast — source does not conform to the target type | `CastError` |
 | `parse` — input is not JSON or AgL value syntax, or does not conform to the target type | `ValueParseError` |
 | `std/json` parsing — input is not well-formed JSON | `JsonParseError` |

@@ -1,0 +1,18 @@
+{
+  "scenarios": [
+    {"name": "direct_call_evidence_precedes_arguments",
+     "params": {"mode": "direct", "wire": false}, "expect": {"stdout": "TypeError\n"}},
+    {"name": "partial_application_evidence_precedes_written_arguments",
+     "params": {"mode": "partial", "wire": false}, "expect": {"stdout": "TypeError\n"}},
+    {"name": "method_call_receiver_precedes_evidence",
+     "params": {"mode": "method", "wire": false}, "expect": {"stdout": "receiver\nTypeError\n"}},
+    {"name": "bound_method_receiver_precedes_evidence",
+     "params": {"mode": "bound", "wire": false}, "expect": {"stdout": "receiver\nTypeError\n"}},
+    {"name": "qualified_call_evidence_precedes_receiver_argument",
+     "params": {"mode": "qualified", "wire": false}, "expect": {"stdout": "TypeError\n"}},
+    {"name": "method_call_with_a_wire_form",
+     "params": {"mode": "method", "wire": true}, "expect": {"stdout": "receiver\narg [[1]]\n[[1]]\n"}},
+    {"name": "qualified_call_with_a_wire_form",
+     "params": {"mode": "qualified", "wire": true}, "expect": {"stdout": "receiver\narg [[1]]\n[[1]]\n"}}
+  ]
+}

@@ -1851,7 +1851,7 @@ class _Resolver(ModuleSources):
                 else:
                     message = f"A user trait cannot constrain {where} yet: '{name}'."
                 raise AglScopeError(message, span=spelling.span)
-            if builtin is BuiltinTrait.DECODABLE:
+            if builtin is BuiltinTrait.DECODABLE and decl.is_extern:
                 raise AglScopeError(
                     f"Constraint '{name}' on {where} is not supported yet.",
                     span=spelling.span,

@@ -79,12 +79,14 @@ from agnette.agl.scope.symbols import (
     immutable_assignment_message,
 )
 from agnette.agl.self_validation import self_validation_enabled
+from agnette.agl.semantics.evidence import EvidenceTerm, evidence_term, takes_evidence
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     ConstraintSpec,
     Givens,
     GoalFailure,
     builtin_goal,
+    decoding_obstacle,
     fixing_type_vars,
     givens_of,
     goal_may_hold,
@@ -96,7 +98,7 @@ from agnette.agl.semantics.type_table import (
     TypeTable,
     cast_classification,
     comparable_shape,
-    dict_key_is_hashable,
+    decode_source_of,
     is_assignable_in,
     is_extern_keyable,
     json_cast_hint,
@@ -135,6 +137,7 @@ from agnette.agl.semantics.types import (
     substitute,
     transform_type,
 )
+from agnette.agl.semantics.wire import wire_serializable
 from agnette.agl.syntax.module_constants import constant_key
 from agnette.agl.syntax.nodes import (
     ArrayLit,
@@ -410,10 +413,17 @@ def _goal_failure_message(
     constraint block, never the callee's.
     """
     detail = _GOAL_FAILURE_DETAIL[failure]
-    names = fixing_type_vars(goal, table, givens)
-    if names:
-        constraints = ", ".join(f"{goal.name}[{name}]" for name in names)
-        detail += f" Add '{{{constraints}}}' to the enclosing declaration's constraint block."
+    hints = [f"{goal.name}[{name}]" for name in fixing_type_vars(goal, table, givens)]
+    if (
+        failure is GoalFailure.UNSATISFIED
+        and table.builtin_trait_kind(goal) is BuiltinTrait.DECODABLE
+        and (obstacle := decoding_obstacle(goal.type_args[0], table, givens)) is not None
+    ):
+        detail = f"{detail[:-1]}: {obstacle.clause}."
+        hints.extend(f"{trait.value}[{name}]" for trait, name in obstacle.missing)
+    if hints:
+        bounds = ", ".join(sorted(set(hints)))
+        detail += f" Add '{{{bounds}}}' to the enclosing declaration's constraint block."
     return f"{subject} needs '{goal!r}', {detail}"
 
 
@@ -489,6 +499,14 @@ class PendingTargetContractObligation:
 
 
 @dataclass(frozen=True, slots=True)
+class _SlottedGoal:
+    """A trait goal with the slot its evidence takes among its occurrence's evidence slots."""
+
+    goal: TraitType
+    slot: int
+
+
+@dataclass(frozen=True, slots=True)
 class PendingTraitObligation:
     """Trait goals awaiting region finalization.
 
@@ -496,9 +514,9 @@ class PendingTraitObligation:
     receiver, first-class value, partial application, bound method value) and
     every builtin operation needing ``Eq``/``Hashable`` (``==``, ``in``,
     literal patterns, dict keys) registers its goals through
-    :meth:`_Checker._register_trait_goals`, which queues only the goals whose
-    arguments still mention solver-owned representatives; each is solved
-    against its final zonked arguments once the region resolves everything.
+    :meth:`_Checker._register_trait_goals`, which solves each goal at once when it
+    mentions no solver-owned representative and queues the others; those are solved
+    against their final zonked arguments once the region resolves everything.
     ``givens`` is the caller's constraint environment at the site: a caller's
     own type variable satisfies a goal only if the caller declares it too.
     ``node_id`` is the occurrence node that registered the goals and
@@ -506,7 +524,7 @@ class PendingTraitObligation:
     frame a failure as at any other operand-consuming site.
     """
 
-    goals: tuple[TraitType, ...]
+    goals: tuple[_SlottedGoal, ...]
     givens: Givens
     node_id: int
     span: SourceSpan
@@ -720,7 +738,10 @@ def _builtin_function_signature(
             return FunctionSignature(params=(_std_param("value", t),), result=t, type_params=("T",))
         case "parse":
             return FunctionSignature(
-                params=(_std_param("value", TextType()),), result=t, type_params=("T",)
+                params=(_std_param("value", TextType()),),
+                result=t,
+                type_params=("T",),
+                constraints=(ConstraintSpec(TraitType(BuiltinTrait.DECODABLE.value, (t,))),),
             )
         case "try-parse":
             return FunctionSignature(
@@ -729,6 +750,7 @@ def _builtin_function_signature(
                     name="Result", type_args=(t, BUILTIN_EXCEPTIONS["ValueParseError"])
                 ),
                 type_params=("T",),
+                constraints=(ConstraintSpec(TraitType(BuiltinTrait.DECODABLE.value, (t,))),),
             )
         case "resource":
             return FunctionSignature(params=(_std_param("path", TextType()),), result=TextType())
@@ -929,7 +951,26 @@ def _signature_matches(
             return False
         if not _builtin_nominal_matches(ap.type, ep.type, type_table):
             return False
-    return _builtin_nominal_matches(actual.result, expected.result, type_table)
+    return _builtin_nominal_matches(
+        actual.result, expected.result, type_table
+    ) and _constraints_match(actual.constraints, expected.constraints, type_table)
+
+
+def _constraints_match(
+    actual: tuple[ConstraintSpec, ...],
+    expected: tuple[ConstraintSpec, ...],
+    type_table: TypeTable,
+) -> bool:
+    """Compare constraint blocks entry by entry: same builtin trait and arguments.
+
+    The canonical entries name their trait by its builtin name only; entry names are free.
+    """
+    return len(actual) == len(expected) and all(
+        (kind := type_table.builtin_trait_kind(a.trait)) is not None
+        and kind.value == e.trait.name
+        and _builtin_type_args_match(a.trait.type_args, e.trait.type_args, type_table)
+        for a, e in zip(actual, expected)
+    )
 
 
 #: Shared wording for a constant-expression diagnostic: a ``builtin var``
@@ -1042,6 +1083,9 @@ class _Checker:
         self._inference_region: _InferenceRegion | None = None
         self._contract_specs: dict[int, OutputContractSpec] = {}
         self._target_contract_specs: dict[int, tuple[OutputContractSpec, ...]] = {}
+        self._evidence: dict[int, tuple[EvidenceTerm, ...]] = {}
+        # The terms recorded so far per occurrence by slot (``_record_evidence``).
+        self._evidence_slots: dict[int, dict[int, EvidenceTerm]] = {}
         self._warnings: list[Diagnostic] = []
         # Type variables currently in scope (non-empty inside a generic def body).
         self._current_type_vars: frozenset[str] = frozenset()
@@ -1696,74 +1740,7 @@ class _Checker:
 
     def _type_is_wire_serializable(self, typ: Type) -> bool:
         """Return whether *typ* can be decoded from a JSON/schema boundary."""
-        return self._wire_type_is_serializable(typ, seen=frozenset(), memo={})
-
-    def _wire_type_is_serializable(
-        self, typ: Type, *, seen: frozenset[Type], memo: dict[tuple[Type, frozenset[Type]], bool]
-    ) -> bool:
-        schema_type = self._env.type_table.canonical_schema_type(typ)
-        memo_key = (schema_type, seen)
-        cached = memo.get(memo_key)
-        if cached is not None:
-            return cached
-        result = self._wire_type_is_serializable_uncached(schema_type, seen=seen, memo=memo)
-        memo[memo_key] = result
-        return result
-
-    def _wire_type_is_serializable_uncached(
-        self,
-        schema_type: Type,
-        *,
-        seen: frozenset[Type],
-        memo: dict[tuple[Type, frozenset[Type]], bool],
-    ) -> bool:
-        """Answer for one already-canonicalized type.
-
-        :meth:`_wire_type_is_serializable` memoizes around this.
-        """
-        if isinstance(schema_type, (TextType, JsonType, BoolType, IntType, DecimalType)):
-            return True
-        if isinstance(schema_type, ArrayType):
-            return self._wire_type_is_serializable(schema_type.elem, seen=seen, memo=memo)
-        if isinstance(schema_type, DictType):
-            return (
-                dict_key_is_hashable(schema_type.key, self._env.type_table)
-                and self._wire_type_is_serializable(schema_type.key, seen=seen, memo=memo)
-                and self._wire_type_is_serializable(schema_type.value, seen=seen, memo=memo)
-            )
-        if isinstance(schema_type, RecordType):
-            if schema_type.decl_id in self._env.type_table.opaque_declaration_ids():
-                return False
-            if schema_type in seen:
-                return True
-            next_seen = seen | {schema_type}
-            return all(
-                self._wire_type_is_serializable(field_type, seen=next_seen, memo=memo)
-                for field_type in self._env.type_table.record_fields(schema_type).values()
-            )
-        if isinstance(schema_type, EnumType):
-            if schema_type in seen:
-                return True
-            next_seen = seen | {schema_type}
-            return all(
-                self._wire_type_is_serializable(field_type, seen=next_seen, memo=memo)
-                for member in self._env.type_table.enum_members(schema_type)
-                for field_type in self._env.type_table.record_fields(member).values()
-            )
-        if isinstance(
-            schema_type,
-            (
-                ExceptionType,
-                TraitType,
-                UnitType,
-                FunctionType,
-                BottomType,
-                TypeVarType,
-                InferenceVarType,
-            ),
-        ):
-            return False
-        assert_never(schema_type)  # pragma: no cover
+        return wire_serializable(typ, self._env.type_table)
 
     def _check_builtin_var(self, node: BuiltinVarDecl) -> None:
         """Check a host-backed binding and preserve ``std/config`` engine rules."""
@@ -2281,21 +2258,26 @@ class _Checker:
     ) -> None:
         """Register *goals* needed at one site: the single path every trait goal takes.
 
-        A goal whose arguments mention no inference variable cannot change
-        before the region closes, so it is solved at once. The rest are queued
-        for the region's close, except in a candidate region, which never
-        closes: the definitive pass decides them.
+        A goal mentioning no inference variable cannot change before the region
+        closes, so it is solved at once and a failure raises at the site. The others
+        are queued for the region's close, except in a candidate region, which never
+        closes: the definitive pass decides them. Goal *i* records its evidence
+        (:meth:`_record_evidence`) at the slot after the evidence-taking goals before it.
         """
-        pending: list[TraitType] = []
+        table = self._env.type_table
+        deferred: list[_SlottedGoal] = []
+        slot = 0
         for goal in goals:
+            slotted = _SlottedGoal(goal, slot)
+            slot += takes_evidence(goal, table)
             if any(contains_inference_var(arg) for arg in goal.type_args):
-                pending.append(goal)
+                deferred.append(slotted)
             else:
-                self._solve_or_raise(goal, self._current_givens, span, subject, provenance)
-        if pending and self._candidate is None:
+                self._solve_goal(slotted, self._current_givens, node_id, span, subject, provenance)
+        if deferred and self._candidate is None:
             self._active_region().finalization_obligations.append(
                 PendingTraitObligation(
-                    goals=tuple(pending),
+                    goals=tuple(deferred),
                     givens=self._current_givens,
                     node_id=node_id,
                     span=span,
@@ -2327,31 +2309,51 @@ class _Checker:
         self, region: _InferenceRegion, obligation: PendingTraitObligation
     ) -> None:
         """Solve one site's queued goals against their final, zonked arguments."""
-        for goal in obligation.goals:
-            self._solve_or_raise(
-                region.engine.zonk(goal),
+        for slotted in obligation.goals:
+            self._solve_goal(
+                _SlottedGoal(region.engine.zonk(slotted.goal), slotted.slot),
                 obligation.givens,
+                obligation.node_id,
                 obligation.span,
                 obligation.subject,
                 obligation.provenance,
             )
 
-    def _solve_or_raise(
+    def _solve_goal(
         self,
-        goal: TraitType,
+        slotted: _SlottedGoal,
         givens: Givens,
+        node_id: int,
         span: SourceSpan,
         subject: str,
         provenance: frozenset[int],
     ) -> None:
-        """Solve *goal* against *givens*, or raise the (framed) error describing why not."""
-        result = solve_goal(goal, self._env.type_table, givens)
+        """Solve one goal, or raise its (framed) error; record the evidence it takes."""
+        table = self._env.type_table
+        goal = slotted.goal
+        result = solve_goal(goal, table, givens)
         if isinstance(result, GoalFailure):
             error = AglTypeError(
-                _goal_failure_message(goal, result, subject, self._env.type_table, givens),
-                span=span,
+                _goal_failure_message(goal, result, subject, table, givens), span=span
             )
             raise self._frame_with_provenance(error, set(provenance))
+        term = evidence_term(goal, result, table, givens)
+        if term is not None:
+            self._record_evidence(node_id, slotted.slot, term)
+
+    def _record_evidence(self, node_id: int, slot: int, term: EvidenceTerm) -> None:
+        """Store *term* as evidence slot *slot* of the occurrence at *node_id*.
+
+        Slots are the evidence-taking entries of the callee's constraint block, in block
+        order, and may be recorded in any order. The occurrence's table entry is
+        published once the slots recorded so far are contiguous from ``0``.
+        """
+        self._record_side_table_addition("evidence_slots", self._evidence_slots, node_id)
+        slots = self._evidence_slots.setdefault(node_id, {})
+        slots[slot] = term
+        if slots.keys() == set(range(len(slots))):
+            self._record_side_table_addition("evidence", self._evidence, node_id)
+            self._evidence[node_id] = tuple(slots[index] for index in range(len(slots)))
 
     def _register_extern_call_obligation(
         self,
@@ -2991,7 +2993,7 @@ class _Checker:
             ),
         )
         self._register_trait_obligation(
-            sig.constraints, subst, node_id=node.node_id, span=node.span, subject=ref.name
+            sig.constraints, subst, node_id=node.expr.node_id, span=node.span, subject=ref.name
         )
         self._record_node_type(node.expr.node_id, concrete)
         occurrence = self._extern_ref_targets(ref, concrete, subst)
@@ -3014,6 +3016,14 @@ class _Checker:
             node.target_type, span=node.span, type_vars=self._current_type_vars
         )
         kind = self._check_convertible(source_type, target_type, node.span, exprs=(node.expr,))
+        if kind == CastKind.FALLIBLE and decode_source_of(source_type) is not None:
+            self._require_builtin_trait(
+                BuiltinTrait.DECODABLE,
+                (target_type,),
+                node_id=node.node_id,
+                span=node.span,
+                subject="A cast",
+            )
         self._record_cast_spec(node.node_id, CastSpec(target_type=target_type, kind=kind))
         if not node.test_only:
             return target_type
@@ -3046,7 +3056,7 @@ class _Checker:
         *,
         exprs: tuple[Expr, ...],
     ) -> CastKind:
-        """Raise the shared STATIC_ERROR/FALLIBLE diagnostics for *kind*; else return it.
+        """Raise the shared STATIC_ERROR diagnostic for *kind*; else return it.
 
         Shared by :meth:`_check_convertible` (casts) and
         ``std/value::parse``/``try-parse`` (``typecheck.builtins``, classified
@@ -3067,26 +3077,6 @@ class _Checker:
                 span=span,
             )
             raise self._frame_inferred_return_error(error, exprs=exprs) from error
-        # Only a FALLIBLE cast derives a JSON schema at lowering time
-        # (TOTAL_RENDER/TOTAL_JSON/TOTAL_NOOP never do) — and it may need one
-        # not just for a bare record/enum target but for a composite target
-        # containing one (e.g. array[Perfect[int]], dict[text, Perfect[int]]).
-        # A type whose reachable instantiation closure is infinite has no
-        # finite schema to derive, so reject it here rather than crashing at
-        # lowering. no_finite_schema_message returns None for scalar/finite
-        # targets, so this is a safe no-op for every other FALLIBLE cast.
-        if kind == CastKind.FALLIBLE:
-            message = self._env.type_table.no_finite_schema_message(
-                target_type, use="a cast target"
-            )
-            if message is not None:
-                raise AglTypeError(message, span=span)
-            if not self._type_is_wire_serializable(target_type):
-                raise AglTypeError(
-                    f"Cast target '{target_type!r}' is not JSON-serializable; "
-                    "use a JSON-serializable data type.",
-                    span=span,
-                )
         return kind
 
     # --- Call dispatch ---
@@ -3152,6 +3142,8 @@ class _Checker:
             ("method_selections", self._method_selections),
             ("contract_specs", self._contract_specs),
             ("target_contract_specs", self._target_contract_specs),
+            ("evidence", self._evidence),
+            ("evidence_slots", self._evidence_slots),
             ("cast_specs", self._cast_specs),
             ("explicit_builtin_targets", self._explicit_builtin_targets),
             ("extern_expr_targets", self._extern_expr_targets),
@@ -7104,6 +7096,7 @@ class _Checker:
             node_types=self._node_types,
             contract_specs=self._contract_specs,
             target_contract_specs=self._target_contract_specs,
+            evidence=self._evidence,
             warnings=tuple(warnings),
             type_env=self._env,
             function_signatures=self._env.all_function_signatures(),

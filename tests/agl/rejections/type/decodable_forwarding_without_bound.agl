@@ -1,0 +1,6 @@
+def inner[T]{Decodable[T]}(s: text) -> T = parse::[T](s)
+
+def outer[T](s: text) -> T = inner::[T](s)
+
+program def main() -> unit =
+  print(outer::[int]("1"))

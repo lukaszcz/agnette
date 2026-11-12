@@ -11,7 +11,7 @@ The evaluator interprets the linked program and imports no frontend module direc
 
 ## Calls
 
-Direct, indirect, extern, and program-entry calls share parameter-order argument binding in `eval/ir_interpreter.py`. Supplied arguments run in the caller's frame; omitted defaults run with the callee's captures and earlier bound parameters. A host-seeded `(function, parameter index)` default is instead a fresh deep copy of its seed, so mutable defaults are never shared across calls; explicit arguments always win. This one default-resolution point serves every call form.
+Direct, indirect, extern, and program-entry calls share parameter-order argument binding in `eval/ir_interpreter.py`. Supplied arguments run in the caller's frame; omitted defaults run with the callee's captures and earlier bound parameters. A host-seeded `(function, declared-parameter index)` default (the index excludes leading evidence) is instead a fresh deep copy of its seed, so mutable defaults are never shared across calls; explicit arguments always win. This one default-resolution point serves every call form. Constraint evidence needs no separate mechanism: a direct call's leading evidence operands are ordinary arguments bound to the callee's leading evidence parameters, and function values reach no evidence because they captured it.
 
 ## Control Flow
 
@@ -23,7 +23,7 @@ Effects dispatch through `eval/effects.py`, which reads each call's descriptor, 
 
 - **Agents.** An explicit-agent `ask` opens an ephemeral session spanning its parse-retry loop; a free `ask` uses the default session, whose environment is fixed on first use in each process; session nodes drive persistent handles ([runtime.md](runtime.md)).
 - **Shell.** `exec` returns `ExecResult` for any exit code or decodes stdout per its descriptor operand's contract; spawn failures, timeouts, sandbox-preparation failures and, for other targets, non-zero exits and exhausted parse retries raise `ExecError`. A `sandbox` operand routes through the shared sandbox library ([../../sandbox.md](../../sandbox.md)).
-- **Conversions.** Casts and value parsing (`IrDecode`) read the decode recipe from the target `TypeDescriptor` operand and parse strictly, raising `CastError`/`ValueParseError`; agent and `exec` output use the configurable strict/lenient codec. Casts and `is` share one nominal conformance check.
+- **Conversions.** Casts and value parsing (`IrDecode`) convert a `text`, `json` or `unit` value into the operand `TypeDescriptor`'s type by `ir/wire_casts.py::wire_cast` (the rule the checker's concrete classification uses), decoding with its recipe strictly and raising `CastError`/`ValueParseError`; agent and `exec` output use the configurable strict/lenient codec. Casts and `is` share one nominal conformance check.
 - **Host-minted values** (built-in exceptions, `ExecResult`, `AgentRequest`, `Option` members) take identity from the program's builtin nominal table, so they behave like source-constructed values.
 - **Externs** delegate to the FFI registry ([ffi.md](ffi.md)).
 

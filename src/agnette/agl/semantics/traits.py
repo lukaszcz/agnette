@@ -9,10 +9,10 @@ needs, and :func:`solve_goal` resolves it in the order below:
    goal an ambiguity (:attr:`GoalFailure.UNKNOWN`). The checker therefore
    solves a goal free of inference variables at its site and only the rest at
    the close of their inference region;
-2. a builtin structural trait (``Eq``/``Hashable``) is derived from the
-   argument's structure (:func:`~agnette.agl.semantics.type_table.satisfies`),
-   reading only the positions that matter to the trait; every type-variable
-   leaf, bare or nested, is solved by the givens;
+2. a builtin trait is derived from the argument's structure: ``Eq``/``Hashable``
+   by :func:`~agnette.agl.semantics.type_table.satisfies`, reading only the
+   positions that matter to the trait, and ``Decodable`` by :func:`decodable`.
+   Every type-variable leaf, bare or nested, is solved by the givens;
 3. the givens, by exact match on the arguments. A builtin trait's evidence is
    erased or determined by the type, so any path to it solves the goal; two
    distinct paths to a user trait (a supertrait diamond) are an ambiguity.
@@ -29,6 +29,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.type_table import (
@@ -42,10 +43,12 @@ from agnette.agl.semantics.types import (
     TraitType,
     Type,
     TypeVarType,
+    UnitType,
     contains_inference_var,
     free_type_vars,
     substitute,
 )
+from agnette.agl.semantics.wire import ObstacleKind, WireObstacle, wire_obstacle
 from agnette.util.graph import sccs
 
 __all__ = [
@@ -56,6 +59,7 @@ __all__ = [
     "Givens",
     "Solved",
     "builtin_goal",
+    "decodable",
     "entailed_entries",
     "fixing_type_vars",
     "givens_of",
@@ -181,17 +185,74 @@ def _type_var_oracle(givens: Givens, table: TypeTable) -> TypeVarSatisfies:
     return lambda name, kind: (kind, name) in held
 
 
+@dataclass(frozen=True, slots=True)
+class DecodingObstacle:
+    """What keeps a type from being ``Decodable``: a diagnostic clause, and the bounds on type
+    variables that would remove it."""
+
+    clause: str
+    missing: tuple[tuple[BuiltinTrait, str], ...] = ()
+
+
+def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingObstacle | None:
+    """Return what keeps *typ* from being ``Decodable`` under *givens*; ``None`` if it is.
+
+    ``unit`` is, as the whole type. Otherwise *typ* needs a wire form
+    (:func:`~agnette.agl.semantics.wire.wire_obstacle`) and a finite JSON schema
+    (:meth:`~agnette.agl.semantics.type_table.TypeTable.no_finite_schema_message`), and every
+    type variable it mentions, a phantom argument's included, must be ``Decodable`` by a given.
+    """
+    if isinstance(typ, UnitType):
+        return None
+    oracle = _type_var_oracle(givens, table)
+    message = table.no_finite_schema_message(typ, use="a decoding target")
+    if message is not None:
+        return DecodingObstacle(message.removesuffix("."))
+    wire = wire_obstacle(typ, table, oracle)
+    if wire is None:
+        wire = next(
+            (
+                WireObstacle(TypeVarType(name), ObstacleKind.NO_WIRE_FORM)
+                for name in sorted(free_type_vars(typ))
+                if not oracle(name, BuiltinTrait.DECODABLE)
+            ),
+            None,
+        )
+    if wire is None:
+        return None
+    trait = wire.missing_trait
+    if trait is None:
+        return DecodingObstacle(wire.describe())
+    name = cast(TypeVarType, wire.leaf).name
+    missing: tuple[tuple[BuiltinTrait, str], ...] = ((trait, name),)
+    # A key variable must also be decodable, which a bound on it alone would leave unsolved.
+    if trait is BuiltinTrait.HASHABLE and not oracle(name, BuiltinTrait.DECODABLE):
+        missing += ((BuiltinTrait.DECODABLE, name),)
+    return DecodingObstacle(wire.describe(), missing)
+
+
+def decodable(typ: Type, table: TypeTable, givens: Givens) -> bool:
+    """Return whether *typ* is ``Decodable`` under *givens* (see :func:`decoding_obstacle`)."""
+    return decoding_obstacle(typ, table, givens) is None
+
+
 def solve_goal(goal: TraitType, table: TypeTable, givens: Givens) -> Solved | GoalFailure:
-    """Resolve *goal* against the builtin derivation and *givens* (see the module docstring)."""
+    """Resolve *goal* against the builtin derivation and *givens* (see the module docstring).
+
+    A bare type variable is never derived: it is ``Decodable`` exactly by a given.
+    """
     if any(contains_inference_var(arg) for arg in goal.type_args):
         return GoalFailure.UNKNOWN
     kind = table.builtin_trait_kind(goal)
-    if (
-        kind is not None
-        and kind.structural
-        and satisfies(goal.type_args[0], kind, table, _type_var_oracle(givens, table))
-    ):
-        return DERIVED
+    if kind is not None:
+        argument = goal.type_args[0]
+        derived = (
+            satisfies(argument, kind, table, _type_var_oracle(givens, table))
+            if kind.structural
+            else not isinstance(argument, TypeVarType) and decodable(argument, table, givens)
+        )
+        if derived:
+            return DERIVED
     matches = {
         (given.entry, given.path): given
         for given in givens.entries

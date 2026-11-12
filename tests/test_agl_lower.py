@@ -94,7 +94,7 @@ from agnette.agl.ir.program import (
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.lower import LinkImage, lower_repl_program
 from agnette.agl.lower.coercions import compile_coercion as _compile_coercion
-from agnette.agl.lower.lowerer import InitializerOrigin, _Lowerer
+from agnette.agl.lower.lowerer import InitializerOrigin, _FreeUses, _Lowerer
 from agnette.agl.lower.repl import LoweredReplEntry, ReplPromotionPlan
 from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
@@ -1895,7 +1895,6 @@ class TestScanCapturesLoopForIterWhileCond:
         synthetic Loop nodes directly so it can isolate the capture-scanning
         branches from the rest of the lowering pipeline.
         """
-        from agnette.agl.scope.symbols import BindingRef
         from agnette.agl.syntax.nodes import Loop, UnitLit, VarRef
         from agnette.agl.syntax.spans import SourceSpan
 
@@ -1942,14 +1941,14 @@ class TestScanCapturesLoopForIterWhileCond:
 
         lowerer = _make_lowerer(checked, source)
         local_ids: set[int] = set()
-        captured: dict[int, BindingRef] = {}
+        captured = _FreeUses()
         lowerer._scan_captures(loop_node, local_ids, captured)
 
         # Both for_iter and while_cond reference x: its decl_node_id must appear
         # in captured (registered by _record_capture via the injected resolutions).
-        assert x_ref.decl_node_id in captured, (
+        assert x_ref.decl_node_id in captured.bindings, (
             f"x (decl_node_id={x_ref.decl_node_id!r}) must be detected as a capture "
-            f"via for_iter and while_cond; captured={captured!r}"
+            f"via for_iter and while_cond; captured={captured.bindings!r}"
         )
 
 

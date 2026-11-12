@@ -674,12 +674,12 @@ class BuiltinCallChecker:
         """
         if target_type is None:
             raise AglTypeError(missing_hint, span=node.span)
-        reject_type_var_target(name, target_type, node.span)
         arg = self._single_positional_argument(node, name)
         arg_type = self._ctx._check_expr(arg, expected=TextType())
         self._ctx._assert_assignable_from(arg_type, TextType(), arg.span, arg)
         kind = parse_classification(target_type, self._ctx._env.type_table)
         kind = self._ctx._reject_conversion(TextType(), target_type, kind, node.span, exprs=(arg,))
+        self._register_declared_bound(node, name, target_type)
         self._ctx._record_cast_spec(node.node_id, CastSpec(target_type=target_type, kind=kind))
         return target_type
 

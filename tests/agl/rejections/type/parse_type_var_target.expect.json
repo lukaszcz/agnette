@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 1, "message_contains": ["type variable"]}}
+{"diagnostic": {"line": 1, "message_contains": ["Decodable[T]", "Add '{Decodable[T]}'"]}}

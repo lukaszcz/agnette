@@ -1,0 +1,77 @@
+# Evidence for a `Decodable` bound is an implicit leading argument. It reaches the
+# callee on a direct call, a function value, a partial application, a bound method
+# and a lambda inside a generic body, and it precedes value parameters that have
+# defaults.
+record Item
+  name: text
+  qty: int
+
+record Shelf[T]
+  label: text
+
+def decode[T]{Decodable[T]}(source: text) -> T = parse(source)
+
+def decode-all[T]{Decodable[T]}(sources: array[text], separator: text = "") -> array[T] =
+  sources.map(fn source => parse::[T](separator ++ source))
+
+def decoder[T]{Decodable[T]}() -> (text) -> T = decode
+
+def partial-decoder[T]{Decodable[T]}() -> (text) -> T = decode(?)
+
+def apply-decoder[T]{Decodable[T]}(source: text) -> T =
+  let run: (text) -> T = decoder()
+  run(source)
+
+def reuse[T]{Decodable[T]}(first: text, second: text) -> array[T] =
+  let both = decode-all::[T](?, "")
+  both([first, second])
+
+def Shelf::read[E]{Decodable[E]}(self, source: text) -> E = decode(source)
+
+def Shelf::read-twice[E]{Decodable[E]}(self, source: text, count: int = 2) -> array[E] =
+  let read = self.read
+  [read(source), read(source)]
+
+def Shelf::wrap[E]{Decodable[E]}(source: text) -> array[E] = [decode::[E](source)]
+
+def Shelf::read-as[E, R]{Decodable[R]}(self, source: text) -> R = decode(source)
+
+def apply-to-all[A, B](xs: array[A], f: (A) -> B) -> array[B] = xs.map(f)
+
+program def main(mode: text, source: text) -> unit =
+  if
+    | mode == "value" =>
+        let to-int = decode::[int]
+        print(to-int(source) + 1)
+    | mode == "expected-value" =>
+        let to-item: (text) -> Item = decode
+        print(to-item(source).qty)
+    | mode == "partial" =>
+        let to-text = decode::[text](?)
+        print(to-text(source))
+    | mode == "lambda" => print(decode-all::[int]([source, "2"]))
+    | mode == "lambda-separator" => print(decode-all::[text]([source], "-"))
+    | mode == "returned-function" => print(decoder::[Item]()(source).name)
+    | mode == "returned-partial" => print(partial-decoder::[int]()(source))
+    | mode == "generic-body-value" => print(apply-decoder::[array[int]](source))
+    | mode == "generic-body-partial" => print(reuse::[int](source, "9"))
+    | mode == "higher-order" =>
+        print(apply-to-all([source, "1"], decode::[int]))
+    | mode == "higher-order-expected" =>
+        let parsed: array[int] = apply-to-all([source, "1"], decode)
+        print(parsed)
+    | mode == "method" =>
+        let shelf: Shelf[int] = Shelf(label = "s")
+        print(shelf.read(source))
+    | mode == "bound-method" =>
+        let shelf: Shelf[int] = Shelf(label = "s")
+        let read = shelf.read
+        print(read(source))
+    | mode == "method-default" =>
+        let shelf: Shelf[int] = Shelf(label = "s")
+        print(shelf.read-twice(source))
+    | mode == "static-method" => print(Shelf::wrap::[int](source))
+    | mode == "own-parameter-method" =>
+        let shelf: Shelf[text] = Shelf(label = "s")
+        print(shelf.read-as::[int](source))
+    | else => print("unknown")

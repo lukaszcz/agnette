@@ -1,0 +1,38 @@
+# A function value, partial application or bound method captures its resolved evidence when
+# it is created: a descriptor with no wire form (an array of `unit`) raises `TypeError` at
+# creation, before the value is ever called.
+record Shelf[T]
+  label: text
+
+def decode-array[T]{Decodable[T]}(source: text) -> array[T] = parse(source)
+
+def Shelf::read-as[E, R]{Decodable[R]}(self, source: text) -> R = parse(source)
+
+def make-value[T]{Decodable[T]}() -> (text) -> array[array[T]] =
+  print("making")
+  let f = decode-array::[array[T]]
+  print("made")
+  f
+
+def make-partial[T]{Decodable[T]}() -> (text) -> array[array[T]] =
+  print("making")
+  let f = decode-array::[array[T]](?)
+  print("made")
+  f
+
+def make-bound[T]{Decodable[T]}(shelf: Shelf[T]) -> (text) -> array[array[T]] =
+  print("making")
+  let f: (text) -> array[array[T]] = shelf.read-as
+  print("made")
+  f
+
+program def main(mode: text) -> unit =
+  let shelf: Shelf[unit] = Shelf(label = "s")
+  let int-shelf: Shelf[int] = Shelf(label = "s")
+  if
+    | mode == "value" => print(make-value::[int]()("[[1], [2, 3]]"))
+    | mode == "partial" => print(make-partial::[int]()("[[1]]"))
+    | mode == "bound" => print(make-bound(int-shelf)("[[4]]"))
+    | mode == "value-unit" => print(make-value::[unit]()("[]"))
+    | mode == "partial-unit" => print(make-partial::[unit]()("[]"))
+    | else => print(make-bound(shelf)("[]"))

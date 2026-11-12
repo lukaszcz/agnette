@@ -1,0 +1,61 @@
+# `parse` and `try-parse` accept a target built from `Decodable`-bounded type
+# parameters: the bound carries the target's descriptor, forwarded through any
+# number of generic layers, and composes arrays, dicts and generic records.
+record Pair[A, B]
+  left: A
+  right: B
+
+record Item
+  name: text
+  qty: int
+
+def decode[T]{Decodable[T]}(source: text) -> T = parse(source)
+
+def decode-array[T]{Decodable[T]}(source: text) -> array[T] = parse(source)
+
+def decode-dict[K, V]{Hashable[K], Decodable[K], Decodable[V]}(source: text) -> dict[K, V] =
+  parse(source)
+
+def decode-pair[A, B]{Decodable[A], Decodable[B]}(source: text) -> Pair[A, B] = parse(source)
+
+def attempt[T]{Decodable[T]}(source: text) -> Result[T, ValueParseError] = try-parse(source)
+
+def attempt-nested[T]{Decodable[T]}(source: text) -> Result[array[T], ValueParseError] =
+  try-parse(source)
+
+# Two generic layers: each forwards the descriptor it was given.
+def layer-one[T]{Decodable[T]}(source: text) -> array[T] = decode-array(source)
+
+def layer-two[T]{Decodable[T]}(source: text) -> array[array[T]] = decode(source)
+
+def layer-three[T]{Decodable[T]}(source: text) -> array[array[T]] = layer-two(source)
+
+program def main(mode: text, source: text) -> unit =
+  if
+    | mode == "scalar" => print(decode::[int](source) + 1)
+    | mode == "text" => print(decode::[text](source))
+    | mode == "array" => print(decode-array::[int](source))
+    | mode == "records" =>
+        let items: array[Item] = decode-array(source)
+        print(items.map(fn item => item.name))
+    | mode == "dict" =>
+        let table: dict[text, array[int]] = decode-dict(source)
+        print(table)
+    | mode == "pair" =>
+        let pair: Pair[int, array[text]] = decode-pair(source)
+        print(pair.left)
+        print(pair.right)
+    | mode == "nested-pair" =>
+        let pairs: array[Pair[text, Item]] = decode(source)
+        print(pairs.map(fn pair => pair.right.qty))
+    | mode == "try" =>
+        case attempt::[Item](source) of
+          | Result::Ok(value) => print("ok %{value.name}")
+          | Result::Err(error) => print("err %{error.raw}")
+    | mode == "try-nested" =>
+        case attempt-nested::[int](source) of
+          | Result::Ok(value) => print("ok %{value}")
+          | Result::Err(error) => print("err %{error.raw}")
+    | mode == "one-layer" => print(layer-one::[int](source))
+    | mode == "three-layers" => print(layer-three::[int](source))
+    | else => print(decode::[json](source))

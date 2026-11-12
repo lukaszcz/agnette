@@ -2,7 +2,7 @@
   "diagnostic": {
     "line": 5,
     "message_contains": [
-      "not JSON-serializable"
+      "'Boom' has no JSON representation"
     ]
   }
 }

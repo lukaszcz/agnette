@@ -1,0 +1,10 @@
+import std/ps::Process
+
+record Job
+  handle: Process[int]
+
+def decode-it(j: json) -> array[Job] =
+  j as array[Job]
+
+program def main() -> unit =
+  print(decode-it({}))

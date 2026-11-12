@@ -1,0 +1,7 @@
+record Tag[T]
+  label: text
+
+def decode-tag[T](source: text) -> Tag[T] = parse::[Tag[T]](source)
+
+program def main() -> unit =
+  print(decode-tag::[int]("Tag(label = \"x\")").label)

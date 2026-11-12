@@ -1,0 +1,6 @@
+exception Boom extends Exception
+
+def decode-it[T]{Decodable[T]}(s: text) -> T = parse::[T](s)
+
+program def main() -> unit =
+  decode-it::[Boom]("1")

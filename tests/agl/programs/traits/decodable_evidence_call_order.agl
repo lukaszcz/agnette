@@ -1,0 +1,41 @@
+# Evaluation follows the written text left to right, and the evidence belongs to the callee: a
+# dot call writes the receiver before the method (receiver, evidence, arguments), a qualified call
+# writes it as an ordinary argument (callee, evidence, arguments with the receiver first).
+# Evidence with no wire form (an array of `unit`) raises `TypeError` at that point, so only the
+# operands that precede it have printed.
+record Shelf[T]
+  label: text
+
+def decode-array[T]{Decodable[T]}(first: text, second: text) -> array[T] = parse(first)
+
+def Shelf::read-as[E, R]{Decodable[R]}(self, source: text) -> R = parse(source)
+
+def say(word: text) -> text =
+  print("arg " ++ word)
+  word
+
+def shelf-of[T](label: text) -> Shelf[T] =
+  print("receiver")
+  Shelf(label = label)
+
+def go[T]{Decodable[T]}(mode: text) -> unit =
+  if
+    | mode == "direct" => print(decode-array::[array[T]](say("1"), say("2")))
+    | mode == "partial" => print(decode-array::[array[T]](say("1"), ?)("x"))
+    | mode == "method" =>
+        let out: array[array[T]] = shelf-of::[T]("l").read-as(say("[[1]]"))
+        print(out)
+    | mode == "qualified" =>
+        let out: array[array[T]] = Shelf::read-as(shelf-of::[T]("l"), say("[[1]]"))
+        print(out)
+    | else =>
+        let f: (text) -> array[array[T]] = shelf-of::[T]("l").read-as
+        print(f(say("1")))
+
+program def main(mode: text, wire: bool) -> unit =
+  try
+    if
+      | wire => go::[int](mode)
+      | else => go::[unit](mode)
+  catch TypeError =>
+    print("TypeError")

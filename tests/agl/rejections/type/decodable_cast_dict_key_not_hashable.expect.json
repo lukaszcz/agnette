@@ -1,0 +1,1 @@
+{"diagnostic": {"line": 2, "message_contains": ["'K' is not Hashable", "cannot be a dict key", "Add '{Hashable[K]}'"]}}

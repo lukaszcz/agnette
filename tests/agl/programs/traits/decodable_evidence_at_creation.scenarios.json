@@ -1,0 +1,19 @@
+{
+  "scenarios": [
+    {"name": "function_value_with_a_wire_form", "params": {"mode": "value"},
+     "expect": {"stdout": "making\nmade\n[[1], [2, 3]]\n"}},
+    {"name": "partial_application_with_a_wire_form", "params": {"mode": "partial"},
+     "expect": {"stdout": "making\nmade\n[[1]]\n"}},
+    {"name": "bound_method_with_a_wire_form", "params": {"mode": "bound"},
+     "expect": {"stdout": "making\nmade\n[[4]]\n"}},
+    {"name": "function_value_raises_at_creation", "params": {"mode": "value-unit"},
+     "expect": {"stdout": "making\n",
+                "raises": {"type": "TypeError", "message_contains": ["no JSON form"]}}},
+    {"name": "partial_application_raises_at_creation", "params": {"mode": "partial-unit"},
+     "expect": {"stdout": "making\n",
+                "raises": {"type": "TypeError", "message_contains": ["no JSON form"]}}},
+    {"name": "bound_method_raises_at_creation", "params": {"mode": "bound-unit"},
+     "expect": {"stdout": "making\n",
+                "raises": {"type": "TypeError", "message_contains": ["no JSON form"]}}}
+  ]
+}

@@ -1,0 +1,158 @@
+{
+  "scenarios": [
+    {
+      "name": "scalar_target",
+      "params": {
+        "mode": "scalar",
+        "source": "41"
+      },
+      "expect": {
+        "stdout": "42\n"
+      }
+    },
+    {
+      "name": "text_target",
+      "params": {
+        "mode": "text",
+        "source": "hi"
+      },
+      "expect": {
+        "stdout": "hi\n"
+      }
+    },
+    {
+      "name": "array_of_parameter",
+      "params": {
+        "mode": "array",
+        "source": "[1, 2, 3]"
+      },
+      "expect": {
+        "stdout": "[1, 2, 3]\n"
+      }
+    },
+    {
+      "name": "array_of_records",
+      "params": {
+        "mode": "records",
+        "source": "[Item(name = \"a\", qty = 1), Item(name = \"b\", qty = 2)]"
+      },
+      "expect": {
+        "stdout": "[\"a\", \"b\"]\n"
+      }
+    },
+    {
+      "name": "dict_of_parameters",
+      "params": {
+        "mode": "dict",
+        "source": "{\"x\": [1, 2], \"y\": []}"
+      },
+      "expect": {
+        "stdout": "{\"x\": [1, 2], \"y\": []}\n"
+      }
+    },
+    {
+      "name": "generic_record_of_parameters",
+      "params": {
+        "mode": "pair",
+        "source": "Pair(left = 7, right = [\"p\", \"q\"])"
+      },
+      "expect": {
+        "stdout": "7\n[\"p\", \"q\"]\n"
+      }
+    },
+    {
+      "name": "generic_record_nests_concrete_record",
+      "params": {
+        "mode": "nested-pair",
+        "source": "[Pair(left = \"k\", right = Item(name = \"n\", qty = 5))]"
+      },
+      "expect": {
+        "stdout": "[5]\n"
+      }
+    },
+    {
+      "name": "try_parse_success",
+      "params": {
+        "mode": "try",
+        "source": "Item(name = \"z\", qty = 3)"
+      },
+      "expect": {
+        "stdout": "ok z\n"
+      }
+    },
+    {
+      "name": "try_parse_failure",
+      "params": {
+        "mode": "try",
+        "source": "[1]"
+      },
+      "expect": {
+        "stdout": "err [1]\n"
+      }
+    },
+    {
+      "name": "try_parse_composed_target",
+      "params": {
+        "mode": "try-nested",
+        "source": "[1, 2]"
+      },
+      "expect": {
+        "stdout": "ok [1, 2]\n"
+      }
+    },
+    {
+      "name": "try_parse_composed_target_failure",
+      "params": {
+        "mode": "try-nested",
+        "source": "[1, \"a\"]"
+      },
+      "expect": {
+        "stdout": "err [1, \"a\"]\n"
+      }
+    },
+    {
+      "name": "forward_one_layer",
+      "params": {
+        "mode": "one-layer",
+        "source": "[4, 5]"
+      },
+      "expect": {
+        "stdout": "[4, 5]\n"
+      }
+    },
+    {
+      "name": "forward_three_layers",
+      "params": {
+        "mode": "three-layers",
+        "source": "[[1], [2, 3]]"
+      },
+      "expect": {
+        "stdout": "[[1], [2, 3]]\n"
+      }
+    },
+    {
+      "name": "forward_three_layers_failure",
+      "params": {
+        "mode": "three-layers",
+        "source": "[[1], 2]"
+      },
+      "expect": {
+        "raises": {
+          "type": "ValueParseError"
+        }
+      }
+    },
+    {
+      "name": "parse_failure_raises",
+      "params": {
+        "mode": "scalar",
+        "source": "nope"
+      },
+      "expect": {
+        "raises": {
+          "type": "ValueParseError"
+        }
+      }
+    }
+  ]
+}

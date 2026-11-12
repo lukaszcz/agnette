@@ -1,0 +1,160 @@
+{
+  "scenarios": [
+    {
+      "name": "text_to_scalar",
+      "params": {
+        "mode": "text-int",
+        "source": "21"
+      },
+      "expect": {
+        "stdout": "42\n"
+      }
+    },
+    {
+      "name": "text_to_record",
+      "params": {
+        "mode": "text-item",
+        "source": "Item(name = \"abc\", qty = 2)"
+      },
+      "expect": {
+        "stdout": "abc\n"
+      }
+    },
+    {
+      "name": "text_failure_is_cast_error",
+      "params": {
+        "mode": "text-int",
+        "source": "word"
+      },
+      "expect": {
+        "raises": {
+          "type": "CastError"
+        }
+      }
+    },
+    {
+      "name": "json_to_record",
+      "params": {
+        "mode": "json-item",
+        "source": "{\"name\": \"n\", \"qty\": 9}"
+      },
+      "expect": {
+        "stdout": "9\n"
+      }
+    },
+    {
+      "name": "json_to_array_of_parameter",
+      "params": {
+        "mode": "json-parsed",
+        "source": "[1, 2]"
+      },
+      "expect": {
+        "stdout": "[1, 2]\n"
+      }
+    },
+    {
+      "name": "identity_from_the_type_itself",
+      "params": {
+        "mode": "self",
+        "source": "kept"
+      },
+      "expect": {
+        "stdout": "kept\n"
+      }
+    },
+    {
+      "name": "text_to_composed_target",
+      "params": {
+        "mode": "text-array",
+        "source": "[3, 4]"
+      },
+      "expect": {
+        "stdout": "[3, 4]\n"
+      }
+    },
+    {
+      "name": "json_to_composed_dict",
+      "params": {
+        "mode": "json-dict",
+        "source": "{\"a\": 1}"
+      },
+      "expect": {
+        "stdout": "{\"a\": 1}\n"
+      }
+    },
+    {
+      "name": "fallible_cast_some",
+      "params": {
+        "mode": "try-text",
+        "source": "5"
+      },
+      "expect": {
+        "stdout": "some 5\n"
+      }
+    },
+    {
+      "name": "fallible_cast_none",
+      "params": {
+        "mode": "try-text",
+        "source": "five"
+      },
+      "expect": {
+        "stdout": "none\n"
+      }
+    },
+    {
+      "name": "unit_decodes_into_runtime_unit",
+      "params": {
+        "mode": "unit-to-unit",
+        "source": ""
+      },
+      "expect": {
+        "stdout": "unit decoded\n"
+      }
+    },
+    {
+      "name": "unit_does_not_decode_into_runtime_int",
+      "params": {
+        "mode": "unit-to-int",
+        "source": ""
+      },
+      "expect": {
+        "raises": {
+          "type": "CastError"
+        }
+      }
+    },
+    {
+      "name": "fallible_unit_cast_into_unit",
+      "params": {
+        "mode": "try-unit-unit",
+        "source": ""
+      },
+      "expect": {
+        "stdout": "true\n"
+      }
+    },
+    {
+      "name": "fallible_unit_cast_into_int",
+      "params": {
+        "mode": "try-unit-int",
+        "source": ""
+      },
+      "expect": {
+        "stdout": "false\n"
+      }
+    },
+    {
+      "name": "text_never_decodes_into_runtime_unit",
+      "params": {
+        "mode": "text-to-unit",
+        "source": "()"
+      },
+      "expect": {
+        "raises": {
+          "type": "CastError"
+        }
+      }
+    }
+  ]
+}

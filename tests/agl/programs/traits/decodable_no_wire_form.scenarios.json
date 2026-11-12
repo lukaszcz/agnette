@@ -1,0 +1,24 @@
+{
+  "scenarios": [
+    {
+      "name": "composed_target_with_a_wire_form",
+      "params": {"mode": "array-of-int"},
+      "expect": {"stdout": "[1, 2]\n"}
+    },
+    {
+      "name": "composed_unit_target_raises_type_error",
+      "params": {"mode": "array-of-unit"},
+      "expect": {"raises": {"type": "TypeError", "message_contains": ["no JSON form"]}}
+    },
+    {
+      "name": "type_error_is_catchable",
+      "params": {"mode": "caught"},
+      "expect": {"stdout": "no wire form\n"}
+    },
+    {
+      "name": "bare_unit_target_needs_no_wire_form",
+      "params": {"mode": "bare"},
+      "expect": {"stdout": "decoded\n"}
+    }
+  ]
+}

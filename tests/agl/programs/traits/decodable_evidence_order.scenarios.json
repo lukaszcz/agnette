@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "block_order_differs_from_parameter_order", "params": {"mode": "explicit"},
+     "expect": {"stdout": "7|Item(name = \"n\", qty = 1)\n"}},
+    {"name": "each_parameter_decodes_to_its_own_type", "params": {"mode": "swapped"},
+     "expect": {"stdout": "Item(name = \"n\", qty = 1)|7\n"}},
+    {"name": "known_type_and_later_inferred_type", "params": {"mode": "method"},
+     "expect": {"stdout": "Item(name = \"m\", qty = 2)|5\n"}}
+  ]
+}

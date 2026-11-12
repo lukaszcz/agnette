@@ -55,6 +55,7 @@ from agnette.agl.scope.type_names import (
 )
 from agnette.agl.scope.type_owners import beneath
 from agnette.agl.self_validation import self_validation_enabled
+from agnette.agl.semantics.evidence import DecodableEv, EvidenceTerm
 from agnette.agl.semantics.persistent import PersistentDict
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import (
@@ -531,6 +532,14 @@ class CheckedModule(_Record):
         reference, method projection, partial application) → one
         ``OutputContractSpec`` per target parameter of the callee
         (``FunctionSignature.target_params``), in declaration order.
+    ``evidence``
+        Maps the node id of each occurrence of a constrained callee → one
+        ``EvidenceTerm`` per evidence-taking constraint entry (builtin
+        structural traits are erased), in constraint-block order. The key is the
+        node whose check instantiates the callee's scheme: the call node for a plain
+        call or partial application, the name (or ``TypeApply.expr``) for a function
+        value, the callee ``FieldAccess`` for a method call, bound method or
+        leading-dot section, and the ``Cast`` node for a decoding cast.
     ``warnings``
         Tuple of warning-severity ``Diagnostic`` records collected during the
         pass.  The checker raises on the first *error*; warnings are
@@ -617,6 +626,7 @@ class CheckedModule(_Record):
     explicit_builtin_targets: dict[int, Type] = field(default_factory=dict)
     program_config_targets: dict[int, HostParamKey] = field(default_factory=dict)
     target_contract_specs: dict[int, tuple[OutputContractSpec, ...]] = field(default_factory=dict)
+    evidence: dict[int, tuple[EvidenceTerm, ...]] = field(default_factory=dict)
     declaration_references: dict[DeclarationKey, References] = field(default_factory=dict)
     binding_references: dict[StaticBindingKey, References] = field(default_factory=dict)
     interface: ModuleTypeInterface = _UNMATERIALIZED_INTERFACE
@@ -694,6 +704,7 @@ def assert_checked_output_closed(
     node_types: Mapping[int, Type],
     contract_specs: Mapping[int, OutputContractSpec],
     target_contract_specs: Mapping[int, tuple[OutputContractSpec, ...]],
+    evidence: Mapping[int, tuple[EvidenceTerm, ...]],
     function_signatures: Mapping[str, FunctionSignature],
     cast_specs: Mapping[int, CastSpec],
     argument_bindings: ArgumentBindings,
@@ -715,6 +726,12 @@ def assert_checked_output_closed(
             *node_types.values(),
             *(spec.target_type for spec in contract_specs.values()),
             *(spec.target_type for specs in target_contract_specs.values() for spec in specs),
+            *(
+                term.type
+                for terms in evidence.values()
+                for term in terms
+                if isinstance(term, DecodableEv)
+            ),
             *(signature.result for signature in function_signatures.values()),
             *(
                 param.type
@@ -739,6 +756,7 @@ def _assert_checked_module_annotations_closed(checked: CheckedModule) -> None:
         node_types=checked.node_types,
         contract_specs=checked.contract_specs,
         target_contract_specs=checked.target_contract_specs,
+        evidence=checked.evidence,
         function_signatures=checked.function_signatures,
         cast_specs=checked.cast_specs,
         argument_bindings=checked.argument_bindings,
@@ -1031,6 +1049,7 @@ class CheckedModuleImage(_Record):
     explicit_builtin_targets: dict[int, Type]
     program_config_targets: dict[int, HostParamKey]
     target_contract_specs: dict[int, tuple[OutputContractSpec, ...]]
+    evidence: dict[int, tuple[EvidenceTerm, ...]]
     declaration_references: dict[DeclarationKey, References]
     binding_references: dict[StaticBindingKey, References]
 

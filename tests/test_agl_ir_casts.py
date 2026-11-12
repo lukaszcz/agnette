@@ -170,7 +170,7 @@ def _decode_cast(
                 json_schema=json_schema,
                 type_tree=TypeTree(root=TypeNode(TypeNodeKind.JSON, target_label, json_schema)),
             ),
-            term=ScalarTerm(ScalarKind.JSON),
+            term=ScalarTerm(ScalarKind.INT),
         ),
     )
 

@@ -2206,6 +2206,72 @@ class TestConstructorFieldUseDefault:
             validate_ir(_make_program(nominals={NOM0: descriptor}))
 
 
+_VALUE_SYM = SymbolId(value=7)
+
+
+class TestEvidenceOperands:
+    """A call to an evidence-taking function leads with its evidence, then the value arguments."""
+
+    _CID = DescriptorId("0")
+
+    def _program(self, *initializers: IrExpr, evidence_count: int = 1) -> ExecutableProgram:
+        evidence = IrFunctionParam(symbol=SYM1, default=None)
+        value = IrFunctionParam(symbol=_VALUE_SYM, default=IrConstText(location=LOC, value="d"))
+        function = FunctionDescriptor(
+            function_id=FN0,
+            function_symbol=SYM0,
+            module_id=MOD_A,
+            params=(evidence, value),
+            impl=IrFunctionBody(
+                body=IrConstText(location=LOC, value="b"), evidence_count=evidence_count
+            ),
+        )
+        symbols = {
+            SYM0: _sym_desc_imm(),
+            SYM1: _fn_sym_desc(),
+            _VALUE_SYM: SymbolDescriptor(
+                symbol_id=_VALUE_SYM, mutable=False, public_name=None, owner=FN0
+            ),
+        }
+        program = _make_program(
+            symbols=symbols, initializers=initializers, functions={FN0: function}
+        )
+        return replace(program, type_descriptors={self._CID: int_descriptor()})
+
+    def _validate(self, *arguments: IrExpr | UseDefault, deep: bool = True) -> None:
+        validate_ir(self._program(_make_direct_call(FN0, args=arguments)), deep=deep)
+
+    def _evidence(self) -> IrTypeDescriptor:
+        return IrTypeDescriptor(location=LOC, descriptor_id=self._CID)
+
+    @pytest.mark.parametrize("deep", [True, False])
+    def test_leading_evidence_then_default_passes(self, deep: bool) -> None:
+        self._validate(self._evidence(), UseDefault(param_index=0), deep=deep)
+        self._validate(IrLoad(location=LOC, symbol=SYM1), IrConstText(location=LOC, value="v"))
+
+    @pytest.mark.parametrize("deep", [True, False])
+    def test_evidence_beyond_the_arguments_raises(self, deep: bool) -> None:
+        with pytest.raises(InvalidIrError, match="leading"):
+            self._validate(deep=deep)
+
+    def test_leading_operand_must_be_evidence(self) -> None:
+        with pytest.raises(InvalidIrError, match="evidence"):
+            self._validate(
+                IrConstText(location=LOC, value="c"), IrConstText(location=LOC, value="v")
+            )
+
+    def test_default_index_counts_value_parameters(self) -> None:
+        with pytest.raises(InvalidIrError, match="param_index"):
+            self._validate(self._evidence(), UseDefault(param_index=1))
+
+    def test_loading_the_closure_of_an_evidence_taking_function_raises(self) -> None:
+        with pytest.raises(InvalidIrError, match="leading"):
+            validate_ir(self._program(IrLoad(location=LOC, symbol=SYM0)))
+
+    def test_loading_the_closure_without_evidence_passes(self) -> None:
+        validate_ir(self._program(IrLoad(location=LOC, symbol=SYM0), evidence_count=0))
+
+
 class TestExternTargetOperands:
     """A type-directed extern call leads with one registered ``IrTypeDescriptor`` per target."""
 
@@ -2267,7 +2333,7 @@ class TestExternTargetOperands:
             self._validate(IrConstText(location=LOC, value="q"))
 
     def test_leading_operand_must_be_a_descriptor(self) -> None:
-        with pytest.raises(InvalidIrError, match="IrTypeDescriptor"):
+        with pytest.raises(InvalidIrError, match="descriptor operand"):
             self._validate(
                 IrConstText(location=LOC, value="c"), IrConstText(location=LOC, value="q")
             )

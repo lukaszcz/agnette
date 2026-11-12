@@ -625,13 +625,17 @@ class IrConvert:
 
 @dataclass(frozen=True, slots=True)
 class IrDecode:
-    """IR fallible cast that decodes ``value`` into the type ``descriptor`` describes.
+    """IR cast of a ``text``, ``json`` or ``unit`` value into the type ``descriptor`` describes.
 
-    Evaluates ``value`` once, then decodes it as a ``source`` kind value with the
-    decode recipe of ``descriptor``, an operand evaluating to the target type's
-    descriptor, whose label is the target name a failure reports. ``source_label``
-    is the user-facing source type name. ``failure_mode`` is as for ``IrConvert``,
-    here selecting behavior on a parse or validation failure.
+    Evaluates ``value`` once, then converts it as a ``source`` kind value into the type of
+    ``descriptor``, an operand evaluating to the target type's descriptor, whose label is the
+    target name a failure reports. The conversion is the one ``ir.wire_casts.wire_cast``
+    chooses for the source kind and the type, so it is that of the concrete cast: a decode
+    with the descriptor's recipe, an identity, ``text`` embedded as ``json``, ``json``
+    rendered as ``text``, or a rejection. ``source_label`` is the user-facing source type
+    name. ``failure_mode`` is as for ``IrConvert``, here selecting behavior on a failed
+    conversion; ``RAISE_VALUE_PARSE_ERROR`` marks a ``parse``, which decodes ``text`` into
+    ``json`` rather than embedding it.
     """
 
     location: Location
@@ -970,8 +974,11 @@ class IrCapture:
 class UseDefault:
     """Sentinel for an omitted defaulted argument/field: use the owner's own default.
 
-    In ``IrDirectCall.arguments``, ``param_index`` indexes the callee's
-    ``FunctionDescriptor.params`` after any leading ``IrTypeDescriptor`` operands.
+    In ``IrDirectCall.arguments``, ``param_index`` indexes the callee's declared (value)
+    parameters, past the implicit leading arguments: an extern's target descriptors are not
+    among ``FunctionDescriptor.params`` at all, while an ``IrFunctionBody``'s evidence
+    occupies its first ``evidence_count`` params, so the parameter is
+    ``params[evidence_count + param_index]``.
     In ``IrMakeRecord.fields``/
     ``IrMakeException.fields``, it indexes the constructed nominal's own
     ``NominalDescriptor.field_defaults`` — the same sentinel, reused rather

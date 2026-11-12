@@ -66,7 +66,7 @@ exists. Backed by ``semantics.analyses.compute_finite_closure``, cached and
 invalidated the same way as the declaration-flags fixpoints above.
 :meth:`TypeTable.first_infinite_declaration`/:meth:`TypeTable.no_finite_schema_message`
 build on the same query to name the culprit declaration for a use-site
-diagnostic (agent output target, cast target, parameter type).
+diagnostic (agent output target, decoding target, parameter type).
 """
 
 from __future__ import annotations
@@ -78,6 +78,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, assert_never, cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.ir.contracts import DecodeSource
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.reserved_nominals import (
     NO_DECL_ID,
@@ -85,6 +86,7 @@ from agnette.agl.ir.reserved_nominals import (
     require_reserved_enum_member_id,
 )
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
+from agnette.agl.ir.wire_casts import WireCast, WireTarget, wire_cast
 from agnette.agl.modules.ids import RESERVED_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
@@ -2232,7 +2234,7 @@ class TypeTable:
         is true) — the call site should proceed normally in that case. *use*
         is spliced into one user-facing sentence describing why a schema is
         needed at this use site (e.g. ``"an agent output type"``,
-        ``"a cast target"``, ``"a parameter type"``). When the culprit
+        ``"a decoding target"``, ``"a parameter type"``). When the culprit
         declaration IS *t*'s own (e.g. *t* is directly ``Perfect[int]``), only
         *t* is named; when it is reached through a nested field (e.g. a
         non-recursive record containing a ``Perfect[int]`` field), both *t*
@@ -2902,20 +2904,80 @@ def json_cast_hint(value_type: Type, target_type: Type, table: TypeTable) -> str
     return " Only scalar values are implicitly absorbed into json; use an explicit 'as json' cast."
 
 
-def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKind:
+def decode_source_of(source: Type) -> DecodeSource | None:
+    """The wire kind of a ``text``, ``json`` or ``unit`` *source*, else ``None``.
+
+    A fallible cast from a wire-kind source decodes through its target's descriptor; the only
+    other fallible cast, narrowing ``decimal`` to ``int``, converts directly.
+    """
+    if isinstance(source, TextType):
+        return DecodeSource.TEXT
+    if isinstance(source, JsonType):
+        return DecodeSource.JSON
+    if isinstance(source, UnitType):
+        return DecodeSource.UNIT
+    return None
+
+
+def _wire_target_of(target: Type) -> WireTarget:
+    """The class of the cast *target* that decides a wire-kind source's conversion.
+
+    The ``Type`` counterpart of :func:`agnette.agl.ir.wire_casts.wire_target_of_term`.
+    """
+    if isinstance(target, TextType):
+        return WireTarget.TEXT
+    if isinstance(target, JsonType):
+        return WireTarget.JSON
+    if isinstance(target, UnitType):
+        return WireTarget.UNIT
+    if isinstance(target, (ExceptionType, FunctionType, BottomType, TraitType)):
+        return WireTarget.NONE
+    return WireTarget.DECODABLE
+
+
+_WIRE_CAST_KINDS = {
+    WireCast.IDENTITY: CastKind.TOTAL_NOOP,
+    WireCast.EMBED_TEXT: CastKind.TOTAL_JSON,
+    WireCast.RENDER_JSON: CastKind.TOTAL_RENDER,
+    WireCast.DECODE: CastKind.FALLIBLE,
+    WireCast.REJECT: CastKind.STATIC_ERROR,
+}
+
+
+def cast_classification(
+    source: Type, target: Type, table: TypeTable, *, parse: bool = False
+) -> CastKind:
     """Classify a cast from source to target type.
 
     Returns the CastKind for the (source, target) pair. ``table`` resolves the
     declaration-level facts a ``json`` target needs (see
-    :func:`is_json_convertible`).
+    :func:`is_json_convertible`). *parse* classifies ``std/value::parse`` instead (see
+    :func:`parse_classification`). A ``text``, ``json`` or ``unit`` source is classified by
+    :func:`agnette.agl.ir.wire_casts.wire_cast`.
     """
     # A target is a resolved annotation or ``parse`` argument, never an inference variable.
     target = cast(CheckedType, target)
+    # A type-parameter target decodes through the parameter's ``Decodable``
+    # evidence (the checker requires the bound): from text, json or unit, or
+    # from the parameter itself. The descriptor's type then chooses the conversion
+    # at runtime, by ``wire_cast`` as for any concrete target.
+    if isinstance(target, TypeVarType):
+        if source == target:
+            return CastKind.TOTAL_NOOP
+        if decode_source_of(source) is not None:
+            return CastKind.FALLIBLE
+        return CastKind.STATIC_ERROR
+    wire_source = decode_source_of(source)
+    if wire_source is not None:
+        wire_kind = wire_cast(wire_source, _wire_target_of(target), parse=parse)
+        # A unit is no data value: ``() as unit`` is rejected, though the evaluator's
+        # ``wire_cast`` calls it the identity when a type parameter instantiates to ``unit``.
+        if wire_source is DecodeSource.UNIT and wire_kind is WireCast.IDENTITY:
+            return CastKind.STATIC_ERROR
+        return _WIRE_CAST_KINDS[wire_kind]
     # Bottom is a valid source because a raise expression never reaches the
-    # conversion. Other non-data sources and all non-data targets are invalid.
-    if isinstance(source, (UnitType, FunctionType)) or isinstance(
-        target, (UnitType, FunctionType, BottomType)
-    ):
+    # conversion. Function sources and all non-data targets are invalid.
+    if isinstance(source, FunctionType) or isinstance(target, (UnitType, FunctionType, BottomType)):
         return CastKind.STATIC_ERROR
     # Exception hierarchy casts: same declaration is a no-op, an ancestor
     # (including the root) is an upcast, a descendant is a runtime-checked
@@ -2952,28 +3014,16 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
             return CastKind.TOTAL_NOOP
         return CastKind.NOMINAL_DOWNCAST
 
-    # Handle is_assignable cases first (no-op / widen / json-absorb).
-    # Note: is_assignable(X, TextType) is true only when X is TextType itself
-    # (no implicit widening to text), so the only assignable-to-text case is noop.
-    # is_assignable(X, JsonType) is true only for scalar json-shaped types.
+    # A source assignable to the target is a no-op or widening (``int`` to ``decimal``, the
+    # same type), except that a scalar source absorbed into ``json`` is canonicalized.
     if is_assignable(source, target):
         if isinstance(target, JsonType):
-            # json → json: noop; all other json-shaped sources → canonicalize
-            if isinstance(source, JsonType):
-                return CastKind.TOTAL_NOOP
             return CastKind.TOTAL_JSON
-        # All other assignable cases are no-ops (including int→decimal widen,
-        # same-type identity, etc.)
         return CastKind.TOTAL_NOOP
 
-    # Now source is NOT assignable to target.
-    _text_or_json = (TextType, JsonType)
-
+    # The source is not assignable to the target.
     if isinstance(target, TextType):
-        # Every data value renders to text. Non-data sources (unit/function)
-        # are filtered at the top, and json-shaped/exact-type sources are handled by
-        # the is_assignable block above, so any source reaching here is a renderable
-        # data type (json/bool/int/decimal/array/dict/record/enum/exception).
+        # Every remaining source is a renderable data type.
         return CastKind.TOTAL_RENDER
 
     if isinstance(target, JsonType):
@@ -2985,22 +3035,16 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
         return CastKind.STATIC_ERROR
 
     if isinstance(target, (BoolType, IntType, DecimalType)):
-        # decimal → int is a narrowing cast (fallible); text/json → numeric is fallible.
-        if isinstance(source, _text_or_json) or (
-            isinstance(target, IntType) and isinstance(source, DecimalType)
-        ):
+        # decimal → int is a narrowing cast (fallible).
+        if isinstance(target, IntType) and isinstance(source, DecimalType):
             return CastKind.FALLIBLE
         return CastKind.STATIC_ERROR
 
     if isinstance(target, (ArrayType, DictType, RecordType, EnumType)):
-        if isinstance(source, _text_or_json):
-            return CastKind.FALLIBLE
         return CastKind.STATIC_ERROR
 
-    if isinstance(target, (TypeVarType, TraitType)):
-        # A cast target that is still a bare type parameter (e.g. `x as T`
-        # inside a generic function) names no concrete shape to convert into,
-        # and a trait is no value type.
+    if isinstance(target, TraitType):
+        # A trait is no value type.
         return CastKind.STATIC_ERROR
     assert_never(target)  # pragma: no cover
 
@@ -3012,9 +3056,7 @@ def parse_classification(target: Type, table: TypeTable) -> CastKind:
     ``json`` target is ``FALLIBLE`` (parses the text) rather than
     ``TOTAL_JSON`` (wraps the text as a JSON string, as ``text as json`` does).
     """
-    if isinstance(target, JsonType):
-        return CastKind.FALLIBLE
-    return cast_classification(TextType(), target, table)
+    return cast_classification(TextType(), target, table, parse=True)
 
 
 # ---------------------------------------------------------------------------

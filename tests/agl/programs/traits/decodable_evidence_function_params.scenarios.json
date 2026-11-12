@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "defaults_apply", "expect": {"stdout": "x/1\nx/1\ny/1\n"}},
+    {
+      "name": "seeds_bind_the_declared_parameter",
+      "function_params": {"label-first::count": 2, "param-first::count": 3},
+      "expect": {"stdout": "x/2\nx/3\ny/2\n"}
+    }
+  ]
+}

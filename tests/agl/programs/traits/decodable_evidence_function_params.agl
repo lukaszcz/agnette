@@ -1,0 +1,14 @@
+# A host value for a `@param` def parameter reaches the right parameter of an evidence-taking
+# function, whichever side of the defaulted parameters the `@param` sits on.
+def label-first[T]{Decodable[T]}(label: text = "x", @param count: int = 1) -> text =
+  let probe: T = parse("1")
+  "%{label}/%{count}"
+
+def param-first[T]{Decodable[T]}(@param count: int = 1, label: text = "x") -> text =
+  let probe: T = parse("1")
+  "%{label}/%{count}"
+
+program def main() -> unit =
+  print(label-first::[int]())
+  print(param-first::[int]())
+  print(label-first::[int]("y"))

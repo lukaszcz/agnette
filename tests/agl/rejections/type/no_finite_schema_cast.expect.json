@@ -1,1 +1,1 @@
-{"diagnostic": {"message_contains": ["no finite json schema", "cast target"]}}
+{"diagnostic": {"message_contains": ["no finite json schema", "decoding target"]}}

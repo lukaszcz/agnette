@@ -292,8 +292,10 @@ parameters](ffi.md#target-type-parameters)).
 
 A generic function declaration — `def`, `extern def`, `builtin def`, or a
 method, including a builtin-receiver method — may follow its type parameters
-with a `{…}` constraint block of entries `Eq[T]` or `Hashable[T]`, each naming
-one of them. An entry names a [trait](traits.md), resolved by scope like any type name.
+with a `{…}` constraint block of entries `Eq[T]`, `Hashable[T]` or
+`Decodable[T]`, each naming one of them (`Decodable` is rejected on
+`extern def`). An entry names a [trait](traits.md), resolved by scope like any
+type name.
 Type declarations (`record`, `enum`, `exception`, `type`) carry no bounds, and
 `program def` cannot declare type parameters. A bound belongs to the operation
 that needs it, never to the type that carries the parameter.
@@ -309,7 +311,7 @@ parameter — and for any type that mentions it, such as `array[T]` or
 `Option[T]` — throughout the declaration's body, including a method's receiver
 parameters. A `Hashable` bound additionally lifts the dict
 [hashing operations](types.md#arrayt-and-dictk-v) on a `dict[T, V]`. An entry
-is exactly the builtin trait `Eq` or `Hashable` applied to a type parameter `P`
+is exactly the builtin trait `Eq`, `Hashable` or `Decodable` applied to a type parameter `P`
 in scope from the declaration or its receiver; any other entry (a named entry,
 a non-trait or user trait, another argument such as `array[P]`) is a static
 error. So is a block on a declaration with no type
@@ -339,6 +341,41 @@ def relay[T]{Eq[T]}(a: T, b: T) -> bool = same(a, b)   # relay's 'Eq[T]' covers 
 
 An unbounded caller parameter never satisfies a bound. A caller's `Hashable`
 satisfies a callee's `Eq` (its supertrait); the reverse does not.
+
+### Decodable type parameters
+
+A `Decodable[T]` bound lets the body decode into `T`, or a type built from it
+(`array[T]`, `dict[text, T]`, `Box[T]`), with `parse`, `try-parse` and the
+fallible casts `as` and `as?` — each otherwise a static error on a type
+parameter. The bound is the type's wire descriptor, passed implicitly:
+
+```agl
+def decode[T]{Decodable[T]}(source: text) -> T = parse(source)
+def decode-all[T]{Decodable[T]}(source: text) -> array[T] = parse(source)
+def from-json[T]{Decodable[T]}(raw: json) -> T = raw as T
+def via[T]{Decodable[T]}(source: text) -> array[T] = decode-all(source)
+```
+
+A cast to a bounded parameter accepts a `text`, `json` or `unit` source, or a
+value of `T` itself (a no-op); any other source is a static error. The cast
+behaves exactly like the same cast at the instantiation of `T`: at `T = json` a
+`text` source becomes a JSON string, at `T = text` a `json` source is rendered,
+and at any other decodable `T` the source is decoded. `parse` and `try-parse`
+always decode. Every type
+parameter a decoded type mentions needs the bound, including one used only
+phantomly (`Tag[T]`). A bound is satisfied by a concrete type with a wire form,
+or by the caller's own bound; the error for a type that has none names the
+missing `Decodable[…]` goal. A bound is not defaulted: the call must fix `T`,
+by argument, `::[…]` or expected type.
+
+`unit` is decodable. Decoding into a runtime `unit` — `T` instantiated at
+`unit` — succeeds exactly when the source is `()`. Any other source fails: a
+cast raises [`CastError`](exceptions.md#casterror), `parse` raises
+[`ValueParseError`](exceptions.md#valueparseerror) and `try-parse` returns
+`Err`. A cast or `parse` whose target is the concrete `unit` stays a static
+error. A composed target with no wire form at the instantiation (`array[T]` at
+`T = unit`) raises [`TypeError`](exceptions.md#typeerror) when the descriptor is
+built, at the call, or the creation of the function value, that supplies it.
 
 ## Invariance
 

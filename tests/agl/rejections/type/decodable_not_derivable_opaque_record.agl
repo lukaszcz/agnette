@@ -1,0 +1,8 @@
+@opaque
+record Token
+  serial: int
+
+def decode-it[T]{Decodable[T]}(s: text) -> T = parse::[T](s)
+
+program def main() -> unit =
+  decode-it::[Token]("1")

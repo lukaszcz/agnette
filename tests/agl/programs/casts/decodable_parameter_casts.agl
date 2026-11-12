@@ -1,0 +1,45 @@
+# A cast into a `Decodable`-bounded type parameter (or a type built from one)
+# decodes from `text`, `json` or `unit` through the parameter's descriptor; a
+# cast from the type itself is the identity. `as?` reports a failed decode as
+# `None`. Decoding into a runtime `unit` succeeds exactly when the source is `()`.
+record Item
+  name: text
+  qty: int
+
+def from-text[T]{Decodable[T]}(source: text) -> T = source as T
+
+def from-json[T]{Decodable[T]}(raw: json) -> T = raw as T
+
+def from-unit[T]{Decodable[T]}(nothing: unit) -> T = nothing as T
+
+def from-self[T]{Decodable[T]}(value: T) -> T = value as T
+
+def from-text-array[T]{Decodable[T]}(source: text) -> array[T] = source as array[T]
+
+def from-json-dict[V]{Decodable[V]}(raw: json) -> dict[text, V] = raw as dict[text, V]
+
+def try-text[T]{Decodable[T]}(source: text) -> Option[T] = source as? T
+
+def try-unit[T]{Decodable[T]}(nothing: unit) -> bool = (nothing as? T).is-some()
+
+program def main(mode: text, source: text) -> unit =
+  if
+    | mode == "text-int" => print(from-text::[int](source) * 2)
+    | mode == "text-item" => print(from-text::[Item](source).name)
+    | mode == "json-item" =>
+        print(from-json::[Item](parse::[json](source)).qty)
+    | mode == "json-parsed" => print(from-json::[array[int]](parse::[json](source)))
+    | mode == "self" => print(from-self::[Item](Item(name = source, qty = 1)).name)
+    | mode == "text-array" => print(from-text-array::[int](source))
+    | mode == "json-dict" => print(from-json-dict::[int](parse::[json](source)))
+    | mode == "try-text" =>
+        case try-text::[int](source) of
+          | Option::Some(value) => print("some %{value}")
+          | Option::None => print("none")
+    | mode == "unit-to-unit" =>
+        from-unit::[unit](())
+        print("unit decoded")
+    | mode == "unit-to-int" => print(from-unit::[int](()))
+    | mode == "try-unit-unit" => print(try-unit::[unit](()))
+    | mode == "try-unit-int" => print(try-unit::[int](()))
+    | else => print(from-text::[unit](source))

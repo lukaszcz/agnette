@@ -1177,13 +1177,15 @@ class IrInterpreter:
 
         Supplied arguments evaluate in the caller's unchanged frame and context;
         defaults run in the callee's call context. A host-seeded default is a fresh
-        copy of its seed instead. Non-default operands have the type accepted by
-        *eval_arg*, guaranteed by each caller's signature.
+        copy of its seed instead, looked up by value-parameter index (the declared
+        parameter's position, after any leading evidence). Non-default operands have the
+        type accepted by *eval_arg*, guaranteed by each caller's signature.
         """
         bound_values: list[Value] = []
+        evidence = desc.impl.evidence_count if isinstance(desc.impl, IrFunctionBody) else 0
         for index, (param, arg) in enumerate(zip(desc.params, arguments, strict=True)):
             if isinstance(arg, UseDefault):
-                seed = self._seeded_defaults.get((desc.function_id, index))
+                seed = self._seeded_defaults.get((desc.function_id, index - evidence))
                 if seed is not None:
                     val = deep_copy_value(seed)
                 else:

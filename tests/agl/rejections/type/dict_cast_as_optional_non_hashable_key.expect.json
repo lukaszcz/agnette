@@ -2,7 +2,7 @@
   "diagnostic": {
     "line": 3,
     "message_contains": [
-      "not JSON-serializable"
+      "'array[int]' is not Hashable"
     ]
   }
 }

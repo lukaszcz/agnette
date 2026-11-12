@@ -174,6 +174,15 @@ from agnette.agl.scope.symbols import (
     ConstructorRef,
     builtin_type_static_kind,
 )
+from agnette.agl.semantics.evidence import (
+    DecodableEv,
+    EvidenceTerm,
+    GivenEv,
+    evidence_entries,
+    given_entries,
+    type_var_leaves,
+)
+from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import (
     RESERVED_FIELD_DEFAULT_VALUES,
     MethodDef,
@@ -198,6 +207,7 @@ from agnette.agl.semantics.types import (
     RecordType,
     TextType,
     Type,
+    TypeVarType,
 )
 from agnette.agl.semantics.values import BoolValue
 from agnette.agl.syntax.nodes import (
@@ -430,6 +440,15 @@ class InitializerOrigin:
 
     source_index: int
     is_function: bool
+
+
+@dataclass
+class _FreeUses:
+    """What a function uses from outside itself: capturable bindings by declaration id, and the
+    constraint entries whose evidence its occurrences read."""
+
+    bindings: dict[int, BindingRef] = field(default_factory=dict)
+    evidence: set[int] = field(default_factory=set)
 
 
 @dataclass
@@ -670,7 +689,13 @@ class _Lowerer:
         self._references: ModuleBindingReferences | None = None
         self._substituting_constants = False
         # ``_free_bindings`` by function node id: each enclosing function rescans nested lambdas.
-        self._free_bindings_by_node: dict[int, dict[int, BindingRef]] = {}
+        self._free_bindings_by_node: dict[int, _FreeUses] = {}
+        # The evidence parameters of the function being lowered, by constraint-block entry.
+        # A closure that uses one captures it like any other binding (``_compute_captures_for``).
+        self._evidence_env: dict[int, SymbolId] = {}
+        # Occurrences whose evidence a closure under construction captured at creation:
+        # their operands load these symbols instead of recomputing the evidence per call.
+        self._created_evidence: dict[int, tuple[SymbolId, ...]] = {}
 
     @contextmanager
     def _return_context(self, expected: Type) -> Iterator[None]:
@@ -680,6 +705,77 @@ class _Lowerer:
             yield
         finally:
             self._return_expected_stack.pop()
+
+    @contextmanager
+    def _evidence_scope(self, env: dict[int, SymbolId]) -> Iterator[None]:
+        """Lower code that reads the evidence parameters *env* (constraint entry → symbol)."""
+        previous = self._evidence_env
+        self._evidence_env = env
+        try:
+            yield
+        finally:
+            self._evidence_env = previous
+
+    def _allocate_evidence_params(
+        self, constraints: tuple[ConstraintSpec, ...], fn_id: FunctionId
+    ) -> dict[int, SymbolId]:
+        """Allocate one evidence parameter per evidence-taking entry of *constraints*."""
+        return {
+            entry: self._alloc_synthetic_sym(mutable=False, owner=fn_id)
+            for entry in evidence_entries(constraints, self._type_table)
+        }
+
+    def _closure_over_evidence(
+        self,
+        node_id: int,
+        span: SourceSpan,
+        build: Callable[[tuple[IrExpr, ...], tuple[IrCapture, ...]], IrExpr],
+    ) -> IrExpr:
+        """Build a function value whose body reads occurrence *node_id*'s evidence.
+
+        The evidence is evaluated once, when the value is created, into bound symbols
+        the closure captures, so unsatisfiable evidence fails at creation and calls reuse
+        it. *build* receives the evidence bindings to place before the closure and the
+        captures to give it, and the occurrence's operands load the symbols while it runs.
+        Every function value of an occurrence with evidence is built through here.
+        """
+        loc = self._loc(span)
+        terms = self._checked.evidence.get(node_id, ())
+        symbols = tuple(self._alloc_synthetic_sym(mutable=False) for _ in terms)
+        binds = tuple(
+            IrBind(location=loc, symbol=sym, value=self._evidence_operand(term, loc))
+            for sym, term in zip(symbols, terms, strict=True)
+        )
+        self._created_evidence[node_id] = symbols
+        try:
+            return build(binds, tuple(IrCapture(symbol=sym, by_cell=False) for sym in symbols))
+        finally:
+            del self._created_evidence[node_id]
+
+    def _evidence_operand(self, term: EvidenceTerm, location: Location) -> IrExpr:
+        """Lower *term* to the operand evaluating to the type descriptor it denotes."""
+        match term:
+            case GivenEv(entry=entry, path=()):
+                return IrLoad(location=location, symbol=self._evidence_env[entry])
+            case DecodableEv(type=typ, args=args):
+                leaves = {
+                    TypeVarType(name): self._evidence_operand(arg, location)
+                    for name, arg in zip(type_var_leaves(typ), args, strict=True)
+                }
+                return self._descriptors.operand(typ, leaves, location)
+            case _:  # pragma: no cover
+                raise AssertionError("supertrait projections of Decodable do not exist")
+
+    def _evidence_operands(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
+        """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""
+        location = self._loc(span)
+        created = self._created_evidence.get(node_id)
+        if created is not None:
+            return tuple(IrLoad(location=location, symbol=sym) for sym in created)
+        return tuple(
+            self._evidence_operand(term, location)
+            for term in self._checked.evidence.get(node_id, ())
+        )
 
     @contextmanager
     def substituted_constants(self) -> Iterator[None]:
@@ -878,29 +974,24 @@ class _Lowerer:
             if candidate.is_as_pattern or classifications.get(candidate.node_id) is None:
                 out.add(self._checked.pattern_binding_refs[candidate.node_id].decl_node_id)
 
-    def _record_capture(
-        self, node_id: int, local_ids: set[int], captured: dict[int, BindingRef]
-    ) -> None:
+    def _record_capture(self, node_id: int, local_ids: set[int], captured: _FreeUses) -> None:
         ref = self._checked.binding_for(node_id)
         if (
             ref is not None
             and ref.decl_node_id not in local_ids
             and ref.kind in self._CAPTURABLE_KINDS
         ):
-            captured[ref.decl_node_id] = ref
+            captured.bindings[ref.decl_node_id] = ref
 
-    def _scan_nested_lambda(
-        self, node: Lambda, local_ids: set[int], captured: dict[int, BindingRef]
-    ) -> None:
+    def _scan_nested_lambda(self, node: Lambda, local_ids: set[int], captured: _FreeUses) -> None:
         """Propagate the free variables of a nested lambda to the enclosing function."""
         inner = self._free_bindings(node.body, node.params, node.node_id)
-        for decl_id, ref in inner.items():
+        for decl_id, ref in inner.bindings.items():
             if decl_id not in local_ids:
-                captured[decl_id] = ref
+                captured.bindings[decl_id] = ref
+        captured.evidence.update(inner.evidence)
 
-    def _scan_captures(
-        self, node: Item, local_ids: set[int], captured: dict[int, BindingRef]
-    ) -> None:
+    def _scan_captures(self, node: Item, local_ids: set[int], captured: _FreeUses) -> None:
         """Single boundary-aware pass collecting a function body's free-var captures.
 
         Registers every in-body binder (let/var/pattern/catch) into ``local_ids``
@@ -911,7 +1002,9 @@ class _Lowerer:
         A shared monotonically-growing ``local_ids`` set is safe: a reference can
         only resolve to a binder already in scope (declared earlier), so out-of-scope
         leakage into sibling branches can never produce a false local/false capture.
+        Each scanned node's evidence entries are recorded alongside.
         """
+        captured.evidence.update(given_entries(self._checked.evidence.get(node.node_id, ())))
         match node:
             case VarRef():
                 self._record_capture(node.node_id, local_ids, captured)
@@ -1039,8 +1132,8 @@ class _Lowerer:
 
     def _free_bindings(
         self, body: Expr, params: "tuple[Param, ...]", self_node_id: int
-    ) -> dict[int, BindingRef]:
-        """The capturable bindings a function (FuncDef or Lambda) uses from outside itself.
+    ) -> _FreeUses:
+        """The capturable bindings and evidence entries a function (FuncDef or Lambda) uses.
 
         Scans *body* and each parameter default for references to bindings declared
         outside the function. Its parameters and *self_node_id* (so that it does not
@@ -1051,7 +1144,7 @@ class _Lowerer:
             return cached
         local_ids = {param.node_id for param in params}
         local_ids.add(self_node_id)
-        captured: dict[int, BindingRef] = {}
+        captured = _FreeUses()
         self._scan_captures(body, local_ids, captured)
         for param in params:
             if param.default is not None:
@@ -1064,7 +1157,8 @@ class _Lowerer:
     ) -> "tuple[IrCapture, ...]":
         """Compute the captures for a function body (FuncDef or Lambda)."""
         captures: list[IrCapture] = []
-        for decl_id, ref in self._free_bindings(body, params, self_node_id).items():
+        uses = self._free_bindings(body, params, self_node_id)
+        for decl_id, ref in uses.bindings.items():
             sym = self._link.decl_to_sym[decl_id]
             # A static module binding lives in frames[0] for the whole run and is
             # resolved dynamically there. Capturing it would snapshot module lets
@@ -1076,6 +1170,13 @@ class _Lowerer:
             if isinstance(symbol_desc.owner, ModuleId) and symbol_desc.public_name is not None:
                 continue
             captures.append(IrCapture(symbol=sym, by_cell=ref.mutable))
+        # Evidence parameters are bindings of the enclosing function like its other
+        # parameters: a nested function captures exactly those its occurrences read.
+        captures.extend(
+            IrCapture(symbol=sym, by_cell=False)
+            for entry, sym in self._evidence_env.items()
+            if entry in uses.evidence
+        )
         return tuple(captures)
 
     def _lower_declared_params(
@@ -1129,10 +1230,24 @@ class _Lowerer:
         fn_id = self._link.fn_node_to_id[funcdef.node_id]
         fn_sym = self._link.fn_node_to_sym[funcdef.node_id]
 
-        ir_params, sig, param_labels, result_label = self._lower_declared_params(funcdef, fn_id)
         body = cast(Expr, funcdef.body)
         captures = self._compute_captures_for(body, funcdef.params, funcdef.node_id)
+        evidence_env = self._allocate_evidence_params(
+            self._function_signature(funcdef.node_id).constraints, fn_id
+        )
         with (
+            self._evidence_scope(evidence_env),
+            self._function_body(fn_id),
+        ):
+            declared_params, sig, param_labels, result_label = self._lower_declared_params(
+                funcdef, fn_id
+            )
+        ir_params = (
+            *(IrFunctionParam(symbol=sym, default=None) for sym in evidence_env.values()),
+            *declared_params,
+        )
+        with (
+            self._evidence_scope(evidence_env),
             self._return_context(sig.result),
             self._function_body(fn_id),
         ):
@@ -1148,7 +1263,7 @@ class _Lowerer:
             function_symbol=fn_sym,
             module_id=self._module_id,
             params=ir_params,
-            impl=IrFunctionBody(body=body_ir),
+            impl=IrFunctionBody(body=body_ir, evidence_count=len(evidence_env)),
             param_labels=param_labels,
             result_label=result_label,
             is_synthetic_main=funcdef.is_synthetic,
@@ -1167,7 +1282,7 @@ class _Lowerer:
         is initialized exactly like an ordinary function's — a closure value
         referencing its ``function_id`` — so forward references and exports are
         unchanged. A value occurrence of a type-directed extern is instead
-        eta-expanded around its occurrence's contracts (``_lower_extern_target_value``).
+        eta-expanded around its occurrence's contracts (``_lower_occurrence_value``).
         """
         fn_id = self._link.fn_node_to_id[funcdef.node_id]
         fn_sym = self._link.fn_node_to_sym[funcdef.node_id]
@@ -1419,8 +1534,8 @@ class _Lowerer:
                     )
                 if ref.kind is BinderKind.function_binding and ref.is_builtin:
                     return self._lower_builtin_value(ref, nid, span)
-                if nid in self._checked.target_contract_specs:
-                    return self._lower_extern_target_value(ref, nid, span)
+                if nid in self._checked.target_contract_specs or nid in self._checked.evidence:
+                    return self._lower_occurrence_value(ref, nid, span)
                 declaration = self._binding_references.declarations.get(ref.decl_node_id)
                 if self._substituting_constants and declaration is not None:
                     return self.lower_expr(declaration.value)
@@ -1548,6 +1663,7 @@ class _Lowerer:
                     spec.target_type,
                     spec.kind,
                     span,
+                    node_id=nid,
                     failure_mode=(
                         ConversionFailureMode.RETURN_OPTION
                         if test_only
@@ -2267,9 +2383,7 @@ class _Lowerer:
         """
         return self._checked.explicit_builtin_targets.get(call_node.node_id)
 
-    def _lower_builtin_value(
-        self, ref: BindingRef, node_id: int, span: SourceSpan
-    ) -> IrMakeClosure:
+    def _lower_builtin_value(self, ref: BindingRef, node_id: int, span: SourceSpan) -> IrExpr:
         """Eta-expand one context-specialized builtin function reference."""
         function_type = cast(FunctionType, self._node_type(node_id))
         static_kind = builtin_type_static_kind(ref.module_id, ref.scope_path, ref.name)
@@ -2291,12 +2405,20 @@ class _Lowerer:
                 )
             return self._lower_builtin_operands(op, operands, node_id=node_id, span=span)
 
-        return self._make_partial_closure(function_type, span, (), build_body)
+        return self._closure_over_evidence(
+            node_id,
+            span,
+            lambda binds, captures: self._block_of(
+                loc, (*binds, self._make_partial_closure(function_type, span, captures, build_body))
+            ),
+        )
 
-    def _lower_extern_target_value(
-        self, ref: BindingRef, node_id: int, span: SourceSpan
-    ) -> IrMakeClosure:
-        """Eta-expand a type-directed extern reference around its occurrence's contracts."""
+    def _lower_occurrence_value(self, ref: BindingRef, node_id: int, span: SourceSpan) -> IrExpr:
+        """Eta-expand a function reference around its occurrence's contracts and evidence.
+
+        A function value carries no implicit arguments: the closure it becomes passes the
+        occurrence's target descriptors on every call and the evidence it captured at creation.
+        """
         function_type = cast(FunctionType, self._node_type(node_id))
         loc = self._loc(span)
 
@@ -2308,7 +2430,18 @@ class _Lowerer:
                 occurrence=node_id,
             )
 
-        return self._make_partial_closure(function_type, span, (), build_body)
+        return self._closure_over_evidence(
+            node_id,
+            span,
+            lambda binds, captures: self._block_of(
+                loc, (*binds, self._make_partial_closure(function_type, span, captures, build_body))
+            ),
+        )
+
+    @staticmethod
+    def _block_of(location: Location, items: tuple[IrExpr, ...]) -> IrExpr:
+        """Return the single item itself, else a block of *items*."""
+        return items[0] if len(items) == 1 else IrBlock(location=location, items=items)
 
     def _lower_resolved_resource(self, path: str | None, span: SourceSpan) -> IrResource:
         """Resolve, record, and lower a resource relative to this module."""
@@ -2585,9 +2718,14 @@ class _Lowerer:
         kind: CastKind,
         span: "SourceSpan",
         *,
+        node_id: int,
         failure_mode: ConversionFailureMode,
     ) -> IrExpr:
         """Plan *kind*'s conversion and wrap *value_ir* in an ``IrConvert`` or ``IrDecode``.
+
+        A decoding conversion reads its target descriptor from the evidence the checker
+        recorded at *node_id* (a closed target's descriptor, or one composed from the
+        enclosing function's evidence).
 
         Shared by ``as``/``as?`` and ``std/value::parse``/``try-parse``: all
         four run the same typeless conversion machinery and differ only in
@@ -2611,7 +2749,7 @@ class _Lowerer:
                 return IrDecode(
                     location=self._loc(span),
                     value=value_ir,
-                    descriptor=self._descriptor_operand(plan.target, span),
+                    descriptor=self._evidence_operands(node_id, span)[0],
                     source=plan.source,
                     source_label=plan.source_label,
                     failure_mode=failure_mode,
@@ -2633,6 +2771,7 @@ class _Lowerer:
             spec.target_type,
             spec.kind,
             span,
+            node_id=node_id,
             failure_mode=ConversionFailureMode.RAISE_VALUE_PARSE_ERROR,
         )
 
@@ -2779,12 +2918,20 @@ class _Lowerer:
         span: SourceSpan,
         arguments: tuple[IrExpr | UseDefault, ...],
         occurrence: int,
+        evidence_occurrence: int | None = None,
     ) -> IrDirectCall:
-        """Build a direct call led by the target contracts recorded at node *occurrence*."""
+        """Build a direct call led by the target contracts recorded at *occurrence* and the
+        evidence recorded at *evidence_occurrence* (default: *occurrence*)."""
         return IrDirectCall(
             location=self._loc(span),
             function_id=function_id,
-            arguments=(*self._target_descriptors(occurrence, span), *arguments),
+            arguments=(
+                *self._target_descriptors(occurrence, span),
+                *self._evidence_operands(
+                    occurrence if evidence_occurrence is None else evidence_occurrence, span
+                ),
+                *arguments,
+            ),
         )
 
     def _lower_direct_call(
@@ -2815,7 +2962,7 @@ class _Lowerer:
 
     def _lower_direct_method_call(
         self, call_node: CompleteCall, method: MethodDef, span: SourceSpan
-    ) -> IrDirectCall:
+    ) -> IrDirectCall | IrBlock:
         """Lower a checker-selected member call without allocating a bound closure.
 
         The checker bound the arguments against the method's declared
@@ -2826,6 +2973,15 @@ class _Lowerer:
         the shift by one onto the right declaration slot.
         """
         receiver_arg = self.lower_expr(cast(FieldAccess, call_node.callee).obj)
+        # The call evaluates the receiver, then the evidence, then the arguments; the evidence
+        # operands lead the argument list, so a receiver ahead of evidence is bound first.
+        receiver_bind: IrBind | None = None
+        if self._checked.evidence.get(call_node.callee.node_id):
+            receiver_symbol = self._alloc_synthetic_sym(mutable=False)
+            receiver_bind = IrBind(
+                location=self._loc(span), symbol=receiver_symbol, value=receiver_arg
+            )
+            receiver_arg = IrLoad(location=self._loc(span), symbol=receiver_symbol)
         binding = self._checked.argument_bindings.function_calls[call_node.node_id]
         param_types = self._checked.argument_bindings.function_param_types[call_node.node_id]
         ir_args: list[IrExpr | UseDefault] = [receiver_arg]
@@ -2834,12 +2990,16 @@ class _Lowerer:
                 ir_args.append(UseDefault(param_index=index + 1))
             else:
                 ir_args.append(self.lower_coerced(bound_expr, param_type))
-        return self._lower_direct_call_with_args(
+        call = self._lower_direct_call_with_args(
             function_id=self._link.fn_node_to_id[method.decl_node_id],
             span=span,
             arguments=tuple(ir_args),
             occurrence=call_node.node_id,
+            evidence_occurrence=call_node.callee.node_id,
         )
+        if receiver_bind is None:
+            return call
+        return IrBlock(location=self._loc(span), items=(receiver_bind, call))
 
     def _lower_indirect_call_with_args(
         self,
@@ -3113,12 +3273,21 @@ class _Lowerer:
                 occurrence=node.node_id,
             )
 
-        closure = self._make_partial_closure(bound_type, node.span, (receiver_capture,), build_body)
-        return IrBlock(
-            location=loc,
-            items=(
-                IrBind(location=loc, symbol=receiver_symbol, value=self.lower_expr(node.obj)),
-                closure,
+        receiver_bind = IrBind(
+            location=loc, symbol=receiver_symbol, value=self.lower_expr(node.obj)
+        )
+        return self._closure_over_evidence(
+            node.node_id,
+            node.span,
+            lambda binds, captures: IrBlock(
+                location=loc,
+                items=(
+                    receiver_bind,
+                    *binds,
+                    self._make_partial_closure(
+                        bound_type, node.span, (receiver_capture, *captures), build_body
+                    ),
+                ),
             ),
         )
 
@@ -3130,14 +3299,15 @@ class _Lowerer:
     ) -> IrExpr:
         partial_type = cast(FunctionType, self._node_type(call_node.node_id))
         loc = self._loc(span)
-        items: list[IrExpr] = []
+        callee_items: list[IrExpr] = []
+        argument_items: list[IrExpr] = []
         captures: list[IrCapture] = []
         capture_symbols: dict[int, SymbolId] = {}
         callee_symbol: SymbolId | None = None
 
         if spec.callee_kind == "value":
             callee_symbol = self._alloc_synthetic_sym(mutable=False)
-            items.append(
+            callee_items.append(
                 IrBind(
                     location=loc,
                     symbol=callee_symbol,
@@ -3149,7 +3319,7 @@ class _Lowerer:
         for arg in self._partial_written_non_holes(call_node):
             sym = self._alloc_synthetic_sym(mutable=False)
             capture_symbols[arg.node_id] = sym
-            items.append(IrBind(location=loc, symbol=sym, value=self.lower_expr(arg)))
+            argument_items.append(IrBind(location=loc, symbol=sym, value=self.lower_expr(arg)))
             captures.append(IrCapture(symbol=sym, by_cell=False))
 
         def build_body(param_symbols: tuple[SymbolId, ...]) -> IrExpr:
@@ -3170,8 +3340,22 @@ class _Lowerer:
                 call_node, span, spec, capture_symbols, param_symbols
             )
 
-        items.append(self._make_partial_closure(partial_type, span, tuple(captures), build_body))
-        return IrBlock(location=loc, items=tuple(items))
+        # Evaluation order: the callee value, its evidence, then the written arguments.
+        return self._closure_over_evidence(
+            call_node.node_id,
+            span,
+            lambda binds, evidence_captures: IrBlock(
+                location=loc,
+                items=(
+                    *callee_items,
+                    *binds,
+                    *argument_items,
+                    self._make_partial_closure(
+                        partial_type, span, (*captures, *evidence_captures), build_body
+                    ),
+                ),
+            ),
+        )
 
     # ------------------------------------------------------------------
     # Block helper

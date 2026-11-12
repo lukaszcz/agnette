@@ -1,0 +1,5 @@
+exception Problem extends Exception
+  code: int
+
+program def main() -> unit =
+  let _ = 3 as Problem

@@ -12,8 +12,8 @@ total casts (``TOTAL_NOOP`` / ``TOTAL_RENDER`` / ``TOTAL_JSON``) never fail;
 finite JSON sources carry a static encode plan, while a statically
 JSON-convertible growing polymorphic-recursive source gets an explicit
 generic-template strategy because it has no finite concrete plan. Fallible casts
-(``decimal → int`` narrowing, ``text → T``, ``json → T``) decode through the
-target's descriptor.
+(``decimal → int`` narrowing, ``text → T``, ``json → T``, and ``() → T`` for a type
+parameter) decode through the target's descriptor.
 """
 
 from __future__ import annotations
@@ -22,13 +22,12 @@ from dataclasses import dataclass
 from typing import Literal, TypeAlias, assert_never
 
 from agnette.agl.ir.contracts import ConversionStrategy, DecodeSource, JsonEncoding
-from agnette.agl.semantics.type_table import TypeTable
+from agnette.agl.semantics.type_table import TypeTable, decode_source_of
 from agnette.agl.semantics.types import (
     BottomType,
     CastKind,
     DecimalType,
     IntType,
-    TextType,
     Type,
 )
 from agnette.agl.type_schema import build_encode_plan
@@ -108,11 +107,9 @@ def plan_conversion(
             encode_plan = build_encode_plan(source, type_table)
             return total(JsonEncoding(encode_plan.root, encode_plan.definitions))
         case CastKind.FALLIBLE:
-            if isinstance(source, DecimalType) and isinstance(target, IntType):
+            decode_source = decode_source_of(source)
+            if decode_source is None:
                 return total(ConversionStrategy.NARROW_DECIMAL_TO_INT)
-            # cast_classification only yields FALLIBLE for decimal→int or a
-            # text/json source; the remaining case is a json source.
-            decode_source = DecodeSource.TEXT if isinstance(source, TextType) else DecodeSource.JSON
             return DecodingConversion(decode_source, source_label, target)
         case CastKind.IDENTITY_UPCAST:
             return total(ConversionStrategy.NOOP)

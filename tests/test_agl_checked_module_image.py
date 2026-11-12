@@ -57,6 +57,8 @@ record Box[T]
 def make-box[T](value: T) -> Box[T] = Box(value = value)
 
 def print-box-value(value: int) -> unit = print::[int](value)
+
+def decode-box[T]{Decodable[T]}(source: text) -> Box[T] = Box(value = parse::[T](source))
 """
 
 _ALIAS_SRC = """\

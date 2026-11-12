@@ -2,7 +2,7 @@
   "diagnostic": {
     "line": 6,
     "message_contains": [
-      "not JSON-serializable"
+      "'Cell' is not Hashable"
     ]
   }
 }

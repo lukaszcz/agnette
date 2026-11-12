@@ -63,9 +63,20 @@ builtin trait Decodable[A]
 A `builtin trait` declaration is identified by its bare name, wherever it is
 declared: the name must be that of a host-known trait, and the declaration must
 match it in parameter count and in the traits its `extends` list resolves to,
-however they are spelled. A builtin trait is declared once per program. `Eq` and
-`Hashable` are the traits a [constraint block](generics.md#constraint-blocks)
-may name; `Decodable` is not supported there.
+however they are spelled. A builtin trait is declared once per program. All three
+may appear in a [constraint block](generics.md#constraint-blocks) (`Decodable` not on an
+`extern def`).
+
+`Eq` and `Hashable` are decided from the type alone and cost nothing at run
+time. `Decodable[T]` holds for a type with a wire form — `unit`, or a finite
+data type whose dict keys are `Hashable` and decodable — and, for a type
+parameter, where the declaration's constraint block provides it. It never holds
+for a function, an exception, a trait, an
+[`@opaque`](attributes.md#opaque) record, or an unbounded type parameter. A
+`Decodable[T]` entry makes the function take the type's descriptor as an
+implicit leading argument; the caller supplies it at every call, and a function
+value, partial application, or bound method value captures it when made, and
+[`parse`, `try-parse` and casts](generics.md#decodable-type-parameters) read it.
 
 ## Constraint entries
 
