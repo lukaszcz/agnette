@@ -1,0 +1,6 @@
+trait Reader[A]
+  def read[T](owner: A, source: text) -> T
+
+def decode-source[T]{Decodable[T]}(owner: int, source: text) -> T = parse(source)
+
+def build() -> Reader[int] = Reader(read = decode-source)

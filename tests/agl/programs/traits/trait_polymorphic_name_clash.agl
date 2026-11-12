@@ -1,0 +1,12 @@
+# A member's own type parameter may share its name with a type variable in scope: the trait's
+# argument is the caller's `T`, and the member's own `T` stays a different, rigid variable.
+trait Wrap[A]
+  def wrap[T](owner: A, item: T) -> T
+  def twice[T](owner: A, item: T) -> array[T] = [wrap(owner, item), wrap(owner, item)]
+
+def build[T](owner: T) -> Wrap[T] = Wrap(wrap = fn(owner, item) => item)
+
+program def main() -> unit =
+  let w = build(1)
+  print(w.wrap(1, "text"))
+  print(w.twice(1, 2.5))

@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "nested_construction_resolves_its_own_evidence",
+     "expect": {"stdout": "ink1/'a'\nink1'c'/'a'\n"}}
+  ]
+}

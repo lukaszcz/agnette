@@ -1,0 +1,74 @@
+# Omitted defaulted members become closures over the finished value, whatever the form of
+# construction: a direct call, a constructor value, a partial application, an alias or an
+# applied owner, under givens and explicit evidence. A default may take the member's own
+# evidence, and reaches a supertrait through the trait's given.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Pair[A]
+  def left(x: A) -> text
+  def right(x: A) -> text = "default-right:" ++ left(x)
+
+type IntPair = Pair[int]
+
+trait Shower[A]
+  def paint(x: A) -> text
+  def paint-with[B]{Show[B]}(x: A, extra: B) -> text
+  def paint-pair[B]{Show[B]}(x: A, y: B, z: B) -> text =
+    paint-with(x, y) ++ "," ++ paint-with(x, z)
+  def banner(x: A) -> text = "[" ++ paint(x) ++ "]"
+
+trait Fancy[A] extends Show[A]
+  def fancy(x: A) -> text = "~" ++ show(x) ++ "~"
+
+def labelled(prefix: text) -> (int) -> text = fn(x: int) => prefix ++ "%{x}"
+
+def int-shower(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
+
+def shower() -> Shower[int] =
+  Shower(
+    paint = fn(x: int) => "r%{x}",
+    paint-with = fn(x, extra) => "w%{x}" ++ show(extra),
+  )
+
+def fancy-for[T]{Show[T]}() -> Fancy[T] = Fancy()
+
+def fancy-evidence[T]{shown: Show[T]}() -> Fancy[T] = Fancy::{shown}()
+
+def combine[A]{Fancy[A]}(x: A) -> text = fancy(x) ++ show(x)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "direct" =>
+        print(Pair(left = labelled("l")).right(1))
+        print(Pair(left = labelled("l"), right = labelled("r")).right(1))
+    | mode == "constructor-value" =>
+        let make: ((int) -> text, (int) -> text) -> Pair[int] = Pair
+        print(make(labelled("a"), labelled("b")).right(2))
+        let typed = Pair::[int]
+        print(typed(labelled("c"), labelled("d")).right(3))
+    | mode == "partial" =>
+        let make: ((int) -> text) -> Pair[int] = Pair(left = ?)
+        print(make(labelled("p")).right(4))
+        let keep-right = Pair(right = labelled("only-right"), left = ?)
+        print(keep-right(labelled("ignored")).right(5))
+    | mode == "alias-and-owner" =>
+        print(IntPair(left = labelled("alias")).right(6))
+        print(Pair[int]::Pair(left = labelled("owner")).right(7))
+        let both: IntPair = Pair(left = fn(x) => "both%{x}")
+        print(both.right(8))
+    | mode == "own-evidence" =>
+        let s = shower()
+        print(s.paint-pair::{int-shower("s=")}(1, 2, 3))
+        print(s.banner(9))
+    | mode == "supertrait-given" =>
+        print(fancy-for::{int-shower("g=")}().fancy(10))
+        print(fancy-evidence::{int-shower("e=")}().fancy(11))
+        let direct = Fancy::{int-shower("d=")}()
+        print(direct.fancy(12))
+        print(direct.show(12))
+    | mode == "supertrait-through-given" =>
+        print(combine::{fancy-for::{int-shower("c=")}()}(13))
+    | else =>
+        let bare: Fancy[int] = Fancy::{int-shower("b=")}
+        print(bare.fancy(14))

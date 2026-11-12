@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "explicit_evidence_runs_once_at_construction",
+     "expect": {"stdout": "constructing\nmaking x\nconstructed\nx1'a'\nx2'b'\n"}}
+  ]
+}

@@ -1,0 +1,64 @@
+# A member with a default body is checked once under the trait's own given. A value omits it
+# to inherit the default, which reaches the value's other members through that given, or
+# overrides it. Parameter defaults of the member run at each call, as for any member.
+trait Show[A]
+  def show(x: A) -> text
+  def show-twice(x: A, sep: text = "|") -> text = show(x) ++ sep ++ show(x)
+  def show-all(xs: array[A]) -> text =
+    xs.map(fn(x) => show(x)).foldl("", fn(acc, shown) => acc ++ shown)
+
+trait Counter[A]
+  def next(x: A) -> A
+  def skip(x: A, by: int) -> A = if by <= 0 => x else => skip(next(x), by - 1)
+  def label(x: A) -> text = "counter"
+
+record Holder
+  shower: Show[int]
+
+def bracket(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
+
+def loud(prefix: text) -> Show[int] =
+  Show(
+    show = fn(x: int) => prefix ++ "%{x}",
+    show-twice = fn(x: int, sep: text) => "twice:" ++ prefix ++ "%{x}" ++ sep,
+  )
+
+def incrementer() -> Counter[int] = Counter(next = fn(x: int) => x + 1)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "inherited" =>
+        let s = bracket("<")
+        print(s.show-twice(1))
+        print(s.show-twice(2, "/"))
+        print(s.show-twice(3, sep = ", "))
+    | mode == "overridden" =>
+        let s = loud("<")
+        print(s.show(1))
+        print(s.show-twice(2, "/"))
+        print(s.show-twice(3))
+    | mode == "calls-other-members" =>
+        print(bracket("#").show-all([1, 2, 3]))
+        print(loud("@").show-all([4, 5]))
+        print(bracket("-").show-all([]))
+    | mode == "recursive" =>
+        let c = incrementer()
+        print(c.skip(10, 3))
+        print(c.skip(10, 0))
+        print(c.label(0))
+        let doubling = Counter(next = fn(x: int) => x * 2, label = fn(x: int) => "doubling")
+        print(doubling.skip(1, 4))
+        print(doubling.label(0))
+    | mode == "function-values" =>
+        let s = bracket("[")
+        let f = s.show-twice
+        print(f(1, "+"))
+        print([1, 2].map(fn(i) => s.show-twice(i)))
+        let partial = s.show-twice(?, "=")
+        print(partial(7))
+    | else =>
+        let h = Holder(shower = bracket("("))
+        print(h.shower.show-twice(8))
+        let copied = copy(h)
+        print(copied.shower.show-twice(9, ";"))
+        print(h.shower)

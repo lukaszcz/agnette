@@ -1,0 +1,6 @@
+trait Reader[A]
+  def pick[B](owner: A, left: B) -> B
+
+def build() -> unit =
+  let make = Reader::[int]
+  print "built"

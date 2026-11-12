@@ -1,0 +1,24 @@
+# A polymorphic construction nested in the creation-time evidence of another polymorphic
+# member's function reference keeps its own evidence apart from the outer member's.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Fmt[A]
+  def fmt[B]{Show[B]}(x: A, y: B) -> text
+
+def int-show(p: text) -> Show[int] = Show(show = fn(x: int) => p ++ "%{x}")
+
+def text-show() -> Show[text] = Show(show = fn(x: text) => "'" ++ x ++ "'")
+
+def show-of-fmt(f: Fmt[int]) -> Show[int] =
+  Show(show = fn(x: int) => f.fmt::{int-show("k")}(x, x))
+
+def via[A, B]{Show[A], Show[B]}(x: A, y: B) -> text = show(x) ++ "/" ++ show(y)
+
+def generic[C]{Show[C]}(c: C) -> Fmt[int] =
+  Fmt(fmt = via::{show-of-fmt(Fmt(fmt = fn(a: int, b) => "in" ++ show(b) ++ show(c))), _})
+
+program def main() -> unit =
+  let f = Fmt(fmt = via::{show-of-fmt(Fmt(fmt = fn(a: int, b) => "in" ++ show(b))), _})
+  print(f.fmt::{text-show()}(1, "a"))
+  print(generic::{text-show()}("c").fmt::{text-show()}(1, "a"))

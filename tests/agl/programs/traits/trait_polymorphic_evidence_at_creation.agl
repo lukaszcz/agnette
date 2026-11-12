@@ -1,0 +1,22 @@
+# The explicit evidence a polymorphic member's argument is given is evaluated once, when the
+# trait value is constructed; only the member's own evidence is supplied at each call.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Fmt[A]
+  def fmt[B]{Show[B]}(x: A, y: B) -> text
+
+def int-show(prefix: text) -> Show[int] =
+  print("making " ++ prefix)
+  Show(show = fn(x: int) => prefix ++ "%{x}")
+
+def text-show() -> Show[text] = Show(show = fn(x: text) => "'" ++ x ++ "'")
+
+def via-ref[A, B]{Show[A], Show[B]}(x: A, y: B) -> text = show(x) ++ show(y)
+
+program def main() -> unit =
+  print("constructing")
+  let f = Fmt(fmt = via-ref::{int-show("x"), _})
+  print("constructed")
+  print(f.fmt::{text-show()}(1, "a"))
+  print(f.fmt::{text-show()}(2, "b"))

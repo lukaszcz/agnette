@@ -1,0 +1,8 @@
+trait Reader[A]
+  def pick[B](owner: A, left: B) -> A
+
+def echo[T](owner: T, left: T) -> T = left
+
+def build() -> unit =
+  let reader = Reader(pick = echo)
+  print "built"

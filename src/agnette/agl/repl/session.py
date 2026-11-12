@@ -85,8 +85,9 @@ if TYPE_CHECKING:
         ScopeNode,
         TypeOwner,
     )
+    from agnette.agl.semantics.traits import ConstraintSpec
     from agnette.agl.semantics.type_table import NominalOwner, TypeTable
-    from agnette.agl.semantics.types import ExceptionType, TraitType, Type
+    from agnette.agl.semantics.types import ExceptionType, FunctionType, TraitType, Type
     from agnette.agl.semantics.values import BoolValue, Frame, RecordValue, Value
     from agnette.agl.syntax.advisories import SpacedQualifier
     from agnette.agl.syntax.nodes import (
@@ -105,6 +106,7 @@ if TYPE_CHECKING:
         CheckedModule,
         ConstructorSignature,
         FunctionSignature,
+        MemberScheme,
         TypeEnvironment,
     )
     from agnette.agl.warning_policy import WarningOutcome, WarningPolicy
@@ -302,8 +304,20 @@ def _declared_spelling(scope_path: tuple[str, ...], decl_name: str) -> str:
 def _format_repl_signature(signature: "FunctionSignature") -> str:
     """Render the AgL source surface of a function signature for ``:info``."""
     params = [f"{param.name}: {param.type!r}" for param in signature.params]
-    generic = f"[{', '.join(signature.type_params)}]" if signature.type_params else ""
+    generic = _format_generic_head(signature.type_params, signature.constraints)
     return f"{generic}({', '.join(params)}) -> {signature.result!r}"
+
+
+def _format_generic_head(
+    type_params: Sequence[str], constraints: "Sequence[ConstraintSpec]"
+) -> str:
+    """Render type parameters and constraint block as ``[A, B]{Show[A], x: Eq[B]}``."""
+    head = f"[{', '.join(type_params)}]" if type_params else ""
+    entries = ", ".join(
+        repr(spec.trait) if spec.name is None else f"{spec.name}: {spec.trait!r}"
+        for spec in constraints
+    )
+    return f"{head}{{{entries}}}" if entries else head
 
 
 def _indefinite(kind: str) -> str:
@@ -360,11 +374,24 @@ def _format_constructor_signature(signature: "ConstructorSignature") -> str:
     """
     result = signature.result_template
     name = _declared_spelling(result.scope_path, result.name)
-    generic = f"[{', '.join(signature.type_params)}]" if signature.type_params else ""
+    generic = _format_generic_head(signature.type_params, signature.constraints)
     params = ", ".join(
-        f"{field}: {typ!r}" for field, typ in zip(signature.field_names, signature.field_templates)
+        _format_constructor_field(field, typ, scheme)
+        for field, typ, scheme in zip(
+            signature.field_names, signature.field_templates, signature.field_schemes, strict=True
+        )
     )
     return f"{name}{generic}({params}) -> {result!r}"
+
+
+def _format_constructor_field(field: str, typ: "Type", scheme: "MemberScheme | None") -> str:
+    """Render a constructor field; a polymorphic member has own type parameters and givens."""
+    if scheme is None:
+        return f"{field}: {typ!r}"
+    member = cast("FunctionType", typ)
+    generic = _format_generic_head(scheme.type_params, scheme.constraints)
+    params = ", ".join(repr(param) for param in member.params)
+    return f"{field}: {generic}({params}) -> {member.result!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -2534,10 +2561,7 @@ class ReplSession:
     def _constructor_signature(
         self, reference: _InfoReference, constructor: "ConstructorRef"
     ) -> "ConstructorSignature":
-        """Return the signature *constructor* spelled as *reference* has, as the checker selects.
-
-        A trait that cannot be constructed still has one: a description is not a construction.
-        """
+        """Return the signature *constructor* spelled as *reference* has, as the checker selects."""
         from agnette.agl.typecheck.constructors import selected_constructor_signature
 
         return selected_constructor_signature(
@@ -2546,7 +2570,6 @@ class ReplSession:
             constructor,
             reference.reference.span,
             type_vars=frozenset(),
-            gated=False,
         )[1]
 
     @property

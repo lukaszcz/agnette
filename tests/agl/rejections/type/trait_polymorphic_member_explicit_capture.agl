@@ -1,0 +1,4 @@
+trait Wrap[A]
+  def wrap[T](owner: A, item: T) -> T
+
+def build[T](owner: T) -> Wrap[T] = Wrap::[T](wrap = fn(owner, item) => owner)

@@ -188,6 +188,7 @@ from agnette.agl.semantics.type_table import (
     RESERVED_FIELD_DEFAULT_VALUES,
     MethodDef,
     ReservedFieldDefault,
+    TraitMember,
     TypeDef,
     TypeTable,
 )
@@ -289,9 +290,10 @@ from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.typecheck.env import (
     CheckedModule,
     FunctionSignature,
+    MemberScheme,
     PartialCallSpec,
 )
-from agnette.agl.typecheck.trait_members import trait_member_types
+from agnette.agl.typecheck.trait_members import trait_member_fields
 from agnette.util.graph import toposort
 from agnette.util.text import normalize_newlines
 
@@ -312,6 +314,11 @@ def reserved_fallback_superseded(name: str, type_table: TypeTable) -> bool:
 _HOST_CONSTANT_LOCATION = Location(
     source_id=HOST_SOURCE_ID, start_offset=0, end_offset=0, start_line=1, start_col=0
 )
+
+
+def _signature_labels(sig: FunctionSignature) -> tuple[tuple[str, ...], str]:
+    """Return the descriptor display labels of *sig*'s parameters and result."""
+    return tuple(repr(spec.type) for spec in sig.params), repr(sig.result)
 
 
 def _host_constant_ir(value: ReservedFieldDefault) -> IrExpr:
@@ -470,6 +477,8 @@ class _LinkState:
     decl_to_sym: dict[int, SymbolId] = field(default_factory=dict)
     fn_node_to_sym: dict[int, SymbolId] = field(default_factory=dict)
     fn_node_to_id: dict[int, FunctionId] = field(default_factory=dict)
+    # The function holding each trait member's default body, by the member's node id.
+    default_body_ids: dict[int, FunctionId] = field(default_factory=dict)
     symbols: dict[SymbolId, SymbolDescriptor] = field(default_factory=dict)
     functions: dict[FunctionId, FunctionDescriptor] = field(default_factory=dict)
     nominals: dict[NominalId, NominalDescriptor] = field(default_factory=dict)
@@ -517,6 +526,7 @@ class _LinkState:
             decl_to_sym=dict(self.decl_to_sym),
             fn_node_to_sym=dict(self.fn_node_to_sym),
             fn_node_to_id=dict(self.fn_node_to_id),
+            default_body_ids=dict(self.default_body_ids),
             symbols=dict(self.symbols),
             functions=dict(self.functions),
             nominals=dict(self.nominals),
@@ -527,6 +537,17 @@ class _LinkState:
             exception_field_encodes=dict(self.exception_field_encodes),
             initializer_origins=dict(self.initializer_origins),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class _OwnEvidence:
+    """The evidence a polymorphic trait member's value takes ahead of its arguments.
+
+    ``entries`` are the constraint-block entries it supplies, numbered as the checker's
+    givens are (``CheckedModule.member_evidence_bases``).
+    """
+
+    entries: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -698,7 +719,7 @@ class _Lowerer:
         self._evidence_env: dict[int, SymbolId] = {}
         # Occurrences whose evidence a closure under construction captured at creation:
         # their operands load these symbols instead of recomputing the evidence per call.
-        self._created_evidence: dict[int, tuple[SymbolId, ...]] = {}
+        self._created_evidence: dict[int, tuple[SymbolId | None, ...]] = {}
         # The explicit ``::{…}`` entry expressions met so far, by node id (``ExplicitEv``).
         self._explicit_entries: dict[int, Expr] = {}
         # The constraint-block entry each named constraint entry binds, by its node id.
@@ -723,6 +744,18 @@ class _Lowerer:
         finally:
             self._evidence_env = previous
 
+    @contextmanager
+    def _own_evidence_scope(
+        self, own: _OwnEvidence | None, symbols: Sequence[SymbolId]
+    ) -> Iterator[None]:
+        """Lower code reading the *own* evidence of a polymorphic member, passed in *symbols*."""
+        if own is None:
+            yield
+            return
+        env = {**self._evidence_env, **dict(zip(own.entries, symbols, strict=True))}
+        with self._evidence_scope(env):
+            yield
+
     def _allocate_evidence_params(
         self, constraints: tuple[ConstraintSpec, ...], fn_id: FunctionId
     ) -> dict[int, SymbolId]:
@@ -737,31 +770,49 @@ class _Lowerer:
         node_id: int,
         span: SourceSpan,
         build: Callable[[tuple[IrExpr, ...], tuple[SymbolId, ...]], IrExpr],
+        deferred: frozenset[int] = frozenset(),
     ) -> IrExpr:
         """Bind occurrence *node_id*'s evidence to symbols and lower the code reading them.
 
         *build* receives the evidence bindings, to be placed where the evidence is to be
         evaluated, and their symbols; the occurrence's operands load those symbols while
-        *build* runs.
+        *build* runs. A term reading a constraint entry in *deferred*, which is not yet
+        supplied there, is left to *build*'s code to evaluate.
         """
         loc = self._loc(span)
         terms = self._checked.evidence.get(node_id, ())
-        symbols = tuple(self._alloc_synthetic_sym(mutable=False) for _ in terms)
+        symbols = tuple(
+            None
+            if deferred and self._term_reads(term, deferred)
+            else self._alloc_synthetic_sym(mutable=False)
+            for term in terms
+        )
         binds = tuple(
             IrBind(location=loc, symbol=sym, value=self._evidence_operand(term, loc))
             for sym, term in zip(symbols, terms, strict=True)
+            if sym is not None
         )
         self._created_evidence[node_id] = symbols
         try:
-            return build(binds, symbols)
+            return build(binds, tuple(sym for sym in symbols if sym is not None))
         finally:
             del self._created_evidence[node_id]
+
+    def _term_reads(self, term: EvidenceTerm, entries: frozenset[int]) -> bool:
+        """Whether evaluating *term* reads one of the constraint-block *entries*."""
+        if isinstance(term, ExplicitEv):
+            expr = self._explicit_entries[term.entry]
+            read = self._free_bindings(expr, (), expr.node_id).evidence
+        else:
+            read = set(given_entries((term,)))
+        return not entries.isdisjoint(read)
 
     def _closure_over_evidence(
         self,
         node_id: int,
         span: SourceSpan,
         build: Callable[[tuple[IrExpr, ...], tuple[IrCapture, ...]], IrExpr],
+        deferred: frozenset[int] = frozenset(),
     ) -> IrExpr:
         """Build a function value whose body reads occurrence *node_id*'s evidence.
 
@@ -769,7 +820,8 @@ class _Lowerer:
         the closure captures, so unsatisfiable evidence fails at creation and calls reuse
         it. *build* receives the evidence bindings to place before the closure and the
         captures to give it. Every function value of an occurrence with evidence is built
-        through here.
+        through here. The evidence reading a *deferred* entry (see ``_with_evidence_bound``)
+        is the closure's to evaluate at each call.
         """
         return self._with_evidence_bound(
             node_id,
@@ -777,6 +829,7 @@ class _Lowerer:
             lambda binds, symbols: build(
                 binds, tuple(IrCapture(symbol=sym, by_cell=False) for sym in symbols)
             ),
+            deferred,
         )
 
     def _evidence_can_fail(self, node_id: int) -> bool:
@@ -825,12 +878,13 @@ class _Lowerer:
     def _evidence_operands(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
         """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""
         location = self._loc(span)
-        created = self._created_evidence.get(node_id)
-        if created is not None:
-            return tuple(IrLoad(location=location, symbol=sym) for sym in created)
+        terms = self._checked.evidence.get(node_id, ())
+        created = self._created_evidence.get(node_id, (None,) * len(terms))
         return tuple(
             self._evidence_operand(term, location)
-            for term in self._checked.evidence.get(node_id, ())
+            if sym is None
+            else IrLoad(location=location, symbol=sym)
+            for term, sym in zip(terms, created, strict=True)
         )
 
     @contextmanager
@@ -979,6 +1033,8 @@ class _Lowerer:
     def _prealloc_funcdef(self, funcdef: "FuncDef", *, trait_member: bool = False) -> None:
         """Pre-allocate SymbolId and FunctionId for a static ``FuncDef``.
 
+        A trait member with a default body gets a second function id for that body.
+
         A scoped function's symbol has no public name, since its unqualified name is not
         its spelling (scoped ``let``/``var`` use ``scoped_public_name``); nor has a trait
         member's, which stands for the member's dispatcher.
@@ -994,6 +1050,8 @@ class _Lowerer:
         )
         self._link.fn_node_to_sym[funcdef.node_id] = sym
         self._link.fn_node_to_id[funcdef.node_id] = fn_id
+        if trait_member and funcdef.body is not None:
+            self._link.default_body_ids[funcdef.node_id] = self._alloc_fn()
 
     # Binder kinds whose values live in evaluation frames and can therefore be
     # captured by a closure.  function_binding is resolved through the function
@@ -1277,9 +1335,7 @@ class _Lowerer:
             ir_params.append(IrFunctionParam(symbol=psym, default=default_ir))
 
         sig = self._function_signature(funcdef.node_id)
-        param_labels = tuple(repr(p.type) for p in sig.params)
-        result_label = repr(sig.result)
-
+        param_labels, result_label = _signature_labels(sig)
         return tuple(ir_params), sig, param_labels, result_label
 
     def _lower_funcdef(self, funcdef: "FuncDef") -> IrExpr:
@@ -1294,12 +1350,7 @@ class _Lowerer:
 
         body = cast(Expr, funcdef.body)
         constraints = self._function_signature(funcdef.node_id).constraints
-        entries = {spec.name: index for index, spec in enumerate(constraints)}
-        self._named_entries.update(
-            (constraint.node_id, entries[constraint.name])
-            for constraint in funcdef.constraints
-            if constraint.name is not None
-        )
+        self._note_named_entries(funcdef, constraints)
         captures = self._compute_captures_for(body, funcdef.params, funcdef.node_id)
         evidence_env = self._allocate_evidence_params(constraints, fn_id)
         with (
@@ -1323,6 +1374,7 @@ class _Lowerer:
 
         self._register_evidence_function(
             funcdef,
+            fn_id,
             evidence_env,
             declared_params,
             body_ir,
@@ -1334,9 +1386,21 @@ class _Lowerer:
         closure_ir = IrMakeClosure(location=loc, function_id=fn_id, captures=captures)
         return IrBind(location=loc, symbol=fn_sym, value=closure_ir)
 
+    def _note_named_entries(
+        self, funcdef: "FuncDef", constraints: tuple[ConstraintSpec, ...]
+    ) -> None:
+        """Index the constraint-block entry each named constraint of *funcdef* binds."""
+        entries = {spec.name: index for index, spec in enumerate(constraints)}
+        self._named_entries.update(
+            (constraint.node_id, entries[constraint.name])
+            for constraint in funcdef.constraints
+            if constraint.name is not None
+        )
+
     def _register_evidence_function(
         self,
         funcdef: "FuncDef",
+        fn_id: FunctionId,
         evidence_env: dict[int, SymbolId],
         declared_params: tuple[IrFunctionParam, ...],
         body: IrExpr,
@@ -1344,8 +1408,7 @@ class _Lowerer:
         param_labels: tuple[str, ...],
         result_label: str,
     ) -> None:
-        """Publish *funcdef*'s descriptor: its evidence parameters lead its declared ones."""
-        fn_id = self._link.fn_node_to_id[funcdef.node_id]
+        """Publish *fn_id*'s descriptor for *funcdef*, its evidence parameters leading."""
         self._link.functions[fn_id] = FunctionDescriptor(
             function_id=fn_id,
             function_symbol=self._link.fn_node_to_sym[funcdef.node_id],
@@ -1365,15 +1428,19 @@ class _Lowerer:
 
         The dispatcher takes the trait value as its first evidence operand (then the
         member's own evidence), carries the member's parameters and defaults, and calls the
-        member implementation its value stores. ``None`` if the trait has no members.
+        member implementation its value stores, passing it the own evidence ahead of the
+        arguments. A member's default body is lowered to a function of its own beforehand.
+        ``None`` if the trait has no members.
         """
         nominal = NominalId(trait.node_id)
         binds: list[IrExpr] = []
         for member in trait.members:
+            constraints = self._function_signature(member.node_id).constraints
+            self._note_named_entries(member, constraints)
+            if member.body is not None:
+                self._lower_default_body(member)
             fn_id = self._link.fn_node_to_id[member.node_id]
-            evidence_env = self._allocate_evidence_params(
-                self._function_signature(member.node_id).constraints, fn_id
-            )
+            evidence_env = self._allocate_evidence_params(constraints, fn_id)
             with self._evidence_scope(evidence_env), self._function_body(fn_id):
                 declared_params, _sig, param_labels, result_label = self._lower_declared_params(
                     member, fn_id
@@ -1389,11 +1456,16 @@ class _Lowerer:
                 location=loc,
                 callee=implementation,
                 arguments=tuple(
-                    IrLoad(location=loc, symbol=param.symbol) for param in declared_params
+                    IrLoad(location=loc, symbol=symbol)
+                    for symbol in (
+                        *(sym for entry, sym in evidence_env.items() if entry != 0),
+                        *(param.symbol for param in declared_params),
+                    )
                 ),
             )
             self._register_evidence_function(
                 member,
+                fn_id,
                 evidence_env,
                 declared_params,
                 body,
@@ -1410,6 +1482,60 @@ class _Lowerer:
         if not binds:
             return None
         return IrSequence(location=self._loc(trait.span), items=tuple(binds))
+
+    def _lower_default_body(self, member: "FuncDef") -> None:
+        """Lower *member*'s default body to a function led by the trait value and own evidence.
+
+        It is lowered once, here, in the trait's module; a construction that omits the
+        member calls it by its id, whichever module that is in.
+        """
+        body = cast(Expr, member.body)
+        fn_id = self._link.default_body_ids[member.node_id]
+        sig = self._function_signature(member.node_id)
+        evidence_env = self._allocate_evidence_params(sig.constraints, fn_id)
+        with (
+            self._parameters_scoped_to(member.params),
+            self._evidence_scope(evidence_env),
+            self._return_context(sig.result),
+            self._function_body(fn_id),
+        ):
+            params = tuple(
+                IrFunctionParam(
+                    symbol=self._alloc_sym(
+                        param.node_id, name=param.name, mutable=False, public=False, owner=fn_id
+                    ),
+                    default=None,
+                )
+                for param in member.params
+            )
+            body_ir = self.lower_coerced(body, sig.result)
+        param_labels, result_label = _signature_labels(sig)
+        self._register_evidence_function(
+            member,
+            fn_id,
+            evidence_env,
+            params,
+            body_ir,
+            param_labels=param_labels,
+            result_label=result_label,
+        )
+
+    @contextmanager
+    def _parameters_scoped_to(self, params: "tuple[Param, ...]") -> Iterator[None]:
+        """Let *params*' symbols, allocated inside, shadow the declarations' own only meanwhile.
+
+        A trait member's parameters are allocated for its dispatcher and again for its default
+        body; each lowering reads the symbols of its own function, in either order.
+        """
+        saved = {param.node_id: self._link.decl_to_sym.get(param.node_id) for param in params}
+        try:
+            yield
+        finally:
+            for node_id, sym in saved.items():
+                if sym is None:
+                    del self._link.decl_to_sym[node_id]
+                else:
+                    self._link.decl_to_sym[node_id] = sym
 
     def _lower_extern_funcdef(self, funcdef: "FuncDef") -> IrExpr:
         """Lower an ``extern def`` to a descriptor + closure binding.
@@ -1453,6 +1579,8 @@ class _Lowerer:
         body_expr: Expr,
         span: "SourceSpan",
         node_id: int,
+        *,
+        own: _OwnEvidence | None = None,
     ) -> IrMakeClosure:
         """Lower a Lambda expression to IrMakeClosure with a fresh FunctionDescriptor.
 
@@ -1464,7 +1592,8 @@ class _Lowerer:
         to the lambda's frame) and body.  IrMakeClosure is evaluated in the ENCLOSING
         frame, so a lambda nested in a def or another lambda reads captured bindings from
         that frame; the enclosing function captures what the nested lambda needs from
-        outside it (see ``_scan_nested_lambda``).
+        outside it (see ``_scan_nested_lambda``). *own* is the evidence the lambda takes ahead of
+        its parameters, as a polymorphic trait member's argument does.
         """
         fn_id = self._alloc_fn()
 
@@ -1495,10 +1624,20 @@ class _Lowerer:
 
         fn_type = cast(FunctionType, self._node_type(node_id))
 
-        ir_params = [IrFunctionParam(symbol=psym, default=None) for psym in param_syms]
+        evidence = tuple(
+            self._alloc_synthetic_sym(mutable=False, owner=fn_id)
+            for _entry in (() if own is None else own.entries)
+        )
+        ir_params = [
+            IrFunctionParam(symbol=psym, default=None) for psym in (*evidence, *param_syms)
+        ]
 
         # Result coercion is baked into the lowered body; the evaluator applies none.
-        with self._return_context(fn_type.result), self._function_body(fn_id):
+        with (
+            self._own_evidence_scope(own, evidence),
+            self._return_context(fn_type.result),
+            self._function_body(fn_id),
+        ):
             body_ir = self.lower_coerced(body_expr, fn_type.result)
 
         desc = FunctionDescriptor(
@@ -1506,7 +1645,7 @@ class _Lowerer:
             function_symbol=fn_sym,
             module_id=self._module_id,
             params=tuple(ir_params),
-            impl=IrFunctionBody(body=body_ir),
+            impl=IrFunctionBody(body=body_ir, evidence_count=len(evidence)),
             param_labels=tuple(repr(param_type) for param_type in fn_type.params),
             result_label=repr(fn_type.result),
         )
@@ -2561,18 +2700,27 @@ class _Lowerer:
         """
         return self._checked.explicit_builtin_targets.get(call_node.node_id)
 
-    def _lower_builtin_value(self, ref: BindingRef, node_id: int, span: SourceSpan) -> IrExpr:
-        """Eta-expand one context-specialized builtin function reference."""
-        function_type = cast(FunctionType, self._node_type(node_id))
+    def _lower_builtin_value(
+        self,
+        ref: BindingRef,
+        node_id: int,
+        span: SourceSpan,
+        *,
+        own: _OwnEvidence | None = None,
+        captures: tuple[IrCapture, ...] = (),
+    ) -> IrExpr:
+        """Eta-expand one context-specialized builtin function reference.
+
+        With *own* evidence the closure takes it ahead of its arguments; the built-in
+        ignores it.
+        """
         static_kind = builtin_type_static_kind(ref.module_id, ref.scope_path, ref.name)
         is_session = ref.module_id.is_standard_library and ref.scope_path == ("Session",)
-        loc = self._loc(span)
 
-        def build_body(param_symbols: tuple[SymbolId, ...]) -> IrExpr:
+        def call(loads: tuple[IrExpr, ...]) -> IrExpr:
             # The eta closure's parameters are the built-in's required ones, in
             # order, so its first operand is the receiver of a method and the
             # leading argument of anything else.
-            loads = tuple(IrLoad(location=loc, symbol=symbol) for symbol in param_symbols)
             op = static_kind if static_kind is not None else _BUILTIN_OPS[ref.name]
             if ref.is_method:
                 operands = self._method_operands(op, loads[1:])
@@ -2581,37 +2729,77 @@ class _Lowerer:
                 operands = _BuiltinOperands(value=loads[0] if loads else None)
             return self._lower_builtin_operands(op, operands, node_id=node_id, span=span)
 
-        return self._closure_over_evidence(
+        return self._eta_expand(node_id, span, call, own=own, captures=captures)
+
+    def _lower_occurrence_value(
+        self,
+        ref: BindingRef,
+        node_id: int,
+        span: SourceSpan,
+        *,
+        own: _OwnEvidence | None = None,
+        captures: tuple[IrCapture, ...] = (),
+    ) -> IrExpr:
+        """Eta-expand a function reference around its occurrence's evidence."""
+        return self._eta_expand(
             node_id,
             span,
-            lambda binds, captures: self._block_of(
-                loc, (*binds, self._make_partial_closure(function_type, span, captures, build_body))
+            lambda loads: self._lower_direct_call_with_args(
+                function_id=self._link.fn_node_to_id[ref.decl_node_id],
+                span=span,
+                arguments=loads,
+                evidence_node=node_id,
             ),
+            own=own,
+            captures=captures,
         )
 
-    def _lower_occurrence_value(self, ref: BindingRef, node_id: int, span: SourceSpan) -> IrExpr:
-        """Eta-expand a function reference around its occurrence's evidence.
+    def _eta_expand(
+        self,
+        node_id: int,
+        span: SourceSpan,
+        call: Callable[[tuple[IrExpr, ...]], IrExpr],
+        *,
+        own: _OwnEvidence | None,
+        captures: tuple[IrCapture, ...],
+    ) -> IrExpr:
+        """Eta-expand the function reference at *node_id* around its occurrence's evidence.
 
         A function value carries no implicit arguments: the closure it becomes passes the
-        evidence it captured at creation on every call.
+        evidence it captured at creation on every call. *call* builds the reference's call
+        from the loads of the closure's arguments. With *own* evidence, the closure takes it
+        ahead of its arguments instead, for the evidence that reads it; *captures* are what
+        that evidence needs besides.
         """
         function_type = cast(FunctionType, self._node_type(node_id))
         loc = self._loc(span)
+        own_count = 0 if own is None else len(own.entries)
 
         def build_body(param_symbols: tuple[SymbolId, ...]) -> IrExpr:
-            return self._lower_direct_call_with_args(
-                function_id=self._link.fn_node_to_id[ref.decl_node_id],
-                span=span,
-                arguments=tuple(IrLoad(location=loc, symbol=symbol) for symbol in param_symbols),
-                evidence_node=node_id,
-            )
+            with self._own_evidence_scope(own, param_symbols[:own_count]):
+                return call(
+                    tuple(
+                        IrLoad(location=loc, symbol=symbol) for symbol in param_symbols[own_count:]
+                    )
+                )
 
         return self._closure_over_evidence(
             node_id,
             span,
-            lambda binds, captures: self._block_of(
-                loc, (*binds, self._make_partial_closure(function_type, span, captures, build_body))
+            lambda binds, created: self._block_of(
+                loc,
+                (
+                    *binds,
+                    self._make_partial_closure(
+                        function_type,
+                        span,
+                        (*created, *captures),
+                        build_body,
+                        evidence_count=own_count,
+                    ),
+                ),
             ),
+            frozenset() if own is None else frozenset(own.entries),
         )
 
     @staticmethod
@@ -3266,20 +3454,104 @@ class _Lowerer:
     ) -> IrExpr:
         """Build the IrMake* node for a constructor given its resolved checker type."""
         arg_slots = {
-            fname: self.lower_coerced(arg_exprs[fname], field_type)
-            for fname, field_type in self._constructor_field_types(typ).items()
+            fname: (
+                self.lower_coerced(arg_exprs[fname], field_type)
+                if scheme is None
+                else self._lower_polymorphic_member(arg_exprs[fname], field_type, scheme)
+            )
+            for fname, (field_type, scheme) in self._constructor_fields(typ).items()
             if fname in arg_exprs
         }
         return self._lower_constructor_from_slots(typ, arg_slots, span, evidence_node)
 
+    def _lower_default_member(
+        self, member: TraitMember, cell: SymbolId, span: SourceSpan
+    ) -> IrExpr:
+        """Lower the slot of an omitted *member* to a closure calling its default body.
+
+        The closure reads the trait value from *cell*, which the construction assigns right
+        after building the value, and forwards the member's own evidence and the arguments.
+        """
+        sig = self._checked.type_env.member_signature(member)
+        loc = self._loc(span)
+
+        def build_body(param_symbols: tuple[SymbolId, ...]) -> IrExpr:
+            return IrDirectCall(
+                location=loc,
+                function_id=self._link.default_body_ids[member.decl_node_id],
+                arguments=(
+                    IrLoad(location=loc, symbol=cell),
+                    *(IrLoad(location=loc, symbol=symbol) for symbol in param_symbols),
+                ),
+            )
+
+        return self._make_partial_closure(
+            sig.value_type,
+            span,
+            (IrCapture(symbol=cell, by_cell=True),),
+            build_body,
+            evidence_count=len(evidence_entries(sig.constraints, self._type_table)) - 1,
+        )
+
+    def _lower_polymorphic_member(
+        self, arg: Expr, field_type: Type, scheme: MemberScheme
+    ) -> IrExpr:
+        """Lower the argument of a trait member with type parameters or constraints of its own.
+
+        A member that takes evidence is a function with its own evidence ahead of the declared
+        parameters, numbered from the entry the checker recorded for the argument. A lambda
+        argument is that function; a function reference is eta-expanded around it. The
+        evidence of the reference that does not read the member's own evidence is evaluated
+        once, with the value, as for any function value.
+        """
+        entries = evidence_entries(scheme.constraints, self._type_table)
+        if not entries:
+            return self.lower_coerced(arg, field_type)
+        base = self._checked.member_evidence_bases[arg.node_id]
+        own = _OwnEvidence(tuple(base + entry for entry in entries))
+        core = self._strip_applications(arg)
+        if isinstance(core, Lambda):
+            return self._lower_lambda(core.params, core.body, core.span, core.node_id, own=own)
+        ref = cast(BindingRef, self._checked.binding_for(core.node_id))
+        lower_reference = (
+            self._lower_builtin_value if ref.is_builtin else self._lower_occurrence_value
+        )
+        return lower_reference(
+            ref,
+            core.node_id,
+            core.span,
+            own=own,
+            captures=self._compute_captures_for(arg, (), arg.node_id),
+        )
+
+    def _strip_applications(self, expr: Expr) -> Expr:
+        """Return *expr* without its type and evidence applications, as lowering them would."""
+        while isinstance(expr, TypeApply | EvidenceApply):
+            if isinstance(expr, EvidenceApply):
+                self._note_explicit_entries(expr.entries)
+            expr = expr.expr
+        return expr
+
+    def _constructor_fields(
+        self, typ: RecordType | ExceptionType | TraitType
+    ) -> dict[str, tuple[Type, MemberScheme | None]]:
+        """Each field of *typ* by name: its type, and the scheme of a polymorphic trait member."""
+        if isinstance(typ, TraitType):
+            return dict(trait_member_fields(self._checked.type_env, typ))
+        fields = (
+            self._type_table.record_fields(typ)
+            if isinstance(typ, RecordType)
+            else self._type_table.exception_fields(typ)
+        )
+        return {name: (field_type, None) for name, field_type in fields.items()}
+
     def _constructor_field_types(
         self, typ: RecordType | ExceptionType | TraitType
     ) -> dict[str, Type]:
-        if isinstance(typ, RecordType):
-            return dict(self._type_table.record_fields(typ))
-        if isinstance(typ, TraitType):
-            return trait_member_types(self._checked.type_env, typ)
-        return dict(self._type_table.exception_fields(typ))
+        return {
+            name: field_type
+            for name, (field_type, _scheme) in self._constructor_fields(typ).items()
+        }
 
     def _lower_constructor_from_slots(
         self,
@@ -3315,15 +3587,35 @@ class _Lowerer:
         if isinstance(typ, TraitType):
             trait = self._type_table.traits_by_id()[typ.decl_id]
             evidence = () if evidence_node is None else self._evidence_operands(evidence_node, span)
-            return IrMakeRecord(
+            omitted = [member for member in trait.members if member.name not in arg_slots]
+            cell = self._alloc_synthetic_sym(mutable=True) if omitted else None
+            slots = {
+                member.name: (
+                    arg_slots[member.name]
+                    if cell is None or member.name in arg_slots
+                    else self._lower_default_member(member, cell, span)
+                )
+                for member in trait.members
+            }
+            record = IrMakeRecord(
                 location=loc,
                 nominal=NominalId(typ.decl_id),
                 fields=tuple(
                     zip(
                         trait_slot_names(trait, self._type_table),
-                        (*evidence, *(arg_slots[member.name] for member in trait.members)),
+                        (*evidence, *slots.values()),
                         strict=True,
                     )
+                ),
+            )
+            if cell is None:
+                return record
+            return IrSequence(
+                location=loc,
+                items=(
+                    IrBind(location=loc, symbol=cell, value=IrConstUnit(location=loc)),
+                    IrAssign(location=loc, symbol=cell, value=record),
+                    IrLoad(location=loc, symbol=cell),
                 ),
             )
 
@@ -3436,8 +3728,9 @@ class _Lowerer:
             span=span,
         )
         arg_slots = {
-            field_name: cast(IrExpr, slot)
+            field_name: slot
             for field_name, slot in zip(field_types, slots, strict=True)
+            if isinstance(slot, IrExpr)
         }
         return self._lower_constructor_from_slots(result_type, arg_slots, span, call_node.node_id)
 
@@ -3447,8 +3740,14 @@ class _Lowerer:
         span: SourceSpan,
         captures: tuple[IrCapture, ...],
         build_body: Callable[[tuple[SymbolId, ...]], IrExpr],
+        *,
+        evidence_count: int = 0,
     ) -> IrMakeClosure:
-        """Create a synthetic closure for partial applications and operator values."""
+        """Create a synthetic closure for partial applications and operator values.
+
+        Its first *evidence_count* parameters are evidence, ahead of *partial_type*'s; *build_body*
+        receives every parameter's symbol, evidence first.
+        """
         fn_id = self._alloc_fn()
         fn_sym = self._alloc_synthetic_sym(mutable=False, owner=fn_id)
         params = tuple(
@@ -3456,7 +3755,7 @@ class _Lowerer:
                 symbol=self._alloc_synthetic_sym(mutable=False, owner=fn_id),
                 default=None,
             )
-            for _param_type in partial_type.params
+            for _param in range(evidence_count + len(partial_type.params))
         )
         body = build_body(tuple(param.symbol for param in params))
         self._link.functions[fn_id] = FunctionDescriptor(
@@ -3464,7 +3763,7 @@ class _Lowerer:
             function_symbol=fn_sym,
             module_id=self._module_id,
             params=params,
-            impl=IrFunctionBody(body=body),
+            impl=IrFunctionBody(body=body, evidence_count=evidence_count),
             param_labels=tuple(repr(param_type) for param_type in partial_type.params),
             result_label=repr(partial_type.result),
         )

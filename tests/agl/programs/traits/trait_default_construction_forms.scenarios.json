@@ -1,0 +1,20 @@
+{
+  "scenarios": [
+    {"name": "direct_call", "params": {"mode": "direct"},
+     "expect": {"stdout": "default-right:l1\nr1\n"}},
+    {"name": "constructor_value", "params": {"mode": "constructor-value"},
+     "expect": {"stdout": "b2\nd3\n"}},
+    {"name": "partial_application", "params": {"mode": "partial"},
+     "expect": {"stdout": "default-right:p4\nonly-right5\n"}},
+    {"name": "alias_and_applied_owner", "params": {"mode": "alias-and-owner"},
+     "expect": {"stdout": "default-right:alias6\ndefault-right:owner7\ndefault-right:both8\n"}},
+    {"name": "default_with_own_evidence", "params": {"mode": "own-evidence"},
+     "expect": {"stdout": "w1s=2,w1s=3\n[r9]\n"}},
+    {"name": "defaults_under_givens_and_explicit_evidence", "params": {"mode": "supertrait-given"},
+     "expect": {"stdout": "~g=10~\n~e=11~\n~d=12~\nd=12\n"}},
+    {"name": "default_through_a_given_supertrait", "params": {"mode": "supertrait-through-given"},
+     "expect": {"stdout": "~c=13~c=13\n"}},
+    {"name": "all_defaulted_bare_constructor", "params": {"mode": "bare"},
+     "expect": {"stdout": "~b=14~\n"}}
+  ]
+}

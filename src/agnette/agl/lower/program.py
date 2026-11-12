@@ -171,6 +171,22 @@ def _add_exception_field_encodes(
         encodes[nominal] = compiler.of(typedef.exception_handle())
 
 
+def _defaulted_members_constructed(cm: CheckedModule, type_table: TypeTable) -> set[int]:
+    """Return the node ids of the default-body members of the traits *cm* constructs."""
+    traits = type_table.traits_by_id()
+    return {
+        member.decl_node_id
+        for ref in (
+            *cm.resolved.constructor_refs.values(),
+            *cm.slot_constructor_refs.values(),
+            *cm.selected_constructor_refs.values(),
+        )
+        if ref.owner_decl_node_id in traits
+        for member in traits[ref.owner_decl_node_id].members
+        if member.has_default_body
+    }
+
+
 def _program_signature(sig: FunctionSignature, type_table: TypeTable) -> tuple[IrProgramParam, ...]:
     """Build one program's host-facing parameter signature from its checked type."""
     return tuple(
@@ -429,6 +445,9 @@ def lower_program(
             handles = tuple(
                 (node, link.decl_to_sym.get(node), link.fn_node_to_id.get(node))
                 for node in sorted(references)
+            ) + tuple(
+                (node, link.default_body_ids.get(node))
+                for node in sorted(_defaulted_members_constructed(cm, type_table))
             )
             key = hashlib.sha256(repr((context, handles)).encode()).digest()
             session_cache = True

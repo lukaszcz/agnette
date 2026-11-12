@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "builtin_references_serve_polymorphic_members",
+     "expect": {"stdout": "plain\n1\n2\n"}}
+  ]
+}

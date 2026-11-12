@@ -43,6 +43,7 @@ from agnette.agl.typecheck.arguments import bind_constructor_args
 from agnette.agl.typecheck.env import (
     AglTypeError,
     ConstructorSignature,
+    MemberScheme,
     TypeEnvironment,
 )
 from agnette.agl.typecheck.inference import ConstraintRole, InferenceEngine
@@ -54,19 +55,16 @@ def _constructor_signature_of_nominal(
     env: TypeEnvironment,
     owner: RecordType | ExceptionType | TraitType,
     type_params: tuple[str, ...],
-    span: SourceSpan,
-    *,
-    gated: bool,
 ) -> ConstructorSignature:
     """Return the signature of the constructor producing *owner*.
 
     *owner* applies its declaration to arguments over *type_params*; the
     fields -- an exception's including its bases' -- are read by *owner*'s
     declaration identity with those arguments substituted. A trait's fields
-    are its members; *gated* rejects a trait that cannot be constructed at *span*.
+    are its members.
     """
     if isinstance(owner, TraitType):
-        return trait_constructor_signature(env, owner, type_params, span, gated=gated)
+        return trait_constructor_signature(env, owner, type_params)
     table = env.type_table
     fields = (
         table.record_fields(owner)
@@ -78,6 +76,7 @@ def _constructor_signature_of_nominal(
         field_templates=tuple(fields.values()),
         field_zones=tuple(zone for _name, zone in table.field_kinds(owner)),
         field_has_default=tuple(flag for _name, flag in table.field_has_default(owner)),
+        field_schemes=(None,) * len(fields),
         result_template=owner,
         type_params=type_params,
     )
@@ -132,11 +131,8 @@ def constructor_signature_of(
     span: SourceSpan,
     *,
     spelling: str,
-    gated: bool = True,
 ) -> tuple[ConstructorRef, ConstructorSignature]:
     """Return *ctor_ref*, written *spelling*, with its type's parameters and its signature.
-
-    *gated* is as for :func:`_constructor_signature_of_nominal`.
 
     Scope owns the source spelling and identity; :func:`constructed_template`
     reads the constructed type from that identity.
@@ -144,7 +140,7 @@ def constructor_signature_of(
     template = constructed_template(env, ctor_ref)
     owner = _constructible_nominal(template.template, spelling, span)
     return replace(ctor_ref, type_params=template.type_params), _constructor_signature_of_nominal(
-        env, owner, template.type_params, span, gated=gated
+        env, owner, template.type_params
     )
 
 
@@ -186,7 +182,6 @@ def selected_constructor_signature(
     span: SourceSpan,
     *,
     type_vars: frozenset[str],
-    gated: bool = True,
 ) -> tuple[ConstructorRef, ConstructorSignature]:
     """Return the constructor *ctor_ref* that *ref* spells, and its signature.
 
@@ -202,11 +197,8 @@ def selected_constructor_signature(
             ctor_ref,
             span,
             spelling=render_qualified_name(ref.qualifier, ref.name),
-            gated=gated,
         )
-    return replace(ctor_ref, type_params=()), _constructor_signature_of_nominal(
-        env, member, (), span, gated=gated
-    )
+    return replace(ctor_ref, type_params=()), _constructor_signature_of_nominal(env, member, ())
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +248,17 @@ class ConstructorCheckCtx(Protocol):
         subject: str,
         error_subject: str,
     ) -> Type: ...
+
+    def _constrain_polymorphic_argument(
+        self,
+        template: Type,
+        scheme: MemberScheme,
+        variables: Mapping[str, Type],
+        arg_expr: Expr,
+        *,
+        subject: str,
+        error_subject: str,
+    ) -> None: ...
 
     def _instantiate_generic_constructor_value(
         self,
@@ -326,6 +329,7 @@ class ConstructorChecker:
         nominal type. For a constructor with a required field: instantiate to
         a FunctionType from expected FunctionType.
         """
+        self._reject_polymorphic_function_value(sig, span)
         result = self._ctx._instantiate_generic_constructor_value(
             type_params=ctor_ref.type_params,
             field_templates=sig.field_templates,
@@ -373,6 +377,25 @@ class ConstructorChecker:
         )
         return True
 
+    @staticmethod
+    def _reject_polymorphic_function_value(sig: ConstructorSignature, span: SourceSpan) -> None:
+        """Reject a constructor value that would take a polymorphic member as a parameter.
+
+        A function parameter has a monomorphic type, so a trait whose member has type
+        parameters or constraints of its own is built by a call that supplies it. A constructor
+        whose members all have defaults is no function and takes no member.
+        """
+        if all(sig.field_has_default):
+            return
+        for name, scheme in zip(sig.field_names, sig.field_schemes, strict=True):
+            if scheme is not None:
+                raise AglTypeError(
+                    f"Member '{name}' of trait '{sig.result_template.name}' has type parameters "
+                    "or constraints of its own, so the constructor cannot be used as a function "
+                    "value; call it with the members.",
+                    span=span,
+                )
+
     # --- Generic constructor type-apply as value (explicit type args) ---
 
     def _instantiate_constructor_value(
@@ -392,6 +415,7 @@ class ConstructorChecker:
         whose fields all have declared defaults, constructs that record
         immediately.
         """
+        self._reject_polymorphic_function_value(sig, span)
         subst = {
             p: self._ctx._env.resolve_type_expr(
                 ta, span=span, type_vars=self._ctx._current_type_vars
@@ -557,18 +581,42 @@ class ConstructorChecker:
         participants = tuple(
             expr for expr in bound_exprs.values() if not isinstance(expr, Placeholder)
         )
+        # A polymorphic member's argument is checked last, once the others have fixed the
+        # trait's parameters its scheme may mention.
+        in_order = (
+            *(kind for kind in field_kinds if sig.scheme_of(kind[0]) is None),
+            *(kind for kind in field_kinds if sig.scheme_of(kind[0]) is not None),
+        )
         try:
-            for field_name, _field_kind in field_kinds:
+            for field_name, _field_kind in in_order:
                 bound_expr = bound_exprs.get(field_name)
-                if bound_expr is None or isinstance(bound_expr, Placeholder):
+                if bound_expr is None:
                     continue
-                self._ctx._constrain_argument(
-                    fields_by_name[field_name],
-                    bound_expr,
-                    role=ConstraintRole.CONSTRUCTOR_FIELD,
-                    subject=field_name,
-                    error_subject=f"constructor '{owner_name}'",
-                )
+                scheme = sig.scheme_of(field_name)
+                if scheme is None:
+                    if not isinstance(bound_expr, Placeholder):
+                        self._ctx._constrain_argument(
+                            fields_by_name[field_name],
+                            bound_expr,
+                            role=ConstraintRole.CONSTRUCTOR_FIELD,
+                            subject=field_name,
+                            error_subject=f"constructor '{owner_name}'",
+                        )
+                elif isinstance(bound_expr, Placeholder) or hole_indices:
+                    raise AglTypeError(
+                        f"Member '{field_name}' of trait '{owner_name}' has type parameters or "
+                        "constraints of its own, so it cannot be part of a partial application.",
+                        span=bound_expr.span,
+                    )
+                else:
+                    self._ctx._constrain_polymorphic_argument(
+                        sig.field_templates[sig.field_names.index(field_name)],
+                        scheme,
+                        variables,
+                        bound_expr,
+                        subject=field_name,
+                        error_subject=f"constructor '{owner_name}'",
+                    )
         except AglTypeError as exc:
             framed = self._ctx._frame_generic_constraint_error(exc, participants)
             if framed is exc:
@@ -724,7 +772,7 @@ class ConstructorChecker:
                 "construct the exception directly (e.g. `Abort(message: ...)`).",
                 span=span,
             )
-        sig = _constructor_signature_of_nominal(self._ctx._env, owner, (), span, gated=True)
+        sig = _constructor_signature_of_nominal(self._ctx._env, owner, ())
         if sig.field_names and not all(sig.field_has_default):
             return self._contextualize_member_result(
                 FunctionType(params=sig.field_templates, result=owner), expected, span, owner.name
@@ -822,7 +870,7 @@ class ConstructorChecker:
         owner = self._ctx._zonk_constructor_owner(owner)
         fields, context_desc = self._constructor_fields_and_context(owner)
 
-        sig = _constructor_signature_of_nominal(self._ctx._env, owner, (), span, gated=True)
+        sig = _constructor_signature_of_nominal(self._ctx._env, owner, ())
         field_kinds = sig.field_kinds
 
         # Bind positional and named args to field names via the shared helper.

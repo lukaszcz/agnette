@@ -215,7 +215,7 @@ class TestPersistence:
             "trait Base[A]\ntrait Show[A] extends Base[A]\n  def show(x: A) -> text",
         ],
     )
-    def test_info_describes_a_trait_that_cannot_be_constructed(self, trait: str) -> None:
+    def test_info_describes_a_trait_whose_constructor_is_not_a_value(self, trait: str) -> None:
         s = open_session()
         assert s.eval_entry(trait).ok
 
@@ -224,6 +224,39 @@ class TestPersistence:
         assert info is not None
         assert "Show" in info
         assert not s.eval_entry("Show").ok
+
+    def test_info_renders_a_polymorphic_member_with_its_own_scheme(self) -> None:
+        s = open_session()
+        assert s.eval_entry("trait Show[A]\n  def show(x: A) -> text").ok
+        assert s.eval_entry("trait Fmt[A]\n  def fmt[B]{Show[B]}(x: A, y: B) -> B").ok
+
+        info = s.info_of("Fmt")
+
+        assert info is not None
+        assert "fmt: [B]{Show[B]}(A, B) -> B" in info
+
+    def test_info_renders_a_member_constrained_only_over_the_trait_parameters(self) -> None:
+        s = open_session()
+        assert s.eval_entry("trait Codec[A]\n  def enc{Decodable[A]}(x: A) -> text").ok
+
+        info = s.info_of("Codec")
+
+        assert info is not None
+        assert "enc: {Decodable[A]}(A) -> text" in info
+
+    def test_info_shows_the_constraint_block_of_a_def_and_a_trait_constructor(self) -> None:
+        s = open_session()
+        assert s.eval_entry("trait Show[A]\n  def show(x: A) -> text").ok
+        assert s.eval_entry("trait Pretty[A] extends Show[A]\n  def pretty(x: A) -> text").ok
+        assert s.eval_entry("def twice[A]{Show[A]}(x: A) -> text = show(x) ++ show(x)").ok
+
+        def_info = s.info_of("twice")
+        trait_info = s.info_of("Pretty")
+
+        assert def_info is not None
+        assert "[A]{Show[A]}(x: A)" in def_info
+        assert trait_info is not None
+        assert "{Show[A]}" in trait_info
 
     def test_info_shows_the_documentation_of_a_trait(self) -> None:
         s = open_session()
@@ -264,6 +297,38 @@ class TestPersistence:
         assert defaulted.ok, defaulted.diagnostics
         assert rebuilt.ok, rebuilt.diagnostics
         assert later.value == TextValue("7!")
+
+    def test_default_member_bodies_persist_and_survive_a_redefined_trait(self) -> None:
+        s = open_session()
+        declared = s.eval_entry(
+            "trait Show[A]\n  def show(x: A) -> text\n"
+            '  def twice(x: A) -> text = show(x) ++ "+" ++ show(x)'
+        )
+        built = s.eval_entry('let old = Show(show = fn(x: int) => "%{x}")')
+        redefined = s.eval_entry(
+            'trait Show[A]\n  def show(x: A) -> text\n  def twice(x: A) -> text = "new"'
+        )
+        fresh = s.eval_entry('let fresh = Show(show = fn(x: int) => "%{x}")')
+
+        assert declared.ok, declared.diagnostics
+        assert built.ok, built.diagnostics
+        assert redefined.ok, redefined.diagnostics
+        assert fresh.ok, fresh.diagnostics
+        assert s.eval_entry("old.twice(4)").value == TextValue("4+4")
+        assert s.eval_entry("fresh.twice(4)").value == TextValue("new")
+
+    def test_polymorphic_member_values_persist_across_entries(self) -> None:
+        s = open_session()
+        assert s.eval_entry("trait Reader[A]\n  def read[T]{Decodable[T]}(o: A, s: text) -> T").ok
+        assert s.eval_entry("def decode[T]{Decodable[T]}(o: int, s: text) -> T = parse(s)").ok
+        built = s.eval_entry("let r = Reader(read = decode)")
+        used = s.eval_entry('r.read::[int](0, "41") + 1')
+        later = s.eval_entry('def read-array(r: Reader[int]) -> array[int] = r.read(0, "[1, 2]")')
+
+        assert built.ok, built.diagnostics
+        assert used.value == IntValue(42)
+        assert later.ok, later.diagnostics
+        assert s.eval_entry("read-array(r)").value == ArrayValue([IntValue(1), IntValue(2)])
 
     def test_retained_user_trait_constrains_a_function_given_explicit_evidence(self) -> None:
         s = open_session()

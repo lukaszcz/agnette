@@ -339,6 +339,19 @@ class ProgramAliasResolution:
 
 @_pickles_by_name
 @dataclass(frozen=True, slots=True)
+class MemberScheme(_Record):
+    """What a trait member quantifies beside its trait's parameters.
+
+    ``type_params`` — the member's own type parameters.
+    ``constraints`` — the member's own constraint entries, after its trait's own.
+    """
+
+    type_params: tuple[str, ...]
+    constraints: tuple[ConstraintSpec, ...]
+
+
+@_pickles_by_name
+@dataclass(frozen=True, slots=True)
 class ConstructorSignature(_Record):
     """Signature for one record, exception or trait constructor.
 
@@ -348,6 +361,9 @@ class ConstructorSignature(_Record):
                           generic types).
     ``field_zones``     — each field's argument zone.
     ``field_has_default`` — whether each field has a declared default.
+    ``field_schemes``   — each field's :class:`MemberScheme`, ``None`` unless it is a trait
+                          member with type parameters or constraints of its own; such a
+                          field's template mentions those parameters.
     ``result_template`` — the constructed nominal (may contain TypeVarType).
     ``type_params``     — type-parameter names for instantiation.
     ``constraints``     — obligations the constructed value carries over
@@ -358,6 +374,7 @@ class ConstructorSignature(_Record):
     field_templates: tuple[Type, ...]
     field_zones: tuple[ParamZone, ...]
     field_has_default: tuple[bool, ...]
+    field_schemes: tuple[MemberScheme | None, ...]
     result_template: RecordType | ExceptionType | TraitType
     type_params: tuple[str, ...]
     constraints: tuple[ConstraintSpec, ...] = ()
@@ -366,6 +383,10 @@ class ConstructorSignature(_Record):
     def field_kinds(self) -> tuple[tuple[str, ParamZone], ...]:
         """The ``(field name, zone)`` pairs in field order."""
         return tuple(zip(self.field_names, self.field_zones, strict=True))
+
+    def scheme_of(self, name: str) -> MemberScheme | None:
+        """The scheme of field *name*, ``None`` for a monomorphic one."""
+        return self.field_schemes[self.field_names.index(name)]
 
 
 class OwnerMember(NamedTuple):
@@ -575,6 +596,11 @@ class CheckedModule(_Record):
         The module's static reference summaries: each non-builtin ``def`` and
         each static ``let``/``var`` → the references it makes directly
         (``typecheck/references.py``).
+    ``member_evidence_bases``
+        Maps the argument of a trait member with constraints of its own → the
+        constraint-block entry its own evidence starts at: the size of the
+        block the argument was checked under, which the argument's own
+        entries extend. Lowering numbers that evidence from here.
     ``program_config_targets``
         Resolved ``@config`` targets, keyed by each entry's key expression node
         id. Lowering reads this instead of re-resolving
@@ -604,6 +630,7 @@ class CheckedModule(_Record):
     explicit_builtin_targets: dict[int, Type] = field(default_factory=dict)
     program_config_targets: dict[int, HostParamKey] = field(default_factory=dict)
     evidence: dict[int, tuple[EvidenceTerm, ...]] = field(default_factory=dict)
+    member_evidence_bases: dict[int, int] = field(default_factory=dict)
     declaration_references: dict[DeclarationKey, References] = field(default_factory=dict)
     binding_references: dict[StaticBindingKey, References] = field(default_factory=dict)
     interface: ModuleTypeInterface = _UNMATERIALIZED_INTERFACE
@@ -1009,6 +1036,7 @@ class CheckedModuleImage(_Record):
     explicit_builtin_targets: dict[int, Type]
     program_config_targets: dict[int, HostParamKey]
     evidence: dict[int, tuple[EvidenceTerm, ...]]
+    member_evidence_bases: dict[int, int]
     declaration_references: dict[DeclarationKey, References]
     binding_references: dict[StaticBindingKey, References]
 

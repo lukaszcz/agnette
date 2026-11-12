@@ -39,7 +39,7 @@ The checker raises ``AglTypeError`` on the first error (first-error abort).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol, assert_never, cast
@@ -131,6 +131,7 @@ from agnette.agl.semantics.types import (
     UnitType,
     contains_inference_var,
     free_type_vars,
+    fresh_type_var,
     iter_type,
     match_nominal_owner_template,
     reroot_type,
@@ -246,6 +247,7 @@ from agnette.agl.typecheck.env import (
     CheckedModule,
     ConstructorSignature,
     FunctionSignature,
+    MemberScheme,
     ParamSpec,
     PartialCallSpec,
     TypeEnvironment,
@@ -1100,12 +1102,15 @@ class _Checker:
         self._evidence: dict[int, tuple[EvidenceTerm, ...]] = {}
         # The terms recorded so far per occurrence by slot (``_record_evidence``).
         self._evidence_slots: dict[int, dict[int, EvidenceTerm]] = {}
+        # The first entry of a polymorphic member argument's own evidence, by argument node.
+        self._member_evidence_bases: dict[int, int] = {}
         # The ``::{…}`` entries being applied, by the occurrence nodes registering their goals.
         self._explicit_evidence: dict[int, _ExplicitEvidence] = {}
         self._warnings: list[Diagnostic] = []
         # Type variables currently in scope (non-empty inside a generic def body).
         self._current_type_vars: frozenset[str] = frozenset()
         # The enclosing def's constraint block, empty outside a bounded body.
+        self._current_constraints: tuple[ConstraintSpec, ...] = ()
         self._current_givens: Givens = NO_GIVENS
         self._cast_specs: dict[int, CastSpec] = {}
         # A built-in call's explicit ``::[T]`` type argument, keyed by Call.node_id.
@@ -1531,14 +1536,9 @@ class _Checker:
         """
         if node.is_builtin:
             return
-        # Save and update current type vars for this def's scope. A non-generic
-        # def resets the set to empty (defs never nest, but this stays correct
+        # A non-generic def resets the scope to empty (defs never nest, but this stays correct
         # regardless): the body's annotations see exactly this def's type vars.
-        old_type_vars = self._current_type_vars
-        old_givens = self._current_givens
-        self._current_type_vars = frozenset(sig.type_params)
-        self._current_givens = givens_of(sig.constraints, self._env.type_table)
-        try:
+        with self._declaration_scope(sig.type_params, sig.constraints):
             self._bind_named_constraints(node, sig)
             # Bind params in the env.
             for p, spec in zip(node.params, sig.params):
@@ -1558,9 +1558,24 @@ class _Checker:
                 )
             if not node.is_synthetic and not isinstance(body_type, BottomType):
                 self._assert_assignable_from(body_type, sig.result, node.span, body)
+
+    @contextmanager
+    def _declaration_scope(
+        self, type_vars: Iterable[str], constraints: tuple[ConstraintSpec, ...]
+    ) -> Iterator[None]:
+        """Check code under the rigid type variables *type_vars* and constraint block *constraints*.
+
+        The block's entries, with their supertraits, are the givens; an entry's index is the
+        one its evidence is recorded under.
+        """
+        saved = (self._current_type_vars, self._current_constraints, self._current_givens)
+        self._current_type_vars = frozenset(type_vars)
+        self._current_constraints = constraints
+        self._current_givens = givens_of(constraints, self._env.type_table)
+        try:
+            yield
         finally:
-            self._current_type_vars = old_type_vars
-            self._current_givens = old_givens
+            self._current_type_vars, self._current_constraints, self._current_givens = saved
 
     def _bind_named_constraints(self, node: FuncDef, sig: FunctionSignature) -> None:
         """Type each named constraint entry of *node* as a value of its trait."""
@@ -1693,35 +1708,30 @@ class _Checker:
     ) -> Type:
         """Infer disposable evidence for one provisional component result."""
         self._candidate = CandidateBody(session, node.node_id)
-        old_type_vars = self._current_type_vars
-        old_givens = self._current_givens
-        self._current_type_vars = frozenset(signature.type_params)
-        self._current_givens = givens_of(signature.constraints, self._env.type_table)
         try:
-            self._bind_named_constraints(node, signature)
-            for param, spec in zip(node.params, signature.params, strict=True):
-                self._env.set_binding_type(param.node_id, spec.type)
-            try:
-                with self._return_context(None) as collected:
-                    body_type = self._check_expr(body, expected=None)
-                result = self._unify_branch_types(
-                    [*collected, body_type],
-                    node.span,
-                    "Function return",
-                    engine=session.engine,
-                )
-            except _CandidateEvidenceError as exc:
-                raise AglTypeError(
-                    f"Cannot infer return type of function '{node.name}': return values have "
-                    "incompatible types. Add a return type annotation.",
-                    span=node.span,
-                    related=exc.related,
-                ) from exc
-            session.evidence.append(body.span)
-            return result
+            with self._declaration_scope(signature.type_params, signature.constraints):
+                self._bind_named_constraints(node, signature)
+                for param, spec in zip(node.params, signature.params, strict=True):
+                    self._env.set_binding_type(param.node_id, spec.type)
+                try:
+                    with self._return_context(None) as collected:
+                        body_type = self._check_expr(body, expected=None)
+                    result = self._unify_branch_types(
+                        [*collected, body_type],
+                        node.span,
+                        "Function return",
+                        engine=session.engine,
+                    )
+                except _CandidateEvidenceError as exc:
+                    raise AglTypeError(
+                        f"Cannot infer return type of function '{node.name}': return values "
+                        "have incompatible types. Add a return type annotation.",
+                        span=node.span,
+                        related=exc.related,
+                    ) from exc
+                session.evidence.append(body.span)
+                return result
         finally:
-            self._current_type_vars = old_type_vars
-            self._current_givens = old_givens
             self._candidate = None
 
     def _reject_undecodable_boundary_type(self, typ: Type, span: SourceSpan) -> None:
@@ -2815,6 +2825,78 @@ class _Checker:
             self._assert_assignable_from(argument_type, slot_type, arg_expr.span, arg_expr)
         return argument_type
 
+    def _constrain_polymorphic_argument(
+        self,
+        template: Type,
+        scheme: MemberScheme,
+        variables: Mapping[str, Type],
+        arg_expr: Expr,
+        *,
+        subject: str,
+        error_subject: str,
+    ) -> None:
+        """Check the argument of a trait member with type parameters or constraints of its own.
+
+        The argument must be a lambda or a declared-function reference, possibly applied to
+        type arguments or evidence, so that it can be given the member's evidence at each
+        call. It is checked with the member's type parameters rigid, renamed apart from those
+        in scope and from the free variables of the trait's arguments, and its constraints added
+        to the givens; they must not leak into the trait's own arguments. *template* is the
+        member's type over the trait's parameters, which *variables* instantiates in the same
+        substitution that renames the member's own parameters, so none is captured.
+        """
+        if not self._is_function_literal_or_reference(arg_expr):
+            raise AglTypeError(
+                f"The argument for member '{subject}' of {error_subject} must be a lambda or a "
+                "function reference, as the member has type parameters or constraints of its "
+                "own.",
+                span=arg_expr.span,
+            )
+        engine = self._active_inference_engine()
+        taken = self._current_type_vars.union(
+            *(free_type_vars(engine.zonk(arg)) for arg in variables.values())
+        )
+        skolems = {name: TypeVarType(fresh_type_var(name, taken)) for name in scheme.type_params}
+        instance = {**variables, **skolems}
+        own = tuple(spec.substituted(instance) for spec in scheme.constraints)
+        rigid = {skolem.name for skolem in skolems.values()}
+        self._record_side_table_addition(
+            "member_evidence_bases", self._member_evidence_bases, arg_expr.node_id
+        )
+        self._member_evidence_bases[arg_expr.node_id] = len(self._current_constraints)
+        with self._declaration_scope(
+            (*self._current_type_vars, *rigid), (*self._current_constraints, *own)
+        ):
+            self._constrain_argument(
+                substitute(template, instance),
+                arg_expr,
+                role=ConstraintRole.CONSTRUCTOR_FIELD,
+                subject=subject,
+                error_subject=error_subject,
+            )
+        if any(rigid & free_type_vars(engine.zonk(arg)) for arg in variables.values()):
+            raise AglTypeError(
+                f"A type parameter of member '{subject}' escapes into the type arguments of "
+                f"{error_subject}.",
+                span=arg_expr.span,
+            )
+
+    def _is_function_literal_or_reference(self, expr: Expr) -> bool:
+        """Whether *expr* is a lambda or a reference to a declared function, applied or not."""
+        match expr:
+            case Lambda():
+                return True
+            case TypeApply(expr=inner) | EvidenceApply(expr=inner):
+                return self._is_function_literal_or_reference(inner)
+            case VarRef():
+                binding = self._binding_for(expr.node_id)
+                return (
+                    self._constructor_ref_for(expr.node_id) is None
+                    and binding.kind is BinderKind.function_binding
+                )
+            case _:
+                return False
+
     def _instantiate_generic_constructor_value(
         self,
         *,
@@ -3163,6 +3245,7 @@ class _Checker:
             ("method_selections", self._method_selections),
             ("evidence", self._evidence),
             ("evidence_slots", self._evidence_slots),
+            ("member_evidence_bases", self._member_evidence_bases),
             ("cast_specs", self._cast_specs),
             ("explicit_builtin_targets", self._explicit_builtin_targets),
         ):
@@ -6853,6 +6936,7 @@ class _Checker:
             resolved=self._resolved,
             node_types=self._node_types,
             evidence=self._evidence,
+            member_evidence_bases=self._member_evidence_bases,
             warnings=tuple(warnings),
             type_env=self._env,
             function_signatures=self._env.all_function_signatures(),

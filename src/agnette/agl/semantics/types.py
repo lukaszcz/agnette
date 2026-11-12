@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import enum as _enum
 from collections import OrderedDict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import count
 from threading import Lock
@@ -881,6 +881,13 @@ def is_assignable(value_type: Type, target_type: Type) -> bool:
 def free_type_vars(t: Type) -> frozenset[str]:
     """Collect free rigid source type-variable names in *t*."""
     return frozenset(node.name for node in iter_type(t) if isinstance(node, TypeVarType))
+
+
+def fresh_type_var(name: str, taken: Collection[str]) -> str:
+    """Return *name*, primed until it is not among the *taken* type-variable names."""
+    while name in taken:
+        name += "'"
+    return name
 
 
 @overload

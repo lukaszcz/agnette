@@ -1,0 +1,6 @@
+trait Reader[A]
+  def pick[B](owner: A, left: B) -> B
+
+def chooser[B]() -> (int, B) -> B = fn(owner: int, left: B) => left
+
+def build() -> Reader[int] = Reader(pick = chooser())

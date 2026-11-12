@@ -81,6 +81,10 @@ class ConstraintSpec:
     trait: TraitType
     name: str | None = None
 
+    def substituted(self, substitution: Mapping[str, Type]) -> ConstraintSpec:
+        """This entry with *substitution* applied to its trait's arguments."""
+        return ConstraintSpec(substitute(self.trait, substitution), self.name)
+
 
 @dataclass(frozen=True, slots=True)
 class Given:

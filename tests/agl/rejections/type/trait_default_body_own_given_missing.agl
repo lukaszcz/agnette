@@ -1,0 +1,3 @@
+trait Show[A]
+  def show(x: A) -> text
+  def widen[B](x: A, y: B) -> text = show(y)

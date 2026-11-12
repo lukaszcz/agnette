@@ -1,0 +1,3 @@
+trait Show[A]
+  def show(x: A) -> text
+  def count(x: A) -> text = 1

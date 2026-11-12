@@ -1,2 +1,0 @@
-trait Show[A]
-  def show(x: A) -> text = "?"

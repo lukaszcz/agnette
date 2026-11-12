@@ -47,6 +47,7 @@ from agnette.agl.semantics.types import (
     contains_inference_var,
     contains_type_var,
     free_type_vars,
+    fresh_type_var,
     is_assignable,
     is_scalar_json_shaped,
     iter_type,
@@ -1488,3 +1489,13 @@ class TestNominalEquality:
         f1 = FunctionType(params=(IntType(),), result=TextType())
         f2 = FunctionType(params=(TextType(),), result=TextType())
         assert f1 != f2
+
+
+@pytest.mark.parametrize(
+    ("taken", "expected"),
+    [((), "T"), (("U",), "T"), (("T",), "T'"), (("T", "T'", "U"), "T''")],
+)
+def test_fresh_type_var_primes_a_name_until_it_is_free(
+    taken: tuple[str, ...], expected: str
+) -> None:
+    assert fresh_type_var("T", taken) == expected

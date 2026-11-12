@@ -1,0 +1,3 @@
+trait Show[A]
+  def show(x: A) -> text
+  def decode(x: A, source: text) -> A = parse(source)

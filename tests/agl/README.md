@@ -43,7 +43,7 @@ runs a program under a scenario and asserts its expectations.
 | `sessions/` | Agent sessions and their native operations |
 | `stdlib/` | Standard-library modules and builtin methods |
 | `templates/`, `text/` | Interpolation, concatenation, escapes |
-| `traits/` | Trait declarations, members and values, and builtin traits: constraint spellings, `hiding`, construction, member calls |
+| `traits/` | Trait declarations, members and values, and builtin traits: constraint spellings, `hiding`, construction, member calls, default member bodies, polymorphic members |
 | `types/` | Records, enums, `json`, `array`, `dict` |
 | `values/` | `std/value::parse`/`try-parse`, `ValueParseError` |
 

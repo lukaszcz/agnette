@@ -60,7 +60,7 @@ applications of one trait (`extends Base[A], Base[B]`) is an error, whereas a
 supertrait without members may appear at several applications. `@doc`,
 `@arg-pos`, `@arg-std`, `@arg-named`, `@exempts` and `@shell-quoted` apply to a
 member as to any `def`; `@param` and `@extern-name` do not. A `builtin trait`
-declares no members, and a member cannot have a default body.
+declares no members. A member may have a [default body](#default-bodies).
 
 A member name is also injected bare wherever its trait is reached: declared
 in the scope, imported (`import k::Show`, `import k::*`), brought by `use`, or
@@ -107,8 +107,9 @@ application. An alias of a trait constructs like a record alias
 (`Show[int]::Show(…)`) supplies the type arguments exactly as for a record, so it
 admits no further ones. A trait without members is built by `Marker()` or the bare
 `Marker`. A trait constructor is never a pattern or an `is` candidate. A
-built-in trait has no constructor. A trait whose members have their own type
-parameters or constraints cannot be constructed. The constructor of a trait with
+built-in trait has no constructor. A member omitted from a construction takes its
+[default body](#default-bodies), and one with type parameters or constraints of its
+own is supplied as [described below](#polymorphic-members). The constructor of a trait with
 supertraits takes the evidence of each, as a constraint on the constructor:
 from the enclosing declaration's givens, or by hand,
 `Greeter::{named-int()}(greet = …)`. The constructor *value* (the bare name, or its
@@ -122,6 +123,54 @@ without a call is an ordinary function value of the member's full parameter list
 that keeps `s`, and `s.m(1, ?)` a partial application of it. A member with
 constraints of its own takes them as `s.m::{…}(…)`, whose entries supply only
 those: `s` is the member's trait entry.
+
+### Default bodies
+
+```agl
+trait Show[A]
+  def show(x: A) -> text
+  def show-twice(x: A, sep: text = "|") -> text = show(x) ++ sep ++ show(x)
+
+def bracket(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
+
+program def main() -> unit = print(bracket("<").show-twice(1))
+```
+
+A member declared with `= body` has a default body. The body is checked once, with
+the trait itself as a given, so it calls the trait's members, including those with
+defaults, through that given. It may use the member's own type parameters and
+constraints, and must have the declared result type. A construction may omit the
+member, which then runs the default body on the value being built, or supply its
+own function. Parameter defaults of the member are unaffected: they apply at each
+call. Omitting a member without a default body is an error. The body is a
+function of the module that declares the trait, so it sees that module's bindings
+wherever the trait is constructed.
+
+### Polymorphic members
+
+```agl
+trait Reader[A]
+  def read[T]{Decodable[T]}(owner: A, source: text) -> T
+
+def decode-source[T]{Decodable[T]}(owner: int, source: text) -> T = parse(source)
+
+def by-reference() -> Reader[int] = Reader(read = decode-source)
+def by-lambda() -> Reader[int] = Reader(read = fn(owner, source) => parse(source))
+```
+
+The argument for a member with its own type parameters or constraints is checked
+against the member's declared scheme: its type parameters are rigid, so the
+argument must work for every type, and its constraints are givens, so the argument
+may use them. It must be a lambda or a reference to a declared or built-in function
+(`put = print`), which may be applied to type arguments or evidence (`dump-as::[int]`),
+not an arbitrary expression. The member then takes its own evidence at each call, supplied by the
+caller as for any constraint (`r.read::[int](0, "41")`), and the argument reads
+it there. Its type parameters cannot appear in the trait's own arguments, and are
+not in scope inside the argument expression: annotate its parameters with other
+types, or leave them unannotated. A
+constructor with such a member is not a function value (`Reader::[int]`, or the
+bare name where a function is expected), and the member cannot be given or left to a
+partial application (`Reader(read = ?)`).
 
 A trait value is an opaque handle: it renders as `<Show>` wherever it occurs,
 type arguments erased, `copy` and `shallow-copy` return it as is, and it has no

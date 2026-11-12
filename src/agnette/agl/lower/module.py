@@ -36,6 +36,7 @@ class LoweredModule:
     declarations: dict[int, SymbolId]
     function_symbols: dict[int, SymbolId]
     function_ids: dict[int, FunctionId]
+    default_body_ids: dict[int, FunctionId]
     defaults: dict[BuiltinVarKey | str, IrExpr]
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]]
     resources: tuple[tuple[Path | None, str | None, Path], ...]
@@ -49,6 +50,7 @@ class LoweredModule:
         link.decl_to_sym.update(self.declarations)
         link.fn_node_to_sym.update(self.function_symbols)
         link.fn_node_to_id.update(self.function_ids)
+        link.default_body_ids.update(self.default_body_ids)
         link.field_defaults.update(self.field_defaults)
 
 
@@ -88,6 +90,7 @@ def capture(
         {nid: sid for nid, sid in link.decl_to_sym.items() if sid in symbols},
         {nid: sid for nid, sid in link.fn_node_to_sym.items() if sid in symbols},
         {nid: fid for nid, fid in link.fn_node_to_id.items() if fid in functions},
+        {nid: fid for nid, fid in link.default_body_ids.items() if fid in functions},
         defaults,
         program_configs,
         resources,

@@ -1,0 +1,14 @@
+# A member without a default body may have a parameter default reading its own named
+# constraint entry, whether or not the member is used.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Fmt[A]
+  def tagged[B]{s: Show[B]}(x: A, y: B, z: text = s.show(y)) -> text
+
+def int-show() -> Show[int] = Show(show = fn(x: int) => "#%{x}")
+
+program def main() -> unit =
+  let f = Fmt::[int](tagged = fn(x, y, z) => z ++ "/%{x}")
+  print(f.tagged::{int-show()}(1, 5))
+  print(f.tagged::{int-show()}(1, 5, "explicit"))

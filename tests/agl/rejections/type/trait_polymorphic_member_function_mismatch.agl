@@ -1,0 +1,6 @@
+trait Reader[A]
+  def pick[B](owner: A, left: B) -> B
+
+def pick-text(owner: int, left: text) -> text = left
+
+def build() -> Reader[int] = Reader(pick = pick-text)

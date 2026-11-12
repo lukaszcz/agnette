@@ -1,0 +1,23 @@
+# A trait declared in another module carries its default bodies, lowered once in that module:
+# a value built here omits them, or overrides them with polymorphic members of its own.
+import kit
+
+def text-shower() -> kit::Show[text] = kit::Show(show = fn(x: text) => "<" ++ x ++ ">")
+
+def override-with() -> kit::Show[int] =
+  kit::Show(
+    show = fn(x: int) => "o%{x}",
+    show-with = fn(x, extra) => "custom:" ++ kit::show(extra),
+  )
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "inherited" =>
+        print(text-shower().show-twice("a"))
+        print(kit::int-shower("k=").show-twice(1))
+    | mode == "own-evidence" =>
+        print(text-shower().show-with::{kit::int-shower("e=")}("a", 2))
+    | else =>
+        let s = override-with()
+        print(s.show-twice(3))
+        print(s.show-with::{text-shower()}(4, "b"))

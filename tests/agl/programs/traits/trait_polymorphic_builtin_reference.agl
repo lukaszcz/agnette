@@ -1,0 +1,16 @@
+# A built-in function reference is a polymorphic member's argument like a declared function's.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Sink[A]
+  def put[B](y: B) -> unit
+
+trait ShowSink[A]
+  def put[B]{Show[B]}(y: B) -> unit
+
+program def main() -> unit =
+  let plain = Sink::[int](put = print)
+  plain.put("plain")
+  plain.put(1)
+  let shown = ShowSink::[int](put = print)
+  shown.put::{Show(show = fn(x: int) => "unused")}(2)

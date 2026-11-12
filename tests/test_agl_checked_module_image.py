@@ -180,6 +180,13 @@ record Plain
   id: int
 """
 
+_TRAITS_SRC = """\
+trait Wrap[A]
+  def wrap[T](owner: A, item: T) -> T
+
+def wrapped() -> Wrap[int] = Wrap(wrap = fn(owner, item) => item)
+"""
+
 _ENTRY_SRC = """\
 import lib_generics::*
 import lib_opaque::*
@@ -190,6 +197,7 @@ import lib_extern::*
 import lib_methods::*
 import lib_candidate_consumer::*
 import lib_static_let::*
+import lib_traits::*
 
 def summarize() -> int =
   let box = make-box(3)
@@ -217,6 +225,7 @@ _MODULES = {
     "lib_candidate_callee": _CANDIDATE_CALLEE_SRC,
     "lib_candidate_consumer": _CANDIDATE_CONSUMER_SRC,
     "lib_static_let": _STATIC_LET_SRC,
+    "lib_traits": _TRAITS_SRC,
 }
 
 

@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {"name": "inherited_defaults", "params": {"mode": "inherited"},
+     "module_roots": ["program_modules/traits/trait_defaults"],
+     "expect": {"stdout": "<a>/<a>\nk=1/k=1\n"}},
+    {"name": "default_with_own_evidence", "params": {"mode": "own-evidence"},
+     "module_roots": ["program_modules/traits/trait_defaults"],
+     "expect": {"stdout": "<a>/e=2\n"}},
+    {"name": "overridden_with_a_polymorphic_member", "params": {"mode": "override"},
+     "module_roots": ["program_modules/traits/trait_defaults"],
+     "expect": {"stdout": "o3/o3\ncustom:<b>\n"}}
+  ]
+}

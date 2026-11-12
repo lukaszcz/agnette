@@ -1,0 +1,16 @@
+{
+  "scenarios": [
+    {"name": "inherited_default", "params": {"mode": "inherited"},
+     "expect": {"stdout": "<1|<1\n<2/<2\n<3, <3\n"}},
+    {"name": "overridden_default", "params": {"mode": "overridden"},
+     "expect": {"stdout": "<1\ntwice:<2/\ntwice:<3|\n"}},
+    {"name": "default_calls_other_members", "params": {"mode": "calls-other-members"},
+     "expect": {"stdout": "#1#2#3\n@4@5\n\n"}},
+    {"name": "recursive_default", "params": {"mode": "recursive"},
+     "expect": {"stdout": "13\n10\ncounter\n16\ndoubling\n"}},
+    {"name": "default_as_function_value", "params": {"mode": "function-values"},
+     "expect": {"stdout": "[1+[1\n[\"[1|[1\", \"[2|[2\"]\n[7=[7\n"}},
+    {"name": "default_through_containers_and_copy", "params": {"mode": "fields"},
+     "expect": {"stdout": "(8|(8\n(9;(9\n<Show>\n"}}
+  ]
+}

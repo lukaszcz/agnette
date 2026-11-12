@@ -1,0 +1,8 @@
+let separator = "/"
+
+trait Show[A]
+  def show(x: A) -> text
+  def show-twice(x: A) -> text = show(x) ++ separator ++ show(x)
+  def show-with[B]{Show[B]}(x: A, extra: B) -> text = show(x) ++ separator ++ show(extra)
+
+def int-shower(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")

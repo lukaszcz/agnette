@@ -14,15 +14,22 @@ from agnette.agl.semantics.type_table import (
     TraitMember,
     TypeTable,
 )
-from agnette.agl.semantics.types import FunctionType, TraitType, Type, TypeVarType, substitute
+from agnette.agl.semantics.types import (
+    FunctionType,
+    TraitType,
+    TypeVarType,
+    free_type_vars,
+    fresh_type_var,
+    substitute,
+)
 from agnette.agl.syntax.nodes import FuncDef, scope_names, static_trait_items
 from agnette.agl.syntax.nodes import TraitDef as TraitDeclaration
-from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.typecheck.builder import reject_builtin_type_name
 from agnette.agl.typecheck.env import (
     AglTypeError,
     ConstructorSignature,
     FunctionSignature,
+    MemberScheme,
     ParamSpec,
     TypeEnvironment,
 )
@@ -63,8 +70,7 @@ def register_trait_members(
 ) -> None:
     """Resolve *trait*'s member signatures into *records* and its registered members.
 
-    A member cannot have a default body, so one is rejected, nor can it be named
-    after a built-in type.
+    A member cannot be named after a built-in type.
     """
     shell = env.type_table.trait_named((mid, scope_names(trait.scope_path), trait.name))
     assert shell is not None
@@ -72,8 +78,6 @@ def register_trait_members(
     for node in trait.members:
         reject_builtin_type_name(node, "trait member")
         signature, member = resolve_trait_member_header(env, shell, node, attributes=attributes)
-        if member.has_default_body:
-            raise AglTypeError("A trait member cannot have a default body.", span=node.span)
         records[node.node_id] = declared_signature_record(
             mid, node, signature, trait.member_scope_path
         )
@@ -123,45 +127,23 @@ def prepare_module_trait_members(
         reject_member_name_clashes(mid, trait, env.type_table)
 
 
-def reject_unconstructible_trait(env: TypeEnvironment, trait: TraitDef, span: SourceSpan) -> None:
-    """Reject, at *span*, constructing *trait* when a member forbids it.
-
-    A member with its own type parameters or constraints does.
-    """
-    for member in trait.members:
-        signature = env.member_signature(member)
-        if len(signature.type_params) > len(trait.type_params) or len(signature.constraints) > 1:
-            raise AglTypeError(
-                f"Member '{member.name}' of trait '{trait.name}' has its own type parameters "
-                "or constraints, so the trait cannot be constructed.",
-                span=span,
-            )
-
-
 def trait_constructor_signature(
-    env: TypeEnvironment,
-    owner: TraitType,
-    type_params: tuple[str, ...],
-    span: SourceSpan,
-    *,
-    gated: bool = True,
+    env: TypeEnvironment, owner: TraitType, type_params: tuple[str, ...]
 ) -> ConstructorSignature:
     """Return the constructor of *owner*, a trait applied over *type_params*.
 
     Each member is a named-only field whose type is the member's function type at *owner*'s
-    arguments; a supertrait is a constraint. When *gated*, a trait that cannot be constructed
-    is rejected at *span*; a description of the trait passes ``gated=False``.
+    arguments, optional when it has a default body; a supertrait is a constraint.
     """
     trait = env.type_table.traits_by_id()[owner.decl_id]
     arguments = dict(zip(trait.type_params, owner.type_args, strict=True))
-    if gated:
-        reject_unconstructible_trait(env, trait, span)
-    members = trait_member_types(env, owner)
+    fields = trait_member_fields(env, owner)
     return ConstructorSignature(
-        field_names=tuple(members),
-        field_templates=tuple(members.values()),
-        field_zones=(ParamZone.NAMED_ONLY,) * len(members),
-        field_has_default=(False,) * len(members),
+        field_names=tuple(fields),
+        field_templates=tuple(typ for typ, _scheme in fields.values()),
+        field_zones=(ParamZone.NAMED_ONLY,) * len(fields),
+        field_has_default=tuple(member.has_default_body for member in trait.members),
+        field_schemes=tuple(scheme for _typ, scheme in fields.values()),
         result_template=owner,
         type_params=type_params,
         constraints=tuple(
@@ -171,14 +153,33 @@ def trait_constructor_signature(
     )
 
 
-def trait_member_types(env: TypeEnvironment, owner: TraitType) -> dict[str, Type]:
-    """Return the function type of each member of the trait *owner* applies, by name."""
+def trait_member_fields(
+    env: TypeEnvironment, owner: TraitType
+) -> dict[str, tuple[FunctionType, MemberScheme | None]]:
+    """Return each member of the trait *owner* applies, by name, as a constructor field.
+
+    A field is the member's function type and, if the member has type parameters or
+    constraints of its own, its scheme. Those parameters are renamed apart from the free
+    type variables of *owner*, so they stay distinct from the type arguments substituted
+    for the trait's own.
+    """
     trait = env.type_table.traits_by_id()[owner.decl_id]
     arguments = dict(zip(trait.type_params, owner.type_args, strict=True))
-    return {
-        member.name: substitute(env.member_signature(member).value_type, arguments)
-        for member in trait.members
-    }
+    taken = free_type_vars(owner)
+    fields: dict[str, tuple[FunctionType, MemberScheme | None]] = {}
+    for member in trait.members:
+        signature = env.member_signature(member)
+        own = signature.type_params[len(trait.type_params) :]
+        renamed = {name: TypeVarType(fresh_type_var(name, taken)) for name in own}
+        substitution = {**arguments, **renamed}
+        constraints = tuple(spec.substituted(substitution) for spec in signature.constraints[1:])
+        fields[member.name] = (
+            substitute(signature.value_type, substitution),
+            MemberScheme(tuple(var.name for var in renamed.values()), constraints)
+            if own or constraints
+            else None,
+        )
+    return fields
 
 
 def trait_member_method(

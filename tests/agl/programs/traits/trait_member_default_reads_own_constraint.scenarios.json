@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "parameter_default_reads_own_constraint_entry",
+     "expect": {"stdout": "#5/1\nexplicit/1\n"}}
+  ]
+}
