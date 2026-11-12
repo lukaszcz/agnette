@@ -1,9 +1,10 @@
 # Traits
 
 A trait names a capability a type may provide. A trait declaration introduces a
-name in the type namespace. A trait has no members and no instances, so a
-declared trait is named only in `extends` entries and in constraint blocks.
-Constraint blocks resolve their entries to traits by scope.
+name in the type namespace and may declare members: function signatures the
+capability provides. No instance of a trait can be declared, so a member call
+has no implementation to run and is rejected. Constraint blocks resolve their entries
+to traits by scope.
 
 ## Declarations
 
@@ -20,10 +21,10 @@ end Kit
 trait Kit::Weighed[A]
 ```
 
-A trait takes a mandatory, non-empty type-parameter list and an optional
+A trait takes a mandatory, non-empty type-parameter list, an optional
 `extends` list of distinct trait applications, each mentioning one of the
-trait's own type parameters. A trait has no member block, and `instance` declarations are a
-syntax error. `trait` and `instance` are [reserved words](lexical-structure.md#keywords).
+trait's own type parameters, and an optional member block. `instance`
+declarations are a syntax error. `trait` and `instance` are [reserved words](lexical-structure.md#keywords).
 
 A trait shares its type namespace with records, enums, exceptions, and type
 aliases, so it is declared, exported, imported (`import … hiding`, `use`),
@@ -32,6 +33,51 @@ error. `@doc` is the only attribute a trait accepts. A trait opens a
 same-named scope that holds scoped functions (`def Show::describe(x: int) -> text`
 declares an ordinary function reached as `Show::describe`). A method
 declaration under a trait (`def Show::describe(self)`) is an error.
+
+## Members
+
+```agl
+trait Show[A]
+  @doc("Renders a value.")
+  def show(x: A) -> text
+  def join[B](x: A, sep: B) -> text
+```
+
+A member is a `def` signature in an indented block under the trait. It is
+declared at `Trait::member` and takes its own type parameters and constraint
+block beside the trait's; its own type parameters must differ from the trait's,
+and its name must be neither a built-in call name such as `render` nor a
+built-in type name such as `int` or `text`. Every parameter
+and the return type must be annotated, except a leading `self`, which is the
+trait's first type parameter; an explicit `self` annotation must equal it, and
+`self` takes no default. Parameter defaults are checked against their parameter
+types. A constraint another entry of the member, or the trait itself, provides
+as a supertrait is redundant; an entry that itself provides the trait as a
+supertrait is not. A member's name must differ from its siblings' and from every
+member of its supertraits, and a trait's supertraits must not declare members of
+the same name. One member reached along several supertrait paths at the same
+application is a single member; a trait that inherits members from two different
+applications of one trait (`extends Base[A], Base[B]`) is an error, whereas a
+supertrait without members may appear at several applications. `@doc`,
+`@arg-pos`, `@arg-std`, `@arg-named`, `@exempts` and `@shell-quoted` apply to a
+member as to any `def`; `@param` and `@extern-name` do not. A `builtin trait`
+declares no members, and a member cannot have a default body.
+
+A member name is also injected bare wherever its trait is reached: declared
+in the scope, imported (`import k::Show`, `import k::*`), brought by `use`, or
+renamed. Injection follows the same rules as
+[enum members](scopes.md#injected-enum-members): an own declaration of the
+name wins, hiding the trait removes its members, and a trait inside a scope
+region injects only where the trait itself is bare. The member is a function
+whose first constraint is its trait, so a bare call `show(1)` asks for a
+`Show[int]` instance and is a type error while none exists.
+
+## Trait types
+
+A trait is valid in any type position: `def f(x: Show[int])`, a field, an
+element type. The type is a non-data handle. It is never `Eq`, `Hashable` or
+`Decodable`, and `case`, `is`, `with`, `as` and `==` on a value of it are
+errors. A trait takes its full parameter list as a type.
 
 ## Supertraits
 
@@ -45,8 +91,7 @@ is a supertrait cycle error).
 Within a [constraint block](generics.md#constraint-blocks) an entry another
 entry provides as a supertrait is redundant.
 
-A trait names no type: writing one where a type is expected (`def f(x: Eq[int])`)
-is an error, as is an `extends` entry naming a non-trait.
+An `extends` entry naming a non-trait is an error.
 
 ## Builtin traits
 

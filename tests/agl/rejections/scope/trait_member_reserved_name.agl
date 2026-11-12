@@ -1,0 +1,2 @@
+trait Pretty[A]
+  def render(x: A) -> text

@@ -220,6 +220,13 @@ _RawInfixChain: TypeAlias = syntax.RawInfixChain
 
 
 @dataclass(frozen=True, slots=True)
+class _TraitMembers:
+    """A trait's member block, before the owning trait takes it."""
+
+    members: tuple[syntax.FuncDef, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class _Finalizer:
     """A ``finally`` clause body, kept apart from the handlers until ``try_expr``."""
 
@@ -1362,10 +1369,32 @@ class AstBuilder(Transformer):
         """trait_extends: "extends" trait_app (COMMA trait_app)*"""
         return _TraitExtends(tuple(a for a in args if isinstance(a, (NameT, AppliedT))))
 
+    def trait_body(self, meta: Meta, args: _Args) -> _TraitMembers:
+        """trait_body: an indented block of ``trait_member`` signatures."""
+        return _TraitMembers(tuple(a for a in args if isinstance(a, syntax.FuncDef)))
+
+    def trait_member_head(self, meta: Meta, args: _Args) -> _ScopePath:
+        """trait_member_head: a member's bare name."""
+        return self._path_from_tokens(args)
+
+    def trait_member(self, meta: Meta, args: _Args) -> syntax.FuncDef:
+        """trait_member: a signature with an optional default body.
+
+        A leading ``self`` is a plain parameter: a member declares no receiver method.
+        """
+        member = self._func_def(meta, args)
+        if member.is_method and member.params[0].default is not None:
+            raise AglSyntaxError(
+                f"Parameter 'self' of trait member '{member.name}' cannot have a default value.",
+                span=member.params[0].span,
+            )
+        return replace(member, is_method=False)
+
     def trait_def(self, meta: Meta, args: _Args) -> syntax.TraitDef:
-        # Grammar: "trait" decl_head type_params trait_extends?
+        # Grammar: "trait" decl_head type_params trait_extends? trait_body?
         name, scope_path = self._declaration_head(args)
         extends = next((a for a in args if isinstance(a, _TraitExtends)), _TraitExtends(()))
+        body = next((a for a in args if isinstance(a, _TraitMembers)), _TraitMembers(()))
         return syntax.TraitDef(
             name=name,
             extends=extends.traits,
@@ -1374,6 +1403,7 @@ class AstBuilder(Transformer):
             node_id=self._next_id(),
             scope_path=scope_path,
             attributes=_find_attributes(args),
+            members=body.members,
         )
 
     def func_type(self, meta: Meta, args: _Args) -> FuncT:
@@ -2954,7 +2984,10 @@ class AstBuilder(Transformer):
 
     def builtin_trait_def(self, meta: Meta, args: _Args) -> syntax.TraitDef:
         """builtin_trait_def: attributes? BUILTIN _trait_def_tail"""
-        return replace(self.trait_def(meta, args), is_builtin=True)
+        trait = self.trait_def(meta, args)
+        if trait.members:
+            raise AglSyntaxError("A builtin trait declares no members.", span=trait.members[0].span)
+        return replace(trait, is_builtin=True)
 
     def builtin_type_alias(self, meta: Meta, args: _Args) -> syntax.TypeAlias:
         """builtin_type_alias: attributes? BUILTIN _type_alias_tail"""

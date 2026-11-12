@@ -1,0 +1,2 @@
+trait T[A]
+  def f[A](x: A) -> int

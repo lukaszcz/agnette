@@ -808,6 +808,8 @@ class _Resolver(ModuleSources):
         # Structured method identity -> nominal receiver owner. This is
         # scope's single receiver classification artifact for later passes.
         self._method_declarations: dict[DeclarationKey, ReceiverOwner] = {}
+        # The trait members registered so far, by node id.
+        self._trait_member_ids: set[int] = set()
         self._scoped_constructor_candidates: dict[tuple[ScopePath, str], list[ConstructorRef]] = {}
         # Constructor candidates: name -> ordered list of ConstructorRef.
         self._constructor_candidates: dict[str, list[ConstructorRef]] = {}
@@ -816,8 +818,8 @@ class _Resolver(ModuleSources):
         # Qualified type-owner chains: QualifierChain.node_id -> the full
         # owner::member path's declaration identity, by suffix resolution.
         self._owner_declarations: dict[int, TypeSelection] = {}
-        # Selection ids of the type spellings that may name a trait: constraint
-        # and ``extends`` entries. A trait named anywhere else is no type.
+        # Selection ids of the spellings that name a trait, never a type parameter of the
+        # same name: constraint and ``extends`` entries.
         self._trait_positions: set[int] = set()
         # Type aliases whose declaration is validated -- its target selected --
         # by node id: on the first type-owner query or at the ordered walk.
@@ -1226,6 +1228,8 @@ class _Resolver(ModuleSources):
             return
         if isinstance(item, ScopedDeclaration):
             self._register_declaration(item, self._declaration_scope(item))
+            if isinstance(item, TraitDef):
+                self._register_trait_members(item)
             return
         if isinstance(item, BuiltinVarDecl):
             self._register_builtin_var_declaration(item, self._declaration_scope(item))
@@ -1239,6 +1243,14 @@ class _Resolver(ModuleSources):
             if name == "_":
                 return
             self._register_static_binding_declaration(item, path, name)
+
+    def _register_trait_members(self, trait: TraitDef) -> None:
+        """Register *trait*'s members beneath the trait's own scope."""
+        path = trait.member_scope_path
+        for member in trait.members:
+            self._ensure_scope_path(path, member.node_id, member.span)
+            self._register_declaration(member, path, type_param_slots=trait.type_param_slots)
+            self._trait_member_ids.add(member.node_id)
 
     def _declaration_scope(
         self,
@@ -1280,8 +1292,13 @@ class _Resolver(ModuleSources):
         self,
         item: ScopedDeclaration,
         path: ScopePath,
+        *,
+        type_param_slots: tuple[str, ...] = (),
     ) -> None:
-        """Register one declaration and its type members at *path*."""
+        """Register one declaration and its type members at *path*.
+
+        *type_param_slots* are the enclosing trait's, when *item* is its member.
+        """
         key = (self._module_id, path, item.name)
         is_type = isinstance(item, TypeNamespaceDeclaration)
         existing_entity = self._scope_entity_kinds.get(key)
@@ -1306,7 +1323,7 @@ class _Resolver(ModuleSources):
             host_params=host_params_of(item) if isinstance(item, FuncDef) else (),
         )
         self._declaration_items[key] = item
-        self._validate_type_params(item)
+        self._validate_type_params(item, type_param_slots)
         if isinstance(item, FuncDef):
             return
 
@@ -1664,6 +1681,13 @@ class _Resolver(ModuleSources):
     def _validate_function_decl(self, decl: FuncDef) -> None:
         """Apply function declaration validation independently of its scope path."""
         if decl.name in _RESERVED_NAMES and not decl.is_builtin:
+            if decl.node_id in self._trait_member_ids:
+                # A member is injected bare wherever its trait is reached, where the name
+                # is reserved.
+                raise AglScopeError(
+                    f"'{decl.name}' is a built-in name and cannot be used as a trait member name.",
+                    span=decl.span,
+                )
             self._reject_bare_reserved(
                 decl.name,
                 "a function",
@@ -1727,8 +1751,12 @@ class _Resolver(ModuleSources):
                 span=extern.span,
             )
 
-    def _validate_type_params(self, decl: ScopedDeclaration) -> None:
+    def _validate_type_params(
+        self, decl: ScopedDeclaration, outer_slots: tuple[str, ...] = ()
+    ) -> None:
         """Raise AglScopeError if *decl* repeats a binding type-parameter name.
+
+        *outer_slots* are the enclosing trait's, which a member's own must not repeat.
 
         A type declaration (record/enum/exception/alias) can never carry a
         receiver, so a '_' slot is rejected outright here. A function
@@ -1741,7 +1769,7 @@ class _Resolver(ModuleSources):
         if not isinstance(decl, FuncDef):
             self._reject_type_param_wildcard(decl)
         seen: set[str] = set()
-        for tp in decl.type_param_slots:
+        for tp in (*outer_slots, *decl.type_param_slots):
             if tp == TYPE_PARAMETER_WILDCARD:
                 continue
             if tp in seen:
@@ -1809,19 +1837,19 @@ class _Resolver(ModuleSources):
             seen.add((qname, args))
             yield spelling, name, owner
 
-    def _validate_constraints(self, decl: FuncDef) -> None:
+    def _validate_constraints(self, decl: FuncDef, type_params: tuple[str, ...]) -> None:
         """Raise AglScopeError for a malformed ``{…}`` constraint block on *decl*.
 
         An entry is an unnamed application of a builtin trait (``Eq``,
-        ``Hashable`` or ``Decodable``) to one of *decl*'s type parameters (``type_params``, which
-        for a method already includes its receiver's, see ``_receiver_type_params``
-        in the parser). A user trait is rejected, and on an ``extern def``/``builtin def``
-        so is every trait that is not builtin.
+        ``Hashable`` or ``Decodable``) to one of *type_params*, *decl*'s in scope (for
+        a method they include its receiver's, see ``_receiver_type_params`` in the
+        parser; for a trait member, the trait's). A user trait is rejected, and on an
+        ``extern def``/``builtin def`` so is every trait that is not builtin.
         """
         if not decl.constraints:
             return
-        type_params = frozenset(decl.type_params)
-        if not type_params:
+        bound = frozenset(type_params)
+        if not bound:
             raise AglScopeError(
                 f"'{decl.name}' has no type parameters to constrain.",
                 span=decl.constraints[0].span,
@@ -1835,7 +1863,7 @@ class _Resolver(ModuleSources):
                 )
         entries = self._trait_entries(
             (constraint.trait for constraint in decl.constraints),
-            type_params,
+            bound,
             where,
             "constraint",
         )
@@ -2522,7 +2550,7 @@ class _Resolver(ModuleSources):
                 with self._named_scope(_written_scope(node)):
                     self._classify_function_head(node, base)
                     self._validate_qualifier_chains(node, node.type_params)
-                    self._validate_constraints(node)
+                    self._validate_constraints(node, node.type_params)
                     self._resolve_program_config(node)
                     self._resolve_params_and_body(node)
                 return
@@ -2530,8 +2558,20 @@ class _Resolver(ModuleSources):
             # evaluated in the function's definition scope.
             self._classify_function_head(node, ())
             self._validate_qualifier_chains(node, node.type_params)
-            self._validate_constraints(node)
+            self._validate_constraints(node, node.type_params)
             self._resolve_program_config(node)
+            self._resolve_params_and_body(node)
+
+    def _resolve_trait_member(self, trait: TraitDef, node: FuncDef) -> None:
+        """Resolve *trait*'s member signature in the trait's scope (default body included).
+
+        Its type parameters are the trait's followed by its own; it classifies no
+        receiver and is no program.
+        """
+        type_params = trait.member_type_params(node)
+        with self._type_params_ctx(node.type_params), self._named_scope(trait.member_scope_path):
+            self._validate_qualifier_chains(node, type_params)
+            self._validate_constraints(node, type_params)
             self._resolve_params_and_body(node)
 
     def _resolve_program_config(self, node: FuncDef) -> None:
@@ -2626,6 +2666,8 @@ class _Resolver(ModuleSources):
                 self._validate_type_decl(node)
                 if isinstance(node, TraitDef):
                     self._validate_extends(node)
+                    for member in node.members:
+                        self._resolve_trait_member(node, member)
                 else:
                     self._resolve_field_defaults(node)
 
@@ -2694,7 +2736,14 @@ class _Resolver(ModuleSources):
 
     def _validate_type_decl(self, node: TypeNamespaceDeclaration) -> None:
         """Validate *node*'s type names in the current layer, an exception's base included."""
-        self._validate_qualifier_chains(node, node.type_params)
+        if isinstance(node, TraitDef):
+            # Only the ``extends`` entries: each member binds type parameters of its own and
+            # validates itself (:meth:`_resolve_trait_member`).
+            self._trait_positions.update(selection_node_id(entry) for entry in node.extends)
+            for entry in node.extends:
+                self._validate_qualifier_chains(entry, node.type_params)
+        else:
+            self._validate_qualifier_chains(node, node.type_params)
         if isinstance(node, ExceptionDef) and node.base is not None:
             self._select_type_name(node.base, node.span, node.node_id)
 
@@ -3166,8 +3215,6 @@ class _Resolver(ModuleSources):
         def validate(node: object) -> None:
             if isinstance(node, Constraint):
                 self._trait_positions.add(selection_node_id(node.trait))
-            elif isinstance(node, TraitDef):
-                self._trait_positions.update(selection_node_id(entry) for entry in node.extends)
             chain = (
                 node.chain
                 if isinstance(node, VariantRef)
@@ -3198,7 +3245,6 @@ class _Resolver(ModuleSources):
                 raise unknown_qualifier(chain)
             if isinstance(node, (NameT, AppliedT, VariantRef)):
                 self._record_type_selection(chain.node_id, self._type_name_target(node))
-                self._reject_trait_as_type(chain.node_id, chain.span)
 
         walk(root, validate)
 
@@ -3214,16 +3260,6 @@ class _Resolver(ModuleSources):
         if found is None and not is_builtin_type_name(name):
             raise self._bare_hidden(name, LookupKind.TYPE, span) or unknown_type(name, span)
         self._record_type_selection(node_id, found)
-        self._reject_trait_as_type(node_id, span)
-
-    def _reject_trait_as_type(self, node_id: int, span: SourceSpan) -> None:
-        """Raise if the type spelling *node_id* selects a trait outside a trait position."""
-        selected = self._selected_trait(node_id)
-        if selected is not None and node_id not in self._trait_positions:
-            raise AglScopeError(
-                f"'{_bare_path(selected[0][1])[-1]}' is a trait and cannot be used as a type.",
-                span=span,
-            )
 
     def _record_type_selection(
         self, node_id: int, found: QualifiedTarget | AglError | None

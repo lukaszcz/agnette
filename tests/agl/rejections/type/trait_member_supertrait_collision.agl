@@ -1,0 +1,5 @@
+trait Sized[A]
+  def size(x: A) -> int
+
+trait Counted[A] extends Sized[A]
+  def size(x: A) -> int

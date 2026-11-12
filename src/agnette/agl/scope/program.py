@@ -120,10 +120,10 @@ from agnette.agl.syntax.nodes import (
     VarDecl,
     VariantDef,
     VariantRef,
+    declared_items,
     exported_binding_name,
     scope_names,
     static_binding_node_id,
-    static_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import AppliedT, NameT, TypeExpr, member_type_params
@@ -269,10 +269,9 @@ class ResolvedProgram:
 # ---------------------------------------------------------------------------
 
 
-def _item_atom(
-    item: ScopedDeclaration | BuiltinVarDecl,
-) -> NameAtom:
-    return _atom((*scope_names(item.scope_path), item.name))
+def _item_atom(item: ScopedDeclaration | BuiltinVarDecl, scope_path: ScopePath) -> NameAtom:
+    """*item*'s name atom, declared beneath *scope_path*."""
+    return _atom((*scope_path, item.name))
 
 
 def _inline_members(enum: EnumDef, path: ScopePath) -> Iterator[tuple[VariantDef, NameAtom]]:
@@ -326,9 +325,8 @@ def _compute_local_scope_exports(
     result: dict[NameAtom, ScopeOrigins] = {}
     for _region, written in _regions(program.body.items):
         _open_own_scopes(result, self_id, written)
-    for item in static_items(program.body.items):
+    for item, scope_path in declared_items(program.body.items):
         if isinstance(item, ScopedDeclaration) or isinstance(item, (LetDecl, VarDecl)):
-            scope_path = scope_names(item.scope_path)
             _open_own_scopes(result, self_id, scope_path)
             if isinstance(item, TypeNamespaceDeclaration):
                 _open_own_scopes(result, self_id, (*scope_path, item.name))
@@ -338,17 +336,17 @@ def _compute_local_scope_exports(
 def _compute_local_exports(self_id: ModuleId, program: Program) -> dict[NameAtom, QName]:
     """Compute declaration paths, including members below named scopes."""
     result: dict[NameAtom, QName] = {}
-    for item in static_items(program.body.items):
+    for item, scope_path in declared_items(program.body.items):
         if isinstance(item, ScopedDeclaration):
             if isinstance(item, FuncDef) and item.is_synthetic:
                 continue
-            atom = _item_atom(item)
+            atom = _item_atom(item, scope_path)
             result[atom] = (self_id, atom)
             if isinstance(item, EnumDef):
                 for _member, variant_atom in _inline_members(item, _path(atom)):
                     result[variant_atom] = (self_id, variant_atom)
         elif isinstance(item, BuiltinVarDecl):
-            atom = _item_atom(item)
+            atom = _item_atom(item, scope_path)
             result[atom] = (self_id, atom)
         elif isinstance(item, (LetDecl, VarDecl)):
             binding_atom = _static_binding_atom(item)
@@ -883,11 +881,11 @@ def _module_tables(mid: ModuleId, program: Program) -> _ModuleTables:
     funcs: dict[QName, FuncDef] = {}
     types: dict[QName, TypeNamespaceDeclaration] = {}
     decl_info: _DeclInfo = {}
-    for item in static_items(program.body.items):
+    for item, scope_path in declared_items(program.body.items):
         if isinstance(item, FuncDef):
             if item.is_synthetic:
                 continue
-            key = (mid, _item_atom(item))
+            key = (mid, _item_atom(item, scope_path))
             funcs[key] = item
             decl_info[key] = DeclInfo(
                 decl_node_id=item.node_id,
@@ -898,7 +896,7 @@ def _module_tables(mid: ModuleId, program: Program) -> _ModuleTables:
                 host_params=host_params_of(item),
             )
         elif isinstance(item, TypeNamespaceDeclaration):
-            key = (mid, _item_atom(item))
+            key = (mid, _item_atom(item, scope_path))
             types[key] = item
             decl_info[key] = DeclInfo(
                 decl_node_id=item.node_id,
@@ -913,7 +911,7 @@ def _module_tables(mid: ModuleId, program: Program) -> _ModuleTables:
                         kind=BinderKind.constructor_binding,
                     )
         elif isinstance(item, BuiltinVarDecl):
-            key = (mid, _item_atom(item))
+            key = (mid, _item_atom(item, scope_path))
             decl_info[key] = DeclInfo(
                 decl_node_id=item.node_id,
                 decl_span=item.span,

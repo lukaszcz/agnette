@@ -1,0 +1,6 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
+
+def f(s: Show[int]) -> bool = same(s, s)

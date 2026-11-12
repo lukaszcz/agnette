@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {
+      "name": "own_declaration_wins",
+      "module_roots": ["program_modules/traits/trait_members"],
+      "expect": {"stdout": "own 1\n"}
+    }
+  ]
+}

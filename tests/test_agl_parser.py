@@ -5754,7 +5754,11 @@ class TestTraitDeclarations:
             "trait Show[]",
             "trait Show[A] extends",
             "trait Show[A] extends Eq[A],",
-            "trait Show[A]\n  def show(x: A) -> text",
+            "trait Show[A]\n  def show(x: A)",
+            "trait Show[A]\n  def show(x) -> text",
+            "trait Show[A]\n  def show(self = 1) -> text",
+            "trait Show[A]\n  def Kit::show(x: A) -> text",
+            "builtin trait Show[A]\n  def show(x: A) -> text",
             "instance Show[int]",
             "trait Eq[A] extends int",
         ],
@@ -5762,6 +5766,36 @@ class TestTraitDeclarations:
     def test_malformed_declarations_are_syntax_errors(self, source: str) -> None:
         with pytest.raises(AglSyntaxError):
             parse(source)
+
+    def test_members_are_function_signatures_as_written(self) -> None:
+        trait = self.trait(
+            "trait Sized[A]\n"
+            '  @doc("Counts.")\n'
+            "  def size(self) -> int\n"
+            '  def pair[B]{Eq[B]}(x: A, y: B = 1) -> text = "p"\n'
+            "  def long(x: A) -> text\n"
+            '    "body"\n'
+        )
+        size, pair, long = trait.members
+        assert [m.name for m in trait.members] == ["size", "pair", "long"]
+        assert all(m.scope_path == () for m in trait.members)
+        assert trait.member_scope_path == ("Sized",)
+        assert (size.params[0].name, size.body, attribute_names(size)) == ("self", None, ["doc"])
+        assert (pair.type_param_slots, len(pair.constraints), pair.body is not None) == (
+            ("B",),
+            1,
+            True,
+        )
+        assert trait.member_type_params(pair) == ("A", "B")
+        assert long.body is not None
+
+    def test_member_scope_path_follows_the_trait_into_a_scope_region(self) -> None:
+        scope = first(parse("scope Kit\n  trait Show[A]\n    def show(x: A) -> text\nend Kit"))
+        assert isinstance(scope, syntax.ScopeRegion)
+        trait = scope.items[0]
+        assert isinstance(trait, syntax.TraitDef)
+        assert trait.members[0].scope_path == ()
+        assert trait.member_scope_path == ("Kit", "Show")
 
     @pytest.mark.parametrize("word", ["trait", "instance"])
     def test_trait_words_are_reserved(self, word: str) -> None:

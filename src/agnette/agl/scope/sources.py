@@ -11,7 +11,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from typing import Protocol
 
@@ -120,6 +120,7 @@ from agnette.agl.syntax.nodes import (
     QualifierAnchor,
     QualifierChain,
     QualifierSegment,
+    TraitDef,
     TypeAlias,
     TypeNamespaceDeclaration,
     UseDecl,
@@ -185,6 +186,31 @@ def is_root_inline_member(constructor: ConstructorRef) -> bool:
     return (
         constructor.inline_enum_owner_decl_node_id is not None and len(constructor.owner_path) == 1
     )
+
+
+@dataclass(frozen=True, slots=True)
+class TraitMemberRef:
+    """A member *name* of the trait declared at *trait*, injected bare like an enum's member."""
+
+    trait: QName
+    name: str
+
+    @property
+    def qname(self) -> QName:
+        """The member's declaration path, beneath its trait's."""
+        module_id, atom = self.trait
+        return module_id, _bare_atom((*_bare_path(atom), self.name))
+
+
+InjectedMember = ConstructorRef | TraitMemberRef
+"""A member a type injects bare: an enum's inline member or a trait's member."""
+
+
+def injects_through_module(member: InjectedMember) -> bool:
+    """Whether *member* injects through a module qualifier: its type is declared at a root."""
+    if isinstance(member, TraitMemberRef):
+        return len(_bare_path(member.trait[1])) == 1
+    return is_root_inline_member(member)
 
 
 def render_spelling(qualifier: tuple[str, ...], member: str, anchor: QualifierAnchor | None) -> str:
@@ -287,10 +313,10 @@ class ModuleSources(SourcesHost):
     def __init__(self) -> None:
         # This module as diagnostics spell declarations for it (:meth:`reader`).
         self._reader: Reader | None = None
-        # Every enum this module reads by the names of its members, built on
+        # Every enum and trait this module reads by the names of its members, built on
         # first use.
-        self._enum_member_index: dict[str, dict[QName, ConstructorRef]] | None = None
-        # Each of those enums, by the names that can reach it (:meth:`_spellings_of`), built on
+        self._injected_member_index: dict[str, dict[QName, InjectedMember]] | None = None
+        # Each of those types, by the names that can reach it (:meth:`_spellings_of`), built on
         # first use.
         self._spellings: dict[QName, tuple[str, ...]] | None = None
         # Every path this module reads a type by (:meth:`_bindings`), built on first use.
@@ -450,21 +476,29 @@ class ModuleSources(SourcesHost):
             return self._type_owners.alias_constructor(declaration, qname)
         return constructor
 
-    def enum_members_named(self, name: str) -> Mapping[QName, ConstructorRef]:
-        """The enums, of any module this one reads, with a member named *name*, and that member."""
-        return self._enum_members().get(name, {})
+    def injected_members_named(self, name: str) -> Mapping[QName, InjectedMember]:
+        """The types, of any module this one reads, with a member named *name*, and that member."""
+        return self._injected_members().get(name, {})
 
-    def _enum_members(self) -> dict[str, dict[QName, ConstructorRef]]:
-        """Every enum this module reads, by the names of its members; built on first use."""
-        if self._enum_member_index is None:
-            self._enum_member_index = self._build_enum_member_index()
-        return self._enum_member_index
+    def _injected_members(self) -> dict[str, dict[QName, InjectedMember]]:
+        """Every enum and trait this module reads by its members' names; built on first use."""
+        if self._injected_member_index is None:
+            self._injected_member_index = self._build_injected_member_index()
+        return self._injected_member_index
 
-    def _build_enum_member_index(self) -> dict[str, dict[QName, ConstructorRef]]:
-        """Index every enum this module reads by the names of its members.
+    def enum_members_named(self, name: str) -> Iterator[ConstructorRef]:
+        """The members named *name* of the enums this module reads."""
+        return (
+            member
+            for member in self.injected_members_named(name).values()
+            if isinstance(member, ConstructorRef)
+        )
+
+    def _build_injected_member_index(self) -> dict[str, dict[QName, InjectedMember]]:
+        """Index every enum and trait this module reads by the names of its members.
 
         An inline member wins its name over an injected one; a current
-        declaration supersedes a retained enum at its path.
+        declaration supersedes a retained type at its path.
         """
         owners: dict[QName, TypeOwner] = {
             (self._module_id, _bare_atom(path)): retained
@@ -474,50 +508,52 @@ class ModuleSources(SourcesHost):
         owners.update(
             (qname, self._type_owners.declared_owner(qname, declaration))
             for qname, declaration in self._all_public_types.items()
-            if isinstance(declaration, EnumDef)
+            if isinstance(declaration, (EnumDef, TraitDef))
         )
         for item, path in self._type_declarations:
-            if isinstance(item, EnumDef):
+            if isinstance(item, (EnumDef, TraitDef)):
                 qname = (self._module_id, _bare_atom((*path, item.name)))
                 owners[qname] = self._type_owners.declared_owner(qname, item)
-        index: dict[str, dict[QName, ConstructorRef]] = {}
+        index: dict[str, dict[QName, InjectedMember]] = {}
         for qname, owner in owners.items():
-            for member_name, constructor in (
+            members: tuple[tuple[str, InjectedMember], ...] = (
                 *owner.members.items(),
                 *(
                     (injected.owner_name, injected)
                     for injected in owner.injected
                     if is_current(self._module_id, self._owner_at, injected)
                 ),
-            ):
-                index.setdefault(member_name, {}).setdefault(qname, constructor)
+                *((name, TraitMemberRef(qname, name)) for name in owner.member_names),
+            )
+            for member_name, member in members:
+                index.setdefault(member_name, {}).setdefault(qname, member)
         return index
 
     def _owner_at(self, path: ScopePath) -> TypeOwner | None:
         return self._type_owners.owner((self._module_id, _bare_atom(path)))
 
-    def _spellings_of(self, enum: QName) -> tuple[str, ...]:
-        """The names that can reach *enum* here: its own, each alias's and each rename's."""
+    def _spellings_of(self, owner: QName) -> tuple[str, ...]:
+        """The names reaching enum or trait *owner* here: its own, each alias's and rename's."""
         if self._spellings is None:
             self._spellings = self._build_spellings()
-        return self._spellings.get(enum, ())
+        return self._spellings.get(owner, ())
 
     def _build_spellings(self) -> dict[QName, tuple[str, ...]]:
-        """Index each enum :meth:`enum_members_named` reads by the names that can reach it.
+        """Index each enum and trait :meth:`injected_members_named` reads by the names reaching it.
 
         Its own name, and every other name this module reads for it
         (:meth:`_bindings`), in declaration order, and any ``use`` rename (which
         may rename whatever it exposes).
         """
-        enums = {qname for by_enum in self._enum_members().values() for qname in by_enum}
+        owners = {qname for by_owner in self._injected_members().values() for qname in by_owner}
         names: dict[QName, dict[str, None]] = {
-            qname: {_bare_path(qname[1])[-1]: None} for qname in enums
+            qname: {_bare_path(qname[1])[-1]: None} for qname in owners
         }
         bindings, renames = self._bindings()
         for path, qname in bindings:
-            enum = self._type_owners.enum_behind(qname)
-            if len(path) == 1 and enum in names:
-                names[enum][path[0]] = None
+            behind = self._type_owners.member_owner_behind(qname)
+            if len(path) == 1 and behind in names:
+                names[behind][path[0]] = None
         return {
             qname: (*found, *(r for r in renames if r not in found))
             for qname, found in names.items()
@@ -726,30 +762,30 @@ class ModuleSources(SourcesHost):
         *,
         via: Via | None = None,
     ) -> Reading:
-        """The enum members injected as bare *name* at *step*, by the types *reached* reads.
+        """The members injected as bare *name* at *step*, by the types *reached* reads.
 
-        Each enum with a member *name* injects it once a spelling of the enum
-        reaches it at ``(*step, spelling)``: an own alias of it or a rename
-        included, an alias applying it as the enum itself. The member is its
-        own declaration -- an applied alias's arguments are inferred -- reached
-        the ways the type was, and in the layer of the module declaring it.
-        Through a module qualifier (*via*) only the inline members of enums
+        Each enum or trait with a member *name* injects it once a spelling of
+        the type reaches it at ``(*step, spelling)``: an own alias of it or a
+        rename included, an alias applying it as the type itself. The member is
+        its own declaration -- an applied alias's arguments are inferred --
+        reached the ways the type was, and in the layer of the module declaring
+        it. Through a module qualifier (*via*) only the members of types
         declared at a module's root inject, and ``::`` falls back on a
         built-in enum's when none does.
         """
         found: list[Candidate] = []
-        for enum, member in self.enum_members_named(name).items():
-            if via is not None and not is_root_inline_member(member):
+        for owner, member in self.injected_members_named(name).items():
+            if via is not None and not injects_through_module(member):
                 continue
-            for spelling in self._spellings_of(enum):
+            for spelling in self._spellings_of(owner):
                 for reaching in reached((*step, spelling), LookupKind.TYPE).candidates:
-                    candidate = self._injected(reaching, enum, member, name)
+                    candidate = self._injected(reaching, owner, member, name)
                     if candidate is not None:
                         found.append(candidate)
         if isinstance(via, Own) and not found:
             found = [
                 self._constructor_candidate(member, name, NOT_HIDDEN, via)
-                for member in self.enum_members_named(name).values()
+                for member in self.enum_members_named(name)
                 if member.is_builtin and is_root_inline_member(member)
             ]
         elif via is None and not step:
@@ -774,27 +810,44 @@ class ModuleSources(SourcesHost):
                 yield self._constructor_candidate(constructor, name, NOT_HIDDEN, None)
 
     def _injected(
-        self, reaching: Candidate, enum: QName, member: ConstructorRef, name: str
+        self, reaching: Candidate, owner: QName, member: InjectedMember, name: str
     ) -> Candidate | None:
-        """The candidate for *member*, *name*d bare, when type *reaching* reaches *enum*'s.
+        """The candidate for *member*, *name*d bare, when type *reaching* reaches *owner*'s.
 
-        ``None`` unless the type is *enum*, or an alias that leads to it and
+        ``None`` unless the type is *owner*, or an alias that leads to it and
         does not hide the member.
         """
         key = reaching.target.key
         owners = self._type_owners
-        owner = None if key is None else owners.owner(_key_qname(key))
+        type_owner = None if key is None else owners.owner(_key_qname(key))
         if (
             key is None
-            or owner is None
-            or owners.enum_behind(_key_qname(key)) != enum
-            or (owner.alias is not None and (name,) in owner.hidden)
+            or type_owner is None
+            or owners.member_owner_behind(_key_qname(key)) != owner
+            or (type_owner.alias is not None and (name,) in type_owner.hidden)
         ):
             return None
         hiding = beneath_hiding(
             reaching.hiding, key, NOT_HIDDEN, _qname_decl_key(member.qname), self
         )
+        if isinstance(member, TraitMemberRef):
+            return self._trait_member_candidate(member, hiding, reaching.via, reaching.layer)
         return self._constructor_candidate(member, name, hiding, reaching.via, reaching.layer)
+
+    def _trait_member_candidate(
+        self, member: TraitMemberRef, hiding: Hiding, via: Via | None, reached: ContributionLayer
+    ) -> Candidate:
+        """The candidate for trait *member*, a function declared beneath its trait's path."""
+        module_id, atom = member.qname
+        path = _bare_path(atom)
+        if module_id == self._module_id:
+            self.value_reads.note(path)
+            scope_path, name = path[:-1], path[-1]
+            ref = self._scope_nodes[scope_path].members[name]
+            target = QualifiedTarget((module_id, scope_path, name), ref, None)
+        else:
+            target = self._contributed_target(self._cross_module_binding_ref(member.qname))
+        return self._injected_candidate(target, member.qname, hiding, via, reached)
 
     def _constructor_candidate(
         self,
@@ -804,26 +857,38 @@ class ModuleSources(SourcesHost):
         via: Via | None,
         reached: ContributionLayer = ContributionLayer.DECLARED,
     ) -> Candidate:
-        """The candidate for *member*, spelled bare *name*, with its type's ways' *hiding*.
+        """The candidate for *member*, spelled bare *name*, with its type's ways' *hiding*."""
+        target = QualifiedTarget(
+            _qname_decl_key(member.qname), constructor_binding(name, member), member
+        )
+        return self._injected_candidate(target, member.qname, hiding, via, reached)
+
+    def _injected_candidate(
+        self,
+        target: QualifiedTarget,
+        qname: QName,
+        hiding: Hiding,
+        via: Via | None,
+        reached: ContributionLayer,
+    ) -> Candidate:
+        """The candidate for member *target* declared at *qname*, with its type's ways' *hiding*.
 
         It lies in the layer its type was reached in; one reached as this module's
-        own is the member's module's, so an own alias of an imported enum reaches
+        own is the member's module's, so an own alias of an imported type reaches
         it as the imported member's.
         """
         layer = (
             ContributionLayer.IMPORTED
-            if reached is ContributionLayer.DECLARED and member.owner_module_id != self._module_id
+            if reached is ContributionLayer.DECLARED and qname[0] != self._module_id
             else reached
         )
         return Candidate(
-            QualifiedTarget(
-                _qname_decl_key(member.qname), constructor_binding(name, member), member
-            ),
+            target,
             layer,
-            contribution_origin(member.qname, layer),
+            contribution_origin(qname, layer),
             hiding,
             via,
-            member.owner_module_id == self._module_id,
+            qname[0] == self._module_id,
         )
 
     def routed_at(self, route: Route, path: ScopePath, kind: LookupKind) -> Reading:
@@ -886,8 +951,8 @@ class ModuleSources(SourcesHost):
         named = self._type_owners.constructor_identity(constructor)
         if named.member is None:
             return named.key
-        enum = self._type_owners.enum_behind(named.qname) or named.qname
-        return enum[0], _bare_path(enum[1]), named.member
+        owner = self._type_owners.member_owner_behind(named.qname) or named.qname
+        return owner[0], _bare_path(owner[1]), named.member
 
     def pattern_constructors(self, name: str, site: ScopePath) -> tuple[ConstructorRef, ...]:
         """Return the constructor candidates a bare pattern or ``is`` spelling *name* reaches.
@@ -1064,11 +1129,11 @@ class ModuleSources(SourcesHost):
         return spellings
 
     def _type_behind(self, qname: QName) -> QName | None:
-        """The enum, record or exception type path *qname* is, or a renaming alias of it names."""
+        """The enum, trait, record or exception path *qname* is, or a renaming alias of it names."""
         owners = self._type_owners
-        enum = owners.enum_behind(qname)
-        if enum is not None:
-            return enum
+        member_owner = owners.member_owner_behind(qname)
+        if member_owner is not None:
+            return member_owner
         named = owners.identity(qname)
         owner = owners.owner(named)
         return named if owner is not None and owner.alias is None and owner.constructor else None

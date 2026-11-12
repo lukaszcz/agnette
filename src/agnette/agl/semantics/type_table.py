@@ -178,14 +178,29 @@ class MethodDef:
 
 
 @dataclass(frozen=True, slots=True)
+class TraitMember:
+    """One trait member: its name and whether it carries a default body.
+
+    The member's scheme ``[P…, own…]{Trait[P…], own…}(params) -> result`` is its ordinary
+    function signature: the trait's type parameters then the member's own, the trait
+    applied to its parameters leading the constraints, with parameter names, zones and
+    default presence. It is reached through ``TypeEnvironment.member_signature``.
+    """
+
+    name: str
+    decl_node_id: DeclId
+    has_default_body: bool
+
+
+@dataclass(frozen=True, slots=True)
 class TraitDef:
     """Plain declaration data for one trait.
 
     ``supertraits`` are :class:`TraitType` templates over ``type_params``: the
     declaration's ``extends`` entries, resolved in the builder's second phase
     (the shell registered in the first carries none). ``members`` are the
-    trait's own members; a trait has none yet. ``builtin`` is the host trait a
-    ``builtin trait`` declaration is
+    trait's own members, resolved by the function-signature pre-pass.
+    ``builtin`` is the host trait a ``builtin trait`` declaration is
     (:func:`~agnette.agl.builtin_traits.builtin_trait_of`).
     """
 
@@ -195,7 +210,7 @@ class TraitDef:
     decl_node_id: DeclId
     type_params: tuple[str, ...]
     supertraits: tuple[TraitType, ...] = ()
-    members: tuple[()] = ()
+    members: tuple[TraitMember, ...] = ()
     builtin: BuiltinTrait | None = None
 
     @property
@@ -919,8 +934,8 @@ class TypeTable:
     def register_trait(self, trait: TraitDef) -> None:
         """Register *trait* under its identity and claim its name path.
 
-        Registering the identity again replaces the declaration: the builder
-        first registers a shell, then the same trait with its supertraits.
+        Registering the identity again replaces the declaration: a shell first, then the
+        same trait with its supertraits, then with its members.
         """
         self._traits[trait.decl_node_id] = trait
         self._trait_name_index[trait.declaration_key] = trait.decl_node_id
@@ -2957,6 +2972,9 @@ def cast_classification(
     """
     # A target is a resolved annotation or ``parse`` argument, never an inference variable.
     target = cast(CheckedType, target)
+    # A trait type is a non-data handle: nothing converts to or from it.
+    if isinstance(source, TraitType) or isinstance(target, TraitType):
+        return CastKind.STATIC_ERROR
     # A type-parameter target decodes through the parameter's ``Decodable``
     # evidence (the checker requires the bound): from text, json or unit, or
     # from the parameter itself. The descriptor's type then chooses the conversion
@@ -3043,9 +3061,6 @@ def cast_classification(
     if isinstance(target, (ArrayType, DictType, RecordType, EnumType)):
         return CastKind.STATIC_ERROR
 
-    if isinstance(target, TraitType):
-        # A trait is no value type.
-        return CastKind.STATIC_ERROR
     assert_never(target)  # pragma: no cover
 
 

@@ -291,7 +291,15 @@ _type_alias_tail: "type" decl_head type_params? EQ type_expr
 // optional `extends` list names supertraits.
 trait_def: attributes? _trait_def_tail
 
-_trait_def_tail: "trait" decl_head type_params trait_extends?
+_trait_def_tail: "trait" decl_head type_params trait_extends? trait_body?
+
+// trait_body: an indented block of member signatures. A member carries a mandatory
+// return type and an optional default body. A builtin trait takes no members.
+trait_body: _INDENT trait_member (_NEWLINE trait_member)* _NEWLINE? _DEDENT
+
+trait_member: attributes? "def" trait_member_head type_params? constraint_block? LPAR param_list? RPAR THIN_ARROW type_expr (EQ func_body | suite_expr)?
+
+trait_member_head: name
 
 trait_extends: "extends" trait_app (COMMA trait_app)*
 

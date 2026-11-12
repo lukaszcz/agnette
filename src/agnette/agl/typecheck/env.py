@@ -61,6 +61,7 @@ from agnette.agl.semantics.type_table import (
     MethodDef,
     NominalOwner,
     TraitDef,
+    TraitMember,
     TypeDef,
     TypeTable,
     create_seeded_type_table,
@@ -1213,8 +1214,8 @@ class TypeEnvironment:
     def register_trait(self, trait: TraitDef) -> None:
         """Publish a trait declaration in the shared table, journaled.
 
-        The builder registers a shell first and the trait with its supertraits
-        later; registering an identity again replaces it.
+        A shell is registered first, then the trait with its supertraits, then with its
+        members; registering an identity again replaces it.
         """
         self._type_table.register_trait(trait)
         if self._journaling:
@@ -1788,6 +1789,10 @@ class TypeEnvironment:
         """Return the signature of a function declaration a checked program resolved to."""
         return self._function_signatures_by_node_id[node_id]
 
+    def member_signature(self, member: TraitMember) -> FunctionSignature:
+        """Return the signature of a trait member: its scheme over the trait's parameters."""
+        return self._function_signatures_by_node_id[member.decl_node_id]
+
     # --- Binding type table ---
 
     def set_binding_type(self, node_id: int, typ: Type) -> None:
@@ -1917,6 +1922,9 @@ class TypeEnvironment:
         key = self._selected_key(node_id)
         local_name = self._local_type_name(name, key)
         rendered = render_qualified_name(qualifier, name)
+        trait = self._selected_trait(key)
+        if trait is not None:
+            return self._trait_type(trait, (), rendered, span)
         if local_name is not None:
             return self._resolve_name_type(
                 local_name, rendered, span=span, _resolving=_resolving, type_vars=type_vars
@@ -1929,6 +1937,23 @@ class TypeEnvironment:
         if resolved is None:
             raise AglTypeError(f"'{rendered}' does not name a type.", span=span)
         return resolved
+
+    def _selected_trait(self, key: DeclKey | None) -> TraitDef | None:
+        """The trait declared at *key*, if scope selected one."""
+        return None if key is None else self._type_table.trait_named(key)
+
+    @staticmethod
+    def _trait_type(
+        trait: TraitDef, args: tuple[Type, ...], rendered: str, span: SourceSpan | None
+    ) -> TraitType:
+        """Return *trait* applied to *args*, which must supply every parameter."""
+        if len(args) != len(trait.type_params):
+            raise AglTypeError(
+                f"Trait '{rendered}' takes {len(trait.type_params)} type argument(s), "
+                f"not {len(args)}.",
+                span=span,
+            )
+        return trait.handle(args)
 
     def _resolve_applied_key(
         self,
@@ -1948,6 +1973,9 @@ class TypeEnvironment:
         :meth:`_local_type_name`); otherwise *key* is read from the program
         tables.
         """
+        trait = self._selected_trait(key)
+        if trait is not None:
+            return self._trait_type(trait, args, rendered, span)
         if local_name is not None:
             return self._resolve_local_applied_type(
                 local_name,

@@ -35,6 +35,7 @@ from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.type_table import (
     DeclId,
     TraitDef,
+    TraitMember,
     TypeTable,
     TypeVarSatisfies,
     satisfies,
@@ -64,6 +65,7 @@ __all__ = [
     "fixing_type_vars",
     "givens_of",
     "goal_may_hold",
+    "inherited_members",
     "solve_goal",
     "supertrait_cycle",
 ]
@@ -298,6 +300,30 @@ def fixing_type_vars(goal: TraitType, table: TypeTable, givens: Givens) -> tuple
         + tuple(replace(given, entry=given.entry + offset) for given in added.entries)
     )
     return lacking if isinstance(solve_goal(goal, table, extended), Solved) else ()
+
+
+def inherited_members(
+    trait: TraitDef, table: TypeTable
+) -> tuple[tuple[TraitType, TraitMember], ...]:
+    """Return each member of *trait*'s supertrait closure with the application declaring it.
+
+    The closure walks supertraits instantiated at *trait*'s own parameters, nearest first.
+    A member reached along several paths at one application appears once; two
+    applications of one trait (``Base[A]`` and ``Base[array[A]]``) supply distinct members.
+    """
+    start = trait.handle(tuple(TypeVarType(param) for param in trait.type_params))
+    seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
+    pending = list(_supertraits(start, table))
+    found: list[tuple[TraitType, TraitMember]] = []
+    while pending:
+        application = pending.pop(0)
+        if (application.decl_id, application.type_args) in seen:
+            continue
+        seen.add((application.decl_id, application.type_args))
+        declaring = table.traits_by_id()[application.decl_id]
+        found.extend((application, member) for member in declaring.members)
+        pending.extend(_supertraits(application, table))
+    return tuple(found)
 
 
 def _identity(decl_id: DeclId) -> DeclId:

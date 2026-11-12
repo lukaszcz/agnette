@@ -567,6 +567,7 @@ class TypeOwner:
     stands_for: TypeExpr | None = None
     is_trait: bool = False
     builtin_trait: BuiltinTrait | None = None
+    member_names: tuple[str, ...] = ()
 
     @property
     def renames(self) -> bool:

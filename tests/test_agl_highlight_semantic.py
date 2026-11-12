@@ -231,6 +231,19 @@ def test_type_owner_qualifier_is_not_colored_as_a_module(highlight_roots: RootSe
     _partition(source, spans)
 
 
+def test_trait_and_member_declaration_names(highlight_roots: RootSet) -> None:
+    source = "trait Show[A]\n  def show[B](x: A, y: B) -> text\n"
+
+    spans = semantic_spans(source, roots=highlight_roots)
+
+    _partition(source, spans)
+    assert _category(source, spans, "Show", last=False) == Category.TYPE
+    assert _category(source, spans, "A", last=False) == Category.TYPE
+    assert _category(source, spans, "show", last=False) == Category.FUNCTION
+    assert _category(source, spans, "B", last=False) == Category.TYPE
+    assert _category(source, spans, "x") == Category.PARAMETER
+
+
 @pytest.mark.parametrize(
     ("key", "parameter"),
     [

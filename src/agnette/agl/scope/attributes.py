@@ -92,6 +92,7 @@ from agnette.agl.syntax.nodes import (
     static_binding_name,
     static_binding_node_id,
     static_items,
+    static_trait_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.visitor import walk
@@ -154,6 +155,7 @@ _ZONE_LABEL: Mapping[ParamZone, str] = {
 #: Why a builtin or operator-named ``def``'s parameters cannot be ``@param``.
 _BUILTIN_PARAM_REJECTION = "cannot be attached to a parameter of a builtin def"
 _OPERATOR_PARAM_REJECTION = "cannot be attached to a parameter of an operator-named def"
+_MEMBER_PARAM_REJECTION = "cannot be attached to a parameter of a trait member"
 
 #: How each target kind is named in a diagnostic.
 _TARGET_LABEL: Mapping[AttributeTarget, str] = {
@@ -167,6 +169,7 @@ _TARGET_LABEL: Mapping[AttributeTarget, str] = {
     AttributeTarget.EXCEPTION: "exception declaration",
     AttributeTarget.TYPE_ALIAS: "type alias",
     AttributeTarget.TRAIT: "trait declaration",
+    AttributeTarget.TRAIT_MEMBER: "trait member",
     AttributeTarget.BINDING: "binding",
     AttributeTarget.PARAM_BINDING: "parameter binding",
     AttributeTarget.PARAM_PARAMETER: "@param parameter",
@@ -256,9 +259,15 @@ def _recognizer(
         for item in static_items(program.body.items)
         if isinstance(item, (LetDecl, VarDecl))
     )
+    trait_member_ids = frozenset(
+        member.node_id
+        for trait in static_trait_items(program.body.items)
+        for member in trait.members
+    )
     return _Recognizer(
         declares_receiver,
         static_binding_ids,
+        trait_member_ids,
         ModuleConstants(program),
         source_text,
         dict(region_paths(program.body.items, ())),
@@ -306,12 +315,14 @@ class _Recognizer:
         self,
         declares_receiver: Callable[[FuncDef], bool] | None,
         static_binding_ids: frozenset[int],
+        trait_member_ids: frozenset[int],
         constants: ModuleConstants,
         source_text: str,
         region_paths: Mapping[int, tuple[str, ...]],
     ) -> None:
         self._declares_receiver = declares_receiver
         self._static_binding_ids = static_binding_ids
+        self._trait_member_ids = trait_member_ids
         self._constants = constants
         self._source_text = source_text
         self._region_paths = region_paths
@@ -347,8 +358,12 @@ class _Recognizer:
             if declared_scope is not None:
                 self._scope_path = declared_scope
         if isinstance(node, FuncDef):
+            is_member = node.node_id in self._trait_member_ids
             recognized = self._check(
-                node.attributes, _function_target(node), node.node_id, node.span
+                node.attributes,
+                AttributeTarget.TRAIT_MEMBER if is_member else _function_target(node),
+                node.node_id,
+                node.span,
             )
             if node.is_extern:
                 self._extern_name(node, recognized)
@@ -369,7 +384,9 @@ class _Recognizer:
                 ),
                 ordered=self._declares_receiver is not None,
                 owner_name=node.name,
-                param_rejection=_def_param_rejection(node),
+                param_rejection=(
+                    _MEMBER_PARAM_REJECTION if is_member else _def_param_rejection(node)
+                ),
             )
         elif isinstance(node, Lambda):
             for param in node.params:

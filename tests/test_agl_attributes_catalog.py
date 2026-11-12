@@ -98,6 +98,7 @@ class TestZoneAttributes:
                 AttributeTarget.RECORD,
                 AttributeTarget.EXCEPTION,
                 AttributeTarget.ENUM_MEMBER,
+                AttributeTarget.TRAIT_MEMBER,
             }
         )
 
@@ -204,7 +205,7 @@ class TestWarningAttributes:
         assert spec.arguments is AttributeArguments.TEXT_LIST
         assert spec.targets == frozenset(AttributeTarget)
 
-    def test_exempts_takes_a_text_list_on_every_def_form(self) -> None:
+    def test_exempts_takes_a_text_list_on_every_def_form_and_trait_member(self) -> None:
         spec = BUILTIN_ATTRIBUTES["exempts"]
         assert spec.arguments is AttributeArguments.TEXT_LIST
         assert spec.targets == frozenset(
@@ -213,10 +214,11 @@ class TestWarningAttributes:
                 AttributeTarget.PROGRAM,
                 AttributeTarget.EXTERN,
                 AttributeTarget.BUILTIN_FUNCTION,
+                AttributeTarget.TRAIT_MEMBER,
             }
         )
 
-    def test_shell_quoted_is_a_bare_marker_on_every_def_form(self) -> None:
+    def test_shell_quoted_is_a_bare_marker_on_every_def_form_and_trait_member(self) -> None:
         spec = BUILTIN_ATTRIBUTES["shell-quoted"]
         assert spec.arguments is AttributeArguments.NONE
         assert spec.targets == BUILTIN_ATTRIBUTES["exempts"].targets

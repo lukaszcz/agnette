@@ -86,6 +86,7 @@ class AttributeTarget(enum.Enum):
     EXCEPTION = "exception"
     TYPE_ALIAS = "type_alias"
     TRAIT = "trait"
+    TRAIT_MEMBER = "trait_member"
     BINDING = "binding"
     PARAM_BINDING = "param_binding"
     PARAM_PARAMETER = "param_parameter"
@@ -158,9 +159,12 @@ _DEF_TARGETS: frozenset[AttributeTarget] = frozenset(
     }
 )
 
+#: Every declaration with a function signature: a ``def`` form or a trait member.
+_SIGNATURE_TARGETS: frozenset[AttributeTarget] = _DEF_TARGETS | {AttributeTarget.TRAIT_MEMBER}
+
 #: A parameter or field, plus the declarations whose entry lists they form: a
 #: zone attribute sets one entry's zone or the whole list's default.
-_ZONED_TARGETS: frozenset[AttributeTarget] = _DEF_TARGETS | {
+_ZONED_TARGETS: frozenset[AttributeTarget] = _SIGNATURE_TARGETS | {
     AttributeTarget.PARAMETER,
     AttributeTarget.PROGRAM_PARAMETER,
     AttributeTarget.PARAM_PARAMETER,
@@ -506,7 +510,7 @@ _SPECS: tuple[AttributeSpec, ...] = (
     ),
     AttributeSpec(
         name=EXEMPTS_ATTRIBUTE,
-        targets=_DEF_TARGETS,
+        targets=_SIGNATURE_TARGETS,
         arguments=AttributeArguments.TEXT_LIST,
         element="warning",
         known=frozenset(WARNING_CATALOG),
@@ -514,7 +518,7 @@ _SPECS: tuple[AttributeSpec, ...] = (
     ),
     AttributeSpec(
         name=SHELL_QUOTED_ATTRIBUTE,
-        targets=_DEF_TARGETS,
+        targets=_SIGNATURE_TARGETS,
         arguments=AttributeArguments.NONE,
     ),
     AttributeSpec(

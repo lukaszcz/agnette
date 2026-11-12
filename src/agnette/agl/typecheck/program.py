@@ -126,6 +126,7 @@ from agnette.agl.syntax.nodes import (
     VariantDef,
     exported_binding_name,
     scope_names,
+    signature_items,
     static_binding_node_id,
     static_function_items,
     static_items,
@@ -172,7 +173,6 @@ from agnette.agl.typecheck.env import (
 )
 from agnette.agl.typecheck.function_inference import (
     CandidateModule,
-    FunctionReturnSource,
     FunctionSignatureRecord,
     ModuleCandidateComponent,
     candidate_records_for,
@@ -181,6 +181,11 @@ from agnette.agl.typecheck.function_inference import (
     publish_candidate_signature,
     register_method_header,
     resolve_function_header,
+)
+from agnette.agl.typecheck.trait_members import (
+    declared_signature_record,
+    register_trait_members,
+    reject_member_name_clashes,
 )
 from agnette.util.graph import GraphCycleError, toposort
 
@@ -825,25 +830,24 @@ def _build_program_func_sig_table(
             if item.return_type is None:
                 continue
 
-            signature, function_type, _receiver = resolve_function_header(
+            signature, _function_type, _receiver = resolve_function_header(
                 env,
                 item,
                 result_type=item.return_type,
                 attributes=rmod.resolved.attributes,
                 receiver_owner=receiver_owner,
             )
-            result[item.node_id] = FunctionSignatureRecord(
-                declaration_node_id=item.node_id,
-                name=item.name,
-                signature=signature,
-                function_type=function_type,
-                is_builtin=item.is_builtin,
-                return_source=FunctionReturnSource.DECLARED,
-                module_id=mid,
-                declaration_span=item.span,
-                scope_path=scope_names(item.scope_path),
+            result[item.node_id] = declared_signature_record(
+                mid, item, signature, scope_names(item.scope_path)
             )
 
+        for trait in static_trait_items(program.body.items):
+            register_trait_members(env, mid, rmod.resolved.attributes, trait, result)
+
+    for mid, rmod in resolved.modules.items():
+        if cached_modules is None or mid not in cached_modules:
+            for trait in static_trait_items(rmod.resolved.program.body.items):
+                reject_member_name_clashes(mid, trait, type_table)
     return result
 
 
@@ -1612,7 +1616,7 @@ def check_program(
             function_signatures=_module_function_signatures(rmod.resolved.program, cp.type_env),
             published_signatures={
                 item.node_id: program_func_sig_table[item.node_id]
-                for item in static_function_items(rmod.resolved.program.body.items)
+                for item in signature_items(rmod.resolved.program.body.items)
                 if item.node_id in program_func_sig_table
             },
             published_binding_types=_module_static_binding_types(

@@ -1,0 +1,4 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def f(s: Show[int]) -> Show[int] = s with x = 1

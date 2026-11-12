@@ -1,0 +1,62 @@
+# Traits declare members: own type parameters, constraints, zones, defaults, and a
+# leading `self`. A trait application is a type wherever a type is written.
+trait Show[A]
+  @doc("Renders a value.")
+  def show(x: A) -> text
+  def show-all(xs: array[A]) -> text
+  def show-with[B]{Eq[B]}(@arg-pos tag: B, x: A, @arg-named pad: int = 2) -> text
+  @arg-named
+  def show-padded(x: A, pad: int = 2) -> text
+
+trait Sized[A] extends Eq[A]
+  def size(self) -> int
+  def grow(self, by: int = 1) -> A
+
+trait Base[A]
+  def base-of(x: A) -> text
+
+trait Left[A] extends Base[A]
+
+trait Right[A] extends Base[A]
+
+trait Diamond[A] extends Left[A], Right[A]
+
+trait Marker[A]
+
+trait Marked[A, B] extends Marker[A], Marker[B]
+
+scope Kit
+  trait Named[A, B]
+    def name-of(x: A, other: B) -> text
+end Kit
+
+type Handle = Show[int]
+
+record Holder
+  shower: Show[int]
+  all: array[Show[text]]
+
+def keep(s: Show[text]) -> Show[text] = s
+
+def pick(a: Show[int], b: Show[int], first: bool) -> Show[int] =
+  if first => a else => b
+
+def holder-shower(h: Holder) -> Handle = h.shower
+
+def count(xs: array[Show[int]], by-name: dict[text, Show[int]]) -> int =
+  xs.size() + by-name.size()
+
+def apply(f: (Show[int]) -> Show[int], s: Show[int]) -> Show[int] = f(s)
+
+def diamond(d: Diamond[int]) -> Diamond[int] = d
+
+def marked(m: Marked[int, text]) -> Marked[int, text] = m
+
+def sizer(s: Sized[int], n: Kit::Named[int, text]) -> int = 1
+
+program def main() -> unit =
+  let xs: array[Show[int]] = []
+  let by-name: dict[text, Show[int]] = {}
+  print(count(xs, by-name))
+  let none: array[Handle] = []
+  print(none.size())

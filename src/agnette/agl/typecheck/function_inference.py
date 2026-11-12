@@ -18,7 +18,13 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import DeclarationKey
 from agnette.agl.semantics.persistent import PersistentDict
 from agnette.agl.semantics.traits import ConstraintSpec, entailed_entries
-from agnette.agl.semantics.type_table import MethodDef, NominalOwner
+from agnette.agl.semantics.type_table import (
+    MethodDef,
+    NominalOwner,
+    TraitDef,
+    TraitMember,
+    TypeTable,
+)
 from agnette.agl.semantics.types import (
     METHOD_TYPE_SLOT_PREFIX,
     ArrayType,
@@ -898,16 +904,38 @@ def register_method_header(
     )
 
 
+def first_redundant_entry(
+    specs: Sequence[ConstraintSpec], implicit_count: int, table: TypeTable
+) -> tuple[int, int] | None:
+    """Return the first ``(entailed, entailing)`` pair whose entailed entry is declared.
+
+    The first *implicit_count* entries are implicit: they may entail a declared entry
+    but are never redundant themselves, even when a declared entry entails them.
+    """
+    return next(
+        (
+            (entailed, entailing)
+            for entailed, entailing in entailed_entries(specs, table)
+            if entailed >= implicit_count
+        ),
+        None,
+    )
+
+
 def _declaration_constraints(
-    env: TypeEnvironment, node: FuncDef, type_vars: frozenset[str]
+    env: TypeEnvironment,
+    node: FuncDef,
+    type_vars: frozenset[str],
+    implicit: tuple[ConstraintSpec, ...],
 ) -> tuple[ConstraintSpec, ...]:
-    """Resolve *node*'s constraint block, rejecting an entry another entails.
+    """Resolve *node*'s constraint block, led by the *implicit* entries, rejecting a redundant one.
 
     Scope has validated each entry's trait, arity and arguments, and rejected
-    a duplicate; an entry that is a supertrait of another entry's trait (for
-    instance ``Eq[K]`` beside ``Hashable[K]``) adds nothing and is rejected here.
+    a duplicate; an entry that is a supertrait of another entry's trait, an
+    implicit one included (for instance ``Eq[K]`` beside ``Hashable[K]``), adds
+    nothing and is rejected here.
     """
-    specs = tuple(
+    declared = tuple(
         ConstraintSpec(
             env.resolve_trait_application(
                 constraint.trait, span=constraint.span, type_vars=type_vars
@@ -916,11 +944,14 @@ def _declaration_constraints(
         )
         for constraint in node.constraints
     )
-    for entailed, entailing in entailed_entries(specs, env.type_table):
+    specs = (*implicit, *declared)
+    redundant = first_redundant_entry(specs, len(implicit), env.type_table)
+    if redundant is not None:
+        entailed, entailing = redundant
         raise AglTypeError(
             f"Constraint '{specs[entailed].trait!r}' on '{node.name}' is redundant: "
             f"'{specs[entailing].trait!r}' entails it.",
-            span=node.constraints[entailed].span,
+            span=node.constraints[entailed - len(implicit)].span,
         )
     return specs
 
@@ -932,20 +963,35 @@ def resolve_function_header(
     result_type: TypeExpr | Type,
     attributes: AttributeFacts,
     receiver_owner: "ReceiverOwner | None" = None,
+    member_of: TraitDef | None = None,
 ) -> tuple[FunctionSignature, FunctionType, ResolvedReceiver | None]:
     """Resolve one function's parameter scheme and declared or supplied result.
 
     A classified method's resolved owner is returned alongside its signature so
     :func:`register_method_header` reuses it instead of resolving it again.
     The declaration's ``@arg-*`` zones, ``@exempts`` set and ``@shell-quoted`` marker are read
-    from *attributes*.
+    from *attributes*. A member of trait *member_of* is generic over the trait's type
+    parameters then its own, and its constraints lead with the trait applied to its
+    parameters; its leading ``self`` is the trait's first type parameter, which it may
+    annotate only as itself.
     """
     param_zones = attributes.param_zones
     validate_required_after_defaulted(node.params, param_zones)
     source_type_params = node.type_params
+    implicit: tuple[ConstraintSpec, ...] = ()
+    receiver: Type | None = None
+    if member_of is not None:
+        source_type_params = (*member_of.type_params, *source_type_params)
+        implicit = (
+            ConstraintSpec(
+                member_of.handle(tuple(TypeVarType(param) for param in member_of.type_params)),
+                None,
+            ),
+        )
+        if node.params and node.params[0].name == "self":
+            receiver = TypeVarType(member_of.type_params[0])
     type_vars = frozenset(source_type_params)
     signature_type_params = source_type_params
-    receiver: Type | None = None
     resolved_receiver: ResolvedReceiver | None = None
     if receiver_owner is not None:
         receiver, resolved_receiver = _receiver_type(env, node, receiver_owner)
@@ -962,9 +1008,7 @@ def resolve_function_header(
                 )
                 if documented_receiver != receiver:
                     raise AglTypeError(
-                        f"Receiver annotation on 'self' for method '{node.name}' must be exactly "
-                        "its enclosing type.",
-                        span=param.span,
+                        _receiver_mismatch(node, member_of, receiver), span=param.span
                     )
             params.append(
                 ParamSpec(
@@ -994,8 +1038,37 @@ def resolve_function_header(
         params=tuple(params),
         result=resolved_result,
         type_params=signature_type_params,
-        constraints=_declaration_constraints(env, node, type_vars),
+        constraints=_declaration_constraints(env, node, type_vars, implicit),
         exempts=attributes.warning_exemptions.get(node.node_id, frozenset()),
         shell_quoted=node.node_id in attributes.shell_quoted,
     )
     return signature, signature.value_type, resolved_receiver
+
+
+def _receiver_mismatch(node: FuncDef, member_of: TraitDef | None, receiver: Type) -> str:
+    """The rejection of *node*'s ``self`` annotation that is not its receiver *receiver*."""
+    if member_of is None:
+        return (
+            f"Receiver annotation on 'self' for method '{node.name}' must be exactly "
+            "its enclosing type."
+        )
+    return (
+        f"Parameter 'self' of trait member '{node.name}' must be annotated '{receiver!r}', "
+        f"the first type parameter of trait '{member_of.name}'."
+    )
+
+
+def resolve_trait_member_header(
+    env: TypeEnvironment, trait: TraitDef, node: FuncDef, *, attributes: AttributeFacts
+) -> tuple[FunctionSignature, TraitMember]:
+    """Resolve *trait*'s member *node* into its signature and its stored member."""
+    signature, _, _ = resolve_function_header(
+        env,
+        node,
+        result_type=cast(TypeExpr, node.return_type),
+        attributes=attributes,
+        member_of=trait,
+    )
+    return signature, TraitMember(
+        name=node.name, decl_node_id=node.node_id, has_default_body=node.body is not None
+    )

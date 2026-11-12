@@ -1309,7 +1309,10 @@ class TypeAlias(GenericDeclaration):
 class TraitDef(GenericDeclaration):
     """``trait Name[params] (extends Trait[…], …)?`` declaration.
 
-    ``extends`` holds the supertrait applications.
+    ``extends`` holds the supertrait applications; ``members`` the member
+    signatures, each a non-method ``FuncDef`` as written: its ``scope_path`` is
+    empty and its ``type_param_slots`` are its own. A member is declared beneath
+    :attr:`member_scope_path` and is generic over :meth:`member_type_params`.
     """
 
     name: str
@@ -1320,6 +1323,16 @@ class TraitDef(GenericDeclaration):
     is_builtin: bool = False
     scope_path: tuple[ScopeSegment, ...] = ()
     attributes: tuple[Attribute, ...] = ()
+    members: tuple[FuncDef, ...] = ()
+
+    @property
+    def member_scope_path(self) -> tuple[str, ...]:
+        """The scope path the members are declared beneath: the trait's own."""
+        return (*scope_names(self.scope_path), self.name)
+
+    def member_type_params(self, member: FuncDef) -> tuple[str, ...]:
+        """*member*'s type parameters: the trait's followed by its own."""
+        return (*self.type_params, *member.type_params)
 
 
 #: A declaration in the type namespace: a nominal type, an alias, or a trait.
@@ -1464,6 +1477,29 @@ def static_trait_items(items: tuple[Item, ...]) -> Iterator[TraitDef]:
 def static_function_items(items: tuple[Item, ...]) -> Iterator[FuncDef]:
     """Yield function declarations, descending into named scope regions."""
     for item in static_items(items):
+        if isinstance(item, FuncDef):
+            yield item
+
+
+def declared_items(items: tuple[Item, ...]) -> Iterator[tuple[Item, tuple[str, ...]]]:
+    """Yield the static items with the scope path each is declared beneath.
+
+    Each trait is followed by its members, declared beneath the trait's own scope. An
+    item that declares no name has the empty path.
+    """
+    for item in static_items(items):
+        if isinstance(item, (ScopedDeclaration, BuiltinVarDecl, LetDecl, VarDecl)):
+            yield item, scope_names(item.scope_path)
+        else:
+            yield item, ()
+        if isinstance(item, TraitDef):
+            for member in item.members:
+                yield member, item.member_scope_path
+
+
+def signature_items(items: tuple[Item, ...]) -> Iterator[FuncDef]:
+    """Yield every ``def`` that has a signature: the static functions and the trait members."""
+    for item, _scope_path in declared_items(items):
         if isinstance(item, FuncDef):
             yield item
 

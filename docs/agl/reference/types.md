@@ -525,6 +525,12 @@ types `as json`](#nominal-types-as-json-structural-encoding); construction in
 [Expressions](expressions.md#enum-member-construction), and destructuring in
 [Pattern matching](pattern-matching.md).
 
+## Trait types
+
+A [trait](traits.md#trait-types) applied to its type arguments (`Show[int]`) is
+a type in any type position. It is a non-data handle: never `Eq`, `Hashable` or
+`Decodable`, and not matchable, testable, updatable, castable or comparable.
+
 ## Builtin type declarations
 
 `builtin record`, `builtin enum`, `builtin exception`, and `builtin type`

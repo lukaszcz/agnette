@@ -284,6 +284,8 @@ class TestIsIncomplete:
         [
             "record R",
             "record R[T]",
+            "trait T[A]",
+            "trait T[A]\n  def f(x: A) -> int =",
             "exception E extends B",
             '@doc("d")\nbuiltin record R',
             "scope S\n  let x = 1\nend S\n\nrecord R",
@@ -305,6 +307,8 @@ class TestIsIncomplete:
         [
             "1 + 2",
             "let x = 1",
+            "trait T[A]\n  def f(x: A) -> int",
+            "trait T[A]\n  def f(x: A) -> int\n  def g(self) -> A",
             "let = 5",
             "x == y",
             "record R\n  x: int",

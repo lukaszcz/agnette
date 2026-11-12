@@ -229,8 +229,11 @@ exception_body   ::= NEWLINE INDENT field_def (NEWLINE field_def)* NEWLINE? DEDE
 type_alias       ::= attributes? builtin_modifier? "type" decl_head type_params? "=" type_expr
 
 trait_def        ::= attributes? builtin_modifier? "trait" decl_head type_params
-                    ("extends" trait_app ("," trait_app)*)?
+                    ("extends" trait_app ("," trait_app)*)? trait_body?
 trait_app        ::= type_expr
+trait_body       ::= NEWLINE INDENT trait_member (NEWLINE trait_member)* NEWLINE? DEDENT
+trait_member     ::= attributes? "def" name type_params? constraint_block?
+                    "(" param_list? ")" "->" type_expr ("=" func_body | suite_expr)?
 
 type_params      ::= "[" name ("," name)* "]"
 ```
@@ -304,7 +307,7 @@ receiver (`array[_]::name`), where the method leaves it unnamed. A constraint bl
 the method name when the declaration has none of its own
 (`array[E]::name{Eq[E]}`). A constraint entry is a named, optionally qualified and applied, type that
 scope resolves to a trait; only `Eq[P]` and `Hashable[P]` over a type parameter `P` are
-accepted. A trait entry must be a type name, and a `trait_def` has no member block. Semantics: [Functions](functions.md),
+accepted. A trait entry must be a type name. A `builtin trait` has no `trait_body`; a member's annotations are required except on `self`. Semantics: [Functions](functions.md),
 [Methods](functions.md#methods),
 [Constraint blocks](generics.md#constraint-blocks), [Python FFI](ffi.md).
 

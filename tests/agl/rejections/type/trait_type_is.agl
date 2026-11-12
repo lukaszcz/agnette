@@ -1,0 +1,7 @@
+trait Show[A]
+  def show(x: A) -> text
+
+enum E
+  | A
+
+def f(s: Show[int]) -> bool = s is A

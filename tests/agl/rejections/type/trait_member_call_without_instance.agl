@@ -1,0 +1,4 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def main() -> text = show(1)

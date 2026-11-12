@@ -1,5 +1,0 @@
-trait Show[A]
-  def show(x: A) -> text
-
-program def main() -> unit =
-  print("unreachable")

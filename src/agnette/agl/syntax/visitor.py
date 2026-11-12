@@ -417,6 +417,8 @@ def _walk_trait_def(node: TraitDef, callback: Callback) -> None:
         walk(scope_segment, callback)
     for trait in node.extends:
         walk(trait, callback)
+    for member in node.members:
+        walk(member, callback)
 
 
 def _walk_func_def(node: FuncDef, callback: Callback) -> None:

@@ -195,9 +195,24 @@ class TestPersistence:
 
         assert extended.ok, extended.diagnostics
         assert scoped.ok, scoped.diagnostics
-        assert not used_as_type.ok
+        assert used_as_type.ok, used_as_type.diagnostics
         assert function.ok, function.diagnostics
         assert called.value == IntValue(42)
+
+    def test_trait_members_persist_and_inject_bare_in_later_entries(self) -> None:
+        s = open_session()
+        declared = s.eval_entry("trait Show[A]\n  def show(x: A) -> text\n  def tag(self) -> text")
+
+        later = s.eval_entry("def f(x: int) -> text = show(x)")
+        typed = s.eval_entry("def g(s: Show[int]) -> Show[int] = s")
+        qualified = s.eval_entry("def h(x: int) -> text = Show::tag(x)")
+
+        assert declared.ok, declared.diagnostics
+        assert not later.ok
+        assert "no instance" in later.diagnostics[0].message
+        assert typed.ok, typed.diagnostics
+        assert not qualified.ok
+        assert "no instance" in qualified.diagnostics[0].message
 
     def test_retained_user_trait_cannot_constrain_a_function(self) -> None:
         s = open_session()

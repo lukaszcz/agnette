@@ -1,0 +1,4 @@
+trait Base[A]
+  def size(x: A) -> int
+
+trait Pair[A, B] extends Base[A], Base[B]

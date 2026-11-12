@@ -1,0 +1,2 @@
+trait Sized[A] extends Eq[A]
+  def size{Eq[A]}(x: A) -> int

@@ -424,10 +424,10 @@ class TypeOwnerIndex:
                 break
         return named
 
-    def enum_behind(self, qname: QName) -> QName | None:
-        """The enum type path *qname* is, or the end of the alias chain it heads.
+    def member_owner_behind(self, qname: QName) -> QName | None:
+        """The enum or trait path *qname* is, or the end of the alias chain it heads.
 
-        ``None`` for any other path.
+        Those are the types whose members are injected bare. ``None`` for any other path.
         """
         last = None
         for current, owner in self._alias_chain(qname):
@@ -581,6 +581,7 @@ class TypeOwnerIndex:
                 arity=arity,
                 is_trait=True,
                 builtin_trait=builtin_trait_of(declaration),
+                member_names=tuple(member.name for member in declaration.members),
             )
         constructor = ConstructorRef.for_alias(declaration, module_id, path[:-1])
         # Typecheck judges a target scope selects no declaration for, so the

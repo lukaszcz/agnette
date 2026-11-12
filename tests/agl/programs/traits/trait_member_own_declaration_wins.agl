@@ -1,0 +1,7 @@
+# An own declaration claims its bare name over a trait member injected in the same step.
+import kit::*
+
+def show(x: int) -> text = "own %{x}"
+
+program def main() -> unit =
+  print(show(1))

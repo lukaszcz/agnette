@@ -466,7 +466,11 @@ def lookup_constructors(
     for step in lookup_steps(scope_path):
         reach = _reach(sources, step)
         candidates.extend(reach((*step, name), LookupKind.CONSTRUCTOR).candidates)
-        candidates.extend(sources.injected(reach, step, name).candidates)
+        candidates.extend(
+            candidate
+            for candidate in sources.injected(reach, step, name).candidates
+            if candidate.target.constructor is not None
+        )
     return tuple(candidates)
 
 

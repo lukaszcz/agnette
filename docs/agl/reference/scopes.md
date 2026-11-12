@@ -286,6 +286,11 @@ program def main() -> unit =
   print(Paint::code(Paint::warm()))
 ```
 
+A trait's members are injected the same way, as bare function candidates; see
+[Trait members](traits.md#members). The trait must itself be bare at the step
+(a trait inside a scope region injects nothing at the root), and the same
+own-declaration precedence and hiding apply.
+
 A root record or exception is constructed by its bare name (`Point(...)`); a
 scoped one by its full path, or bare after a `use` of its scope. Explicit type
 arguments are covered in [Constructor type

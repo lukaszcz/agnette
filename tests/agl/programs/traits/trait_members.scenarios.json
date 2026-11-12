@@ -1,0 +1,8 @@
+{
+  "scenarios": [
+    {
+      "name": "declared_members_and_trait_types_run",
+      "expect": {"stdout": "0\n0\n"}
+    }
+  ]
+}

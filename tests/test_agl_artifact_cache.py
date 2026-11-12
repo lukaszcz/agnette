@@ -608,6 +608,33 @@ def test_traits_round_trip_through_the_checked_cache(tmp_path: Path) -> None:
     assert round_tripped.interface.traits == original
 
 
+def test_trait_members_round_trip_through_the_checked_cache(tmp_path: Path) -> None:
+    """A trait's members and their published signatures survive the checked-module cache."""
+    graph = make_file_graph_from_files(
+        tmp_path,
+        {
+            "entry": "import helper\n\nprogram def main() -> unit = ()\n",
+            "helper": "trait Show[A]\n  def show(x: A) -> text\n  def tag[B](x: A, y: B) -> int\n",
+        },
+    )
+    retainable = artifact_cache.retained_module_sources(graph)
+    checked = check_program(resolve_program(graph))
+    artifact_cache.retain_checked_modules(retainable, checked.modules)
+    artifact_cache.clear_retained_artifacts()
+
+    restored = artifact_cache.retained_checked_modules(retainable)
+
+    helper_id = next(mid for mid in graph.modules if mid != graph.entry_id)
+    original = checked.modules[helper_id].interface.traits
+    round_tripped = restored[helper_id]
+    assert isinstance(round_tripped, CheckedModuleImage)
+    assert [member.name for member in original[0].members] == ["show", "tag"]
+    assert round_tripped.interface.traits == original
+    assert round_tripped.published_signatures == checked.modules[helper_id].published_signatures
+    assert round_tripped.published_signatures is not None
+    assert {r.name for r in round_tripped.published_signatures.values()} == {"show", "tag"}
+
+
 def test_a_params_flip_invalidates_a_warm_checked_module_cache(tmp_path: Path) -> None:
     """A cross-module ``@config`` target's ``@param``-ness is rechecked, not cached stale."""
     entry_source = "import helper\n\n@config(helper::value = 2)\nprogram def main() -> unit = ()\n"

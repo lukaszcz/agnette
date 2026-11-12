@@ -1,0 +1,6 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def f(s: Show[int]) -> int =
+  case s of
+    | _ => 1

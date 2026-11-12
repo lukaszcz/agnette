@@ -1,0 +1,8 @@
+trait Base[A]
+  def size(x: A) -> int
+
+trait Left[A] extends Base[A]
+
+trait Right[A] extends Base[array[A]]
+
+trait Both[A] extends Left[A], Right[A]

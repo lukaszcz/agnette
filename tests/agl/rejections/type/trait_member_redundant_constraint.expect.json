@@ -1,0 +1,1 @@
+{"diagnostic": {"line": 2, "message_contains": ["redundant", "Eq[A]", "Sized[A]"]}}

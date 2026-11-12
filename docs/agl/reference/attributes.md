@@ -104,8 +104,8 @@ that same binding in an expression reads whatever value the host bound.
 
 | Attribute | Argument | Allowed on | Effect |
 | --------- | -------- | ---------- | ------ |
-| `@doc("…")` | prose | every defining declaration (`trait` included); `@!doc` on a module or scope region | Describes the declaration, module, or region; hosts show it in help, and enum-member prose annotates derived JSON Schema. |
-| `@arg-pos` | none | `def` parameter, field, or their declaring `def`, `record`, `exception`, or enum member | Positional-only zone. |
+| `@doc("…")` | prose | every defining declaration (`trait` and a trait member included); `@!doc` on a module or scope region | Describes the declaration, module, or region; hosts show it in help, and enum-member prose annotates derived JSON Schema. |
+| `@arg-pos` | none | `def` parameter, field, or their declaring `def`, `record`, `exception`, enum member, or trait member | Positional-only zone. |
 | `@arg-std` | none | same | Standard zone (positional or named). |
 | `@arg-named` | none | same | Named-only zone. |
 | `@extern-name("…")` | Python identifier | `extern def` | Names the companion function. |
@@ -120,8 +120,8 @@ that same binding in an expression reads whatever value the host bound.
 | `@json-name("…")` | non-empty text, not `"$case"` | same | Overrides the JSON name only. |
 | `@command("…", ...)` | one or more command paths | `program def` | Registers the program as that package command. |
 | `@allow("name", ...)` | one or more warning names | every defining declaration; `@!allow` on a module or scope region | Hides the named static warnings within the declaration, module, or region. |
-| `@exempts("name", ...)` | one or more exemptable warning names | any `def` form | Exempts the function's call results from the named static warnings. |
-| `@shell-quoted` | none | any `def` form | Declares the function's call results complete, quoted shell words. |
+| `@exempts("name", ...)` | one or more exemptable warning names | any `def` form or trait member | Exempts the function's call results from the named static warnings. |
+| `@shell-quoted` | none | any `def` form or trait member | Declares the function's call results complete, quoted shell words. |
 | `@opaque` | none | `record` | Declares a host-created handle type that source cannot construct or update and that is not data. |
 | `@config(key = value, ...)` | one or more keyed entries | `program def` | States the values module parameters, function parameters, program arguments and engine settings take when this program is selected. |
 
@@ -242,7 +242,7 @@ under [Suppression with `@allow`](warnings.md#suppression-with-allow) and
 `@allow` may prefix every declaration that takes attributes; its region is the
 whole declaration, attributes included. As `@!allow` on a module or scope region
 its region is the whole module or region, nested declarations included. `@exempts` may prefix any `def` form:
-`def`, `program def`, `extern def`, `builtin def`, and a method; on any other
+`def`, `program def`, `extern def`, `builtin def`, a method, or a trait member; on any other
 declaration it is a static error.
 
 ```agl
@@ -260,8 +260,8 @@ def passthrough(value: text) -> text = value
 
 `@shell-quoted` declares that every call of the function returns complete,
 quoted POSIX shell words, as `shell-quote` and `shell-join` do. It may prefix
-any `def` form, a method included; on any other declaration it is a static
-error. Like `@exempts`, it belongs to the function, so it holds in every module
+any `def` form, a method included, or a trait member; on any other declaration
+it is a static error. Like `@exempts`, it belongs to the function, so it holds in every module
 that imports it, and it does not change what a program computes. A direct call
 of the function in a hole of an `exec` command is exempt from
 `unquoted-exec-hole` and is checked by `shell-quoted-hole`; see [Hole

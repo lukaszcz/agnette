@@ -197,6 +197,7 @@ from agnette.agl.syntax.nodes import (
     ScopeRegion,
     StringLit,
     Template,
+    TraitDef,
     Try,
     TypeApply,
     TypeNamespaceDeclaration,
@@ -223,7 +224,7 @@ from agnette.agl.syntax.types import (
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.arguments import bind_call_args, bind_constructor_args, bind_pattern_args
 from agnette.agl.typecheck.builder import _BUILTIN_TYPE_NAMES as _BUILTIN_TYPE_NAMES
-from agnette.agl.typecheck.builder import _TypeBuilder
+from agnette.agl.typecheck.builder import _TypeBuilder, reject_builtin_type_name
 from agnette.agl.typecheck.builtins import (
     BuiltinCallChecker,
     PendingBuiltinObligation,
@@ -269,6 +270,7 @@ from agnette.agl.typecheck.inference import (
     InferenceError,
 )
 from agnette.agl.typecheck.references import compute_references
+from agnette.agl.typecheck.trait_members import prepare_module_trait_members
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
 
 # ---------------------------------------------------------------------------
@@ -409,6 +411,9 @@ def _goal_failure_message(
     would solve the goal the fix is to add the trait to that declaration's
     constraint block, never the callee's.
     """
+    if table.builtin_trait_kind(goal) is None and failure is GoalFailure.UNSATISFIED:
+        # No user instance exists, and a constraint block cannot name a user trait.
+        return f"{subject} needs '{goal!r}', which has no instance."
     detail = _GOAL_FAILURE_DETAIL[failure]
     hints = [f"{goal.name}[{name}]" for name in fixing_type_vars(goal, table, givens)]
     if (
@@ -1174,11 +1179,8 @@ class _Checker:
         static_kind = _builtin_static_kind(
             self._resolved, self._env.type_table, self._module_id, node
         )
-        if not is_method and node.name in _BUILTIN_TYPE_NAMES:
-            raise AglTypeError(
-                f"'{node.name}' is a built-in type name and cannot be used as a function name.",
-                span=node.span,
-            )
+        if not is_method:
+            reject_builtin_type_name(node, "function")
         if not is_method and node.is_builtin and node.name not in _BUILTIN_FUNC_NAMES:
             if static_kind is None and builtin_call_kind(node.name) is None:
                 raise AglTypeError(
@@ -1392,8 +1394,9 @@ class _Checker:
             return UnitType()
         # --- Declarations ---
         if isinstance(item, FuncDef):
-            # Signature already registered in pre-pass; check body now.
-            self._check_funcdef_body(item)
+            # Signature already registered in pre-pass; check body now. It is looked up by
+            # node id: an imported declaration may share this one's spelling.
+            self._check_funcdef_body(item, self._env.function_signature_of(item.node_id))
             if item.is_program:
                 self._check_program_config(item)
             return UnitType()
@@ -1404,6 +1407,13 @@ class _Checker:
                 for member in item.members:
                     if isinstance(member, VariantDef):
                         self._check_field_defaults(member.fields, frozenset(item.type_params))
+            elif isinstance(item, TraitDef):
+                declared = self._env.type_table.trait_named(
+                    (self._module_id, scope_names(item.scope_path), item.name)
+                )
+                assert declared is not None
+                for trait_member, registered in zip(item.members, declared.members, strict=True):
+                    self._check_funcdef_body(trait_member, self._env.member_signature(registered))
             return UnitType()
         if isinstance(item, BuiltinVarDecl):
             self._check_builtin_var(item)
@@ -1447,8 +1457,8 @@ class _Checker:
             self._return_collected_stack.pop()
             self._return_expected_stack.pop()
 
-    def _check_funcdef_body(self, node: FuncDef) -> None:
-        """Check the body of a ``def`` against its registered signature.
+    def _check_funcdef_body(self, node: FuncDef, sig: FunctionSignature) -> None:
+        """Check the body of a ``def`` against its registered signature *sig*.
 
         An ``extern def`` has no body but DOES declare real AgL default
         expressions (evaluated on the AgL side before crossing the Python
@@ -1457,11 +1467,6 @@ class _Checker:
         its defaults are pinned by the hardcoded builtin signature table, not
         evaluated as ordinary AgL expressions.
         """
-        # Signatures are declaration schemes, not name-keyed templates. In
-        # program context an imported declaration may use the same spelling as this
-        # local unannotated definition; only this declaration's node id can
-        # determine whether its signature was pre-registered.
-        sig = self._env.function_signature_of(node.node_id)
         if node.is_builtin:
             return
         # Save and update current type vars for this def's scope. A non-generic
@@ -4202,6 +4207,10 @@ class _Checker:
 
     def _check_case(self, node: Case, *, expected: Type | None) -> Type:
         subj_type = self._check_expr(node.subject, expected=None)
+        if isinstance(subj_type, TraitType):
+            raise AglTypeError(
+                f"Cannot match on a value of trait type '{subj_type!r}'.", span=node.subject.span
+            )
         subject_provenance = self._inferred_return_provenance_for_exprs((node.subject,))
         branch_types: list[Type] = []
         for branch in node.branches:
@@ -6686,6 +6695,7 @@ def prepare_module_headers(
         module_id=module_id,
         attributes=resolved.attributes,
     ).collect(resolved.program)
+    prepare_module_trait_members(env, module_id, resolved)
     header_checker = _Checker(
         env=env,
         resolved=resolved,

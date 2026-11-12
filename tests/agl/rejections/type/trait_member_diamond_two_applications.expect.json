@@ -1,0 +1,1 @@
+{"diagnostic": {"line": 8, "message_contains": ["inherits", "size", "Base[A]", "Base[array[A]]"]}}

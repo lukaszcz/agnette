@@ -1,0 +1,7 @@
+trait X[A]
+  def show(x: A) -> text
+
+trait Y[A]
+  def show(x: A) -> text
+
+trait C[A] extends X[A], Y[A]

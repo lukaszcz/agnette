@@ -369,9 +369,8 @@ def _promotion_plan(
             for source_member, member_handle in zip(item.members, typedef.members, strict=True):
                 if isinstance(source_member, VariantDef):
                     nominal_dependency_ids[member_handle.decl_id] = item.node_id
-    # Aliases are transparent in semantic types and traits are no types at
-    # all, so retain their syntactic declaration dependency separately from
-    # nominal identity.
+    # Aliases are transparent in semantic types and a trait is no nominal type, so
+    # retain their syntactic declaration dependency separately from nominal identity.
     nonnominal_declaration_ids: dict[DeclKey, int] = {
         (checked.module_id, scope_names(item.scope_path), item.name): (item.node_id)
         for item in leaf_items

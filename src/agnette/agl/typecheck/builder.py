@@ -80,6 +80,7 @@ from agnette.agl.semantics.types import (
 from agnette.agl.syntax.nodes import (
     EnumDef,
     ExceptionDef,
+    FuncDef,
     Item,
     Param,
     Program,
@@ -126,6 +127,16 @@ from agnette.agl.zones import ParamZone
 _BUILTIN_TYPE_NAMES: frozenset[str] = (
     NULLARY_BUILTIN_TYPE_NAMES | BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES
 )
+
+
+def reject_builtin_type_name(node: FuncDef, what: str) -> None:
+    """Reject *node*, a *what*, named after a built-in type."""
+    if node.name in _BUILTIN_TYPE_NAMES:
+        raise AglTypeError(
+            f"'{node.name}' is a built-in type name and cannot be used as a {what} name.",
+            span=node.span,
+        )
+
 
 # Built-ins whose shape is checked against another built-in's declaration
 # rather than against their own members alone (see
@@ -365,11 +376,16 @@ class _TypeBuilder:
         """
         self._validate_builtin_traits(program)
         for trait in static_trait_items(program.body.items):
+            scope_path = scope_names(trait.scope_path)
+            registered = self._env.type_table.trait_named((self._module_id, scope_path, trait.name))
+            if registered is not None and registered.decl_node_id == trait.node_id:
+                # Collecting again keeps the supertraits and members already resolved.
+                continue
             self._env.register_trait(
                 TraitDef(
                     name=trait.name,
                     module_id=self._module_id,
-                    scope_path=scope_names(trait.scope_path),
+                    scope_path=scope_path,
                     decl_node_id=trait.node_id,
                     type_params=trait.type_params,
                     builtin=builtin_trait_of(trait),

@@ -1,0 +1,2 @@
+trait Sized[A]
+  def size(self: int) -> int
