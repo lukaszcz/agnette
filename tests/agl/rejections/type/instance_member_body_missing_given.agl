@@ -1,0 +1,11 @@
+trait Show[A]
+  def show(x: A) -> text
+
+record Box[T]
+  value: T
+
+instance[B]{Eq[B]} Show[Box[B]]
+  def show(x) = show(x.value)
+
+program def main() -> unit =
+  print("unreachable")

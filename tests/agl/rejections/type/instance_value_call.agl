@@ -1,0 +1,10 @@
+# An instance value is a constant expression: a call would run when the module initialises,
+# before the root bindings it may read.
+trait Show[A]
+  def show(x: A) -> text
+
+def make() -> Show[int] = Show(show = fn(n: int) => "%{n}")
+
+instance def s: Show[int] = make()
+
+program def main() -> unit = print(s.show(1))

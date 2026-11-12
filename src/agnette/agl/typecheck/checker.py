@@ -158,6 +158,7 @@ from agnette.agl.syntax.nodes import (
     Cast,
     CatchClause,
     CompleteCall,
+    Constraint,
     ConstructorPattern,
     Continue,
     DecimalLit,
@@ -178,6 +179,7 @@ from agnette.agl.syntax.nodes import (
     IndexTarget,
     InfixDecl,
     InstanceDeclaration,
+    InstanceValueDef,
     InterpSegment,
     IntLit,
     IsTest,
@@ -217,7 +219,6 @@ from agnette.agl.syntax.nodes import (
     declares_source_entry,
     is_complete_call,
     scope_names,
-    static_instance_items,
     static_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
@@ -275,11 +276,13 @@ from agnette.agl.typecheck.inference import (
     InferenceEngine,
     InferenceError,
 )
+from agnette.agl.typecheck.instance_members import instance_member_signatures
 from agnette.agl.typecheck.instances import prepare_module_instances
 from agnette.agl.typecheck.references import compute_references
 from agnette.agl.typecheck.trait_members import (
     method_call_signature,
     prepare_module_trait_members,
+    trait_constructor_signature,
     trait_member_method,
 )
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
@@ -1038,6 +1041,20 @@ def require_static_root_constant(
     )
 
 
+def require_constant_instance_value(expr: Expr, *, constants: ModuleConstantBindings) -> None:
+    """Raise ``AglTypeError`` unless the value of an ``instance def`` is a constant expression.
+
+    An instance is static wherever it is declared, so its value is built when its module
+    initializes: it may construct values and hold lambdas, functions, instances and givens.
+    """
+    if not constants.is_constant_instance_value(expr):
+        raise AglTypeError(
+            "Instance values must be constant expressions (constructors, literals, lambdas, "
+            "functions, instances, and this module's own constants only).",
+            span=expr.span,
+        )
+
+
 def _mentions_narrow_enum_member_type(t: Type, type_table: TypeTable) -> bool:
     """Whether *t* mentions a single enum-member type.
 
@@ -1414,12 +1431,6 @@ class _Checker:
         imported module, and its root bindings are there only because the
         entry transform put them there.
         """
-        instance = next(static_instance_items(program.body.items), None)
-        if instance is not None:
-            raise AglTypeError(
-                "An instance is declared, but instance bodies cannot be checked yet.",
-                span=instance.span,
-            )
         # Pre-pass: register static function signatures before any body is
         # checked, including members collected from named scope regions.
         for item in static_items(program.body.items):
@@ -1431,6 +1442,7 @@ class _Checker:
             expected=None,
             static_root=self._resolved.static_root,
         )
+        self._constant_bindings.require_acyclic_initialization()
 
     # ------------------------------------------------------------------
     # Block and item dispatch
@@ -1494,7 +1506,12 @@ class _Checker:
         if isinstance(item, BuiltinVarDecl):
             self._check_builtin_var(item)
             return UnitType()
-        if isinstance(item, (ImportDecl, ExportDecl, UseDecl, InfixDecl, InstanceDeclaration)):
+        if isinstance(item, InstanceDeclaration):
+            self._check_instance(item)
+            if isinstance(item, InstanceValueDef):
+                require_constant_instance_value(item.value, constants=self._constant_bindings)
+            return UnitType()
+        if isinstance(item, (ImportDecl, ExportDecl, UseDecl, InfixDecl)):
             return UnitType()  # Imports/exports are processed by the module-system pass.
         # --- Binders ---
         if isinstance(item, (LetDecl, VarDecl)):
@@ -1548,7 +1565,7 @@ class _Checker:
         # A non-generic def resets the scope to empty (defs never nest, but this stays correct
         # regardless): the body's annotations see exactly this def's type vars.
         with self._declaration_scope(sig.type_params, sig.constraints):
-            self._bind_named_constraints(node, sig)
+            self._bind_named_constraints(node.constraints, sig.constraints)
             # Bind params in the env.
             for p, spec in zip(node.params, sig.params):
                 self._env.set_binding_type(p.node_id, spec.type)
@@ -1586,12 +1603,56 @@ class _Checker:
         finally:
             self._current_type_vars, self._current_constraints, self._current_givens = saved
 
-    def _bind_named_constraints(self, node: FuncDef, sig: FunctionSignature) -> None:
-        """Type each named constraint entry of *node* as a value of its trait."""
-        named = {spec.name: spec.trait for spec in sig.constraints if spec.name is not None}
-        for constraint in node.constraints:
+    def _bind_named_constraints(
+        self, written: tuple[Constraint, ...], specs: tuple[ConstraintSpec, ...]
+    ) -> None:
+        """Type each named entry of the *written* constraint block as a value of its trait.
+
+        *specs* are the resolved entries of the declaration's whole constraint block.
+        """
+        named = {spec.name: spec.trait for spec in specs if spec.name is not None}
+        for constraint in written:
             if constraint.name is not None:
                 self._env.set_binding_type(constraint.node_id, named[constraint.name])
+
+    def _record_member_evidence_base(self, node_id: int, base: int) -> None:
+        """Record that the own evidence of the member given at *node_id* starts at entry *base*."""
+        self._record_side_table_addition(
+            "member_evidence_bases", self._member_evidence_bases, node_id
+        )
+        self._member_evidence_bases[node_id] = base
+
+    def _check_instance(self, item: InstanceDeclaration) -> None:
+        """Check an instance as the construction of its head's trait value under its context.
+
+        The context is the givens, its named entries values of their traits. An ``instance
+        def`` checks its value against the head. A block instance checks each member def at
+        the trait member's signature (:func:`instance_member_signatures`) and resolves the
+        trait's supertraits at the declaration, recording their evidence at the declaration.
+        """
+        instance = self._env.type_table.instance_declared_at(item.node_id)
+        assert instance is not None
+        with self._declaration_scope(instance.type_params, instance.context):
+            self._bind_named_constraints(item.constraints, instance.context)
+            if isinstance(item, InstanceValueDef):
+                value_type = self._check_boundary_expr(item.value, expected=instance.head)
+                self._assert_assignable_from(value_type, instance.head, item.span, item.value)
+                return
+            signatures = instance_member_signatures(self._env, instance, item)
+            supertraits = trait_constructor_signature(
+                self._env, instance.head, instance.type_params
+            ).constraints
+            self._register_trait_goals(
+                tuple(spec.trait for spec in supertraits),
+                node_id=item.node_id,
+                span=item.span,
+                subject=f"instance '{instance.name}'",
+            )
+        for member, signature in zip(item.members, signatures, strict=True):
+            self._env.register_function_signature_by_node_id(member.node_id, signature)
+            self._record_node_type(member.node_id, signature.value_type)
+            self._record_member_evidence_base(member.node_id, len(instance.context))
+            self._check_funcdef_body(member, signature)
 
     def _check_field_defaults(self, fields: tuple[Param, ...], type_vars: frozenset[str]) -> None:
         """Check a record/enum-member/exception field list's default expressions.
@@ -1719,7 +1780,7 @@ class _Checker:
         self._candidate = CandidateBody(session, node.node_id)
         try:
             with self._declaration_scope(signature.type_params, signature.constraints):
-                self._bind_named_constraints(node, signature)
+                self._bind_named_constraints(node.constraints, signature.constraints)
                 for param, spec in zip(node.params, signature.params, strict=True):
                     self._env.set_binding_type(param.node_id, spec.type)
                 try:
@@ -2871,10 +2932,7 @@ class _Checker:
         instance = {**variables, **skolems}
         own = tuple(spec.substituted(instance) for spec in scheme.constraints)
         rigid = {skolem.name for skolem in skolems.values()}
-        self._record_side_table_addition(
-            "member_evidence_bases", self._member_evidence_bases, arg_expr.node_id
-        )
-        self._member_evidence_bases[arg_expr.node_id] = len(self._current_constraints)
+        self._record_member_evidence_base(arg_expr.node_id, len(self._current_constraints))
         with self._declaration_scope(
             (*self._current_type_vars, *rigid), (*self._current_constraints, *own)
         ):
@@ -2989,6 +3047,40 @@ class _Checker:
             subject=ref.name,
         )
 
+    def _apply_explicit_type_args(
+        self,
+        node: TypeApply,
+        ref_node: VarRef,
+        ref: BindingRef,
+        type_params: tuple[str, ...],
+        constraints: tuple[ConstraintSpec, ...],
+    ) -> dict[str, Type]:
+        """Resolve the explicit type arguments of *node* for the declaration *ref* names.
+
+        Returns the substitution of *type_params*, at which the declaration's *constraints*
+        become obligations of the reference *ref_node*.
+        """
+        subst = self._resolve_explicit_type_args(
+            owner_name=ref.name, type_params=type_params, type_args=node.type_args, span=node.span
+        )
+        self._register_trait_obligation(
+            constraints, subst, node_id=ref_node.node_id, span=node.span, subject=ref.name
+        )
+        return subst
+
+    def _check_instance_type_apply(
+        self, node: TypeApply, ref_node: VarRef, ref: BindingRef
+    ) -> Type:
+        """Type ``instance::[T…]``: the head at the explicit arguments, the context obligations."""
+        instance = self._env.type_table.instance_declared_at(ref.decl_node_id)
+        assert instance is not None
+        subst = self._apply_explicit_type_args(
+            node, ref_node, ref, instance.type_params, instance.context
+        )
+        head = substitute(instance.head, subst)
+        self._record_node_type(ref_node.node_id, head)
+        return head
+
     def _require_binding_type(self, ref: BindingRef) -> Type:
         typ = self._env.resolve_binding(ref)
         if typ is None and self._candidate is not None:
@@ -3065,6 +3157,8 @@ class _Checker:
             )
 
         ref = self._binding_for(node.expr.node_id)
+        if ref.kind is BinderKind.instance_binding:
+            return self._check_instance_type_apply(node, node.expr, ref)
         if ref.kind is not BinderKind.function_binding:
             raise AglTypeError(
                 "Explicit type arguments can only be applied to a generic function value.",
@@ -3103,11 +3197,8 @@ class _Checker:
                 span=node.span,
             )
 
-        subst = self._resolve_explicit_type_args(
-            owner_name=ref.name,
-            type_params=sig.type_params,
-            type_args=node.type_args,
-            span=node.span,
+        subst = self._apply_explicit_type_args(
+            node, node.expr, ref, sig.type_params, sig.constraints
         )
         concrete = substitute(sig.value_type, subst)
         concrete = FunctionType(
@@ -3118,9 +3209,6 @@ class _Checker:
                 result=concrete.result,
                 span=node.span,
             ),
-        )
-        self._register_trait_obligation(
-            sig.constraints, subst, node_id=node.expr.node_id, span=node.span, subject=ref.name
         )
         self._record_node_type(node.expr.node_id, concrete)
         self._set_generic_function_expr_result_dependencies(

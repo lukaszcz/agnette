@@ -1,0 +1,44 @@
+# An `instance def` value is built when the module initialises, so it may only construct the
+# trait value; the lambdas it holds, the functions and instances it names and its context
+# are not read until a member is called. They may therefore refer to the instance itself and
+# to instances declared later.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Tally[A]
+  def tally(x: A) -> text
+
+instance def count: Tally[int] = Tally(tally = fn(x: int) => if x <= 0 => "." else => "%{x}" ++ count.tally(x - 1))
+
+instance def ping: Show[int] = Show(show = fn(x: int) => if x <= 0 => "ping" else => pong.show("%{x}"))
+
+instance def pong: Show[text] = Show(show = fn(x: text) => "pong" ++ x ++ ping.show(0))
+
+instance def routed: Show[bool] = Show(show = describe)
+
+instance def alias: Show[decimal] = Show(show = fn(x: decimal) => "d" ++ later.tally(x))
+
+instance def later: Tally[decimal] = Tally(tally = fn(x: decimal) => "%{x}")
+
+def tally-loudly[A]{Tally[A]}(x: A) -> text = "r" ++ tally(x)
+
+instance def block-count: Show[unit] = Show(show = tally-loudly::{plain-unit})
+
+instance plain-unit: Tally[unit]
+  def tally(x) = "#"
+
+def describe(b: bool) -> text = if b => "yes" else => "no"
+
+record Box[T]
+  value: T
+
+instance def boxed[A]{Tally[A]}: Tally[Box[A]] = Tally(tally = fn(b: Box[A]) => "<" ++ tally(b.value) ++ ">")
+
+program def main() -> unit =
+  print(block-count.show(()))
+  print(count.tally(3))
+  print(ping.show(2))
+  print(pong.show("!"))
+  print(routed.show(true))
+  print(alias.show(1.5))
+  print(boxed::{count}.tally(Box(value = 2)))

@@ -1,0 +1,16 @@
+{
+  "scenarios": [
+    {"name": "named_instances_of_an_imported_module",
+     "module_roots": ["program_modules/traits/instances_across_modules"],
+     "params": {"mode": "imported"},
+     "expect": {"stdout": "k1\n<t>\nBox(k2)\n"}},
+    {"name": "imported_instances_as_evidence",
+     "module_roots": ["program_modules/traits/instances_across_modules"],
+     "params": {"mode": "evidence"},
+     "expect": {"stdout": "k3\nBox(<u>)Box(<u>)\n"}},
+    {"name": "local_instances_of_an_imported_trait",
+     "module_roots": ["program_modules/traits/instances_across_modules"],
+     "params": {"mode": "local"},
+     "expect": {"stdout": "local4\nLk5\nLlocal6Llocal6\n<v>\n"}}
+  ]
+}

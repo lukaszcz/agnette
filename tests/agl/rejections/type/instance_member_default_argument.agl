@@ -1,8 +1,8 @@
 trait Show[A]
-  def show(x: A) -> text
+  def show(x: A, width: int = 1) -> text
 
 instance Show[int]
-  def show(x) = "int"
+  def show(x, width = 2) = "a"
 
 program def main() -> unit =
   print("unreachable")

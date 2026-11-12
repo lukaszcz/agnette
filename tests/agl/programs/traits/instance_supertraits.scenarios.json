@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {"name": "supertrait_from_a_named_given", "params": {"mode": "context-supertrait"},
+     "expect": {"stdout": "n1/2\nn3\n"}},
+    {"name": "default_member_reads_the_stored_supertrait", "params": {"mode": "default-reads-supertrait"},
+     "expect": {"stdout": "n4&x\nn5\n"}},
+    {"name": "builtin_supertrait_of_a_concrete_head", "params": {"mode": "builtin-supertrait"},
+     "expect": {"stdout": "-1\ntrue\nfalse\n"}},
+    {"name": "builtin_supertrait_derived_from_the_context", "params": {"mode": "derived-from-context"},
+     "expect": {"stdout": "0\n-1\ntrue\n"}},
+    {"name": "builtin_supertrait_from_a_hashable_given", "params": {"mode": "hashable"},
+     "expect": {"stdout": "0\nfalse\n"}}
+  ]
+}

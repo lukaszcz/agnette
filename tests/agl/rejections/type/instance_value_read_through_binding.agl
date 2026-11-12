@@ -1,0 +1,9 @@
+# A root let may not read an instance: its initializer is not a constant expression.
+trait Show[A]
+  def show(x: A) -> text
+
+let k = c
+
+instance def c: Show[text] = k
+
+program def main() -> unit = print(c.show("x"))

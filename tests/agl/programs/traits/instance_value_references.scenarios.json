@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "self_and_later_references_inside_lambdas",
+     "expect": {"stdout": "r#\n321.\npong2ping\npong!ping\nyes\nd1.5\n<21.>\n"}}
+  ]
+}

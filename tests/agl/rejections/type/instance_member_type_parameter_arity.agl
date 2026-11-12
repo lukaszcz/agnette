@@ -1,0 +1,8 @@
+trait Pick[A]
+  def pick[B](x: A, l: B, r: B) -> B
+
+instance Pick[int]
+  def pick(x, l, r) = l
+
+program def main() -> unit =
+  print("unreachable")

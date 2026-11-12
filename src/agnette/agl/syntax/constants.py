@@ -23,6 +23,7 @@ from agnette.agl.syntax.nodes import (
     Expr,
     InterpSegment,
     IntLit,
+    Lambda,
     NullLit,
     StringLit,
     Template,
@@ -43,6 +44,7 @@ def is_constant_expression(
     is_constructor: Callable[[int], bool],
     is_constant_builtin: Callable[[int], bool] = lambda _node_id: False,
     is_module_constant: Callable[[int], bool] = lambda _node_id: False,
+    is_deferred_reference: Callable[[int], bool] | None = None,
 ) -> bool:
     """Whether *expr* contains only constant construction.
 
@@ -51,6 +53,10 @@ def is_constant_expression(
     every hole is — an environment hole is an ordinary call, so it is not —
     and a reference is constant when it names a constant of its own module.
     A partial application is never constant.
+
+    An instance value passes ``is_deferred_reference`` to widen the notion to what it
+    constructs without running: a lambda, whose body is not evaluated, is constant, and so
+    is a reference that merely names a value (a function, a named instance, a given).
 
     ``is_constructor``, ``is_constant_builtin`` and ``is_module_constant`` are
     supplied by the checked frontend artifact, keeping this syntax-level
@@ -65,6 +71,7 @@ def is_constant_expression(
             is_constructor=is_constructor,
             is_constant_builtin=is_constant_builtin,
             is_module_constant=is_module_constant,
+            is_deferred_reference=is_deferred_reference,
         )
 
     if isinstance(expr, (BoolLit, DecimalLit, IntLit, NullLit, StringLit, UnitLit)):
@@ -79,8 +86,14 @@ def is_constant_expression(
         return all(
             recur(segment.expr) for segment in expr.segments if isinstance(segment, InterpSegment)
         )
+    if isinstance(expr, Lambda):
+        return is_deferred_reference is not None
     if isinstance(expr, VarRef):
-        return is_constructor(expr.node_id) or is_module_constant(expr.node_id)
+        return (
+            is_constructor(expr.node_id)
+            or is_module_constant(expr.node_id)
+            or (is_deferred_reference is not None and is_deferred_reference(expr.node_id))
+        )
     if isinstance(expr, TypeApply):
         return recur(expr.expr)
     if isinstance(expr, EvidenceApply):
@@ -92,7 +105,13 @@ def is_constant_expression(
         return is_complete_call(expr) and (
             is_root_builtin
             or (
-                recur(expr.callee)
+                # Calling a deferred value would evaluate it: only constructors are callable.
+                is_constant_expression(
+                    expr.callee,
+                    is_constructor=is_constructor,
+                    is_constant_builtin=is_constant_builtin,
+                    is_module_constant=is_module_constant,
+                )
                 and all(entry is None or recur(entry) for entry in expr.evidence)
                 and all(recur(argument) for argument in expr.args)
                 and all(recur(argument.value) for argument in expr.named_args)

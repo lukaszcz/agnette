@@ -1,0 +1,12 @@
+trait Named[A]
+  def name(x: A) -> text
+
+trait Greeter[A] extends Named[A]
+  def greet(x: A) -> text
+
+instance[A]{Named[A]} Greeter[array[A]]
+  def name(x) = "a"
+  def greet(x) = "b"
+
+program def main() -> unit =
+  print("unreachable")

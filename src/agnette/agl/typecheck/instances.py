@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.instance_keys import declaration_name
 from agnette.agl.scope.symbols import ModuleResolution
 from agnette.agl.semantics.instances import first_paterson_violation, heads_overlap
-from agnette.agl.semantics.type_table import InstanceDef
+from agnette.agl.semantics.type_table import DeclKey, InstanceDef
 from agnette.agl.semantics.types import TraitType, free_type_vars
 from agnette.agl.syntax.nodes import (
+    FuncDef,
     InstanceDeclaration,
+    Item,
+    LetDecl,
+    VarDecl,
     scope_names,
     static_instance_items,
+    static_items,
 )
 from agnette.agl.typecheck.env import AglTypeError, TypeEnvironment
 from agnette.agl.typecheck.function_inference import resolve_constraints
@@ -75,12 +82,39 @@ def instance_header(
     )
 
 
+def value_declaration_keys(items: Iterable[Item], mid: ModuleId) -> frozenset[DeclKey]:
+    """The key of each value declaration among *items*: a ``def``, ``let``, ``var`` or instance.
+
+    A declaration of a key supersedes an instance retained under it by an earlier incremental
+    entry, whatever kind it is.
+    """
+    return frozenset(
+        (
+            mid,
+            scope_names(item.scope_path),
+            declaration_name(item) if isinstance(item, InstanceDeclaration) else item.name,
+        )
+        for item in items
+        if isinstance(item, (FuncDef, LetDecl, VarDecl, InstanceDeclaration))
+    )
+
+
 def prepare_module_instances(
     env: TypeEnvironment, mid: ModuleId, resolved: ModuleResolution
 ) -> None:
-    """Register every instance header of one module, rejecting two whose heads overlap."""
+    """Register every instance header of one module, rejecting two whose heads overlap.
+
+    An instance the table retains from an earlier incremental entry is replaced by a
+    declaration of the same name (:func:`value_declaration_keys`), and overlaps one of another.
+    """
     table = env.type_table
-    for item in static_instance_items(resolved.program.body.items):
+    items = tuple(static_instance_items(resolved.program.body.items))
+    current = {item.node_id for item in items}
+    superseding = value_declaration_keys(static_items(resolved.program.body.items), mid)
+    for other in table.instances():
+        if other.declaration_key in superseding and other.decl_node_id not in current:
+            table.supersede_instance(other)
+    for item in items:
         instance = instance_header(env, mid, item, declaration_name(item))
         for other in table.instances_of(instance.head.decl_id):
             if (

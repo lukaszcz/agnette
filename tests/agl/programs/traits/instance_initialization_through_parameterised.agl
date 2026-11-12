@@ -1,0 +1,23 @@
+# A value built from a parameterised instance runs that instance's value, so the instance
+# values it reads are initialised first, wherever they are written.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Tag[A]
+  def tag(x: A) -> text
+
+trait Pair[A, B] extends Show[B]
+  def first(x: A) -> text
+
+def describe[A]{p: Pair[A, int]}(x: A) -> text = p.first(x) ++ p.show(7)
+
+instance def q: Tag[bool] = Tag(tag = describe::{pb::{tx}})
+
+instance def pb[A]{Show[A]}: Pair[A, int] = Pair::{late}(first = fn(x: A) => show(x))
+
+instance def tx: Show[bool] = Show(show = fn(x: bool) => "b")
+
+instance def late: Show[int] = Show(show = fn(x: int) => "late%{x}")
+
+program def main() -> unit =
+  print(q.tag(true))

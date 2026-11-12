@@ -1,0 +1,20 @@
+trait Show[A]
+  def show(x: A) -> text
+  def show-twice(x: A) -> text = show(x) ++ show(x)
+
+record Box[T]
+  value: T
+
+instance show-int: Show[int]
+  def show(x) = "k%{x}"
+
+instance show-box[B]{s: Show[B]}: Show[Box[B]]
+  def show(x) = "Box(" ++ s.show(x.value) ++ ")"
+
+instance def show-text: Show[text] = Show(show = fn(x: text) => "<" ++ x ++ ">")
+
+# Not exported by name: only its route reaches it.
+instance Show[bool]
+  def show(x) = "bool"
+
+def twice[A](s: Show[A], x: A) -> text = s.show-twice(x)

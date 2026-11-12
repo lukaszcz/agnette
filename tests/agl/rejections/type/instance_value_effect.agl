@@ -1,0 +1,9 @@
+# An instance value may not run effects when the module initialises.
+trait Show[A]
+  def show(x: A) -> text
+
+instance def noisy: Show[int] =
+  print("init")
+  Show(show = fn(n: int) => "%{n}")
+
+program def main() -> unit = print("main")

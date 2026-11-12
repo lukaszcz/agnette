@@ -371,3 +371,29 @@ def test_a_pattern_slot_reference_to_an_enclosing_function_is_an_edge(tmp_path: 
         default_stdlib=True,
     )
     assert _reached(checked, "main") == ({"entry::main", "entry::on", "std/io::print"}, set())
+
+
+_INSTANCES = (
+    "trait Show[A]\n  def show(x: A) -> text\n\n"
+    '@param let tag: text = "t"\n'
+    'def shout() -> text = "!"\n\n'
+    "instance named: Show[int]\n  def show(x) = tag\n\n"
+    "instance def valued: Show[text] = Show(show = fn(x: text) => shout())\n\n"
+    'instance Show[bool]\n  def show(x) = "b"\n\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("read", "expected_functions", "expected_params"),
+    [
+        pytest.param("named.show(1)", {"entry::named"}, {"entry::tag"}, id="block-members"),
+        pytest.param('valued.show("x")', {"entry::valued", "entry::shout"}, set(), id="value"),
+    ],
+)
+def test_a_reference_to_a_named_instance_reaches_what_it_reads(
+    tmp_path: Path, read: str, expected_functions: set[str], expected_params: set[str]
+) -> None:
+    checked = _checked(tmp_path, _INSTANCES + f"program def main() -> unit =\n  let _ = {read}\n")
+    functions, params = _reached(checked, "main")
+    assert functions >= {"entry::main", *expected_functions}
+    assert params == expected_params

@@ -1,0 +1,5 @@
+{
+  "scenarios": [
+    {"name": "closed_constraint_restated", "expect": {"stdout": "i1ta\ni1i2\n"}}
+  ]
+}

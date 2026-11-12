@@ -179,6 +179,7 @@ from agnette.agl.semantics.evidence import (
     EvidenceTerm,
     ExplicitEv,
     GivenEv,
+    InstanceEv,
     evidence_entries,
     given_entries,
     type_var_leaves,
@@ -229,6 +230,7 @@ from agnette.agl.syntax.nodes import (
     Cast,
     CatchClause,
     CompleteCall,
+    Constraint,
     Continue,
     DecimalLit,
     DictLit,
@@ -247,6 +249,7 @@ from agnette.agl.syntax.nodes import (
     IndexAccess,
     IndexTarget,
     InfixDecl,
+    InstanceDeclaration,
     InstanceDef,
     InstanceValueDef,
     InterpSegment,
@@ -284,7 +287,6 @@ from agnette.agl.syntax.nodes import (
     is_complete_call,
     pattern_binder_candidates,
     scoped_public_name,
-    static_binding_node_id,
     static_items,
 )
 from agnette.agl.syntax.resources import ResourceError, resolve_resource, resource_path
@@ -804,10 +806,10 @@ class _Lowerer:
         """Whether evaluating *term* reads one of the constraint-block *entries*."""
         if isinstance(term, ExplicitEv):
             expr = self._explicit_entries[term.entry]
-            read = self._free_bindings(expr, (), expr.node_id).evidence
-        else:
-            read = set(given_entries((term,)))
-        return not entries.isdisjoint(read)
+            return not entries.isdisjoint(self._free_bindings(expr, (), expr.node_id).evidence)
+        if isinstance(term, GivenEv):
+            return term.entry in entries
+        return any(self._term_reads(arg, entries) for arg in term.args)
 
     def _closure_over_evidence(
         self,
@@ -871,6 +873,8 @@ class _Lowerer:
             )
         if isinstance(term, ExplicitEv):
             return self.lower_expr(self._explicit_entries[term.entry])
+        if isinstance(term, InstanceEv):
+            return self._lower_instance_evidence(term, location)
         leaves = {
             TypeVarType(name): self._evidence_operand(arg, location)
             for name, arg in zip(type_var_leaves(term.type), term.args, strict=True)
@@ -1041,19 +1045,30 @@ class _Lowerer:
         its spelling (scoped ``let``/``var`` use ``scoped_public_name``); nor has a trait
         member's, which stands for the member's dispatcher.
         """
-        fn_id = self._alloc_fn()
-        sym = self._alloc_sym(
+        self._prealloc_function_symbols(
             funcdef.node_id,
-            name=funcdef.name,
-            mutable=False,
+            funcdef.name,
             public=not funcdef.scope_path and not funcdef.is_synthetic and not trait_member,
-            owner=self._module_id,
             synthetic=funcdef.is_synthetic,
         )
-        self._link.fn_node_to_sym[funcdef.node_id] = sym
-        self._link.fn_node_to_id[funcdef.node_id] = fn_id
         if trait_member and funcdef.body is not None:
             self._link.default_body_ids[funcdef.node_id] = self._alloc_fn()
+
+    def _prealloc_function_symbols(
+        self, declaration_id: int, name: str, *, public: bool, synthetic: bool = False
+    ) -> None:
+        """Allocate the function id and the symbol of the closure value of a function-like one."""
+        fn_id = self._alloc_fn()
+        sym = self._alloc_sym(
+            declaration_id,
+            name=name,
+            mutable=False,
+            public=public,
+            owner=self._module_id,
+            synthetic=synthetic,
+        )
+        self._link.fn_node_to_sym[declaration_id] = sym
+        self._link.fn_node_to_id[declaration_id] = fn_id
 
     # Binder kinds whose values live in evaluation frames and can therefore be
     # captured by a closure.  function_binding is resolved through the function
@@ -1354,7 +1369,7 @@ class _Lowerer:
 
         body = cast(Expr, funcdef.body)
         constraints = self._function_signature(funcdef.node_id).constraints
-        self._note_named_entries(funcdef, constraints)
+        self._note_named_entries(funcdef.constraints, constraints)
         captures = self._compute_captures_for(body, funcdef.params, funcdef.node_id)
         evidence_env = self._allocate_evidence_params(constraints, fn_id)
         with (
@@ -1377,13 +1392,14 @@ class _Lowerer:
                 body_ir = self.lower_coerced(body, sig.result)
 
         self._register_evidence_function(
-            funcdef,
+            funcdef.node_id,
             fn_id,
             evidence_env,
             declared_params,
             body_ir,
             param_labels=param_labels,
             result_label=result_label,
+            is_synthetic_main=funcdef.is_synthetic,
         )
 
         loc = self._loc(funcdef.span)
@@ -1391,19 +1407,22 @@ class _Lowerer:
         return IrBind(location=loc, symbol=fn_sym, value=closure_ir)
 
     def _note_named_entries(
-        self, funcdef: "FuncDef", constraints: tuple[ConstraintSpec, ...]
+        self, written: tuple[Constraint, ...], constraints: tuple[ConstraintSpec, ...]
     ) -> None:
-        """Index the constraint-block entry each named constraint of *funcdef* binds."""
+        """Index the constraint-block entry each named constraint of *written* binds.
+
+        *constraints* are the entries of the declaration's whole constraint block.
+        """
         entries = {spec.name: index for index, spec in enumerate(constraints)}
         self._named_entries.update(
             (constraint.node_id, entries[constraint.name])
-            for constraint in funcdef.constraints
+            for constraint in written
             if constraint.name is not None
         )
 
     def _register_evidence_function(
         self,
-        funcdef: "FuncDef",
+        declaration_id: int,
         fn_id: FunctionId,
         evidence_env: dict[int, SymbolId],
         declared_params: tuple[IrFunctionParam, ...],
@@ -1411,11 +1430,12 @@ class _Lowerer:
         *,
         param_labels: tuple[str, ...],
         result_label: str,
+        is_synthetic_main: bool = False,
     ) -> None:
-        """Publish *fn_id*'s descriptor for *funcdef*, its evidence parameters leading."""
+        """Publish *fn_id*'s descriptor for declaration *declaration_id*, evidence first."""
         self._link.functions[fn_id] = FunctionDescriptor(
             function_id=fn_id,
-            function_symbol=self._link.fn_node_to_sym[funcdef.node_id],
+            function_symbol=self._link.fn_node_to_sym[declaration_id],
             module_id=self._module_id,
             params=(
                 *(IrFunctionParam(symbol=sym, default=None) for sym in evidence_env.values()),
@@ -1424,7 +1444,7 @@ class _Lowerer:
             impl=IrFunctionBody(body=body, evidence_count=len(evidence_env)),
             param_labels=param_labels,
             result_label=result_label,
-            is_synthetic_main=funcdef.is_synthetic,
+            is_synthetic_main=is_synthetic_main,
         )
 
     def _lower_trait_dispatchers(self, trait: TraitDef) -> IrExpr | None:
@@ -1440,7 +1460,7 @@ class _Lowerer:
         binds: list[IrExpr] = []
         for member in trait.members:
             constraints = self._function_signature(member.node_id).constraints
-            self._note_named_entries(member, constraints)
+            self._note_named_entries(member.constraints, constraints)
             if member.body is not None:
                 self._lower_default_body(member)
             fn_id = self._link.fn_node_to_id[member.node_id]
@@ -1468,7 +1488,7 @@ class _Lowerer:
                 ),
             )
             self._register_evidence_function(
-                member,
+                member.node_id,
                 fn_id,
                 evidence_env,
                 declared_params,
@@ -1515,7 +1535,7 @@ class _Lowerer:
             body_ir = self.lower_coerced(body, sig.result)
         param_labels, result_label = _signature_labels(sig)
         self._register_evidence_function(
-            member,
+            member.node_id,
             fn_id,
             evidence_env,
             params,
@@ -1523,6 +1543,103 @@ class _Lowerer:
             param_labels=param_labels,
             result_label=result_label,
         )
+
+    def _instance_takes_evidence(self, decl_node_id: int) -> bool:
+        """Whether an instance is a function of its context's evidence, not a static value."""
+        instance = self._type_table.instance_declared_at(decl_node_id)
+        assert instance is not None
+        return bool(evidence_entries(instance.context, self._type_table))
+
+    def _prealloc_instance(self, item: InstanceDeclaration) -> None:
+        """Pre-allocate the symbol (and function) an instance is bound to.
+
+        An instance of a context that takes evidence is a function of it, bound like a
+        ``def``. Any other is a static value. Only a named instance has a public name.
+        """
+        name = "" if item.name is None else scoped_public_name(item.scope_path, item.name)
+        if self._instance_takes_evidence(item.node_id):
+            self._prealloc_function_symbols(item.node_id, name, public=item.is_named)
+        else:
+            self._alloc_sym(
+                item.node_id,
+                name=name,
+                mutable=False,
+                public=item.is_named,
+                owner=self._module_id,
+            )
+
+    def _lower_instance(self, item: InstanceDeclaration) -> IrExpr:
+        """Lower an instance to the binding of its trait value, or of its function of evidence.
+
+        The value is the trait's construction (:meth:`_lower_instance_value`), reading the
+        context's evidence as the givens. A static instance is initialised in place.
+        """
+        instance = self._type_table.instance_declared_at(item.node_id)
+        assert instance is not None
+        loc = self._loc(item.span)
+        sym = self._sym_for_decl(item.node_id)
+        if not self._instance_takes_evidence(item.node_id):
+            with self._evidence_scope({}):
+                return IrBind(location=loc, symbol=sym, value=self._lower_instance_value(item))
+        fn_id = self._link.fn_node_to_id[item.node_id]
+        evidence_env = self._allocate_evidence_params(instance.context, fn_id)
+        self._note_named_entries(item.constraints, instance.context)
+        with self._evidence_scope(evidence_env), self._function_body(fn_id):
+            body = self._lower_instance_value(item)
+        self._register_evidence_function(
+            item.node_id,
+            fn_id,
+            evidence_env,
+            (),
+            body,
+            param_labels=(),
+            result_label=repr(instance.head),
+        )
+        return IrBind(
+            location=loc,
+            symbol=sym,
+            value=IrMakeClosure(location=loc, function_id=fn_id, captures=()),
+        )
+
+    def _lower_instance_value(self, item: InstanceDeclaration) -> IrExpr:
+        """Lower the trait value of instance *item*, under its context's evidence.
+
+        An ``instance def`` is its expression. A block instance constructs the value from its
+        member defs, each lowered as the argument of that member (:meth:`_lower_instance_member`),
+        with the supertrait evidence recorded at the instance.
+        """
+        instance = self._type_table.instance_declared_at(item.node_id)
+        assert instance is not None
+        if isinstance(item, InstanceValueDef):
+            return self.lower_coerced(item.value, instance.head)
+        slots = {member.name: self._lower_instance_member(member) for member in item.members}
+        return self._lower_constructor_from_slots(
+            instance.head, slots, item.span, evidence_node=item.node_id
+        )
+
+    def _lower_instance_member(self, member: "FuncDef") -> IrExpr:
+        """Lower a member def of a block instance to a closure over the instance's evidence.
+
+        As for a lambda given for a polymorphic trait member, the closure takes the member's
+        own evidence ahead of its parameters (:meth:`_own_evidence`).
+        """
+        constraints = self._function_signature(member.node_id).constraints
+        self._note_named_entries(member.constraints, constraints)
+        base = self._checked.member_evidence_bases[member.node_id]
+        return self._lower_lambda(
+            member.params,
+            cast(Expr, member.body),
+            member.span,
+            member.node_id,
+            own=self._own_evidence(constraints[base:], base),
+        )
+
+    def _own_evidence(
+        self, constraints: Sequence[ConstraintSpec], base: int
+    ) -> _OwnEvidence | None:
+        """The own evidence of a member whose *constraints* take the entries from *base* on."""
+        entries = evidence_entries(constraints, self._type_table)
+        return _OwnEvidence(tuple(base + entry for entry in entries)) if entries else None
 
     @contextmanager
     def _parameters_scoped_to(self, params: "tuple[Param, ...]") -> Iterator[None]:
@@ -1817,6 +1934,8 @@ class _Lowerer:
                     )
                 if ref.kind is BinderKind.function_binding and ref.is_builtin:
                     return self._lower_builtin_value(ref, nid, span)
+                if ref.kind is BinderKind.instance_binding:
+                    return self._lower_instance_reference(ref, nid, span)
                 if nid in self._checked.evidence:
                     return self._lower_occurrence_value(ref, nid, span)
                 declaration = self._binding_references.declarations.get(ref.decl_node_id)
@@ -2735,6 +2854,24 @@ class _Lowerer:
 
         return self._eta_expand(node_id, span, call, own=own, captures=captures)
 
+    def _lower_instance_reference(self, ref: BindingRef, node_id: int, span: SourceSpan) -> IrExpr:
+        """Lower a reference to a named instance as the evidence term it stands for.
+
+        The evidence recorded at the reference resolves the instance's context.
+        """
+        term = InstanceEv(ref.decl_node_id, self._checked.evidence.get(node_id, ()))
+        return self._evidence_operand(term, self._loc(span))
+
+    def _lower_instance_evidence(self, term: InstanceEv, location: Location) -> IrExpr:
+        """Lower an instance's trait value: its static binding, or its function of evidence."""
+        if not self._instance_takes_evidence(term.decl):
+            return IrLoad(location=location, symbol=self._sym_for_decl(term.decl))
+        return IrDirectCall(
+            location=location,
+            function_id=self._link.fn_node_to_id[term.decl],
+            arguments=tuple(self._evidence_operand(arg, location) for arg in term.args),
+        )
+
     def _lower_occurrence_value(
         self,
         ref: BindingRef,
@@ -3508,11 +3645,11 @@ class _Lowerer:
         evidence of the reference that does not read the member's own evidence is evaluated
         once, with the value, as for any function value.
         """
-        entries = evidence_entries(scheme.constraints, self._type_table)
-        if not entries:
+        if not evidence_entries(scheme.constraints, self._type_table):
             return self.lower_coerced(arg, field_type)
-        base = self._checked.member_evidence_bases[arg.node_id]
-        own = _OwnEvidence(tuple(base + entry for entry in entries))
+        own = self._own_evidence(
+            scheme.constraints, self._checked.member_evidence_bases[arg.node_id]
+        )
         core = self._strip_applications(arg)
         if isinstance(core, Lambda):
             return self._lower_lambda(core.params, core.body, core.span, core.node_id, own=own)
@@ -4502,6 +4639,9 @@ class _Lowerer:
             case TraitDef():
                 return self._lower_trait_dispatchers(item)
 
+            case InstanceDef() | InstanceValueDef():
+                return self._lower_instance(item)
+
             case (
                 TypeAlias()
                 | ImportDecl()
@@ -4509,8 +4649,6 @@ class _Lowerer:
                 | UseDecl()
                 | InfixDecl()
                 | BuiltinVarDecl()
-                | InstanceDef()
-                | InstanceValueDef()
                 | ScopeRegion()
             ):
                 # ``builtin var`` is declaration-only: it introduces no
@@ -4624,6 +4762,8 @@ class _Lowerer:
             elif isinstance(item, TraitDef):
                 for member in item.members:
                     self._prealloc_funcdef(member, trait_member=True)
+            elif isinstance(item, InstanceDeclaration):
+                self._prealloc_instance(item)
             elif isinstance(item, VarDecl) and item.name != "_":
                 self._alloc_sym(
                     item.node_id,
@@ -4659,8 +4799,13 @@ class _Lowerer:
         other_origins: list[InitializerOrigin] = []
         other_items: list[Item] = []
         for source_index, member in enumerate(static_items(body.items)):
-            is_function = (isinstance(member, FuncDef) and not member.is_builtin) or isinstance(
-                member, TraitDef
+            is_function = (
+                (isinstance(member, FuncDef) and not member.is_builtin)
+                or isinstance(member, TraitDef)
+                or (
+                    isinstance(member, InstanceDeclaration)
+                    and self._instance_takes_evidence(member.node_id)
+                )
             )
             ir = self.lower_item(member, top_level=True)
             if ir is None:
@@ -4687,32 +4832,34 @@ class _Lowerer:
         """Order non-function initializers so a binding precedes every reader of it.
 
         A module constant may name another constant of its own module in either
-        source direction, so a binding initializer runs once the bindings it
-        reads have. Constant initializers have no effects to reorder; anything
-        else (an engine-setting write, a statement) keeps its position relative
+        source direction, so a binding or instance-value initializer runs once the
+        bindings and instances it reads at initialization have; the bodies of the
+        lambdas it holds and of a block instance's members are read only when called, so
+        they add no edge. Constant initializers have no effects to reorder; anything else
+        (an engine-setting write, a statement) keeps its position relative
         to its own kind through an edge onto the previous such item. Ties break
         on source position, so an independent item never moves.
 
-        The graph is acyclic: a module whose root bindings may name each other
-        has already had a cycle among them rejected as non-constant, and
+        The graph is acyclic: a module whose root bindings and instance values may name
+        each other has already had a cycle among them rejected as non-constant, and
         elsewhere a name must be declared before it is read.
         """
         positions = {
-            static_binding_node_id(item): index
+            item.node_id: index
             for index, item in enumerate(items)
-            if isinstance(item, (LetDecl, VarDecl))
+            if isinstance(item, (LetDecl, VarDecl, InstanceDeclaration))
         }
         deps: dict[int, set[int]] = {}
         previous_statement: int | None = None
         for index, item in enumerate(items):
             depends: set[int] = set()
-            if isinstance(item, (LetDecl, VarDecl)):
+            if isinstance(item, (LetDecl, VarDecl, InstanceValueDef)):
                 depends = {
                     positions[decl_node_id]
-                    for decl_node_id in self._binding_references.dependencies(item.value)
+                    for decl_node_id in self._binding_references.initialization_reads(item.value)
                     if decl_node_id in positions
                 }
-            else:
+            elif not isinstance(item, InstanceDeclaration):
                 if previous_statement is not None:
                     depends.add(previous_statement)
                 previous_statement = index

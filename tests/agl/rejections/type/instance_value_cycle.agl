@@ -1,0 +1,7 @@
+# An instance value read when the instance initialises may not read itself.
+trait Show[A]
+  def show(x: A) -> text
+
+instance def c: Show[text] = c
+
+program def main() -> unit = print(c.show("x"))

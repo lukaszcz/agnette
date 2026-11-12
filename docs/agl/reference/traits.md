@@ -74,7 +74,6 @@ while none does.
 
 ## Instances
 
-<!-- agl-check: fragment -->
 ```agl
 trait Show[A]
   def show(x: A) -> text
@@ -83,9 +82,18 @@ record Box[T]
   value: T
 
 instance Show[int]
+  def show(x) = "%{x}"
+
 instance[A]{Show[A]} Show[array[A]]
-instance show-box[B]{Show[B]}: Show[Box[B]]
-instance def show-text: Show[text] = Show(show = fn (x: text) => x)
+  def show(x) = "[" ++ show(x[0]) ++ "]"
+
+instance show-box[B]{s: Show[B]}: Show[Box[B]]
+  def show(x) = "Box(" ++ s.show(x.value) ++ ")"
+
+instance def show-text: Show[text] = Show(show = fn(x: text) => x)
+
+program def main() -> unit =
+  print(show-box::{show-text}.show(Box(value = "a")))
 ```
 
 An instance declares that a type provides a trait. It is a root declaration of a
@@ -99,8 +107,8 @@ module or scope region; it is not allowed inside a nested block. Forms:
 - `instance def name[Ps]{Cs}: Head = expr` is a named instance given as the value of
   its trait application.
 - The first two forms (unnamed and named) may be followed by an indented block of member
-  definitions, `def member(params) -> result = body`, whose annotations may be
-  omitted. A member's own type parameters and constraint block follow its name.
+  definitions, `def member(params) -> result = body`. A member's own type parameters
+  and constraint block follow its name.
 
 `Head` is an application of a user trait, possibly through a type alias; a builtin
 trait has no user instances. A named instance is a declaration in the value
@@ -114,6 +122,49 @@ mentions no variable more often than the head does; a context entry that another
 entry provides as a supertrait is redundant; and no two instances of one module
 have heads that unify, that is, whose variables could be chosen to make the heads
 equal.
+
+### Instance blocks
+
+A block is the member form of the trait's constructor with the head's arguments
+substituted: each member is defined once, by the trait member's name, with the trait
+member's parameter names and count and no defaults. Annotations may be omitted; one
+that is written must equal the member's substituted type. A member with a default
+body in the trait may be left out, and the block itself may then be absent. A member
+the trait does not declare, a duplicate member, and a missing member without a
+default are errors; a member of a supertrait is defined by the supertrait's own
+instance, not here. A polymorphic member restates its own type parameters and
+constraints, equal to the trait's up to renaming of the parameters; a constraint
+the head's arguments close, such as `Show[int]` for `Show[A]` at `A = int`, is
+restated as written.
+
+A member body sees the instance's context entries as givens, and its own constraint
+entries as givens of the member.
+
+Every supertrait entry of the head is resolved where the instance is declared, from the
+instance's context or by derivation of a builtin trait, and stored in the value;
+a supertrait that is not provided is an error at the declaration.
+
+An `instance def` value is checked against its head under the instance's context
+entries as givens.
+
+### Instances as values
+
+A named instance is also a value in its scope. A context-free one has the type of its
+head, so `show-int.show(1)` and `let s: Show[int] = show-int` read it. One with a
+context is referenced like a generic function value without value parameters: its
+context entries come from the givens in scope, or from explicit evidence
+`show-box::{show-int}`, and its type parameters from the expected type or from explicit
+type arguments `show-box::[int]::{show-int}`. A reference without a providable
+context is an error.
+
+A context-free instance is built when its module initialises, after the instances and
+constants its value reads. One with a context is built at each reference. The value of an
+`instance def` is a [constant expression](bindings-and-scope.md#constant-expressions)
+extended with lambdas, function references and instance references: calls and effects are
+rejected, and an instance value that reads itself is a static error. A lambda it holds,
+and the member bodies of a block instance, are not evaluated until called, so they may
+name any instance or binding of the module, itself and later ones included. An unnamed
+instance has no name to refer to it by.
 
 An instance is exported with its module; [instance visibility](modules.md#instance-visibility)
 follows the import route.

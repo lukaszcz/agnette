@@ -1,0 +1,16 @@
+{
+  "scenarios": [
+    {"name": "context_by_explicit_evidence", "params": {"mode": "explicit"},
+     "expect": {"stdout": "[1;2;]\n['a';]\nBox(3)\n"}},
+    {"name": "context_is_itself_an_instance_reference", "params": {"mode": "nested"},
+     "expect": {"stdout": "[[1;];[2;3;];]\n[Box('x');]\n"}},
+    {"name": "context_from_the_givens_of_the_caller", "params": {"mode": "from-givens"},
+     "expect": {"stdout": "[Box(4);Box(5);]\nBox('y')\n"}},
+    {"name": "references_are_function_values", "params": {"mode": "values"},
+     "expect": {"stdout": "[6;]\n[7;]\n[\"[8;]\", \"[9;10;]\"]\n"}},
+    {"name": "instance_def_with_context", "params": {"mode": "instance-def"},
+     "expect": {"stdout": "pair 1112\n"}},
+    {"name": "parameterised_without_evidence", "params": {"mode": "sized"},
+     "expect": {"stdout": "3\n0\n"}}
+  ]
+}

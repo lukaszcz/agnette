@@ -11,6 +11,8 @@ non-erased entries; lowering turns the terms into operands.
   variables it mentions, whose descriptors ``args`` supply (one per variable of
   :func:`type_var_leaves`).
 - :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
+- :class:`InstanceEv` is a named instance used as a value: the instance's declaration and
+  the evidence its context takes, one term per evidence-taking context entry.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ __all__ = [
     "EvidenceTerm",
     "ExplicitEv",
     "GivenEv",
+    "InstanceEv",
     "evidence_entries",
     "evidence_term",
     "given_entries",
@@ -64,7 +67,15 @@ class ExplicitEv:
     entry: int
 
 
-EvidenceTerm = GivenEv | DecodableEv | ExplicitEv
+@dataclass(frozen=True, slots=True)
+class InstanceEv:
+    """The trait value of the instance declared at *decl*, given context evidence *args*."""
+
+    decl: int
+    args: tuple[EvidenceTerm, ...] = ()
+
+
+EvidenceTerm = GivenEv | DecodableEv | ExplicitEv | InstanceEv
 
 
 def type_var_leaves(typ: Type) -> tuple[str, ...]:
@@ -77,7 +88,7 @@ def given_entries(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
     for term in terms:
         if isinstance(term, GivenEv):
             yield term.entry
-        elif isinstance(term, DecodableEv):
+        elif isinstance(term, (DecodableEv, InstanceEv)):
             yield from given_entries(term.args)
 
 

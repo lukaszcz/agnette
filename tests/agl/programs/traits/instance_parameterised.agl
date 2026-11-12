@@ -1,0 +1,59 @@
+# A parameterised instance is referenced like a generic function value without value
+# parameters: its context comes from `::{…}` or from the givens at the reference, and the
+# result is the trait value. Context entries may be named; unnamed ones are bare givens.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Sized[A]
+  def count(x: A) -> int
+
+record Box[T]
+  value: T
+
+record Pair[T]
+  left: T
+  right: T
+
+instance show-int: Show[int]
+  def show(x) = "%{x}"
+
+instance show-text: Show[text]
+  def show(x) = "'" ++ x ++ "'"
+
+instance show-array[A]{s: Show[A]}: Show[array[A]]
+  def show(x) = "[" ++ x.map(fn(e) => s.show(e)).foldl("", fn(acc, e) => acc ++ e ++ ";") ++ "]"
+
+instance show-box[B]{Show[B]}: Show[Box[B]]
+  def show(x) = "Box(" ++ show(x.value) ++ ")"
+
+instance def show-pair[A]{s: Show[A]}: Show[Pair[A]] = Show(show = fn(p: Pair[A]) => "pair " ++ s.show(p.left) ++ s.show(p.right))
+
+instance sized-array[A]: Sized[array[A]]
+  def count(x) = x.size()
+
+def show-boxes[C]{Show[C]}(xs: array[Box[C]]) -> text = show-array::{show-box}.show(xs)
+
+def show-in-box[C]{s: Show[C]}(x: C) -> text = show-box::{s}.show(Box(value = x))
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "explicit" =>
+        print(show-array::{show-int}.show([1, 2]))
+        print(show-array::{show-text}.show(["a"]))
+        print(show-box::{show-int}.show(Box(value = 3)))
+    | mode == "nested" =>
+        print(show-array::{show-array::{show-int}}.show([[1], [2, 3]]))
+        print(show-array::{show-box::{show-text}}.show([Box(value = "x")]))
+    | mode == "from-givens" =>
+        print(show-boxes::{show-int}([Box(value = 4), Box(value = 5)]))
+        print(show-in-box::{show-text}("y"))
+    | mode == "values" =>
+        let f = show-array::{show-int}
+        print(f.show([6]))
+        let g = show-array::[int]::{show-int}
+        print(g.show([7]))
+        print([[8], [9, 10]].map(fn(xs) => show-array::{show-int}.show(xs)))
+    | mode == "instance-def" => print(show-pair::{show-int}.show(Pair(left = 11, right = 12)))
+    | else =>
+        print(sized-array.count([1, 2, 3]))
+        print(sized-array::[text].count([]))

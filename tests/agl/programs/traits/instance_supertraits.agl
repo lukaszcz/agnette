@@ -1,0 +1,66 @@
+# An instance of a trait with supertraits resolves each supertrait where it is declared, from
+# its context's givens or by derivation, and stores the evidence in the value: the value's
+# supertrait members work, and bodies see the instance's own supertraits as givens.
+trait Named[A]
+  def name(x: A) -> text
+
+trait Both[A, B] extends Named[A]
+  def both(a: A, b: B) -> text = name(a) ++ "&" ++ "%{b}"
+
+trait Ord[A] extends Eq[A]
+  def compare(x: A, y: A) -> int
+  def same(x: A, y: A) -> bool = compare(x, y) == 0
+
+record Box[T]
+  value: T
+
+instance name-int: Named[int]
+  def name(x) = "n%{x}"
+
+instance both-of[A]{n: Named[A]}: Both[A, int]
+  def both(a, b) = n.name(a) ++ "/" ++ "%{b}"
+
+instance both-defaulted[A]{Named[A]}: Both[A, text]
+
+instance ord-int: Ord[int]
+  def compare(x, y) =
+    if
+      | x < y => -1
+      | x == y => 0
+      | else => 1
+
+instance ord-array[A]{Ord[A]}: Ord[array[A]]
+  def compare(x, y) =
+    if
+      | x == y => 0
+      | else => compare(x[0], y[0])
+
+instance ord-hashed[K]{Hashable[K]}: Ord[Box[K]]
+  def compare(x, y) =
+    if
+      | x == y => 0
+      | else => 1
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "context-supertrait" =>
+        let b = both-of::{name-int}
+        print(b.both(1, 2))
+        print(b.name(3))
+    | mode == "default-reads-supertrait" =>
+        let b = both-defaulted::{name-int}
+        print(b.both(4, "x"))
+        print(b.name(5))
+    | mode == "builtin-supertrait" =>
+        print(ord-int.compare(1, 2))
+        print(ord-int.same(3, 3))
+        print(ord-int.same(3, 4))
+    | mode == "derived-from-context" =>
+        let o = ord-array::{ord-int}
+        print(o.compare([1, 2], [1, 2]))
+        print(o.compare([1], [2]))
+        print(o.same([5], [5]))
+    | else =>
+        let o = ord-hashed::[text]
+        print(o.compare(Box(value = "a"), Box(value = "a")))
+        print(o.same(Box(value = "a"), Box(value = "b")))

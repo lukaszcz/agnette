@@ -15,8 +15,10 @@ from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.semantics.evidence import (
     DecodableEv,
     GivenEv,
+    InstanceEv,
     evidence_entries,
     evidence_term,
+    given_entries,
     type_var_leaves,
 )
 from agnette.agl.semantics.traits import (
@@ -259,3 +261,11 @@ class TestCheckedEvidence:
             isinstance(terms[0], DecodableEv) and terms[0].args == (GivenEv(1),)
             for terms in evidence
         )
+
+
+def test_given_entries_look_inside_instance_and_decodable_terms() -> None:
+    term = InstanceEv(
+        1, (GivenEv(entry=0), InstanceEv(2, (DecodableEv(JsonType(), (GivenEv(3),)),)))
+    )
+
+    assert sorted(given_entries((term,))) == [0, 3]

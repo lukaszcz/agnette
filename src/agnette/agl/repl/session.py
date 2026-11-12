@@ -1622,6 +1622,7 @@ class ReplSession:
             EnumDef,
             FuncDef,
             InfixDecl,
+            InstanceDeclaration,
             LetDecl,
             TypeNamespaceDeclaration,
             VarDecl,
@@ -1634,17 +1635,25 @@ class ReplSession:
             is_builtin_bare_declaration,
         )
         from agnette.agl.typecheck.env import TypeEnvironment, assert_checked_module_closed
+        from agnette.agl.typecheck.instances import value_declaration_keys
 
         entry_declarations = tuple(static_items(program.body.items))
         if self_validation_enabled():
             assert_checked_module_closed(checked)
         entry_root = checked.resolved.root_scope
-        named_declarations = (FuncDef, LetDecl, VarDecl, TypeNamespaceDeclaration)
-        binding_items = (FuncDef, LetDecl, VarDecl)
+        named_declarations = (
+            FuncDef,
+            LetDecl,
+            VarDecl,
+            TypeNamespaceDeclaration,
+            InstanceDeclaration,
+        )
+        binding_items = (FuncDef, LetDecl, VarDecl, InstanceDeclaration)
         promotion_bindings = {
             item.name: entry_root.bindings[item.name]
             for item in program.body.items
             if isinstance(item, binding_items)
+            and item.name is not None
             and not item.scope_path
             and item.name in entry_root.bindings
         }
@@ -1866,6 +1875,14 @@ class ReplSession:
                     for item in entry_declarations
                     if isinstance(item, FuncDef) and item.node_id not in promoted_declaration_ids
                 },
+                instance_keys=value_declaration_keys(
+                    (
+                        item
+                        for item in entry_declarations
+                        if item.node_id not in promoted_declaration_ids
+                    ),
+                    checked.module_id,
+                ),
             )
             new_type_env.seal()
             self._type_env = new_type_env
@@ -1896,16 +1913,17 @@ class ReplSession:
         """
         from agnette.agl.syntax.nodes import (
             FuncDef,
+            InstanceDeclaration,
             LetDecl,
             TypeNamespaceDeclaration,
             VarDecl,
         )
 
-        binding_items = (FuncDef, LetDecl, VarDecl)
+        binding_items = (FuncDef, LetDecl, VarDecl, InstanceDeclaration)
         installed: list[str] = []
         for item in program.body.items:
             if isinstance(item, binding_items):
-                if item.node_id in promoted_binding_node_ids:
+                if item.name is not None and item.node_id in promoted_binding_node_ids:
                     installed.append(item.name)
             elif isinstance(item, TypeNamespaceDeclaration) and item.name in promoted_type_names:
                 installed.append(item.name)

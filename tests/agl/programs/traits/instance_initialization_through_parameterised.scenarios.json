@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "values_read_through_a_parameterised_instance_initialise_first",
+     "expect": {"stdout": "blate7\n"}}
+  ]
+}

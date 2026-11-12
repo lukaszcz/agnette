@@ -20,6 +20,7 @@ from agnette.agl.syntax.nodes import (
     ExceptionDef,
     FuncDef,
     InfixDecl,
+    InstanceDeclaration,
     Item,
     LetDecl,
     RecordDef,
@@ -314,6 +315,13 @@ def _declaration_dependencies(
         for supertrait in checked.type_env.type_table.traits_by_id()[item.node_id].supertraits:
             dependencies.update(
                 _nominal_dependencies(supertrait, nominal_dependency_ids, checked.module_id)
+            )
+    if isinstance(item, InstanceDeclaration):
+        instance = checked.type_env.type_table.instance_declared_at(item.node_id)
+        assert instance is not None
+        for provided in (instance.head, *(spec.trait for spec in instance.context)):
+            dependencies.update(
+                _nominal_dependencies(provided, nominal_dependency_ids, checked.module_id)
             )
     if isinstance(item, (EnumDef, ExceptionDef, RecordDef)):
         typedef = _nominal_typedef(item, checked)

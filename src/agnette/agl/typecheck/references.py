@@ -1,8 +1,8 @@
-"""Static reference summaries: what each function and static binding refers to.
+"""Static reference summaries: what each function, instance and static binding refers to.
 
-A summary maps a ``def`` (its body and parameter defaults) or a static
-``let``/``var`` (its initializer), lambdas included, to the :class:`References`
-it makes directly. It is derived from scope's ``resolution`` (pattern slots
+A summary maps a ``def`` (its body and parameter defaults), a named instance (its value or
+member bodies) or a static ``let``/``var`` (its initializer), lambdas included, to the
+:class:`References` it makes directly. It is derived from scope's ``resolution`` (pattern slots
 dereferenced as the checker resolved them) and the checker's
 ``method_selections``. :mod:`agnette.agl.typecheck.reachability` walks them.
 Host-backed (``builtin``) declarations are summarized too, since their parameter
@@ -25,15 +25,19 @@ from agnette.agl.syntax.nodes import (
     AssignStmt,
     FieldAccess,
     FuncDef,
+    InstanceDef,
+    InstanceValueDef,
     VarRef,
     scope_names,
     static_function_items,
+    static_instance_items,
     static_trait_items,
 )
 from agnette.agl.syntax.visitor import SyntaxNode, walk
 from agnette.agl.typecheck.env import dereference_slot_binding
 
 _STATIC_BINDING_KINDS = frozenset({BinderKind.let_binding, BinderKind.var_binding})
+_CALLABLE_KINDS = frozenset({BinderKind.function_binding, BinderKind.instance_binding})
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +45,7 @@ class References:
     """The declarations one function or static binding directly references.
 
     ``functions``
-        Functions, methods and ``builtin`` declarations included.
+        Functions, methods, named instances and ``builtin`` declarations included.
     ``params``
         Static ``@param`` bindings.
     ``bindings``
@@ -90,7 +94,7 @@ class _Collector:
                 if ref is None:
                     return
                 key = (ref.module_id, ref.scope_path, ref.name)
-                if ref.kind is BinderKind.function_binding:
+                if ref.kind in _CALLABLE_KINDS:
                     functions.add(key)
                 elif ref.kind in _STATIC_BINDING_KINDS and self._is_static(ref):
                     (params if ref.is_param else bindings).add(key)
@@ -125,6 +129,12 @@ def compute_references(
         for member in trait.members:
             key = (module_id, trait.member_scope_path, member.name)
             declarations[key] = collector.collect(*_function_roots(member))
+    # A named instance is a declaration like a function: a reference to it reaches what its
+    # value or member bodies reference.
+    for instance in static_instance_items(resolved.program.body.items):
+        if instance.name is not None:
+            key = (module_id, scope_names(instance.scope_path), instance.name)
+            declarations[key] = collector.collect(*_instance_roots(instance))
     bindings = {
         static_binding_key(module_id, scope_names(item.scope_path), item.name): collector.collect(
             item.value
@@ -142,3 +152,10 @@ def _function_roots(funcdef: FuncDef) -> list[SyntaxNode]:
     if funcdef.body is not None:
         roots.append(funcdef.body)
     return roots
+
+
+def _instance_roots(instance: InstanceDef | InstanceValueDef) -> list[SyntaxNode]:
+    """The expressions that run when *instance* is used: its value, or its member bodies."""
+    if isinstance(instance, InstanceValueDef):
+        return [instance.value]
+    return [root for member in instance.members for root in _function_roots(member)]

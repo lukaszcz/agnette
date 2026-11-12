@@ -266,6 +266,16 @@ root](modules.md#library-modules-and-cycles), a `builtin var` default, an
 - a reference to a constant `let` or `var` declared at the root, or in a named
   scope region, of the **same module**.
 
+The value of an [`instance def`](traits.md#instances), in every module, is a constant
+expression extended with lambdas, references to functions, and references to named
+instances, including their `::[…]` and `::{…}` applications whose evidence entries are
+themselves constant in this sense. The instance's own named context entries are
+references of this kind too. A lambda's body is evaluated only when it is called, so it
+is unrestricted. Instances are static declarations: a named instance is visible
+throughout its scope, and the instances and constants of a module are initialised in
+dependency order. An instance value that reads itself, directly or through other
+instances or constants, is a static error.
+
 Other reads, calls other than constructors and resource lookups, binary
 operators, and `%${NAME}`, `%!{…}`, and `%!${NAME}` holes are not constant.
 

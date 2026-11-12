@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {"name": "members_are_called_through_the_instance", "params": {"mode": "member-call"},
+     "expect": {"stdout": "int 3\n'a'\nyes\nno\n"}},
+    {"name": "omitted_default_member_and_override", "params": {"mode": "default-member"},
+     "expect": {"stdout": "int 4|int 4\nint 5/int 5\ntwice 6.5|\ntwice 7.5!\n"}},
+    {"name": "instances_are_values", "params": {"mode": "as-value"},
+     "expect": {"stdout": "int 6\nno\n[\"LOUD 1.5\", \"LOUD 2.5\"]\nint 8\nLOUD 9.5\nLOUD 10.5\n"}},
+    {"name": "instances_render_as_opaque_handles", "params": {"mode": "rendering"},
+     "expect": {"stdout": "<Show>\n"}},
+    {"name": "instances_are_explicit_evidence", "params": {"mode": "evidence"},
+     "expect": {"stdout": "int 8\n't'\nyes\nLOUD 9.5\n"}}
+  ]
+}

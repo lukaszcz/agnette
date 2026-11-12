@@ -1,0 +1,8 @@
+# An instance value may not read a member of an instance: that would run when the module
+# initialises, possibly before the instance exists.
+trait Show[A]
+  def show(x: A) -> text
+
+instance def c: Show[text] = Show(show = c.show)
+
+program def main() -> unit = print(c.show("x"))

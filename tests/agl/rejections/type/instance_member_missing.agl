@@ -1,7 +1,9 @@
 trait Show[A]
   def show(x: A) -> text
+  def label(x: A) -> text
 
-instance def s: Show[int] = Show(show = fn (x: int) => "int")
+instance Show[int]
+  def show(x) = "a"
 
 program def main() -> unit =
   print("unreachable")

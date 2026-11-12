@@ -1,0 +1,20 @@
+# An instance member restates the constraints of its trait member. One that the head's
+# arguments close, like `Show[int]` for `Show[A]` at `A = int`, is restated as written.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Pair[A]
+  def both[B]{Show[A], Show[B]}(x: A, y: B) -> text
+
+instance show-int: Show[int]
+  def show(x) = "i%{x}"
+
+instance show-text: Show[text]
+  def show(x) = "t" ++ x
+
+instance pair-int: Pair[int]
+  def both[B]{Show[int], Show[B]}(x, y) = show(x) ++ show(y)
+
+program def main() -> unit =
+  print(pair-int.both::{show-int, show-text}(1, "a"))
+  print(pair-int.both::{show-int, show-int}(1, 2))

@@ -277,6 +277,11 @@ class InstanceDef:
     head: TraitType
     is_named: bool
 
+    @property
+    def declaration_key(self) -> tuple[ModuleId, tuple[str, ...], str]:
+        """The module, scope path and name a redeclaration of this instance shares."""
+        return (self.module_id, self.scope_path, self.name)
+
 
 def method_receiver_match(method: MethodDef, owner: Type) -> TypeTemplateMatch | None:
     """Match a built-in method's receiver template against a concrete *owner*, for SELECTION.
@@ -1001,6 +1006,20 @@ class TypeTable:
         """Register *instance* under the trait it provides, replacing its own identity."""
         self._instances.setdefault(instance.head.decl_id, {})[instance.decl_node_id] = instance
         self._instances_by_decl[instance.decl_node_id] = instance
+
+    def supersede_instance(self, instance: InstanceDef) -> None:
+        """Stop *instance* from being a candidate; it stays declared, with its checked header."""
+        del self._instances[instance.head.decl_id][instance.decl_node_id]
+
+    def rewind_instances_from(self, previous: TypeTable, keys: Collection[DeclKey]) -> None:
+        """Undo the instances declared under *keys*, restoring *previous*'s that they replaced."""
+        for instance in self.instances():
+            if instance.declaration_key in keys:
+                self.supersede_instance(instance)
+                del self._instances_by_decl[instance.decl_node_id]
+        for instance in previous.instances():
+            if instance.declaration_key in keys:
+                self.register_instance(instance)
 
     def instances_of(self, trait: DeclId) -> tuple[InstanceDef, ...]:
         """Return every instance of the trait declared as *trait*, in registration order."""

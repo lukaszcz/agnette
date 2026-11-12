@@ -1,0 +1,11 @@
+trait Show[A]
+  def show(x: A) -> text
+
+trait Pick[A]
+  def pick[B]{Show[B]}(x: A, l: B) -> text
+
+instance Pick[int]
+  def pick[B]{Eq[B]}(x, l) = "a"
+
+program def main() -> unit =
+  print("unreachable")

@@ -1,0 +1,33 @@
+# A context-free instance is a static binding, initialised with the module's other root
+# bindings in dependency order: an instance value that names another instance or a root
+# constant reads it when the module initialises, wherever it is written; what a lambda
+# reads, it reads when called.
+let prefix = "n="
+
+let suffix = "!"
+
+trait Show[A]
+  def show(x: A) -> text
+
+trait Hold[A]
+  def inner() -> Show[int]
+  def tag() -> text
+
+instance def twice-lifted: Show[bool] = Show(show = fn(x: bool) => base.show(1) ++ "%{x}")
+
+instance def holding: Hold[int] = Hold(inner = fn() => base, tag = fn() => tail)
+
+instance def late: Show[decimal] = Show(show = fn(x: decimal) => tail ++ "%{x}")
+
+instance base: Show[int]
+  def show(x) = prefix ++ "%{x}"
+
+let tail = "%{suffix}?"
+
+def render-with(s: Show[int], x: int) -> text = s.show(x)
+
+program def main() -> unit =
+  print(twice-lifted.show(true))
+  print(render-with(base, 3))
+  print(late.show(1.5))
+  print(holding.inner().show(2) ++ holding.tag())

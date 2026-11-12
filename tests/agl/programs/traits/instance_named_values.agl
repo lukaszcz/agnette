@@ -1,0 +1,58 @@
+# A named instance is a value of its head type: its members are called through it, it is
+# passed around like any trait value, and it is given as explicit evidence. Member
+# annotations may be omitted, a member with a default body may be omitted, and `instance def`
+# gives the value as an expression.
+trait Show[A]
+  def show(x: A) -> text
+  def show-twice(x: A, sep: text = "|") -> text = show(x) ++ sep ++ show(x)
+
+instance show-int: Show[int]
+  def show(x) = "int %{x}"
+
+instance show-text: Show[text]
+  def show(x: text) -> text = "'" ++ x ++ "'"
+
+instance show-loud: Show[decimal]
+  def show(x) = "LOUD %{x}"
+  def show-twice(x, sep) = "twice %{x}" ++ sep
+
+instance def show-bool: Show[bool] = Show(show = fn(b: bool) => if b => "yes" else => "no")
+
+instance Show[unit]
+  def show(x) = "unit"
+
+record Holder
+  shower: Show[decimal]
+
+def render-with[A](s: Show[A], x: A) -> text = s.show(x)
+
+def render-via[A]{Show[A]}(x: A) -> text = show(x)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "member-call" =>
+        print(show-int.show(3))
+        print(show-text.show("a"))
+        print(show-bool.show(true))
+        print(show-bool.show(false))
+    | mode == "default-member" =>
+        print(show-int.show-twice(4))
+        print(show-int.show-twice(5, sep = "/"))
+        print(show-loud.show-twice(6.5))
+        print(show-loud.show-twice(7.5, "!"))
+    | mode == "as-value" =>
+        print(render-with(show-int, 6))
+        print(render-with(show-bool, false))
+        print([1.5, 2.5].map(fn(d) => show-loud.show(d)))
+        let f = show-int.show
+        print(f(8))
+        let holder = Holder(shower = show-loud)
+        print(holder.shower.show(9.5))
+        print(copy(holder).shower.show(10.5))
+    | mode == "rendering" => print(show-int)
+    | else =>
+        print(render-via::{show-int}(8))
+        print(render-via::{show-text}("t"))
+        let f = render-via::[bool]::{show-bool}
+        print(f(true))
+        print(show::{show-loud}(9.5))

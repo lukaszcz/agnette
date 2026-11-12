@@ -2485,14 +2485,15 @@ class TypeEnvironment:
         type_names: Iterable[str],
         binding_node_ids: Iterable[int],
         functions: Mapping[int, str],
+        instance_keys: frozenset[DeclKey] = frozenset(),
     ) -> None:
         """Undo what an incremental entry's UNPROMOTED declarations wrote, restoring *previous*.
 
         Checking an entry builds metadata for every declaration in it, but a
         runtime failure promotes only the declarations before the failure.
-        This takes the three forms a declaration reaches this environment
-        under — a type name, a value binding's node id, and a function's
-        node id and name — and, for each, drops what the checked entry
+        This takes the forms a declaration reaches this environment
+        under — a type name, a value binding's node id, a function's
+        node id and name, and the key of an instance — and, for each, drops what the checked entry
         registered and puts back the definition *previous* held. The
         seed-forward counterpart is :meth:`seed_from`; a table added here
         later is rewound only once this method rewinds it.
@@ -2577,3 +2578,4 @@ class TypeEnvironment:
             if function_signature is not None:
                 self._function_signatures[function_name] = function_signature
         self._type_table.rewind_methods_from(previous._type_table, functions.keys())
+        self._type_table.rewind_instances_from(previous._type_table, instance_keys)

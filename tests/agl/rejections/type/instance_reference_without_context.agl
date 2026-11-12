@@ -1,0 +1,13 @@
+trait Show[A]
+  def show(x: A) -> text
+
+instance show-int: Show[int]
+  def show(x) = "a"
+
+instance show-array[A]{Show[A]}: Show[array[A]]
+  def show(x) = "b"
+
+def f() -> text = show-array.show([1])
+
+program def main() -> unit =
+  print("unreachable")

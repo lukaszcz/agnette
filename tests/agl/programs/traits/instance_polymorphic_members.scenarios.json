@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "decodable_and_unconstrained_members", "params": {"mode": "plain"},
+     "expect": {"stdout": "42\n[\"a\"]\nl\n[2]\n"}},
+    {"name": "member_takes_its_own_trait_evidence", "params": {"mode": "own-evidence"},
+     "expect": {"stdout": "d1:i5\nd2:i6\n"}},
+    {"name": "own_evidence_beside_context_evidence", "params": {"mode": "with-context"},
+     "expect": {"stdout": "i3/i4\na\n9\n"}},
+    {"name": "descriptor_forwarded_through_a_generic_caller", "params": {"mode": "forwarded"},
+     "expect": {"stdout": "[5, 5]\n"}}
+  ]
+}

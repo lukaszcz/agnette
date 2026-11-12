@@ -184,7 +184,7 @@ never suffix-match, so `Outer::Inner::work` does not make `Inner::work`
 available at the root. How an import's routes reach another module's paths is
 described in [Modules](modules.md#suffix-and-anchored-references).
 
-A static declaration (`def` or a type) is visible throughout its scope
+A static declaration (`def`, a type, or a named instance) is visible throughout its scope
 regardless of textual order, across separate blocks of the same scope too. A
 `let` or `var` binding of a module with a static root ([Library modules and
 cycles](modules.md#library-modules-and-cycles)) — every file-backed module —

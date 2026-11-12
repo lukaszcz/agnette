@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "instances_initialise_after_what_they_read",
+     "expect": {"stdout": "n=1true\nn=3\n!?1.5\nn=2!?\n"}}
+  ]
+}

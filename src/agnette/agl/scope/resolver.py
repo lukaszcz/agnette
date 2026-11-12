@@ -1831,15 +1831,21 @@ class _Resolver(ModuleSources):
         return None if qname is None or owner is None else (qname, owner)
 
     def _validate_trait_application(
-        self, spelling: NameT | AppliedT, params: frozenset[str], where: str, kind: str
+        self,
+        spelling: NameT | AppliedT,
+        params: frozenset[str],
+        where: str,
+        kind: str,
+        *,
+        constrains: bool = True,
     ) -> tuple[QName, TypeOwner]:
         """Return the trait *spelling* applies, or raise if it is not a well-formed application.
 
         An entry (a *kind* of ``constraint`` or ``'extends' entry``) names a
         trait, with as many type arguments as it has parameters, and mentions
         one of *params* (the enclosing declaration's type parameters, so it
-        constrains something open). *where* names the enclosing declaration in
-        messages.
+        constrains something open) unless *constrains* is false. *where* names the enclosing
+        declaration in messages.
         """
         named = self._selected_trait(selection_node_id(spelling))
         if named is None:
@@ -1855,7 +1861,7 @@ class _Resolver(ModuleSources):
                 f"not {len(args)} (in {where}).",
                 span=spelling.span,
             )
-        if not any(_mentions(arg, params) for arg in args):
+        if constrains and not any(_mentions(arg, params) for arg in args):
             raise AglScopeError(
                 f"The {kind} '{name}' in {where} must mention a type parameter "
                 "of the enclosing declaration.",
@@ -1869,11 +1875,15 @@ class _Resolver(ModuleSources):
         params: frozenset[str],
         where: str,
         kind: str,
+        *,
+        constrains: bool = True,
     ) -> Iterator[tuple[NameT | AppliedT, str, TypeOwner]]:
         """Yield each of *spellings* with its trait's name and owner, rejecting a bad entry."""
         seen: set[tuple[QName, tuple[TypeExpr, ...]]] = set()
         for spelling in spellings:
-            qname, owner = self._validate_trait_application(spelling, params, where, kind)
+            qname, owner = self._validate_trait_application(
+                spelling, params, where, kind, constrains=constrains
+            )
             name = _bare_path(qname[1])[-1]
             args = spelling.args if isinstance(spelling, AppliedT) else ()
             if (qname, args) in seen:
@@ -1882,7 +1892,11 @@ class _Resolver(ModuleSources):
             yield spelling, name, owner
 
     def _validate_constraints(
-        self, decl: FuncDef | InstanceDeclaration, type_params: tuple[str, ...]
+        self,
+        decl: FuncDef | InstanceDeclaration,
+        type_params: tuple[str, ...],
+        *,
+        restates: bool = False,
     ) -> None:
         """Raise AglScopeError for a malformed ``{…}`` constraint block on *decl*.
 
@@ -1890,12 +1904,15 @@ class _Resolver(ModuleSources):
         *type_params*, *decl*'s in scope (for a method they include its receiver's, see
         ``_receiver_type_params`` in the parser; for a trait member, the trait's; for an
         instance member, the instance's). Only a user-trait entry may be named, and on an
-        ``extern def``/``builtin def`` every entry must be a builtin trait.
+        ``extern def``/``builtin def`` every entry must be a builtin trait. An instance
+        member *restates* its trait member's constraints, which typecheck compares with the
+        member's own; an entry then need not mention a type parameter, as it may have
+        become closed by the head's arguments.
         """
         if not decl.constraints:
             return
         bound = frozenset(type_params)
-        if not bound:
+        if not bound and not restates:
             raise AglScopeError(
                 f"'{decl.name}' has no type parameters to constrain.",
                 span=decl.constraints[0].span,
@@ -1906,6 +1923,7 @@ class _Resolver(ModuleSources):
             bound,
             where,
             "constraint",
+            constrains=not restates,
         )
         for constraint, (spelling, name, owner) in zip(decl.constraints, entries, strict=True):
             if owner.builtin_trait is not None:
@@ -2649,7 +2667,7 @@ class _Resolver(ModuleSources):
                         self._reject_type_param_wildcard(member)
                         with self._type_params_ctx(member.type_params):
                             self._validate_qualifier_chains(member, member_params)
-                            self._validate_constraints(member, member_params)
+                            self._validate_constraints(member, member_params, restates=True)
                             self._resolve_params_and_body(member)
 
     def _resolve_program_config(self, node: FuncDef) -> None:

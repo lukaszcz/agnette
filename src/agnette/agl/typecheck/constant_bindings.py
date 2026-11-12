@@ -20,12 +20,21 @@ from agnette.agl.attributes import is_param_declaration
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope import ModuleResolution
 from agnette.agl.scope.bindings import ModuleBindingReferences
+from agnette.agl.scope.symbols import BinderKind
 from agnette.agl.syntax.constants import is_constant_expression
-from agnette.agl.syntax.nodes import Expr, VarDecl, static_binding_node_id
+from agnette.agl.syntax.nodes import (
+    Expr,
+    VarDecl,
+    static_binding_node_id,
+)
 from agnette.agl.syntax.types import TypeExpr
 from agnette.agl.typecheck.env import AglTypeError
 
 __all__ = ["ModuleConstantBindings"]
+
+_DEFERRED_KINDS = frozenset(
+    {BinderKind.function_binding, BinderKind.evidence_binding, BinderKind.instance_binding}
+)
 
 
 class ModuleConstantBindings:
@@ -72,13 +81,44 @@ class ModuleConstantBindings:
         self._fixed[expr.node_id] = fixed
         return fixed
 
-    def _is_constant(self, expr: Expr, is_module_constant: Callable[[int], bool]) -> bool:
+    def is_constant_instance_value(self, expr: Expr) -> bool:
+        """Whether *expr* is a constant expression that may also hold deferred reads.
+
+        An instance value runs when the module initialises, so it may only construct values;
+        what it holds without evaluating (lambdas, functions, instances, givens) is free.
+        """
+        return self._is_constant(expr, self.is_constant_reference, self._is_deferred_reference)
+
+    def require_acyclic_initialization(self) -> None:
+        """Raise unless this module's static initializers are free of read cycles.
+
+        Initializers run in the order of ``initialization_reads``; one that reads itself
+        through it can never be ordered.
+        """
+        declaration = self._references.initialization_cycle()
+        if declaration is not None:
+            raise AglTypeError(
+                f"{declaration.name!r} is defined in terms of itself.", span=declaration.span
+            )
+
+    def _is_constant(
+        self,
+        expr: Expr,
+        is_module_constant: Callable[[int], bool],
+        is_deferred_reference: Callable[[int], bool] | None = None,
+    ) -> bool:
         return is_constant_expression(
             expr,
             is_constructor=self._is_constructor,
             is_constant_builtin=self._is_constant_builtin,
             is_module_constant=is_module_constant,
+            is_deferred_reference=is_deferred_reference,
         )
+
+    def _is_deferred_reference(self, node_id: int) -> bool:
+        """Whether the reference *node_id* names a function, instance or given."""
+        reference = self._references.reference(node_id)
+        return reference is not None and reference.kind in _DEFERRED_KINDS
 
     def _is_fixed_reference(self, node_id: int) -> bool:
         """Constant reference whose chain of initializers names fixed bindings only.

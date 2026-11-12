@@ -1,0 +1,47 @@
+# A member with type parameters or constraints of its own is written in an instance with the
+# same type-parameter arity and constraints, up to renaming. The member takes its own evidence
+# from the caller, beside the instance's context evidence it reads from the value's creation.
+trait Show[A]
+  def show(x: A) -> text
+
+record Box[T]
+  value: T
+
+trait Reader[A]
+  def read[T]{Decodable[T]}(owner: A, source: text) -> T
+  def describe[B]{Show[B]}(owner: A, extra: B) -> text
+  def pick[B](owner: A, left: B, right: B) -> B
+
+instance show-int: Show[int]
+  def show(x) = "i%{x}"
+
+instance reader-int: Reader[int]
+  def read[T]{Decodable[T]}(owner, source) = parse(source)
+  def describe[X]{s: Show[X]}(owner, extra) = "d%{owner}:" ++ s.show(extra)
+  def pick[Y](owner, left, right) = if owner > 0 => left else => right
+
+instance reader-box[A]{sa: Show[A]}: Reader[Box[A]]
+  def read[T]{Decodable[T]}(owner, source) = parse(source)
+  def describe[X]{sx: Show[X]}(owner, extra) = sa.show(owner.value) ++ "/" ++ sx.show(extra)
+  def pick[Y](owner, left, right) = left
+
+def read-twice[A, T]{Decodable[T]}(r: Reader[A], owner: A, source: text) -> array[T] =
+  [r.read(owner, source), r.read::[T](owner, source)]
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "plain" =>
+        print(reader-int.read::[int](0, "41") + 1)
+        print(reader-int.read::[array[text]](0, "[\"a\"]"))
+        print(reader-int.pick(1, "l", "r"))
+        print(reader-int.pick(-1, [1], [2]))
+    | mode == "own-evidence" =>
+        print(reader-int.describe::{show-int}(1, 5))
+        let describe = reader-int.describe::{show-int}
+        print(describe(2, 6))
+    | mode == "with-context" =>
+        let r = reader-box::{show-int}
+        print(r.describe::{show-int}(Box(value = 3), 4))
+        print(r.pick(Box(value = 1), "a", "b"))
+        print(r.read::[int](Box(value = 0), "9"))
+    | else => print(read-twice::[int, int](reader-int, 0, "5"))

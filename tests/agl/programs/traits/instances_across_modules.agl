@@ -1,0 +1,28 @@
+# Instances are declared in one module and used from another by name, as values and as
+# explicit evidence, and an instance of an imported trait is declared in the importing module.
+import kit
+
+instance local-int: kit::Show[int]
+  def show(x) = "local%{x}"
+
+instance local-box[B]{kit::Show[B]}: kit::Show[kit::Box[B]]
+  def show(x) = "L" ++ kit::show(x.value)
+
+instance def local-text: kit::Show[text] = kit::Show(show = render-with::{kit::show-text})
+
+def render-with[A]{kit::Show[A]}(x: A) -> text = kit::show(x)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "imported" =>
+        print(kit::show-int.show(1))
+        print(kit::show-text.show("t"))
+        print(kit::show-box::{kit::show-int}.show(kit::Box(value = 2)))
+    | mode == "evidence" =>
+        print(render-with::{kit::show-int}(3))
+        print(kit::twice(kit::show-box::{kit::show-text}, kit::Box(value = "u")))
+    | else =>
+        print(local-int.show(4))
+        print(local-box::{kit::show-int}.show(kit::Box(value = 5)))
+        print(local-box::{local-int}.show-twice(kit::Box(value = 6)))
+        print(local-text.show("v"))
