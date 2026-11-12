@@ -40,7 +40,7 @@ from agnette.agl.lower.lowerer import (
     reserved_fallback_superseded,
     reserved_field_defaults,
 )
-from agnette.agl.lower.nominal_descriptors import nominal_descriptor
+from agnette.agl.lower.nominal_descriptors import nominal_descriptor, trait_descriptor
 from agnette.agl.matchcompile import MatchCompiledProgram
 from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
@@ -519,6 +519,14 @@ def lower_program(
             field_defaults=link.field_defaults,
             built=link.nominals,
         )
+
+    for trait in type_table.traits():
+        if trait.builtin is None:
+            link.nominals[NominalId(trait.decl_node_id)] = trait_descriptor(
+                trait,
+                type_table,
+                bears_name_path=type_table.trait_named(trait.declaration_key) is trait,
+            )
 
     _add_builtin_nominals(link.nominals, type_table, link.field_defaults)
 

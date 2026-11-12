@@ -199,6 +199,41 @@ class TestPersistence:
         assert function.ok, function.diagnostics
         assert called.value == IntValue(42)
 
+    def test_trait_constructor_is_described_as_a_constructor(self) -> None:
+        s = open_session()
+        assert s.eval_entry("trait Show[A]\n  def show(x: A) -> text").ok
+
+        info = s.info_of("Show")
+
+        assert info is not None
+        assert "constructor" in info
+
+    @pytest.mark.parametrize(
+        "trait",
+        [
+            "trait Show[A]\n  def show[B](x: A, y: B) -> text",
+            "trait Base[A]\ntrait Show[A] extends Base[A]\n  def show(x: A) -> text",
+        ],
+    )
+    def test_info_describes_a_trait_that_cannot_be_constructed(self, trait: str) -> None:
+        s = open_session()
+        assert s.eval_entry(trait).ok
+
+        info = s.info_of("Show")
+
+        assert info is not None
+        assert "Show" in info
+        assert not s.eval_entry("Show").ok
+
+    def test_info_shows_the_documentation_of_a_trait(self) -> None:
+        s = open_session()
+        assert s.eval_entry('@doc("Renders things.")\ntrait Show[A]\n  def show(x: A) -> text').ok
+
+        info = s.info_of("Show")
+
+        assert info is not None
+        assert "Renders things." in info
+
     def test_trait_members_persist_and_inject_bare_in_later_entries(self) -> None:
         s = open_session()
         declared = s.eval_entry("trait Show[A]\n  def show(x: A) -> text\n  def tag(self) -> text")
@@ -213,6 +248,22 @@ class TestPersistence:
         assert typed.ok, typed.diagnostics
         assert not qualified.ok
         assert "no instance" in qualified.diagnostics[0].message
+
+    def test_trait_values_persist_across_entries(self) -> None:
+        s = open_session()
+        assert s.eval_entry('trait Show[A]\n  def show(x: A, tag: text = "t") -> text').ok
+
+        built = s.eval_entry('let s = Show(show = fn(x: int, tag: text) => "%{x}%{tag}")')
+        selected = s.eval_entry("s.show(1)")
+        defaulted = s.eval_entry("[1, 2].map(fn(i) => s.show(i))")
+        rebuilt = s.eval_entry("def again() -> Show[int] = s")
+        later = s.eval_entry('again().show(7, "!")')
+
+        assert built.ok, built.diagnostics
+        assert selected.value == TextValue("1t")
+        assert defaulted.ok, defaulted.diagnostics
+        assert rebuilt.ok, rebuilt.diagnostics
+        assert later.value == TextValue("7!")
 
     def test_retained_user_trait_cannot_constrain_a_function(self) -> None:
         s = open_session()
@@ -6369,6 +6420,86 @@ class TestFailureEffects:
         assert not failed.ok
         assert "Show" in failed.installed
         assert session.eval_entry("trait Pretty[A] extends Show[A]").ok
+
+    def test_trait_dispatchers_are_initialized_ahead_of_an_earlier_binding(self) -> None:
+        session = open_session()
+
+        result = session.eval_entry(
+            "let early = shout()\n"
+            'def shout() -> text = Shout(shout = fn(x: int) => "%{x}!").shout(1)\n'
+            "trait Shout[A]\n  def shout(x: A) -> text\n"
+            "early"
+        )
+
+        assert result.ok, result.diagnostics
+        assert result.value == TextValue("1!")
+
+    def test_binding_of_a_trait_type_survives_a_later_runtime_failure(self) -> None:
+        session = open_session()
+
+        failed = session.eval_entry(
+            "trait Show[A]\n  def show(x: A) -> text\n"
+            'let s: Show[int] = Show(show = fn(x: int) => "v%{x}")\n'
+            "let z = [1, 2][9]"
+        )
+
+        assert not failed.ok
+        assert session.eval_entry("s.show(1)").value == TextValue("v1")
+
+    @pytest.mark.parametrize("trait", ["trait Marker[A]", "trait Marker[A]\n  def m(x: A) -> text"])
+    def test_trait_declared_after_a_runtime_failure_is_promoted_with_or_without_members(
+        self, trait: str
+    ) -> None:
+        session = open_session()
+
+        failed = session.eval_entry(f"let z = [1, 2][9]\n{trait}")
+
+        assert not failed.ok
+        assert "Marker" in failed.installed
+
+    @pytest.mark.parametrize(
+        "trait",
+        [
+            "trait Holder[A]\n  def hold(x: Item) -> text",
+            "trait Holder[A]\n  def hold(x: A) -> Item",
+            "trait Base[A]\ntrait Holder[A] extends Base[Item]",
+        ],
+    )
+    def test_trait_is_not_promoted_without_the_record_its_signature_names(self, trait: str) -> None:
+        session = open_session()
+
+        failed = session.eval_entry(f"let z = [1, 2][9]\nrecord Item\n  x: int\n{trait}")
+
+        assert not failed.ok
+        assert "Item" not in failed.installed
+        assert "Holder" not in failed.installed
+        assert not session.eval_entry("Holder").ok
+
+    def test_trait_is_promoted_with_the_record_its_signature_names(self) -> None:
+        session = open_session()
+
+        failed = session.eval_entry(
+            "record Item\n  x: int\ntrait Holder[A]\n  def hold(x: Item) -> text\nlet z = [1, 2][9]"
+        )
+
+        assert not failed.ok
+        assert {"Item", "Holder"} <= set(failed.installed)
+        held = session.eval_entry('Holder::[int](hold = fn(i: Item) => "h").hold(Item(x = 1))')
+        assert held.value == TextValue("h")
+
+    def test_function_selecting_a_trait_member_survives_a_later_runtime_failure(self) -> None:
+        session = open_session()
+
+        failed = session.eval_entry(
+            "trait Show[A]\n  def show(x: A) -> text\n"
+            "def shown(s: Show[int]) -> text = s.show(1)\n"
+            "let z = [1, 2][9]"
+        )
+
+        assert not failed.ok
+        assert "shown" in failed.installed
+        built = session.eval_entry('shown(Show(show = fn(x: int) => "v%{x}"))')
+        assert built.value == TextValue("v1")
 
     def test_runtime_failure_excludes_function_with_uninitialized_value_dependency(self) -> None:
         session = open_session()

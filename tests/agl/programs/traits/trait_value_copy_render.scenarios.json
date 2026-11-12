@@ -1,0 +1,8 @@
+{
+  "scenarios": [
+    {"name": "opaque_rendering", "params": {"mode": "render"},
+     "expect": {"stdout": "<Counter>\n[<Counter>, <Counter>]\nHolder(counter = <Counter>, items = [1])\n<Counter>\n"}},
+    {"name": "copy_inside_containers", "params": {"mode": "containers"},
+     "expect": {"stdout": "5\n"}}
+  ]
+}

@@ -1,0 +1,5 @@
+trait Pair[A]
+  def left(x: A) -> text
+  def right(x: A) -> text
+
+def build() -> Pair[int] = Pair(left = fn(x: int) => "l")

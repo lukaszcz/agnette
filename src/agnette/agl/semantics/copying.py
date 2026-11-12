@@ -28,9 +28,9 @@ A ``json`` leaf is duplicated via ``copy.deepcopy`` (its payload is a plain,
 already-acyclic Python tree — see ``semantics/values.py``'s ``JsonValue``) and
 is entered in the same memo as every other kind, so two references to the
 same ``json`` leaf copy to the same new leaf. Every other value kind —
-scalars, ``unit``, constructors, closures — is returned as-is:
-primitives are immutable so there is nothing to detach, and callable values
-are capability handles rather than data.
+scalars, ``unit``, constructors, closures, trait values — is returned as-is:
+primitives are immutable so there is nothing to detach, and callable and
+trait values are capability handles rather than data.
 """
 
 from __future__ import annotations

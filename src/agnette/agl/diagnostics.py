@@ -317,8 +317,8 @@ def type_name_not_a_value(name: str, span: SourceSpan, *, is_trait: bool = False
     Raised wherever a type name is found in a value position -- by scope when
     no value of that name is visible, by typecheck when a constructor
     position names a type without one -- so the reader is told the same
-    thing wherever the name was written and whatever declared it. A trait has
-    no value at all, so its message suggests no constructor.
+    thing wherever the name was written and whatever declared it. A builtin trait
+    has no constructor, so its message suggests none.
     """
     if is_trait:
         return AglTypeError(f"'{name}' is a trait, not a value.", span=span)

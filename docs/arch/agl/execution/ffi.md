@@ -15,7 +15,7 @@ Companion globals are registry-scoped; `runtime.state` reaches a per-host-sessio
 
 ## Value Boundary
 
-- **Value-directed conversion.** Arrays, dicts, and records with `var` fields cross as live views that write through; immutable records and exceptions cross as snapshots. `json` payloads cross uncopied and unchecked.
+- **Value-directed conversion.** Arrays, dicts, and records with `var` fields cross as live views that write through; immutable records and exceptions cross as snapshots; a trait value crosses as an opaque handle that decodes back to the identical value. `json` payloads cross uncopied and unchecked.
 - **Nominal classes.** One Python class is synthesized per nominal identity, carrying its descriptor, so decoding needs no call-scoped state. Classes and helpers are exposed through the temporary `agl` module during companion import; it exposes the linked program's named nominals, so a companion can rely only on those its module (transitively) imports. An `@opaque` record needs no special path: companions mint its values through the same class, and the checker alone keeps source from constructing them.
 - **Type descriptors.** An extern's `Decodable` evidence is its leading operands (`ExternFunctionBody.evidence_count`, one per entry in block order; erased entries add none), the same evidence every function takes ([lowering.md](lowering.md)). The companion receives each as an immutable `agl.TypeContract` (`runtime/type_contracts.py`) built from the descriptor's label and extern target (`unit` included) and cached per descriptor value. Extern dict keys must be `Hashable` statically.
 

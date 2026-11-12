@@ -176,6 +176,12 @@ class NominalDescriptor:
                        of ``TypeTable.ancestor_defs``, walked by
                        :func:`nominal_conforms`.
 
+    ``is_trait``     — a RECORD descriptor of a trait: ``fields`` are the hidden
+                       supertrait evidence slots then the members. The evaluator
+                       builds a ``TraitValue`` rather than a ``RecordValue`` from it
+                       (``IrMakeRecord``, a constructor value), and the boundary
+                       gives it an opaque handle class instead of a record class.
+
     Safe defaults for ``fields`` and ``variants`` are ``()`` so construction sites
     can omit them when the descriptor does not need nominal details.
     """
@@ -193,6 +199,7 @@ class NominalDescriptor:
     field_defaults: "tuple[IrExpr | None, ...]" = ()
     bears_name_path: bool = field(default=True, compare=False)
     base: NominalId | None = None
+    is_trait: bool = False
 
     def __post_init__(self) -> None:
         """Normalize an omitted ``field_defaults`` into an all-``None`` tuple sized to ``fields``.

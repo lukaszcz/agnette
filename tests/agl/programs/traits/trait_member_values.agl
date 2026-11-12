@@ -1,0 +1,35 @@
+# `s.m` without a call is a function value over the member's full parameter list: an
+# ordinary first-class function that keeps the trait value it came from.
+trait Show[A]
+  def show(x: A) -> text
+  def pair(x: A, y: A) -> text
+
+var builds = 0
+
+def make-shower(prefix: text) -> Show[int] =
+  builds := builds + 1
+  print "built %{builds}"
+  Show(show = fn(x: int) => prefix ++ "%{x}", pair = fn(x: int, y: int) => "%{x}/%{y}")
+
+def apply(f: (int) -> text, n: int) -> text = f(n)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "stored" =>
+        let f = make-shower("a").show
+        print(f(1))
+        print(f(2))
+    | mode == "higher-order" =>
+        let s = make-shower("b")
+        print(apply(s.show, 3))
+        print([1, 2, 3].map(s.show))
+    | mode == "partial" =>
+        let s = make-shower("c")
+        let first-four = s.pair(4, ?)
+        print(first-four(5))
+        let anything = s.pair(?, ?)
+        print(anything(6, 7))
+    | else =>
+        let fs: array[(int) -> text] = [make-shower("x").show, make-shower("y").show]
+        print(fs[1](1))
+        print(fs[0](1))

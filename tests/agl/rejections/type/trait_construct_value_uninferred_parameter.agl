@@ -1,0 +1,6 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def build() -> unit =
+  let make = Show
+  print("unreachable")

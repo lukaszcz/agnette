@@ -1,0 +1,50 @@
+# A trait value is built by calling the trait with one function per member. It is an
+# ordinary value: it can be a parameter, a record field, or an array or dict element.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Codec[A, B]
+  def encode(x: A) -> B
+  def decode(y: B) -> A
+
+record Printer
+  name: text
+  shower: Show[int]
+
+def int-shower(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
+
+def show-twice(s: Show[int], n: int) -> text = s.show(n) ++ "," ++ s.show(n + 1)
+
+def pick(a: Show[int], b: Show[int], first: bool) -> Show[int] =
+  if first => a else => b
+
+def text-shower() -> Show[text] = Show(show = fn(x: text) => "<" ++ x ++ ">")
+
+def int-text-codec() -> Codec[int, text] =
+  Codec(encode = fn(x: int) => "%{x}", decode = fn(y: text) => 40 + 2)
+
+program def main(mode: text) -> unit =
+  let s = int-shower("n=")
+  if
+    | mode == "parameter" =>
+        print(show-twice(s, 1))
+        print(show-twice(pick(s, int-shower("m="), false), 5))
+    | mode == "field" =>
+        let p = Printer(name = "p", shower = s)
+        print(p.shower.show(4))
+        print(Printer(name = "q", shower = int-shower("q:")).shower.show(0))
+    | mode == "containers" =>
+        let all: array[Show[int]] = [s, int-shower("m="), Show(show = fn(x: int) => "anon")]
+        print(all[0].show(1))
+        print(all[1].show(2))
+        print(all[2].show(3))
+        let by-name: dict[text, Show[int]] = {"a": s, "b": int-shower("b=")}
+        print(by-name["b"].show(7))
+    | mode == "expected-type" =>
+        let t: Show[text] = Show(show = fn(x) => "[" ++ x ++ "]")
+        print(t.show("typed"))
+        print(text-shower().show("lit"))
+    | else =>
+        let c = int-text-codec()
+        print(c.encode(9))
+        print(c.decode("nine"))

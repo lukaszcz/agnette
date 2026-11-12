@@ -18,6 +18,7 @@ from agnette.agl.semantics.types import (
     IntType,
     RecordType,
     TextType,
+    TraitType,
     Type,
     TypeVarType,
 )
@@ -326,6 +327,41 @@ class TestContextCompletion:
 
         assert engine.zonk(first) == IntType()
         assert engine.zonk(second) == TextType()
+
+    def test_trait_context_completes_arguments_of_the_same_declaration_only(self) -> None:
+        engine = InferenceEngine()
+        same = engine.fresh()
+        other = engine.fresh()
+        engine.complete_from_context(
+            TraitType("Show", (same,), decl_id=1),
+            TraitType("Show", (IntType(),), decl_id=1),
+            _origin(engine, 1, role=ConstraintRole.EXPECTED_RESULT),
+        )
+        engine.complete_from_context(
+            TraitType("Show", (other,), decl_id=1),
+            TraitType("Show", (IntType(),), decl_id=2),
+            _origin(engine, 2, role=ConstraintRole.EXPECTED_RESULT),
+        )
+
+        assert engine.zonk(same) == IntType()
+        assert engine.is_solved(other) is False
+
+    def test_trait_unification_binds_arguments_of_the_same_declaration_only(self) -> None:
+        engine = InferenceEngine()
+        variable = engine.fresh()
+        engine.unify(
+            TraitType("Show", (variable,), decl_id=1),
+            TraitType("Show", (IntType(),), decl_id=1),
+            _origin(engine, 1),
+        )
+
+        assert engine.zonk(variable) == IntType()
+        with pytest.raises(InferenceError):
+            engine.unify(
+                TraitType("Show", (IntType(),), decl_id=1),
+                TraitType("Show", (IntType(),), decl_id=2),
+                _origin(engine, 2),
+            )
 
     def test_member_record_context_completes_captured_enum_arguments(self) -> None:
         table = TypeTable()

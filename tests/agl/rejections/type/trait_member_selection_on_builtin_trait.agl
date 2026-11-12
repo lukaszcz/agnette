@@ -1,0 +1,1 @@
+def f(e: Eq[int]) -> int = e.missing

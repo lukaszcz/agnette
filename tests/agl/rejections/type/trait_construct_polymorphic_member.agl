@@ -1,0 +1,4 @@
+trait Mapper[A]
+  def map-one[T](x: A, y: T) -> text
+
+def build() -> Mapper[int] = Mapper(map-one = fn(x: int, y: int) => "")

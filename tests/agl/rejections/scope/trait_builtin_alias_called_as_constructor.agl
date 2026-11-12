@@ -1,0 +1,5 @@
+type D = Decodable[int]
+
+program def main() -> unit =
+  let d = D()
+  print(d)

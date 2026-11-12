@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {"name": "as_parameter", "params": {"mode": "parameter"},
+     "expect": {"stdout": "n=1,n=2\nm=5,m=6\n"}},
+    {"name": "as_record_field", "params": {"mode": "field"},
+     "expect": {"stdout": "n=4\nq:0\n"}},
+    {"name": "as_container_elements", "params": {"mode": "containers"},
+     "expect": {"stdout": "n=1\nm=2\nanon\nb=7\n"}},
+    {"name": "expected_type_fixes_parameters", "params": {"mode": "expected-type"},
+     "expect": {"stdout": "[typed]\n<lit>\n"}},
+    {"name": "multi_parameter_trait", "params": {"mode": "codec"},
+     "expect": {"stdout": "9\n42\n"}}
+  ]
+}

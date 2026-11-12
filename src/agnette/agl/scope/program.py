@@ -121,6 +121,7 @@ from agnette.agl.syntax.nodes import (
     VariantDef,
     VariantRef,
     declared_items,
+    declares_constructor,
     exported_binding_name,
     scope_names,
     static_binding_node_id,
@@ -376,14 +377,14 @@ def _member_record_constructor_refs(
     """Build the one constructor metadata record for every member record.
 
     A record, exception, and inline enum member each declares the nominal
-    record a constructor produces.  Local resolution, import injection, and
-    later REPL retention all reuse these objects rather than recreating a
-    variant-shaped view of the source declaration.
+    record a constructor produces, and a user trait the trait value it constructs.
+    Local resolution, import injection, and later REPL retention all reuse these
+    objects rather than recreating a variant-shaped view of the source declaration.
     """
     result: dict[QName, ConstructorRef] = {}
     for (module_id, atom), declaration in all_public_types.items():
         path = _path(atom)
-        if isinstance(declaration, (RecordDef, ExceptionDef)):
+        if declares_constructor(declaration):
             result[(module_id, atom)] = ConstructorRef(
                 owner_name=declaration.name,
                 owner_decl_node_id=declaration.node_id,

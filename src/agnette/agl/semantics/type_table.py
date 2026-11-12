@@ -161,6 +161,11 @@ class MethodDef:
     constraint block lives on the method's own ``FunctionSignature``
     (``TypeEnvironment.get_function_signature_by_node_id(decl_node_id)``), not
     here.
+
+    A trait member selected on a trait value (``is_trait_member``) is a synthetic
+    ``MethodDef`` over the member's declared header: its ``signature`` leads with the trait
+    value as receiver, which stands for the member scheme's first constraint (the trait
+    itself) rather than a declared parameter.
     """
 
     module_id: ModuleId
@@ -171,6 +176,7 @@ class MethodDef:
     receiver_type_param_arity: int
     type_params: tuple[str, ...] = ()
     is_builtin: bool = False
+    is_trait_member: bool = False
 
     @property
     def declaration_key(self) -> DeclKey:

@@ -270,7 +270,11 @@ from agnette.agl.typecheck.inference import (
     InferenceError,
 )
 from agnette.agl.typecheck.references import compute_references
-from agnette.agl.typecheck.trait_members import prepare_module_trait_members
+from agnette.agl.typecheck.trait_members import (
+    method_call_signature,
+    prepare_module_trait_members,
+    trait_member_method,
+)
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
 
 # ---------------------------------------------------------------------------
@@ -2134,7 +2138,10 @@ class _Checker:
             return
         engine = self._active_inference_engine()
         goals = tuple(substitute(spec.trait, type_args) for spec in constraints)
-        for name in sorted(set().union(*(free_type_vars(spec.trait) for spec in constraints))):
+        # A variable outside *type_args* is the caller's own rigid one (a constraint
+        # substituted through an applied owner): its goal is solved against the givens.
+        mentioned = set().union(*(free_type_vars(spec.trait) for spec in constraints))
+        for name in sorted(mentioned & type_args.keys()):
             typ = type_args[name]
             if isinstance(typ, InferenceVarType):
                 engine.require_solved(
@@ -2510,9 +2517,13 @@ class _Checker:
         # Constructor references, qualified or bare, share one scope result.
         if (ctor_ref := self._constructor_ref_for(node.node_id)) is not None:
             ctor_ref, ctor_sig = self._constructor_signature(node, ctor_ref, node.span)
-            if ctor_sig.type_params:
+            if ctor_sig.type_params or isinstance(ctor_sig.result_template, TraitType):
                 return self._constructors.check_generic_constructor_as_value(
-                    ctor_ref=ctor_ref, span=node.span, expected=expected, sig=ctor_sig
+                    ctor_ref=ctor_ref,
+                    node_id=node.node_id,
+                    span=node.span,
+                    expected=expected,
+                    sig=ctor_sig,
                 )
             return self._constructors.check_constructor_as_value(
                 owner=ctor_sig.result_template, span=node.span, expected=expected
@@ -2662,12 +2673,16 @@ class _Checker:
         type_params: tuple[str, ...],
         field_templates: tuple[Type, ...],
         result_template: Type,
+        constraints: tuple[ConstraintSpec, ...],
+        node_id: int,
         span: SourceSpan,
         expected: Type | None,
         subject: str,
         all_defaulted: bool = False,
     ) -> Type:
         """Freshen a generic constructor value in the active expression region.
+
+        *constraints* (a trait's supertraits) are queued as obligations at *node_id*.
 
         *all_defaulted* extends the nullary-constructor rule: a
         field-bearing constructor whose fields all have declared defaults
@@ -2685,6 +2700,9 @@ class _Checker:
                     type_param=type_param,
                 ),
             )
+        self._register_trait_obligation(
+            constraints, instantiation.variables, node_id=node_id, span=span, subject=subject
+        )
         result = instantiation.templates[-1]
         concrete: Type = (
             FunctionType(params=instantiation.templates[:-1], result=result)
@@ -2699,7 +2717,9 @@ class _Checker:
             )
         return concrete
 
-    def _zonk_constructor_owner[N: RecordType | EnumType | ExceptionType](self, owner: N) -> N:
+    def _zonk_constructor_owner[N: RecordType | EnumType | ExceptionType | TraitType](
+        self, owner: N
+    ) -> N:
         """Resolve a nominal owner before a constructor-side TypeTable lookup."""
         owner = self._active_inference_engine().zonk(owner)
         if self_validation_enabled() and contains_inference_var(owner):
@@ -3874,7 +3894,7 @@ class _Checker:
             return self._check_value_call(
                 node, expected=expected, hole_indices={}, callee_type=callee_type
             )
-        sig = self._env.function_signature_of(method.decl_node_id)
+        sig = method_call_signature(self._env, method)
         # A selected method's callee type is its bound function type.
         callee_type = cast(FunctionType, callee_type)
         params = tuple(
@@ -5066,9 +5086,9 @@ class _Checker:
         receiver_template = method.signature.params[0]
         substitutions: dict[str, Type] = {}
         engine = self._active_inference_engine()
-        if isinstance(receiver_template, (RecordType, EnumType)):
+        if isinstance(receiver_template, (RecordType, EnumType, TraitType)):
             # Selection matched the receiver to the method's nominal receiver.
-            nominal_receiver = cast(RecordType | EnumType, receiver)
+            nominal_receiver = cast(RecordType | EnumType | TraitType, receiver)
             substitutions = {
                 template_arg.name: receiver_arg
                 for template_arg, receiver_arg in zip(
@@ -5108,7 +5128,7 @@ class _Checker:
         # the caller's variable.
         own_fresh: dict[str, InferenceVarType] = {name: engine.fresh() for name in own_type_params}
         combined: dict[str, Type] = {**substitutions, **own_fresh}
-        declared_signature = self._env.function_signature_of(method.decl_node_id)
+        declared_signature = method_call_signature(self._env, method)
         self._register_trait_obligation(
             declared_signature.constraints,
             combined,
@@ -5248,6 +5268,18 @@ class _Checker:
         self._record_node_type(node.node_id, bound)
         return bound
 
+    def _select_trait_member(self, obj_type: TraitType, name: str, span: SourceSpan) -> MethodDef:
+        """Select the member *name* of the trait *obj_type* applies, as a method."""
+        trait = self._env.type_table.traits_by_id().get(obj_type.decl_id)
+        member = (
+            None
+            if trait is None
+            else next((candidate for candidate in trait.members if candidate.name == name), None)
+        )
+        if trait is None or member is None:
+            raise _no_member(obj_type, name, span)
+        return trait_member_method(self._env, trait, member)
+
     def _select_member(self, obj_type: Type, name: str, span: SourceSpan) -> Type | MethodDef:
         """Select a field (its type) or visible method, rejecting a field/method kind clash.
 
@@ -5256,6 +5288,8 @@ class _Checker:
         own plus its ancestors', an enum's own only. No candidate has priority
         over another — visibility alone decides selection.
         """
+        if isinstance(obj_type, TraitType):
+            return self._select_trait_member(obj_type, name, span)
         fields: Mapping[str, Type] | None = None
         if isinstance(obj_type, ExceptionType):
             fields = self._env.type_table.exception_fields(obj_type)
@@ -5710,14 +5744,11 @@ class _Checker:
                 spelling=render_qualified_name(callee.qualifier, callee.name),
             )
             owner = signature.result_template
-            field_kinds = self._env.type_table.field_kinds(owner)
             bound = bind_constructor_args(
-                field_kinds,
+                signature.field_kinds,
                 call.args,
                 call.named_args,
-                has_default=tuple(
-                    flag for _name, flag in self._env.type_table.field_has_default(owner)
-                ),
+                has_default=signature.field_has_default,
                 call_span=call.span,
                 context_desc=f"constructor '{owner.name}'",
             )
@@ -6232,9 +6263,10 @@ class _Checker:
         self, qualifier: QualifierChain | None, name: str, span: SourceSpan
     ) -> RecordType | None:
         """Return the member *name* that *qualifier*'s applied owner selects, if it applies one."""
-        return applied_owner_member(
+        selected = applied_owner_member(
             self._env, qualifier, name, type_vars=self._current_type_vars, span=span
         )
+        return selected if isinstance(selected, RecordType) else None
 
     @staticmethod
     def _require_selected_member(

@@ -1,0 +1,32 @@
+# A trait spelled through an applied owner over the caller's own type variable is constructed
+# under the caller's bounds: the constraints of its builtin supertraits become goals over that
+# variable, solved from the caller's givens, and the caller's evidence is captured.
+trait Tag[A] extends Decodable[A]
+
+trait Reader[A] extends Decodable[A]
+  def label(x: A) -> text
+
+trait Same[A] extends Eq[A]
+  def name(x: A) -> text
+
+def tag-of[T]{Decodable[T]}() -> Tag[T] = Tag[T]::Tag
+
+def tag-called[T]{Decodable[T]}() -> Tag[T] = Tag[T]::Tag()
+
+def reader-of[T]{Decodable[T]}(prefix: text) -> Reader[T] =
+  Reader[T]::Reader(label = fn(x: T) => prefix)
+
+def reader-partial[T]{Decodable[T]}(prefix: text) -> Reader[T] =
+  let make = Reader[T]::Reader(label = ?)
+  make(fn(x: T) => prefix)
+
+def same-of[T]{Eq[T]}(x: T) -> text = Same[T]::Same(name = fn(y: T) => "s").name(x)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "bare" => print(tag-of::[int]())
+    | mode == "called" => print(tag-called::[text]())
+    | mode == "members" => print(reader-of::[int]("r").label(1))
+    | mode == "partial" => print(reader-partial::[int]("p").label(2))
+    | mode == "eq" => print(same-of(3))
+    | else => print("unknown")

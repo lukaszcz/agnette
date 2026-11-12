@@ -12158,7 +12158,7 @@ class TestGenericConstructorErrors:
 
     def test_field_type_mismatch_rejected(self) -> None:
         err = reject_type('record Box[T]\n  value: T\nlet b: Box[int] = Box(value = "text")\nb')
-        assert "mismatch" in str(err).lower() or "expected" in str(err).lower()
+        assert "Box" in str(err) and "int" in str(err) and "text" in str(err)
 
     def test_missing_field_rejected(self) -> None:
         err = reject_type("record Box[T]\n  value: T\nBox()")

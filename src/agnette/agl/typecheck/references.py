@@ -28,6 +28,7 @@ from agnette.agl.syntax.nodes import (
     VarRef,
     scope_names,
     static_function_items,
+    static_trait_items,
 )
 from agnette.agl.syntax.visitor import SyntaxNode, walk
 from agnette.agl.typecheck.env import dereference_slot_binding
@@ -119,6 +120,11 @@ def compute_references(
     for funcdef in static_function_items(resolved.program.body.items):
         key = (module_id, scope_names(funcdef.scope_path), funcdef.name)
         declarations[key] = collector.collect(*_function_roots(funcdef))
+    # A trait member's dispatcher runs the member's parameter defaults.
+    for trait in static_trait_items(resolved.program.body.items):
+        for member in trait.members:
+            key = (module_id, trait.member_scope_path, member.name)
+            declarations[key] = collector.collect(*_function_roots(member))
     bindings = {
         static_binding_key(module_id, scope_names(item.scope_path), item.name): collector.collect(
             item.value

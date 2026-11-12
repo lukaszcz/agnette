@@ -1,0 +1,6 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def build() -> unit =
+  let s = Show[int]::Show::[int](show = fn(x: int) => "a")
+  print("unreachable")

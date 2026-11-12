@@ -39,6 +39,7 @@ from agnette.agl.semantics.values import (
     JsonValue,
     RecordValue,
     TextValue,
+    TraitValue,
     Value,
 )
 from agnette.util.recursion import raised_recursion_limit
@@ -316,6 +317,20 @@ def test_opaque_style_nominal_values_round_trip(world: _World) -> None:
     value = RecordValue(handle, {"id": IntValue(4), "label": TextValue("h")})
 
     assert world.roundtrip(_array(value, value)) == _array(value, value)
+
+
+def test_trait_values_round_trip_as_copies_keeping_internal_sharing(world: _World) -> None:
+    trait = _nominal(world.registry, "Show", NominalKind.RECORD, ("show",))
+    value = TraitValue(trait, {"show": TextValue("member")})
+
+    result = cast(ArrayValue, world.roundtrip(_array(value, value)))
+
+    first, second = result.elements
+    assert isinstance(first, TraitValue)
+    assert first is second
+    assert first is not value
+    assert first.nominal == trait
+    assert first.fields == {"show": TextValue("member")}
 
 
 def test_closures_carry_copied_captures_and_keep_their_function_identity(world: _World) -> None:

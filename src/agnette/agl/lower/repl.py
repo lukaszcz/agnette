@@ -106,9 +106,10 @@ class ReplPromotionPlan:
     declarations appear later in source. Non-function source declarations become
     eligible when execution reaches their source-order initializer frontier.
     This makes partial REPL promotion depend on completed IR initializers rather
-    than diagnostic source locations. Runtime references into imported modules
-    are retained separately so promotion can require the owning modules to be
-    available.
+    than diagnostic source locations. A trait, member-bearing or not, is hoisted
+    like a function: it is eligible wherever it is declared. Runtime references into
+    imported modules are retained separately so promotion can require the owning
+    modules to be available.
     """
 
     source_declaration_ids: tuple[frozenset[int], ...]
@@ -117,6 +118,7 @@ class ReplPromotionPlan:
     imported_module_dependencies: Mapping[int, frozenset[ModuleId]]
     scope_region_source_indices: Mapping[tuple[str, ...], tuple[int, ...]]
     use_declaration_source_indices: Mapping[int, int]
+    hoisted_declaration_ids: frozenset[int] = frozenset()
 
     def _source_frontier(self, completed_initializer_indices: Collection[int]) -> int:
         completed_indices = set(completed_initializer_indices)
@@ -162,7 +164,7 @@ class ReplPromotionPlan:
         module initialized completely or was already retained by the session.
         """
         completed_indices = set(completed_initializer_indices)
-        completed: set[int] = set()
+        completed: set[int] = set(self.hoisted_declaration_ids)
         for index in sorted(completed_indices):
             completed.update(self.source_declaration_ids[self.initializers[index].source_index])
         source_frontier = self._source_frontier(completed_indices)
@@ -294,8 +296,13 @@ def _declaration_dependencies(
             )
 
     walk(item, collect)
-    if isinstance(item, FuncDef):
-        signature = checked.type_env.function_signature_of(item.node_id)
+    # A trait's members are signatures like a function's, and its supertrait arguments
+    # are types it names.
+    signed_functions = (
+        item.members if isinstance(item, TraitDef) else (item,) if isinstance(item, FuncDef) else ()
+    )
+    for function in signed_functions:
+        signature = checked.type_env.function_signature_of(function.node_id)
         for parameter in signature.params:
             dependencies.update(
                 _nominal_dependencies(parameter.type, nominal_dependency_ids, checked.module_id)
@@ -303,6 +310,11 @@ def _declaration_dependencies(
         dependencies.update(
             _nominal_dependencies(signature.result, nominal_dependency_ids, checked.module_id)
         )
+    if isinstance(item, TraitDef):
+        for supertrait in checked.type_env.type_table.traits_by_id()[item.node_id].supertraits:
+            dependencies.update(
+                _nominal_dependencies(supertrait, nominal_dependency_ids, checked.module_id)
+            )
     if isinstance(item, (EnumDef, ExceptionDef, RecordDef)):
         typedef = _nominal_typedef(item, checked)
         for _, field_type in typedef.fields:
@@ -369,8 +381,8 @@ def _promotion_plan(
             for source_member, member_handle in zip(item.members, typedef.members, strict=True):
                 if isinstance(source_member, VariantDef):
                     nominal_dependency_ids[member_handle.decl_id] = item.node_id
-    # Aliases are transparent in semantic types and a trait is no nominal type, so
-    # retain their syntactic declaration dependency separately from nominal identity.
+    # Aliases are transparent in semantic types and a trait has no nominal identity here,
+    # so retain their syntactic declaration dependency separately from nominal identity.
     nonnominal_declaration_ids: dict[DeclKey, int] = {
         (checked.module_id, scope_names(item.scope_path), item.name): (item.node_id)
         for item in leaf_items
@@ -415,6 +427,9 @@ def _promotion_plan(
             {path: tuple(indices) for path, indices in region_indices.items()}
         ),
         use_declaration_source_indices=MappingProxyType(use_declaration_source_indices),
+        hoisted_declaration_ids=frozenset(
+            item.node_id for item in leaf_items if isinstance(item, TraitDef)
+        ),
     )
 
 

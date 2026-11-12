@@ -40,6 +40,7 @@ from agnette.agl.semantics.values import (
     ObservableValue,
     RecordValue,
     TextValue,
+    TraitValue,
     UnitValue,
     Value,
 )
@@ -200,6 +201,9 @@ def _render(
         finally:
             active.discard(id(value))
         return _render_sequence("{", "}", items, level=level, pretty=pretty)
+
+    if isinstance(value, TraitValue):
+        return f"<{descriptors.nominals[value.nominal].display_name}>"
 
     if isinstance(value, (RecordValue, ExceptionValue)):
         descriptor = descriptors.nominals[value.nominal]

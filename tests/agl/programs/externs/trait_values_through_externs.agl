@@ -1,0 +1,31 @@
+# A trait value crosses into a companion as an opaque handle and comes back as the very same
+# value, whether it is an argument, a result, or an element of an array or dict the standard
+# library's companions handle.
+trait Show[A]
+  def show(x: A) -> text
+
+extern def keep(s: Show[int]) -> Show[int]
+extern def pick_first(values: array[Show[int]]) -> Show[int]
+extern def is_same(left: Show[int], right: Show[int]) -> bool
+
+def shower(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
+
+program def main(mode: text) -> unit =
+  let a = shower("a")
+  let b = shower("b")
+  if
+    | mode == "user-extern" =>
+        print(keep(a).show(1))
+        print(pick_first([b, a]).show(2))
+        print(is_same(a, keep(a)))
+        print(is_same(a, b))
+    | mode == "array-methods" =>
+        print([a, b].reverse()[0].show(3))
+        print([1, 2].map(fn(i) => shower("m%{i}-"))[1].show(4))
+        print([a, b].fold("", fn(acc: text, s: Show[int]) => acc ++ s.show(5)))
+        print(["x"].map(fn(t: text) => a).size())
+        print([a, b].select(fn(s: Show[int]) => s.show(0) == "b0")[0].show(6))
+    | else =>
+        let by-name: dict[text, Show[int]] = {"a": a, "b": b}
+        print(by-name.values()[1].show(7))
+        print([shower("m")].map(.show(1)))

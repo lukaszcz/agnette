@@ -340,19 +340,32 @@ class ProgramAliasResolution:
 @_pickles_by_name
 @dataclass(frozen=True, slots=True)
 class ConstructorSignature(_Record):
-    """Signature for one record or exception constructor.
+    """Signature for one record, exception or trait constructor.
 
-    ``field_names``     — ordered field names accepted by the constructor.
+    ``field_names``     — ordered field names accepted by the constructor (a
+                          trait's are its members).
     ``field_templates`` — field types (may contain ``TypeVarType`` nodes for
                           generic types).
+    ``field_zones``     — each field's argument zone.
+    ``field_has_default`` — whether each field has a declared default.
     ``result_template`` — the constructed nominal (may contain TypeVarType).
     ``type_params``     — type-parameter names for instantiation.
+    ``constraints``     — obligations the constructed value carries over
+                          ``type_params`` (a trait's supertraits).
     """
 
     field_names: tuple[str, ...]
     field_templates: tuple[Type, ...]
-    result_template: RecordType | ExceptionType
+    field_zones: tuple[ParamZone, ...]
+    field_has_default: tuple[bool, ...]
+    result_template: RecordType | ExceptionType | TraitType
     type_params: tuple[str, ...]
+    constraints: tuple[ConstraintSpec, ...] = ()
+
+    @property
+    def field_kinds(self) -> tuple[tuple[str, ParamZone], ...]:
+        """The ``(field name, zone)`` pairs in field order."""
+        return tuple(zip(self.field_names, self.field_zones, strict=True))
 
 
 class OwnerMember(NamedTuple):

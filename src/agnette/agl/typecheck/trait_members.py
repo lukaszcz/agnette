@@ -6,18 +6,26 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from agnette.agl.modules.ids import ModuleId
-from agnette.agl.semantics.traits import inherited_members
-from agnette.agl.semantics.type_table import TraitMember, TypeTable
-from agnette.agl.semantics.types import TraitType
+from agnette.agl.semantics.traits import ConstraintSpec, inherited_members
+from agnette.agl.semantics.type_table import MethodDef, TraitDef, TraitMember, TypeTable
+from agnette.agl.semantics.types import FunctionType, TraitType, Type, TypeVarType, substitute
 from agnette.agl.syntax.nodes import FuncDef, scope_names, static_trait_items
 from agnette.agl.syntax.nodes import TraitDef as TraitDeclaration
+from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.typecheck.builder import reject_builtin_type_name
-from agnette.agl.typecheck.env import AglTypeError, FunctionSignature, TypeEnvironment
+from agnette.agl.typecheck.env import (
+    AglTypeError,
+    ConstructorSignature,
+    FunctionSignature,
+    ParamSpec,
+    TypeEnvironment,
+)
 from agnette.agl.typecheck.function_inference import (
     FunctionReturnSource,
     FunctionSignatureRecord,
     resolve_trait_member_header,
 )
+from agnette.agl.zones import ParamZone
 
 if TYPE_CHECKING:
     from agnette.agl.scope.symbols import AttributeFacts, ModuleResolution
@@ -107,3 +115,111 @@ def prepare_module_trait_members(
         env.set_binding_type(node_id, record.function_type)
     for trait in traits:
         reject_member_name_clashes(mid, trait, env.type_table)
+
+
+def reject_unconstructible_trait(env: TypeEnvironment, trait: TraitDef, span: SourceSpan) -> None:
+    """Reject, at *span*, constructing *trait* when a member or supertrait forbids it.
+
+    A member with its own type parameters or constraints, and a user supertrait, do.
+    """
+    for member in trait.members:
+        signature = env.member_signature(member)
+        if len(signature.type_params) > len(trait.type_params) or len(signature.constraints) > 1:
+            raise AglTypeError(
+                f"Member '{member.name}' of trait '{trait.name}' has its own type parameters "
+                "or constraints, so the trait cannot be constructed.",
+                span=span,
+            )
+    for supertrait in trait.supertraits:
+        if env.type_table.builtin_trait_kind(supertrait) is None:
+            raise AglTypeError(
+                f"Trait '{trait.name}' extends the user trait '{supertrait.name}', so it "
+                "cannot be constructed.",
+                span=span,
+            )
+
+
+def trait_constructor_signature(
+    env: TypeEnvironment,
+    owner: TraitType,
+    type_params: tuple[str, ...],
+    span: SourceSpan,
+    *,
+    gated: bool = True,
+) -> ConstructorSignature:
+    """Return the constructor of *owner*, a trait applied over *type_params*.
+
+    Each member is a named-only field whose type is the member's function type at *owner*'s
+    arguments; a supertrait is a constraint. When *gated*, a trait that cannot be constructed
+    is rejected at *span*; a description of the trait passes ``gated=False``.
+    """
+    trait = env.type_table.traits_by_id()[owner.decl_id]
+    arguments = dict(zip(trait.type_params, owner.type_args, strict=True))
+    if gated:
+        reject_unconstructible_trait(env, trait, span)
+    members = trait_member_types(env, owner)
+    return ConstructorSignature(
+        field_names=tuple(members),
+        field_templates=tuple(members.values()),
+        field_zones=(ParamZone.NAMED_ONLY,) * len(members),
+        field_has_default=(False,) * len(members),
+        result_template=owner,
+        type_params=type_params,
+        constraints=tuple(
+            ConstraintSpec(substitute(supertrait, arguments), None)
+            for supertrait in trait.supertraits
+        ),
+    )
+
+
+def trait_member_types(env: TypeEnvironment, owner: TraitType) -> dict[str, Type]:
+    """Return the function type of each member of the trait *owner* applies, by name."""
+    trait = env.type_table.traits_by_id()[owner.decl_id]
+    arguments = dict(zip(trait.type_params, owner.type_args, strict=True))
+    return {
+        member.name: substitute(env.member_signature(member).value_type, arguments)
+        for member in trait.members
+    }
+
+
+def trait_member_method(env: TypeEnvironment, trait: TraitDef, member: TraitMember) -> MethodDef:
+    """Return the method *member* is selected as on a value of *trait*.
+
+    Its receiver is the trait applied to its own parameters, over which the member's scheme
+    is generic like a nominal method's receiver prefix.
+    """
+    signature = env.member_signature(member)
+    receiver = trait.handle(tuple(TypeVarType(param) for param in trait.type_params))
+    return MethodDef(
+        module_id=trait.module_id,
+        scope_path=(*trait.scope_path, trait.name),
+        name=member.name,
+        decl_node_id=member.decl_node_id,
+        signature=FunctionType(
+            params=(receiver, *signature.value_type.params), result=signature.result
+        ),
+        receiver_type_param_arity=len(trait.type_params),
+        type_params=signature.type_params,
+        is_trait_member=True,
+    )
+
+
+def method_call_signature(env: TypeEnvironment, method: MethodDef) -> FunctionSignature:
+    """Return the declared signature of *method*, receiver first.
+
+    A trait member's trait value is its receiver and fills the scheme's first constraint,
+    so the signature leads with a receiver parameter and drops that constraint: the
+    remaining ones are the evidence a call takes besides the receiver.
+    """
+    signature = env.function_signature_of(method.decl_node_id)
+    if not method.is_trait_member:
+        return signature
+    receiver = ParamSpec(
+        name="self",
+        type=method.signature.params[0],
+        kind=ParamZone.STANDARD,
+        has_default=False,
+    )
+    return replace(
+        signature, params=(receiver, *signature.params), constraints=signature.constraints[1:]
+    )

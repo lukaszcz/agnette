@@ -1,0 +1,27 @@
+# A trait value is an opaque capability handle: it renders as `<Name>` wherever it
+# occurs and `copy` accepts it, also inside containers.
+trait Counter[A]
+  def bump(by: int) -> int
+
+record Holder
+  counter: Counter[int]
+  items: array[int]
+
+var total = 0
+
+def add-to-total(by: int) -> int =
+  total := total + by
+  total
+
+def make-counter() -> Counter[int] = Counter(bump = add-to-total)
+
+program def main(mode: text) -> unit =
+  let counter = make-counter()
+  if
+    | mode == "render" =>
+        print(counter)
+        print([counter, counter])
+        print(Holder(counter = counter, items = [1]))
+        print(render(counter))
+    | else =>
+        print(copy([counter, counter])[1].bump(5))

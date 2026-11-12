@@ -1,0 +1,7 @@
+trait Base[A]
+  def base(x: A) -> text
+
+trait Derived[A] extends Base[A]
+  def derived(x: A) -> text
+
+def build() -> Derived[int] = Derived(derived = fn(x: int) => "d")

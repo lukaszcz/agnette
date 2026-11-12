@@ -2,9 +2,8 @@
 
 A trait names a capability a type may provide. A trait declaration introduces a
 name in the type namespace and may declare members: function signatures the
-capability provides. No instance of a trait can be declared, so a member call
-has no implementation to run and is rejected. Constraint blocks resolve their entries
-to traits by scope.
+capability provides. A [trait value](#trait-values) supplies one function per member.
+Constraint blocks resolve their entries to traits by scope.
 
 ## Declarations
 
@@ -78,6 +77,50 @@ A trait is valid in any type position: `def f(x: Show[int])`, a field, an
 element type. The type is a non-data handle. It is never `Eq`, `Hashable` or
 `Decodable`, and `case`, `is`, `with`, `as` and `==` on a value of it are
 errors. A trait takes its full parameter list as a type.
+
+## Trait values
+
+```agl
+trait Show[A]
+  def show(x: A, width: int = 0) -> text
+
+def int-shower(prefix: text) -> Show[int] =
+  Show(show = fn(x: int, width: int) => prefix ++ "%{x}")
+
+program def main() -> unit =
+  let s = int-shower("n=")
+  print(s.show(1))
+  print([1, 2].map(fn(i) => s.show(i)))
+```
+
+The trait's constructor is a value like a record's, with named-only fields:
+`Trait(member = f, …)` names every member, each a function of the member's declared
+parameter types and result, by name only. The trait's parameters are inferred
+from the members and the expected type, which types a lambda's omitted
+parameters. As a value the constructor is the bare name where an expected type
+fixes the parameters (`let make: ((int) -> text) -> Show[int] = Show`), or
+`Show::[int]` with explicit type arguments; `Show(show = ?)` is a partial
+application. An alias of a trait constructs like a record alias
+(`type IntShow = Show[int]`, then `IntShow(show = …)`), and an applied owner
+(`Show[int]::Show(…)`) supplies the type arguments exactly as for a record, so it
+admits no further ones. A trait without members is built by `Marker()` or the bare
+`Marker`. A trait constructor is never a pattern or an `is` candidate. A
+built-in trait has no constructor. A trait whose members have their own type
+parameters or constraints, or that extends a user trait, cannot be constructed;
+the constructor *value* of a trait extending `Decodable` (the bare name, or its
+partial application) captures that evidence when the constructor value is made,
+as a generic function value does.
+
+`s.m(…)` calls the member `m` of a trait-typed value with the member's declared
+header: named arguments, zones and parameter defaults apply, defaults run at
+each call that omits them, and `self` is an ordinary first argument. `s.m`
+without a call is an ordinary function value of the member's full parameter list
+that keeps `s`, and `s.m(1, ?)` a partial application of it.
+
+A trait value is an opaque handle: it renders as `<Show>` wherever it occurs,
+type arguments erased, `copy` and `shallow-copy` return it as is, and it has no
+equality and no JSON form. It crosses the [extern boundary](ffi.md) as an opaque
+handle that decodes back to the identical value.
 
 ## Supertraits
 

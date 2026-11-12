@@ -1,0 +1,18 @@
+# The expected type of a generic record construction fixes its type arguments before the
+# fields are checked, so a lambda field without annotations takes its parameter types from it.
+record Box[T]
+  step: (T) -> T
+  label: text = "box"
+
+def run(box: Box[int], x: int) -> int = box.step(x)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "binding" =>
+        let box: Box[int] = Box(step = fn(x) => x + 1)
+        print(box.step(1))
+    | mode == "argument" => print(run(Box(step = fn(x) => x * 2), 4))
+    | mode == "label" =>
+        let box: Box[text] = Box(step = fn(s) => s ++ "!", label = "l")
+        print(box.step(box.label))
+    | else => print("unknown")

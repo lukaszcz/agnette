@@ -2000,6 +2000,29 @@ class TestIrDirectCall:
         with pytest.raises(InvalidIrError, match="arguments"):
             validate_ir(prog)
 
+    def test_trait_value_construction_matches_its_descriptor_slots(self) -> None:
+        """``IrMakeRecord`` of a trait descriptor names exactly the descriptor's slots."""
+        descriptor = NominalDescriptor(
+            nominal=NOM0,
+            module_id=MOD_A,
+            scope_path=(),
+            declared_name="Show",
+            kind=NominalKind.RECORD,
+            fields=("show",),
+            field_json_names=("show",),
+            is_trait=True,
+        )
+
+        def program(slot: str) -> ExecutableProgram:
+            make = IrMakeRecord(LOC, NOM0, ((slot, IrConstInt(LOC, 1)),))
+            return _make_program(
+                initializers=(IrBind(LOC, SYM0, make),), nominals={NOM0: descriptor}
+            )
+
+        validate_ir(program("show"))
+        with pytest.raises(InvalidIrError):
+            validate_ir(program("other"))
+
     def test_use_default_out_of_position_raises(self) -> None:
         """UseDefault at wrong position (param_index != slot index) raises InvalidIrError."""
         fn_param = IrFunctionParam(symbol=SYM0, default=IrConstInt(location=LOC, value=1))

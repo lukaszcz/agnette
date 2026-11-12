@@ -86,7 +86,7 @@ if TYPE_CHECKING:
         TypeOwner,
     )
     from agnette.agl.semantics.type_table import NominalOwner, TypeTable
-    from agnette.agl.semantics.types import ExceptionType, Type
+    from agnette.agl.semantics.types import ExceptionType, TraitType, Type
     from agnette.agl.semantics.values import BoolValue, Frame, RecordValue, Value
     from agnette.agl.syntax.advisories import SpacedQualifier
     from agnette.agl.syntax.nodes import (
@@ -2396,11 +2396,13 @@ class ReplSession:
         checked = self._retained_checked_modules.get(module_id)
         return None if checked is None else checked.resolved.attributes.docs.get(node_id)
 
-    def _type_doc(self, typ: "NominalOwner") -> str | None:
-        """Return the ``@doc`` prose of the nominal declaration *typ* names, if any."""
-        from agnette.agl.semantics.types import ExceptionType
+    def _type_doc(self, typ: "NominalOwner | TraitType") -> str | None:
+        """Return the ``@doc`` prose of the record, enum, exception or trait *typ* names, if any."""
+        from agnette.agl.semantics.types import ExceptionType, TraitType
 
         table = self._type_env.type_table
+        if isinstance(typ, TraitType):
+            return self._declaration_doc(typ.module_id, typ.decl_id)
         if isinstance(typ, ExceptionType):
             return table.exception_def(typ).doc
         return table.declaration_doc(typ)
@@ -2532,7 +2534,10 @@ class ReplSession:
     def _constructor_signature(
         self, reference: _InfoReference, constructor: "ConstructorRef"
     ) -> "ConstructorSignature":
-        """Return the signature *constructor* spelled as *reference* has, as the checker selects."""
+        """Return the signature *constructor* spelled as *reference* has, as the checker selects.
+
+        A trait that cannot be constructed still has one: a description is not a construction.
+        """
         from agnette.agl.typecheck.constructors import selected_constructor_signature
 
         return selected_constructor_signature(
@@ -2541,6 +2546,7 @@ class ReplSession:
             constructor,
             reference.reference.span,
             type_vars=frozenset(),
+            gated=False,
         )[1]
 
     @property

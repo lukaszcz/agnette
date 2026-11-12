@@ -251,6 +251,7 @@ from agnette.agl.syntax.nodes import (
     VariantDef,
     VariantRef,
     VarRef,
+    declares_constructor,
     declares_source_entry,
     declares_synthetic_entry,
     pattern_binder_candidates,
@@ -664,7 +665,7 @@ class _Resolver(ModuleSources):
             for ref in self._cross_module_constructor_refs.values()
         }
         for (declaration_module_id, atom), declaration in all_public_types.items():
-            if isinstance(declaration, (RecordDef, ExceptionDef)):
+            if declares_constructor(declaration):
                 constructor = self._cross_module_constructor_refs[(declaration_module_id, atom)]
                 self._constructor_metadata_by_decl_id[
                     (declaration_module_id, declaration.node_id)
@@ -3383,7 +3384,7 @@ class _Resolver(ModuleSources):
     ) -> AglTypeError:
         """Return the diagnostic for type spelling *name*, selecting *target*, as a value."""
         owner = (
-            None if target.key is None else self._type_owners.trait_owner(_key_qname(target.key))
+            None if target.key is None else self._type_owners.trait_behind(_key_qname(target.key))
         )
         return type_name_not_a_value(name, span, is_trait=owner is not None)
 
@@ -3762,7 +3763,11 @@ class _Resolver(ModuleSources):
         if target.key is None or self._owner_less(target.key):
             self._scope_qualified_spellings.add(node_id)
         if target.constructor is not None:
-            return (target.constructor,)
+            return (
+                ()
+                if self._type_owners.constructs_trait(target.constructor)
+                else (target.constructor,)
+            )
         ref = target.ref
         if ref is None or ref.kind is BinderKind.constructor_binding:
             if target.key is None or target.key[1]:

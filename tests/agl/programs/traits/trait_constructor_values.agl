@@ -1,0 +1,75 @@
+# A trait's constructor is a value like a record's: it can be named bare where an expected
+# type fixes its parameters, applied to explicit type arguments, partially applied, spelled
+# through an applied owner or a type alias, and a trait without members is built by a bare
+# name too. A trait extending a `Decodable` trait captures that evidence when its constructor
+# value is made, concrete or forwarded.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Marker[A]
+
+record Item
+  name: text
+
+trait Reader[A] extends Decodable[A]
+  def label(x: A) -> text
+
+trait Tag[A] extends Decodable[A]
+
+type IntShow = Show[int]
+
+def labelled(prefix: text) -> (int) -> text = fn(x: int) => prefix ++ "%{x}"
+
+def build-with(make: ((int) -> text) -> Show[int], prefix: text) -> Show[int] =
+  make(labelled(prefix))
+
+def reader-maker[T]{Decodable[T]}() -> ((T) -> text) -> Reader[T] = Reader
+
+def reader-partial[T]{Decodable[T]}(prefix: text) -> Reader[T] =
+  let make: ((T) -> text) -> Reader[T] = Reader(label = ?)
+  make(fn(x: T) => prefix)
+
+def tag-of[T]{Decodable[T]}() -> Tag[T] =
+  let tag: Tag[T] = Tag
+  tag
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "bare" =>
+        print(build-with(Show, "bare:").show(1))
+        let typed: ((text) -> text) -> Show[text] = Show
+        print(typed(fn(t: text) => "<" ++ t ++ ">").show("t"))
+    | mode == "type-arguments" =>
+        let make = Show::[int]
+        print(make(labelled("ta:")).show(2))
+        print(build-with(Show::[int], "pass:").show(3))
+    | mode == "partial" =>
+        let make: ((int) -> text) -> Show[int] = Show(show = ?)
+        print(make(labelled("p:")).show(4))
+        let from-prefix = fn(prefix: text) => Show(show = labelled(prefix))
+        print(from-prefix("q:").show(5))
+    | mode == "alias-and-owner" =>
+        let aliased = IntShow(show = labelled("alias:"))
+        print(aliased.show(6))
+        let owned = Show[int]::Show(show = labelled("owner:"))
+        print(owned.show(7))
+        let both: IntShow = Show(show = fn(x) => "both%{x}")
+        print(both.show(8))
+    | mode == "evidence" =>
+        let make: ((int) -> text) -> Reader[int] = Reader
+        print(make(labelled("e:")).label(9))
+        let typed = Reader::[Item]
+        print(typed(fn(i: Item) => i.name).label(Item(name = "pen")))
+        let partial: ((int) -> text) -> Reader[int] = Reader(label = ?)
+        print(partial(labelled("pe:")).label(10))
+    | mode == "evidence-forwarded" =>
+        print(reader-maker::[int]()(labelled("f:")).label(11))
+        print(reader-maker::[Item]()(fn(i: Item) => i.name).label(Item(name = "ink")))
+        print(reader-partial::[int]("fp:").label(12))
+        print(tag-of::[int]())
+    | else =>
+        let call: Marker[int] = Marker()
+        let bare: Marker[text] = Marker
+        print(call)
+        print(bare)
+        print([call].size())

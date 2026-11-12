@@ -44,6 +44,7 @@ from agnette.agl.semantics.values import (
     ObservableValue,
     RecordValue,
     TextValue,
+    TraitValue,
     UnitValue,
     Value,
     json_eq,
@@ -301,7 +302,7 @@ class _AglNominalShape(Protocol):
     @classmethod
     def _agl_encode(
         cls,
-        value: RecordValue | ExceptionValue,
+        value: RecordValue | TraitValue | ExceptionValue,
         descriptors: ValueDescriptors,
         memo: dict[int, object],
     ) -> object: ...
@@ -464,6 +465,52 @@ class _AglRecordView:
         return render_value(self._agl_value, self._agl_descriptors)
 
 
+class _AglTraitHandle:
+    """Base implementation for synthesized classes of trait values: an opaque handle.
+
+    A trait value holds functions, so it neither snapshots nor exposes fields: the handle
+    only carries the :class:`TraitValue` through a companion and back, by identity.
+    Companions cannot build one.
+    """
+
+    __slots__ = ("_agl_value",)
+    _agl_value: TraitValue
+    _agl_descriptor: NominalDescriptor
+
+    def __init__(self) -> None:
+        raise TypeError("a trait value is built by AgL, not by a companion")
+
+    @classmethod
+    def _agl_encode(
+        cls,
+        value: RecordValue | TraitValue | ExceptionValue,
+        descriptors: ValueDescriptors,
+        memo: dict[int, object],
+    ) -> Self:
+        """Wrap *value* without reading it."""
+        handle = object.__new__(cls)
+        object.__setattr__(handle, "_agl_value", value)
+        return handle
+
+    def _agl_decode(self, memo: dict[int, Value]) -> Value:
+        """Return the trait value this handle stands for."""
+        return self._agl_value
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError(_IMMUTABLE_MESSAGE)
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        return self._agl_value is other._agl_value
+
+    def __hash__(self) -> int:
+        return id(self._agl_value)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(...)"
+
+
 class _AglEnum:
     """Base class for one synthesized AgL enum: a pure namespace.
 
@@ -501,12 +548,21 @@ def _class_namespace(attrs: dict[str, object]) -> dict[str, object]:
 
 
 def _create_nominal(descriptor: NominalDescriptor, name: str) -> type[object]:
-    """Create the synthesized class for one record or exception declaration.
+    """Create the synthesized class for one record, trait or exception declaration.
 
     Called at most once per identity (see :func:`synthesize_nominal_classes`):
     an identity's layout is fixed at its declaration, so there is never a
     reason to build a second class for the same ``NominalId``.
     """
+    if descriptor.is_trait:
+        return cast(
+            type[object],
+            type(
+                name,
+                (cast(type[object], _AglTraitHandle),),
+                _class_namespace({"_agl_descriptor": descriptor}),
+            ),
+        )
     # A record with a `var` field gets the live view base; every other nominal
     # shape snapshots. `_AglRecordView` declares `__eq__` and no `__hash__`, so
     # Python already makes it (and every subclass) unhashable.
@@ -917,7 +973,8 @@ def encode_boundary_value(value: Value, descriptors: ValueDescriptors) -> object
     inside a call, matching the window a proxy may be invoked in: reading one
     through a view that outlived its call -- or from a thread that did not
     inherit the call's context -- reports rather than minting a proxy nothing
-    could invoke. A ``json`` payload crosses uncopied
+    could invoke. A trait value crosses as an opaque handle that decodes back
+    to the identical value. A ``json`` payload crosses uncopied
     and unchecked: the companion is trusted to treat what it receives as
     read-only.
     """

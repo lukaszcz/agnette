@@ -194,6 +194,7 @@ from agnette.agl.semantics.values import (
     JsonValue,
     RecordValue,
     TextValue,
+    TraitValue,
     Value,
 )
 from agnette.config.engine_keys import (
@@ -431,6 +432,9 @@ class IrInterpreter:
     ) -> None:
         self._handled: list[AglRaise] = []
         self._program = program
+        self._trait_nominals = frozenset(
+            nominal for nominal, descriptor in program.nominals.items() if descriptor.is_trait
+        )
         self._descriptors = ValueDescriptors.from_program(program)
         self._descriptor_composer = DescriptorComposer(
             program.descriptor_templates, program.nominal_shapes
@@ -1098,12 +1102,20 @@ class IrInterpreter:
             invoke=invoke,
         )
 
-    def _construct(self, constructor: ConstructorValue, values: Sequence[Value]) -> RecordValue:
+    def _make_record(
+        self, nominal: NominalId, fields: dict[str, Value]
+    ) -> RecordValue | TraitValue:
+        """Build the value of record descriptor *nominal*: a trait value for a trait's."""
+        if nominal in self._trait_nominals:
+            return TraitValue(nominal=nominal, fields=fields)
+        return RecordValue(nominal=nominal, fields=fields)
+
+    def _construct(
+        self, constructor: ConstructorValue, values: Sequence[Value]
+    ) -> RecordValue | TraitValue:
         """Build *constructor*'s record from its field values, in declaration order."""
         fields = self._program.nominals[constructor.nominal].fields
-        return RecordValue(
-            nominal=constructor.nominal, fields=dict(zip(fields, values, strict=True))
-        )
+        return self._make_record(constructor.nominal, dict(zip(fields, values, strict=True)))
 
     def _invoke_crossed_function(self, function: FunctionValue, args: tuple[Value, ...]) -> Value:
         """Re-enter this interpreter to execute an AgL callback from an extern.
@@ -1674,7 +1686,9 @@ class IrInterpreter:
 
                 case IrField(value=val_expr, field=field_name):
                     value = self._eval(val_expr)
-                    return cast("RecordValue | ExceptionValue", value).fields[field_name]
+                    return cast("RecordValue | TraitValue | ExceptionValue", value).fields[
+                        field_name
+                    ]
 
                 case IrUpdateRecord(value=val_expr, updates=updates):
                     target = cast("RecordValue | ExceptionValue", self._eval(val_expr))
@@ -1709,7 +1723,7 @@ class IrInterpreter:
 
                 case IrMakeRecord(location=location, nominal=nominal, fields=fields):
                     record_fields = self._eval_constructor_fields(nominal, fields, location)
-                    return RecordValue(nominal=nominal, fields=record_fields)
+                    return self._make_record(nominal, record_fields)
 
                 case IrMakeException(location=location, nominal=nominal, fields=fields):
                     exc_fields = self._eval_constructor_fields(nominal, fields, location)

@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "binding_annotation", "params": {"mode": "binding"},
+     "expect": {"stdout": "2\n"}},
+    {"name": "call_argument", "params": {"mode": "argument"},
+     "expect": {"stdout": "8\n"}},
+    {"name": "text_arguments_and_defaults", "params": {"mode": "label"},
+     "expect": {"stdout": "l!\n"}}
+  ]
+}

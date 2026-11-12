@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "user_extern_passes_the_value_through", "params": {"mode": "user-extern"},
+     "expect": {"stdout": "a1\nb2\ntrue\nfalse\n"}},
+    {"name": "array_methods_move_the_values", "params": {"mode": "array-methods"},
+     "expect": {"stdout": "b3\nm2-4\na5b5\n1\nb6\n"}},
+    {"name": "dict_values_and_bound_member_values", "params": {"mode": "dict"},
+     "expect": {"stdout": "b7\n[\"m1\"]\n"}}
+  ]
+}

@@ -35,8 +35,10 @@ from agnette.agl.semantics.types import (
 from agnette.agl.syntax.spans import SourceSpan
 
 
-def _same_nominal_declaration(left: RecordType | EnumType, right: RecordType | EnumType) -> bool:
-    """Return whether *left* and *right* name the same record/enum declaration.
+def _same_nominal_declaration(
+    left: RecordType | EnumType | TraitType, right: RecordType | EnumType | TraitType
+) -> bool:
+    """Return whether *left* and *right* name the same record/enum/trait declaration.
 
     A nominal handle's identity is the declaration it names, never its
     spelling: two declarations sharing one name path (a REPL redeclaration
@@ -326,12 +328,11 @@ class InferenceEngine:
                 self._unify(left_param, right_param, origin, evidence)
             self._unify(left.result, right.result, origin, evidence)
             return
-        if isinstance(left, RecordType) and isinstance(right, RecordType):
-            if not _same_nominal_declaration(left, right):
-                self._raise_mismatch(left, right, origin, evidence)
-            self._unify_nominal_args(left.type_args, right.type_args, left, right, origin, evidence)
-            return
-        if isinstance(left, EnumType) and isinstance(right, EnumType):
+        if (
+            (isinstance(left, RecordType) and isinstance(right, RecordType))
+            or (isinstance(left, TraitType) and isinstance(right, TraitType))
+            or (isinstance(left, EnumType) and isinstance(right, EnumType))
+        ):
             if not _same_nominal_declaration(left, right):
                 self._raise_mismatch(left, right, origin, evidence)
             self._unify_nominal_args(left.type_args, right.type_args, left, right, origin, evidence)
@@ -404,6 +405,10 @@ class InferenceEngine:
             self._complete(inferred.result, context.result, origin)
             return
         if isinstance(inferred, RecordType) and isinstance(context, RecordType):
+            if _same_nominal_declaration(inferred, context):
+                self._complete_nominal_args(inferred.type_args, context.type_args, origin)
+            return
+        if isinstance(inferred, TraitType) and isinstance(context, TraitType):
             if _same_nominal_declaration(inferred, context):
                 self._complete_nominal_args(inferred.type_args, context.type_args, origin)
             return

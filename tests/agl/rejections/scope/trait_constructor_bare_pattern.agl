@@ -1,0 +1,10 @@
+trait Show[A]
+  def show(x: A) -> text
+
+record Item
+  name: text
+
+def f(item: Item) -> int =
+  case item of
+    | Show => 1
+    | Item() => 2

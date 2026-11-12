@@ -43,7 +43,7 @@ from agnette.agl.modules.ids import (
 )
 from agnette.agl.operator_names import is_operator_name
 from agnette.agl.semantics.external_names import ExternalName
-from agnette.agl.semantics.types import ExceptionType, RecordType, TypeVarType
+from agnette.agl.semantics.types import ExceptionType, RecordType, TraitType, TypeVarType
 from agnette.agl.syntax.nodes import (
     AttributeKeyedArg,
     ExportItem,
@@ -451,7 +451,7 @@ class ConstructorRef:
     member: str | None = None
 
     @classmethod
-    def for_nominal(cls, nominal: RecordType | ExceptionType) -> "ConstructorRef":
+    def for_nominal(cls, nominal: RecordType | ExceptionType | TraitType) -> "ConstructorRef":
         """Build the reference denoting *nominal*'s own declaration."""
         return cls(
             owner_name=nominal.name,
@@ -548,8 +548,9 @@ class TypeOwner:
     (``Id[Base]`` with ``type Id[T] = T`` stands for ``Base``), or what any
     other generic alias that is a type of its own stands for with its
     arguments there (``P[int]`` with ``type P[T] = Plain`` stands for
-    ``Plain``). ``is_trait`` marks a trait path, which owns no constructor, and
-    ``builtin_trait`` the host trait a ``builtin trait`` declaration is.
+    ``Plain``). ``is_trait`` marks a trait path, whose constructor (none for a ``builtin
+    trait``) builds a trait value, and ``builtin_trait`` the host trait a ``builtin trait``
+    declaration is.
     """
 
     constructor: ConstructorRef | None
@@ -586,6 +587,11 @@ class TypeOwner:
             and isinstance(target, AppliedT)
             and passes_parameters(alias.type_params, target)
         )
+
+    @property
+    def injects_members(self) -> bool:
+        """Whether the owner is an enum or a trait: the types whose members are injected bare."""
+        return self.alias is None and (self.constructor is None or self.is_trait)
 
     @property
     def constructs(self) -> bool:

@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {"name": "bare_constructor_value", "params": {"mode": "bare"},
+     "expect": {"stdout": "<Tag>\n"}},
+    {"name": "constructor_call", "params": {"mode": "called"},
+     "expect": {"stdout": "<Tag>\n"}},
+    {"name": "members_supplied", "params": {"mode": "members"},
+     "expect": {"stdout": "r\n"}},
+    {"name": "partial_application", "params": {"mode": "partial"},
+     "expect": {"stdout": "p\n"}},
+    {"name": "eq_supertrait", "params": {"mode": "eq"},
+     "expect": {"stdout": "s\n"}}
+  ]
+}

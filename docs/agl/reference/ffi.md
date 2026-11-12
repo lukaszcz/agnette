@@ -273,6 +273,7 @@ than an extern signature.
 | record | snapshot instance, or a live view when its declaration has a `var` field |
 | enum value | instance of its member record's class, live when that member has a `var` field |
 | exception | instance of its synthesized class |
+| trait value | opaque handle that decodes back to the identical value; it exposes no members |
 | function | a callback proxy, valid only inside the invocation window |
 
 `bool` is considered before `int` on return because Python makes `bool` an
@@ -382,7 +383,7 @@ An [`@opaque`](attributes.md#opaque) record is the way a companion hands AgL a
 handle that source cannot build. The companion mints a value through the
 record's synthesized class like any other nominal value; source can only read
 its fields (read-only; a `var` field is a static error), store it, and pass it
-back to externs, which receive the same class. A generic opaque record is one class for every instantiation.
+back to externs, which receive the same class. A generic opaque record is one class for every instantiation. A [trait value](traits.md#trait-values) crosses as an opaque handle: a companion can neither create nor read one, only pass it back.
 
 ```python
 from agl import Handle

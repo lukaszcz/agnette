@@ -1,0 +1,40 @@
+# A member call uses the member's declared header: named arguments, parameter
+# defaults, and zones. The member's own `self` is an ordinary first argument.
+var evaluated = 0
+
+def next-tag() -> text =
+  evaluated := evaluated + 1
+  "t%{evaluated}"
+
+trait Pad[A]
+  def pad(x: A, width: int = 3, @arg-named fill: text = "-") -> text
+  def wrap(x: A, @arg-named open: text = "(", @arg-named close: text = ")") -> text
+  def twice(self, tag: text = next-tag()) -> text
+
+def pad-impl(x: int, width: int, fill: text) -> text = "%{x}:%{width}:%{fill}"
+
+def wrap-impl(x: int, open: text, close: text) -> text = open ++ "%{x}" ++ close
+
+def twice-impl(self: int, tag: text) -> text = "%{self}%{tag}"
+
+def padder() -> Pad[int] = Pad(pad = pad-impl, wrap = wrap-impl, twice = twice-impl)
+
+program def main(mode: text) -> unit =
+  let p = padder()
+  if
+    | mode == "positional" =>
+        print(p.pad(1))
+        print(p.pad(2, 5))
+    | mode == "named" =>
+        print(p.pad(3, fill = "*"))
+        print(p.pad(4, 1, fill = "+"))
+        print(p.wrap(5, close = "]"))
+        print(p.wrap(6, open = "{", close = "}"))
+    | mode == "self-argument" =>
+        print(p.twice(7))
+        print(p.twice(8, "x"))
+    | else =>
+        # The parameter default runs at each call that omits it.
+        print(p.twice(1))
+        print(p.twice(1))
+        print(evaluated)

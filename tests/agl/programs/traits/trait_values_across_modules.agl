@@ -1,0 +1,11 @@
+# A trait declared in another module is constructed, passed back and selected from here.
+import kit
+
+def twice(s: kit::Show[int]) -> text = s.show(1) ++ s.show(2, width = 4)
+
+program def main() -> unit =
+  print(twice(kit::int-shower()))
+  let local: kit::Show[int] = kit::Show(show = fn(x: int, width: int) => "local%{x}")
+  print(twice(local))
+  let named = kit::Util::Named(name-of = fn(x: text) => "n:" ++ x)
+  print(named.name-of("z"))

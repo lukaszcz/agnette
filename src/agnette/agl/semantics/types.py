@@ -24,8 +24,8 @@ Type hierarchy
   live in the shared ``TypeTable``.
 - ``TraitType(name, type_args, module_id, decl_id)`` — a trait application
   handle (``Show[int]``); its shape lives in the ``TypeTable`` as a
-  ``TraitDef``. It is not a value type: it appears in constraint entries and
-  trait goals, never as an expression's type.
+  ``TraitDef``. It types a trait value, and appears in constraint entries and
+  trait goals.
 - ``UnitType`` — the ``unit`` type (AgL; single value ``()``).
 - ``FunctionType(params, result)`` — a first-class function type (AgL),
   positional only; named/optional arguments are erased from the value type.

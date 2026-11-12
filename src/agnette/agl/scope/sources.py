@@ -503,7 +503,7 @@ class ModuleSources(SourcesHost):
         owners: dict[QName, TypeOwner] = {
             (self._module_id, _bare_atom(path)): retained
             for path, retained in self._repl_session_type_paths.items()
-            if retained.alias is None and retained.constructor is None
+            if retained.injects_members
         }
         owners.update(
             (qname, self._type_owners.declared_owner(qname, declaration))
@@ -960,13 +960,15 @@ class ModuleSources(SourcesHost):
         Its scrutinee selects among them: every constructor so spelled at
         every step of *site* -- own, contributed and injected -- that no
         ``hiding`` removed. A same-named record or exception does not make a
-        member yield here.
+        member yield here, and a trait's constructor is never matched.
         """
         found: dict[ConstructorRef, Layers] = {}
         for candidate in lookup_constructors(self, name, site):
             constructor = candidate.target.constructor
-            if constructor is not None and not removed(
-                candidate.hiding, candidate.target.key, self
+            if (
+                constructor is not None
+                and not self._type_owners.constructs_trait(constructor)
+                and not removed(candidate.hiding, candidate.target.key, self)
             ):
                 add_layers(found, constructor, (candidate.layer,))
         return tuple(self.one_per_declaration(found))

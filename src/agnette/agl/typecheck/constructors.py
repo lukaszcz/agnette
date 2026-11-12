@@ -15,12 +15,13 @@ from weakref import proxy
 
 from agnette.agl.diagnostics import type_name_not_a_value
 from agnette.agl.scope.symbols import ConstructorRef
-from agnette.agl.semantics.type_table import TypeTable
+from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.types import (
     EnumType,
     ExceptionType,
     FunctionType,
     RecordType,
+    TraitType,
     Type,
     TypeTemplate,
     TypeVarType,
@@ -45,20 +46,28 @@ from agnette.agl.typecheck.env import (
     TypeEnvironment,
 )
 from agnette.agl.typecheck.inference import ConstraintRole, InferenceEngine
+from agnette.agl.typecheck.trait_members import trait_constructor_signature
 from agnette.agl.zones import ParamZone
 
 
-def _nominal_constructor_signature(
-    table: TypeTable,
-    owner: RecordType | ExceptionType,
+def _constructor_signature_of_nominal(
+    env: TypeEnvironment,
+    owner: RecordType | ExceptionType | TraitType,
     type_params: tuple[str, ...],
+    span: SourceSpan,
+    *,
+    gated: bool,
 ) -> ConstructorSignature:
     """Return the signature of the constructor producing *owner*.
 
     *owner* applies its declaration to arguments over *type_params*; the
     fields -- an exception's including its bases' -- are read by *owner*'s
-    declaration identity with those arguments substituted.
+    declaration identity with those arguments substituted. A trait's fields
+    are its members; *gated* rejects a trait that cannot be constructed at *span*.
     """
+    if isinstance(owner, TraitType):
+        return trait_constructor_signature(env, owner, type_params, span, gated=gated)
+    table = env.type_table
     fields = (
         table.record_fields(owner)
         if isinstance(owner, RecordType)
@@ -67,6 +76,8 @@ def _nominal_constructor_signature(
     return ConstructorSignature(
         field_names=tuple(fields),
         field_templates=tuple(fields.values()),
+        field_zones=tuple(zone for _name, zone in table.field_kinds(owner)),
+        field_has_default=tuple(flag for _name, flag in table.field_has_default(owner)),
         result_template=owner,
         type_params=type_params,
     )
@@ -74,13 +85,13 @@ def _nominal_constructor_signature(
 
 def _constructible_nominal(
     template: Type, spelling: str, span: SourceSpan
-) -> RecordType | ExceptionType:
-    """Return *template*, the record or exception a constructor written *spelling* denotes.
+) -> RecordType | ExceptionType | TraitType:
+    """Return *template*, the record, exception or trait a constructor written *spelling* denotes.
 
     Scope presumes an alias constructible when it selects no declaration for
     the alias's target; the checked target decides.
     """
-    if not isinstance(template, (RecordType, ExceptionType)):
+    if not isinstance(template, (RecordType, ExceptionType, TraitType)):
         raise type_name_not_a_value(spelling, span)
     return template
 
@@ -93,11 +104,13 @@ def constructed_template(env: TypeEnvironment, ctor_ref: ConstructorRef) -> Type
     enum; only the alias parameters the result mentions quantify it, since
     a parameter it does not mention is neither inferable nor significant.
     """
-    typedef = env.type_table.get_by_id(ctor_ref.owner_decl_node_id)
-    if typedef is not None:
+    declaration = env.type_table.get_by_id(
+        ctor_ref.owner_decl_node_id
+    ) or env.type_table.traits_by_id().get(ctor_ref.owner_decl_node_id)
+    if declaration is not None:
         return TypeTemplate(
-            typedef.handle(tuple(TypeVarType(param) for param in typedef.type_params)),
-            typedef.type_params,
+            declaration.handle(tuple(TypeVarType(param) for param in declaration.type_params)),
+            declaration.type_params,
         )
     # Scope publishes an alias constructor only for a declared, checked alias.
     source = env.declared_type_template(
@@ -114,17 +127,24 @@ def constructed_template(env: TypeEnvironment, ctor_ref: ConstructorRef) -> Type
 
 
 def constructor_signature_of(
-    env: TypeEnvironment, ctor_ref: ConstructorRef, span: SourceSpan, *, spelling: str
+    env: TypeEnvironment,
+    ctor_ref: ConstructorRef,
+    span: SourceSpan,
+    *,
+    spelling: str,
+    gated: bool = True,
 ) -> tuple[ConstructorRef, ConstructorSignature]:
     """Return *ctor_ref*, written *spelling*, with its type's parameters and its signature.
+
+    *gated* is as for :func:`_constructor_signature_of_nominal`.
 
     Scope owns the source spelling and identity; :func:`constructed_template`
     reads the constructed type from that identity.
     """
     template = constructed_template(env, ctor_ref)
     owner = _constructible_nominal(template.template, spelling, span)
-    return replace(ctor_ref, type_params=template.type_params), _nominal_constructor_signature(
-        env.type_table, owner, template.type_params
+    return replace(ctor_ref, type_params=template.type_params), _constructor_signature_of_nominal(
+        env, owner, template.type_params, span, gated=gated
     )
 
 
@@ -144,17 +164,17 @@ def applied_owner_member(
     *,
     type_vars: frozenset[str],
     span: SourceSpan,
-) -> RecordType | None:
+) -> RecordType | TraitType | None:
     """Return the member ``Owner[A]::member`` selects when *qualifier* applies its owner.
 
-    A record's own constructor spelling (``Box[int]::Box``) selects the record
+    A record's or trait's own constructor spelling (``Box[int]::Box``) selects it
     at those arguments.
     """
     if not applies_owner(qualifier):
         return None
     selection = env.owner_type_for_qualifier(qualifier, span=span, type_vars=type_vars)
     owner = None if selection is None else selection[0]
-    if owner is None or isinstance(owner, RecordType):
+    if owner is None or isinstance(owner, (RecordType, TraitType)):
         return owner
     return env.owner_inline_member(cast(EnumType, owner), member)
 
@@ -166,6 +186,7 @@ def selected_constructor_signature(
     span: SourceSpan,
     *,
     type_vars: frozenset[str],
+    gated: bool = True,
 ) -> tuple[ConstructorRef, ConstructorSignature]:
     """Return the constructor *ctor_ref* that *ref* spells, and its signature.
 
@@ -177,10 +198,14 @@ def selected_constructor_signature(
     )
     if member is None:
         return constructor_signature_of(
-            env, ctor_ref, span, spelling=render_qualified_name(ref.qualifier, ref.name)
+            env,
+            ctor_ref,
+            span,
+            spelling=render_qualified_name(ref.qualifier, ref.name),
+            gated=gated,
         )
-    return replace(ctor_ref, type_params=()), _nominal_constructor_signature(
-        env.type_table, member, ()
+    return replace(ctor_ref, type_params=()), _constructor_signature_of_nominal(
+        env, member, (), span, gated=gated
     )
 
 
@@ -196,6 +221,16 @@ class ConstructorCheckCtx(Protocol):
     _current_type_vars: frozenset[str]
 
     def _record_constructor_call_binding(self, node_id: int, binding: dict[str, Expr]) -> None: ...
+
+    def _register_trait_obligation(
+        self,
+        constraints: tuple[ConstraintSpec, ...],
+        type_args: Mapping[str, Type],
+        *,
+        node_id: int,
+        span: SourceSpan,
+        subject: str,
+    ) -> None: ...
 
     def _record_partial_call(
         self,
@@ -228,13 +263,17 @@ class ConstructorCheckCtx(Protocol):
         type_params: tuple[str, ...],
         field_templates: tuple[Type, ...],
         result_template: Type,
+        constraints: tuple[ConstraintSpec, ...],
+        node_id: int,
         span: SourceSpan,
         expected: Type | None,
         subject: str,
         all_defaulted: bool = False,
     ) -> Type: ...
 
-    def _zonk_constructor_owner[N: RecordType | EnumType | ExceptionType](self, owner: N) -> N: ...
+    def _zonk_constructor_owner[N: RecordType | EnumType | ExceptionType | TraitType](
+        self, owner: N
+    ) -> N: ...
 
     def _active_inference_engine(self) -> InferenceEngine: ...
 
@@ -269,38 +308,18 @@ class ConstructorChecker:
         # The checker owns this helper; do not keep the checker alive.
         self._ctx = cast(ConstructorCheckCtx, proxy(ctx))
 
-    def _constructor_has_default(
-        self,
-        handle: RecordType | ExceptionType,
-        field_kinds: tuple[tuple[str, ParamZone], ...],
-    ) -> tuple[bool, ...]:
-        """Whether each field in *field_kinds* order has a declared default.
-
-        Positional against ``TypeTable.field_has_default``: both tuples walk
-        the declaration's own ``fields`` in the same order (``builder.py``'s
-        ``_field_zones``/``_field_has_default`` compute them from the same
-        walk, and ``TypeTable.field_kinds``/``field_has_default`` both zip
-        against ``TypeDef.fields``), so a strict positional zip catches an
-        ordering bug immediately instead of an unlabelled ``KeyError``.
-        """
-        return tuple(
-            has_default
-            for (_fname, has_default), (_kind_name, _fkind) in zip(
-                self._ctx._env.type_table.field_has_default(handle), field_kinds, strict=True
-            )
-        )
-
     # --- Generic constructor as value ---
 
     def check_generic_constructor_as_value(
         self,
         *,
         ctor_ref: ConstructorRef,
+        node_id: int,
         span: SourceSpan,
         expected: Type | None,
         sig: ConstructorSignature,
     ) -> Type:
-        """Handle a generic constructor used as a bare value (not in direct call position).
+        """Handle a constructor instantiated by the solver, used as a bare value.
 
         For nullary variants (no fields) and for a payload constructor whose
         fields all have declared defaults: instantiate from the expected
@@ -311,10 +330,12 @@ class ConstructorChecker:
             type_params=ctor_ref.type_params,
             field_templates=sig.field_templates,
             result_template=sig.result_template,
+            constraints=sig.constraints,
+            node_id=node_id,
             span=span,
             expected=expected,
             subject=ctor_ref.owner_name,
-            all_defaulted=self._all_fields_have_default_for_sig(sig),
+            all_defaulted=all(sig.field_has_default),
         )
         return self._contextualize_member_result(result, expected, span, ctor_ref.owner_name)
 
@@ -360,16 +381,16 @@ class ConstructorChecker:
         type_params: tuple[str, ...],
         type_args: tuple[TypeExpr, ...],
         sig: ConstructorSignature,
+        node_id: int,
         span: SourceSpan,
-        all_defaulted: bool = False,
     ) -> Type:
         """Instantiate a generic constructor value from explicit type arguments.
 
         Shared core of the bare and qualified type-apply-as-value paths. A
         constructor with a required field yields a ``FunctionType`` from its
         field types to its concrete member record; a fieldless one, or one
-        whose fields all have declared defaults (*all_defaulted*), constructs
-        that record immediately.
+        whose fields all have declared defaults, constructs that record
+        immediately.
         """
         subst = {
             p: self._ctx._env.resolve_type_expr(
@@ -379,7 +400,10 @@ class ConstructorChecker:
         }
         concrete_params = tuple(substitute(ft, subst) for ft in sig.field_templates)
         concrete_result = substitute(sig.result_template, subst)
-        if not concrete_params or all_defaulted:
+        self._ctx._register_trait_obligation(
+            sig.constraints, subst, node_id=node_id, span=span, subject=sig.result_template.name
+        )
+        if not concrete_params or all(sig.field_has_default):
             return concrete_result
         return FunctionType(params=concrete_params, result=concrete_result)
 
@@ -458,11 +482,7 @@ class ConstructorChecker:
         )
         self.reject_opaque_constructor(sig.result_template, span)
         result = self._instantiate_constructor_value(
-            type_params=type_params,
-            type_args=type_args,
-            sig=sig,
-            span=span,
-            all_defaulted=self._all_fields_have_default_for_sig(sig),
+            type_params=type_params, type_args=type_args, sig=sig, node_id=ref.node_id, span=span
         )
         return self._contextualize_member_result(result, expected, span, ctor_ref.owner_name)
 
@@ -482,16 +502,12 @@ class ConstructorChecker:
         span = node.span
         owner_name = ctor_ref.owner_name
         type_params = ctor_ref.type_params
-        field_kinds = self._ctx._env.type_table.field_kinds(sig.result_template)
-        default_handle = sig.result_template
-        assert isinstance(default_handle, (RecordType, ExceptionType)), (
-            f"unexpected constructor owner type {default_handle!r}"
-        )
+        field_kinds = sig.field_kinds
         bound_exprs = bind_constructor_args(
             field_kinds,
             node.args,
             node.named_args,
-            has_default=self._constructor_has_default(default_handle, field_kinds),
+            has_default=sig.field_has_default,
             call_span=span,
             context_desc=f"constructor '{owner_name}'",
         )
@@ -505,6 +521,7 @@ class ConstructorChecker:
             }
             field_types = tuple(substitute(template, subst) for template in sig.field_templates)
             result = substitute(sig.result_template, subst)
+            variables: Mapping[str, Type] = subst
         else:
             engine = self._inference_engine()
             instantiation = engine.instantiate(
@@ -512,7 +529,16 @@ class ConstructorChecker:
             )
             field_types = instantiation.templates[:-1]
             result = instantiation.templates[-1]
+            variables = instantiation.variables
             self._unify_member_with_expected(result, expected, span, owner_name)
+            # The expected type fixes the parameters before the arguments are checked, so a
+            # lambda without annotations takes its parameter types from it.
+            if expected is not None and not hole_indices:
+                engine.complete_from_context(
+                    result,
+                    expected,
+                    engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject=owner_name),
+                )
             for type_param in type_params:
                 engine.require_solved(
                     instantiation.variables[type_param],
@@ -524,6 +550,9 @@ class ConstructorChecker:
                     ),
                 )
 
+        self._ctx._register_trait_obligation(
+            sig.constraints, variables, node_id=node.node_id, span=span, subject=owner_name
+        )
         fields_by_name = dict(zip(sig.field_names, field_types, strict=True))
         participants = tuple(
             expr for expr in bound_exprs.values() if not isinstance(expr, Placeholder)
@@ -695,38 +724,12 @@ class ConstructorChecker:
                 "construct the exception directly (e.g. `Abort(message: ...)`).",
                 span=span,
             )
-        fields = self._ctx._env.type_table.record_fields(owner)
-        if fields and not self._all_fields_have_default(owner):
-            params = tuple(fields.values())
+        sig = _constructor_signature_of_nominal(self._ctx._env, owner, (), span, gated=True)
+        if sig.field_names and not all(sig.field_has_default):
             return self._contextualize_member_result(
-                FunctionType(params=params, result=owner), expected, span, owner.name
+                FunctionType(params=sig.field_templates, result=owner), expected, span, owner.name
             )
         return self._check_constructor_call(owner=owner, positional=(), named=(), span=span)
-
-    def _all_fields_have_default(self, owner: RecordType) -> bool:
-        """True when every one of *owner*'s fields carries a declared default."""
-        return all(
-            has_default
-            for _fname, has_default in self._ctx._env.type_table.field_has_default(owner)
-        )
-
-    def _all_fields_have_default_for_sig(self, sig: ConstructorSignature) -> bool:
-        """True when every field of *sig*'s target record has a declared default.
-
-        Declaration-level (``TypeDef.field_has_default``), read off
-        ``result_template``'s own declaration identity rather than
-        ``ConstructorRef.owner_decl_node_id`` — a transparent alias's
-        ``ConstructorRef`` still names the alias itself, but its resolved
-        signature's ``result_template`` always names the real target record
-        (or enum member), so this applies uniformly to a generic record's
-        template too — every instantiation shares the same defaulted fields.
-        """
-        target = sig.result_template
-        assert isinstance(target, RecordType)
-        typedef = self._ctx._env.type_table.get_by_id(target.decl_id)
-        assert typedef is not None, f"compiler bug: no TypeDef for declaration {target.decl_id!r}"
-        assert typedef.field_has_default is not None
-        return all(typedef.field_has_default)
 
     # --- Constructor callee calls (public entry points) ---
 
@@ -757,7 +760,7 @@ class ConstructorChecker:
                 hole_indices=hole_indices,
                 sig=sig,
             )
-        if sig.type_params:
+        if sig.type_params or isinstance(sig.result_template, TraitType):
             return self._check_generic_constructor_call(
                 node_type_args=(),
                 ctor_ref=replace(ctor_ref, type_params=sig.type_params),
@@ -780,7 +783,7 @@ class ConstructorChecker:
     # --- Constructor call validation (private helper) ---
 
     def reject_opaque_constructor(
-        self, owner: RecordType | ExceptionType, span: SourceSpan
+        self, owner: RecordType | ExceptionType | TraitType, span: SourceSpan
     ) -> None:
         """Reject a source reference to an ``@opaque`` record's constructor."""
         if (
@@ -819,7 +822,8 @@ class ConstructorChecker:
         owner = self._ctx._zonk_constructor_owner(owner)
         fields, context_desc = self._constructor_fields_and_context(owner)
 
-        field_kinds = self._ctx._env.type_table.field_kinds(owner)
+        sig = _constructor_signature_of_nominal(self._ctx._env, owner, (), span, gated=True)
+        field_kinds = sig.field_kinds
 
         # Bind positional and named args to field names via the shared helper.
         # A field with a declared default may be omitted, exactly like a
@@ -828,7 +832,7 @@ class ConstructorChecker:
             field_kinds,
             positional,
             named,
-            has_default=self._constructor_has_default(owner, field_kinds),
+            has_default=sig.field_has_default,
             call_span=span,
             context_desc=context_desc,
         )

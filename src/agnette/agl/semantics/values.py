@@ -461,6 +461,18 @@ class RecordValue:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class TraitValue:
+    """A trait value: an opaque record of its supertrait evidence and member implementations.
+
+    ``nominal`` is the trait's identity and ``fields`` its slots in descriptor order. It
+    has no equality (identity only), no JSON form, and is shared by ``copy``.
+    """
+
+    nominal: NominalId
+    fields: dict[str, Value] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class ExceptionValue:
     """A built-in AgL exception value.
 
@@ -711,6 +723,7 @@ ObservableValue: TypeAlias = (
     | ArrayValue
     | DictValue
     | RecordValue
+    | TraitValue
     | ExceptionValue
     | UnitValue
     | ConstructorValue
@@ -765,6 +778,7 @@ __all__ = [
     "JsonValue",
     "RecordValue",
     "TextValue",
+    "TraitValue",
     "UnitValue",
     "Value",
     "json_eq",

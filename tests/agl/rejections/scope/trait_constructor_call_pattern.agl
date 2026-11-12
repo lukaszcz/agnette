@@ -1,0 +1,11 @@
+trait Show[A]
+  def show(x: A) -> text
+
+enum Color
+  | Red
+  | Green
+
+def f(color: Color) -> int =
+  case color of
+    | Show(show = s) => 1
+    | _ => 2

@@ -1,0 +1,9 @@
+trait Show[A]
+  def show(x: A, @arg-named width: int = 0) -> text
+
+scope Util
+  trait Named[A]
+    def name-of(x: A) -> text
+end Util
+
+def int-shower() -> Show[int] = Show(show = fn(x: int, width: int) => "i%{x}w%{width}")

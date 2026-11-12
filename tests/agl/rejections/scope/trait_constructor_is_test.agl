@@ -1,0 +1,7 @@
+trait Show[A]
+  def show(x: A) -> text
+
+record Item
+  name: text
+
+def f(item: Item) -> bool = item is Show

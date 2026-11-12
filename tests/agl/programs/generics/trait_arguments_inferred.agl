@@ -1,0 +1,18 @@
+# Inference unifies applied trait types like record types: a trait value fixes a generic
+# parameter that occurs in its type arguments, directly, through a generic call result, and
+# inside a lambda over an array of trait values.
+trait Pad[A]
+  def pad(x: A) -> text
+
+def mk() -> Pad[int] = Pad(pad = fn(x: int) => "v%{x}")
+
+def apply-pad[T](s: Pad[T], x: T) -> text = s.pad(x)
+
+def ident[T](x: T) -> T = x
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "direct" => print(apply-pad(mk(), 8))
+    | mode == "through-call" => print(ident(mk()).pad(1))
+    | mode == "lambda" => print([mk()].map(fn(p) => apply-pad(p, 6)))
+    | else => print("unknown")

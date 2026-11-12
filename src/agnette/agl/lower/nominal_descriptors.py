@@ -21,10 +21,11 @@ from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.nodes import IrExpr
 from agnette.agl.ir.program import NominalDescriptor, NominalKind, VariantDescriptor
 from agnette.agl.semantics.arguments import has_positional_only, positional_field_names
-from agnette.agl.semantics.type_table import TypeDef, TypeTable
+from agnette.agl.semantics.evidence import takes_evidence
+from agnette.agl.semantics.type_table import TraitDef, TypeDef, TypeTable
 from agnette.agl.semantics.types import EnumType, ExceptionType, RecordType, Type
 
-__all__ = ["nominal_descriptor"]
+__all__ = ["nominal_descriptor", "trait_descriptor", "trait_slot_names"]
 
 
 def json_field_names(
@@ -231,6 +232,34 @@ def record_descriptor(
         positional_fields=positional_field_names(type_table.field_kinds(handle)),
         field_defaults=field_defaults.get(nominal, ()),
         bears_name_path=bears_name_path,
+    )
+
+
+def trait_slot_names(trait: TraitDef, type_table: TypeTable) -> tuple[str, ...]:
+    """Return the slot names of a value of *trait*: its supertrait evidence, then its members."""
+    evidence = (
+        f"${index}"
+        for index, supertrait in enumerate(trait.supertraits)
+        if takes_evidence(supertrait, type_table)
+    )
+    return (*evidence, *(member.name for member in trait.members))
+
+
+def trait_descriptor(
+    trait: TraitDef, type_table: TypeTable, *, bears_name_path: bool
+) -> NominalDescriptor:
+    """Build the record-shaped descriptor of a user *trait*, flagged ``is_trait``."""
+    slots = trait_slot_names(trait, type_table)
+    return NominalDescriptor(
+        nominal=NominalId(trait.decl_node_id),
+        module_id=trait.module_id,
+        scope_path=trait.scope_path,
+        declared_name=trait.name,
+        kind=NominalKind.RECORD,
+        fields=slots,
+        field_json_names=slots,
+        bears_name_path=bears_name_path,
+        is_trait=True,
     )
 
 

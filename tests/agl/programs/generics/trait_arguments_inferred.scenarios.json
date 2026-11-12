@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "parameter_fixed_by_trait_argument", "params": {"mode": "direct"},
+     "expect": {"stdout": "v8\n"}},
+    {"name": "trait_through_generic_call", "params": {"mode": "through-call"},
+     "expect": {"stdout": "v1\n"}},
+    {"name": "trait_inside_lambda", "params": {"mode": "lambda"},
+     "expect": {"stdout": "[\"v6\"]\n"}}
+  ]
+}

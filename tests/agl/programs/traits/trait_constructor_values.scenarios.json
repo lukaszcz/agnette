@@ -1,0 +1,18 @@
+{
+  "scenarios": [
+    {"name": "bare_constructor_with_expected_type", "params": {"mode": "bare"},
+     "expect": {"stdout": "bare:1\n<t>\n"}},
+    {"name": "explicit_type_arguments", "params": {"mode": "type-arguments"},
+     "expect": {"stdout": "ta:2\npass:3\n"}},
+    {"name": "partial_application", "params": {"mode": "partial"},
+     "expect": {"stdout": "p:4\nq:5\n"}},
+    {"name": "alias_and_applied_owner_spellings", "params": {"mode": "alias-and-owner"},
+     "expect": {"stdout": "alias:6\nowner:7\nboth8\n"}},
+    {"name": "evidence_captured_by_constructor_value", "params": {"mode": "evidence"},
+     "expect": {"stdout": "e:9\npen\npe:10\n"}},
+    {"name": "forwarded_evidence_captured", "params": {"mode": "evidence-forwarded"},
+     "expect": {"stdout": "f:11\nink\nfp:\n<Tag>\n"}},
+    {"name": "trait_without_members", "params": {"mode": "marker"},
+     "expect": {"stdout": "<Marker>\n<Marker>\n1\n"}}
+  ]
+}

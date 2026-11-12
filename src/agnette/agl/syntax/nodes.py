@@ -1339,6 +1339,19 @@ class TraitDef(GenericDeclaration):
 TypeNamespaceDeclaration = RecordDef | EnumDef | ExceptionDef | TypeAlias | TraitDef
 
 
+def declares_constructor(
+    declaration: TypeNamespaceDeclaration,
+) -> TypeGuard[RecordDef | ExceptionDef | TraitDef]:
+    """Whether *declaration* is spelled as a constructor of its own.
+
+    That is a record, an exception, or a user trait (a ``builtin trait`` is built by the
+    host, never by source).
+    """
+    return isinstance(declaration, (RecordDef, ExceptionDef)) or (
+        isinstance(declaration, TraitDef) and not declaration.is_builtin
+    )
+
+
 def scope_names(scope_path: tuple[ScopeSegment, ...]) -> tuple[str, ...]:
     """Return a syntactic scope path as plain segment names."""
     return tuple(segment.name for segment in scope_path)

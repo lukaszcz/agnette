@@ -16,7 +16,8 @@ on first visit, which preserves internal sharing and cycles. A body is
 ``(is_carrier, root, span, table)`` where an entry is a tuple led by a kind tag:
 
 - ``("A", refs)`` array; ``("D", [(key, value)])`` dict, in insertion order;
-- ``("R" | "E", nominal, [(field, ref)])`` record or exception; ``("K", nominal)`` constructor;
+- ``("R" | "E" | "T", nominal, [(field, ref)])`` record, exception or trait value;
+- ``("K", nominal)`` constructor;
 - ``("F", function, [(symbol, ref)])`` closure; ``("C", ref)`` cell; ``("J", json_ref)`` json value;
 - ``("jl", json_refs)`` and ``("jd", [(key, json_ref)])`` json list and object.
 
@@ -66,6 +67,7 @@ from agnette.agl.semantics.values import (
     JsonValue,
     RecordValue,
     TextValue,
+    TraitValue,
     UnitValue,
     Value,
 )
@@ -140,6 +142,8 @@ class _Flattener:
             return "R", node.nominal.value, self._fields(node.fields)
         if isinstance(node, ExceptionValue):
             return "E", node.nominal.value, self._fields(node.fields)
+        if isinstance(node, TraitValue):
+            return "T", node.nominal.value, self._fields(node.fields)
         if isinstance(node, ConstructorValue):
             return "K", node.nominal.value
         if isinstance(node, IrClosureValue):
@@ -164,6 +168,7 @@ _SHELLS: dict[str, Callable[[tuple[object, ...]], object]] = {
     "D": lambda entry: DictValue(),
     "R": lambda entry: RecordValue(NominalId(cast("int", entry[1])), {}),
     "E": lambda entry: ExceptionValue(NominalId(cast("int", entry[1])), {}),
+    "T": lambda entry: TraitValue(NominalId(cast("int", entry[1])), {}),
     "K": lambda entry: ConstructorValue(NominalId(cast("int", entry[1]))),
     "C": lambda entry: Cell(UNIT_VALUE),
     "jl": lambda entry: [],
@@ -226,7 +231,7 @@ class _Rebuilder:
     def _fill(self, node: object, entry: tuple[object, ...]) -> None:
         if isinstance(node, ArrayValue):
             node.elements.extend(self._value(ref) for ref in cast("list[object]", entry[1]))
-        elif isinstance(node, (RecordValue, ExceptionValue)):
+        elif isinstance(node, (RecordValue, ExceptionValue, TraitValue)):
             for name, ref in cast("list[tuple[str, object]]", entry[2]):
                 node.fields[name] = self._value(ref)
         elif isinstance(node, Cell):

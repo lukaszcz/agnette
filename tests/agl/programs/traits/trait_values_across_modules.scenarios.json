@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {
+      "name": "construct_and_select_across_modules",
+      "module_roots": ["program_modules/traits/trait_values"],
+      "expect": {"stdout": "i1w0i2w4\nlocal1local2\nn:z\n"}
+    }
+  ]
+}

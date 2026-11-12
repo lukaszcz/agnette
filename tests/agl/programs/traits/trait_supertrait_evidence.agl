@@ -1,0 +1,23 @@
+# A trait extending a built-in trait that takes evidence stores that evidence when built,
+# so it needs the `Decodable` descriptor at the construction site, concrete or forwarded.
+record Item
+  name: text
+
+trait Reader[A] extends Decodable[A]
+  def label(x: A) -> text
+
+def read-int() -> Reader[int] = Reader(label = fn(x: int) => "int %{x}")
+
+def read-item() -> Reader[Item] = Reader(label = fn(x: Item) => "item %{x.name}")
+
+def forwarded[T]{Decodable[T]}(prefix: text) -> Reader[T] =
+  Reader(label = fn(x: T) => prefix)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "concrete" =>
+        print(read-int().label(3))
+        print(read-item().label(Item(name = "pen")))
+    | else =>
+        print(forwarded::[int]("a").label(1))
+        print(forwarded::[Item]("b").label(Item(name = "x")))

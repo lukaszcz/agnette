@@ -50,6 +50,7 @@ from agnette.agl.syntax.nodes import (
     TypeNamespaceDeclaration,
     VariantDef,
     VariantRef,
+    declares_constructor,
     scope_names,
     static_type_items,
 )
@@ -403,12 +404,17 @@ class TypeOwnerIndex:
                 return
             current, expected = owner.target.qname, owner.target.decl_node_id
 
+    def _chain_end(self, qname: QName) -> tuple[QName, TypeOwner] | None:
+        """The last path of *qname*'s alias chain (:meth:`_alias_chain`) with its owner."""
+        last = None
+        for last in self._alias_chain(qname):
+            pass
+        return last
+
     def cyclic(self, qname: QName) -> bool:
         """Whether alias *qname*'s chain (:meth:`_alias_chain`) leads back to *qname*."""
-        last = None
-        for _current, last in self._alias_chain(qname):
-            pass
-        return last is not None and last.target is not None and last.target.qname == qname
+        end = self._chain_end(qname)
+        return end is not None and end[1].target is not None and end[1].target.qname == qname
 
     def identity(self, qname: QName) -> QName:
         """Return the declaration type path *qname* names: a renaming alias's is its target's.
@@ -429,13 +435,8 @@ class TypeOwnerIndex:
 
         Those are the types whose members are injected bare. ``None`` for any other path.
         """
-        last = None
-        for current, owner in self._alias_chain(qname):
-            last = current, owner
-        if last is None:
-            return None
-        current, owner = last
-        return current if owner.alias is None and owner.constructor is None else None
+        end = self._chain_end(qname)
+        return end[0] if end is not None and end[1].injects_members else None
 
     def denotation(self, qname: QName) -> Denoted | None:
         """The type the alias *qname* names (:meth:`identity`) denotes, unless renaming its target.
@@ -506,6 +507,15 @@ class TypeOwnerIndex:
 
         return denoted(alias.type_expr)
 
+    def trait_behind(self, qname: QName) -> TypeOwner | None:
+        """The trait *qname* is, or the end of the alias chain it heads; else ``None``."""
+        end = self._chain_end(qname)
+        return end[1] if end is not None and end[1].is_trait else None
+
+    def constructs_trait(self, constructor: ConstructorRef) -> bool:
+        """Whether *constructor* builds a trait value: a trait's own, or an alias's of one."""
+        return self.trait_behind(constructor.qname) is not None
+
     def constructor_identity(self, constructor: ConstructorRef) -> ConstructorRef:
         """Return the constructor *constructor* names: a renaming alias's is its target's."""
         named = self.identity(constructor.qname)
@@ -575,9 +585,12 @@ class TypeOwnerIndex:
                 arity=arity,
             )
         if isinstance(declaration, TraitDef):
+            # A user trait is constructed by its own name; a builtin one is no value.
+            constructible = declares_constructor(declaration)
             return TypeOwner(
-                None,
+                self._constructor_refs[qname] if constructible else None,
                 declaration.node_id,
+                frozenset({declaration.name}) if constructible else frozenset(),
                 arity=arity,
                 is_trait=True,
                 builtin_trait=builtin_trait_of(declaration),

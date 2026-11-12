@@ -1,0 +1,3 @@
+trait Tag[A] extends Decodable[A]
+
+def tag-of[T]() -> Tag[T] = Tag[T]::Tag()
