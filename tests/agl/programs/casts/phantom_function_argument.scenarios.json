@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "phantom_function_argument_has_wire_form",
+      "expect": {
+        "stdout": "1\n{\"y\": 1}\n1\n"
+      }
+    }
+  ]
+}

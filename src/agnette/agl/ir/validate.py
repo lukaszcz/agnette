@@ -31,10 +31,14 @@ Two tiers (validate_ir runs ONLY when explicitly called):
        there; extern boundary contracts are checked for internal consistency
        (registered nominals, type-variable positions matching their declared
        type parameters). A direct call to an extern leads with one
-       ``IrTypeDescriptor`` per target parameter, and no ``IrLoad`` reads the function
-       symbol of an extern with target parameters. Every ``IrTypeDescriptor``
-       names an entry of ``program.type_descriptors``, whose decode recipes and
-       type tree reference only their own definitions and registered nominals.
+       ``IrTypeDescriptor`` or ``IrComposeDescriptor`` per target parameter, and no
+       ``IrLoad`` reads the function symbol of an extern with target parameters. Every
+       ``IrTypeDescriptor`` names an entry of ``program.type_descriptors`` and every
+       ``IrComposeDescriptor`` an entry of ``program.descriptor_templates`` with as many
+       parameters as arguments; a descriptor's decode recipes and type tree reference only
+       their own definitions and registered nominals, and every term of a descriptor,
+       template or shape names nominals that have a shape, applied to the right number of
+       arguments.
     8. Every non-engine module-qualified ``IrBuiltinLoad``/``IrBuiltinStore``
        and declared builtin-default key identifies a loaded host-backed binding
        declaration, including its scope path. Canonical root ``std/config``
@@ -119,6 +123,7 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
+    IrComposeDescriptor,
     IrConstBool,
     IrConstDecimal,
     IrConstInt,
@@ -191,6 +196,19 @@ from agnette.agl.ir.program import (
     SourceFile,
 )
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
+from agnette.agl.ir.type_terms import (
+    ArrayTerm,
+    DictTerm,
+    EnumShape,
+    ExceptionShape,
+    NominalShape,
+    NominalTerm,
+    ParamTerm,
+    RecordShape,
+    TypeTerm,
+    param_indices,
+    shape_terms,
+)
 from agnette.agl.modules.ids import STD_CONFIG_ID, ModuleId
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
 
@@ -791,11 +809,11 @@ def _leading_descriptor_count(
     """Return how many leading operands of a direct call are its extern's target descriptors.
 
     Deep: the callee's ``target_count``, checked against arity and operand kinds.
-    Cheap: the run of leading ``IrTypeDescriptor`` operands, as no table is consulted.
+    Cheap: the run of leading descriptor operands (either kind), as no table is consulted.
     """
     if not ctx.deep:
         return next(
-            (i for i, arg in enumerate(arguments) if not isinstance(arg, IrTypeDescriptor)),
+            (i for i, arg in enumerate(arguments) if not isinstance(arg, _DESCRIPTOR_OPERANDS)),
             len(arguments),
         )
     fn_desc = _resolve_callable(fn_id, ctx)
@@ -807,10 +825,10 @@ def _leading_descriptor_count(
             f"IrDirectCall to function_id={fn_id!r} has {len(arguments)}"
             f" arguments but the function has {descriptors}{len(fn_desc.params)} parameters"
         )
-    if not all(isinstance(arg, IrTypeDescriptor) for arg in arguments[:targets]):
+    if not all(isinstance(arg, _DESCRIPTOR_OPERANDS) for arg in arguments[:targets]):
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r}: each of its {targets}"
-            " leading operands must be an IrTypeDescriptor"
+            " leading operands must be an IrTypeDescriptor or IrComposeDescriptor"
         )
     return targets
 
@@ -1320,6 +1338,23 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                     " which is not in program.type_descriptors"
                 )
 
+        case IrComposeDescriptor(template_id=template_id, args=args):
+            _validate_location(node.location, ctx)
+            for arg in args:
+                _validate_expr(arg, ctx)
+            if ctx.deep:
+                template = ctx.program.descriptor_templates.get(template_id)
+                if template is None:
+                    raise InvalidIrError(
+                        f"IrComposeDescriptor references template_id={template_id!r}"
+                        " which is not in program.descriptor_templates"
+                    )
+                if template.arity != len(args):
+                    raise InvalidIrError(
+                        f"IrComposeDescriptor has {len(args)} arguments"
+                        f" but its template has {template.arity} parameters"
+                    )
+
         case IrIndirectCall(callee=callee, arguments=arguments):
             _validate_location(node.location, ctx)
             _validate_expr(callee, ctx)
@@ -1768,6 +1803,7 @@ def _validate_program_tables(ctx: _Context) -> None:
     # 6. type descriptor table — each entry must be consistent.
     for type_descriptor in program.type_descriptors.values():
         _validate_type_descriptor(type_descriptor, ctx)
+    _validate_descriptor_tables(program, ctx)
 
     # (Sources table has no key/id consistency invariant beyond being keyed by
     # SourceId; key consistency is structural to dict construction.)
@@ -1792,8 +1828,14 @@ _CONSTANT_NODES = (
 )
 
 
+_DESCRIPTOR_OPERANDS = (IrTypeDescriptor, IrComposeDescriptor)
+
+
 def _literal_descriptor(operand: IrExpr, ctx: _Context) -> TypeDescriptor | None:
-    """Deep tier: the table entry a literal ``IrTypeDescriptor`` operand names, else ``None``."""
+    """Deep tier: the table entry a literal descriptor operand names, else ``None``.
+
+    A composition's descriptor is known only at run time.
+    """
     if ctx.deep and isinstance(operand, IrTypeDescriptor):
         return ctx.program.type_descriptors.get(operand.descriptor_id)
     return None
@@ -1850,6 +1892,69 @@ def _validate_type_descriptor(descriptor: TypeDescriptor, ctx: _Context) -> None
         _check_decode_nominals(descriptor.decode.decode, descriptor.decode.defs, ctx)
     if descriptor.target is not None:
         _check_type_tree(descriptor.target.type_tree, ctx)
+    _check_term(descriptor.term, None, ctx)
+
+
+def _check_term(term: TypeTerm, arity: int | None, ctx: _Context) -> None:
+    """Deep tier: *term* only names shaped nominals, with the declared argument counts.
+
+    A closed term (``arity`` ``None``) has no parameter leaf; an open one only leaves
+    below *arity*.
+    """
+    shapes = ctx.program.nominal_shapes
+    for index in param_indices(term):
+        if arity is None or index >= arity:
+            raise InvalidIrError(f"type term has a stray parameter ${index}")
+    pending = [term]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, NominalTerm):
+            shape = shapes.get(current.nominal)
+            if shape is None:
+                raise InvalidIrError(
+                    f"type term names nominal {current.nominal!r} which has no shape"
+                )
+            if len(current.args) != _param_count(shape):
+                raise InvalidIrError(
+                    f"type term applies {shape.display.name} to {len(current.args)} arguments"
+                )
+            pending.extend(current.args)
+        elif isinstance(current, ArrayTerm):
+            pending.append(current.elem)
+        elif isinstance(current, DictTerm):
+            pending.extend((current.key, current.value))
+
+
+def _param_count(shape: NominalShape) -> int:
+    return 0 if isinstance(shape, ExceptionShape) else shape.param_count
+
+
+def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> None:
+    """Deep tier: templates are well formed and every shape's terms and members are shaped."""
+    for template in program.descriptor_templates.values():
+        used = set(param_indices(template.term))
+        if used != set(range(template.arity)) or isinstance(template.term, ParamTerm):
+            raise InvalidIrError(
+                f"a template does not use exactly its {template.arity} parameters,"
+                " or is a bare parameter"
+            )
+        _check_term(template.term, template.arity, ctx)
+    for shape in program.nominal_shapes.values():
+        count = _param_count(shape)
+        for term in shape_terms(shape):
+            _check_term(term, count, ctx)
+        if isinstance(shape, EnumShape):
+            for member in shape.members:
+                member_shape = program.nominal_shapes.get(member.nominal)
+                if not isinstance(member_shape, RecordShape):
+                    raise InvalidIrError(
+                        f"enum {shape.display.name} has a member without a record shape"
+                    )
+                if len(member.args) != member_shape.param_count:
+                    raise InvalidIrError(
+                        f"enum {shape.display.name} applies a member to"
+                        f" {len(member.args)} arguments"
+                    )
 
 
 def _check_type_tree(tree: TypeTree, ctx: _Context) -> None:

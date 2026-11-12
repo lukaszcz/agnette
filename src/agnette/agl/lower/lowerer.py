@@ -27,11 +27,9 @@ from agnette.agl.ir.builtin_vars import builtin_var_key
 from agnette.agl.ir.contracts import (
     ConversionFailureMode,
     ExceptionFieldEncode,
-    TypeDescriptor,
 )
 from agnette.agl.ir.ids import (
     HOST_SOURCE_ID,
-    DescriptorId,
     FunctionId,
     Location,
     NominalId,
@@ -114,7 +112,6 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
-    IrTypeDescriptor,
     IrUpdateRecord,
     UseDefault,
 )
@@ -130,6 +127,7 @@ from agnette.agl.ir.operations import (
     NumericKind,
 )
 from agnette.agl.ir.program import (
+    DescriptorTables,
     ExternFunctionBody,
     FunctionDescriptor,
     IrFunctionBody,
@@ -145,7 +143,7 @@ from agnette.agl.lower.conversions import (
     TotalConversion,
     plan_conversion,
 )
-from agnette.agl.lower.descriptors import build_type_descriptor, descriptor_id, merge_descriptors
+from agnette.agl.lower.descriptors import DescriptorRegistry
 from agnette.agl.lower.nominal_descriptors import nominal_descriptor
 from agnette.agl.matchcompile import (
     BoolConstructor,
@@ -465,7 +463,7 @@ class _LinkState:
     field_defaults: dict[NominalId, tuple[IrExpr | None, ...]] = field(default_factory=dict)
     builtin_nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
     sources: dict[SourceId, SourceFile] = field(default_factory=dict)
-    type_descriptors: dict[DescriptorId, TypeDescriptor] = field(default_factory=dict)
+    descriptor_tables: DescriptorTables = field(default_factory=DescriptorTables)
     exception_field_encodes: dict[NominalId, tuple[ExceptionFieldEncode, ...]] = field(
         default_factory=dict
     )
@@ -502,7 +500,7 @@ class _LinkState:
             field_defaults=dict(self.field_defaults),
             builtin_nominals=self.builtin_nominals,
             sources=dict(self.sources),
-            type_descriptors=dict(self.type_descriptors),
+            descriptor_tables=self.descriptor_tables.copy(),
             exception_field_encodes=dict(self.exception_field_encodes),
             initializer_origins=dict(self.initializer_origins),
         )
@@ -649,10 +647,8 @@ class _Lowerer:
         # lowering pass added (mirrors how ``lowerer.resources`` feeds
         # ``module_cache.capture``).
         self.field_defaults: dict[NominalId, tuple[IrExpr | None, ...]] = {}
-        # This module's own descriptor-table entries, captured like ``field_defaults``,
-        # and the memo mapping each target type to its entry.
-        self.type_descriptors: dict[DescriptorId, TypeDescriptor] = {}
-        self._descriptor_ids: dict[Type, DescriptorId] = {}
+        # This module's own descriptor-table entries, captured like ``field_defaults``.
+        self.descriptor_tables = DescriptorTables()
         self._module_id = module_id
         self._source_id = source_id
         self._source_text = normalize_newlines(source_text)
@@ -663,6 +659,9 @@ class _Lowerer:
         # and variant shapes for constructor lowering, nominal descriptors,
         # and contract/param schema derivation.
         self._type_table: TypeTable = checked.type_env.type_table
+        self._descriptors = DescriptorRegistry(
+            self._type_table, self._link.descriptor_tables, self.descriptor_tables
+        )
         self._return_expected_stack: list[Type] = []
         # The function whose body is being lowered, if any. A binding declared
         # there is owned by that function: it lives in a per-invocation call
@@ -804,17 +803,9 @@ class _Lowerer:
         self._allocation.next_fn += 1
         return fn_id
 
-    def _descriptor_operand(self, target: Type, span: SourceSpan) -> IrTypeDescriptor:
-        """Return an operand reading *target*'s program-table descriptor, registering it once."""
-        key = self._descriptor_ids.get(target)
-        if key is None:
-            descriptor = build_type_descriptor(target, self._type_table)
-            key = descriptor_id(descriptor)
-            entry = {key: descriptor}
-            merge_descriptors(self._link.type_descriptors, entry)
-            merge_descriptors(self.type_descriptors, entry)
-            self._descriptor_ids[target] = key
-        return IrTypeDescriptor(location=self._loc(span), descriptor_id=key)
+    def _descriptor_operand(self, target: Type, span: SourceSpan) -> IrExpr:
+        """Return an operand evaluating to *target*'s descriptor, registering it once."""
+        return self._descriptors.operand(target, {}, self._loc(span))
 
     def _output_operands(
         self,
@@ -822,7 +813,7 @@ class _Lowerer:
         format_operand: IrExpr | None,
         strict_json: IrExpr | None,
         span: SourceSpan,
-    ) -> tuple[IrTypeDescriptor, IrExpr, IrExpr | None]:
+    ) -> tuple[IrExpr, IrExpr, IrExpr | None]:
         """Lower an ask/exec call's ``descriptor``, ``format`` and ``strict_json`` operands.
 
         The operands are the ``format`` and ``strict-json`` source expressions as written
@@ -835,7 +826,7 @@ class _Lowerer:
             strict_json,
         )
 
-    def _target_descriptors(self, node_id: int, span: SourceSpan) -> tuple[IrTypeDescriptor, ...]:
+    def _target_descriptors(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
         """Lower an extern occurrence's target parameters to descriptor operands; else empty."""
         return tuple(
             self._descriptor_operand(spec.target_type, span)

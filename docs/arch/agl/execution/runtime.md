@@ -17,7 +17,8 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 - **Values carry only identity and data.** Display names, field labels, and signatures come from a `ValueDescriptors` view of the compiled program, threaded to every render site (evaluator, FFI, REPL).
 - **One renderer** (`runtime/render.py`) serves interpolation, `print`, `as text`, and REPL echo. Fields are normalized to declaration order at construction, so rendering, JSON, and equality agree without type information.
-- **Plan-directed JSON** (`runtime/serialize.py`) follows encode plans from `type_schema.py`: plain enums as tag strings, other enums `$case`-tagged, effective `@name`/`@json-name` keys, and one dict wire-form classifier (`dict_key_form`, `ir/contracts.py`) shared by encoding, decoding, and schema derivation.
+- **Plan-directed JSON** (`runtime/serialize.py`) follows encode plans from `type_derivation.py`: plain enums as tag strings, other enums `$case`-tagged, effective `@name`/`@json-name` keys, and one dict wire-form classifier (`dict_key_form`, `ir/contracts.py`) shared by encoding, decoding, and schema derivation.
+- **Descriptor composition** (`runtime/descriptors.py`) is eval-free: `DescriptorComposer` substitutes argument descriptors' terms into a template's term and runs the same derivation lowering runs (`type_derivation.py`) over the program's nominal shapes, so a composed descriptor equals the concrete descriptor of the instantiated type. Compositions are memoised per run; an instantiation with no wire form (`unit` in a wire position) raises a defined error that the evaluator reports as the AgL `TypeError`.
 - **Decoding** (`runtime/convert.py`) builds values from the typeless decode schema; omitted defaulted fields are filled on demand from the linked nominal descriptor.
 - **Untyped walks** (uncaught-error fields, trace payloads) degrade cycles and non-data to markers; casts raise instead.
 

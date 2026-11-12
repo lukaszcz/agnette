@@ -65,7 +65,7 @@ A **program** is the entry module plus its transitive import and re-export depen
 | Module loading | `src/agnette/agl/modules/` |
 | REPL | `src/agnette/agl/repl/` |
 | Editor navigation (go-to-definition) | `src/agnette/agl/navigation.py` |
-| Pipeline orchestrator and host leaves | `src/agnette/agl/pipeline.py`, `diagnostics.py`, `type_schema.py`, `artifact_cache.py`, `artifact_storage.py`, `self_validation.py` |
+| Pipeline orchestrator and host leaves | `src/agnette/agl/pipeline.py`, `diagnostics.py`, `type_schema.py`, `type_derivation.py`, `artifact_cache.py`, `artifact_storage.py`, `self_validation.py` |
 
 ## Layering
 

@@ -483,7 +483,7 @@ def lower_program(
                 seed,
                 seed + (1 << 32),
                 dict(lowerer.field_defaults),
-                dict(lowerer.type_descriptors),
+                lowerer.descriptor_tables,
             )
             if session_cache:
                 module_cache.save_session(cm, key, artifact, link)
@@ -601,7 +601,9 @@ def lower_program(
                 {mid: checked_module.resolved for mid, checked_module in checked.modules.items()}
             )
         ),
-        type_descriptors=dict(link.type_descriptors),
+        type_descriptors=dict(link.descriptor_tables.descriptors),
+        descriptor_templates=dict(link.descriptor_tables.templates),
+        nominal_shapes=dict(link.descriptor_tables.shapes),
         builtin_nominals=link.builtin_nominals,
         builtin_var_declarations=builtin_var_declarations,
         exception_field_encodes=dict(link.exception_field_encodes),

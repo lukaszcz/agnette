@@ -98,6 +98,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
                 "agnette.agl.self_validation",
                 "agnette.agl.semantics",
                 "agnette.agl.syntax",
+                "agnette.agl.type_derivation",
                 "agnette.agl.type_schema",
                 "agnette.agl.typecheck",
             ),
@@ -139,6 +140,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
                 "agnette.agl.attributes",
                 "agnette.agl.builtin_traits",
                 "agnette.agl.diagnostics",
+                "agnette.agl.ir.codecs",
                 "agnette.agl.ir.ids",
                 "agnette.agl.ir.reserved_nominals",
                 "agnette.agl.ir.static_keys",
@@ -195,6 +197,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
                 "agnette.agl.semantics",
                 "agnette.agl.syntax.spans",
                 "agnette.agl.typecheck.env",
+                "agnette.agl.type_derivation",
                 "agnette.agl.type_schema",
                 "agnette.agl.value_syntax",
                 "agnette.agl.zones",
@@ -366,6 +369,25 @@ def test_ir_all_agnette_dependencies_are_explicit() -> None:
         f"{path.relative_to(AGL_ROOT)} imports {module}"
         for path, module in _agnette_imports("ir")
         if not _is_allowed(module, allowed)
+    ]
+
+    assert violations == []
+
+
+@pytest.mark.parametrize("module", ["type_derivation.py", "runtime/descriptors.py"])
+def test_descriptor_derivation_is_free_of_the_checker(module: str) -> None:
+    """Keep the derivation over runtime-neutral terms: IR data and primitives only."""
+    allowed = (
+        "agnette.agl.ir",
+        "agnette.agl.modules.ids",
+        "agnette.agl.type_derivation",
+        "agnette.agl.zones",
+        "agnette.util",
+    )
+    violations = [
+        f"{module} imports {imported}"
+        for imported in _agnette_imports_of_file(AGL_ROOT / module)
+        if not _is_allowed(imported, allowed)
     ]
 
     assert violations == []

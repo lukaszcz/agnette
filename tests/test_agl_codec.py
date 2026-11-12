@@ -1063,16 +1063,32 @@ class TestRecursiveSchemaDerivation:
         # `X_A_B`), all in the entry module (so module-qualification cannot
         # disambiguate them): the numeric suffix is the final,
         # always-available disambiguator, tried incrementally until free.
-        from agnette.agl.type_schema import _assign_defs_keys
+        from agnette.agl.ir.ids import NominalId
+        from agnette.agl.ir.type_terms import NominalDisplay, NominalTerm, RecordShape
+        from agnette.agl.type_derivation import _assign_defs_keys, _World
 
-        h1 = RecordType("X", type_args=(RecordType("A_B", module_id=ENTRY_ID),), module_id=ENTRY_ID)
-        h2 = RecordType(
-            "X",
-            type_args=(RecordType("A", module_id=ENTRY_ID), RecordType("B", module_id=ENTRY_ID)),
-            module_id=ENTRY_ID,
+        def shape(name: str, params: int) -> RecordShape:
+            return RecordShape(
+                display=NominalDisplay(name, ENTRY_ID, (), True),
+                param_count=params,
+                relevant=tuple(range(params)),
+                fields=(),
+                alias=None,
+                aliases=(),
+                json_tag=name,
+                doc=None,
+                exec_result=False,
+            )
+
+        x, a_b, a, b, x_a_b = (NominalId(i) for i in range(1, 6))
+        world = _World(
+            {x: shape("X", 1), a_b: shape("A_B", 0), a: shape("A", 0), b: shape("B", 0)}
+            | {NominalId(6): shape("X", 2), x_a_b: shape("X_A_B", 0)}
         )
-        h3 = RecordType("X_A_B", module_id=ENTRY_ID)
-        keys = _assign_defs_keys((h1, h2, h3))
+        h1 = NominalTerm(x, (NominalTerm(a_b),))
+        h2 = NominalTerm(NominalId(6), (NominalTerm(a), NominalTerm(b)))
+        h3 = NominalTerm(x_a_b)
+        keys = _assign_defs_keys((h1, h2, h3), world)
         assert keys[h1] == "X_A_B"
         assert keys[h2] == "X_A_B_2"
         assert keys[h3] == "X_A_B_3"

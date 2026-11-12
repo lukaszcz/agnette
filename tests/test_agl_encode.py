@@ -53,6 +53,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     TextType,
+    Type,
     TypeVarType,
 )
 from agnette.agl.semantics.values import (
@@ -66,9 +67,10 @@ from agnette.agl.semantics.values import (
     RecordValue,
     TextValue,
 )
+from agnette.agl.type_derivation import derive_template_encode_plan
 from agnette.agl.type_schema import (
     ExceptionFieldEncodes,
-    _build_template_encode_plan,
+    ShapeBuilder,
     build_encode_plan,
     build_param_decoder,
 )
@@ -110,6 +112,13 @@ def _walk_tags_from(type_table: TypeTable, *handles: "RecordType | ExceptionType
         )
         nominals[descriptor.nominal] = descriptor
     return _walk_tags(nominals)
+
+
+def _template_encode_plan(typ: Type, table: TypeTable) -> EncodePlan:
+    """Compile *typ*'s declaration-template plan, whatever its instantiation closure."""
+    builder = ShapeBuilder(table)
+    term = builder.term(typ)
+    return derive_template_encode_plan(term, builder.closure([term]))
 
 
 def test_contracts_exports_array_encode() -> None:
@@ -179,7 +188,7 @@ def test_encode_plan_preserves_enum_tags_for_member_records() -> None:
     }
     # The template builder is what a growing source gets; on a source both
     # builders accept it must agree, exception root and enum slot alike.
-    assert encode_value(_build_template_encode_plan(problem, table), problem_value, exceptions) == {
+    assert encode_value(_template_encode_plan(problem, table), problem_value, exceptions) == {
         "choice": {"$case": "Many", "items": [{"value": 7}]}
     }
 
@@ -336,6 +345,7 @@ def test_encode_plan_preserves_legacy_json_bytes_for_a_complete_corpus() -> None
         name="Tree",
         module_id=ENTRY_ID,
         fields=(("children", ArrayType(tree)),),
+        field_kinds=(ParamZone.STANDARD,),
         decl_node_id=tree_id,
     )
     table = type_table_for(leaf_def, box_def, choice_def, envelope_def, tree_def)
@@ -702,12 +712,13 @@ def test_template_encode_plan_uses_renamed_field() -> None:
         type_params=("T",),
         fields=(("value", TypeVarType("T")),),
         field_external_names=(("value", ExternalName(json_name="payload")),),
+        field_kinds=(ParamZone.STANDARD,),
         decl_node_id=decl_id,
     )
     table = type_table_for(box_def)
     value = RecordValue(NominalId(decl_id), {"value": IntValue(9)})
 
-    plan = _build_template_encode_plan(box, table)
+    plan = _template_encode_plan(box, table)
 
     assert encode_value(plan, value, _NO_EXCEPTIONS) == {"payload": 9}
 
@@ -1095,7 +1106,7 @@ def test_growing_template_stringifies_an_all_nullary_enum_key_with_json_name() -
     )
     single_id = perfect_def.members[0].decl_id
 
-    plan = _build_template_encode_plan(perfect, table)
+    plan = _template_encode_plan(perfect, table)
 
     perfect_definition = next(
         d for d in plan.definitions if d.key == f"n{perfect_id}" and isinstance(d.body, EnumEncode)
@@ -1201,6 +1212,7 @@ def test_encode_plan_json_name_overrides_name_for_field() -> None:
         module_id=ENTRY_ID,
         fields=(("value", IntType()),),
         field_external_names=(("value", ExternalName(name="alt", json_name="val")),),
+        field_kinds=(ParamZone.STANDARD,),
         decl_node_id=decl_id,
     )
     value = RecordValue(NominalId(decl_id), {"value": IntValue(3)})
@@ -1250,6 +1262,7 @@ def test_encode_plan_renames_field_in_generic_record() -> None:
         type_params=("T",),
         fields=(("value", TypeVarType("T")),),
         field_external_names=(("value", ExternalName(json_name="payload")),),
+        field_kinds=(ParamZone.STANDARD,),
         decl_node_id=decl_id,
     )
     value = RecordValue(NominalId(decl_id), {"value": IntValue(9)})
@@ -1269,6 +1282,7 @@ def test_encode_plan_renames_field_in_recursive_hoisted_type() -> None:
         module_id=ENTRY_ID,
         fields=(("children", ArrayType(recursive)),),
         field_external_names=(("children", ExternalName(json_name="kids")),),
+        field_kinds=(ParamZone.STANDARD,),
         decl_node_id=recursive_id,
     )
     value = RecordValue(

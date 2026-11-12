@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal, TypeVar, cast
 
 from agnette.agl.ir.ids import NominalId
+from agnette.agl.ir.type_terms import ScalarKind, TypeTerm
 from agnette.agl.zones import ParamZone
 
 __all__ = [
@@ -83,16 +84,6 @@ __all__ = [
 # ``runtime.convert.decode_value`` performs.  Built at lowering from the cast
 # target type; walked at evaluation to construct the typed value.
 # ---------------------------------------------------------------------------
-
-
-class ScalarKind(enum.Enum):
-    """Leaf decode targets (scalars + opaque json passthrough)."""
-
-    TEXT = "text"
-    INT = "int"
-    DECIMAL = "decimal"
-    BOOL = "bool"
-    JSON = "json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +200,7 @@ class RefDecode:
     """Reference to a recursive instantiation's entry in an enclosing ``defs`` table.
 
     Mirrors a ``{"$ref": "#/$defs/<key>"}`` node in the JSON Schema derived by
-    ``derive_schema_and_decode`` (``type_schema.py``): both are emitted from the SAME
+    ``derive_schema_and_decode`` (``type_derivation.py``): both are emitted from the SAME
     recursion plan, so ``key`` matches the JSON Schema's own ``$defs`` key for
     the same instantiation one-to-one.  Resolved against the ``defs`` table
     carried alongside the decode schema (see ``DecodePlan``) wherever the walk
@@ -233,7 +224,7 @@ class DecodePlan:
     ``RefDecode`` when the type's own root instantiation is recursive).
     ``defs`` holds one entry per recursive instantiation reachable from
     *root*, keyed identically to the JSON Schema's own ``$defs`` keys for
-    the same type (same recursion plan, see ``type_schema._plan_schema``) — a
+    the same type (same recursion plan, see ``type_derivation._plan_types``) — a
     tuple of ``(key, schema)`` pairs (not a ``dict``) so the plan stays
     hashable like every other IR descriptor. Empty by default for a non-recursive type.
 
@@ -349,7 +340,7 @@ class RefEncode:
 
     A definition with no parameters is referenced with no *arguments*, and its
     ``key`` is the ``$defs`` key its instantiation also has in the decode plan
-    and the JSON Schema (same recursion plan, see ``type_schema._plan_schema``)
+    and the JSON Schema (same recursion plan, see ``type_derivation._plan_types``)
     — the shape every finite plan emits.  A generic-template definition instead
     takes parameters, and each reference supplies one encode schema per
     parameter; that is how a growing polymorphic-recursive source, whose
@@ -413,7 +404,7 @@ def dict_key_form(schema: EncodeSchema) -> DictKeyForm:
 
     *schema* must already be resolved past any ``TypeParameterEncode``/
     ``RefEncode`` indirection. The ONE classifier, consulted by schema
-    derivation and decode-plan emission (``type_schema``) and by the runtime
+    derivation and decode-plan emission (``type_derivation``) and by the runtime
     encoder; see ``DictKeyForm``.
     """
     if isinstance(schema, ScalarEncode):
@@ -723,12 +714,16 @@ class TypeDescriptor:
     codec the type defaults to (``none`` for ``unit``). ``structured_exec`` is
     set for ``ExecResult``, whose ``exec`` returns the raw result record instead
     of parsing output.
+
+    ``term`` is the type itself, which lets the descriptor be an argument of a template
+    composition (see ``DescriptorTemplate``).
     """
 
     label: str
     codec: str
     decode: DecodeRecipe | None
     target: TargetContractRequest | None
+    term: TypeTerm
     structured_exec: bool = False
 
     def option_conflict(

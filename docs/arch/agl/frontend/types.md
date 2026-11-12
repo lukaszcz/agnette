@@ -50,4 +50,4 @@ Checked artifacts hold concrete types and no solver state; closure is a self-che
 
 - `src/agnette/agl/semantics/` — values, semantic types, `TypeTable`, traits (givens and goal resolution), whole-table analyses, exceptions, the pure argument binder, arithmetic classification (over `src/agnette/util/decimal.py`).
 - `src/agnette/agl/typecheck/` — the checker, builtin rules and contracts, `exec` hole warnings, the inference solver, function-header inference, binding pre-pass, declaration validation, reference summaries and reachability.
-- `src/agnette/agl/type_schema.py` — compile-time JSON schema, decode, and encode-plan derivation.
+- `src/agnette/agl/type_schema.py` — compile-time adapter from `Type` and `TypeTable` to terms and nominal shapes (`ShapeBuilder`); `src/agnette/agl/type_derivation.py` — the checker-free JSON schema, decode, encode-plan and descriptor derivation over them.

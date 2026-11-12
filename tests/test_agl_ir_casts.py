@@ -70,6 +70,7 @@ from agnette.agl.ir.program import (
     ValueDescriptors,
     VariantDescriptor,
 )
+from agnette.agl.ir.type_terms import ScalarTerm
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.lower.descriptors import build_type_descriptor
 from agnette.agl.modules.ids import ENTRY_ID
@@ -169,6 +170,7 @@ def _decode_cast(
                 json_schema=json_schema,
                 type_tree=TypeTree(root=TypeNode(TypeNodeKind.JSON, target_label, json_schema)),
             ),
+            term=ScalarTerm(ScalarKind.JSON),
         ),
     )
 

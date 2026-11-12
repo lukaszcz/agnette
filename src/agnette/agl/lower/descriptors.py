@@ -2,67 +2,150 @@
 
 ``build_type_descriptor`` is the ONLY place that reads a checker ``Type`` to
 produce the typeless ``TypeDescriptor`` every ask, exec, cast and type-directed
-extern position reads. It derives schema, decode plan and type tree from one
-recursion plan, so a type costs one derivation however many positions use it.
-``descriptor_id`` content-addresses a descriptor, so modules lowered
-independently still agree on one table entry per type; ``merge_descriptors``
-adds entries to a table and, under self-validation, checks that equal keys name
-equal descriptors.
+extern position reads: it turns the type into a runtime-neutral term plus nominal
+shapes (``type_schema.ShapeBuilder``) and runs the one derivation over them
+(``type_derivation``). ``descriptor_id`` content-addresses a descriptor or template, so
+modules lowered independently still agree on one table entry per type; ``merge_table``
+adds entries to a table and, under self-validation, checks that equal keys name equal
+entries.
+
+A type with type-variable leaves has no concrete derivation. It becomes a
+``DescriptorTemplate`` over the same term language, composed at run time from its
+leaves' descriptors (``runtime.descriptors``). ``DescriptorRegistry`` is the lowering-time
+table: it registers descriptors, templates and the shapes they need once, and builds the
+operands that read them.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
+from collections import ChainMap
 from collections.abc import Mapping, MutableMapping
 
-from agnette.agl.ir.contracts import DecodeRecipe, TargetContractRequest, TypeDescriptor
-from agnette.agl.ir.ids import DescriptorId
+from agnette.agl.ir.contracts import TypeDescriptor
+from agnette.agl.ir.ids import DescriptorId, Location
+from agnette.agl.ir.nodes import IrComposeDescriptor, IrExpr, IrTypeDescriptor
+from agnette.agl.ir.program import DescriptorTables
+from agnette.agl.ir.type_terms import DescriptorTemplate, TypeTerm
 from agnette.agl.ir.validate import InvalidIrError
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.type_table import TypeTable
-from agnette.agl.semantics.types import Type, UnitType, select_codec
-from agnette.agl.type_schema import derive_schema_decode_and_tree
+from agnette.agl.semantics.types import Type, TypeVarType, free_type_vars
+from agnette.agl.type_derivation import derive_descriptor
+from agnette.agl.type_schema import ShapeBuilder
 
-__all__ = ["build_type_descriptor", "descriptor_id", "merge_descriptors"]
-
-
-def build_type_descriptor(target: Type, type_table: TypeTable) -> TypeDescriptor:
-    """Build the descriptor of the concrete type *target*."""
-    label = repr(target)
-    if isinstance(target, UnitType):
-        return TypeDescriptor(label=label, codec="none", decode=None, target=None)
-    schema, decode_plan, tree = derive_schema_decode_and_tree(target, type_table)
-    codec = select_codec(target.kind)
-    assert codec is not None, f"compiler bug: no codec for {label}"
-    return TypeDescriptor(
-        label=label,
-        codec=codec,
-        # Key-sorted: decode errors list in a canonical order.
-        decode=DecodeRecipe(json.dumps(schema, sort_keys=True), decode_plan.root, decode_plan.defs),
-        target=TargetContractRequest(json_schema=json.dumps(schema), type_tree=tree),
-        structured_exec=target == type_table.contract_type("ExecResult"),
-    )
+__all__ = [
+    "DescriptorRegistry",
+    "build_type_descriptor",
+    "descriptor_id",
+    "merge_table",
+    "merge_tables",
+]
 
 
-def descriptor_id(descriptor: TypeDescriptor) -> DescriptorId:
-    """Return the content-addressed handle of *descriptor*."""
-    return DescriptorId(hashlib.sha256(repr(descriptor).encode()).hexdigest()[:24])
+def build_type_descriptor(
+    target: Type, type_table: TypeTable, builder: ShapeBuilder | None = None
+) -> TypeDescriptor:
+    """Build the descriptor of the closed type *target*."""
+    builder = builder or ShapeBuilder(type_table)
+    term = builder.term(target)
+    return derive_descriptor(term, builder.closure([term]))
 
 
-def merge_descriptors(
-    table: MutableMapping[DescriptorId, TypeDescriptor],
-    entries: Mapping[DescriptorId, TypeDescriptor],
-) -> None:
+def descriptor_id(entry: TypeDescriptor | DescriptorTemplate) -> DescriptorId:
+    """Return the content-addressed handle of a descriptor or template."""
+    return DescriptorId(hashlib.sha256(repr(entry).encode()).hexdigest()[:24])
+
+
+def merge_table[K, V](table: MutableMapping[K, V], entries: Mapping[K, V]) -> None:
     """Add the entries of *entries* missing from *table*, keeping existing objects.
 
     Keeping the first object preserves identity-keyed caches across inputs.
-    Self-validation checks a shared key names an equal descriptor.
+    Self-validation checks a shared key names an equal entry.
     """
     if self_validation_enabled():
-        for key, descriptor in entries.items():
+        for key, entry in entries.items():
             existing = table.get(key)
-            if existing is not None and existing != descriptor:
-                raise InvalidIrError(f"descriptor key {key!r} names two different descriptors")
-    for key, descriptor in entries.items():
-        table.setdefault(key, descriptor)
+            if existing is not None and existing != entry:
+                raise InvalidIrError(f"table key {key!r} names two different entries")
+    for key, entry in entries.items():
+        table.setdefault(key, entry)
+
+
+def merge_tables(table: DescriptorTables, entries: DescriptorTables) -> None:
+    """Merge each of *entries*' three tables into *table* (see :func:`merge_table`)."""
+    merge_table(table.descriptors, entries.descriptors)
+    merge_table(table.templates, entries.templates)
+    merge_table(table.shapes, entries.shapes)
+
+
+class DescriptorRegistry:
+    """The descriptor tables one module's lowering fills, with the operands that read them.
+
+    Entries land in the module's tables and the program link's tables, content-addressed so
+    independently lowered modules share them. The module's tables carry the shapes of every
+    nominal its entries reach. A type is derived once per registry.
+    """
+
+    def __init__(self, type_table: TypeTable, link: DescriptorTables, module: DescriptorTables):
+        self._builder = ShapeBuilder(type_table)
+        self._link = link
+        self._module = module
+        self._closed: dict[Type, DescriptorId] = {}
+        self._templates: dict[Type, tuple[DescriptorId, tuple[str, ...]]] = {}
+
+    def _publish(self, terms: list[TypeTerm]) -> DescriptorTables:
+        """Return a table holding the shapes of *terms* the module does not hold yet."""
+        shapes = self._builder.closure(terms, self._module.shapes.keys())
+        return DescriptorTables(shapes=shapes)
+
+    def _install(self, entries: DescriptorTables) -> None:
+        merge_tables(self._link, entries)
+        merge_tables(self._module, entries)
+
+    def _closed_id(self, target: Type) -> DescriptorId:
+        key = self._closed.get(target)
+        if key is None:
+            term = self._builder.term(target)
+            entries = self._publish([term])
+            descriptor = derive_descriptor(term, ChainMap(entries.shapes, self._module.shapes))
+            key = descriptor_id(descriptor)
+            entries.descriptors[key] = descriptor
+            self._install(entries)
+            self._closed[target] = key
+        return key
+
+    def _template_id(self, target: Type) -> tuple[DescriptorId, tuple[str, ...]]:
+        """Register *target*'s template, returning its id and the leaves' names in order."""
+        cached = self._templates.get(target)
+        if cached is None:
+            leaves: dict[str, int] = {}
+            term = self._builder.term(target, leaves)
+            template = DescriptorTemplate(term, len(leaves))
+            entries = self._publish([term])
+            key = descriptor_id(template)
+            entries.templates[key] = template
+            self._install(entries)
+            cached = self._templates[target] = (key, tuple(leaves))
+        return cached
+
+    def operand(
+        self, target: Type, evidence: Mapping[TypeVarType, IrExpr], location: Location
+    ) -> IrExpr:
+        """Return the operand evaluating to *target*'s descriptor.
+
+        A closed *target* reads its table descriptor (:class:`IrTypeDescriptor`). A bare
+        type variable is its *evidence* expression itself. Any other type with variables
+        composes its template from the evidence of each variable, in order of first
+        occurrence (:class:`IrComposeDescriptor`).
+        """
+        if not free_type_vars(target):
+            return IrTypeDescriptor(location=location, descriptor_id=self._closed_id(target))
+        if isinstance(target, TypeVarType):
+            return evidence[target]
+        template_id, names = self._template_id(target)
+        return IrComposeDescriptor(
+            location=location,
+            template_id=template_id,
+            args=tuple(evidence[TypeVarType(name)] for name in names),
+        )

@@ -15,6 +15,7 @@ from typing import Protocol, cast
 from weakref import proxy
 
 from agnette.agl.diagnostics import warning_diagnostic
+from agnette.agl.ir.codecs import CODEC_KINDS, select_codec
 from agnette.agl.ir.reserved_nominals import reserved_nominal_id
 from agnette.agl.modules.ids import STD_ENV_ID, spell_declaration
 from agnette.agl.scope.symbols import BuiltinKind
@@ -22,7 +23,6 @@ from agnette.agl.semantics.analyses import nominal_references
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import DeclId, TypeDef, parse_classification
 from agnette.agl.semantics.types import (
-    CODEC_KINDS,
     BoolType,
     CastKind,
     CastSpec,
@@ -39,7 +39,6 @@ from agnette.agl.semantics.types import (
     contains_inference_var,
     contains_type_var,
     free_type_vars,
-    select_codec,
     substitute,
 )
 from agnette.agl.syntax.nodes import (

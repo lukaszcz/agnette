@@ -63,6 +63,7 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
+    IrComposeDescriptor,
     IrConstBool,
     IrConstDecimal,
     IrConstInt,
@@ -145,6 +146,7 @@ from agnette.agl.modules.ids import STD_CONFIG_ID, STD_ENV_ID, ModuleId
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.codec import ParseResult, parse_contract_output
 from agnette.agl.runtime.convert import DefaultResolver
+from agnette.agl.runtime.descriptors import DescriptorComposer, NoWireFormError
 from agnette.agl.runtime.engine_config import (
     EngineRangeError,
     engine_default_settings,
@@ -430,6 +432,9 @@ class IrInterpreter:
         self._handled: list[AglRaise] = []
         self._program = program
         self._descriptors = ValueDescriptors.from_program(program)
+        self._descriptor_composer = DescriptorComposer(
+            program.descriptor_templates, program.nominal_shapes
+        )
         self._frames: list[Frame] = [base_frame if base_frame is not None else {}]
         self.module_initializer_values: dict[ModuleId, list[Value]] = {}
         self.module_completed_initializer_indices: dict[ModuleId, set[int]] = {}
@@ -1909,6 +1914,21 @@ class IrInterpreter:
 
                 case IrTypeDescriptor(descriptor_id=descriptor_id):
                     return DescriptorValue(self._program.type_descriptors[descriptor_id])
+
+                case IrComposeDescriptor(template_id=template_id, args=arg_exprs):
+                    arguments = [
+                        cast(DescriptorValue, self._eval(arg)).descriptor for arg in arg_exprs
+                    ]
+                    try:
+                        return DescriptorValue(
+                            self._descriptor_composer.compose(template_id, arguments)
+                        )
+                    except NoWireFormError as error:
+                        raise AglRaise(
+                            _make_exc_value(
+                                "TypeError", str(error), nominals=self._program.builtin_nominals
+                            )
+                        ) from None
 
                 case IrPrint(value=val_expr):
                     rendered = self._render_or_raise(self._eval(val_expr))

@@ -1,0 +1,55 @@
+"""Run-time composition of type descriptors from templates.
+
+A ``DescriptorTemplate`` is the descriptor of a type whose parameter leaves are not known
+until run time. ``DescriptorComposer.compose`` substitutes the argument descriptors' terms
+for the leaves and runs the same derivation lowering runs for a closed type
+(``agnette.agl.type_derivation``) over the program's nominal shapes, so a composed
+descriptor equals the one lowering would have built for the instantiated type. A
+composition is derived once per template and argument terms.
+
+Eval-free: it reads only IR data.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+from agnette.agl.ir.contracts import TypeDescriptor
+from agnette.agl.ir.ids import DescriptorId, NominalId
+from agnette.agl.ir.type_terms import (
+    DescriptorTemplate,
+    NominalShape,
+    TypeTerm,
+    substitute_params,
+)
+from agnette.agl.type_derivation import NoWireFormError, derive_descriptor
+
+__all__ = ["DescriptorComposer", "NoWireFormError"]
+
+
+class DescriptorComposer:
+    """Composes and memoises the descriptors of a program's templates.
+
+    One composer serves one run.  Composition raises :class:`NoWireFormError` for an
+    instantiation with no wire form, such as ``array[unit]``.
+    """
+
+    def __init__(
+        self,
+        templates: Mapping[DescriptorId, DescriptorTemplate],
+        shapes: Mapping[NominalId, NominalShape],
+    ) -> None:
+        self._templates = templates
+        self._shapes = shapes
+        self._memo: dict[tuple[DescriptorId, tuple[TypeTerm, ...]], TypeDescriptor] = {}
+
+    def compose(self, template_id: DescriptorId, args: Sequence[TypeDescriptor]) -> TypeDescriptor:
+        """Return the template's descriptor with its parameter ``i`` set to ``args[i]``."""
+        terms = tuple(arg.term for arg in args)
+        key = (template_id, terms)
+        descriptor = self._memo.get(key)
+        if descriptor is None:
+            template = self._templates[template_id]
+            descriptor = derive_descriptor(substitute_params(template.term, terms), self._shapes)
+            self._memo[key] = descriptor
+        return descriptor

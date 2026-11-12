@@ -117,6 +117,7 @@ __all__ = [
     "IrRenderTemplate",
     "IrSequence",
     "IrTypeDescriptor",
+    "IrComposeDescriptor",
     "IrTemplateSegment",
     "IrTemplateText",
     "IrTemplateValue",
@@ -1126,7 +1127,7 @@ class IrSessionOpen:
 
 @dataclass(frozen=True, slots=True)
 class IrTypeDescriptor:
-    """IR operand: the program-table descriptor of one concrete type.
+    """IR operand: the program-table descriptor of one closed type.
 
     Evaluates to an opaque ``DescriptorValue``. It is the ``descriptor``
     operand of ask, exec and decoding-conversion nodes and leads each
@@ -1135,6 +1136,22 @@ class IrTypeDescriptor:
 
     location: Location
     descriptor_id: DescriptorId
+
+
+@dataclass(frozen=True, slots=True)
+class IrComposeDescriptor:
+    """IR operand: the descriptor of a type with parameter leaves, composed from arguments.
+
+    ``template_id`` names a ``program.descriptor_templates`` entry whose arity equals
+    ``len(args)``; ``args[i]`` evaluates to the descriptor of its parameter ``i``.
+    Evaluates to an opaque ``DescriptorValue`` of the composed (closed) descriptor, usable
+    wherever :class:`IrTypeDescriptor` is.  A composition with no wire form (``unit`` in a
+    wire position) raises the AgL ``TypeError`` when evaluated.
+    """
+
+    location: Location
+    template_id: DescriptorId
+    args: "tuple[IrExpr, ...]"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1330,6 +1347,7 @@ IrExpr = (
     | IrDirectCall
     | IrIndirectCall
     | IrTypeDescriptor
+    | IrComposeDescriptor
     | IrPrint
     | IrRenderValue
     | IrCopyValue

@@ -26,11 +26,13 @@ from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder, TypeDes
 from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import IrExpr, IrFunctionParam
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
+from agnette.agl.ir.type_terms import DescriptorTemplate, NominalShape
 from agnette.agl.modules.ids import ModuleId, spell_scope_path
 from agnette.agl.zones import ParamZone
 
 __all__ = [
     "ExecutableModule",
+    "DescriptorTables",
     "ExecutableProgram",
     "ExternFunctionBody",
     "FunctionDescriptor",
@@ -262,8 +264,9 @@ class ExternFunctionBody:
                           module's companion, then the boundary walkers pass encoded
                           arguments positionally.
     ``target_count``    — number of target type parameters; every direct call leads
-                          with that many ``IrTypeDescriptor`` operands before the declared
-                          parameters' arguments, and the companion receives them first.
+                          with that many descriptor operands (``IrTypeDescriptor`` or
+                          ``IrComposeDescriptor``) before the declared parameters'
+                          arguments, and the companion receives them first.
                           Its value occurrences always eta-expand around a direct call,
                           so its raw closure is bound but never loaded or called
                           indirectly (the deep validator rejects such an ``IrLoad``).
@@ -381,6 +384,23 @@ class IrProgramParam:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(slots=True)
+class DescriptorTables:
+    """The descriptor-related tables lowering accumulates, in the shape the program links them.
+
+    ``descriptors`` and ``templates`` are content-addressed; ``shapes`` is keyed by
+    declaration identity.  See ``ExecutableProgram`` for their meaning.
+    """
+
+    descriptors: dict[DescriptorId, TypeDescriptor] = field(default_factory=dict)
+    templates: dict[DescriptorId, DescriptorTemplate] = field(default_factory=dict)
+    shapes: dict[NominalId, NominalShape] = field(default_factory=dict)
+
+    def copy(self) -> "DescriptorTables":
+        """Return an independent copy of the three tables."""
+        return DescriptorTables(dict(self.descriptors), dict(self.templates), dict(self.shapes))
+
+
 @dataclass(frozen=True, slots=True)
 class ExecutableProgram:
     """Root descriptor of a fully linked, typeless executable program.
@@ -424,9 +444,14 @@ class ExecutableProgram:
         retained to anchor host-value decode diagnostics in their source file.
       ``engine_decoders`` — every engine setting -> its host-value decoder onto the
         standard identity, honoring the loaded ``builtin`` declarations' spellings.
-      ``type_descriptors`` — one ``TypeDescriptor`` per type the program uses as an
+      ``type_descriptors`` — one ``TypeDescriptor`` per closed type the program uses as an
         ask, exec, decoding-cast or extern target, keyed by ``DescriptorId``; ``IrTypeDescriptor``
         operands name them.
+      ``descriptor_templates`` — one ``DescriptorTemplate`` per type with parameter leaves
+        used as such a target, content-addressed like descriptors; ``IrComposeDescriptor``
+        operands name them.
+      ``nominal_shapes`` — the ``NominalShape`` of every nominal reachable from a descriptor
+        or template term, which composition derives from.
       ``builtin_nominals`` — bare built-in type name -> the ``NominalId`` a
         host mints for it (see ``agnette.agl.ir.builtin_nominals``), built during
         lowering from the program's ``builtin`` declarations. Defaults to
@@ -473,6 +498,8 @@ class ExecutableProgram:
     engine_decoders: dict[str, ParamDecoder] = field(default_factory=dict)
     param_spans: Mapping[HostParamKey, object] = field(default_factory=dict)
     type_descriptors: dict[DescriptorId, TypeDescriptor] = field(default_factory=dict)
+    descriptor_templates: dict[DescriptorId, DescriptorTemplate] = field(default_factory=dict)
+    nominal_shapes: dict[NominalId, NominalShape] = field(default_factory=dict)
     builtin_nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
     builtin_var_declarations: frozenset[BuiltinVarKey] = frozenset()
     exception_field_encodes: dict[NominalId, tuple[ExceptionFieldEncode, ...]] = field(

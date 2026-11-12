@@ -33,7 +33,7 @@ from agnette.agl.ir.nodes import (
 )
 from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
-from agnette.agl.lower.descriptors import merge_descriptors
+from agnette.agl.lower.descriptors import merge_table
 from agnette.agl.modules.ids import ENTRY_ID
 from tests.agl.ir_harness import lower_inline_ir, lower_modules, program_nodes
 
@@ -165,9 +165,9 @@ def test_merge_rejects_one_key_naming_two_descriptors() -> None:
     first = _lowered_descriptor(_AGENT + 'let a: int = ask("p", agent = impl)', "int")
     other = _lowered_descriptor(_AGENT + 'let a: text = ask("p", agent = impl)', "text")
     table = {DescriptorId("k"): first}
-    merge_descriptors(table, {DescriptorId("k"): first})
+    merge_table(table, {DescriptorId("k"): first})
     with pytest.raises(InvalidIrError):
-        merge_descriptors(table, {DescriptorId("k"): other})
+        merge_table(table, {DescriptorId("k"): other})
 
 
 def test_validation_rejects_a_half_present_descriptor() -> None:
@@ -334,7 +334,7 @@ def test_merge_keeps_the_first_object_of_an_equal_entry() -> None:
     equal = replace(first)
     assert equal is not first and equal == first
     table = {DescriptorId("k"): first}
-    merge_descriptors(table, {DescriptorId("k"): equal, DescriptorId("new"): equal})
+    merge_table(table, {DescriptorId("k"): equal, DescriptorId("new"): equal})
     assert table[DescriptorId("k")] is first
     assert table[DescriptorId("new")] is equal
 

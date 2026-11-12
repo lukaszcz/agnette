@@ -1,0 +1,20 @@
+# A phantom type argument never reaches the wire, so a type with no wire form (here a
+# function type) is allowed there: as a cast target, under `as json`, and in an
+# exception field.
+record Phantom[T]
+  y: int
+
+record Handler
+  f: (int) -> int
+
+exception Tagged
+  tag: Phantom[Handler]
+
+program def main() -> unit =
+  let parsed: Phantom[Handler] = "{\"y\": 1}" as Phantom[Handler]
+  print(parsed.y)
+  print(parsed as json)
+  try
+    raise Tagged(message = "m", tag = parsed)
+  catch Tagged as e =>
+    print(e.tag.y)

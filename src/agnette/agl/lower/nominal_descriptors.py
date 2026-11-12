@@ -34,7 +34,7 @@ def json_field_names(
 
     The one place ``TypeTable.json_fields`` is split into the parallel
     ``fields``/``field_json_names`` pair every ``NominalDescriptor`` and
-    ``VariantDescriptor`` carries; ``type_schema._emit_field_encodes`` reads
+    ``VariantDescriptor`` carries; ``ShapeBuilder`` (``type_schema``) reads
     ``TypeTable.json_fields`` directly for ``FieldEncode``.
     """
     json_fields = type_table.json_fields(handle)

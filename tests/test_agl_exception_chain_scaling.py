@@ -12,6 +12,7 @@ from agnette.agl.ir.contracts import EncodePlan
 from agnette.agl.semantics.external_names import ExternalName
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
 from agnette.agl.semantics.types import Type
+from agnette.agl.type_schema import ShapeBuilder
 from agnette.agm.cli_support.args import CheckArgs
 from agnette.agm.commands import check as check_command
 
@@ -173,9 +174,11 @@ def test_encode_plans_compiled_for_a_chain_of_fielded_exceptions_grow_linearly(
     def install(patch: pytest.MonkeyPatch, tick: Callable[..., None]) -> None:
         real = type_schema.build_encode_plan
 
-        def counting(field_type: Type, type_table: TypeTable) -> EncodePlan:
+        def counting(
+            field_type: Type, type_table: TypeTable, builder: ShapeBuilder | None = None
+        ) -> EncodePlan:
             tick()
-            return real(field_type, type_table)
+            return real(field_type, type_table, builder)
 
         patch.setattr(type_schema, "build_encode_plan", counting)
 

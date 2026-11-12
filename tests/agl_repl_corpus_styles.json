@@ -307,6 +307,7 @@
   "tests/agl/programs/casts/nominal_convertibility_tests.agl": "6086b8432024cea1b6870507cbdf64925bf678ec79bb22098be415dc582d76a9",
   "tests/agl/programs/casts/option_casts.agl": "fc13183d6de5f49501f5dba1211c81711a665cef42faf9bba01f2c3112d70800",
   "tests/agl/programs/casts/plain_enum_json.agl": "7875cc68aa384e355105847b3b46d50ec211b097573849e29692d1133502bb2b",
+  "tests/agl/programs/casts/phantom_function_argument.agl": "24deb1a20abb39cca3690adbd18f39a2ca4d72b594aa6a21c0bfc572060b5e0b",
   "tests/agl/programs/casts/recursive_type_casts.agl": "080a3b71cefb646979546e1be3340033220a9a91e5b8ab292109361a92220dbb",
   "tests/agl/programs/casts/text_to_scalar.agl": "3ee0952646b79a694004d6b29cc76d8e5e2cc64aa7d71b8357f46dd3c43d1ca7",
   "tests/agl/programs/casts/total_casts.agl": "bdcca657006d72fbad71892c19e849c566755bc460b8dc9db2c5c5ea173d9b4a",

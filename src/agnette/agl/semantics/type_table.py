@@ -2225,29 +2225,6 @@ class TypeTable:
             for pname, arg in zip(typedef.type_params, t.type_args)
         )
 
-    def schema_relevant_type_args(self, t: RecordType | EnumType) -> tuple[Type, ...]:
-        """Return the canonical type arguments that should appear in schema identity labels."""
-        relevant_params = self.relevant_params_by_decl()
-        canonical = cast("RecordType | EnumType", self._canonical_schema_type(t, relevant_params))
-        typedef = self._defs[t.decl_id]
-        relevant = relevant_params[t.decl_id]
-        return tuple(
-            arg for pname, arg in zip(typedef.type_params, canonical.type_args) if pname in relevant
-        )
-
-    def schema_relevant_nominal_references(
-        self, t: Type
-    ) -> tuple[RecordType | EnumType | ExceptionType, ...]:
-        """Return nominal references that can affect *t*'s finite schema."""
-        from agnette.agl.semantics.analyses import nominal_references_for_schema
-
-        relevant_params = self.relevant_params_by_decl()
-        result: list[RecordType | EnumType | ExceptionType] = []
-        for ref in nominal_references_for_schema(t, self._defs, relevant_params):
-            canonical = self._canonical_schema_type(ref, relevant_params)
-            result.append(cast(RecordType | EnumType | ExceptionType, canonical))
-        return tuple(result)
-
     def no_finite_schema_message(self, t: Type, *, use: str) -> str | None:
         """Return the use-site diagnostic for *t* if it has no finite JSON schema.
 

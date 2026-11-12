@@ -35,6 +35,7 @@ from agnette.agl.ir.nodes import (
     IrTypeDescriptor,
 )
 from agnette.agl.ir.program import ExecutableProgram, IrFunctionBody
+from agnette.agl.ir.type_terms import ScalarTerm, UnitTerm
 from agnette.agl.lexer import spaced_qualifier_collector
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import (
@@ -724,7 +725,7 @@ def contract_descriptor(contract: ContractRequest) -> TypeDescriptor:
     """
     label = contract.target_type_label
     if isinstance(contract, UnitContractRequest):
-        return TypeDescriptor(label=label, codec="none", decode=None, target=None)
+        return TypeDescriptor(label=label, codec="none", decode=None, target=None, term=UnitTerm())
     if isinstance(contract, TextContractRequest):
         schema = '{"type": "string"}'
         recipe = DecodeRecipe(schema, ScalarDecode(ScalarKind.TEXT))
@@ -738,6 +739,9 @@ def contract_descriptor(contract: ContractRequest) -> TypeDescriptor:
         codec=contract.codec_name,
         decode=recipe,
         target=TargetContractRequest(json_schema=schema, type_tree=TypeTree(root=node)),
+        term=ScalarTerm(
+            ScalarKind.TEXT if isinstance(contract, TextContractRequest) else ScalarKind.JSON
+        ),
         structured_exec=contract.structured_exec,
     )
 
@@ -753,6 +757,7 @@ def int_descriptor(type_tree: TypeTree | None = None) -> TypeDescriptor:
             json_schema=schema,
             type_tree=type_tree or TypeTree(root=TypeNode(TypeNodeKind.INT, "int", schema)),
         ),
+        term=ScalarTerm(ScalarKind.INT),
     )
 
 
