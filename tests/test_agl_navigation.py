@@ -268,6 +268,9 @@ def _at(
         ("more.agl", "count :=", 0, "more.agl", "var count", 4),
         ("more.agl", "zone::total :=", 6, "more.agl", "var zone::total", 10),
         ("more.agl", "zone::total :=", 0, "more.agl", "def zone::two", 4),
+        # A type variable and a variant field named in a constructor call.
+        ("lib.agl", "-> T", 3, "lib.agl", "keep[T]", 5),
+        ("more.agl", "Inner(v = 1)", 6, "more.agl", "| Inner(v: int)", 8),
     ],
 )
 def test_definitions_resolve_names(
@@ -310,10 +313,8 @@ def test_definitions_reach_the_standard_library(
         ("main.agl", "*\n\ndef", 2),
         ("main.agl", "print(err)\n", 11),
         ("main.agl", "n: int", 3),
-        ("lib.agl", "-> T", 3),
         ("more.agl", "g::one", 0),
         ("more.agl", "use lib::geo as g", 16),
-        ("more.agl", "Inner(v = 1)", 6),
         ("more.agl", "prio +", 5),
     ],
 )
@@ -507,3 +508,168 @@ def test_definitions_resolve_instance_members_of_qualified_heads(
     files = _QUALIFIED_HEADS
     found = _find(tmp_path, "main.agl", needle, 0, files)
     assert found == [_at(tmp_path, target_file, target_needle, 0, files)]
+
+
+_SIGNATURES = {
+    "decls.agl": """\
+record Point
+  x: int
+  y: int
+
+record Duo[A, B]
+  first: A
+  second: B
+
+enum Tree[T]
+  | Leaf(value: T)
+  | Node(left: Tree[T], right: Tree[T])
+
+trait Show[A]
+  def show(self) -> text
+
+trait Same[A]
+  def same(self, other: A) -> bool
+
+trait Named[A] extends Same[A]
+  def name(x: A) -> text
+
+scope geo
+  record Spot
+    z: int
+
+  trait Draw[D]
+    def draw(self) -> text
+
+  def Spot::norm(self) -> int = self.z
+  def Draw::describe(self) -> text = self.draw()
+end geo
+
+def Point::scaled(self, by: int = 1) -> int = self.x * by
+def Show::twin(self, other: Self) -> text = other.show()
+def mk(x: int, y: int = 0) -> Point = Point(x = x, y = y)
+def keep[T](value: T) -> T = value
+def label[T]{n: Named[T]}(x: T) -> text = n.name(x)
+def array[E]::first-of(self) -> E = self[0]
+def dict[_, V]::sizes(self) -> V = self.values()[0]
+""",
+    "client.agl": """\
+import decls::*
+
+def Point::double(self) -> int = self.x * 2
+def geo::Spot::far(self) -> int = self.z
+def decls::Point::abs(self) -> int = self.x
+def Show::plain(self, other: Self) -> text = self.show() ++ other.show()
+
+scope zone
+  record Cell
+    v: int
+  def Cell::val(self) -> int = self.v
+end zone
+
+def zone::loose(self: int) -> int = self
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(self) = "a"
+
+program def main() -> unit =
+  let p = mk(x = 1)
+  let q = Point(x = 1, y = 2)
+  let t = Show(show = fn(x: int) => "i")
+  let e = Duo(first = 1, second = "a")
+  let l = Tree::Leaf(value = 1)
+  print(p.scaled(by = 2) + decls::mk(x = 1, y = 3).x)
+  print(keep(value = 1))
+""",
+}
+
+
+@pytest.mark.parametrize(
+    ("entry", "needle", "delta", "target", "target_needle", "target_delta"),
+    [
+        # Method owners: types, derived-method traits, qualified and scope-region owners.
+        ("client.agl", "Point::double", 0, "decls.agl", "record Point", 7),
+        ("client.agl", "Show::plain", 0, "decls.agl", "trait Show[A]", 6),
+        ("client.agl", "geo::Spot::far", 0, "decls.agl", "scope geo", 6),
+        ("client.agl", "geo::Spot::far", 5, "decls.agl", "record Spot", 7),
+        ("client.agl", "decls::Point::abs", 0, "decls.agl", "record Point", 0),
+        ("client.agl", "decls::Point::abs", 7, "decls.agl", "record Point", 7),
+        ("client.agl", "Cell::val", 0, "client.agl", "record Cell", 7),
+        # An annotated receiver outside a type scope declares an ordinary function.
+        ("client.agl", "zone::loose", 6, "client.agl", "zone::loose", 6),
+        ("decls.agl", "Spot::norm", 0, "decls.agl", "record Spot", 7),
+        ("decls.agl", "Draw::describe", 0, "decls.agl", "trait Draw", 6),
+        # Type variables of functions, types, traits, instances and constraints.
+        ("decls.agl", "-> T = value", 3, "decls.agl", "keep[T]", 5),
+        ("decls.agl", "keep[T](value: T)", 15, "decls.agl", "keep[T]", 5),
+        ("decls.agl", "keep[T]", 5, "decls.agl", "keep[T]", 5),
+        ("decls.agl", "first: A", 7, "decls.agl", "record Duo[A, B]", 11),
+        ("decls.agl", "second: B", 8, "decls.agl", "record Duo[A, B]", 14),
+        ("decls.agl", "Leaf(value: T)", 12, "decls.agl", "enum Tree[T]", 10),
+        ("decls.agl", "left: Tree[T]", 11, "decls.agl", "enum Tree[T]", 10),
+        ("decls.agl", "other: A)", 7, "decls.agl", "trait Same[A]", 11),
+        ("decls.agl", "extends Same[A]", 13, "decls.agl", "trait Named[A]", 12),
+        ("decls.agl", "Named[T]}", 6, "decls.agl", "label[T]", 6),
+        ("client.agl", "Show[array[A]]", 11, "client.agl", "instance[A]", 9),
+        ("client.agl", "{Show[A]}", 6, "client.agl", "instance[A]", 9),
+        # A builtin receiver's parameter is bound in its head.
+        ("decls.agl", "-> V = self", 3, "decls.agl", "dict[_, V]", 8),
+        ("decls.agl", "-> E = self", 3, "decls.agl", "array[E]", 6),
+        ("decls.agl", "array[E]::", 6, "decls.agl", "array[E]", 6),
+        # The implicit Self of a derived method is the trait's first parameter.
+        ("decls.agl", "other: Self", 7, "decls.agl", "trait Show[A]", 11),
+        ("client.agl", "other: Self", 7, "decls.agl", "trait Show[A]", 11),
+        # Named arguments of calls, constructors, methods and qualified calls.
+        ("client.agl", "mk(x = 1)", 3, "decls.agl", "mk(x: int", 3),
+        ("client.agl", "decls::mk(x = 1, y = 3)", 10, "decls.agl", "mk(x: int", 3),
+        ("client.agl", "decls::mk(x = 1, y = 3)", 17, "decls.agl", "y: int = 0", 0),
+        ("client.agl", "keep(value = 1)", 5, "decls.agl", "keep[T](value: T)", 8),
+        ("client.agl", "Point(x = 1, y = 2)", 6, "decls.agl", "record Point\n  x: int", 15),
+        ("client.agl", "Point(x = 1, y = 2)", 13, "decls.agl", "y: int\n\nrecord Duo", 0),
+        ("client.agl", "Duo(first = 1", 4, "decls.agl", "first: A", 0),
+        ("client.agl", 'second = "a"', 0, "decls.agl", "second: B", 0),
+        ("client.agl", "Leaf(value = 1)", 5, "decls.agl", "Leaf(value: T)", 5),
+        ("client.agl", "Show(show = fn", 5, "decls.agl", "show(self) -> text", 0),
+        ("client.agl", "p.scaled(by = 2)", 10, "decls.agl", "by: int = 1", 0),
+        ("decls.agl", "Point(x = x, y = y)", 6, "decls.agl", "record Point\n  x: int", 15),
+        # A named constraint entry declares itself and is resolved from the body.
+        ("decls.agl", "label[T]{n:", 9, "decls.agl", "label[T]{n:", 9),
+        ("decls.agl", "n.name(x)", 0, "decls.agl", "label[T]{n:", 9),
+        ("decls.agl", "n.name(x)", 2, "decls.agl", "name(x: A)", 0),
+    ],
+)
+def test_definitions_resolve_signature_names(
+    tmp_path: Path,
+    entry: str,
+    needle: str,
+    delta: int,
+    target: str,
+    target_needle: str,
+    target_delta: int,
+) -> None:
+    found = _find(tmp_path, entry, needle, delta, _SIGNATURES)
+    assert found == [_at(tmp_path, target, target_needle, target_delta, _SIGNATURES)]
+
+
+_UNOWNED_ARGUMENTS = """\
+record Box
+  a: int
+
+def mk(a: int) -> int = a
+def curry() -> (int) -> int = fn(a: int) => a
+
+program def main() -> unit =
+  let f = fn(a: int) => a
+  let b = Box(a = 1)
+  print(Box(zz = 2).a)
+  print(f(a = 1))
+  print(curry()(a = 2))
+  print((b with a = 3).a)
+"""
+
+
+@pytest.mark.parametrize("needle", ["zz = 2", "a = 1))", "a = 2", "a = 3"])
+def test_definitions_ignore_named_arguments_without_a_declared_callee(
+    tmp_path: Path, needle: str
+) -> None:
+    files = {"main.agl": _UNOWNED_ARGUMENTS}
+    assert _find(tmp_path, "main.agl", needle, 0, files) == []

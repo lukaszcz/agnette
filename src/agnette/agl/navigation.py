@@ -1,7 +1,15 @@
 """Go-to-definition: map a source position to the declarations its name denotes.
 
 Reads only pipeline results: scope resolution for names, and type checking, when it
-succeeded, for type-directed selections (fields, methods, bare patterns).
+succeeded, for type-directed selections (fields, methods, bare patterns, named arguments).
+
+Type variables are lexical: a type name spelling a parameter of its nearest enclosing
+declaration goes to that parameter's binding occurrence, in a builtin receiver head
+(``array[E]``) when it binds there. The implicit ``Self`` of a derived method goes to the
+first parameter of its trait, the type ``Self`` stands for, not to the trait itself. A
+method's owner segments go to the owner's declaration. A named argument goes to the
+parameter, field or trait member of the callee it binds, which a record update does not
+name.
 """
 
 from __future__ import annotations
@@ -23,6 +31,8 @@ from agnette.agl.scope.symbols import (
     DeclarationSelection,
     ModuleResolution,
     OwnerMemberSelection,
+    ReceiverOwner,
+    ScopePath,
     TypeSelection,
     qname_declaration,
 )
@@ -32,7 +42,9 @@ from agnette.agl.syntax.nodes import (
     AsPattern,
     AssignStmt,
     BuiltinVarDecl,
+    Call,
     CatchClause,
+    Constraint,
     ConstructorPattern,
     EnumDef,
     ExceptionDef,
@@ -49,9 +61,11 @@ from agnette.agl.syntax.nodes import (
     IsTest,
     LetDecl,
     Loop,
+    NamedArg,
     Param,
     QualifierChain,
     RecordDef,
+    ScopedDeclaration,
     ScopeRegion,
     ScopeSegment,
     TraitDef,
@@ -62,9 +76,10 @@ from agnette.agl.syntax.nodes import (
     VariantRef,
     VarPattern,
     VarRef,
+    scope_names,
 )
-from agnette.agl.syntax.types import AppliedT, NameT
-from agnette.agl.syntax.visitor import walk
+from agnette.agl.syntax.types import SELF_TYPE_PARAM, AppliedT, NameT
+from agnette.agl.syntax.visitor import SyntaxNode, walk
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import CheckedProgram
 from agnette.util.text import normalize_newlines
@@ -88,6 +103,7 @@ _DECLARATIONS = (
     AsPattern,
     Loop,
     ScopeRegion,
+    Constraint,
 )
 _SCOPED = (
     FuncDef,
@@ -123,6 +139,28 @@ class _Target:
     name: str
 
 
+@dataclass(frozen=True, slots=True)
+class _OwnerSegment:
+    """Segment *position* of the scope path *written* before a method, declared on *owner*."""
+
+    owner: ReceiverOwner
+    written: tuple[str, ...]
+    position: int
+
+
+def _plain_type_names(*roots: SyntaxNode) -> list[NameT | AppliedT]:
+    """The unqualified type names within *roots*, in source order."""
+    found: list[NameT | AppliedT] = []
+
+    def visit(node: object) -> None:
+        if isinstance(node, (NameT, AppliedT)) and node.qualifier is None:
+            found.append(node)
+
+    for root in roots:
+        walk(root, visit)
+    return found
+
+
 def source_offset(text: str, line: int, column: int) -> int | None:
     """Return the offset of 1-based *line* and *column* in *text*, or ``None`` past its end."""
     lines = text.split("\n")
@@ -146,9 +184,62 @@ class _ModuleIndex:
         self.module_paths: list[ImportDecl | ExportDecl] = []
         self.headers: set[int] = set()
         self.instance_members: dict[int, InstanceDef] = {}
-        walk(program.modules[module_id].resolved.program, self._collect)
+        # Method scope-path segments by node id: those naming the owner they extend.
+        self.owner_segments: dict[int, _OwnerSegment] = {}
+        # Type names by node id: the binding occurrence of the parameter each spells as
+        # (declaration node id, name), and the owner of the derived method whose `Self` each is.
+        self.type_variables: dict[int, tuple[int, str]] = {}
+        self.self_owners: dict[int, ReceiverOwner] = {}
+        # Calls by the node ids of their named arguments.
+        self.calls: dict[int, Call] = {}
+        self.module_id = module_id
+        self.resolved = program.modules[module_id].resolved
+        walk(self.resolved.program, self._collect)
+
+    def _collect_method(self, method: FuncDef) -> None:
+        written = scope_names(method.scope_path)
+        owner = self.resolved.method_declarations.get((self.module_id, written, method.name))
+        if owner is None or owner.builtin is not None:
+            return
+        self.owner_segments.update(
+            (segment.node_id, _OwnerSegment(owner, written, position))
+            for position, segment in enumerate(method.scope_path)
+        )
+        if owner.trait:
+            self.self_owners.update(
+                (name.node_id, owner)
+                for name in _plain_type_names(method)
+                if name.name == SELF_TYPE_PARAM
+            )
+
+    def _bind_type_variables(self, declaration: ScopedDeclaration) -> None:
+        """Bind the type names in *declaration* to the parameters it declares.
+
+        A nested declaration binds after its enclosing one, so the nearest binder wins.
+        """
+        binders = {name: (declaration.node_id, name) for name in declaration.type_params}
+        head = declaration.receiver_type if isinstance(declaration, FuncDef) else None
+        if head is not None:
+            # A builtin receiver binds the parameters its head spells, first spelling first.
+            for name in reversed(_plain_type_names(head)):
+                if name.name in binders:
+                    binders[name.name] = (name.node_id, name.name)
+        roots = (declaration,) if head is None else (declaration, head)
+        self.type_variables.update(
+            (name.node_id, binders[name.name])
+            for name in _plain_type_names(*roots)
+            if name.name in binders
+        )
 
     def _collect(self, node: object) -> None:
+        if isinstance(node, FuncDef):
+            self._collect_method(node)
+            if node.receiver_type is not None:
+                walk(node.receiver_type, self._collect)
+        if isinstance(node, ScopedDeclaration):
+            self._bind_type_variables(node)
+        if isinstance(node, Call):
+            self.calls.update((argument.node_id, node) for argument in node.named_args)
         if isinstance(node, SpannedNode):
             self.nodes[node.node_id] = node
         if isinstance(node, QualifierChain):
@@ -291,16 +382,31 @@ class _Navigator:
         elif isinstance(reference, ConstructorRef):
             yield self.constructor(reference)
         elif isinstance(node, (NameT, AppliedT)):
-            chain = node.qualifier
-            selection = resolved.owner_declarations.get(node.node_id)
-            if selection is None and chain is not None:
-                selection = resolved.owner_declarations.get(chain.node_id)
-            yield from self.selection(selection)
+            yield from self.type_name(module_id, node)
         elif isinstance(node, VarPattern) and (
             self.checked_module(module_id) is not None
             or not resolved.pattern_constructor_candidates.get(node.node_id)
         ):
             yield _Target(module_id, node.node_id, node.name)
+
+    def type_name(self, module_id: ModuleId, node: NameT | AppliedT) -> Iterator[_Target]:
+        """Targets of a type name: the type parameter it spells, else the type scope selected."""
+        index = self.index(module_id)
+        if node.node_id in index.type_variables:
+            yield _Target(module_id, *index.type_variables[node.node_id])
+        elif node.node_id in index.self_owners:
+            owner = index.self_owners[node.node_id]
+            trait = self.key((owner.module_id, owner.scope_path[:-1], owner.scope_path[-1]))
+            declaration = self.node(trait)
+            assert isinstance(declaration, TraitDef)
+            yield _Target(trait.module_id, trait.node_id, declaration.type_params[0])
+        else:
+            selection = self.resolution(module_id).owner_declarations.get(node.node_id)
+            if selection is None and node.qualifier is not None:
+                selection = self.resolution(module_id).owner_declarations.get(
+                    node.qualifier.node_id
+                )
+            yield from self.selection(selection)
 
     def member(self, module_id: ModuleId, node: FieldAccess | FieldTarget) -> Iterator[_Target]:
         checked = self.checked_module(module_id)
@@ -334,17 +440,45 @@ class _Navigator:
             selection_node_id(instance.head)
         )
         for trait in self.selection(selection):
-            declaration = self.node(trait)
-            assert isinstance(declaration, TraitDef)
-            yield from (
-                _Target(trait.module_id, member.node_id, name)
-                for member in declaration.members
-                if member.name == name
-            )
+            yield from self.trait_member(trait, name)
 
-    def occurrence(self, module_id: ModuleId, occurrence: NameOccurrence) -> Iterator[_Target]:
+    def trait_member(self, trait: _Target, name: str) -> Iterator[_Target]:
+        declaration = self.node(trait)
+        assert isinstance(declaration, TraitDef)
+        yield from (
+            _Target(trait.module_id, member.node_id, name)
+            for member in declaration.members
+            if member.name == name
+        )
+
+    def argument(self, module_id: ModuleId, call: Call, name: str) -> Iterator[_Target]:
+        """The parameter, field or trait member *call*'s named argument *name* binds."""
+        callee = call.callee
+        if isinstance(callee, VarRef):
+            callees = self.value(module_id, callee)
+        elif isinstance(callee, FieldAccess):
+            callees = self.member(module_id, callee)
+        else:
+            return
+        for target in callees:
+            declaration = self.node(target)
+            if isinstance(declaration, FuncDef):
+                yield from (
+                    _Target(target.module_id, param.node_id, name)
+                    for param in declaration.params
+                    if param.name == name
+                )
+            elif isinstance(declaration, TraitDef):
+                yield from self.trait_member(target, name)
+            elif isinstance(declaration, (RecordDef, VariantDef, ExceptionDef)):
+                yield from self.field(target, name)
+
+    def occurrence(
+        self, module_id: ModuleId, occurrence: NameOccurrence
+    ) -> Iterator[_Target | ModuleId]:
         node, name = occurrence.node, occurrence.name
         resolved = self.resolution(module_id)
+        index = self.index(module_id)
         if isinstance(node, ExceptionDef) and name == node.base:
             yield from self.selection(resolved.owner_declarations.get(node.node_id))
         elif isinstance(node, CatchClause):
@@ -352,12 +486,12 @@ class _Navigator:
                 yield _Target(module_id, node.node_id, name)
             else:
                 yield from self.selection(resolved.owner_declarations.get(node.node_id))
-        elif isinstance(node, FuncDef) and node.node_id in self.index(module_id).instance_members:
-            yield from self.implemented(
-                module_id, self.index(module_id).instance_members[node.node_id], name
-            )
+        elif isinstance(node, FuncDef) and node.node_id in index.instance_members:
+            yield from self.implemented(module_id, index.instance_members[node.node_id], name)
         elif isinstance(node, _DECLARATIONS):
             yield _Target(module_id, node.node_id, name)
+        elif isinstance(node, NamedArg) and node.node_id in index.calls:
+            yield from self.argument(module_id, index.calls[node.node_id], name)
         elif isinstance(node, (FieldAccess, FieldTarget)):
             yield from self.member(module_id, node)
         elif isinstance(node, AssignStmt):
@@ -366,8 +500,13 @@ class _Navigator:
             yield from self.references(resolved, node.node_id, node.name)
         elif isinstance(node, UseDecl):
             yield from self.references(resolved, node.node_id, node.target[-1].name)
-        elif isinstance(node, ScopeSegment) and node.node_id in self.index(module_id).headers:
+        elif isinstance(node, ScopeSegment) and node.node_id in index.headers:
             yield _Target(module_id, node.node_id, name)
+        elif isinstance(node, ScopeSegment) and node.node_id in index.owner_segments:
+            owner = index.owner_segments[node.node_id]
+            yield from self.aligned(
+                owner.owner.module_id, owner.owner.scope_path, owner.written, owner.position
+            )
         elif isinstance(node, (ScopeSegment, InfixDecl)):
             yield from self.references(resolved, node.node_id, name)
         elif isinstance(node, VariantRef):
@@ -385,7 +524,12 @@ class _Navigator:
             path = (*owner_path, owner)
         else:
             target_module, path, _ = selection.key
-        names = tuple(s.name for s in chain.segments)
+        yield from self.aligned(target_module, path, tuple(s.name for s in chain.segments), segment)
+
+    def aligned(
+        self, target_module: ModuleId, path: ScopePath, names: tuple[str, ...], segment: int
+    ) -> Iterator[_Target | ModuleId]:
+        """Targets of written segment *segment* of *names*, aligned with the declared *path*."""
         if path[len(path) - len(names) :] == names:
             depth = len(path) - len(names) + segment
         elif names[len(names) - len(path) :] == path:
