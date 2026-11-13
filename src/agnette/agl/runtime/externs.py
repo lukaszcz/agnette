@@ -231,7 +231,7 @@ class ActiveCall:
     record uses -- the interpreter's ``_user_site``, bound once per
     interpreter and reused across every call, so activating a call never
     allocates a closure. Called only when a companion actually reads the
-    span (a trace record is written, or a crossed callback needs it).
+    span (a trace record is written).
     """
 
     state: ExternRuntimeState
@@ -327,24 +327,22 @@ class _CompanionRuntime:
                 site.display() if site is not None else None,
             )
 
-    def active_span(self) -> "Location | None":
-        """The span of the extern call active in this context, if any.
+    def active_location(self) -> "Location | None":
+        """The raw call site of the extern call active in this context, if any.
 
         Read by ``IrInterpreter._invoke_crossed_function`` for a companion
-        callback that is itself an extern: it has no AgL call site of its
-        own, so it inherits the outer call's span instead.
+        callback: it has no AgL call site of its own, so it inherits the
+        outer call's site, left unresolved so it stays paired with its module.
         """
         active = self._active_call.get()
-        if active is None:
-            return None
-        return active.resolve_span(active.location)[0]
+        return None if active is None else active.location
 
 
 _COMPANION_RUNTIME = _CompanionRuntime()
 
 
-def active_call_span() -> "Location | None":
-    return _COMPANION_RUNTIME.active_span()
+def active_call_location() -> "Location | None":
+    return _COMPANION_RUNTIME.active_location()
 
 
 def close_detached_state() -> None:

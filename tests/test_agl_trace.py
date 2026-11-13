@@ -2506,6 +2506,38 @@ class TestCompanionTraceHook:
         assert probe_recs[0]["origin"] == "lib/logger"
         assert probe_recs[0]["site"] == "<entry>"
 
+    def test_companion_trace_site_of_an_extern_callback_passed_through_a_std_wrapper(
+        self, tmp_path: Path
+    ) -> None:
+        """An extern handed to a ``std`` higher-order function is attributed to
+        the user's call of that function, in the user's module."""
+        trace_path = tmp_path / "trace.jsonl"
+        root = tmp_path / "root"
+        write_module_file(root, "lib/logger", "extern def emit(acc: int, x: int) -> int\n")
+        write_companion_file(
+            root,
+            "lib/logger",
+            "from agl import runtime\n\n"
+            "def emit(acc, x):\n    runtime.trace('probe', {})\n    return acc + x\n",
+        )
+        source = (
+            "import std/array\nimport lib/logger\n"
+            "let xs: array[int] = [1]\nprint(xs.foldl(0, lib/logger::emit))\n"
+        )
+        result = run_inline_code(
+            PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
+            source,
+            roots=agl_roots(root),
+            trace_file=trace_path,
+        )
+        assert result.ok
+
+        probe_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "probe"]
+        assert probe_recs
+        assert probe_recs[0]["site"] == "<entry>"
+        assert probe_recs[0]["line"] == 4
+        assert probe_recs[0]["origin"] == "lib/logger"
+
     def test_companion_trace_span_through_a_companion_invoked_crossed_closure(
         self, tmp_path: Path
     ) -> None:

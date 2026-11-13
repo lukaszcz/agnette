@@ -144,6 +144,26 @@ def test_unseeded_non_engine_builtin_var_is_a_diagnostic_not_a_key_error(tmp_pat
     assert "std/state::value" in result.diagnostics[0].message
 
 
+def test_unseeded_builtin_var_read_in_std_code_is_reported_at_the_user_call(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "std").mkdir()
+    (tmp_path / "std" / "state.agl").write_text(
+        "builtin var value: int\ndef peek() -> int = value\n", encoding="utf-8"
+    )
+
+    result = run_inline_code(
+        PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
+        "import std/state\n\n\nstd/state::peek()",
+        roots=RootSet(roots=frozenset({tmp_path})),
+        default_stdlib=False,
+    )
+
+    assert not result.ok
+    assert result.diagnostics
+    assert result.diagnostics[0].line == 4
+
+
 def test_repl_unseeded_non_engine_builtin_var_is_a_diagnostic(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "state.agl").write_text("builtin var value: int\n", encoding="utf-8")

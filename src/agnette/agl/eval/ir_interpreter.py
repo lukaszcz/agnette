@@ -157,7 +157,7 @@ from agnette.agl.runtime.externs import (
     AglCallableProxy,
     ExternCallWindow,
     ExternRegistry,
-    active_call_span,
+    active_call_location,
 )
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.option import none_value, option_text, some_value
@@ -1125,12 +1125,11 @@ class IrInterpreter:
 
         A constructor builds its record. A closure's callback has no AgL call
         site of its own -- it is invoked directly by the companion holding it,
-        not through an ``IrCall`` node -- so it is attributed to the enclosing
-        active call's own span (the outer call that handed the companion this
-        closure in the first place, ``None`` outside any active call). An
-        extern callback resolves that further through
-        :meth:`_user_site`, exactly like an ordinary extern call, in
-        case the outer span still lies in standard-library code.
+        not through an ``IrCall`` node -- so it is entered at the enclosing
+        active call's raw location (the outer call that handed the companion
+        this closure, ``None`` outside any active call). That location belongs
+        to the module current during the callback, so :meth:`_user_site`
+        resolves it like any other call site.
         """
         if isinstance(function, ConstructorValue):
             return self._construct(function, args)
@@ -1138,11 +1137,11 @@ class IrInterpreter:
         match desc.impl:
             case ExternFunctionBody() as extern:
                 return self._effects.eval_extern_call(
-                    desc.module_id, extern, args, location=active_call_span()
+                    desc.module_id, extern, args, location=active_call_location()
                 )
             case IrFunctionBody(body=body):
                 self._check_call_depth()
-                previous_module = self._enter_call(desc.module_id, active_call_span())
+                previous_module = self._enter_call(desc.module_id, active_call_location())
                 try:
                     return self._bind_and_invoke(desc, body, function, list(args))
                 finally:
@@ -1358,8 +1357,7 @@ class IrInterpreter:
         The pushed call site uses the program body's own location -- there is
         no real caller expression -- so a default or an extern call reached
         only through this entry still has a concrete site to report if the
-        whole chain proves to be inside one other package
-        (:meth:`_user_site`).
+        whole chain proves to be standard-library code (:meth:`_user_site`).
         """
         desc, impl = self._program_entry(symbol)
         location = impl.body.location
@@ -2005,7 +2003,7 @@ class IrInterpreter:
                     try:
                         return self._load_builtin_setting(key)
                     except MissingBuiltinVarSeedError as exc:
-                        exc.span = node.location
+                        exc.span = self._user_location(node.location)
                         raise
 
                 case IrBuiltinStore(key=key, value=value_expr):

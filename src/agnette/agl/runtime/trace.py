@@ -369,9 +369,8 @@ class TraceStore:
 
         *origin* is the calling companion's own AgL module path -- always the
         package that declares the extern, regardless of who called it.
-        *span*/*site* are the attributed call site: the nearest one outside
-        that package, and the display path of the module owning it (never
-        the companion's own module when they differ). *payload* is degraded
+        *span*/*site* are the attributed call site: the innermost one outside
+        ``std``, and the display path of the module owning it. *payload* is degraded
         field by field (see :func:`_sanitize`) rather than raising, since it
         is the companion's own data, unlike every other record kind. Unlike
         every sibling method, this has no ``self._path`` guard of its own:

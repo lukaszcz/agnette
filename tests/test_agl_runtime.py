@@ -29,15 +29,19 @@ from agnette.agl.diagnostics import (
     format_diagnostic,
     format_diagnostic_location,
 )
+from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.ir.contracts import EncodePlan, ExceptionFieldEncode, ScalarEncode, ScalarKind
 from agnette.agl.ir.ids import Location, NominalId, SourceId
 from agnette.agl.ir.program import (
+    ExecutableModule,
+    ExecutableProgram,
     NominalDescriptor,
     NominalKind,
+    SourceFile,
     ValueDescriptors,
     VariantDescriptor,
 )
-from agnette.agl.modules.ids import ENTRY_ID
+from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.pipeline import RunResult
 from agnette.agl.runtime.request import AgentRequest
 from agnette.agl.runtime.serialize import WalkTags
@@ -491,6 +495,43 @@ class TestAgentRequest:
         run_inline_code(rt, 'let reviewer = AgentCommand("reviewer")\nreviewer.ask("Review this")')
         assert isinstance(received[0].agent, AgentCommand)
         assert received[0].agent.command == "reviewer"
+
+
+class TestUserSite:
+    """``IrInterpreter._user_site``: the innermost non-``std`` frame of the call chain."""
+
+    @staticmethod
+    def _interpreter() -> IrInterpreter:
+        return IrInterpreter(
+            ExecutableProgram(
+                entry_module=ENTRY_ID,
+                modules={ENTRY_ID: ExecutableModule(ENTRY_ID, ())},
+                symbols={},
+                nominals={},
+                sources={
+                    SourceId(0): SourceFile("<user>", "x"),
+                    SourceId(1): SourceFile("std/lib", "x", is_standard_library=True),
+                },
+            )
+        )
+
+    def test_whole_chain_in_the_standard_library_reports_the_immediate_call(self) -> None:
+        interp = self._interpreter()
+        std_module = ModuleId.from_path("std/lib")
+        immediate = Location(SourceId(1), 0, 1, 5, 1)
+        interp._enter_call(std_module, Location(SourceId(1), 2, 3, 2, 1))
+
+        assert interp._user_site(immediate) == (immediate, std_module)
+
+    def test_standard_library_location_resolves_to_the_user_call_site(self) -> None:
+        interp = self._interpreter()
+        user_call = Location(SourceId(0), 0, 1, 7, 1)
+        interp._enter_call(ModuleId.from_path("std/lib"), user_call)
+
+        assert interp._user_site(Location(SourceId(1), 0, 1, 5, 1)) == (user_call, ENTRY_ID)
+
+    def test_no_location_has_no_module(self) -> None:
+        assert self._interpreter()._user_site(None) == (None, None)
 
 
 class TestUncaughtAgentCallErrorSpan:

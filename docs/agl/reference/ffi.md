@@ -170,8 +170,7 @@ hook's first argument, `ts` its timestamp, `file`/`line`/`col` the attributed
 source location (`null` when the call has none), and `pid` the id of the
 process that wrote the record. `origin` is the extern's own declaring module
 and never changes with the caller; `site` is the module owning the attributed
-location (a different module than `origin` whenever the call is attributed
-across a package boundary). `origin`, `site`, and every payload field sit at
+location. `origin`, `site`, and every payload field sit at
 the top level after `pid`. A payload key of `kind`, `ts`, `file`, `line`,
 `col`, `pid`, `origin`, or `site` collides with this envelope and raises
 `ValueError`.
@@ -180,8 +179,8 @@ The attributed call site is the innermost call outside the standard library
 (`std`), so calls through standard-library wrappers are attributed to the call
 the program author wrote. Other modules and packages are user code, so a
 package's own call to its extern is attributed to that call. When the whole
-active call chain is standard-library code, the immediate call is reported.
-`site` is the module owning the reported call. The built-in records (agent
+active call chain is standard-library code, the immediate call or statement is
+reported. The built-in records (agent
 requests and responses, parse results, `exec`, `print`, and the escaping
 exception) follow the same rule.
 

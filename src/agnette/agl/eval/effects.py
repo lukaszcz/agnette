@@ -270,8 +270,7 @@ class EffectHandlers:
         ``runtime.trace`` record uses -- the innermost non-``std`` call site
         (:meth:`IrInterpreter._user_site`) -- is resolved lazily,
         via the interpreter's bound resolver, only when a companion actually
-        reads it (a trace record is written, or a crossed callback needs the
-        outer call's span), never unconditionally by this call.
+        reads it (a trace record is written), never unconditionally by this call.
         """
         fn = self._ctx._extern_registry.resolve(module_id, extern.companion_name)
         from agnette.agl.runtime.host_agents import HostAgentServices, active_agent_services

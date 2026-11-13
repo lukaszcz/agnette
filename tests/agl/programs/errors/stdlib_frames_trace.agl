@@ -1,0 +1,9 @@
+# Trace records emitted by standard-library helpers point at the user's call, not the helper body.
+import std/git
+import std/log
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "log" => log::error("shown")
+    | mode == "git" => print(git::is-repo("repo"))
+    | else => print("done")

@@ -15,7 +15,7 @@ from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.runtime.externs import (
     ExternRegistry,
     ExternRuntimeState,
-    active_call_span,
+    active_call_location,
     close_detached_state,
 )
 from agnette.agl.semantics.exceptions import AglRaise
@@ -809,6 +809,6 @@ def test_close_detached_state_closes_state_created_by_a_direct_companion_call(
     assert len(companion.closed) == 1
 
 
-def test_active_call_span_is_none_outside_an_active_extern_call() -> None:
+def test_active_call_location_is_none_outside_an_active_extern_call() -> None:
     """No extern call is active outside evaluation, so there is no span to report."""
-    assert active_call_span() is None
+    assert active_call_location() is None
