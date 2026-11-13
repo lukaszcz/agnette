@@ -1756,6 +1756,7 @@
   "tests/agl/rejections/type/no_finite_schema_ask.agl": "c426656276c22588ce5d8b94d9cb37e0b1251f2a542d8d42c038cf31b4a9faad",
   "tests/agl/rejections/type/no_finite_schema_cast.agl": "5f6301b764148cd41a69f1d0b2c51558823d0abd815c53accccafd34d462f36d",
   "tests/agl/rejections/type/nonuniform_recursion_concrete_argument_in_deferred_lambda.agl": "6f63d78e11562a3d723c201f127fd7e7ebacb8f98f2777f3047a5f30280b48ae",
+  "tests/agl/rejections/type/nonuniform_recursion_explicit_type_argument_in_deferred_lambda.agl": "ff0d0ce2749eaf769b9ff50d42960ed250d4d2274b66c23923437ca7e60c3e79",
   "tests/agl/rejections/type/nonuniform_recursion_in_deferred_member_lambda.agl": "26a9150e97c4a1a4947ecf147974356a268be226ebb693dde8ae739a41126f0a",
   "tests/agl/rejections/type/nonuniform_recursion_in_deferred_value_call_lambda.agl": "4b81914ba639970f28c0dbffcf0da7583631346c81df7ad14037f3fa7a7403f8",
   "tests/agl/rejections/type/nonuniform_recursion_in_nested_deferred_lambda.agl": "dc05a18bad05c9344488a62c1da8378759497ee2f17d4c13244c388193470b32",

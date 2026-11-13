@@ -3169,8 +3169,11 @@ class _Checker:
             raise non_uniform_recursion_error(caller.name, callee.name, span)
         engine = self._active_inference_engine()
         origin = engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject=callee.name)
-        for type_arg, expected in zip(type_args, rigid, strict=True):
-            engine.unify(type_arg, expected, origin)
+        try:
+            for type_arg, expected in zip(type_args, rigid, strict=True):
+                engine.unify(type_arg, expected, origin)
+        except InferenceError as exc:
+            raise non_uniform_recursion_error(caller.name, callee.name, span) from exc
 
     def _constrain_argument(
         self,
