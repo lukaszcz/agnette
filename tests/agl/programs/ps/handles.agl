@@ -47,8 +47,9 @@ program def main(root: path) -> unit =
   ps::terminate(finished)
   print attempt(fn() => ps::wait(finished))
 
-  # A detached process is gone for good, however its handle is used.
-  let detached = ps::fork(fn() => 8)
+  # A detached process is gone for good, however its handle is used. It stays blocked until
+  # the run's end kills it, so that nothing is killed in the middle of its own exit.
+  let detached = ps::fork(fn() => await-flag(root ++ "/never"))
   ps::detach(detached)
   misuse(detached)
 

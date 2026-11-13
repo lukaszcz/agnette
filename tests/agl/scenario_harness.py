@@ -1369,6 +1369,11 @@ def _dotted(path: tuple[int, ...]) -> str:
 
 
 _REPORT_TIMEOUT = 30.0
+# Seconds between SIGTERM and SIGKILL in a scenario's process host. Scripted children terminate
+# at once, so the production grace only decides the outcome when the machine starves a child for
+# that long: it would then die by SIGKILL, not SIGTERM, and never report. Generous, since a
+# child that really hangs is bounded by the run's timeout.
+_SCENARIO_GRACE = 600.0
 _FORKED_SUFFIX = ".forked"
 _PID_SUFFIX = ".pid"
 
@@ -1563,7 +1568,7 @@ def _run_program(
     scripted = ScriptedForks(active, sections, child_boundaries, unscripted, reports, session_host)
 
     def build_scripted_host(**built_ins: Any) -> ProcessHost:
-        host = ProcessHost(reporter=built_ins.pop("reporter"))
+        host = ProcessHost(grace=_SCENARIO_GRACE, reporter=built_ins.pop("reporter"))
         # First: its `child` hook runs before the built-ins', its `child_exit` after theirs.
         host.register(scripted)
         register_built_ins(host, **built_ins)
