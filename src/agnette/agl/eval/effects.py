@@ -139,9 +139,9 @@ class EffectCtx(Protocol):
     _strict_json: bool
     _extern_registry: ExternRegistry
 
-    def _extern_trace_span(
-        self, extern_module: ModuleId, location: Location | None
-    ) -> tuple[Location | None, ModuleId | None]: ...
+    def _user_site(self, location: Location | None) -> tuple[Location | None, ModuleId | None]: ...
+
+    def _user_location(self, location: Location) -> Location: ...
 
     def _eval(self, expr: IrExpr) -> Value: ...
 
@@ -267,9 +267,8 @@ class EffectHandlers:
 
         *location* is this call's own site (``None`` for a companion callback
         with no AgL call site of its own). The attributed (span, site) a
-        ``runtime.trace`` record uses -- a call site outside the extern's own
-        package, or the immediate one when the whole active chain lies inside
-        it (:meth:`IrInterpreter._extern_trace_span`) -- is resolved lazily,
+        ``runtime.trace`` record uses -- the innermost non-``std`` call site
+        (:meth:`IrInterpreter._user_site`) -- is resolved lazily,
         via the interpreter's bound resolver, only when a companion actually
         reads it (a trace record is written, or a crossed callback needs the
         outer call's span), never unconditionally by this call.
@@ -301,7 +300,7 @@ class EffectHandlers:
                     trace_store=self._ctx._trace,
                     module_id=module_id,
                     location=location,
-                    resolve_span=self._ctx._extern_trace_span,
+                    resolve_span=self._ctx._user_site,
                 ),
                 accepts_descriptors=extern.evidence_count > 0,
                 returns=self._expected_return(extern, args),
@@ -771,7 +770,7 @@ class EffectHandlers:
                 json_schema=json_schema,
                 sandbox=self._sandbox_trace_value(request.permission_mode, request.sandbox),
                 transport=request.transport.value,
-                span=node.location,
+                span=self._ctx._user_location(node.location),
             )
         metadata: dict[str, object] = {}
         call_info: dict[str, object] | None = None
@@ -796,7 +795,7 @@ class EffectHandlers:
                 cause=error.cause,
                 intermediate_output=request.intermediate_output,
                 call_info=call_info,
-                span=node.location,
+                span=self._ctx._user_location(node.location),
             )
             self._raise_agent_call_error(
                 agent_value,
@@ -817,7 +816,7 @@ class EffectHandlers:
                 cancelled=True,
                 reason="interrupted",
                 intermediate_output=request.intermediate_output,
-                span=node.location,
+                span=self._ctx._user_location(node.location),
             )
             raise AgentCancelled(render_value(agent_value, self._descriptors())) from error
         self._ctx._trace.agent_response(
@@ -826,7 +825,7 @@ class EffectHandlers:
             intermediate_output=request.intermediate_output,
             metadata=metadata,
             call_info=call_info,
-            span=node.location,
+            span=self._ctx._user_location(node.location),
         )
         return raw
 
@@ -999,7 +998,7 @@ class EffectHandlers:
                 normalized_raw=result.normalized_raw or raw,
                 error_summary=result.error_msg
                 or "; ".join(error.message for error in result.errors),
-                span=node.location,
+                span=self._ctx._user_location(node.location),
             )
             if result.ok and result.value is not None:
                 return result.value
@@ -1205,7 +1204,7 @@ class EffectHandlers:
             stdout="",
             stderr=prefixed,
             timed_out=False,
-            span=location,
+            span=self._ctx._user_location(location),
         )
         self._raise_exec_error(prefixed, command=cmd, exit_code=-1, stdout="", stderr=prefixed)
 
@@ -1273,7 +1272,7 @@ class EffectHandlers:
                 stdout=result.stdout.display(),
                 stderr=spawn_error,
                 timed_out=False,
-                span=location,
+                span=self._ctx._user_location(location),
             )
             self._raise_exec_error(
                 f"Failed to spawn shell: {spawn_error}",
@@ -1291,7 +1290,7 @@ class EffectHandlers:
                 stdout=result.stdout.display(),
                 stderr=result.stderr.display(),
                 timed_out=True,
-                span=location,
+                span=self._ctx._user_location(location),
             )
             stdout_text, stderr_text, note = _decode_exec_streams(result.stdout, result.stderr)
             message = f"Shell command timed out (idle timeout exceeded): {cmd!r}"
@@ -1310,7 +1309,7 @@ class EffectHandlers:
             stdout=result.stdout.display(),
             stderr=result.stderr.display(),
             timed_out=False,
-            span=location,
+            span=self._ctx._user_location(location),
         )
         return result.stdout, result.stderr, result.returncode
 
@@ -1414,7 +1413,7 @@ class EffectHandlers:
                 normalized_raw=result.normalized_raw or (last_raw or ""),
                 error_summary=result.error_msg
                 or "; ".join(error.message for error in result.errors),
-                span=node.location,
+                span=self._ctx._user_location(node.location),
             )
 
             if result.ok and result.value is not None:

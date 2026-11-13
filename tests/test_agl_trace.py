@@ -2325,8 +2325,8 @@ class TestCompanionTraceHook:
     ) -> None:
         """A default-argument expression evaluates in its own function's
         module and call-site context, not the caller's: an extern call inside
-        a package function's default is attributed to the caller's own call
-        to that function, not misattributed as an internal library call."""
+        a package function's default is attributed to that default expression
+        in the package (user code), not to the caller's call of the function."""
         trace_path = tmp_path / "trace.jsonl"
         root = tmp_path / "root"
         write_module_file(
@@ -2353,20 +2353,18 @@ class TestCompanionTraceHook:
         records = _load_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
-        # `lib/logger::wrap()` (line 2) is the entry's own call; `wrap`'s
-        # default-argument expression, though it runs inside `lib/logger`,
-        # must not be attributed to some other internal library site.
+        # `wrap`'s default-argument expression (line 2 of the package module)
+        # is the call site: packages are user code.
         assert probe_recs[0]["line"] == 2
-        assert probe_recs[0]["col"] == source.splitlines()[1].index("lib/logger::wrap()") + 1
+        assert probe_recs[0]["col"] == "def wrap(x: int = emit()) -> int = x".index("emit()") + 1
         assert probe_recs[0]["origin"] == "lib/logger"
-        assert probe_recs[0]["site"] == "<entry>"
+        assert probe_recs[0]["site"] == "lib/logger"
 
-    def test_companion_trace_span_skips_an_internal_call_within_the_same_package(
+    def test_companion_trace_span_is_the_call_inside_a_non_std_package(
         self, tmp_path: Path
     ) -> None:
-        """A package's own AgL wrapper calling its extern is an implementation
-        detail: the span is the caller's call to the wrapper, not the
-        wrapper's own internal call to the extern."""
+        """A non-``std`` package is user code: the span is the wrapper's own
+        call to its extern, not the caller's call to the wrapper."""
         trace_path = tmp_path / "trace.jsonl"
         root = tmp_path / "root"
         write_module_file(
@@ -2389,19 +2387,16 @@ class TestCompanionTraceHook:
         records = _load_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
-        # `lib/logger::wrap()` (line 2 of the entry) is the call outside
-        # `lib/logger`'s own package; `wrap`'s internal call to `emit()`,
-        # inside `lib/logger` itself, must not be reported.
         assert probe_recs[0]["line"] == 2
-        assert probe_recs[0]["col"] == 1
+        assert probe_recs[0]["col"] == 22
         assert probe_recs[0]["origin"] == "lib/logger"
-        assert probe_recs[0]["site"] == "<entry>"
+        assert probe_recs[0]["site"] == "lib/logger"
 
-    def test_companion_trace_span_walks_through_several_layers_of_wrapping(
+    def test_companion_trace_span_is_the_innermost_call_through_several_layers_of_wrapping(
         self, tmp_path: Path
     ) -> None:
-        """The nearest call site outside the package is found however many of
-        the package's own functions the call passes through first."""
+        """The innermost call is reported however many of the package's own
+        functions the call passes through."""
         trace_path = tmp_path / "trace.jsonl"
         root = tmp_path / "root"
         write_module_file(
@@ -2429,16 +2424,14 @@ class TestCompanionTraceHook:
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["line"] == 2
-        assert probe_recs[0]["col"] == 1
-        assert probe_recs[0]["site"] == "<entry>"
+        assert probe_recs[0]["col"] == 23
+        assert probe_recs[0]["site"] == "lib/logger"
 
-    def test_companion_trace_span_falls_back_to_the_immediate_call_when_the_whole_chain_is_internal(
+    def test_companion_trace_span_is_the_immediate_call_when_the_entry_is_in_the_package(
         self, tmp_path: Path
     ) -> None:
-        """When even the program entry itself belongs to the extern's own
-        package, there is no outside call site to attribute to: the span
-        falls back to the immediate internal call, same as a single-file
-        entry script calling its own extern directly."""
+        """A program entry that is itself part of the extern's package is user
+        code: the span is the immediate call to the extern."""
         trace_path = tmp_path / "trace.jsonl"
         root = tmp_path / "root"
         main_path = root / "src" / "main.agl"
@@ -2471,8 +2464,6 @@ class TestCompanionTraceHook:
         assert probe_recs
         assert probe_recs[0]["line"] == 2
         assert probe_recs[0]["col"] == 23
-        # No call site outside the extern's own mount exists here: `site`
-        # falls back to that same mount, matching `origin`.
         assert probe_recs[0]["origin"] == "pkg/main"
         assert probe_recs[0]["site"] == "pkg/main"
 

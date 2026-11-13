@@ -176,12 +176,14 @@ the top level after `pid`. A payload key of `kind`, `ts`, `file`, `line`,
 `col`, `pid`, `origin`, or `site` collides with this envelope and raises
 `ValueError`.
 
-The attributed call site is the nearest one outside the extern's own mount
-(same leading module-path segment: a package name, `std`, or a loose module's
-top-level directory), so calls through a package's own wrapper functions are
-attributed to the call the program author wrote. When the whole active call
-chain stays inside that mount (an entry point that is itself part of it), the
-immediate call is reported, and `site` is that call's own module.
+The attributed call site is the innermost call outside the standard library
+(`std`), so calls through standard-library wrappers are attributed to the call
+the program author wrote. Other modules and packages are user code, so a
+package's own call to its extern is attributed to that call. When the whole
+active call chain is standard-library code, the immediate call is reported.
+`site` is the module owning the reported call. The built-in records (agent
+requests and responses, parse results, `exec`, `print`, and the escaping
+exception) follow the same rule.
 
 ### Processes
 

@@ -228,7 +228,7 @@ class ActiveCall:
 
     *location* is this call's own site (plain data, not yet resolved).
     *resolve_span* maps it to the attributed (span, owning module) a trace
-    record uses -- the interpreter's ``_extern_trace_span``, bound once per
+    record uses -- the interpreter's ``_user_site``, bound once per
     interpreter and reused across every call, so activating a call never
     allocates a closure. Called only when a companion actually reads the
     span (a trace record is written, or a crossed callback needs it).
@@ -239,7 +239,7 @@ class ActiveCall:
     trace_store: "TraceStore"
     module_id: ModuleId
     location: "Location | None"
-    resolve_span: "Callable[[ModuleId, Location | None], tuple[Location | None, ModuleId | None]]"
+    resolve_span: "Callable[[Location | None], tuple[Location | None, ModuleId | None]]"
 
 
 class _CompanionRuntime:
@@ -318,7 +318,7 @@ class _CompanionRuntime:
         """
         active = self._active_call.get()
         if active is not None and active.trace_store.path is not None:
-            span, site = active.resolve_span(active.module_id, active.location)
+            span, site = active.resolve_span(active.location)
             active.trace_store.companion_record(
                 active.module_id.display(),
                 kind,
@@ -337,7 +337,7 @@ class _CompanionRuntime:
         active = self._active_call.get()
         if active is None:
             return None
-        return active.resolve_span(active.module_id, active.location)[0]
+        return active.resolve_span(active.location)[0]
 
 
 _COMPANION_RUNTIME = _CompanionRuntime()

@@ -1,5 +1,12 @@
-# An uncaught error raised inside the shipped standard library is reported at the innermost
-# user-code frame, never at the standard library's own raise site.
+# An uncaught error raised inside the standard library is reported at the innermost user-code
+# frame, never at the standard library's own raise site; a location in user code is never replaced.
+import std/array
+
+exception Boom extends Exception
+
+def boom(x: int) -> int =
+  raise Boom(message = "boom")
+
 def ask-int[A]{Agentic[A]}(a: A) -> int =
   a.ask("q", parse-error-retries = 0)
 
@@ -9,11 +16,17 @@ def none-unwrap() -> int =
 
 program def main(mode: text) -> unit =
   let agent: Agent = AgentPi("writer", "model", "high")
+  let xs: array[int] = [1, 2]
+  let nones: array[Option[int]] = [Option::None]
+  let somes: array[Option[int]] = [Option::Some(1)]
   if
     | mode == "agentic-agent" => print(ask-int(agent))
     | mode == "agentic-session" => print(ask-int(Session::open(agent)))
     | mode == "unwrap" => print(none-unwrap())
-    | mode == "pow" => print(2.pow(-1))
+    | mode == "map-lambda-std" => print(xs.map(fn(x: int) => x.pow(-1)))
+    | mode == "foldl-lambda-std" => print(xs.foldl(0, fn(a: int, x: int) => none-unwrap()))
+    | mode == "map-std-function-reference" => print(nones.map(Option::unwrap))
+    | mode == "map-some-user-raise" => print(array::map-some(somes, boom))
     | mode == "caught" =>
         try
           print(none-unwrap())

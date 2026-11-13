@@ -645,8 +645,9 @@ termination](host-environment.md#results-and-termination)).
 
 An exception's source location is where it was raised, or, for an error raised
 by the runtime or by the standard library, where it surfaced in the innermost
-user-code frame: frames from the shipped standard library (the `std` modules)
-are transparent for the reported location. An error from a standard-library
-function such as `unwrap`, or from a call forwarded through `Agentic`, is
-therefore located at the user's call, not inside the library body. A location
-inside user code is never replaced, and rethrowing keeps the original location.
+user-code frame. User code is everything but the standard library: other
+modules and packages are never transparent, only the `std` modules are. An
+error from a standard-library function such as `unwrap` is therefore located at
+the user's call, not inside the library body, and a location inside user code
+is never replaced. Trace records ([Trace](ffi.md#trace-hook)) use the same
+frame for their source location.

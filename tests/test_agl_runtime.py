@@ -30,7 +30,7 @@ from agnette.agl.diagnostics import (
     format_diagnostic_location,
 )
 from agnette.agl.ir.contracts import EncodePlan, ExceptionFieldEncode, ScalarEncode, ScalarKind
-from agnette.agl.ir.ids import NominalId
+from agnette.agl.ir.ids import Location, NominalId, SourceId
 from agnette.agl.ir.program import (
     NominalDescriptor,
     NominalKind,
@@ -521,14 +521,7 @@ class TestUncaughtAgentCallErrorSpan:
         from agnette.agl.semantics.exceptions import AglRaise
         from agnette.agl.semantics.values import ExceptionValue, TextValue
 
-        existing = SourceSpan(
-            start_line=99,
-            start_col=1,
-            end_line=99,
-            end_col=2,
-            start_offset=0,
-            end_offset=1,
-        )
+        existing = Location(SourceId(10_000), 0, 1, 99, 1)
 
         abort_nominal: list[NominalId] = []
 

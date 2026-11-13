@@ -904,7 +904,7 @@ class IrInterpreter:
         generator overhead, entered around a callee's default-argument
         resolution and body evaluation alike, so a default expression sees
         the same ``_current_module``/``_call_sites`` state its callee's body
-        would (:meth:`_extern_trace_span`). *location* is this call's own
+        would (:meth:`_user_site`). *location* is this call's own
         site (in the caller's module, or ``None`` for a companion callback
         with no AgL call site of its own).
         """
@@ -1129,8 +1129,8 @@ class IrInterpreter:
         active call's own span (the outer call that handed the companion this
         closure in the first place, ``None`` outside any active call). An
         extern callback resolves that further through
-        :meth:`_extern_trace_span`, exactly like an ordinary extern call, in
-        case the outer span still lies inside its own package.
+        :meth:`_user_site`, exactly like an ordinary extern call, in
+        case the outer span still lies in standard-library code.
         """
         if isinstance(function, ConstructorValue):
             return self._construct(function, args)
@@ -1150,35 +1150,38 @@ class IrInterpreter:
             case other:  # pragma: no cover
                 assert_never(other)
 
-    def _extern_trace_span(
-        self, extern_module: ModuleId, location: Location | None
-    ) -> tuple[Location | None, ModuleId | None]:
-        """Return the (call site, its owning module) an extern call's trace record attributes to.
+    def _in_standard_library(self, location: Location) -> bool:
+        """Whether *location* lies in a ``std`` module (transparent for reported locations)."""
+        return location.source_id in self._standard_library_sources
 
-        A package's own AgL wrappers often call its extern through several
-        layers of plain functions (``std/http``'s ``get`` calling its own
-        ``request`` extern, say): those internal call sites are the
-        package's own implementation, not something a program author wrote,
-        so a trace record naming one would point at the library rather than
-        the call the author made. This walks outward through the active call
-        stack -- innermost call first -- for the nearest site whose module is
-        mounted under a different root than the extern's own
-        (:meth:`ModuleId.shares_mount_with`), and falls back to the immediate
-        site when the whole active chain, down to the program root, stays
-        inside that package.
+    def _user_site(self, location: Location | None) -> tuple[Location | None, ModuleId | None]:
+        """Return the (innermost non-``std`` frame's location, its module) for *location*.
 
-        The owning module (the second element) is the module the returned
-        span's source location belongs to -- distinct from the extern's own
-        module (``origin``) whenever the span was found by walking outward.
-        It is ``None`` exactly when the span itself is ``None``: there is
-        nothing to attribute in that case.
+        Every user-facing location the evaluator reports -- an error's primary
+        location, a trace record's span -- is the innermost frame that is not
+        standard-library code: *location* itself (in the current module) when
+        it is user code, else the nearest enclosing call site outside ``std``
+        (other modules and packages are user code). When the whole active
+        chain is standard-library code, *location* is returned unchanged. The
+        module is ``None`` exactly when the span is ``None``.
         """
-        if not self._current_module.shares_mount_with(extern_module):
-            return location, (self._current_module if location is not None else None)
-        for owner_module, site in reversed(self._call_sites):
-            if not owner_module.shares_mount_with(extern_module):
-                return site, (owner_module if site is not None else None)
-        return location, (self._current_module if location is not None else None)
+        if location is not None and not self._in_standard_library(location):
+            return location, self._current_module
+        unchanged = (location, self._current_module if location is not None else None)
+        return next(
+            (
+                (site, owner_module)
+                for owner_module, site in reversed(self._call_sites)
+                if site is not None and not self._in_standard_library(site)
+            ),
+            unchanged,
+        )
+
+    def _user_location(self, location: Location) -> Location:
+        """Return the location a record or error for code at *location* is reported at."""
+        resolved = self._user_site(location)[0]
+        assert resolved is not None
+        return resolved
 
     def _resolve_call_arguments(
         self,
@@ -1356,7 +1359,7 @@ class IrInterpreter:
         no real caller expression -- so a default or an extern call reached
         only through this entry still has a concrete site to report if the
         whole chain proves to be inside one other package
-        (:meth:`_extern_trace_span`).
+        (:meth:`_user_site`).
         """
         desc, impl = self._program_entry(symbol)
         location = impl.body.location
@@ -1954,7 +1957,9 @@ class IrInterpreter:
                 case IrPrint(value=val_expr):
                     rendered = self._render_or_raise(self._eval(val_expr))
                     print(rendered)
-                    self._trace.print_stmt(rendered=rendered, span=node.location)
+                    self._trace.print_stmt(
+                        rendered=rendered, span=self._user_location(node.location)
+                    )
                     return UNIT_VALUE
 
                 case IrRenderValue(
@@ -2012,8 +2017,7 @@ class IrInterpreter:
                     assert_never(unreachable)
         except AglRaise as exc:
             if exc.span is None or (
-                exc.span.source_id in self._standard_library_sources
-                and node.location.source_id not in self._standard_library_sources
+                self._in_standard_library(exc.span) and not self._in_standard_library(node.location)
             ):
                 exc.span = node.location
             raise

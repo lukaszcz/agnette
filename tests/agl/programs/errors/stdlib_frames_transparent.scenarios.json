@@ -16,9 +16,31 @@
         },
         "raises": {
           "type": "AgentParseError",
-          "line": 4,
+          "line": 11,
           "source_contains": "<code>"
-        }
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "agent_request",
+            "line": 11
+          },
+          {
+            "pid": "${root}",
+            "kind": "agent_response",
+            "line": 11
+          },
+          {
+            "pid": "${root}",
+            "kind": "parse_result",
+            "line": 11
+          },
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 11
+          }
+        ]
       },
       "runtime": {
         "session_host": true
@@ -40,9 +62,31 @@
         },
         "raises": {
           "type": "AgentParseError",
-          "line": 4,
+          "line": 11,
           "source_contains": "<code>"
-        }
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "agent_request",
+            "line": 11
+          },
+          {
+            "pid": "${root}",
+            "kind": "agent_response",
+            "line": 11
+          },
+          {
+            "pid": "${root}",
+            "kind": "parse_result",
+            "line": 11
+          },
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 11
+          }
+        ]
       }
     },
     {
@@ -53,20 +97,59 @@
       "expect": {
         "raises": {
           "type": "UnwrapError",
-          "line": 8,
+          "line": 15,
           "source_contains": "<code>"
         }
       }
     },
     {
-      "name": "stdlib_raise_through_a_stdlib_call_reports_the_user_call",
+      "name": "extern_map_lambda_reports_the_lambda_call",
       "params": {
-        "mode": "pow"
+        "mode": "map-lambda-std"
       },
       "expect": {
         "raises": {
           "type": "RangeError",
-          "line": 16,
+          "line": 26,
+          "source_contains": "<code>"
+        }
+      }
+    },
+    {
+      "name": "fold_over_a_lambda_reports_the_stdlib_call_inside_it",
+      "params": {
+        "mode": "foldl-lambda-std"
+      },
+      "expect": {
+        "raises": {
+          "type": "UnwrapError",
+          "line": 15,
+          "source_contains": "<code>"
+        }
+      }
+    },
+    {
+      "name": "map_over_a_stdlib_function_reports_the_map_call",
+      "params": {
+        "mode": "map-std-function-reference"
+      },
+      "expect": {
+        "raises": {
+          "type": "UnwrapError",
+          "line": 28,
+          "source_contains": "<code>"
+        }
+      }
+    },
+    {
+      "name": "user_raise_through_stdlib_code_keeps_the_raise",
+      "params": {
+        "mode": "map-some-user-raise"
+      },
+      "expect": {
+        "raises": {
+          "type": "Boom",
+          "line": 8,
           "source_contains": "<code>"
         }
       }
@@ -79,7 +162,7 @@
       "expect": {
         "raises": {
           "type": "UnwrapError",
-          "line": 8,
+          "line": 15,
           "source_contains": "<code>"
         }
       }
