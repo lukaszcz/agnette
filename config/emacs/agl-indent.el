@@ -67,6 +67,42 @@
   :group 'agl)
 
 ;; ---------------------------------------------------------------------------
+;; Structural scan cache
+;; ---------------------------------------------------------------------------
+
+(defvar agl--scan-cache nil
+  "Hash table memoizing structural scans, or nil when nothing is memoized.
+
+Bound by `agl-indent-region'.  It maps a line\='s start to an alist of
+\(KIND . VALUE), where VALUE depends only on that line and the lines above
+it.  Lines are placed top to bottom and only the line being placed changes,
+after all scans made for it, so every entry made earlier in the call still
+holds and a block is scanned once rather than once per line below it.")
+
+(defun agl--cache-get (kind pos)
+  "Return (KIND . VALUE) memoized for the line starting at POS, or nil."
+  (and agl--scan-cache
+       (assq kind (gethash pos agl--scan-cache))))
+
+(defun agl--cache-put (kind pos value)
+  "Memoize VALUE as the KIND scan of the line starting at POS."
+  (when agl--scan-cache
+    (puthash pos (cons (cons kind value) (gethash pos agl--scan-cache))
+             agl--scan-cache)))
+
+(defun agl--memoized (kind compute)
+  "Return the KIND scan of the current line, calling COMPUTE unless memoized.
+
+COMPUTE runs with point at the line\='s start and may move it."
+  (let* ((bol (line-beginning-position))
+         (hit (agl--cache-get kind bol)))
+    (if hit
+        (cdr hit)
+      (let ((value (save-excursion (goto-char bol) (funcall compute))))
+        (agl--cache-put kind bol value)
+        value))))
+
+;; ---------------------------------------------------------------------------
 ;; Line predicates
 ;; ---------------------------------------------------------------------------
 
@@ -258,17 +294,24 @@ text, so a line whose start is already inside one is never re-indented."
 A `$' verbatim block payload IS its opener's block, so a line following
 the payload returns to the opener's own level instead of indenting under it.")
 
-(defun agl--goto-previous-code-line ()
-  "Move to the previous line that participates in layout.
+(defun agl--scan-previous-code-line ()
+  "Scan back from the current line for the previous line taking part in layout.
 
-Skips blank and comment-only lines, and skips over verbatim regions so a
-`$' verbatim payload or template body never acts as the previous line.
-Return non-nil when such a line was found."
-  (let ((found nil))
-    (setq agl--crossed-verbatim-region nil)
-    (while (and (not found) (zerop (forward-line -1)))
+Return (FOUND POINT CROSSED): whether one was found, where point ended,
+and whether a verbatim region was skipped.  A skippable line already
+scanned from is jumped over by its memoized answer."
+  (let ((found nil)
+        (more t)
+        (crossed nil))
+    (while (and more (not found) (zerop (forward-line -1)))
       (cond
-       ((agl--line-skippable-p) nil)
+       ((agl--line-skippable-p)
+        (let ((memo (cdr (agl--cache-get 'previous (point)))))
+          (when memo
+            (goto-char (nth 1 memo))
+            (setq found (car memo)
+                  more nil
+                  crossed (or crossed (nth 2 memo))))))
        ((agl--opaque-line-p)
         ;; Move to where the region began and keep scanning: its interior is
         ;; verbatim text, and the opener's own line is the code line wanted.
@@ -278,13 +321,64 @@ Return non-nil when such a line was found."
                           (nth 8 (syntax-ppss bol)))))
           (when start
             (goto-char start)
-            (setq agl--crossed-verbatim-region t)
+            (setq crossed t)
             (setq found (save-excursion
                           (skip-chars-backward " \t")
                           (not (bolp))))
             (beginning-of-line))))
        (t (setq found t))))
-    found))
+    (list found (point) crossed)))
+
+(defun agl--goto-previous-code-line ()
+  "Move to the previous line that participates in layout.
+
+Skips blank and comment-only lines, and skips over verbatim regions so a
+`$' verbatim payload or template body never acts as the previous line.
+Return non-nil when such a line was found."
+  (let* ((bol (line-beginning-position))
+         (memo (or (cdr (agl--cache-get 'previous bol))
+                   (let ((scan (agl--scan-previous-code-line)))
+                     (agl--cache-put 'previous bol scan)
+                     scan))))
+    (goto-char (nth 1 memo))
+    (setq agl--crossed-verbatim-region (nth 2 memo))
+    (car memo)))
+
+(defun agl--parent-line ()
+  "Return the start of the code line enclosing the current one, or nil.
+
+That is the nearest code line above indented less than this one.  The walk
+jumps over the lines nested in each line it meets through that line\='s own
+memoized parent, so scanning a long block costs its depth, not its length."
+  (agl--memoized
+   'parent
+   (lambda ()
+     (let ((indent (current-indentation))
+           (parent nil)
+           (more (agl--goto-previous-code-line)))
+       (while (and more (null parent))
+         (if (< (current-indentation) indent)
+             (setq parent (point))
+           (let ((hit (agl--cache-get 'parent (point))))
+             (cond ((null hit) (setq more (agl--goto-previous-code-line)))
+                   ((cdr hit) (goto-char (cdr hit)))
+                   (t (setq more nil))))))
+       parent))))
+
+(defun agl--enclosing-lines ()
+  "Return the starts of the code lines enclosing the current line, innermost first.
+
+These are the previous code line and then its chain of parents: each is
+indented strictly less than the one before it."
+  (save-excursion
+    (beginning-of-line)
+    (let ((lines nil)
+          (line (and (agl--goto-previous-code-line) (point))))
+      (while line
+        (push line lines)
+        (goto-char line)
+        (setq line (agl--parent-line)))
+      (nreverse lines))))
 
 ;; ---------------------------------------------------------------------------
 ;; Indentation computation
@@ -423,24 +517,38 @@ case the two align."
                         (line-beginning-position) (agl--line-code-end)))
        t))
 
+(defun agl--pipe-owner ()
+  "Return `enum\=' or `other\=' for the construct the current `|\=' continues, or nil.
+
+The owner is the nearest line above that is no deeper than the marker and
+is neither a sibling `|\=' at its column nor the closer of a sibling\='s
+bracket.  Deeper lines are the siblings\=' own fields, and are jumped over
+through their parent."
+  (agl--memoized
+   'pipe-owner
+   (lambda ()
+     (let ((column (current-indentation))
+           (owner nil)
+           (more (agl--goto-previous-code-line)))
+       (while (and more (null owner))
+         (let ((indent (current-indentation)))
+           (cond ((> indent column)
+                  (let ((parent (agl--parent-line)))
+                    (if parent (goto-char parent) (setq more nil))))
+                 ((agl--closing-bracket-line-p)
+                  (setq more (agl--goto-previous-code-line)))
+                 ((and (= indent column) (agl--pipe-marker-line-p))
+                  (setq owner (agl--pipe-owner)))
+                 (t (setq owner (if (agl--enum-declaration-line-p) 'enum 'other))))))
+       owner))))
+
 (defun agl--enum-member-line-p ()
   "Return non-nil if the current line\='s `|\=' declares an enum member.
 
 A `|\=' continues an `if\=' or a `case\=' as well, so the construct it
-belongs to settles it: the nearest line above that is no deeper than the
-marker and is neither a sibling `|\=' at its column nor the closer of a
-sibling\='s bracket.  Deeper lines are the siblings\=' own fields."
+belongs to settles it (`agl--pipe-owner\=')."
   (and (agl--pipe-marker-line-p)
-       (save-excursion
-         (let ((column (current-indentation))
-               (owner nil))
-           (while (and (null owner) (agl--goto-previous-code-line))
-             (let ((indent (current-indentation)))
-               (unless (or (> indent column)
-                           (agl--closing-bracket-line-p)
-                           (and (= indent column) (agl--pipe-marker-line-p)))
-                 (setq owner (if (agl--enum-declaration-line-p) 'enum 'other)))))
-           (eq owner 'enum)))))
+       (eq (agl--pipe-owner) 'enum)))
 
 (defun agl--enum-member-column ()
   "Return the column the current line\='s enum member starts at, or nil.
@@ -532,34 +640,50 @@ field and the body\='s level carries over."
       (agl--carried-over-indent)
     (agl--declaration-indent)))
 
-(defun agl--enclosing-region-column (declaration)
-  "Return the column the region enclosing the current line places, or nil.
+(defun agl--enclosing-region-line (declaration)
+  "Return the start of the line anchoring the region enclosing this line, or nil.
 
 The region is found structurally, by walking back over the preceding
 code lines and letting each `end\=' skip the `scope\=' it already closed:
 the enclosing indentation cannot name it, since a region\='s last item may
 itself be a `record\=' or `case\=' header whose own body is deeper.
 
+The anchor is the region\='s `scope\=' header.  With DECLARATION non-nil it
+may instead be a declaration already written at the region\='s level.  The
+walk stops at any line whose own answer is memoized, and the answer at an
+`end\=' is the `scope\=' header it closes."
+  (let ((kind (if declaration 'region-declaration 'region)))
+    (agl--memoized
+     kind
+     (lambda ()
+       (let ((anchor nil)
+             (resume t))
+         (while resume
+           (let ((hit (agl--cache-get kind (point))))
+             (cond (hit (setq anchor (cdr hit) resume nil))
+                   ((not (agl--goto-previous-code-line)) (setq resume nil))
+                   ((agl--scope-closer-line-p)
+                    (let ((header (agl--enclosing-region-line nil)))
+                      (if header (goto-char header) (setq resume nil))))
+                   ((agl--first-word-p "scope") (setq anchor (point) resume nil))
+                   ((and declaration (agl--declaration-line-p)
+                         (not (agl--written-in-member-block-p)))
+                    (setq anchor (point) resume nil)))))
+         anchor)))))
+
+(defun agl--enclosing-region-column (declaration)
+  "Return the column the region enclosing the current line places, or nil.
+
 With DECLARATION nil the answer is the region header\='s own column, which
 is where its `end\=' belongs.  With DECLARATION non-nil it is where the
-region\='s items belong, so a header reports one level in and the walk
-also stops at a declaration already written at that level."
-  (save-excursion
-    (beginning-of-line)
-    (let ((depth 0)
-          (column nil))
-      (while (and (null column) (agl--goto-previous-code-line))
-        (cond ((agl--scope-closer-line-p) (setq depth (1+ depth)))
-              ((agl--first-word-p "scope")
-               (if (> depth 0)
-                   (setq depth (1- depth))
-                 (setq column (if declaration
-                                  (+ (current-indentation) agl-indent-offset)
-                                (current-indentation)))))
-              ((and declaration (zerop depth) (agl--declaration-line-p)
-                    (not (agl--written-in-member-block-p)))
-               (setq column (current-indentation)))))
-      column)))
+region\='s items belong, so a header reports one level in and a declaration
+already written at that level reports its own column."
+  (let ((anchor (agl--enclosing-region-line declaration)))
+    (when anchor
+      (save-excursion
+        (goto-char anchor)
+        (+ (current-indentation)
+           (if (and declaration (agl--first-word-p "scope")) agl-indent-offset 0))))))
 
 (defun agl--scope-closer-indent ()
   "Return the column this line\='s `end\=' should sit at.
@@ -581,27 +705,33 @@ at that region header\='s own column."
          (not (string-match-p agl--instance-value-re code))
          (agl--opens-block-p))))
 
+(defun agl--member-block-of-line ()
+  "Return (COLUMN . TRAIT-P) for the member block this line heads or lies in.
+
+Nil when no trait or instance block encloses it.  The header is the
+nearest line, this one included, indented less than every line between it
+and here, so the walk follows the chain of enclosing lines."
+  (agl--memoized
+   'member-block
+   (lambda ()
+     (cond ((agl--member-header-line-p)
+            (cons (+ (current-indentation) agl-indent-offset) (agl--first-word-p "trait")))
+           ((zerop (current-indentation)) nil)
+           (t (let ((parent (agl--parent-line)))
+                (when parent
+                  (goto-char parent)
+                  (agl--member-block-of-line))))))))
+
 (defun agl--member-block ()
   "Return (COLUMN . TRAIT-P) for the trait or instance block above, or nil.
 
 COLUMN is where the block\='s members sit and TRAIT-P tells a trait from an
 instance.  The previous code line is either the header or lies inside
-its block, at any depth, so the header is the nearest line above that is
-indented less than every line between it and here."
+its block, at any depth."
   (save-excursion
     (beginning-of-line)
     (when (agl--goto-previous-code-line)
-      (let ((limit (1+ (current-indentation)))
-            (block nil)
-            (more t))
-        (while more
-          (when (< (current-indentation) limit)
-            (setq limit (current-indentation))
-            (when (agl--member-header-line-p)
-              (setq block (cons (+ limit agl-indent-offset)
-                                (agl--first-word-p "trait")))))
-          (setq more (and (null block) (> limit 0) (agl--goto-previous-code-line))))
-        block))))
+      (agl--member-block-of-line))))
 
 (defun agl--member-block-column-of-line ()
   "Return the column of the trait or instance block the current line is a member of.
@@ -699,18 +829,15 @@ nested inside the one being continued."
   (let* ((entry (cdr (assoc marker agl--marker-opener-alist)))
          (openers (car entry))
          (siblings (cadr entry))
-         (limit nil)
+         (lines (agl--enclosing-lines))
          (sibling nil)
          (column nil))
     (save-excursion
-      (beginning-of-line)
-      (while (and (null column) (agl--goto-previous-code-line))
-        (let ((indent (current-indentation))
-              (word (agl--line-first-word)))
-          (when (or (null limit) (< indent limit))
-            (setq limit indent)
-            (cond ((member word openers) (setq column indent))
-                  ((member word siblings) (setq sibling indent)))))))
+      (while (and lines (null column))
+        (goto-char (pop lines))
+        (let ((word (agl--line-first-word)))
+          (cond ((member word openers) (setq column (current-indentation)))
+                ((member word siblings) (setq sibling (current-indentation)))))))
     (or column sibling)))
 
 (defun agl--positional-owner (pipe)
@@ -732,14 +859,12 @@ not."
        ((and pipe (agl--pipe-marker-line-p)) (cons (current-indentation) nil))
        ((agl--opens-block-p) (cons (current-indentation) t))
        (t
-        (let ((previous (current-indentation))
-              (owner nil))
-          (while (and (not owner) (agl--goto-previous-code-line))
-            (when (< (current-indentation) previous)
-              (setq owner (if (and pipe (agl--pipe-marker-line-p))
-                              (cons (current-indentation) nil)
-                            (cons (current-indentation) (agl--opens-block-p))))))
-          (or owner (cons 0 nil))))))))
+        (let ((parent (agl--parent-line)))
+          (if (null parent)
+              (cons 0 nil)
+            (goto-char parent)
+            (cons (current-indentation)
+                  (if (and pipe (agl--pipe-marker-line-p)) nil (agl--opens-block-p))))))))))
 
 (defun agl--branch-marker-indent ()
   "Return the column the current line's branch marker should sit at.
@@ -872,16 +997,8 @@ language takes each body\='s level from that body\='s first line, so a body
 may be indented by more than `agl-indent-offset\=' and the enclosing
 levels cannot be derived arithmetically from it."
   (save-excursion
-    (beginning-of-line)
-    (let ((levels nil)
-          (deepest nil))
-      (while (and (or (null deepest) (> deepest 0))
-                  (agl--goto-previous-code-line))
-        (let ((column (current-indentation)))
-          (when (or (null deepest) (< column deepest))
-            (setq deepest column)
-            (push column levels))))
-      (nreverse levels))))
+    (mapcar (lambda (line) (goto-char line) (current-indentation))
+            (agl--enclosing-lines))))
 
 (defun agl--trait-signature-body-column ()
   "Return the column a suite body would take under the trait member above, or nil."
@@ -1067,7 +1184,8 @@ END is tracked with a marker because re-indenting a line changes how
 long it is: shortening one moves every later position, and a fixed END
 would then sit past the end of the buffer, leaving the walk unable to
 reach it."
-  (let ((limit (copy-marker end)))
+  (let ((limit (copy-marker end))
+        (agl--scan-cache (make-hash-table)))
     (save-excursion
       (goto-char start)
       (beginning-of-line)

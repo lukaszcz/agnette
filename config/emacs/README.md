@@ -93,7 +93,9 @@ final prompt appear. REPL input is highlighted like source buffers.
 - Indentation does not guess: `TAB` cycles through the levels a line could legally take —
   the columns of enclosing lines, not multiples of `agl-indent-offset` — and
   `indent-region` keeps a line already at a valid level. `RET` indents the new line but
-  never re-indents the one it ends.
+  never re-indents the one it ends. `indent-region` memoizes the structural scans (block
+  nesting, trait/instance member blocks, scope regions, enum owners) for the duration of the
+  call, so its cost grows linearly with the region; a single `TAB` rescans without a cache.
 - Where the grammar fixes a line's level, that level wins: module items return to their
   enclosing root or scope region; `until`, `done`, `catch`, `finally`, and `else` align
   with their header; a closing bracket aligns with its opening line; enum member fields
