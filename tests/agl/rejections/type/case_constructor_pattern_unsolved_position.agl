@@ -1,0 +1,7 @@
+record Box[T]
+  v: T
+
+def pick[T](xs: array[T]) -> Box[T] = Box(xs[0])
+
+program def main() -> unit =
+  case pick([]) of | Box(Box(v)) => print "a"

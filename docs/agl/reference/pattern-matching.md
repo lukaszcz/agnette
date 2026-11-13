@@ -95,6 +95,12 @@ Restrictions:
   type is a type parameter `T` (bare, or a field typed `T`) never admits a
   literal pattern, constrained or not ([Constraint
   blocks](generics.md#constraint-blocks)).
+- A scrutinee whose type is known only in part, such as `Box[T]` with `T` not
+  yet determined, binds the unknown part through any binder, wildcard or `as`
+  name, leaving its type to the context (see [expected
+  types](expressions.md#expected-type-propagation)). A literal or constructor pattern
+  meeting an unknown part needs its type: a builtin default applies as for any
+  value whose type is needed, else the part needs an annotation.
 
 ### Constructor patterns
 

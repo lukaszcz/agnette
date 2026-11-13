@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {
+      "name": "binders_solve_from_expected_type",
+      "agents": {"ask": ["7", "[1, 2]", "\"s\"", "plain", "hit"]},
+      "expect": {"calls": {"ask": 5}, "stdout": "true\n[1, 2]\n\"s\"\nplain\n1\n"}
+    }
+  ]
+}

@@ -738,6 +738,8 @@ class _InferenceRegion:
         default_factory=list
     )
     operator_values: list[tuple[OperatorRef, FunctionType]] = field(default_factory=list)
+    binding_types: dict[int, Type] = field(default_factory=dict)
+    """Pattern binders typed with solver-owned parts, published zonked at region close."""
 
 
 class _CandidateEvidenceError(AglTypeError):
@@ -2477,9 +2479,16 @@ class _Checker:
                     node_id: tuple(region.engine.zonk(param_type) for param_type in param_types)
                     for node_id, param_types in region.function_call_param_types.items()
                 }
+                final_binding_types = {
+                    node_id: region.engine.zonk(binding_type)
+                    for node_id, binding_type in region.binding_types.items()
+                }
+                for node_id, binding_type in final_binding_types.items():
+                    self._env.set_binding_type(node_id, binding_type)
                 if self_validation_enabled():
                     region.engine.assert_no_inference_vars(
                         (
+                            *final_binding_types.values(),
                             *final_node_types.values(),
                             *(t for ts in final_param_types.values() for t in ts),
                         )
@@ -4921,16 +4930,13 @@ class _Checker:
     # --- case ---
 
     def _check_case(self, node: Case, *, expected: Type | None) -> Type:
-        subj_type = self._settle_defaults_within(self._check_expr(node.subject, expected=None))
+        # Only a scrutinee of unknown head is settled up front; unsolved parts below a
+        # known head are judged where a pattern node meets them (``_bind_pattern_types``).
+        subj_type = self._known_operand_type(self._check_expr(node.subject, expected=None))
         if isinstance(subj_type, TraitType):
             raise AglTypeError(
                 f"Cannot match on a value of trait type '{subj_type!r}'.", span=node.subject.span
             )
-        # A candidate pass cannot judge a pattern node against a type that is
-        # still being inferred (see ``_bind_pattern_types``); elsewhere a
-        # pending type argument covering the scrutinee is the diagnostic.
-        if not self._candidate_defers(subj_type):
-            self._active_inference_engine().check_requirements(subj_type)
         subject_provenance = self._inferred_return_provenance_for_exprs((node.subject,))
         branch_types: list[Type] = []
         for branch in node.branches:
@@ -6898,6 +6904,11 @@ class _Checker:
     ) -> None:
         """Type and finally classify one pattern at its matched occurrence.
 
+        A binder or wildcard binds whatever type it meets, solved or not. A literal or
+        constructor pattern needs the shape: at a bare unresolved variable it takes the
+        builtin default or reports the pending requirement
+        (``_known_operand_type``).
+
         In a candidate pass, a node whose *subj_type* is still a bare unresolved
         variable cannot be judged: its literal is only checked, its constructor
         pattern binds every subpattern at a fresh unknown type, and a bare name
@@ -6915,6 +6926,7 @@ class _Checker:
             lit_type = self._check_expr(pattern.literal, expected=None)
             if unknown:
                 return
+            subj_type = self._known_operand_type(subj_type)
             if not comparable_shape(lit_type, subj_type, self._env.type_table):
                 raise AglTypeError(
                     f"Literal pattern of type '{lit_type!r}' is incompatible with "
@@ -6952,6 +6964,7 @@ class _Checker:
         if unknown:
             self._bind_unknown_constructor_pattern(pattern, candidate_provenance)
             return
+        subj_type = self._known_operand_type(subj_type)
 
         owner_type, fields, context_desc, constructor_ref = (
             self._resolve_nominal_pattern_constructor(pattern, subj_type)
@@ -6989,6 +7002,8 @@ class _Checker:
     ) -> None:
         """Bind a pattern binder at *node_id* to *typ* and classify it as a binder."""
         self._env.set_binding_type(node_id, typ)
+        if self._candidate is None and contains_inference_var(typ):
+            self._active_region().binding_types[node_id] = typ
         self._set_inferred_return_binding_provenance(node_id, candidate_provenance or set())
         self._record_pattern_classification(node_id, None)
 
@@ -7405,15 +7420,19 @@ class _Checker:
         Whether the name is a constructor of the field's own type is unknowable
         while a candidate pass has no type for the field: the name then is the
         field binder when it equals the field name, otherwise a visible nullary
-        constructor if there is one, otherwise a binder.
+        constructor if there is one, otherwise a binder. Outside a candidate pass, a
+        name that is such a constructor needs the field's shape
+        (``_known_operand_type``).
         """
-        if self._is_unresolved_candidate_var(field_type):
+        if isinstance(self._active_inference_engine().zonk(field_type), InferenceVarType):
             selected = self._visible_nullary_constructor(pattern)
-            if pattern.name != field_name and selected is not None:
-                self._record_pattern_classification(pattern.node_id, selected)
-            else:
+            if pattern.name == field_name or selected is None:
                 self._bind_pattern_name(pattern.node_id, field_type, candidate_provenance)
-            return
+                return
+            if self._candidate is not None:
+                self._record_pattern_classification(pattern.node_id, selected)
+                return
+            field_type = self._known_operand_type(field_type)
         selected = self._candidate_for_field_type(pattern, field_type)
         if pattern.name == field_name:
             if selected is not None:

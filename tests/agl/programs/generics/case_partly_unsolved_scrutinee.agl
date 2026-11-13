@@ -1,0 +1,21 @@
+# A `case` over a scrutinee whose head is known but whose argument is still unsolved
+# judges its patterns node by node: binders at the unsolved position bind it, and the
+# branch result's expected type solves it.
+record Box[T]
+  v: T
+
+def box[T](x: T) -> Box[T] = Box(x)
+
+def some[T](x: T) -> Option[T] = Some(x)
+
+program def main() -> unit =
+  let k: json = case box(ask("q")) of | Box(v) => v
+  print((k as? int).is-some())
+  let n: json = case some(box(ask("r"))) of | Some(Box(v)) => v | None => null
+  print n
+  let a: json = case box(ask("s")) of | Box(v) as whole => whole.v
+  print a
+  let t = case box(ask("u")) of | Box(v) => v
+  print t
+  let l = case box(ask("w")) of | Box("hit") => 1 | _ => 0
+  print l
