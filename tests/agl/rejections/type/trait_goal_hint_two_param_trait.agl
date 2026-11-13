@@ -1,0 +1,11 @@
+trait Convert[A, B]
+  def convert(self) -> B
+
+enum Shape = Circle(r: int) | Square(s: int)
+
+instance Convert[int, Shape]
+  def convert(self) = Circle(r = self)
+
+def widen[B, A]{Convert[A, B]}(a: A, b: B) -> B = a.convert()
+
+def main() -> Shape = widen(1, Circle(r = 2))

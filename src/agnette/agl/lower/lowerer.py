@@ -213,6 +213,7 @@ from agnette.agl.semantics.types import (
     TraitType,
     Type,
     TypeVarType,
+    runtime_label,
 )
 from agnette.agl.semantics.values import BoolValue
 from agnette.agl.syntax.nodes import (
@@ -323,7 +324,7 @@ _HOST_CONSTANT_LOCATION = Location(
 
 def _signature_labels(sig: FunctionSignature) -> tuple[tuple[str, ...], str]:
     """Return the descriptor display labels of *sig*'s parameters and result."""
-    return tuple(repr(spec.type) for spec in sig.params), repr(sig.result)
+    return tuple(runtime_label(spec.type) for spec in sig.params), runtime_label(sig.result)
 
 
 def _host_constant_ir(value: ReservedFieldDefault) -> IrExpr:
@@ -1610,7 +1611,7 @@ class _Lowerer:
             (),
             body,
             param_labels=(),
-            result_label=repr(instance.head),
+            result_label=runtime_label(instance.head),
         )
         return IrBind(
             location=loc,
@@ -1808,8 +1809,8 @@ class _Lowerer:
             module_id=self._module_id,
             params=tuple(ir_params),
             impl=IrFunctionBody(body=body_ir, evidence_count=len(evidence)),
-            param_labels=tuple(repr(param_type) for param_type in fn_type.params),
-            result_label=repr(fn_type.result),
+            param_labels=tuple(runtime_label(param_type) for param_type in fn_type.params),
+            result_label=runtime_label(fn_type.result),
         )
         self._link.functions[fn_id] = desc
 
@@ -2105,8 +2106,8 @@ class _Lowerer:
                         nominals=self._downcast_accepted_nominals(source_type, spec.target_type),
                         value=inner,
                         test_only=test_only,
-                        source_label=repr(source_type),
-                        target_label=repr(spec.target_type),
+                        source_label=runtime_label(source_type),
+                        target_label=runtime_label(spec.target_type),
                     )
                 return self._lower_conversion(
                     inner,
@@ -4097,8 +4098,8 @@ class _Lowerer:
             module_id=self._module_id,
             params=params,
             impl=IrFunctionBody(body=body, evidence_count=evidence_count),
-            param_labels=tuple(repr(param_type) for param_type in partial_type.params),
-            result_label=repr(partial_type.result),
+            param_labels=tuple(runtime_label(param_type) for param_type in partial_type.params),
+            result_label=runtime_label(partial_type.result),
         )
         return IrMakeClosure(location=self._loc(span), function_id=fn_id, captures=captures)
 

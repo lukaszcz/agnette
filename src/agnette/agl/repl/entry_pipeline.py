@@ -258,104 +258,108 @@ class EntryPipeline:
         """
         from agnette.agl.lexer import tab_warning_collector
 
-        resolutions: dict[ModuleId, ResolvedModule] = {}
-        # Newly loaded modules are lexed here, so their TAB advisories are collected here.
-        with tab_warning_collector() as load_tab_sink:
-            try:
-                loaded = self.load_and_check_program(
-                    pipeline_program=pipeline_program,
-                    next_start_id=next_start_id,
-                    spaced_qualifiers=spaced_qualifiers,
-                    source_text=text,
-                    resolutions=resolutions,
+        # Checking and its diagnostics spell superseded declarations apart; lowering and
+        # evaluation, which follow, never do.
+        with self._ctx.spelling_superseded_apart():
+            resolutions: dict[ModuleId, ResolvedModule] = {}
+            # Newly loaded modules are lexed here, so their TAB advisories are collected here.
+            with tab_warning_collector() as load_tab_sink:
+                try:
+                    loaded = self.load_and_check_program(
+                        pipeline_program=pipeline_program,
+                        next_start_id=next_start_id,
+                        spaced_qualifiers=spaced_qualifiers,
+                        source_text=text,
+                        resolutions=resolutions,
+                    )
+                except AglError as exc:
+                    return self._ctx._fail_static_governed(
+                        exc,
+                        [*tab_warnings, *load_tab_sink],
+                        resolutions.values(),
+                        scope_failed=ENTRY_ID not in resolutions,
+                    )
+
+            resolved_program = loaded.resolved_program
+            checked_program = loaded.checked_program
+            new_modules = loaded.new_modules
+            module_adjacency = loaded.module_adjacency
+            new_next_id = loaded.new_next_id
+            entry_imports = loaded.entry_imports
+            entry_uses = loaded.entry_uses
+            raw_param_values = loaded.raw_param_values
+            retired_member_scopes = loaded.retired_member_scopes
+            entry_cm = checked_program.modules[checked_program.entry_id]
+
+            # Collect warnings from all passes, then apply the session's warning policy. A
+            # session-cached library module was reported when it first loaded, so only the
+            # entry's and the newly loaded modules' checker warnings are raised again.
+            checker_warnings = [
+                warning
+                for module_id, module in checked_program.modules.items()
+                if module_id == checked_program.entry_id or module_id in new_modules
+                for warning in module.warnings
+            ]
+            outcome = self._ctx._govern_warnings(
+                [
+                    *tab_warnings,
+                    *load_tab_sink,
+                    *unused_module_doc_warnings(orig_program),
+                    *checker_warnings,
+                ],
+                resolved_program.modules.values(),
+                scope_complete=True,
+            )
+            warnings: list[Diagnostic] = list(outcome.reported)
+            if outcome.denied:
+                return self._ctx._fail(list(outcome.denied), warnings)
+
+            downgrade = _hashability_downgrade(
+                self._ctx._type_env.type_table, entry_cm.type_env.type_table
+            )
+            if downgrade is not None:
+                message = (
+                    f"This entry would make previously Hashable type '{downgrade.name}' "
+                    "non-Hashable."
                 )
-            except AglError as exc:
-                return self._ctx._fail_static_governed(
-                    exc,
-                    [*tab_warnings, *load_tab_sink],
-                    resolutions.values(),
-                    scope_failed=ENTRY_ID not in resolutions,
+                span = _extending_declaration_span(
+                    self._ctx._type_env.type_table,
+                    entry_cm.type_env.type_table,
+                    downgrade,
+                    resolved_program.modules[ENTRY_ID].source,
                 )
+                return self._ctx._fail([diagnostic_from_span(message, span)], warnings)
 
-        resolved_program = loaded.resolved_program
-        checked_program = loaded.checked_program
-        new_modules = loaded.new_modules
-        module_adjacency = loaded.module_adjacency
-        new_next_id = loaded.new_next_id
-        entry_imports = loaded.entry_imports
-        entry_uses = loaded.entry_uses
-        raw_param_values = loaded.raw_param_values
-        retired_member_scopes = loaded.retired_member_scopes
-        entry_cm = checked_program.modules[checked_program.entry_id]
-
-        # Collect warnings from all passes, then apply the session's warning policy. A
-        # session-cached library module was reported when it first loaded, so only the
-        # entry's and the newly loaded modules' checker warnings are raised again.
-        checker_warnings = [
-            warning
-            for module_id, module in checked_program.modules.items()
-            if module_id == checked_program.entry_id or module_id in new_modules
-            for warning in module.warnings
-        ]
-        outcome = self._ctx._govern_warnings(
-            [
-                *tab_warnings,
-                *load_tab_sink,
-                *unused_module_doc_warnings(orig_program),
-                *checker_warnings,
-            ],
-            resolved_program.modules.values(),
-            scope_complete=True,
-        )
-        warnings: list[Diagnostic] = list(outcome.reported)
-        if outcome.denied:
-            return self._ctx._fail(list(outcome.denied), warnings)
-
-        downgrade = _hashability_downgrade(
-            self._ctx._type_env.type_table, entry_cm.type_env.type_table
-        )
-        if downgrade is not None:
-            message = (
-                f"This entry would make previously Hashable type '{downgrade.name}' non-Hashable."
+            from agnette.agl.matchcompile import (
+                diagnostics_from_match_issues,
+                match_issue_error,
             )
-            span = _extending_declaration_span(
-                self._ctx._type_env.type_table,
-                entry_cm.type_env.type_table,
-                downgrade,
-                resolved_program.modules[ENTRY_ID].source,
-            )
-            return self._ctx._fail([diagnostic_from_span(message, span)], warnings)
+            from agnette.agl.pipeline import compile_retained_matches
 
-        from agnette.agl.matchcompile import (
-            diagnostics_from_match_issues,
-            match_issue_error,
-        )
-        from agnette.agl.pipeline import compile_retained_matches
-
-        match_result = compile_retained_matches(
-            checked_program, resolved_program.graph, self._ctx._last_match_compilation
-        )
-        if match_result.compiled is None:
-            # Match compilation reports structured issues, not a raised
-            # ``AglError``; the first (already deterministically ordered)
-            # issue's own real static error stands in for the entry's
-            # failure, while every issue is still reported as a diagnostic.
-            match_diagnostics = list(
-                diagnostics_from_match_issues(match_result.issues, resolved_program.speller)
+            match_result = compile_retained_matches(
+                checked_program, resolved_program.graph, self._ctx._last_match_compilation
             )
-            return self._ctx._fail(
-                match_diagnostics,
-                warnings,
-                failure=match_issue_error(match_result.issues[0], resolved_program.speller),
-            )
-        compiled = match_result.compiled
-        # Retained for the next entry: its library modules are the same checked
-        # objects, so their compiled sites carry over on identity alone.
-        self._ctx._last_match_compilation = compiled
+            if match_result.compiled is None:
+                # Match compilation reports structured issues, not a raised
+                # ``AglError``; the first (already deterministically ordered)
+                # issue's own real static error stands in for the entry's
+                # failure, while every issue is still reported as a diagnostic.
+                match_diagnostics = list(
+                    diagnostics_from_match_issues(match_result.issues, resolved_program.speller)
+                )
+                return self._ctx._fail(
+                    match_diagnostics,
+                    warnings,
+                    failure=match_issue_error(match_result.issues[0], resolved_program.speller),
+                )
+            compiled = match_result.compiled
+            # Retained for the next entry: its library modules are the same checked
+            # objects, so their compiled sites carry over on identity alone.
+            self._ctx._last_match_compilation = compiled
 
-        checked = self._checked_program_from_module(entry_cm)
-        if check_only:
-            return self._ctx._build_check_only_result(orig_program, checked, warnings)
+            checked = self._checked_program_from_module(entry_cm)
+            if check_only:
+                return self._ctx._build_check_only_result(orig_program, checked, warnings)
 
         return self._evaluate_ir_program(
             text=text,

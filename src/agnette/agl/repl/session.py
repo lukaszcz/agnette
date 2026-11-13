@@ -21,6 +21,7 @@ from __future__ import annotations
 import uuid
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from threading import Lock
 from typing import TYPE_CHECKING, NamedTuple, cast
@@ -28,6 +29,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 from agnette.agl.diagnostics import AglError, Diagnostic, HiddenMemberError
 from agnette.agl.lexer.positions import LineIndex, entry_padding, tab_position
 from agnette.agl.lexer.tokens import LAYOUT_TOKENS
+from agnette.agl.modules.ids import diagnostic_spelling
 from agnette.agl.repl.entry import (
     REPL_LABEL,
     EntryKind,
@@ -994,6 +996,14 @@ class ReplSession:
         result = self._eval_entry(text, check_only=check_only, source=source, lexed=lexed)
         return relocate(result, self._place, unplaced=REPL_LABEL)
 
+    def spelling_superseded_apart(self) -> AbstractContextManager[None]:
+        """Spell the session's superseded declarations apart in the diagnostics and displays inside.
+
+        Checking takes the labels from the declarations an entry sees, which its own
+        redeclarations supersede (``check_program``).
+        """
+        return diagnostic_spelling(self._type_env.type_table.spelling_labels)
+
     def _next_entry_source(self) -> "SourceId":
         """The source identity :meth:`_begin_entry` gives the next entry."""
         from agnette.agl.syntax.spans import SourceId
@@ -1055,12 +1065,17 @@ class ReplSession:
         # Whatever the verdict, the next ``info_of`` reopens the library image afresh.
         self._open_failure = ()
         if result.failure is not None and lexed is not None:
-            result = (
-                self._try_type_entry(
-                    text, next_id=next_id, value_failure=result.failure, source=source, lexed=lexed
+            with self.spelling_superseded_apart():
+                result = (
+                    self._try_type_entry(
+                        text,
+                        next_id=next_id,
+                        value_failure=result.failure,
+                        source=source,
+                        lexed=lexed,
+                    )
+                    or result
                 )
-                or result
-            )
         result.warnings[:0] = self._pending_bootstrap_warnings
         self._pending_bootstrap_warnings.clear()
         return result
@@ -2094,21 +2109,23 @@ class ReplSession:
             raise AglError(
                 "':type' expects a single expression, not a binding, declaration, or statement."
             )
-        resolved_program, checked_program = self._entry_pipeline.resolve_and_check_program(
-            program, next_node_id, source_text=text, spaced_qualifiers=spaced_qualifiers
-        )
-        checked = checked_program.modules[checked_program.entry_id]
         from agnette.agl.matchcompile import match_issue_error
         from agnette.agl.pipeline import compile_retained_matches
-
-        match_result = compile_retained_matches(
-            checked_program, resolved_program.graph, self._last_match_compilation
-        )
-        if match_result.compiled is None:
-            raise match_issue_error(match_result.issues[0], resolved_program.speller)
-        # The resolved program holds the expression with its operator chains grouped.
-        typ = checked.node_types[checked.resolved.program.body.items[-1].node_id]
         from agnette.agl.repl.type_display import format_type_for_repl
+
+        with self.spelling_superseded_apart():
+            resolved_program, checked_program = self._entry_pipeline.resolve_and_check_program(
+                program, next_node_id, source_text=text, spaced_qualifiers=spaced_qualifiers
+            )
+            checked = checked_program.modules[checked_program.entry_id]
+            match_result = compile_retained_matches(
+                checked_program, resolved_program.graph, self._last_match_compilation
+            )
+            if match_result.compiled is None:
+                raise match_issue_error(match_result.issues[0], resolved_program.speller)
+            # The resolved program holds the expression with its operator chains grouped.
+            typ = checked.node_types[checked.resolved.program.body.items[-1].node_id]
+            shown = format_type_for_repl(typ, checked.type_env.type_table, self._base_spelling)
 
         outcome = self._govern_warnings(
             [*tab_sink, *unused_module_doc_warnings(program)],
@@ -2118,7 +2135,6 @@ class ReplSession:
         if outcome.denied:
             raise DiagnosedError(outcome.denied)
         self._open_failure = ()
-        shown = format_type_for_repl(typ, checked.type_env.type_table, self._base_spelling)
         if warnings is not None:
             warnings.extend(outcome.reported)
         return shown
@@ -2175,7 +2191,8 @@ class ReplSession:
         if not name or any(not part for part in parts):
             return None
         try:
-            return self._info_of_parsed(name, parts)
+            with self.spelling_superseded_apart():
+                return self._info_of_parsed(name, parts)
         finally:
             self._info_probe = None
 

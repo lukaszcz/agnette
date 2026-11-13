@@ -87,7 +87,7 @@ from agnette.agl.ir.reserved_nominals import (
 )
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
 from agnette.agl.ir.wire_casts import WireCast, WireTarget, wire_cast
-from agnette.agl.modules.ids import RESERVED_ID, ModuleId
+from agnette.agl.modules.ids import RESERVED_ID, ModuleId, NominalLabels
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
 from agnette.agl.semantics.types import (
@@ -119,9 +119,10 @@ from agnette.agl.semantics.types import (
     free_type_vars,
     is_assignable,
     is_scalar_json_shaped,
+    iter_type,
     match_nominal_owner_template,
     match_type_template,
-    spells_bare,
+    spell_nominal,
     standard_option_type,
     standard_optional_type,
     substitute,
@@ -582,6 +583,11 @@ class TypeDef:
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
 
+    @property
+    def declaration_key(self) -> DeclKey:
+        """The name path this declaration claims."""
+        return self.module_id, self.scope_path, self.name
+
     def record_handle(self, type_args: tuple[Type, ...] = ()) -> RecordType:
         """Return the ``RecordType`` handle naming this record ``TypeDef``."""
         return RecordType(
@@ -718,6 +724,10 @@ class TypeTable:
         # path like ``_name_index``.
         self._traits: dict[DeclId, TraitDef] = {}
         self._trait_name_index: dict[DeclKey, DeclId] = {}
+        # Name path -> the identities of every declaration registered under it, oldest first
+        # (types and traits apart): a superseded declaration's position numbers its label.
+        self._type_generations: dict[DeclKey, list[DeclId]] = {}
+        self._trait_generations: dict[DeclKey, list[DeclId]] = {}
         # The declaration of each builtin trait, by host trait.
         self._builtin_trait_ids: dict[BuiltinTrait, DeclId] = {}
         # Instances by the identity of the trait they provide, then by their own.
@@ -815,6 +825,10 @@ class TypeTable:
         result._orphaned = self._orphaned.copy()
         result._traits = self._traits.copy()
         result._trait_name_index = self._trait_name_index.copy()
+        result._type_generations = {key: ids.copy() for key, ids in self._type_generations.items()}
+        result._trait_generations = {
+            key: ids.copy() for key, ids in self._trait_generations.items()
+        }
         result._builtin_trait_ids = self._builtin_trait_ids.copy()
         result._instances = {trait: found.copy() for trait, found in self._instances.items()}
         result._instances_by_decl = self._instances_by_decl.copy()
@@ -943,9 +957,10 @@ class TypeTable:
             )
         decl_id = typedef.decl_node_id
         existing = self._defs.get(decl_id)
-        self._name_index[(typedef.module_id, typedef.scope_path, typedef.name)] = decl_id
+        self._name_index[typedef.declaration_key] = decl_id
         if existing is None:
             self._defs[decl_id] = typedef
+            self._type_generations.setdefault(typedef.declaration_key, []).append(decl_id)
             self._note_inline_member_record(typedef)
             if typedef.kind == "enum":
                 member_path = (*typedef.scope_path, typedef.name)
@@ -1006,6 +1021,8 @@ class TypeTable:
         Registering the identity again replaces the declaration: a shell first, then the
         same trait with its supertraits, then with its members.
         """
+        if trait.decl_node_id not in self._traits:
+            self._trait_generations.setdefault(trait.declaration_key, []).append(trait.decl_node_id)
         self._traits[trait.decl_node_id] = trait
         self._trait_name_index[trait.declaration_key] = trait.decl_node_id
         if trait.builtin is not None:
@@ -1179,7 +1196,7 @@ class TypeTable:
         """
         typedef = self._defs[decl_id]
         self._orphaned.add(decl_id)
-        key = (typedef.module_id, typedef.scope_path, typedef.name)
+        key = typedef.declaration_key
         if self._name_index.get(key) == decl_id:
             del self._name_index[key]
         self._invalidate_cache_for(decl_id)
@@ -1195,7 +1212,7 @@ class TypeTable:
         what :meth:`get` resolves their shared name path to any more, so
         this returns ``False`` for both.
         """
-        key = (typedef.module_id, typedef.scope_path, typedef.name)
+        key = typedef.declaration_key
         return self._name_index.get(key) == typedef.decl_node_id
 
     def supersession_label(self, decl_id: DeclId) -> str:
@@ -1203,21 +1220,63 @@ class TypeTable:
 
         ``n`` counts the declarations registered under that path (of one kind: types or
         traits), oldest first, so each earlier declaration of a redeclared name spells apart
-        from the current one and from the others.
+        from the current one and from the others. An identity this table does not declare
+        (a host-reserved one) is never superseded.
         """
-        for index, declared in (
-            (
-                self._name_index,
-                {i: (t.module_id, t.scope_path, t.name) for i, t in self._defs.items()},
-            ),
-            (self._trait_name_index, {i: t.declaration_key for i, t in self._traits.items()}),
-        ):
-            key = declared.get(decl_id)
-            if key is not None:
-                if index.get(key) == decl_id:
-                    return ""
-                return f"#{[i for i, k in declared.items() if k == key].index(decl_id) + 1}"
+        typedef = self._defs.get(decl_id)
+        if typedef is not None:
+            return self._generation_label(
+                self._name_index, self._type_generations, typedef.declaration_key, decl_id
+            )
+        trait = self._traits.get(decl_id)
+        if trait is not None:
+            return self._generation_label(
+                self._trait_name_index, self._trait_generations, trait.declaration_key, decl_id
+            )
         return ""
+
+    @staticmethod
+    def _generation_label(
+        index: Mapping[DeclKey, DeclId],
+        generations: Mapping[DeclKey, list[DeclId]],
+        key: DeclKey,
+        decl_id: DeclId,
+    ) -> str:
+        if index.get(key) == decl_id:
+            return ""
+        return f"#{generations[key].index(decl_id) + 1}"
+
+    def spelling_labels(self, decl_id: DeclId) -> NominalLabels:
+        """Return the labels marking declaration *decl_id* in a spelling.
+
+        See :class:`~agnette.agl.modules.ids.NominalLabels`. An inline member record is named
+        through its enum, so the label of a superseded enum marks the enum's segment and the
+        record's own name stays unmarked.
+        """
+        typedef = self._defs.get(decl_id)
+        if typedef is not None and typedef.is_inline_enum_member:
+            owner = (typedef.module_id, typedef.scope_path)
+            for enum_def in self._enum_defs_owning_id(decl_id):
+                if (enum_def.module_id, (*enum_def.scope_path, enum_def.name)) == owner:
+                    return NominalLabels(owner=self.supersession_label(enum_def.decl_node_id))
+        return NominalLabels(name=self.supersession_label(decl_id))
+
+    def is_nameable(self, typ: Type) -> bool:
+        """Return whether source can write *typ*: nothing in it is unknown or superseded."""
+        for part in iter_type(typ):
+            if isinstance(part, InferenceVarType):
+                return False
+            if isinstance(part, (RecordType, EnumType, ExceptionType)):
+                typedef = self._defs.get(part.decl_id)
+                if typedef is not None and not self.is_current(typedef):
+                    return False
+            elif isinstance(part, TraitType):
+                trait = self._traits.get(part.decl_id)
+                if trait is not None and self._trait_name_index.get(trait.declaration_key) != (
+                    trait.decl_node_id
+                ):
+                    return False
+        return True
 
     @staticmethod
     def _method_sort_key(method: MethodDef) -> tuple[tuple[str, ...], tuple[str, ...], str]:
@@ -2762,12 +2821,17 @@ class TypeTable:
         for decl_id, typedef in other._defs.items():
             if self._defs.get(decl_id) == typedef:
                 continue
+            if decl_id not in self._defs:
+                self._type_generations.setdefault(typedef.declaration_key, []).append(decl_id)
             self._defs[decl_id] = typedef
             self._note_inline_member_record(typedef)
             self._forget_methods_of(decl_id)
             self._invalidate_cache_for(decl_id)
         for name_key, decl_id in other._name_index.items():
             self._name_index[name_key] = decl_id
+        for trait_id, trait in other._traits.items():
+            if trait_id not in self._traits:
+                self._trait_generations.setdefault(trait.declaration_key, []).append(trait_id)
         self._traits.update(other._traits)
         self._trait_name_index.update(other._trait_name_index)
         self._builtin_trait_ids.update(other._builtin_trait_ids)
@@ -2818,18 +2882,9 @@ def decl_id_sort_key(
 def qualified_decl_name(typedef: TypeDef | TraitDef) -> str:
     """Return *typedef*'s user-facing name, module-qualified where a reader needs it.
 
-    Bare names from an imported module can otherwise be ambiguous; the
-    ``module::name`` convention matches ``RecordType``/``EnumType``'s own
-    ``__repr__``, and shares the same bare/qualified decision
-    (:func:`~agnette.agl.semantics.types.spells_bare`): entry-module declarations
-    and the shipped standard library's own built-in names are spelled bare
-    because that is how every reader writes them.
+    The spelling of its handles (:func:`~agnette.agl.semantics.types.spell_nominal`).
     """
-    module, scope_path, name = typedef.module_id, typedef.scope_path, typedef.name
-    scoped = "::".join((*scope_path, name))
-    if spells_bare(module, name):
-        return scoped
-    return f"{module.display()}::{scoped}"
+    return spell_nominal(typedef.module_id, typedef.scope_path, typedef.name, typedef.decl_node_id)
 
 
 def _first_non_data_leaf(t: Type) -> Type | None:

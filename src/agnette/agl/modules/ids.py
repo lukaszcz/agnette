@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 # Regex for a valid identifier segment: must start with letter or underscore,
 # followed by letters, digits, underscores, or hyphens. AgL names are
@@ -180,22 +183,110 @@ class Reader:
     declared: frozenset[str] = frozenset()
 
 
+class NominalLabels(NamedTuple):
+    """The ``#n`` suffixes marking a superseded declaration in its spelling.
+
+    ``name`` follows the declaration's own name; ``owner`` follows the scope segment naming
+    the enum an inline member record belongs to, so the record of a superseded enum spells
+    ``P#1::A`` and not ``P::A#1``. Empty for a declaration nothing supersedes.
+    """
+
+    owner: str = ""
+    name: str = ""
+
+
+class _DiagnosticSpelling:
+    """The ambient labelling of declarations, rebindable to the table that decides it."""
+
+    __slots__ = ("labels_of",)
+
+    def __init__(self, labels_of: Callable[[int], NominalLabels] | None) -> None:
+        self.labels_of = labels_of
+
+
+_SPELLING: ContextVar[_DiagnosticSpelling | None] = ContextVar(
+    "agl_diagnostic_spelling", default=None
+)
+
+
+@contextmanager
+def diagnostic_spelling(labels_of: Callable[[int], NominalLabels]) -> Iterator[None]:
+    """Spell declarations with their *labels_of* (by declaration identity) while active.
+
+    A REPL redeclares a name path, leaving declarations of the earlier generation that
+    spell exactly like the current one. The boundary producing user-facing diagnostics or
+    displays installs the labels once, and every nominal spelling (:func:`spell_declaration`)
+    within it marks the superseded ones. Names a running program carries never do
+    (:func:`plain_spelling`).
+    """
+    token = _SPELLING.set(_DiagnosticSpelling(labels_of))
+    try:
+        yield
+    finally:
+        _SPELLING.reset(token)
+
+
+def rebind_diagnostic_spelling(labels_of: Callable[[int], NominalLabels]) -> None:
+    """Take the active labelling's labels from *labels_of* instead; a no-op when none is active.
+
+    Checking forks the declarations an entry sees, and its redeclarations supersede the
+    session's, so the fork decides the labels from then on.
+    """
+    active = _SPELLING.get()
+    if active is not None:
+        active.labels_of = labels_of
+
+
+@contextmanager
+def plain_spelling() -> Iterator[None]:
+    """Spell declarations without labels while active, whatever labelling is installed."""
+    token = _SPELLING.set(None)
+    try:
+        yield
+    finally:
+        _SPELLING.reset(token)
+
+
+def _labelled(path: Sequence[str], decl_id: int | None) -> Sequence[str]:
+    """Return *path* with the active labels of declaration *decl_id* appended to its segments."""
+    active = _SPELLING.get()
+    if decl_id is None or active is None or active.labels_of is None:
+        return path
+    labels = active.labels_of(decl_id)
+    if labels == NominalLabels():
+        return path
+    segments = list(path)
+    segments[-1] += labels.name
+    if len(segments) > 1:
+        segments[-2] += labels.owner
+    return segments
+
+
 def spell_declaration(
-    module_id: ModuleId, path: Sequence[str], *, reader: Reader | None = None
+    module_id: ModuleId,
+    path: Sequence[str],
+    *,
+    reader: Reader | None = None,
+    decl_id: int | None = None,
+    bare: bool = False,
 ) -> str:
     """Render a declaration path the way *reader* would write it.
 
     A declaration in the reading module needs no module qualifier, so it is
     spelled by its path alone, as does a reserved host identity, which has no
-    module a reader could name; anything else is prefixed with the owning
+    module a reader could name, and a *bare* one (no reader: the spelling of
+    a declaration read in no particular module); anything else is prefixed with the owning
     module's user-facing label -- ``/``-anchored when the reader declares a
     path with a segment spelled like the label, whose own path could win the
     spelling -- and an empty *path* -- the module itself -- is that label
     alone.  Diagnostics that suggest a disambiguating spelling use this so
     the suggestion is one the reader can actually type.
+
+    A nominal declaration passes its *decl_id*: while a labelling is installed
+    (:func:`diagnostic_spelling`), a superseded one is marked in the spelling.
     """
-    scoped = spell_scope_path(path)
-    if module_id.is_reserved or (reader is not None and module_id == reader.module):
+    scoped = spell_scope_path(_labelled(path, decl_id))
+    if module_id.is_reserved or bare or (reader is not None and module_id == reader.module):
         return scoped
     label = module_id.display()
     if reader is not None and label in reader.declared:

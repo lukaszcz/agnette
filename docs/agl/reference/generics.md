@@ -165,6 +165,8 @@ argument and result equalities connect occurrences.
 - **Divergence is no evidence.** A divergent argument such as `raise …`
   constrains nothing, so `id(raise Abort(message = "x"))` needs result context
   or explicit type arguments.
+- **Unknown types.** Diagnostics show a type not yet known as `_`, as in
+  `array[_]`; `_` cannot be written as a type.
 - **Explicit arguments.** The `::[…]` suffix supplies type arguments, one per
   declared type parameter, in declaration order. On a callee it forms a typed
   call (`id::[int](9)`); without a call it instantiates a function value

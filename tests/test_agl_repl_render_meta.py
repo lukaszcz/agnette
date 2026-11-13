@@ -1922,6 +1922,14 @@ class TestBindings:
         assert "x : int = 5" in outcome.text
         assert 'g : text = "hi"' in outcome.text
 
+    def test_bindings_spell_a_superseded_type_apart(self) -> None:
+        s = _open_session()
+        for entry in ("record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int"):
+            assert s.eval_entry(entry).ok
+        outcome = meta_mod.dispatch_meta(":bindings", _session_ctx(s))
+        assert outcome.text is not None
+        assert "v : P#1" in outcome.text
+
     def test_env_alias_same_as_bindings(self) -> None:
         s = _open_session()
         s.eval_entry("let x = 5")

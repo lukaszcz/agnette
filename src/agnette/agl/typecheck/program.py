@@ -97,7 +97,7 @@ from agnette.agl.artifact_cache import (
     retained_module_sources,
 )
 from agnette.agl.diagnostics import AglError, CycleAlias, Diagnostic, alias_cycle_error
-from agnette.agl.modules.ids import ModuleId
+from agnette.agl.modules.ids import ModuleId, rebind_diagnostic_spelling
 from agnette.agl.scope.program import ResolvedProgram
 from agnette.agl.scope.symbols import (
     RESERVED_BUILTIN_TYPE_NAMES,
@@ -1313,6 +1313,7 @@ def _prepare_program(
     shared_type_table = (
         create_seeded_type_table() if entry_seed_env is None else entry_seed_env.type_table.fork()
     )
+    rebind_diagnostic_spelling(shared_type_table.spelling_labels)
 
     # Phase 1: build the program-wide type table with all module types stamped
     # with their owning module_id.  Also collects cross-module generic type defs

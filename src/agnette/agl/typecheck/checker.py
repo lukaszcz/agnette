@@ -156,9 +156,9 @@ from agnette.agl.semantics.types import (
     free_type_vars,
     fresh_type_var,
     iter_type,
-    labelling_superseded_declarations,
     match_nominal_owner_template,
     reroot_type,
+    spell_nominal,
     standard_option_type,
     substitute,
     transform_type,
@@ -445,8 +445,12 @@ def _enum_owner_mismatch(
 
 def _spell_enum(enum_type: EnumType, reader: Reader) -> str:
     """Spell *enum_type*'s declaration as *reader* would write it."""
-    return spell_declaration(
-        enum_type.module_id, (*enum_type.scope_path, enum_type.name), reader=reader
+    return spell_nominal(
+        enum_type.module_id,
+        enum_type.scope_path,
+        enum_type.name,
+        enum_type.decl_id,
+        reader=reader,
     )
 
 
@@ -507,7 +511,7 @@ def _goal_failure_message(
     *,
     hole: bool,
     reader: Reader,
-    callee: str | None,
+    callee: _GoalCallee | None,
     visible: Container[DeclKey],
 ) -> str:
     """Describe why *goal* has no solution at the operation named *subject*.
@@ -544,24 +548,53 @@ def _goal_failure_message(
 
 def _enum_widening_hint(
     goal: TraitType,
-    callee: str | None,
+    callee: _GoalCallee | None,
     table: TypeTable,
     givens: Givens,
     visible: Container[DeclKey],
 ) -> str:
-    """Advise passing the enum explicitly when *goal* holds for the enum of a member record.
+    """Advise instantiating the callee at the enum of a member record the failed *goal* holds for.
 
-    Empty unless *callee* takes explicit type arguments and an owning enum of one of the
-    goal's member records solves the goal (:func:`owning_enum_widenings`).
+    Empty unless an owning enum of one of the goal's member records solves the goal
+    (:func:`~agnette.agl.semantics.traits.owning_enum_widenings`) at an argument that is
+    directly one of the callee's type parameters. The advice is the complete explicit list
+    ``callee::[…]`` when every other type argument is known and nameable, else a description.
     """
     widenings = owning_enum_widenings(goal, table, givens, visible) if callee else ()
-    if not widenings:
+    if callee is None or not widenings:
         return ""
-    member, enum = widenings[0]
-    return (
-        f" '{member!r}' is a member of '{enum!r}', for which the goal holds:"
-        f" pass the enum explicitly, e.g. '{callee}::[{enum!r}](…)'."
-    )
+    index, member, enum = widenings[0]
+    parameter = callee.declared.type_args[index]
+    if not (isinstance(parameter, TypeVarType) and parameter.name in dict(callee.bindings)):
+        return ""
+    advice = f"instantiate '{parameter.name}' at '{enum!r}'"
+    if all(
+        table.is_nameable(argument) for name, argument in callee.bindings if name != parameter.name
+    ):
+        arguments = ", ".join(
+            repr(enum if name == parameter.name else argument) for name, argument in callee.bindings
+        )
+        advice = f"pass the enum explicitly, e.g. '{callee.spelling}::[{arguments}]'"
+    return f" '{member!r}' is a member of '{enum!r}', for which the goal holds: {advice}."
+
+
+@dataclass(frozen=True, slots=True)
+class _GoalCallee:
+    """The function whose type arguments, written ``spelling::[…]``, a trait goal constrains.
+
+    ``bindings`` are its type parameters in order with their arguments so far; ``declared`` is
+    the goal as its constraint block states it, over those parameters.
+    """
+
+    spelling: str
+    bindings: tuple[tuple[str, Type], ...]
+    declared: TraitType
+
+    def zonked(self, engine: InferenceEngine) -> _GoalCallee:
+        """Return this callee with the arguments the engine has solved by now."""
+        return replace(
+            self, bindings=tuple((name, engine.zonk(argument)) for name, argument in self.bindings)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -601,14 +634,19 @@ class _SelectedMethod:
 class _SlottedGoal:
     """A trait goal with the slot its evidence takes among its occurrence's evidence slots.
 
-    ``callee`` names the function whose type arguments the goal constrains, when they can be
+    ``callee`` is the function whose type arguments the goal constrains, when they can be
     given explicitly (``callee::[…]``).
     """
 
     goal: TraitType
     slot: int
     hole: bool = False
-    callee: str | None = None
+    callee: _GoalCallee | None = None
+
+    def zonked(self, engine: InferenceEngine) -> _SlottedGoal:
+        """Return this goal with the arguments the engine has solved by now."""
+        callee = None if self.callee is None else self.callee.zonked(engine)
+        return replace(self, goal=engine.zonk(self.goal), callee=callee)
 
 
 @dataclass(slots=True)
@@ -2368,13 +2406,13 @@ class _Checker:
         span: SourceSpan,
         subject: str,
         receiver_params: Collection[str] = (),
-        method: bool = False,
+        callee: str | None = None,
     ) -> None:
         """Queue *constraints* at *type_args* to be solved once the region resolves them.
 
         *receiver_params* are the dot-selected method's receiver type parameters, which only
-        the receiver fixes; *method* marks a method, whose type arguments are not written
-        as ``subject::[…]``.
+        the receiver fixes; *callee* is how the source spells the function whose type
+        parameters are *type_args*, when they can be given as ``callee::[…]``.
 
         Every instantiation site calls this once its type arguments are
         chosen, whether already concrete or still solver-owned
@@ -2423,7 +2461,11 @@ class _Checker:
             span=span,
             subject=f"'{subject}'",
             explicit=explicit,
-            callee=None if method else subject,
+            callees=()
+            if callee is None
+            else tuple(
+                _GoalCallee(callee, tuple(type_args.items()), spec.trait) for spec in constraints
+            ),
         )
 
     def _take_explicit_evidence(
@@ -2485,7 +2527,7 @@ class _Checker:
         subject: str,
         provenance: frozenset[int] = frozenset(),
         explicit: tuple[Expr | None, ...] = (),
-        callee: str | None = None,
+        callees: tuple[_GoalCallee, ...] = (),
     ) -> None:
         """Register *goals* needed at one site: the single path every trait goal takes.
 
@@ -2502,7 +2544,12 @@ class _Checker:
         slot = 0
         for index, goal in enumerate(goals):
             entry = explicit[index] if explicit else None
-            slotted = _SlottedGoal(goal, slot, hole=bool(explicit) and entry is None, callee=callee)
+            slotted = _SlottedGoal(
+                goal,
+                slot,
+                hole=bool(explicit) and entry is None,
+                callee=callees[index] if callees else None,
+            )
             slot += takes_evidence(goal, table)
             if entry is not None:
                 self._record_explicit_evidence(slotted, entry, node_id, subject)
@@ -2566,7 +2613,7 @@ class _Checker:
         """Solve one site's queued goals against their final, zonked arguments."""
         for slotted in obligation.goals:
             self._solve_goal(
-                replace(slotted, goal=region.engine.zonk(slotted.goal)),
+                slotted.zonked(region.engine),
                 obligation.givens,
                 obligation.node_id,
                 obligation.span,
@@ -4171,6 +4218,11 @@ class _Checker:
         expected: Type | None,
     ) -> Type:
         """Check a generic declared call with fresh expression-local variables."""
+        spelled_callee = (
+            render_qualified_name(node.callee.qualifier, node.callee.name)
+            if isinstance(node.callee, VarRef)
+            else None
+        )
         if node.type_args:
             if len(node.type_args) != len(sig.type_params):
                 raise AglTypeError(
@@ -4200,7 +4252,12 @@ class _Checker:
                 span=node.span,
             )
             self._register_trait_obligation(
-                sig.constraints, subst, node_id=node.node_id, span=node.span, subject=func_name
+                sig.constraints,
+                subst,
+                node_id=node.node_id,
+                span=node.span,
+                subject=func_name,
+                callee=spelled_callee,
             )
             return self._finish_declared_call(node, params, result, binding, hole_indices)
 
@@ -4238,6 +4295,7 @@ class _Checker:
             node_id=node.node_id,
             span=node.span,
             subject=func_name,
+            callee=spelled_callee,
         )
 
         # Check every supplied argument before allowing expected-result context
@@ -5670,7 +5728,6 @@ class _Checker:
             span=span,
             subject=method.name,
             receiver_params=method.type_params[: method.receiver_type_param_arity],
-            method=True,
         )
         specialized = substitute(method.signature, combined) if combined else method.signature
         parameter_indices = tuple(range(1, len(specialized.params)))
@@ -5995,8 +6052,8 @@ class _Checker:
             _owning_trait(method): table.traits_by_id()[_owning_trait(method)] for method in methods
         }
         spelled = {
-            decl_id: spell_declaration(
-                trait.module_id, (*trait.scope_path, trait.name), reader=reader
+            decl_id: spell_nominal(
+                trait.module_id, trait.scope_path, trait.name, trait.decl_node_id, reader=reader
             )
             for decl_id, trait in traits.items()
         }
@@ -7004,7 +7061,8 @@ class _Checker:
                 if member is not None:
                     return _type_argument_mismatch(variant, constructed, member, span)
         return AglTypeError(
-            f"Visible constructor '{variant}' does not belong to enum '{enum_type.name}'.",
+            f"Visible constructor '{variant}' does not belong to enum "
+            f"'{_spell_enum(enum_type, self._reader())}'.",
             span=span,
         )
 
@@ -7470,29 +7528,28 @@ def _check_prepared_module(
     program driver disables it and validates shared tables once at its graph
     boundary instead of separately for each module.
     """
-    with labelling_superseded_declarations(env.type_table.supersession_label):
-        if prepare_headers:
-            prepare_module_headers(
-                resolved,
-                env=env,
-                module_id=module_id,
-            )
-        if infer_candidates:
-            inferred_records = infer_module_component_candidates(
-                ModuleCandidateComponent.singleton(resolved, env, module_id)
-            )
-            candidate_records = {record.declaration_node_id: record for record in inferred_records}
-
-        checker = _Checker(
+    if prepare_headers:
+        prepare_module_headers(
+            resolved,
             env=env,
-            resolved=resolved,
             module_id=module_id,
-            candidate_records=candidate_records,
-            declaration_spans=declaration_spans,
         )
-        checker.check_body(resolved.program)
-        checked = checker.result()
-        seal_checked_module(checked)
-        if self_validation_enabled() and validate_shared_tables:
-            checked.type_env.assert_shared_tables_closed()
-        return checked
+    if infer_candidates:
+        inferred_records = infer_module_component_candidates(
+            ModuleCandidateComponent.singleton(resolved, env, module_id)
+        )
+        candidate_records = {record.declaration_node_id: record for record in inferred_records}
+
+    checker = _Checker(
+        env=env,
+        resolved=resolved,
+        module_id=module_id,
+        candidate_records=candidate_records,
+        declaration_spans=declaration_spans,
+    )
+    checker.check_body(resolved.program)
+    checked = checker.result()
+    seal_checked_module(checked)
+    if self_validation_enabled() and validate_shared_tables:
+        checked.type_env.assert_shared_tables_closed()
+    return checked

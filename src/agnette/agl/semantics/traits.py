@@ -393,27 +393,33 @@ def trait_applicability(
 
 def owning_enum_widenings(
     goal: TraitType, table: TypeTable, givens: Givens, visible: Container[DeclKey]
-) -> tuple[tuple[RecordType, EnumType], ...]:
-    """Return the enum member records of *goal* paired with an owning enum that solves it.
+) -> tuple[tuple[int, RecordType, EnumType], ...]:
+    """Return the enum member records among *goal*'s arguments with an owning enum that solves it.
+
+    Each entry is the argument's index, the member record and the enum.
 
     A trait goal is solved at the type a function is instantiated at, so a member record
-    argument does not borrow an instance or a given of its enum: widening the argument to
-    that enum explicitly (``f::[Enum](…)``) is what makes the goal hold. Only an enum whose
-    parameters the member fixes can be named.
+    argument does not borrow an instance or a given of its enum: instantiating at that enum
+    instead is what makes the goal hold. Only a nameable enum (current, with nameable
+    arguments) whose parameters the member fixes is offered.
     """
     widenings = []
     for index, argument in enumerate(goal.type_args):
         if not isinstance(argument, RecordType):
             continue
         for enum_def, bindings in table.owning_enums_for_selection(argument):
+            if not table.is_current(enum_def):
+                continue
             if not all(name in bindings for name in enum_def.type_params):
                 continue
             widened = enum_def.enum_handle(tuple(bindings[name] for name in enum_def.type_params))
+            if not table.is_nameable(widened):
+                continue
             type_args = (*goal.type_args[:index], widened, *goal.type_args[index + 1 :])
             if isinstance(
                 solve_goal(replace(goal, type_args=type_args), table, givens, visible), Solved
             ):
-                widenings.append((argument, widened))
+                widenings.append((index, argument, widened))
     return tuple(widenings)
 
 

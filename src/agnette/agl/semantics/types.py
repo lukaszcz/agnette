@@ -55,8 +55,6 @@ from __future__ import annotations
 import enum as _enum
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import count
 from threading import Lock
@@ -65,7 +63,14 @@ from typing import TypeGuard, assert_never, overload
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, reserved_nominal_id
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
-from agnette.agl.modules.ids import ENTRY_ID, RESERVED_ID, ModuleId
+from agnette.agl.modules.ids import (
+    ENTRY_ID,
+    RESERVED_ID,
+    ModuleId,
+    Reader,
+    plain_spelling,
+    spell_declaration,
+)
 
 # ---------------------------------------------------------------------------
 # Primitive types (empty frozen dataclasses)
@@ -218,12 +223,11 @@ class RecordType:
         return "record"
 
     def __repr__(self) -> str:
-        prefix = "" if spells_bare(self.module_id, self.name) else f"{self.module_id.path_str()}::"
-        scoped_name = _scoped_spelling(self.scope_path, self.name, self.decl_id)
+        scoped_name = spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
         if self.type_args:
             args_str = ", ".join(repr(a) for a in self.type_args)
-            return f"{prefix}{scoped_name}[{args_str}]"
-        return f"{prefix}{scoped_name}"
+            return f"{scoped_name}[{args_str}]"
+        return scoped_name
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,12 +262,11 @@ class EnumType:
         return "enum"
 
     def __repr__(self) -> str:
-        prefix = "" if spells_bare(self.module_id, self.name) else f"{self.module_id.path_str()}::"
-        scoped_name = _scoped_spelling(self.scope_path, self.name, self.decl_id)
+        scoped_name = spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
         if self.type_args:
             args_str = ", ".join(repr(a) for a in self.type_args)
-            return f"{prefix}{scoped_name}[{args_str}]"
-        return f"{prefix}{scoped_name}"
+            return f"{scoped_name}[{args_str}]"
+        return scoped_name
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,10 +308,7 @@ class ExceptionType:
     def __repr__(self) -> str:
         # Built-in exceptions and entry-module exceptions render as bare
         # names; other exceptions follow the record/enum qualification style.
-        scoped_name = _scoped_spelling(self.scope_path, self.name, self.decl_id)
-        if spells_bare(self.module_id, self.name):
-            return scoped_name
-        return f"{self.module_id.path_str()}::{scoped_name}"
+        return spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,10 +336,9 @@ class TraitType:
         return "trait"
 
     def __repr__(self) -> str:
-        prefix = "" if spells_bare(self.module_id, self.name) else f"{self.module_id.path_str()}::"
-        scoped_name = _scoped_spelling(self.scope_path, self.name, self.decl_id)
+        scoped_name = spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
         args_str = ", ".join(repr(a) for a in self.type_args)
-        return f"{prefix}{scoped_name}[{args_str}]"
+        return f"{scoped_name}[{args_str}]"
 
 
 # ---------------------------------------------------------------------------
@@ -451,7 +450,7 @@ class InferenceVarType:
     """An internal flexible type variable identified by a fresh solver id.
 
     Unlike rigid :class:`TypeVarType`, it is never emitted from checking. A
-    diagnostic spells it as the wildcard ``_``: a part not known yet.
+    diagnostic spells it ``_``: a part not known yet.
     """
 
     _id: int = field(default_factory=lambda: next(_inference_var_ids), init=False, repr=False)
@@ -1240,31 +1239,34 @@ def terminal_name(display_name: str) -> str:
     return display_name.rsplit("::", maxsplit=1)[-1]
 
 
-_SUPERSESSION_LABELS: ContextVar[Callable[[int], str] | None] = ContextVar(
-    "agl_supersession_labels", default=None
-)
+def spell_nominal(
+    module_id: ModuleId,
+    scope_path: tuple[str, ...],
+    name: str,
+    decl_id: int,
+    *,
+    reader: Reader | None = None,
+) -> str:
+    """Spell the declaration of a nominal: the one spelling every diagnostic and display uses.
 
-
-@contextmanager
-def labelling_superseded_declarations(label_of: Callable[[int], str]) -> Iterator[None]:
-    """Spell each nominal handle's name followed by ``label_of(decl_id)`` while active.
-
-    A name path can be redeclared (in the REPL), leaving handles of the earlier declaration
-    that spell exactly like the current one. Checking installs the type table's labels so a
-    diagnostic never shows two distinct declarations alike.
+    Without a *reader* it is how a reader of no particular module writes it
+    (:func:`spells_bare` decides the qualifier); with one, how that reader would.
+    A superseded declaration carries its label while a labelling is installed
+    (:func:`~agnette.agl.modules.ids.diagnostic_spelling`).
     """
-    token = _SUPERSESSION_LABELS.set(label_of)
-    try:
-        yield
-    finally:
-        _SUPERSESSION_LABELS.reset(token)
+    return spell_declaration(
+        module_id,
+        (*scope_path, name),
+        reader=reader,
+        decl_id=decl_id,
+        bare=reader is None and spells_bare(module_id, name),
+    )
 
 
-def _scoped_spelling(scope_path: tuple[str, ...], name: str, decl_id: int) -> str:
-    """Spell ``A::B::name`` for a nominal handle, *name* carrying its supersession label."""
-    label_of = _SUPERSESSION_LABELS.get()
-    label = "" if label_of is None else label_of(decl_id)
-    return "::".join((*scope_path, f"{name}{label}"))
+def runtime_label(typ: Type) -> str:
+    """Spell *typ* for a name a running program carries; never marks a superseded declaration."""
+    with plain_spelling():
+        return repr(typ)
 
 
 def spells_bare(module_id: ModuleId, name: str) -> bool:
@@ -1280,8 +1282,7 @@ def spells_bare(module_id: ModuleId, name: str) -> bool:
     declaration, and a named module the host happened to select as the entry —
     still qualifies, matching how a reader would write it.
 
-    Shared by ``RecordType``/``EnumType``/``ExceptionType``/``TraitType.__repr__`` and
-    ``semantics.type_table.qualified_decl_name``.
+    Shared by :func:`spell_nominal`.
     """
     return (
         module_id.is_entry

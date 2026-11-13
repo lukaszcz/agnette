@@ -29,6 +29,7 @@ from agnette.agl.semantics.types import (
     DecimalType,
     IntType,
     Type,
+    runtime_label,
 )
 from agnette.agl.type_schema import build_encode_plan
 
@@ -79,8 +80,8 @@ def plan_conversion(
 
     *type_table* resolves the source's field/variant shapes for ``as json``.
     """
-    source_label = repr(source)
-    target_label = repr(target)
+    source_label = runtime_label(source)
+    target_label = runtime_label(target)
 
     def total(conversion: ConversionStrategy | JsonEncoding) -> TotalConversion:
         return TotalConversion(conversion, source_label, target_label)

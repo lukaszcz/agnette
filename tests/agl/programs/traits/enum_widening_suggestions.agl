@@ -1,0 +1,27 @@
+# The explicit type arguments a failed trait goal suggests do type-check: the enum replaces the
+# member record at its parameter, every other argument is listed in parameter order, and a
+# qualified callee keeps its qualifier.
+import shapes
+
+trait Describe[A]
+  def describe(self) -> text
+
+trait Convert[A, B]
+  def convert(self) -> B
+
+enum Shape = Circle(r: int) | Square(s: int)
+
+instance Convert[int, Shape]
+  def convert(self) = Circle(r = self)
+
+instance Describe[Shape]
+  def describe(self) = "local shape"
+
+def pair[B, A]{Describe[A]}(b: B, a: A) -> text = a.describe()
+
+def widen[B, A]{Convert[A, B]}(a: A, b: B) -> B = a.convert()
+
+program def main() -> unit =
+  print(pair::[int, Shape](1, Circle(r = 1)))
+  print(widen::[Shape, int](1, Circle(r = 2)))
+  print(shapes::show::[shapes::Shape](shapes::Circle(r = 3)))

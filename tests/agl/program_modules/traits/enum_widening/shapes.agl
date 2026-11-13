@@ -1,0 +1,9 @@
+trait Describe[A]
+  def describe(self) -> text
+
+enum Shape = Circle(r: int) | Square(s: int)
+
+instance Describe[Shape]
+  def describe(self) = "shape"
+
+def show[A]{Describe[A]}(a: A) -> text = a.describe()

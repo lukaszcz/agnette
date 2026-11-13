@@ -74,6 +74,7 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     UnitType,
     is_standard_agent_enum,
+    runtime_label,
     spells_bare,
 )
 from agnette.agl.type_derivation import (
@@ -129,9 +130,9 @@ class ShapeBuilder:
         if isinstance(typ, (TextType, IntType, DecimalType, BoolType, JsonType)):
             return ScalarTerm(_SCALARS[type(typ)])
         if isinstance(typ, TraitType):
-            return TraitTerm(NominalId(typ.decl_id), repr(typ))
+            return TraitTerm(NominalId(typ.decl_id), runtime_label(typ))
         if isinstance(typ, (FunctionType, BottomType, InferenceVarType)):
-            return OpaqueTerm(repr(typ))
+            return OpaqueTerm(runtime_label(typ))
         assert_never(typ)  # pragma: no cover
 
     def closure(

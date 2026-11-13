@@ -564,7 +564,11 @@ naming the declaration matches it. Consequently:
 ## REPL type redeclaration
 
 In the REPL, redeclaring a record, enum, or exception creates a new type that
-shares the old one's name and display but is unrelated to it:
+shares the old one's name but is unrelated to it. Diagnostics and displays
+spell an earlier generation of a redeclared type (or [trait](#repl-trait-and-instance-redeclaration))
+as `Name#n`, `n` counting the declarations of that name from the oldest, so it
+reads apart from the current one: `P#1` is the first `P`. A member of a
+superseded enum is spelled through it, as in `P#1::A`.
 
 - Every later spelling of the name — constructor, annotation, `catch`,
   pattern, `is`, bare or qualified — means the new declaration. The new
@@ -592,7 +596,8 @@ shares the old one's name and display but is unrelated to it:
 ## REPL trait and instance redeclaration
 
 In the REPL, redeclaring a trait creates a new trait that shares the old one's
-name but is unrelated to it:
+name but is unrelated to it; diagnostics spell an earlier one `Name#n`, as for
+a [redeclared type](#repl-type-redeclaration):
 
 - Every later spelling of the name, including a constraint entry, an
   `extends` clause, and an instance head, means the new trait. Its members,
