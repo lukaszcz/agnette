@@ -1,0 +1,48 @@
+# Branches of a case on the not-yet-inferred result of a recursive call still
+# supply return evidence, with patterns of every shape binding their names.
+enum Mark =
+  | Low
+  | High
+
+def widen(n: int) =
+  if n <= 0 => 1
+  else =>
+    case widen(n - 1) of
+      | 1 => 1.5
+      | _ => 2.0
+
+def widen-return(n: int) =
+  if n <= 0 => 1
+  else =>
+    case widen-return(n - 1) of
+      | 1 => return 2.5
+      | _ => 2.0
+
+def a(n: int) =
+  case b(n) of
+    | "x" => 1
+    | _ => 2
+
+def b(n: int) =
+  if n <= 0 => "x"
+  else =>
+    case a(n - 1) of
+      | 1 => "y"
+      | _ => "x"
+
+def pick(n: int, fallback: Mark) =
+  if n <= 0 => fallback
+  else =>
+    case Some(pick(n - 1, fallback)) of
+      | Some(Low) => fallback
+      | Some(_ as m) => m
+
+def count-some(n: int) =
+  if n <= 0 => 0
+  else =>
+    case Some(count-some(n - 1)) of
+      | Some(0) => 1
+      | Some(value) => value + 1
+
+program def main(n: int) =
+  print("%{widen(n)} %{widen-return(n)} %{a(n)} %{b(n)} %{pick(n, High)} %{count-some(n)}")

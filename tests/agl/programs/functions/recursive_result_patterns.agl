@@ -10,6 +10,10 @@ enum Shape =
   | Square(side: int)
   | Empty
 
+def circle(r: int) -> Shape = Circle(r)
+
+def empty() -> Shape = Empty
+
 def parity(n: int) =
   if n <= 0 => 0
   else =>
@@ -41,9 +45,9 @@ def grow(shape: Shape, n: int) =
   if n <= 0 => shape
   else =>
     case grow(shape, n - 1) of
-      | Circle(r) => Circle(r + 1)
-      | Square(side as s) as sq => (if s > 1 => Empty else => sq)
-      | _ => Empty
+      | Circle(r) => circle(r + 1)
+      | Square(side as s) as sq => (if s > 1 => empty() else => sq)
+      | _ => empty()
 
 def label(shape: Shape) =
   case shape of

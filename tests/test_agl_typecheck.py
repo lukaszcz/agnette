@@ -3516,8 +3516,9 @@ class TestFuncDef:
             ("text", '"a"', '| "a" => "b" | _ => "a"'),
             ("bool", "true", "| true => false | false => true"),
             ("P", "P(1, 2)", "| P(x, y) => P(y, x)"),
-            ("Shape", "s", "| Circle(r) => Circle(r) | Empty => Empty | _ => Empty"),
-            ("Shape", "s", "| Circle(_) as c => c | _ => Empty"),
+            ("Shape", "s", "| Circle(r) => circle(r) | Empty => empty() | _ => empty()"),
+            ("Shape", "s", "| Circle(_) as c => c | _ => empty()"),
+            ("Shape", "s", "| Empty => s | _ as c => c"),
         ),
     )
     def test_recursive_call_result_is_matchable_before_it_is_inferred(
@@ -3526,6 +3527,8 @@ class TestFuncDef:
         checked = resolve_and_check_repl_entry(
             "record P(x: int, y: int)\n"
             "enum Shape = | Circle(r: int) | Empty\n"
+            "def circle(r: int) -> Shape = Circle(r)\n"
+            "def empty() -> Shape = Empty\n"
             "def rec(n: int, s: Shape) =\n"
             f"  if n <= 0 => {base}\n"
             f"  else => (case rec(n - 1, s) of {patterns})\n"
@@ -3543,12 +3546,78 @@ class TestFuncDef:
         assert "pattern" in str(err).lower()
 
     def test_match_on_unresolved_non_recursive_type_asks_for_annotation(self) -> None:
-        err = reject_type(
-            "def first[T](xs: array[T]) -> T = xs[0]\ncase first([]) of | 1 => 1 | _ => 2"
-        )
+        err = reject_type("case [][0] of | 1 => 1 | _ => 2")
 
         assert "annotat" in str(err).lower()
         assert "inference" not in str(err).lower()
+
+    @pytest.mark.parametrize(
+        "source",
+        (
+            "case first([]) of | Some(0) => 1 | _ => 0",
+            "case Some(first([])) of | Some(0) => 1 | _ => 0",
+            "case Some([][0]) of | Some(0) => 1 | _ => 0",
+        ),
+    )
+    def test_match_on_partially_unresolved_type_never_leaks_the_variable(self, source: str) -> None:
+        err = reject_type("def first[T](xs: array[T]) -> T = xs[0]\n" + source)
+
+        assert "_" not in str(err)
+        assert "inference" not in str(err).lower()
+
+    def test_match_on_unresolved_call_argument_reports_the_pending_type_argument(self) -> None:
+        err = reject_type(
+            "def first[T](xs: array[T]) -> T = xs[0]\nlet n: int = case first([]) of | _ => 3\nn"
+        )
+
+        assert err.span is not None and err.span.start_line == 2
+        assert "explicitly" in str(err)
+
+    @pytest.mark.parametrize(
+        ("result", "body"),
+        (
+            ("decimal", "case rec(n - 1) of | 1 => 1.5 | _ => 2.0"),
+            ("decimal", "case rec(n - 1) of | 1 => return 2.5 | _ => 2.0"),
+            ("decimal", "case Some(rec(n - 1)) of | Some(0) => 1.5 | _ => 2.0"),
+            ("decimal", "case Box(rec(n - 1)) of | Box(value = 0) => 1.5 | _ => 2.0"),
+            ("decimal", "case Some(rec(n - 1)) of | Some(value) => 1.5 + value | _ => 2.0"),
+            ("decimal", "case Some(rec(n - 1)) of | Some(_ as k) as o => 1.5 + k | _ => 2.0"),
+            ("decimal", "case rec(n - 1) of | 1 => 1.5 | _ as k => 2.0 + k"),
+        ),
+    )
+    def test_recursive_call_result_match_branches_supply_return_evidence(
+        self, result: str, body: str
+    ) -> None:
+        checked = resolve_and_check_repl_entry(
+            "record Box[T]\n  value: T\n"
+            "def rec(n: int) =\n"
+            "  if n <= 0 => 1\n"
+            f"  else => ({body})\n"
+            "rec"
+        )
+
+        assert repr(checked.function_signatures["rec"].result) == result
+        assert not any(contains_inference_var(typ) for typ in checked.node_types.values())
+
+    def test_mutual_recursive_results_infer_from_case_branches(self) -> None:
+        checked = resolve_and_check_repl_entry(
+            'def a(n: int) = case b(n) of | "x" => 1 | _ => 2\n'
+            'def b(n: int) = if n <= 0 => "x" else => (case a(n - 1) of | 1 => "y" | _ => "x")\n'
+            "a"
+        )
+
+        assert repr(checked.function_signatures["a"].result) == "int"
+        assert repr(checked.function_signatures["b"].result) == "text"
+
+    def test_polymorphic_recursion_through_a_case_branch_is_rejected(self) -> None:
+        err = reject_type(
+            "def f[T](x: T, n: int) =\n"
+            "  if n <= 0 => 0\n"
+            '  else => (case f(x, n - 1) of | 0 => f("s", n - 1) | _ => 1)\n'
+            "f"
+        )
+
+        assert "annotation" in str(err)
 
     def test_direct_recursive_function_infers_from_operator_operands(self) -> None:
         checked = resolve_and_check_repl_entry(
@@ -11576,7 +11645,8 @@ class TestGenerics:
 
     def test_unresolved_builtin_target_fails_at_region_close(self) -> None:
         err = reject_type('def select[T](first: T, second: T) -> T = first\nselect(ask("Q"), [])')
-        assert "infer" in str(err).lower() or "type argument" in str(err).lower()
+        assert isinstance(err, AglTypeError)
+        assert err.span.start_line == 2
 
     def test_finalization_defensively_rejects_an_unresolved_obligation(self) -> None:
         from agnette.agl.typecheck.builtins import (

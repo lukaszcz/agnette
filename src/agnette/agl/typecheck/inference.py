@@ -29,6 +29,7 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     contains_inference_var,
+    iter_type,
     replace_type_children,
     substitute,
     type_children,
@@ -238,10 +239,16 @@ class InferenceEngine:
                     return
         self._requirements.append(_SolveRequirement(variable, origin))
 
-    def check_requirements(self) -> None:
-        """Reject the first registered quantified variable that remains unresolved."""
+    def check_requirements(self, within: Type | None = None) -> None:
+        """Reject the first registered quantified variable that remains unresolved.
+
+        With *within*, only requirements sharing an unresolved variable with that type apply.
+        """
+        scope = None if within is None else self._unresolved_variables(within)
         for requirement in self._requirements:
-            if not self.is_solved(requirement.variable):
+            if not self.is_solved(requirement.variable) and (
+                scope is None or scope & self._unresolved_variables(requirement.variable)
+            ):
                 origin = requirement.origin
                 # Rendered as the user wrote it: a ``_`` slot has a private rigid name.
                 parameter = origin.type_param and repr(TypeVarType(origin.type_param))
@@ -595,3 +602,8 @@ class InferenceEngine:
 
     def _contains_unresolved_variable(self, typ: Type) -> bool:
         return contains_inference_var(self.zonk(typ))
+
+    def _unresolved_variables(self, typ: Type) -> frozenset[InferenceVarType]:
+        return frozenset(
+            node for node in iter_type(self.zonk(typ)) if isinstance(node, InferenceVarType)
+        )

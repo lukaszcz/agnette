@@ -242,6 +242,7 @@ from agnette.agl.syntax.nodes import (
     WildcardPattern,
     declares_source_entry,
     is_complete_call,
+    pattern_binder_candidates,
     scope_names,
     static_items,
 )
@@ -4726,24 +4727,24 @@ class _Checker:
             raise AglTypeError(
                 f"Cannot match on a value of trait type '{subj_type!r}'.", span=node.subject.span
             )
-        if isinstance(subj_type, InferenceVarType):
-            # No pattern can be judged against a type that is still unknown. A
-            # candidate pass contributes no evidence from the case, like a
-            # deferred operation; the authoritative recheck checks every
-            # pattern against the inferred signature.
-            if self._candidate is not None:
-                return self._candidate.session.engine.fresh()
-            raise AglTypeError(
-                "Cannot match on a value whose type is not yet known; annotate it to fix its type.",
-                span=node.subject.span,
-            )
+        # A candidate pass cannot judge patterns against a type that is still
+        # being inferred; it binds their names untyped and the authoritative
+        # recheck judges every pattern against the inferred signature.
+        deferred = self._candidate_defers(subj_type)
+        if not deferred and contains_inference_var(subj_type):
+            # A type argument still pending for the region-close diagnostic is
+            # the more specific cause of the unknown scrutinee type.
+            self._active_inference_engine().check_requirements(subj_type)
         subject_provenance = self._inferred_return_provenance_for_exprs((node.subject,))
         branch_types: list[Type] = []
         for branch in node.branches:
             try:
-                self._bind_pattern_types(
-                    branch.pattern, subj_type, branch, candidate_provenance=subject_provenance
-                )
+                if deferred:
+                    self._bind_deferred_pattern_names(branch, subj_type, subject_provenance)
+                else:
+                    self._bind_pattern_types(
+                        branch.pattern, subj_type, branch, candidate_provenance=subject_provenance
+                    )
                 self._select_match_site_pattern_slots(branch)
             except AglTypeError as exc:
                 raise self._frame_inferred_return_error(exc, exprs=(node.subject,)) from exc
@@ -4760,6 +4761,34 @@ class _Checker:
             self._provenance_for_result(result, tuple(branch.body for branch in node.branches)),
         )
         return result
+
+    def _bind_deferred_pattern_names(
+        self, branch: CaseBranch, subj_type: Type, provenance: set[int]
+    ) -> None:
+        """Bind *branch*'s pattern names without judging the pattern against *subj_type*.
+
+        Root ``as`` binders take the scrutinee type; every other binder an
+        unconstrained variable. A bare name that can be a nullary constructor is
+        classified as its first candidate.
+        """
+        engine = self._active_inference_engine()
+        roots: set[int] = set()
+        root: Pattern = branch.pattern
+        while isinstance(root, AsPattern):
+            roots.add(root.node_id)
+            root = root.pattern
+        for candidate in pattern_binder_candidates(branch.pattern):
+            constructors = self._resolved.pattern_constructor_candidates.get(candidate.node_id, ())
+            nullary = next((c for c in constructors if c.can_match_bare_pattern), None)
+            if candidate.is_as_pattern or (candidate.nested and nullary is None):
+                self._env.set_binding_type(
+                    candidate.node_id, subj_type if candidate.node_id in roots else engine.fresh()
+                )
+                self._set_inferred_return_binding_provenance(candidate.node_id, provenance)
+                self._record_pattern_classification(candidate.node_id, None)
+            elif candidate.nested and nullary is not None:
+                member = cast(RecordType, constructed_template(self._env, nullary).template)
+                self._record_pattern_classification(candidate.node_id, (nullary, member))
 
     # --- loop ---
 

@@ -1,0 +1,9 @@
+def f[T](x: T, n: int) =
+  if n <= 0 => 0
+  else =>
+    case f(x, n - 1) of
+      | 0 => f("s", n - 1)
+      | _ => 1
+
+program def main(n: int) =
+  print("%{f(1, n)}")
