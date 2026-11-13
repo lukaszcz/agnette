@@ -12,7 +12,7 @@ Subprocess work goes through `core/process.py`: terminal-inheriting and captured
 - Captured stdout can stream through a temporary file instead of a pipe for CLIs that cannot tolerate pipe backpressure.
 - Deliberate exceptions: the persistent Pi RPC child ([agents.md](agents.md)) and tmux's interactive terminal handoff.
 
-`core/signals.py` holds signal primitives: `SignalWakeup` makes a blocking `poll` return on any signal, so a raising handler interrupts the wait at once; `held_signals` blocks signals around a critical section.
+`core/signals.py` holds signal primitives: `signal_wakeup` installs a `SignalWakeup` that makes a blocking `poll` return on any signal, so a raising handler interrupts the wait at once; `held_signals` blocks signals around a critical section. Both are generator context managers: their cleanup also runs when the owning frame skips its exit (CPython does for an exception raised by a branch-monitoring callback, e.g. a handler run inside coverage's).
 
 ## Environment Handling
 

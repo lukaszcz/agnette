@@ -10,14 +10,12 @@ import threading
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from types import TracebackType
-from typing import Self
 
-__all__ = ["SignalMask", "SignalWakeup", "held_signals"]
+__all__ = ["ALL_SIGNALS", "SignalMask", "SignalWakeup", "held_signals", "signal_wakeup"]
 
 SignalMask = set[int | signal.Signals]
 _DRAIN_CHUNK = 512
-_ALL_SIGNALS = signal.valid_signals()
+ALL_SIGNALS = frozenset(signal.valid_signals())
 
 
 @contextmanager
@@ -47,34 +45,13 @@ class SignalWakeup:
 
     Bytes the pipe receives are forwarded to the wakeup fd that was installed before (e.g.
     an event loop's). Only the main thread can install a wakeup fd: elsewhere :attr:`fd` is
-    ``None`` and the poll behaves as without it. Nothing persists past the ``with`` block,
-    so enter it only after any ``os.fork``; a forked child must enter its own.
+    ``None`` and the poll behaves as without it. Installed only by :func:`signal_wakeup`.
     """
 
     def __init__(self) -> None:
         self.fd: int | None = None
         self._write_fd = -1
         self._previous = -1
-
-    def __enter__(self) -> Self:
-        if threading.current_thread() is not threading.main_thread():
-            return self
-        try:
-            with held_signals(_ALL_SIGNALS):
-                self._install()
-        except BaseException:
-            # A handler that raised as the signals were unblocked, with the wakeup installed.
-            self._uninstall()
-            raise
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        self._uninstall()
 
     def _install(self) -> None:
         read_fd, self._write_fd = os.pipe()
@@ -96,7 +73,7 @@ class SignalWakeup:
         if self.fd is None:
             return
         try:
-            with held_signals(_ALL_SIGNALS):
+            with held_signals(ALL_SIGNALS):
                 self._release()
         finally:
             self._release()
@@ -155,3 +132,25 @@ class SignalWakeup:
         finally:
             os.close(self._write_fd)
             self.fd = None
+
+
+@contextmanager
+def signal_wakeup() -> Iterator[SignalWakeup]:
+    """Install a :class:`SignalWakeup` for the block, the main thread's only; release it after.
+
+    Nothing persists past the block, so enter it only after any ``os.fork``; a forked child
+    must enter its own. The generator owns the pipe from its creation, so finalizing it
+    releases the pipe even when the block's frame skips its exit: CPython does so for an
+    exception raised by a branch-monitoring callback, as by a signal handler that runs inside
+    branch coverage's.
+    """
+    wakeup = SignalWakeup()
+    if threading.current_thread() is not threading.main_thread():
+        yield wakeup
+        return
+    try:
+        with held_signals(ALL_SIGNALS):
+            wakeup._install()
+        yield wakeup
+    finally:
+        wakeup._uninstall()

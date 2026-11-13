@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -36,6 +37,7 @@ from tests._agl_helpers import (
     write_transparent_sandbox_shims,
 )
 from tests._proc_helpers import reap_child
+from tests._signal_helpers import monitoring
 
 _STUB = r"""#!{python}
 import fcntl, json, os, sys, time
@@ -536,6 +538,31 @@ def test_interrupting_prompt_kills_the_active_rpc_child(
     assert_exited(pid)
     with pytest.raises(SessionHostError):
         backend.compact("")
+    backend.close()
+
+
+def test_an_interrupt_from_a_branch_monitor_of_a_command_write_releases_its_wakeup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As a handler that runs inside branch coverage's callback: CPython skips the block exit."""
+    stub = RpcStub(tmp_path, monkeypatch)
+    backend = open_backend()
+    pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
+    raised: list[bool] = []
+
+    def branched(code: object, offset: int, destination: int) -> None:
+        # The first branch of the wait, once the wakeup is installed (the caller's frame).
+        if not raised and "wakeup" in sys._getframe(1).f_locals:
+            raised.append(True)
+            raise KeyboardInterrupt
+
+    events = sys.monitoring.events
+    callbacks = {events.BRANCH_LEFT: branched, events.BRANCH_RIGHT: branched}
+    with monitoring(rpc._write_command.__code__, callbacks), pytest.raises(KeyboardInterrupt):
+        backend.ask(SessionAskRequest("interrupt"))
+
+    assert signal.set_wakeup_fd(-1) == -1
+    assert_exited(pid)
     backend.close()
 
 

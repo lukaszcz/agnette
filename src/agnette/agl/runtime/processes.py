@@ -7,10 +7,11 @@ caller's stack: every path ends in ``os._exit`` or a re-raised signal.
 A child delivers one framed record on a private pipe (tag, length, body), so a truncated
 record is detectable; a complete record wins over the exit status. A child closes its pipe
 only by exiting, so EOF is followed by a reaping. Waiting drains the pipes of all attached
-children, so a child blocked on a full pipe never stalls behind another wait. Terminating
-signals are held only around short critical sections (the fork and attach, a chunk read, the
-reaping, detach, the final kill), never across a blocking wait: an interrupt then propagates
-promptly. Completion predicates avoid generators: short-circuit finalization can swallow
+children, so a child blocked on a full pipe never stalls behind another wait. Signals are
+held only around short critical sections, never across a blocking wait: an interrupt then
+propagates promptly. All of them are held where a descriptor or child changes owner (the fork
+and attach, a pipe close); terminating ones around a chunk read, the reaping, detach, the final
+kill. Completion predicates avoid generators: short-circuit finalization can swallow
 signal-handler exceptions.
 
 *Lifetime.* Terminating processes sends SIGTERM to each child and its group, keeps draining
@@ -56,7 +57,7 @@ from agnette.agl.runtime.process_records import (
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 from agnette.core.fs import write_all
 from agnette.core.process import kill_group
-from agnette.core.signals import SignalMask, SignalWakeup, held_signals
+from agnette.core.signals import ALL_SIGNALS, SignalMask, held_signals, signal_wakeup
 
 __all__ = [
     "ChildResult",
@@ -76,7 +77,7 @@ __all__ = [
 _READ_CHUNK = 1 << 16
 # A child that fails outside its callable (a hook, the record write) exits with this status.
 _UNEXPECTED_EXIT = 70
-# Held across a fork and a reaping, so no interrupt runs a handler while the state is torn.
+# Held across a reaping, so no interrupt runs a handler while the state is torn.
 _TERMINATING = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # Seconds between SIGTERM and SIGKILL when terminating processes.
 TERMINATION_GRACE = 10.0
@@ -241,10 +242,14 @@ def _group_exists(entry: _Entry) -> bool:
 
 
 def _close_pipe(entry: _Entry) -> None:
-    """Close *entry*'s pipe once; marked first, so an interrupt never leaves a stale number."""
-    fd, entry.fd = entry.fd, -1
-    if fd >= 0:
-        os.close(fd)
+    """Close *entry*'s pipe once; signals are held, so no handler parts the mark and the close.
+
+    A handler can run between any two lines under monitoring (e.g. inside coverage's callbacks).
+    """
+    with held_signals(ALL_SIGNALS):
+        fd, entry.fd = entry.fd, -1
+        if fd >= 0:
+            os.close(fd)
 
 
 def _problem(outcome: Outcome) -> str | None:
@@ -324,10 +329,10 @@ class ProcessHost:
         if the OS refuses the fork, or if a ``parent`` hook fails (the child is then killed
         and reaped). The returned process stays attached until detached.
 
-        Terminating signals are held from the OS fork until the fork is consistent: in the
-        parent until the child is attached, in the child until its handlers are installed.
-        A signal held in the parent then interrupts the fork, which kills the child. Any
-        failure aborts the prepared states once no child is left.
+        Signals are held from the pipe's creation until the fork is consistent: in the parent
+        until the child and its pipe are attached, in the child until its handlers are
+        installed. A signal held in the parent then interrupts the fork, which kills the child.
+        Any failure aborts the prepared states once no child is left.
         """
         self._reap_detached()
         finish_prune()
@@ -340,7 +345,7 @@ class ProcessHost:
         ):
             for prepare in self._participants:
                 prepared.append(prepare(request))
-            with held_signals(_TERMINATING) as previous:
+            with held_signals(ALL_SIGNALS) as previous:
                 pid, read_fd, write_fd = self._spawn()
                 if pid == 0:
                     # Never returns: the restoring exit of ``held_signals`` is the parent's alone.
@@ -454,8 +459,8 @@ class ProcessHost:
         outcome, else terminated), then runs the ``child_exit`` hooks. A failure of either
         after a delivered result turns the result into a failure.
         """
-        # First, while terminating signals are held: an interrupt of the child must never
-        # find its parent's processes in the table.
+        # First, while signals are held: an interrupt of the child must never find its
+        # parent's processes in the table.
         self._enter_child_table(read_fd, write_fd)
         self._received_signal = None
         # The parent's wakeup pipe is not the child's to write to.
@@ -735,7 +740,7 @@ class ProcessHost:
         With a *deadline* (``time.monotonic`` seconds), it also returns when that has passed.
         Bounded polls recheck groups whose members have no attached outcome pipe.
 
-        A signal wakes the blocking poll (see :class:`SignalWakeup`), so a Python handler
+        A signal wakes the blocking poll (see :func:`signal_wakeup`), so a Python handler
         that raises interrupts the wait at once. The wakeup lasts only for this call, never
         across a fork.
         """
@@ -750,9 +755,7 @@ class ProcessHost:
         poller = select.poll()
         for fd in running:
             poller.register(fd, select.POLLIN)
-        # Hold every signal until the caller owns cleanup, including the return from enter.
-        with held_signals(signal.valid_signals()) as previous, SignalWakeup() as wakeup:
-            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        with signal_wakeup() as wakeup:
             while not done() and (deadline is None or time.monotonic() < deadline):
                 poll_deadline = deadline
                 if deadline is not None:

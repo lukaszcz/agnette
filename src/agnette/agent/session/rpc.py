@@ -37,7 +37,7 @@ from agnette.agent.transport import (
     stderr_tail,
 )
 from agnette.core.process import CapturedOutput, stop_process
-from agnette.core.signals import SignalWakeup
+from agnette.core.signals import SignalWakeup, signal_wakeup
 from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError
 from agnette.sandbox.prepare import sandbox_run_for
 from agnette.sandbox.profile import profile_name
@@ -531,7 +531,7 @@ class PiRpcSessionBackend(SandboxFixture):
         buffer = child.stdout_buffer
         if (newline := buffer.find(b"\n")) < 0:
             # Entered only to wait: most records are already buffered.
-            with SignalWakeup() as wakeup:
+            with signal_wakeup() as wakeup:
                 while (newline := buffer.find(b"\n")) < 0:
                     if child.stdout_stream is None:
                         raise _RpcProcessExited
@@ -710,7 +710,7 @@ def _write_command(
     )
     deadline = None if idle_timeout is None else time.monotonic() + idle_timeout
     pending = memoryview(data)
-    with SignalWakeup() as wakeup:
+    with signal_wakeup() as wakeup:
         while pending:
             pending = _pump(child, deadline, pending, wakeup)
 

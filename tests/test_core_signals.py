@@ -6,6 +6,7 @@ import itertools
 import os
 import select
 import signal
+import sys
 import threading
 import time
 from collections.abc import Iterable, Iterator
@@ -14,9 +15,9 @@ from unittest import mock
 
 import pytest
 
-from agnette.core.signals import SignalWakeup, held_signals
+from agnette.core.signals import held_signals, signal_wakeup
 from tests._proc_helpers import open_fd_count
-from tests._signal_helpers import signal_handler, trip_signal_off_thread
+from tests._signal_helpers import monitoring, signal_handler, trip_signal_off_thread
 from tests._timeouts import fail_if_slow
 
 _USR1 = signal.SIGUSR1
@@ -42,7 +43,7 @@ def test_a_signal_that_did_not_interrupt_the_poll_makes_the_pipe_readable() -> N
     poller = select.poll()
     with (
         signal_handler(_USR1, lambda number, frame: seen.append(number)),
-        SignalWakeup() as wakeup,
+        signal_wakeup() as wakeup,
     ):
         trip_signal_off_thread(_USR1)
         with fail_if_slow("the poll slept through a signal", seconds=10):
@@ -58,7 +59,7 @@ def test_a_signal_that_did_not_interrupt_the_poll_makes_the_pipe_readable() -> N
 def test_bytes_are_forwarded_to_the_previous_wakeup_fd_and_it_is_restored() -> None:
     with _previous_wakeup() as (previous_read, _), signal_handler(_USR1, lambda n, f: None):
         fds = open_fd_count()
-        with SignalWakeup() as wakeup:
+        with signal_wakeup() as wakeup:
             trip_signal_off_thread(_USR1)
             assert wakeup.poll(select.poll()) == []
             assert os.read(previous_read, 16) == bytes([_USR1])
@@ -73,7 +74,7 @@ def test_a_full_previous_wakeup_fd_does_not_break_the_wait() -> None:
         with pytest.raises(BlockingIOError):
             while True:
                 os.write(previous_write, bytes(4096))
-        with SignalWakeup() as wakeup:
+        with signal_wakeup() as wakeup:
             trip_signal_off_thread(_USR1)
             assert wakeup.poll(select.poll()) == []
 
@@ -83,12 +84,12 @@ def test_nothing_remains_after_an_interrupted_wait_or_a_failed_setup() -> None:
         raise KeyboardInterrupt
 
     fds = open_fd_count()
-    with signal_handler(_USR1, interrupt), pytest.raises(KeyboardInterrupt), SignalWakeup():
+    with signal_handler(_USR1, interrupt), pytest.raises(KeyboardInterrupt), signal_wakeup():
         trip_signal_off_thread(_USR1)
     with (
         mock.patch.object(signal, "set_wakeup_fd", side_effect=ValueError),
         pytest.raises(ValueError),
-        SignalWakeup(),
+        signal_wakeup(),
     ):
         pass
 
@@ -114,7 +115,7 @@ def test_an_interrupt_as_the_wakeup_is_installed_leaves_nothing_behind() -> None
         signal_handler(_USR1, interrupt),
         mock.patch.object(signal, "set_wakeup_fd", install_then_signal),
         pytest.raises(KeyboardInterrupt),
-        SignalWakeup(),
+        signal_wakeup(),
     ):
         pass
 
@@ -127,7 +128,7 @@ def test_outside_the_main_thread_the_wait_proceeds_without_a_wakeup_fd() -> None
 
     def run() -> None:
         poller = select.poll()
-        with SignalWakeup() as wakeup:
+        with signal_wakeup() as wakeup:
             report.extend([wakeup.fd, wakeup.poll(poller, time.monotonic() + 0.01)])
 
     thread = threading.Thread(target=run)
@@ -178,9 +179,31 @@ def test_held_signals_are_released_if_a_handler_raises_as_they_are_blocked() -> 
 
 def test_the_wakeup_pipe_is_released_if_a_handler_raises_as_signals_are_held_to_close_it() -> None:
     fds = open_fd_count()
-    with _handler_raises_after_blocking(1), pytest.raises(KeyboardInterrupt), SignalWakeup():
+    with _handler_raises_after_blocking(1), pytest.raises(KeyboardInterrupt), signal_wakeup():
         pass
 
     assert signal.set_wakeup_fd(-1) == -1
     assert open_fd_count() == fds
     assert signal.SIGINT not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+
+
+def _poll_until_interrupted() -> None:
+    with signal_wakeup() as wakeup:
+        while wakeup.fd is not None:
+            wakeup.poll(select.poll(), time.monotonic())
+
+
+def test_the_wakeup_is_released_when_a_branch_monitor_in_its_block_raises() -> None:
+    """CPython skips the block's exit for an exception raised by a branch callback."""
+
+    def branched(code: object, offset: int, destination: int) -> None:
+        raise KeyboardInterrupt
+
+    events = sys.monitoring.events
+    callbacks = {events.BRANCH_LEFT: branched, events.BRANCH_RIGHT: branched}
+    fds = open_fd_count()
+    with monitoring(_poll_until_interrupted.__code__, callbacks), pytest.raises(KeyboardInterrupt):
+        _poll_until_interrupted()
+
+    assert signal.set_wakeup_fd(-1) == -1
+    assert open_fd_count() == fds

@@ -62,6 +62,7 @@ from agnette.agl.runtime.processes import (
     ProcessHost,
     ProcessHostError,
     ProcessInfo,
+    _close_pipe,
     _interrupt_end,
     _leave,
 )
@@ -71,7 +72,7 @@ from agnette.core.process import kill_group
 from agnette.core.signals import SignalWakeup
 from tests._agl_helpers import unavailable_sandbox_context
 from tests._proc_helpers import open_fd_count, read_until_signalled
-from tests._signal_helpers import before_each_poll, trip_signal_off_thread
+from tests._signal_helpers import before_each_poll, monitoring, trip_signal_off_thread
 from tests.agl.ir_harness import write_companion_file
 from tests.agl.isolated_runner import run_callable
 from tests.test_agent_rpc import RpcStub, option_value
@@ -1524,33 +1525,41 @@ def test_a_signal_during_a_wait_interrupts_it_without_losing_the_child(tmp_path:
     assert report == {"outcomes": [["D", "done"]] * _REPEATS, "leaked": 0}
 
 
-def _signal_as_the_wait_acquires_its_wakeup(workdir: Path) -> dict[str, Any]:
+def _interrupt_on_usr1() -> None:
+    """Make SIGUSR1's handler raise ``KeyboardInterrupt``."""
+
     def interrupt(number: int, frame: object) -> None:
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGUSR1, interrupt)
+
+
+def _signal_once(when: Callable[..., bool]) -> Callable[..., None]:
+    """A monitoring callback that sends SIGUSR1 to this process the first time *when* holds."""
+    sent: list[bool] = []
+
+    def callback(*args: Any) -> None:
+        if not sent and when(*args):
+            sent.append(True)
+            os.kill(os.getpid(), signal.SIGUSR1)
+
+    return callback
+
+
+def _signal_as_the_wait_acquires_its_wakeup(workdir: Path) -> dict[str, Any]:
+    _interrupt_on_usr1()
     gate = _Gate()
-    tool = 3
-
-    def acquired(code: object, offset: int, result: object) -> None:
-        # A real signal at the resource handoff, not an exception from the wait itself.
-        os.kill(os.getpid(), signal.SIGUSR1)
-
+    # A real signal as the wakeup is handed to the wait, not an exception from the wait itself.
+    acquired = _signal_once(lambda code, offset, result: isinstance(result, SignalWakeup))
+    enter = contextlib._GeneratorContextManager.__enter__.__code__
     with _host() as host:
         fds = open_fd_count()
         info = host.fork(gate.wait_then(b"done"), ())
-        sys.monitoring.use_tool_id(tool, "wakeup acquisition signal")
-        try:
-            sys.monitoring.register_callback(tool, sys.monitoring.events.PY_RETURN, acquired)
-            sys.monitoring.set_local_events(
-                tool, SignalWakeup.__enter__.__code__, sys.monitoring.events.PY_RETURN
-            )
-            with pytest.raises(KeyboardInterrupt):
-                host.outcome(info.id)
-        finally:
-            sys.monitoring.set_local_events(tool, SignalWakeup.__enter__.__code__, 0)
-            sys.monitoring.register_callback(tool, sys.monitoring.events.PY_RETURN, None)
-            sys.monitoring.free_tool_id(tool)
+        with (
+            monitoring(enter, {sys.monitoring.events.PY_RETURN: acquired}),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            host.outcome(info.id)
         gate.open()
         return {
             "outcome": _show(host.outcome(info.id)),
@@ -1565,6 +1574,99 @@ def test_a_signal_at_the_waits_resource_handoff_leaves_no_descriptors(tmp_path: 
     ).value
 
     assert report == {"outcome": ["D", "done"], "reaped": True, "leaked": 0}
+
+
+def _signal_in_a_branch_monitor_during_the_wait(workdir: Path) -> dict[str, Any]:
+    _interrupt_on_usr1()
+    gate = _Gate()
+    polled: list[int] = []
+    # As under branch coverage: the handler runs inside the callback of a branch of the wait.
+    branched = _signal_once(lambda *_: bool(polled))
+    events = sys.monitoring.events
+
+    def before(call: int) -> None:
+        polled.append(call)
+        gate.open()
+
+    with _host() as host:
+        fds = open_fd_count()
+        info = host.fork(gate.wait_then(b"done"), ())
+        with (
+            monitoring(
+                ProcessHost._pump.__code__,
+                {events.BRANCH_LEFT: branched, events.BRANCH_RIGHT: branched},
+            ),
+            before_each_poll(before),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            host.outcome(info.id)
+        return {
+            "outcome": _show(host.outcome(info.id)),
+            "wakeup": signal.set_wakeup_fd(-1),
+            "leaked": open_fd_count() - fds,
+        }
+
+
+def test_a_signal_handled_inside_a_branch_monitor_of_the_wait_releases_its_wakeup(
+    tmp_path: Path,
+) -> None:
+    report = run_callable(
+        _signal_in_a_branch_monitor_during_the_wait, tmp_path, timeout=RUN_TIMEOUT
+    ).value
+
+    assert report == {"outcome": ["D", "done"], "wakeup": -1, "leaked": 0}
+
+
+def _signal_as_a_fork_creates_its_pipe(workdir: Path) -> dict[str, Any]:
+    _interrupt_on_usr1()
+    real = os.pipe
+
+    def pipe() -> tuple[int, int]:
+        created = real()
+        os.kill(os.getpid(), signal.SIGUSR1)
+        return created
+
+    gate = _Gate()
+    with _host() as host:
+        fds = open_fd_count()
+        with (
+            _recorded_forks() as pids,
+            mock.patch.object(os, "pipe", pipe),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            host.fork(gate.wait_then(b"x"), ())
+        return {"reaped": [_is_reaped(pid) for pid in pids], "leaked": open_fd_count() - fds}
+
+
+def test_a_signal_as_a_fork_creates_its_pipe_refuses_the_fork_without_leaking_it(
+    tmp_path: Path,
+) -> None:
+    report = run_callable(_signal_as_a_fork_creates_its_pipe, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert report == {"reaped": [True], "leaked": 0}
+
+
+def _signal_as_a_finished_childs_pipe_is_closed(workdir: Path) -> dict[str, Any]:
+    _interrupt_on_usr1()
+    # As under line coverage: the handler runs inside a callback that precedes the close.
+    closing = _signal_once(lambda code, offset, called, argument: called is os.close)
+    with _host() as host:
+        fds = open_fd_count()
+        info = host.fork(lambda: b"done", ())
+        with (
+            monitoring(_close_pipe.__code__, {sys.monitoring.events.CALL: closing}),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            host.outcome(info.id)
+        return {"outcome": _show(host.outcome(info.id)), "leaked": open_fd_count() - fds}
+
+
+def test_a_signal_as_a_finished_childs_pipe_is_closed_still_closes_it(tmp_path: Path) -> None:
+    report = run_callable(
+        _signal_as_a_finished_childs_pipe_is_closed, tmp_path, timeout=RUN_TIMEOUT
+    ).value
+
+    assert report == {"outcome": ["D", "done"], "leaked": 0}
 
 
 def _signal_after_waitpid_returns(workdir: Path) -> list[Any]:
