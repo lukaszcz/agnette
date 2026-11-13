@@ -4406,12 +4406,11 @@ class _Checker:
     ) -> Type:
         """Check a member call, complete or partial, preferring the declared-name path.
 
-        The callee is checked exactly once here — via the same specialized-vs-
-        plain branching ``_check_value_call_head`` would otherwise perform —
-        because a ``FieldAccess`` callee that selects a generic method freshens
-        that method's own type variables as a side effect (``_bound_method_type``),
-        and checking it a second time would leave the first set of variables
-        permanently unsolved. When the callee did not select a method (a plain
+        The callee is checked exactly once here, specialized by the call's explicit type
+        arguments if any, because a ``FieldAccess`` callee that selects a generic method
+        freshens that method's own type variables as a side effect (``_bound_method_type``),
+        and checking it a second time would leave the first set of variables permanently
+        unsolved. When the callee did not select a method (a plain
         field holding a function value) or a partial call selected a built-in
         method, this falls back to the value-call finish, reusing the callee type
         already computed here instead of re-checking it. A selected method always

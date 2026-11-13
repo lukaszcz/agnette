@@ -265,10 +265,10 @@ def with-named-default(x: int, @arg-named tag: text = "ok") -> text =
 ```
 
 Defaults are evaluated at each call that omits them, after every written
-argument, in parameter order. They can reference earlier parameters (including `self` in methods), using
-that call's supplied or defaulted values. Earlier parameters shadow enclosing
-bindings; the parameter being defaulted and later parameters are not yet in
-scope.
+argument, in parameter order. They can reference earlier parameters (including
+`self` in methods), using that call's supplied or defaulted values. Earlier
+parameters shadow enclosing bindings; the parameter being defaulted and later
+parameters are not yet in scope.
 
 ```agl
 def f(x: int = 7, y: int = x) -> int = y
@@ -654,26 +654,7 @@ inside the generic body captures the enclosing constraint it uses.
 The evidence belongs to the callee: it is evaluated after the callee and, for a dot or
 leading-dot method call, after the receiver, and before any argument. Evidence that
 cannot be built raises before any argument is evaluated. A qualified call's receiver
-(`Shelf::read-as(shelf(), "[]")`) is an ordinary argument. Traits do not change the
-order in which arguments are evaluated.
-
-Every call (of a function, method, trait member, constructor, or built-in) evaluates
-its arguments as written, left to right, whatever the order of the parameters they
-bind to: named arguments are evaluated where they are written. The defaults of omitted
-parameters are evaluated afterwards, in parameter order.
-
-```agl
-def show(label: text, n: int) -> int =
-  print(label)
-  n
-
-def pair(a: int, b: int = show("default b", 0), c: int = show("default c", 0)) -> int =
-  a + b + c
-
-program def main() -> unit =
-  print(pair(show("a", 1), c = show("c", 3)))
-  # prints a, c, default b, 4
-```
+(`Shelf::read-as(shelf(), "[]")`) is an ordinary argument.
 
 ## Calling functions
 
@@ -707,6 +688,27 @@ program def main() -> unit =
 Unknown names, duplicates, missing required arguments, extra positional
 arguments, and supplying a positional-only parameter by name are static
 errors.
+
+**Evaluation order.** Every call (of a function, method, trait member, constructor,
+or built-in) evaluates the receiver of a dot call, then the evidence of a
+[constrained callee](#generic-functions), then its arguments as written, left to right,
+whatever the order of the parameters they bind to: named arguments are evaluated where
+they are written. The defaults of omitted parameters are evaluated afterwards, in
+parameter order. An argument that raises stops the call before any later argument or
+default is evaluated.
+
+```agl
+def show(label: text, n: int) -> int =
+  print(label)
+  n
+
+def pair(a: int, b: int = show("default b", 0), c: int = show("default c", 0)) -> int =
+  a + b + c
+
+program def main() -> unit =
+  print(pair(show("a", 1), c = show("c", 3)))
+  # prints a, c, default b, 4
+```
 
 **Named-only shorthand.** A bare name `x` in positional position, after every
 positional-capable parameter is filled, is the named argument `x = x` when it

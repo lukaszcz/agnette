@@ -17,9 +17,49 @@ trait Combine[A]
 instance combine-cell: Combine[Cell]
   def combine(x, left, mid, right) = x.v + left + mid + right
 
+trait Label[A]
+  def label(x: A) -> text
+
+# Members with type parameters of their own: `dump` takes evidence, `stamp` does not.
+trait Dumper[A]
+  def dump[T]{Label[T]}(owner: A, x: T) -> text
+  def tag(owner: A) -> text
+
+trait Stamper[A]
+  def stamp[T](owner: A, x: T) -> text
+  def tag(owner: A) -> text
+
+exception Boom
+  code: int
+
 def mark(label: text, n: int) -> int =
   print(label)
   n
+
+def labeler() -> Label[int] =
+  print("evidence")
+  Label(label = fn(x: int) => "l")
+
+def tagger(label: text) -> (int) -> text =
+  print(label)
+  fn(owner: int) => "t"
+
+def dump-with[T, B]{Label[T], Label[B]}(owner: int, x: T) -> text = label(x)
+
+def stamp-with[T, B]{Label[B]}(owner: int, x: T) -> text = "s"
+
+def labelled[T]{Label[T]}(x: T, n: int, m: int = mark("default m", 0)) -> text = label(x)
+
+var level = 0
+
+def bump() -> int =
+  print("bump")
+  level := 9
+  1
+
+def boom(n: int) -> int =
+  print("boom")
+  raise Boom(message = "m", code = n)
 
 def pick-cell() -> Cell =
   print("receiver")
@@ -89,4 +129,24 @@ program def main(mode: text) -> unit =
             agent = pick-agent(),
           ),
         )
+    | mode == "trait-constructor-evidence" =>
+        let d: Dumper[int] = Dumper(tag = tagger("tag"), dump = dump-with::{_, labeler()})
+        print("done")
+    | mode == "trait-constructor-plain" =>
+        let d: Stamper[int] = Stamper(tag = tagger("tag"), stamp = stamp-with::{labeler()})
+        print("done")
+    | mode == "evidence-reordered" =>
+        print(labelled::{labeler()}(n = mark("n", 1), x = mark("x", 2)))
+    | mode == "variable-argument" =>
+        print(plain(c = level, a = bump()))
+    | mode == "early-exception" =>
+        try
+          print(plain(boom(1), b = mark("b", 2)))
+        catch Boom as e =>
+          print("caught %{e.code}")
+    | mode == "builtin-method-partial" =>
+        let ask-text = pick-agent().ask::[text](?)
+        print("made")
+        print(ask-text("one"))
+        print(ask-text("two"))
     | else => print("unknown mode")

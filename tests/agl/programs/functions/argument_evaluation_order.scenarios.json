@@ -114,6 +114,69 @@
           "7"
         ]
       }
+    },
+    {
+      "name": "trait_constructor_polymorphic_evidence",
+      "params": {
+        "mode": "trait-constructor-evidence"
+      },
+      "expect": {
+        "stdout": "tag\nevidence\ndone\n"
+      }
+    },
+    {
+      "name": "trait_constructor_polymorphic_plain",
+      "params": {
+        "mode": "trait-constructor-plain"
+      },
+      "expect": {
+        "stdout": "tag\nevidence\ndone\n"
+      }
+    },
+    {
+      "name": "evidence_with_reordered_named_arguments",
+      "params": {
+        "mode": "evidence-reordered"
+      },
+      "expect": {
+        "stdout": "evidence\nn\nx\ndefault m\nl\n"
+      }
+    },
+    {
+      "name": "early_exception_skips_later_arguments",
+      "params": {
+        "mode": "early-exception"
+      },
+      "expect": {
+        "stdout": "boom\ncaught 1\n"
+      }
+    },
+    {
+      "name": "builtin_method_partial_evaluates_receiver_once",
+      "params": {
+        "mode": "builtin-method-partial"
+      },
+      "expect": {
+        "stdout": "receiver\nmade\n7\n8\n",
+        "calls": {
+          "worker": 2
+        }
+      },
+      "agents": {
+        "worker": [
+          "7",
+          "8"
+        ]
+      }
+    },
+    {
+      "name": "mutable_variable_read_in_written_position",
+      "params": {
+        "mode": "variable-argument"
+      },
+      "expect": {
+        "stdout": "bump\ndefault b\n1\n"
+      }
     }
   ]
 }

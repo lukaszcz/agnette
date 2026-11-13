@@ -133,7 +133,13 @@ from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import check_program
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import agl_roots
-from tests.agl.ir_harness import _compiled_checked, compile_checked_module, lower_compiled_module
+from tests.agl.ir_harness import (
+    _compiled_checked,
+    call_node,
+    call_operand,
+    compile_checked_module,
+    lower_compiled_module,
+)
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
 _REPO_STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
@@ -346,19 +352,6 @@ def _let_root_capture(initializer: object) -> IrBind:
     root_capture = initializer.items[0]
     assert isinstance(root_capture, IrBind)
     return root_capture
-
-
-def _ask_call(value: object) -> object:
-    """The call node of a lowered call, past the temporaries evaluating its operands."""
-    return value.items[-1] if isinstance(value, IrBlock) else value
-
-
-def _ask_operand(value: object, operand: object) -> object:
-    """*operand* of a lowered call *value*, looked up in the temporaries holding it."""
-    if not (isinstance(value, IrBlock) and isinstance(operand, IrLoad)):
-        return operand
-    (bind,) = [i for i in value.items if isinstance(i, IrBind) and i.symbol == operand.symbol]
-    return bind.value
 
 
 def _simple_let_binder(initializer: object) -> IrBind:
@@ -2830,11 +2823,11 @@ class TestHostOpLowering:
             _let_root_capture(n)
             for n in inits
             if isinstance(n, (IrSequence, IrBind))
-            and isinstance(_ask_call(_let_root_capture(n).value), IrAsk)
+            and isinstance(call_node(_let_root_capture(n).value), IrAsk)
         ]
-        ask = _ask_call(ask_bind.value)
+        ask = call_node(ask_bind.value)
         assert isinstance(ask, IrAsk)
-        sandbox = _ask_operand(ask_bind.value, ask.sandbox)
+        sandbox = call_operand(ask_bind.value, ask.sandbox)
         assert not isinstance(sandbox, IrBuiltinLoad)
         assert isinstance(sandbox, IrMakeRecord)
 

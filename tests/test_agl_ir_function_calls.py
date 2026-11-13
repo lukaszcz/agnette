@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.eval.ir_interpreter import IrInterpreter
-from agnette.agl.ir.nodes import UseDefault
+from agnette.agl.ir.nodes import IrBind, IrBlock, IrDirectCall, UseDefault
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
 from agnette.agl.semantics.exceptions import AglRaise
@@ -28,6 +28,7 @@ from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, Text
 from agnette.agl.typecheck.program import check_program
 from tests.agl.ir_harness import (
     evaluate_ir,
+    inline_main_items,
     lower_inline_ir,
     make_repl_graph_from_files,
     nominal_id_for,
@@ -84,6 +85,23 @@ def test_defaults_evaluate_after_the_written_arguments() -> None:
     )
     ir = evaluate_ir(source)
     assert ir["log"] == TextValue("ba")
+
+
+@pytest.mark.parametrize(
+    ("declaration", "operand", "needs_temporaries"),
+    [("let k = 3", "k", False), ("var k = 3", "k", True)],
+    ids=["let", "var"],
+)
+def test_only_mutable_operands_are_evaluated_into_temporaries(
+    declaration: str, operand: str, needs_temporaries: bool
+) -> None:
+    """A call reading its operands out of written order binds only those a ``var`` can change."""
+    source = (
+        "def f(a: int, b: int = 0, c: int = 0) -> int = a + b + c\n"
+        f"{declaration}\nlet m = f(1, c = {operand})\n()"
+    )
+    call = [i for i in inline_main_items(lower_inline_ir(source)) if isinstance(i, IrBind)][-1]
+    assert isinstance(call.value, IrBlock if needs_temporaries else IrDirectCall)
 
 
 def test_return_coercion() -> None:

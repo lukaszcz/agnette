@@ -27,11 +27,13 @@ from agnette.agl.ir.contracts import (
 )
 from agnette.agl.ir.ids import DescriptorId, Location, NominalId
 from agnette.agl.ir.nodes import (
+    IrBind,
     IrBlock,
     IrConstBool,
     IrConstText,
     IrConstUnit,
     IrExpr,
+    IrLoad,
     IrTypeDescriptor,
 )
 from agnette.agl.ir.program import ExecutableProgram, IrFunctionBody
@@ -813,3 +815,16 @@ def program_nodes(program: ExecutableProgram, node_type: type[_N]) -> list[_N]:
     roots: list[object] = [m.initializers for m in program.modules.values()]
     roots.extend(f.impl for f in program.functions.values())
     return [node for root in roots for node in ir_nodes(root) if isinstance(node, node_type)]
+
+
+def call_node(value: object) -> object:
+    """The call node of a lowered call, past the temporaries evaluating its operands."""
+    return value.items[-1] if isinstance(value, IrBlock) else value
+
+
+def call_operand(value: object, operand: object) -> object:
+    """*operand* of a lowered call *value*, looked up in the temporaries holding it."""
+    if not (isinstance(value, IrBlock) and isinstance(operand, IrLoad)):
+        return operand
+    (bind,) = [i for i in value.items if isinstance(i, IrBind) and i.symbol == operand.symbol]
+    return bind.value

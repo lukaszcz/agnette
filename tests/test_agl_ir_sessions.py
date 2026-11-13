@@ -49,7 +49,13 @@ from agnette.agl.semantics.types import (
     RecordType,
     UnitType,
 )
-from tests.agl.ir_harness import contract_descriptor, inline_main_items, lower_inline_ir
+from tests.agl.ir_harness import (
+    call_node,
+    call_operand,
+    contract_descriptor,
+    inline_main_items,
+    lower_inline_ir,
+)
 
 _SRC_ID = SourceId(0)
 _LOC = Location(source_id=_SRC_ID, start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -82,19 +88,6 @@ def _bound_values(program: ExecutableProgram) -> dict[str, object]:
     return values
 
 
-def _call_node(value: object) -> object:
-    """The call node of a lowered call, past the temporaries evaluating its operands."""
-    return value.items[-1] if isinstance(value, IrBlock) else value
-
-
-def _operand(value: object, operand: object) -> object:
-    """*operand* of a lowered call *value*, looked up in the temporaries holding it."""
-    if not (isinstance(value, IrBlock) and isinstance(operand, IrLoad)):
-        return operand
-    (bind,) = [i for i in value.items if isinstance(i, IrBind) and i.symbol == operand.symbol]
-    return bind.value
-
-
 def _main_let_values(source: str) -> dict[str, object]:
     return _bound_values(lower_inline_ir(source))
 
@@ -115,7 +108,7 @@ def test_session_open_lowers_omitted_and_explicit_options() -> None:
 
     omitted = values["omitted"]
     explicit_block = values["explicit"]
-    explicit = _call_node(explicit_block)
+    explicit = call_node(explicit_block)
     assert isinstance(omitted, IrSessionOpen)
     assert isinstance(omitted.agent, IrLoad)
     assert omitted.transport is None
@@ -125,8 +118,8 @@ def test_session_open_lowers_omitted_and_explicit_options() -> None:
     # agent's default at open, exactly like ``ask``'s own omitted operand.
     assert omitted.sandbox is None
     assert isinstance(explicit, IrSessionOpen)
-    transport = _operand(explicit_block, explicit.transport)
-    sandbox = _operand(explicit_block, explicit.sandbox)
+    transport = call_operand(explicit_block, explicit.transport)
+    sandbox = call_operand(explicit_block, explicit.sandbox)
     assert isinstance(transport, IrMakeRecord)
     assert isinstance(explicit.name, IrConstText)
     assert explicit.name.value == "review"
