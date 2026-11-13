@@ -18,6 +18,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -1965,7 +1966,6 @@ class TestExecConfigWiring:
         ``configure_execution_services``. A host that forgot to wire one would
         make a sandboxed ``exec`` raise ``ExecError`` instead of running it;
         this proves the callable is both present and real."""
-        from collections.abc import Callable
         from typing import cast
 
         from agnette.agm.cli_support.args import ExecArgs
@@ -1999,7 +1999,6 @@ class TestExecConfigWiring:
         ``create_agl_session_host``, and ``configure_execution_services`` -- never
         a separate one per consumer, so they agree on where sandbox
         configuration resolves from and the `[run.*]` config loads at most once."""
-        from collections.abc import Callable
 
         from agnette.sandbox.prepare import SandboxContext
 
@@ -5501,36 +5500,23 @@ class TestExecStandardLibraryEntries:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
+        install_store_stdlib: Callable[..., Path],
     ) -> None:
-        import semver
-
-        from agnette.packages.activation import (
-            ActivationIndex,
-            ActivePackage,
-            write_activation_index,
-        )
-        from agnette.version import AGM_VERSION
-
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text(
             '["std/probe".main]\nmessage = "package-qualified"\n'
         )
-        store_root = home / ".agm" / "packages" / "std" / AGM_VERSION
-        (store_root / MODULE_TREE_DIRNAME).mkdir(parents=True)
-        (store_root / "package.toml").write_text(
-            f'[package]\nname = "std"\nversion = "{AGM_VERSION}"\n'
+        store_root = install_store_stdlib(
+            global_store(home=home, env={}),
+            files={
+                f"{MODULE_TREE_DIRNAME}/probe.agl": (
+                    "builtin def print[T](value: T) -> unit\n"
+                    'program def main(message: text = "default") -> unit = print message\n'
+                )
+            },
         )
         entry = store_root / MODULE_TREE_DIRNAME / "probe.agl"
-        write_file_program(
-            entry,
-            "builtin def print[T](value: T) -> unit\n"
-            'program def main(message: text = "default") -> unit = print message\n',
-        )
-        write_activation_index(
-            global_store(home=home, env={}),
-            ActivationIndex({"std": ActivePackage(semver.Version.parse(AGM_VERSION))}),
-        )
         self._config_context(monkeypatch, home, tmp_path)
 
         assert exec_command.run(_exec_args_no_trace(entry, no_stdlib=True)) is None

@@ -20,6 +20,7 @@ from agnette.agl.self_validation import self_validation_enabled, set_self_valida
 from agnette.core import dry_run, process
 from agnette.core.process import CapturedOutput
 from agnette.packages import python_deps
+from agnette.packages.store import PackageStore
 from tests import _command_coverage, _coverage_metadata, _coverage_reports, _isolation, _zygote
 from tests._durations import (
     pytest_runtest_protocol,
@@ -674,3 +675,53 @@ def config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[st
         (home / ".agm" / "config.toml").write_text(contents)
 
     return write
+
+
+@pytest.fixture(scope="session")
+def _installed_stdlib_store(tmp_path_factory: pytest.TempPathFactory) -> PackageStore:
+    """A store holding the shipped ``std``, installed once per session by the real installer."""
+    from agnette.packages.install import refresh_managed_stdlib
+    from agnette.packages.store import global_store
+    from agnette.stdlib_locator import shipped_stdlib_root
+
+    store = global_store(home=tmp_path_factory.mktemp("std-store-home"), env={})
+    refresh_managed_stdlib(store, shipped_stdlib_root())
+    return store
+
+
+@pytest.fixture
+def install_store_stdlib(
+    _installed_stdlib_store: PackageStore,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[..., Path]:
+    """Return an installer of the managed ``std`` into a test's store, yielding its tree.
+
+    The tree is what ``refresh_managed_stdlib`` produces, so it is served as the
+    installed standard library. With *files* (relative path to text) the shipped
+    root is patched to a temporary copy carrying them and the installer runs on
+    that, so the store copy equals the patched shipped tree.
+    """
+    import semver
+
+    from agnette.packages.install import refresh_managed_stdlib
+    from agnette.stdlib_locator import shipped_stdlib_root
+    from agnette.version import AGM_VERSION
+
+    def install(store: PackageStore, *, files: Mapping[str, str] | None = None) -> Path:
+        if files is None:
+            shutil.copytree(_installed_stdlib_store.root, store.root, dirs_exist_ok=True)
+        else:
+            source = tmp_path_factory.mktemp("custom-stdlib")
+            shutil.copytree(shipped_stdlib_root(), source, dirs_exist_ok=True)
+            for relative, text in files.items():
+                (source / relative).parent.mkdir(parents=True, exist_ok=True)
+                (source / relative).write_text(text, encoding="utf-8")
+            for module in ("stdlib", "install", "discipline"):
+                monkeypatch.setattr(
+                    f"agnette.packages.{module}.shipped_stdlib_root", lambda: source
+                )
+            refresh_managed_stdlib(store, source)
+        return store.canonical_package_path("std", semver.Version.parse(AGM_VERSION))
+
+    return install

@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import semver
 
+import agnette.packages.distribution as distribution_module
+import agnette.packages.stdlib as stdlib_module
 import agnette.stdlib_locator as stdlib_locator
 from agnette.config.module_roots import (
     ModuleRootsConfig,
@@ -18,27 +24,14 @@ from agnette.config.module_roots import (
     select_stdlib_root,
 )
 from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
-from agnette.packages.distribution import materialize_distribution
-from agnette.packages.manifest import load_manifest
-from agnette.packages.record import RECORD_NAME, write_record
+from agnette.packages.distribution import DistributionError
+from agnette.packages.install import refresh_managed_stdlib
+from agnette.packages.record import RECORD_NAME, RecordError, write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
+from tests._package_helpers import write_installed_package
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-
-
-def _activate_stdlib(home: Path, version: str) -> Path:
-    """Create and activate a store ``std`` package at *version*."""
-    root = home / ".agm" / "packages" / "std" / version
-    shipped = _REPO_ROOT / "packages" / "stdlib"
-    root.mkdir(parents=True)
-    materialize_distribution(shipped, load_manifest(shipped / "package.toml"), root)
-    write_record(root)
-    write_activation_index(
-        global_store(home=home, env={}),
-        ActivationIndex({"std": ActivePackage(semver.Version.parse(version))}),
-    )
-    return root
 
 
 class TestModuleRootsConfigConstruction:
@@ -298,18 +291,20 @@ class TestResolveLibRoot:
 
 
 class TestResolveStdlibRoot:
-    def test_matching_active_store_stdlib_is_selected(self, tmp_path: Path) -> None:
+    def test_matching_active_store_stdlib_is_selected(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
 
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
 
     def test_same_version_store_stdlib_with_different_content_is_bypassed(
-        self, tmp_path: Path
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
     ) -> None:
         """A stale installed copy at the running version never shadows the shipped tree."""
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         (store_stdlib / "stale_only.txt").write_text("old", encoding="utf-8")
         write_record(store_stdlib)
 
@@ -318,24 +313,123 @@ class TestResolveStdlibRoot:
         assert selection.root == _REPO_ROOT / "packages" / "stdlib"
         assert selection.installed
 
-    def test_edited_store_stdlib_is_bypassed_until_reinstalled(self, tmp_path: Path) -> None:
+    def test_edited_store_stdlib_is_bypassed_until_reinstalled(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         first = next(store_stdlib.rglob("*.agl"))
         first.write_text("changed", encoding="utf-8")
         write_record(store_stdlib)
         assert select_stdlib_root(home=home, env={}).root != store_stdlib.resolve()
 
         shutil.rmtree(store_stdlib)
-        _activate_stdlib(home, AGM_VERSION)
+        install_store_stdlib(global_store(home=home, env={}))
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
 
-    def test_store_stdlib_without_a_readable_record_is_bypassed(self, tmp_path: Path) -> None:
+    def test_store_stdlib_without_a_readable_record_is_bypassed(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         (store_stdlib / RECORD_NAME).unlink()
 
         assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
+
+    def test_selecting_without_a_store_copy_loads_no_distribution_machinery(
+        self, tmp_path: Path
+    ) -> None:
+        """An empty store costs no hashing, so the hashing imports stay lazy."""
+        probe = (
+            "import sys, pathlib\n"
+            "from agnette.packages.stdlib import select_std_package\n"
+            "from agnette.packages.store import global_store\n"
+            f"select_std_package(global_store(home=pathlib.Path({str(tmp_path)!r}), env={{}}))\n"
+            "assert 'pathspec' not in sys.modules\n"
+        )
+
+        subprocess.run([sys.executable, "-c", probe], check=True)
+
+    def test_the_installers_own_store_copy_is_served(self, tmp_path: Path) -> None:
+        """The selector and ``refresh_managed_stdlib`` agree on the content identity."""
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        refresh_managed_stdlib(store, _REPO_ROOT / "packages" / "stdlib")
+
+        selection = select_stdlib_root(home=home, env={})
+
+        assert (
+            selection.root
+            == store.canonical_package_path("std", semver.Version.parse(AGM_VERSION)).resolve()
+        )
+
+    def test_a_shipped_tree_with_cache_residue_still_matches_its_installed_copy(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}),
+            files={"src/__pycache__/residue.pyc": "x", "src/probe.agl": "def p() -> int = 1\n"},
+        )
+
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+    def test_editing_the_shipped_tree_invalidates_a_long_lived_process_cache(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        shipped = stdlib_module.shipped_stdlib_root()
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+        (shipped / "src" / "probe.agl").write_text("def p() -> int = 2\n", encoding="utf-8")
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+    @pytest.mark.parametrize(
+        ("target", "name", "error"),
+        [
+            (distribution_module, "distribution_files", DistributionError),
+            (stdlib_module, "file_digest", RecordError),
+        ],
+    )
+    def test_an_unhashable_shipped_tree_is_a_resolution_error(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+        target: ModuleType,
+        name: str,
+        error: type[ValueError],
+    ) -> None:
+        home = tmp_path / "home"
+        install_store_stdlib(
+            global_store(home=home, env={}), files={"src/e.agl": "def e() -> int = 1\n"}
+        )
+
+        def fail(*_: object) -> None:
+            raise error("unreadable")
+
+        monkeypatch.setattr(target, name, fail)
+
+        with pytest.raises(StdlibResolutionError):
+            select_stdlib_root(home=home, env={})
+
+    def test_a_file_added_to_the_shipped_tree_bypasses_the_installed_copy(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        shipped = stdlib_module.shipped_stdlib_root()
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+        (shipped / "src" / "added.agl").write_text("def a() -> int = 1\n", encoding="utf-8")
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
 
     def test_incompatible_active_store_stdlib_requires_the_managed_refresh(
         self, tmp_path: Path
@@ -344,7 +438,7 @@ class TestResolveStdlibRoot:
         home = tmp_path / "home"
         installed_version = "0.1.1"
         assert installed_version != AGM_VERSION
-        _activate_stdlib(home, installed_version)
+        write_installed_package(home, "std", version=installed_version)
 
         with pytest.raises(StdlibVersionMismatchError):
             select_stdlib_root(home=home, env={})
@@ -354,7 +448,7 @@ class TestResolveStdlibRoot:
     ) -> None:
         home = tmp_path / "home"
         installed_version = "0.0.1"
-        _activate_stdlib(home, installed_version)
+        write_installed_package(home, "std", version=installed_version)
 
         with pytest.raises(StdlibVersionMismatchError) as exc_info:
             select_stdlib_root(home=home, env={})
@@ -374,10 +468,10 @@ class TestResolveStdlibRoot:
         assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
 
     def test_unreadable_active_store_stdlib_manifest_reports_a_resolution_error(
-        self, tmp_path: Path
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
     ) -> None:
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         (store_stdlib / "package.toml").write_text("not valid = [", encoding="utf-8")
 
         with pytest.raises(StdlibResolutionError, match="manifest"):
@@ -434,9 +528,11 @@ class TestResolveStdlibRoot:
         with pytest.raises(StdlibResolutionError, match="directory"):
             select_stdlib_root(home=home, env={})
 
-    def test_active_stdlib_manifest_must_match_the_activation(self, tmp_path: Path) -> None:
+    def test_active_stdlib_manifest_must_match_the_activation(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         (store_stdlib / "package.toml").write_text(
             '[package]\nname = "other"\nversion = "1.0.0"\n', encoding="utf-8"
         )
@@ -509,7 +605,7 @@ class TestResolveStdlibRootFromAnchor:
     ) -> None:
         """Editing a checkout must not be blocked by a stale activated store tree."""
         home = tmp_path / "home"
-        _activate_stdlib(home, "0.0.1")
+        write_installed_package(home, "std", version="0.0.1")
         checkout = _write_std_checkout(tmp_path / "checkout", "9.9.9")
 
         selected = select_stdlib_root(home=home, env={}, anchor=checkout / "src" / "agent.agl").root
@@ -519,15 +615,10 @@ class TestResolveStdlibRootFromAnchor:
     def test_anchor_inside_the_immutable_store_keeps_store_selection(self, tmp_path: Path) -> None:
         """A store tree is owned by activation, so it is never a development checkout."""
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, "0.0.1")
-        # ``_activate_stdlib`` copies the repository manifest verbatim; make the
-        # store tree self-consistent so it is recognized by its canonical path.
-        (store_stdlib / "package.toml").write_text(
-            '[package]\nname = "std"\nversion = "0.0.1"\n', encoding="utf-8"
-        )
+        module = write_installed_package(home, "std", version="0.0.1")
 
         with pytest.raises(StdlibVersionMismatchError):
-            select_stdlib_root(home=home, env={}, anchor=store_stdlib / "src" / "prelude.agl")
+            select_stdlib_root(home=home, env={}, anchor=module)
 
     def test_agm_stdlib_override_outranks_a_development_std_checkout(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
@@ -545,10 +636,10 @@ class TestResolveStdlibRootFromAnchor:
         assert selected == override
 
     def test_anchor_in_a_non_std_development_package_keeps_store_selection(
-        self, tmp_path: Path
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
     ) -> None:
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         alpha = tmp_path / "alpha"
         (alpha / "src").mkdir(parents=True)
         (alpha / "package.toml").write_text(
@@ -559,10 +650,12 @@ class TestResolveStdlibRootFromAnchor:
 
         assert selected == store_stdlib.resolve()
 
-    def test_unreadable_anchor_manifest_keeps_store_selection(self, tmp_path: Path) -> None:
+    def test_unreadable_anchor_manifest_keeps_store_selection(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
         """A broken manifest is reported by package discovery, not by stdlib selection."""
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         broken = tmp_path / "broken"
         broken.mkdir()
         (broken / "package.toml").write_text("not valid = [", encoding="utf-8")
@@ -572,11 +665,11 @@ class TestResolveStdlibRootFromAnchor:
         assert selected == store_stdlib.resolve()
 
     def test_std_package_whose_modules_exclude_the_anchor_is_not_the_standard_library(
-        self, tmp_path: Path
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
     ) -> None:
         """An unrelated package named ``std`` stays inert for the files beside it."""
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         unrelated = _write_std_checkout(tmp_path / "work", "9.9.9")
         (unrelated / "notes").mkdir()
 
@@ -590,9 +683,11 @@ class TestResolveStdlibRootFromAnchor:
 class TestStdlibOrigin:
     """The selection says whether the library is installed (store or shipped) or local."""
 
-    def test_the_active_store_package_is_installed(self, tmp_path: Path) -> None:
+    def test_the_active_store_package_is_installed(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
         home = tmp_path / "home"
-        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
 
         selection = select_stdlib_root(home=home, env={})
 
@@ -603,9 +698,11 @@ class TestStdlibOrigin:
 
         assert (selection.root, selection.installed) == (_REPO_ROOT / "packages" / "stdlib", True)
 
-    def test_a_development_std_checkout_is_local(self, tmp_path: Path) -> None:
+    def test_a_development_std_checkout_is_local(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
         home = tmp_path / "home"
-        _activate_stdlib(home, AGM_VERSION)
+        install_store_stdlib(global_store(home=home, env={}))
         checkout = _write_std_checkout(tmp_path / "checkout", AGM_VERSION)
 
         selection = select_stdlib_root(home=home, env={}, anchor=checkout / "src" / "agent.agl")

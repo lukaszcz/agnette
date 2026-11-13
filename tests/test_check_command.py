@@ -18,6 +18,7 @@ Covers:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -647,28 +648,17 @@ class TestCheckCommand:
 
 
 def test_check_searches_the_development_std_checkout_holding_the_entry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    install_store_stdlib: Callable[..., Path],
 ) -> None:
     """A standard-library module is checked against its own checkout, not the store."""
-    import semver
-
-    from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
-    from agnette.version import AGM_VERSION
-
     home = tmp_path / "agm-home"
     monkeypatch.delenv("AGM_STDLIB", raising=False)
     monkeypatch.setenv("AGM_HOME", str(home))
     monkeypatch.chdir(tmp_path)
-    store_root = home / "packages" / "std" / AGM_VERSION
-    (store_root / "src").mkdir(parents=True)
-    (store_root / "package.toml").write_text(
-        f'[package]\nname = "std"\nversion = "{AGM_VERSION}"\n', encoding="utf-8"
-    )
-    (store_root / "src" / "prelude.agl").write_text("def unused() -> int = 0\n", encoding="utf-8")
-    write_activation_index(
-        global_store(home=home, env={"AGM_HOME": str(home)}),
-        ActivationIndex({"std": ActivePackage(semver.Version.parse(AGM_VERSION))}),
-    )
+    store_root = install_store_stdlib(global_store(home=home, env={"AGM_HOME": str(home)}))
     checkout = tmp_path / "checkout"
     (checkout / "src").mkdir(parents=True)
     (checkout / "package.toml").write_text(

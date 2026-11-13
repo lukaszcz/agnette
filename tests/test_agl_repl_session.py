@@ -11736,7 +11736,10 @@ class TestDeferredStdlibResolution:
         assert "0.0.1" in diagnostics[0].message
 
     def test_default_stdlib_resolution_honors_agm_home(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        install_store_stdlib: Callable[..., Path],
     ) -> None:
         """A relocated ``AGM_HOME`` -- not the process home directory -- selects the stdlib.
 
@@ -11746,33 +11749,9 @@ class TestDeferredStdlibResolution:
         ``Path.home()``, so a relocated ``AGM_HOME`` is honored here exactly
         as it is for every other AgM home lookup.
         """
-        import semver
-
-        from agnette.packages.activation import (
-            ActivationIndex,
-            ActivePackage,
-            write_activation_index,
-        )
-        from agnette.packages.record import write_record
-        from agnette.version import AGM_VERSION
-
         agm_home = tmp_path / "relocated-agm"
-        stdlib_root = agm_home / "packages" / "std" / AGM_VERSION
-        std_dir = stdlib_root / MODULE_TREE_DIRNAME
-        std_dir.mkdir(parents=True)
-        real_stdlib = REPO_STDLIB_ROOT / MODULE_TREE_DIRNAME
-        for source in real_stdlib.iterdir():
-            if source.is_file():
-                (std_dir / source.name).write_bytes(source.read_bytes())
-        (stdlib_root / "package.toml").write_bytes(
-            (
-                Path(__file__).resolve().parents[1] / "packages" / "stdlib" / "package.toml"
-            ).read_bytes()
-        )
-        write_record(stdlib_root)
-        write_activation_index(
-            global_store(home=tmp_path / "unused-home", env={"AGM_HOME": str(agm_home)}),
-            ActivationIndex({"std": ActivePackage(semver.Version.parse(AGM_VERSION))}),
+        stdlib_root = install_store_stdlib(
+            global_store(home=tmp_path / "unused-home", env={"AGM_HOME": str(agm_home)})
         )
 
         monkeypatch.delenv("AGM_STDLIB", raising=False)

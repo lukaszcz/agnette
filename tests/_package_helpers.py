@@ -87,8 +87,9 @@ def write_installed_package(
     source: str = "program def main(level: text) -> unit = ()\n",
     commands: Mapping[str, str] | None = None,
     module_path: str = "main",
+    version: str = "1.0.0",
 ) -> Path:
-    """Install and activate a one-module package named *name* under *home*.
+    """Install and activate a one-module package named *name* at *version* under *home*.
 
     *commands* registers manifest command paths against program references, so
     a test can exercise a package that owns CLI commands.  *module_path* is the
@@ -99,7 +100,7 @@ def write_installed_package(
     the entry file it will later resolve.
     """
 
-    package_root = home / ".agm" / "packages" / name / "1.0.0"
+    package_root = home / ".agm" / "packages" / name / version
     module = package_root.joinpath(MODULE_TREE_DIRNAME, *module_path.split("/")).with_suffix(".agl")
     module.parent.mkdir(parents=True)
     registrations = "".join(
@@ -107,13 +108,13 @@ def write_installed_package(
     )
     command_table = f"\n[commands]\n{registrations}" if registrations else ""
     (package_root / "package.toml").write_text(
-        f'[package]\nname = "{name}"\nversion = "1.0.0"\n{command_table}', encoding="utf-8"
+        f'[package]\nname = "{name}"\nversion = "{version}"\n{command_table}', encoding="utf-8"
     )
     module.write_text(source, encoding="utf-8")
     write_record(package_root)
     write_activation_index(
         global_store(home=home),
-        ActivationIndex({name: ActivePackage(semver.Version.parse("1.0.0"))}),
+        ActivationIndex({name: ActivePackage(semver.Version.parse(version))}),
     )
     return module
 

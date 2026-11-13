@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Never
@@ -1461,23 +1462,19 @@ def test_effective_exec_roots_keeps_a_std_checkout_entry_loose_under_a_stdlib_ov
 
 
 def test_effective_exec_roots_mounts_the_store_stdlib_holding_the_entry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, install_store_stdlib: Callable[..., Path]
 ) -> None:
     """A standard-library file in the immutable store is owned by its package too."""
     home = tmp_path / "agm-home"
-    store_root = _write_package(home, "std", AGM_VERSION)
-    (store_root / MODULE_TREE_DIRNAME / "agent.agl").write_text(
-        "def value() -> int = 1\n", encoding="utf-8"
-    )
-    write_activation_index(
+    store_root = install_store_stdlib(
         global_store(home=home, env={"AGM_HOME": str(home)}),
-        ActivationIndex({"std": ActivePackage(semver.Version.parse(AGM_VERSION))}),
+        files={f"{MODULE_TREE_DIRNAME}/probe.agl": "def value() -> int = 1\n"},
     )
     monkeypatch.setenv("AGM_HOME", str(home))
     monkeypatch.delenv("AGM_STDLIB", raising=False)
 
     roots = effective_exec_roots(
-        entry_path=store_root / MODULE_TREE_DIRNAME / "agent.agl",
+        entry_path=store_root / MODULE_TREE_DIRNAME / "probe.agl",
         module_paths=[],
         cwd=tmp_path,
         home=tmp_path / "user-home",

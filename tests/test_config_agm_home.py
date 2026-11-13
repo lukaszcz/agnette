@@ -2,30 +2,14 @@
 
 from __future__ import annotations
 
-import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-import semver
 
 from agnette.config.home import agm_home_dir, agm_path_candidates
 from agnette.config.module_roots import ModuleRootsConfig, resolve_lib_root, select_stdlib_root
-from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
-from agnette.packages.record import write_record
 from agnette.packages.store import global_store
-from agnette.version import AGM_VERSION
-
-
-def _activate_stdlib(home: Path, version: str = AGM_VERSION) -> Path:
-    """Create and activate a store ``std`` package at *version*."""
-    root = home / "packages" / "std" / version
-    shutil.copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", root)
-    write_record(root)
-    write_activation_index(
-        global_store(home=home, env={"AGM_HOME": str(home)}),
-        ActivationIndex({"std": ActivePackage(semver.Version.parse(version))}),
-    )
-    return root
 
 
 class TestAgmHomeDir:
@@ -152,10 +136,12 @@ class TestResolveStdlibRootEnvOverride:
             Path(__file__).resolve().parent.parent / "packages" / "stdlib"
         )
 
-    def test_agm_home_override_relocates_active_store_stdlib(self, tmp_path: Path) -> None:
+    def test_agm_home_override_relocates_active_store_stdlib(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
         home = tmp_path / "home"
         override = tmp_path / "custom-agm"
-        stdlib = _activate_stdlib(override)
+        stdlib = install_store_stdlib(global_store(home=home, env={"AGM_HOME": str(override)}))
 
         result = select_stdlib_root(home=home, env={"AGM_HOME": str(override)}).root
 

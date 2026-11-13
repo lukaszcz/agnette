@@ -11,17 +11,15 @@ the configuration layer. ``agnette.config.module_roots`` handles only the
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import os
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
-from typing import cast
 
 import semver
 
+from agnette.core import fs
 from agnette.packages.activation import PackageActivationError, load_activation_index
 from agnette.packages.development import containing_development_package
-from agnette.packages.distribution import distribution_entries
 from agnette.packages.manifest import ManifestError, load_manifest
 from agnette.packages.model import (
     STD_PACKAGE_NAME,
@@ -29,7 +27,7 @@ from agnette.packages.model import (
     is_std_package_name,
     owning_package,
 )
-from agnette.packages.record import RecordError, content_hash, read_record
+from agnette.packages.record import RECORD_NAME, RecordError, file_digest, parse_record
 from agnette.packages.store import PackageStore, StoreLayers
 from agnette.stdlib_locator import shipped_stdlib_root
 from agnette.version import AGM_VERSION
@@ -61,23 +59,60 @@ class StdlibSelection:
     installed: bool
 
 
-def _hash_distribution(root: Path) -> str:
-    return content_hash(distribution_entries(root, load_manifest(root / "package.toml")))
+# File digests of the shipped distribution per root, with the change signal they were
+# computed under; a long-lived process re-hashes only after the shipped tree changes.
+_shipped_digests: dict[Path, tuple[tuple[int, int], dict[str, str]]] = {}
 
 
-# Content identity of the shipped distribution at a root, hashed once per process.
-_shipped_content_hash = cast(Callable[[Path], str], lru_cache(maxsize=None)(_hash_distribution))
+def _tree_signature(root: Path) -> tuple[int, int]:
+    """File count and newest mtime below *root*, skipping dot and ``__pycache__`` directories."""
+    count = newest = 0
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name != "__pycache__" and not entry.name.startswith("."):
+                        pending.append(Path(entry.path))
+                else:
+                    count += 1
+                    newest = max(newest, entry.stat(follow_symlinks=False).st_mtime_ns)
+    return count, newest
+
+
+def _shipped_file_digests(root: Path) -> dict[str, str]:
+    """Relative path to digest of the shipped distribution's files, as ``RECORD`` records them."""
+    from agnette.packages.distribution import DistributionError, distribution_files
+
+    signature = _tree_signature(root)
+    cached = _shipped_digests.get(root)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    try:
+        digests = {relative: file_digest(path) for relative, path in distribution_files(root)}
+    except (DistributionError, RecordError) as exc:
+        raise StdlibResolutionError(f"cannot hash the shipped standard library: {exc}") from exc
+    _shipped_digests[root] = (signature, digests)
+    return digests
 
 
 def _matches_shipped(store_stdlib: Path, shipped: Path) -> bool:
-    """Whether the installed tree's ``RECORD`` carries the shipped content identity.
+    """Whether the installed tree's ``RECORD`` lists exactly the shipped distribution's files.
 
-    Reads one small file; a missing or malformed ``RECORD`` counts as a mismatch.
+    Every shipped file must appear with the same digest, and nothing else may
+    appear besides the installer-generated manifest, which is a function of those
+    files and the version already checked. A missing or malformed ``RECORD``
+    counts as a mismatch. The shipped files are hashed at most once per change of
+    their tree; failing to hash them raises :class:`StdlibResolutionError`.
     """
+    from agnette.packages.distribution import MANIFEST_NAME
+
     try:
-        return content_hash(read_record(store_stdlib)) == _shipped_content_hash(shipped)
-    except RecordError:
+        entries = parse_record(fs.read_text(store_stdlib / RECORD_NAME))
+    except (OSError, UnicodeDecodeError, RecordError):
         return False
+    installed = {entry.path: entry.digest for entry in entries if entry.path != MANIFEST_NAME}
+    return installed == _shipped_file_digests(shipped)
 
 
 def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> StdlibSelection:
@@ -87,12 +122,11 @@ def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> St
     outright, so working inside the standard library resolves it from the tree
     being edited rather than from a possibly stale installed copy. Otherwise an
     active immutable store ``std`` package wins, but only when its version
-    exactly matches the running AgM binary and whose content identity equals the
-    shipped tree's: a same-version but stale copy is bypassed, never served.
-    Without an active store package,
-    AgM uses the stdlib bundled in an installed wheel or the repository
-    ``packages/stdlib/`` tree in a source checkout. ``std`` is global-only, so only
-    the global *store* is consulted.
+    exactly matches the running AgM binary and its files equal the
+    shipped tree's; a stale or unreadable copy falls back to the shipped tree.
+    Without an active store package, AgM uses the stdlib bundled in an installed
+    wheel or the repository ``packages/stdlib/`` tree in a source checkout.
+    ``std`` is global-only, so only the global *store* is consulted.
     """
     if anchor is not None:
         checkout = _anchoring_std_checkout(anchor, store)
