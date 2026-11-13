@@ -371,8 +371,9 @@ def _no_member(obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
 def _no_type_var_members(obj_type: TypeVarType, members: str, span: SourceSpan) -> AglTypeError:
     """Return the diagnostic for selecting *members* from a bare type variable.
 
-    AgL has no type-variable bounds, so nothing at all can be selected from one;
-    *members* names only what the attempted operation would have selected.
+    Nothing is selected from a type variable at the own level or the trait level: a trait
+    constraint supplies evidence, not members. *members* names only what the attempted
+    operation would have selected.
     """
     return AglTypeError(
         f"a value of type variable '{obj_type.name}' has no {members}.",
@@ -5833,10 +5834,10 @@ class _Checker:
         raise _no_member(obj_type, name, span)
 
     def _trait_methods_named(self, name: str) -> tuple[MethodDef, ...]:
-        """Return every trait method named *name*: derived methods and self-members alike."""
+        """Return every method named *name* of a current trait: derived and self-members alike."""
         table = self._env.type_table
         methods: list[MethodDef] = []
-        for trait in table.traits():
+        for trait in table.current_traits():
             methods.extend(table.derived_methods(trait.decl_node_id, name))
             methods.extend(
                 trait_receiver_method(self._env, trait, member)

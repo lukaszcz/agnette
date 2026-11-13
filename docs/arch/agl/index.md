@@ -40,7 +40,7 @@ The lazy `agnette.agl` façade preserves leaf imports. The temporary `agl` modul
 
 ## Expression-Oriented Design
 
-AgL has no statement category: bindings, assignment, loops, and `if` without `else` are typed expressions, and a block yields its last item. Built-ins such as `print`, `exec`, and `ask` are ordinary calls classified during resolution and are first-class function values. Methods are selected by receiver type for nominal and builtin receivers alike. Hence one call node in the AST and a unit type in the type system.
+AgL has no statement category: bindings, assignment, loops, and `if` without `else` are typed expressions, and a block yields its last item. Built-ins such as `print`, `exec`, and `ask` are ordinary calls classified during resolution and are first-class function values. Methods are selected by receiver type for nominal and builtin receivers alike, falling back to trait methods whose trait applies to the receiver. Hence one call node in the AST and a unit type in the type system.
 
 ## Programs and Modules
 
@@ -72,7 +72,7 @@ A **program** is the entry module plus its transitive import and re-export depen
 A test enforces the import contract:
 
 - The IR's data modules and the vocabulary leaves are the foundation; `semantics` builds on them; `syntax` is an AST-only leaf.
-- `typecheck` reaches only scope's output, lower layers, and the IR identity leaves (`ir/ids`, `ir/reserved_nominals`, `ir/static_keys`); `matchcompile` imports nothing downstream.
+- `typecheck` reaches only scope's output, lower layers, and the IR leaves (`ir/ids`, `ir/codecs`, `ir/reserved_nominals`, `ir/static_keys`); `matchcompile` imports nothing downstream.
 - The IR depends only on its own data, the engine-key catalog, and the vocabulary leaves; the evaluator imports no frontend module directly; the runtime is eval-free; the pipeline sits on top. Outside `highlight`, only the REPL and navigation import it.
 - Vocabulary leaves below every pass: `value_syntax/` (literal rules and the value-syntax reader), `keywords.py`, `operator_names.py` (operator spelling), `zones.py`, `attributes.py` (built-in attribute catalog), `modules/ids.py`, `builtin_traits.py` (`BuiltinTrait` vocabulary), `warnings.py` (named static warning catalog). They let scope, typecheck, and the IR share names without importing each other.
 - `artifact_storage.py` is the disk-cache envelope shared by the module cache, artifact serialization, and companion bytecode.

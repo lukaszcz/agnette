@@ -499,3 +499,16 @@ def test_a_trait_member_named_like_a_built_in_leaves_the_bare_name_the_built_in(
 
     assert qualified.value == TextValue("int")
     assert bare.value == TextValue("1")
+
+
+def test_an_unnamed_instance_of_a_redeclared_trait_keeps_the_old_traits_instance() -> None:
+    s = _session_with_show()
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "old"').ok
+    assert s.eval_entry("def g[A]{Show[A]}(x: A) -> text = show(x)").ok
+    assert s.eval_entry(_SHOW).ok
+
+    declared = s.eval_entry('instance Show[int]\n  def show(x) = "new"')
+
+    assert declared.ok, declared.diagnostics
+    assert s.eval_entry("g(1)").value == TextValue("old")
+    assert s.eval_entry("show(1)").value == TextValue("new")

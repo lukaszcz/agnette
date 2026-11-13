@@ -535,8 +535,8 @@ class FuncDef(GenericDeclaration):
     ``return_type`` is ``None`` when omitted and inferred from the body.
     ``body`` is an expression (which may be a ``Block`` for multi-step bodies).
     ``is_method`` records the leading ``self`` parameter that makes the
-    declaration a method. ``constraints`` holds the declaration's optional
-    ``{Hashable[K], Eq[T]}`` block, naming bounds on its own or receiver type
+    declaration a method. ``constraints`` holds the entries of the declaration's optional
+    ``{Hashable[K], Eq[T]}`` block, each a trait applied to its own or receiver type
     parameters.
     """
 
@@ -1365,9 +1365,9 @@ class InstanceDef(GenericDeclaration):
 
     ``head`` is the trait application the instance provides and ``constraints`` its
     context, over ``type_params``. An unnamed instance has no ``name``: scope keys it by
-    its resolved head. ``members`` are the member definitions written beneath it, as
-    written: non-method ``FuncDef``s with an empty ``scope_path``, whose annotations the
-    trait's members may supply.
+    its spelling as written (``scope/instance_keys.py``). ``members`` are the member
+    definitions written beneath it, as written: non-method ``FuncDef``s with an empty
+    ``scope_path``, whose annotations the trait's members may supply.
     """
 
     name: str | None

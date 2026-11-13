@@ -342,7 +342,8 @@ wherever it is visible, whichever module declares its type or trait.
 
 A plain `export k` forwards the instances of `k`, and `export k hiding si` forwards
 all but the named instance `si`. A brace tail forwards only the declarations it
-selects, so `export k::{Show}` forwards no instance.
+selects, so `export k::{Show}` forwards no instance, while `export k::{si}`
+forwards the named instance `si`.
 
 <!-- agl-check: fragment -->
 ```agl

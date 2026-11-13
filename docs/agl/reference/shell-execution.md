@@ -31,7 +31,7 @@ value is a static error.
 
 ```text
 @arg-named
-exec[T](
+exec[T]{Decodable[T]}(
   @arg-pos command: text,
   env: Environ = std/env::environ,
   cwd: Option[path] = None,
@@ -173,7 +173,7 @@ operator is not checked.
 for `ask` ([Target types](agent-calls.md#target-types-types-as-contracts)),
 except that the default is `ExecResult` instead of `text`.
 
-A target that is a `Decodable`-bounded type parameter
+A target that is a `Decodable`-constrained type parameter
 ([Decodable agent targets](generics.md#decodable-agent-targets)) takes the form
 of its instantiation: a call whose parameter is instantiated at `ExecResult` is
 structured, at `unit` it is the unit form, and at any other type it is

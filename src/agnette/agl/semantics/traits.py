@@ -221,8 +221,8 @@ def _type_var_oracle(givens: Givens, table: TypeTable) -> TypeVarSatisfies:
 
 @dataclass(frozen=True, slots=True)
 class DecodingObstacle:
-    """What keeps a type from being ``Decodable``: a diagnostic clause, and the bounds on type
-    variables that would remove it."""
+    """What keeps a type from being ``Decodable``: a diagnostic clause, and the constraint
+    entries on type variables that would remove it."""
 
     clause: str
     missing: tuple[tuple[BuiltinTrait, str], ...] = ()
@@ -259,7 +259,7 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingOb
         return DecodingObstacle(wire.describe())
     name = cast(TypeVarType, wire.leaf).name
     missing: tuple[tuple[BuiltinTrait, str], ...] = ((trait, name),)
-    # A key variable must also be decodable, which a bound on it alone would leave unsolved.
+    # A key variable must also be decodable, which a constraint on it alone would leave unsolved.
     if trait is BuiltinTrait.HASHABLE and not oracle(name, BuiltinTrait.DECODABLE):
         missing += ((BuiltinTrait.DECODABLE, name),)
     return DecodingObstacle(wire.describe(), missing)

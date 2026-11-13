@@ -186,10 +186,13 @@ particular positions:
   the bare spelling always means the built-in. Each stays legal as a field or
   method name.
 - **`self`** is special only as the first parameter of a `def` whose
-  enclosing path resolves to a record, enum, exception, or built-in receiver
-  type, including a foreign receiver name made bare-visible by an import or
-  `use` ([Methods](functions.md#methods)). Elsewhere it is an ordinary name,
-  including as a field name or an annotated function parameter.
+  enclosing path resolves to a record, enum, exception, built-in receiver
+  type, or trait, including a foreign receiver name made bare-visible by an import or
+  `use` ([Methods](functions.md#methods), [Derived methods](traits.md#derived-methods)).
+  Elsewhere it is an ordinary name, including as a field name or an annotated function
+  parameter.
+- **`Self`** is the implicit type parameter of a derived method; no type parameter of
+  one may be declared with that name. Elsewhere it is an ordinary name.
 - **Built-in type names** — `text`, `json`, `bool`, `int`, `decimal`,
   `array`, `dict`, and `unit` — denote the built-in types in type positions.
 - **`Eq` and `Hashable`** are ordinary names of the builtin [traits](traits.md)

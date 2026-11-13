@@ -93,8 +93,8 @@ position looks for a type at that path, and the region declares none.
 
 A region contains nested regions, header `use`, `import`, and `export`
 declarations, static declarations (`def`, `program def`, `extern def`,
-`record`, `enum`, `exception`, `type`, `trait`, every `builtin` form), and `let`/`var`
-bindings. Bare expressions, `:=` assignments, and infix declarations are not
+`record`, `enum`, `exception`, `type`, `trait`, `instance`, `instance def`, every
+`builtin` form), and `let`/`var` bindings. Bare expressions, `:=` assignments, and infix declarations are not
 allowed there.
 
 ## Binder paths
@@ -213,7 +213,8 @@ enum member declares a record in its enum's scope, so `Review::Pass` is an
 ordinary scoped record type and constructor; a referenced member stays at its
 own declaration path. A `def` whose first parameter is `self` is a method when
 its enclosing scope resolves to a record, enum, enum member, or exception; it
-is called through a receiver with `.`. A `def` in the same scope without
+is called through a receiver with `.`. In a trait's scope it is a
+[derived method](traits.md#derived-methods). A `def` in the same scope without
 `self` is a scoped function called by its path. A declaration-path method and
 a method in a `scope Type` region declare members of the same type scope:
 

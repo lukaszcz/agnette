@@ -1104,6 +1104,14 @@ class TypeTable:
         """Return every registered trait in registration order."""
         return tuple(self._traits.values())
 
+    def current_traits(self) -> tuple[TraitDef, ...]:
+        """Return the registered traits no later declaration of the same name path supersedes."""
+        return tuple(
+            trait
+            for trait in self._traits.values()
+            if self._trait_name_index.get(trait.declaration_key) == trait.decl_node_id
+        )
+
     def get(
         self, module_id: ModuleId, name: str, scope_path: tuple[str, ...] = ()
     ) -> TypeDef | None:

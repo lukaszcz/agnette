@@ -71,7 +71,7 @@ class WireObstacle:
 
     @property
     def missing_trait(self) -> BuiltinTrait | None:
-        """The trait a bound on the culprit type variable would supply, if it is one."""
+        """The trait a constraint on the culprit type variable would supply, if it is one."""
         if not isinstance(self.leaf, TypeVarType):
             return None
         return (

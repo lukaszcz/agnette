@@ -26,6 +26,7 @@ from agnette.agl.scope.symbols import (
     TypeSelection,
     qname_declaration,
 )
+from agnette.agl.scope.type_names import selection_node_id
 from agnette.agl.semantics.types import ExceptionType, RecordType
 from agnette.agl.syntax.nodes import (
     AsPattern,
@@ -43,6 +44,8 @@ from agnette.agl.syntax.nodes import (
     ImportDecl,
     ImportItem,
     InfixDecl,
+    InstanceDef,
+    InstanceValueDef,
     IsTest,
     LetDecl,
     Loop,
@@ -51,6 +54,7 @@ from agnette.agl.syntax.nodes import (
     RecordDef,
     ScopeRegion,
     ScopeSegment,
+    TraitDef,
     TypeAlias,
     UseDecl,
     VarDecl,
@@ -72,6 +76,9 @@ _DECLARATIONS = (
     RecordDef,
     EnumDef,
     ExceptionDef,
+    TraitDef,
+    InstanceDef,
+    InstanceValueDef,
     TypeAlias,
     LetDecl,
     VarDecl,
@@ -82,7 +89,18 @@ _DECLARATIONS = (
     Loop,
     ScopeRegion,
 )
-_SCOPED = (FuncDef, RecordDef, EnumDef, ExceptionDef, TypeAlias, LetDecl, VarDecl)
+_SCOPED = (
+    FuncDef,
+    RecordDef,
+    EnumDef,
+    ExceptionDef,
+    TraitDef,
+    InstanceDef,
+    InstanceValueDef,
+    TypeAlias,
+    LetDecl,
+    VarDecl,
+)
 _VALUE_NAMES = (VarRef, ConstructorPattern, NameT, AppliedT, IsTest, VarPattern)
 
 
@@ -127,6 +145,7 @@ class _ModuleIndex:
         self.chains: list[QualifierChain] = []
         self.module_paths: list[ImportDecl | ExportDecl] = []
         self.headers: set[int] = set()
+        self.instance_members: dict[int, InstanceDef] = {}
         walk(program.modules[module_id].resolved.program, self._collect)
 
     def _collect(self, node: object) -> None:
@@ -138,6 +157,8 @@ class _ModuleIndex:
             self.module_paths.append(node)
         if isinstance(node, ScopeRegion):
             self.headers.add(node.segment.node_id)
+        if isinstance(node, InstanceDef):
+            self.instance_members.update((member.node_id, node) for member in node.members)
 
     def occurrence_at(self, offset: int) -> NameOccurrence | None:
         """Return the name containing *offset*, else the one ending there."""
@@ -305,6 +326,22 @@ class _Navigator:
         for selected in self.selection(base):
             yield from self.field(selected, name)
 
+    def implemented(
+        self, module_id: ModuleId, instance: InstanceDef, name: str
+    ) -> Iterator[_Target]:
+        """The trait member *name* an instance member implements."""
+        selection = self.resolution(module_id).owner_declarations.get(
+            selection_node_id(instance.head)
+        )
+        for trait in self.selection(selection):
+            declaration = self.node(trait)
+            assert isinstance(declaration, TraitDef)
+            yield from (
+                _Target(trait.module_id, member.node_id, name)
+                for member in declaration.members
+                if member.name == name
+            )
+
     def occurrence(self, module_id: ModuleId, occurrence: NameOccurrence) -> Iterator[_Target]:
         node, name = occurrence.node, occurrence.name
         resolved = self.resolution(module_id)
@@ -315,6 +352,10 @@ class _Navigator:
                 yield _Target(module_id, node.node_id, name)
             else:
                 yield from self.selection(resolved.owner_declarations.get(node.node_id))
+        elif isinstance(node, FuncDef) and node.node_id in self.index(module_id).instance_members:
+            yield from self.implemented(
+                module_id, self.index(module_id).instance_members[node.node_id], name
+            )
         elif isinstance(node, _DECLARATIONS):
             yield _Target(module_id, node.node_id, name)
         elif isinstance(node, (FieldAccess, FieldTarget)):

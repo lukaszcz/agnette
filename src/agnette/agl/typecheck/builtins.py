@@ -1156,10 +1156,10 @@ class BuiltinCallChecker:
 
         Raises ``AglTypeError`` when more than one type argument is provided
         (arity error). A target built from type variables is accepted only
-        where the callee's declared ``Decodable`` bound holds for it (the
-        ask/ask-request/exec callers register that bound on the *final*
+        where the callee's declared ``Decodable`` constraint holds for it (the
+        ask/ask-request/exec callers register that constraint on the *final*
         target, whether explicit or inferred); ``print``, ``render``,
-        ``copy`` and ``shallow-copy`` have no bound, because none of them
+        ``copy`` and ``shallow-copy`` have no constraint, because none of them
         schema-compile their target — a bare type variable in
         ``copy::[T](v)`` is exactly what makes it work inside a generic
         ``def``.

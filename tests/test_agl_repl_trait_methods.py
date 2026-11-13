@@ -106,3 +106,18 @@ def test_a_redeclared_trait_hides_the_methods_of_the_old_one_from_concrete_recei
     called = s.eval_entry("4.shout()")
 
     assert not called.ok
+
+
+def test_a_redeclared_trait_hides_its_methods_from_concrete_receivers_without_new_instances() -> (
+    None
+):
+    s = _session_with_show()
+    assert s.eval_entry(_SHOUT).ok
+    assert s.eval_entry("def g[A]{Show[A]}(x: A) -> text = show(x)").ok
+    assert s.eval_entry("4.shout()").ok
+
+    assert s.eval_entry("trait Show[A]\n  def other(self) -> text").ok
+
+    assert not s.eval_entry("4.shout()").ok
+    assert not s.eval_entry("1.show()").ok
+    assert s.eval_entry("g(1)").value == TextValue("i1")

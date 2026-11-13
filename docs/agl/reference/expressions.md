@@ -230,7 +230,9 @@ have no fields; use indexing. An enum-typed value has no fields, even when
 every member defines the same field, and exposes only the enum's own methods;
 narrow it with a pattern or a member-record cast first. A member-record value
 also exposes the methods of every enum that declares or references it. A
-same-named field and visible method are ambiguous. See
+same-named field and visible method are ambiguous. On a
+[trait value](traits.md#trait-values) the dot projects the value's members, and
+a visible [trait method](traits.md#trait-methods) is also selected this way. See
 [Methods](functions.md#methods) for selection, visibility, and leading-dot
 typing, and [Destructive
 assignment](bindings-and-scope.md#destructive-assignment) for
@@ -324,6 +326,8 @@ value; a placeholder argument (`?`) makes it a partial application instead.
 With exactly one positional argument and no named arguments the parentheses
 may be dropped (`print review`), and a callee's explicit type arguments carry
 over to that sugar: `ask::[int] "How many?"` is `ask::[int]("How many?")`.
+A callee's explicit evidence follows its type arguments, `f::[int]::{e}(x)`
+([Explicit evidence](generics.md#explicit-evidence)).
 Application binds tighter than every operator — `print x + 1` is
 `(print x) + 1` — and the sugar does not chain (`print f x` does not parse). See [Calling
 functions](functions.md#calling-functions), [Partial
@@ -418,8 +422,8 @@ derived exception against an ancestor), so `opt == None` checks
 ([Assignability and coercion](types.md#assignability-and-coercion)).
 Equality is full value equality, and `int`/`decimal` compare exactly without
 widening, so it never raises ([Values and equality](types.md#values-and-equality)).
-A type that is, or contains, a function or `unit` has no equality; a type
-parameter is comparable only under an `Eq` or `Hashable` bound ([Constraint
+A type that is, or contains, a function, `unit`, a trait type or an opaque record has no equality; a type
+parameter is comparable only under an `Eq` or `Hashable` constraint ([Constraint
 blocks](generics.md#constraint-blocks)). Comparisons are non-associative:
 `x == y == z` is a parse error.
 
@@ -439,7 +443,7 @@ key in counts            # key membership:      counts: dict[K, V]
 ```
 
 Element membership requires the element type to satisfy `Eq` (a type
-parameter needs an `Eq`/`Hashable` bound). Key membership requires the
+parameter needs an `Eq`/`Hashable` constraint). Key membership requires the
 `Hashable` key type, and the tested value must have, or directedly coerce to,
 that type. An `int` tested against `decimal` elements or keys compares exactly
 and never raises ([Numbers](types.md#numbers-int-and-decimal)).

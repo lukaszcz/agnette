@@ -105,7 +105,41 @@ program def main() -> unit =
     | lib::Point(x, y) => print(x)
 """
 
+_KIT = """\
+trait Show[A]
+  def show(self) -> text
+  def tag(self) -> text = "t"
+
+trait Named[A] extends Show[A]
+
+def Show::describe(self) -> text = show(self)
+
+instance Show[int]
+  def show(self) = "%{self}"
+
+instance Named[int]
+
+instance show-text: Show[text]
+  def show(self) = self
+
+instance def show-bool: Show[bool] = Show(show = fn(x: bool) => "b")
+
+def display[T]{Show[T]}(x: T) -> text = show(x)
+"""
+
+_USE = """\
+import kit::*
+
+program def main() -> unit =
+  let n = 1
+  print(n.show() ++ n.describe() ++ Show::tag(n))
+  print(show::{show-text}("a") ++ show::{show-bool}(true))
+  print(display(n))
+"""
+
 _FILES = {
+    "kit.agl": _KIT,
+    "use.agl": _USE,
     "lib.agl": _LIB,
     "main.agl": _MAIN,
     "more.agl": _MORE,
@@ -173,6 +207,29 @@ def _at(
         ("main.agl", "p.x)", 2, "lib.agl", "x: int", 0),
         ("main.agl", "p.norm", 2, "lib.agl", "Point::norm", 7),
         ("lib.agl", "self.x", 5, "lib.agl", "x: int", 0),
+        # Trait, member, derived-method and named-instance declarations name themselves.
+        ("kit.agl", "trait Show", 6, "kit.agl", "trait Show", 6),
+        ("kit.agl", "Named[A] extends", 0, "kit.agl", "Named[A] extends", 0),
+        ("kit.agl", "show(self) -> text", 0, "kit.agl", "show(self) -> text", 0),
+        ("kit.agl", "describe", 0, "kit.agl", "describe", 0),
+        ("kit.agl", "instance show-text", 9, "kit.agl", "instance show-text", 9),
+        ("kit.agl", "instance def show-bool", 13, "kit.agl", "instance def show-bool", 13),
+        # Traits, members and named instances from their uses.
+        ("kit.agl", "extends Show", 8, "kit.agl", "trait Show", 6),
+        ("kit.agl", "instance Show[int]", 9, "kit.agl", "trait Show", 6),
+        ("kit.agl", "instance Named[int]", 9, "kit.agl", "trait Named", 6),
+        ("kit.agl", "{Show[T]}", 1, "kit.agl", "trait Show", 6),
+        ("kit.agl", "= show(x)\n", 2, "kit.agl", "show(self) -> text", 0),
+        ("use.agl", "Show::tag", 0, "kit.agl", "trait Show", 6),
+        ("use.agl", "Show::tag", 6, "kit.agl", "tag(self)", 0),
+        ("use.agl", "n.show()", 2, "kit.agl", "show(self) -> text", 0),
+        ("use.agl", "n.describe", 2, "kit.agl", "describe", 0),
+        ("use.agl", "{show-text}", 1, "kit.agl", "instance show-text", 9),
+        ("use.agl", "{show-bool}", 1, "kit.agl", "instance def show-bool", 13),
+        ("use.agl", "display(n)", 0, "kit.agl", "display[T]", 0),
+        # An instance member goes to the trait member it implements.
+        ("kit.agl", 'show(self) = "%{self}"', 0, "kit.agl", "show(self) -> text", 0),
+        ("kit.agl", "show(self) = self", 0, "kit.agl", "show(self) -> text", 0),
         # A named constraint entry.
         ("lib.agl", "::{shower}", 3, "lib.agl", "shower: Show", 0),
         # Patterns, annotations, and scope closers.
@@ -401,3 +458,52 @@ def test_definitions_select_bare_constructor_patterns(tmp_path: Path) -> None:
 )
 def test_source_offset(line: int, column: int, expected: int | None) -> None:
     assert source_offset("abc\ndef", line, column) == expected
+
+
+_QUALIFIED_HEADS = {
+    "kit.agl": """\
+trait Show[A]
+  def show(self) -> text
+""",
+    "main.agl": """\
+import kit
+
+scope Z
+  trait Inner[A]
+    def inner(self) -> text
+end Z
+
+instance Z::Inner[int]
+  def inner(self) = "z"
+
+instance kit::Show[bool]
+  def show(self) = "b"
+
+scope Region
+  instance kit::Show[text]
+    def show(self) = self
+end Region
+
+instance[A]{kit::Show[A]} kit::Show[array[A]]
+  def show(self) = "a"
+
+program def main() -> unit = print("")
+""",
+}
+
+
+@pytest.mark.parametrize(
+    ("needle", "target_file", "target_needle"),
+    [
+        ('inner(self) = "z"', "main.agl", "inner(self) -> text"),
+        ('show(self) = "b"', "kit.agl", "show(self) -> text"),
+        ("show(self) = self", "kit.agl", "show(self) -> text"),
+        ('show(self) = "a"', "kit.agl", "show(self) -> text"),
+    ],
+)
+def test_definitions_resolve_instance_members_of_qualified_heads(
+    tmp_path: Path, needle: str, target_file: str, target_needle: str
+) -> None:
+    files = _QUALIFIED_HEADS
+    found = _find(tmp_path, "main.agl", needle, 0, files)
+    assert found == [_at(tmp_path, target_file, target_needle, 0, files)]

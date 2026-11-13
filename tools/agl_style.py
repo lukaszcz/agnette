@@ -21,8 +21,13 @@ about layout alone -- none changes what a program means:
     A blank line precedes a ``program def``.
 ``scope-blank``
     A blank line precedes a ``scope`` header.
+``body-indent``
+    A ``trait`` or ``instance`` body's members sit one level in from its header.
+``body-blank``
+    A blank line precedes a ``trait`` or ``instance`` header that has a body, unless
+    it opens its region, and follows that body, unless the next line closes a region.
 
-The last two attach to the comment block and the attributes written above a
+The blank-line rules attach to the comment block and the attributes written above a
 declaration rather than splitting them from the declaration they belong to.
 
 AgL appears in three places, and all three are checked:
@@ -118,13 +123,32 @@ class Region:
 
 
 _ITEM_START_TYPES = frozenset({"_NEWLINE", "_INDENT", "_DEDENT", "SEMICOLON"})
+_BODY_KEYWORDS = frozenset({"trait", "instance"})
+_LITERAL_OPENERS = frozenset({"TEMPLATE_START", "VERBATIM_START"})
+_LITERAL_CLOSERS = frozenset({"TEMPLATE_END", "VERBATIM_END"})
+
+
+@dataclass(frozen=True)
+class Body:
+    """A ``trait`` or ``instance`` header and the lines of its member block.
+
+    The block runs from the line after the header's last token through the last member's
+    last token and the member-level comments that follow it (0-based line indices).
+    """
+
+    header: int
+    first: int
+    last: int
 
 
 @dataclass(frozen=True)
 class Structure:
-    """Where an AgL text's regions and ``program def`` declarations begin."""
+    """Where an AgL text's regions, member blocks and ``program def`` declarations begin."""
 
     regions: tuple[Region, ...]
+    bodies: tuple[Body, ...]
+    token_lines: frozenset[int]  # 0-based lines where a token starts
+    inner_lines: frozenset[int]  # 0-based continuation lines inside a multi-line token
     program_lines: frozenset[int]  # 0-based lines starting a `program def`
     attribute_lines: frozenset[int]  # 0-based lines belonging to an attribute
 
@@ -146,21 +170,80 @@ def _nest(markers: Sequence[tuple[int, bool]], start: int) -> tuple[list[Region]
     return regions, index
 
 
+def _is_unmodified_item(tokens: Sequence[Token], keyword: int) -> bool:
+    """Whether the keyword at *keyword* opens its item, past any attributes but no ``builtin``."""
+    first = keyword
+    while first and tokens[first - 1].type not in _ITEM_START_TYPES:
+        first -= 1
+    return first == keyword or (
+        tokens[first].type == "AT" and tokens[keyword - 1].type != "builtin"
+    )
+
+
+def _body_at(tokens: Sequence[Token], keyword: int, lines: Sequence[str]) -> Body | None:
+    """The member block of the ``trait``/``instance`` declaration at *keyword*, if it has one."""
+    if not _is_unmodified_item(tokens, keyword):
+        return None  # `builtin trait`: no members
+    if keyword + 1 < len(tokens) and tokens[keyword + 1].type == "def":
+        return None  # `instance def name: Head = value`: no member block
+    header = tokens[keyword].line
+    assert header is not None
+    rest = tokens[keyword + 1 :]
+    end = next((i for i, tok in enumerate(rest) if tok.type in _INLINE_END_TYPES), None)
+    if end is None or rest[end].type != "_INDENT":
+        return None  # a bodyless declaration, or a fragment ending mid-header
+    header_end = rest[end - 1].end_line or header
+    depth = 0
+    last = None
+    for tok in rest[end:]:
+        if tok.type == "_INDENT":
+            depth += 1
+        elif tok.type == "_DEDENT":
+            depth -= 1
+            if depth == 0:
+                break
+        elif tok.type not in _LAYOUT_TYPES and tok.end_line is not None:
+            last = tok.end_line - 1
+    if last is None:
+        return None  # a fragment ending right after the indent
+    while (
+        last + 1 < len(lines)
+        and _is_comment(lines[last + 1])
+        and _indent_of(lines[last + 1]) > _indent_of(lines[header - 1])
+    ):
+        last += 1  # a member-level comment after the last member
+    return Body(header - 1, header_end, last)
+
+
 def structure_of(source: str) -> Structure | None:
-    """Locate *source*'s scope regions and ``program def`` lines, or None if it cannot lex."""
+    """Locate *source*'s scope regions, member blocks, ``program def`` and token lines.
+
+    None if it cannot lex.
+    """
     try:
         tokens = list(tokenize(source))
     except LexError:
         return None
+    source_lines = source.split("\n")
     markers: list[tuple[int, bool]] = []
     program_lines: list[int] = []
+    bodies: list[Body] = []
+    token_lines: set[int] = set()
+    inner_lines: set[int] = set()
+    literal_starts: list[int] = []
     attribute_lines: set[int] = set()
     attribute_start: int | None = None
     previous: str | None = None
-    for tok in tokens:
+    for index, tok in enumerate(tokens):
         line = tok.line
         if line is None:  # pragma: no cover - only the synthetic layout tokens
             continue
+        if tok.type in _LITERAL_CLOSERS and literal_starts:
+            inner_lines.update(range(literal_starts.pop(), line))  # the literal's later lines
+        elif not literal_starts and tok.type not in _LAYOUT_TYPES:
+            token_lines.add(line - 1)
+        if tok.type in _LITERAL_OPENERS:
+            literal_starts.append(line)
         if tok.type == "AT":
             attribute_start = line - 1
         elif attribute_start is not None and tok.type == "_NEWLINE":
@@ -170,9 +253,21 @@ def structure_of(source: str) -> Structure | None:
             markers.append((line - 1, tok.type == "SCOPE"))
         elif tok.type == "program" and (previous is None or previous in _ITEM_START_TYPES):
             program_lines.append(line - 1)
+        elif (
+            tok.type in _BODY_KEYWORDS
+            and (body := _body_at(tokens, index, source_lines)) is not None
+        ):
+            bodies.append(body)
         previous = tok.type
     regions, _ = _nest(markers, 0)
-    return Structure(tuple(regions), frozenset(program_lines), frozenset(attribute_lines))
+    return Structure(
+        tuple(regions),
+        tuple(bodies),
+        frozenset(token_lines),
+        frozenset(inner_lines),
+        frozenset(program_lines),
+        frozenset(attribute_lines),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -197,17 +292,36 @@ def _is_attribute(line: str) -> bool:
     return stripped.startswith("@") and not stripped.startswith("@!")
 
 
-def _shift(lines: list[str], span: range, amount: int) -> None:
-    """Shift every non-blank line in *span* by *amount* columns, in place."""
-    if amount == 0:
-        return
+def _shift_block(lines: list[str], span: range, header_indent: int, structure: Structure) -> bool:
+    """Indent the block *span* one level under a header at *header_indent*; whether it moved.
+
+    The block's own indentation is that of its first token-starting line that does not
+    continue a multi-line string (every item of a block shares it), so a string's contents
+    and the tokens after its closing quotes neither set it nor move. A comment never sits
+    left of the block.
+    """
+    first = next(
+        (i for i in span if i in structure.token_lines and i not in structure.inner_lines), None
+    )
+    if first is None:
+        return False
+    target = header_indent + INDENT_WIDTH
+    amount = target - _indent_of(lines[first])
+    moved = False
     for index in span:
-        if _is_blank(lines[index]):
+        line = lines[index]
+        if _is_blank(line) or index in structure.inner_lines:
             continue
-        lines[index] = " " * amount + lines[index] if amount > 0 else lines[index][-amount:]
+        indent = max(_indent_of(line) + amount, target if _is_comment(line) else 0)
+        if indent != _indent_of(line):
+            lines[index] = " " * indent + line.lstrip()
+            moved = True
+    return moved
 
 
-def _apply_indent(lines: list[str], regions: Iterable[Region]) -> list[Violation]:
+def _apply_indent(
+    lines: list[str], regions: Iterable[Region], structure: Structure
+) -> list[Violation]:
     """Indent each region's body one level under its header, outermost first."""
     violations: list[Violation] = []
     for region in regions:
@@ -215,12 +329,7 @@ def _apply_indent(lines: list[str], regions: Iterable[Region]) -> list[Violation
         if region.header == region.closer or not body:
             continue
         header_indent = _indent_of(lines[region.header])
-        content = [index for index in body if not _is_blank(lines[index])]
-        if not content:
-            continue
-        base = min(_indent_of(lines[index]) for index in content)
-        amount = header_indent + INDENT_WIDTH - base
-        if amount != 0:
+        if _shift_block(lines, body, header_indent, structure):
             violations.append(
                 Violation(
                     Path(),
@@ -229,7 +338,6 @@ def _apply_indent(lines: list[str], regions: Iterable[Region]) -> list[Violation
                     "a scope region's items belong one level in from their `scope` header",
                 )
             )
-            _shift(lines, body, amount)
         closer_indent = _indent_of(lines[region.closer])
         if closer_indent != header_indent:
             violations.append(
@@ -241,7 +349,24 @@ def _apply_indent(lines: list[str], regions: Iterable[Region]) -> list[Violation
                 )
             )
             lines[region.closer] = " " * header_indent + lines[region.closer].lstrip()
-        violations.extend(_apply_indent(lines, region.children))
+        violations.extend(_apply_indent(lines, region.children, structure))
+    return violations
+
+
+def _apply_body_indent(lines: list[str], structure: Structure) -> list[Violation]:
+    """Indent each ``trait``/``instance`` member block one level under its header."""
+    violations: list[Violation] = []
+    for body in structure.bodies:
+        span = range(body.first, body.last + 1)
+        if _shift_block(lines, span, _indent_of(lines[body.header]), structure):
+            violations.append(
+                Violation(
+                    Path(),
+                    body.first + 1,
+                    "body-indent",
+                    "a trait or instance body's members belong one level in from its header",
+                )
+            )
     return violations
 
 
@@ -310,6 +435,18 @@ def _apply_blank_lines(lines: list[str], structure: Structure) -> list[Violation
         if target is not None:
             wanted.setdefault(
                 target, ("program-blank", "a blank line belongs before a `program def`")
+            )
+
+    for body in structure.bodies:
+        target = _blank_before(lines, body.header, structure.attribute_lines)
+        if target is not None and target - 1 not in headers:
+            wanted.setdefault(
+                target, ("body-blank", "a blank line belongs before a trait or instance body")
+            )
+        following = body.last + 1
+        if following < len(lines) and not _is_blank(lines[following]) and following not in closers:
+            wanted.setdefault(
+                following, ("body-blank", "a blank line belongs after a trait or instance body")
             )
 
     violations = [
@@ -777,7 +914,8 @@ def restyle(source: str, *, fields: bool = True) -> tuple[str, list[Violation]]:
     structure = structure_of(styled)
     if structure is not None:
         lines = styled.split("\n")
-        violations.extend(_apply_indent(lines, structure.regions))
+        violations.extend(_apply_indent(lines, structure.regions, structure))
+        violations.extend(_apply_body_indent(lines, structure))
         # Indentation moves no lines, so the structure's line numbers still hold.
         violations.extend(_apply_blank_lines(lines, structure))
         styled = "\n".join(lines)

@@ -90,7 +90,7 @@ fixed as `int`, so inference and the `::[…]` suffix apply only to `U`. A bound
 method value follows the same rule.
 
 A method's own `{…}` [constraint block](#constraint-blocks) follows all of its
-type parameters and may bound receiver-bound and own parameters alike:
+type parameters and may constrain receiver-fixed and own parameters alike:
 
 ```agl
 record Box[T]
@@ -266,7 +266,7 @@ generic body may only **pass it, return it, and store it**. Every operation
 that would inspect it is a static error:
 
 - `==`, `!=`, and `in` — unless a [constraint block](#constraint-blocks)
-  bounds `T` `Eq` or `Hashable`; ordering (`<`, `<=`, `>`, `>=`) never lifts,
+  constrains `T` by `Eq` or `Hashable`; ordering (`<`, `<=`, `>`, `>=`) never lifts,
 - arithmetic,
 - field access (`x.foo`) or indexing (`x[0]`),
 - `is` / `is not`.
@@ -283,7 +283,7 @@ or `in` over `array[T]`.
 
 This guarantee does not extend to a Python companion behind `extern def`,
 which receives the ordinary runtime representation and is trusted to preserve
-parametricity ([Python FFI](ffi.md#generics-and-trust)). A `Decodable`-bounded
+parametricity ([Python FFI](ffi.md#generics-and-trust)). A `Decodable`-constrained
 extern type parameter reaches its companion as a descriptor ([Type
 descriptors](ffi.md#type-descriptors)).
 
@@ -294,8 +294,8 @@ method, including a builtin-receiver method — may follow its type parameters
 with a `{…}` constraint block of entries, each applying a [trait](traits.md),
 builtin (`Eq`, `Hashable`, `Decodable`) or user-declared, resolved by scope like
 any type name.
-Type declarations (`record`, `enum`, `exception`, `type`) carry no bounds, and
-`program def` cannot declare type parameters. A bound belongs to the operation
+Type declarations (`record`, `enum`, `exception`, `type`) carry no constraints, and
+`program def` cannot declare type parameters. A constraint belongs to the operation
 that needs it, never to the type that carries the parameter.
 
 ```agl
@@ -303,11 +303,11 @@ def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
 def member[T]{Hashable[T]}(x: T, xs: array[T]) -> bool = x in xs
 ```
 
-`Hashable` extends `Eq`, so a `Hashable` bound also provides `Eq`. A bound lifts
+`Hashable` extends `Eq`, so a `Hashable` entry also provides `Eq`. An entry lifts
 the strict-parametricity restriction on `==`/`!=` and `in` for that
 parameter — and for any type that mentions it, such as `array[T]` or
 `Option[T]` — throughout the declaration's body, including a method's receiver
-parameters. A `Hashable` bound additionally lifts the dict
+parameters. A `Hashable` entry additionally lifts the dict
 [hashing operations](types.md#arrayt-and-dictk-v) on a `dict[T, V]`. An entry
 is a trait applied to types over the type parameters in scope from the
 declaration or its receiver; an entry that is not a trait, or mentions no type
@@ -394,7 +394,7 @@ no field may be declared `var` at any depth, and an `array` or `dict` never
 qualifies. A generic nominal type satisfies either kind only where its type
 arguments do, at the parameter positions its fields use.
 
-A bound is checked wherever its parameter is **instantiated** — an inferred
+A constraint is checked wherever its parameter is **instantiated** — an inferred
 call, an explicit `::[…]`, a method's receiver type argument, a function value
 fixed by its expected type, a partial application, or a bound method value —
 against the concrete type supplied there or, when that is the caller's own
@@ -406,15 +406,15 @@ def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
 def relay[T]{Eq[T]}(a: T, b: T) -> bool = same(a, b)   # relay's 'Eq[T]' covers the call
 ```
 
-An unbounded caller parameter never satisfies a bound. A caller's `Hashable`
+A caller parameter without a matching entry never satisfies a constraint. A caller's `Hashable`
 satisfies a callee's `Eq` (its supertrait); the reverse does not.
 
 ### Decodable type parameters
 
-A `Decodable[T]` bound lets the body decode into `T`, or a type built from it
+A `Decodable[T]` constraint lets the body decode into `T`, or a type built from it
 (`array[T]`, `dict[text, T]`, `Box[T]`), with `parse`, `try-parse` and the
 fallible casts `as` and `as?` — each otherwise a static error on a type
-parameter. The bound is the type's wire descriptor, passed implicitly:
+parameter. The constraint supplies the type's wire descriptor, passed implicitly:
 
 ```agl
 def decode[T]{Decodable[T]}(source: text) -> T = parse(source)
@@ -423,17 +423,17 @@ def from-json[T]{Decodable[T]}(raw: json) -> T = raw as T
 def via[T]{Decodable[T]}(source: text) -> array[T] = decode-all(source)
 ```
 
-A cast to a bounded parameter accepts a `text`, `json` or `unit` source, or a
+A cast to a `Decodable` parameter accepts a `text`, `json` or `unit` source, or a
 value of `T` itself (a no-op); any other source is a static error. The cast
 behaves exactly like the same cast at the instantiation of `T`: at `T = json` a
 `text` source becomes a JSON string, at `T = text` a `json` source is rendered,
 and at any other decodable `T` the source is decoded. `parse` and `try-parse`
 always decode. Every type
-parameter a decoded type mentions needs the bound, including one used only
-phantomly (`Tag[T]`). A bound is satisfied by a concrete type with a wire form,
-or by the caller's own bound; the error for a type that has none names the
-missing `Decodable[…]` goal. A bound is not defaulted: the call must fix `T`,
-by argument, `::[…]` or expected type. The bound also serves
+parameter a decoded type mentions needs the constraint, including one used only
+phantomly (`Tag[T]`). A constraint is satisfied by a concrete type with a wire form,
+or by the caller's own entry; the error for a type that has none names the
+missing `Decodable[…]` goal. The type is not defaulted: the call must fix `T`,
+by argument, `::[…]` or expected type. The constraint also serves
 [agent and `exec` targets](#decodable-agent-targets).
 
 `unit` is decodable. Decoding into a runtime `unit` — `T` instantiated at
@@ -563,7 +563,7 @@ finite runtime value always converts).
 ## Decodable agent targets
 
 `ask`, `ask-request`, a session's `ask` and `exec` accept a target built from
-[`Decodable`-bounded](#decodable-type-parameters) type parameters. The bound's
+[`Decodable`-constrained](#decodable-type-parameters) type parameters. The entry's
 descriptor is the call's output contract, so a call has the schema, format
 instructions, `format`, `strict-json` and `parse-error-retries` semantics, and
 the `unit` and `ExecResult` forms of its instantiation of `T` (see
@@ -577,11 +577,11 @@ def request[T]{Decodable[T]}(agent: Agent, prompt: text) -> AgentRequest =
   agent.ask-request::[T](prompt)
 ```
 
-Without the bound the target is an unsolved `Decodable[…]` goal, a static
-error. A bounded parameter is never defaulted: `ask` defaults to `text` and
+Without the constraint the target is an unsolved `Decodable[…]` goal, a static
+error. A constrained parameter is never defaulted: `ask` defaults to `text` and
 `exec` to `ExecResult` only for an otherwise unconstrained call-site target.
 Options that depend on the target are checked statically when it is concrete;
-for a target built from a bounded parameter, an option the instantiation does
+for a target built from a constrained parameter, an option the instantiation does
 not accept raises `RangeError` at the call instead, and the
 `noop-parse-retries` warning is not issued (see [`ask`'s
 options](agent-calls.md#named-parameters)).

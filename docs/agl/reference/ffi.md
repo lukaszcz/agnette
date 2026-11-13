@@ -607,7 +607,8 @@ block](generics.md#constraint-blocks) makes the companion receive `T`'s
 descriptor as an `agl.TypeContract`, so a **type-directed** extern can
 produce a value of a type that no argument fixes. The descriptors lead the companion's
 arguments, one per `Decodable` entry in block order, before the receiver and the
-declared arguments; `Eq` and `Hashable` entries pass nothing. There is no
+declared arguments; `Eq` and `Hashable` entries pass nothing. An extern's constraint
+block may name only builtin traits, never a user trait. There is no
 attribute to write and no AgL value for a descriptor.
 
 <!-- agl-check: fragment -->
@@ -659,7 +660,7 @@ may name any type parameter, including one the value parameters mention
 (`extern def f[T]{Decodable[T]}(value: T) -> text`), and its type is decodable
 as for [`Decodable`](generics.md#decodable-type-parameters): a function,
 exception, or type without a finite JSON Schema is a static error. An enclosing
-generic `def` forwards its own `Decodable`-bounded parameter: the descriptor of
+generic `def` forwards its own `Decodable`-constrained parameter: the descriptor of
 `array[T]` or `dict[text, T]` is composed from the caller's at run time.
 
 A descriptor is resolved per **occurrence**. A reference (`let f: (text) ->

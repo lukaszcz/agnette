@@ -1310,7 +1310,7 @@ class EffectHandlers:
         sandbox_value = self._ctx._eval(node.sandbox)
         assert isinstance(sandbox_value, RecordValue)
         operands = self._eval_output_operands(node)
-        # Every operand is evaluated; now the call-time checks.
+        # Every operand is evaluated; then the call-time checks.
         timeout = None
         if timeout_text is not None:
             try:

@@ -556,7 +556,7 @@ time. `Decodable[T]` holds for a type with a wire form — `unit`, or a finite
 data type whose dict keys are `Hashable` and decodable — and, for a type
 parameter, where the declaration's constraint block provides it. It never holds
 for a function, an exception, a trait, an
-[`@opaque`](attributes.md#opaque) record, or an unbounded type parameter. A
+[`@opaque`](attributes.md#opaque) record, or a type parameter without that constraint. A
 `Decodable[T]` entry makes the function take the type's descriptor as an
 implicit leading argument; the caller supplies it at every call, and a function
 value, partial application, or bound method value captures it when made, and

@@ -608,7 +608,7 @@ name but is unrelated to it:
   spelled (through an alias, a `use`, or a qualified name) and whatever its
   type parameters are called. A more general instance whose head only overlaps
   an earlier one is an overlap error, as in a file.
-- A superseded instance is no longer a candidate for implicit resolution; code
+- A superseded instance is not a candidate for implicit resolution; code
   that already resolved to it keeps it, and a superseded named instance is
   still usable as a value under its name.
 - Which instances a failed entry keeps depends on how they are declared. A
@@ -993,10 +993,10 @@ builds an independent snapshot.
 | exception type | `text`, `json` | **static cast error** — an exception cannot be decoded |
 | `Agent` | `text` | fallible — a JSON object, an `Agent` member constructor call, or shorthand; no verbatim command fallback |
 | `Agent` | `json` | fallible — validates a tagged `Agent` member object |
-| type parameter `T` with a `Decodable[T]` bound | `text`, `json`, `unit` | as the same cast at the type `T` is instantiated with (`text` to `json` embeds a string, `json` to `text` renders, otherwise it decodes; a `unit` source reaches only `unit`) — see [Decodable type parameters](generics.md#decodable-type-parameters) |
+| type parameter `T` with a `Decodable[T]` constraint | `text`, `json`, `unit` | as the same cast at the type `T` is instantiated with (`text` to `json` embeds a string, `json` to `text` renders, otherwise it decodes; a `unit` source succeeds only where `T` is `unit`, and otherwise raises `CastError`, or yields `None` under `as?`) — see [Decodable type parameters](generics.md#decodable-type-parameters) |
 | type parameter `T` | `T` | total (no-op) |
 | any type | `unit`, function type | **static cast error** |
-| `unit`, function type | any type | **static cast error** |
+| `unit`, function type | any type | **static cast error**, except a `unit` source to a `Decodable` type parameter |
 
 Any combination not listed is a static cast error; in particular, booleans
 never convert to or from numbers.
@@ -1021,8 +1021,8 @@ error instead. A `parse::[json]` target parses strict JSON or value-syntax
 plain data. A `text` target returns the text unchanged. `T` comes from an
 explicit `::[T]` or the expected type, and a call supplying neither is a static
 error; both are call-only, never function values. `T` may be, or contain, a type
-parameter bounded `Decodable` ([Decodable type
-parameters](generics.md#decodable-type-parameters)); an unbounded one is a
+parameter under a `Decodable` constraint ([Decodable type
+parameters](generics.md#decodable-type-parameters)); one without it is a
 static error.
 
 #### `text as json` — embedding, not parsing
@@ -1057,8 +1057,8 @@ So `array[R] as json`, `dict[text, array[R]] as json`, and a recursive
 `record Node(tag: int, children: array[Node])` all convert exactly as `R`
 does, and a record with a `unit` or function field is a static error. A
 **free type variable never converts**: `T as json`, `array[T] as json`, and
-`Box[T] as json` are static errors inside a generic `def`, since type
-arguments are erased.
+`Box[T] as json` are static errors inside a generic `def`, even under a
+`Decodable` constraint: that supplies a decoding descriptor, not an encoding.
 
 ### Nominal types `as json` — structural encoding
 
@@ -1153,8 +1153,8 @@ failure — `CastError` for `as`, `None` for `as?`, `ValueParseError` for
 `parse`, `ExecError` for `exec` output, a retry or `AgentParseError` for agent
 output, and a host invocation error for a program parameter.
 
-A type-variable key cannot decode, bounded or not, and neither can an
-exception key. A type that reaches a dict with a non-`Hashable` key — directly
+A type-variable key decodes only under `Hashable` and `Decodable`
+constraints, and an exception key never decodes. A type that reaches a dict with a non-`Hashable` key — directly
 or through type arguments, as `Outer[array[int]]` does when `Outer[T]` holds a
 `Box[Wrap[T]]` and `Box[K]` a `dict[K, int]` — cannot be decoded, cast to
 `json`, or used in an `extern def` signature (where a type-variable key counts
@@ -1179,11 +1179,11 @@ a derived exception against an ancestor-typed value all check, while two
 distinct member types (`Some(1) == None`) do not. Ordering comparisons accept
 only numbers or `text` ([Expressions](expressions.md)).
 
-Function types, `unit`, and [opaque records](#opaque-records) have **no equality**, transitively: an
+Function types, [trait types](traits.md#trait-types), `unit`, and [opaque records](#opaque-records) have **no equality**, transitively: an
 `array`, `dict`, record, enum, or exception that contains one at any depth
 cannot be compared either, so `==` on two `array[int -> int]` values is a
 static error. A type parameter is comparable only under an `Eq` or `Hashable`
-bound ([Constraint blocks](generics.md#constraint-blocks)).
+constraint ([Constraint blocks](generics.md#constraint-blocks)).
 
 Equality is cycle-safe: cyclic values, including cycles through `var` fields,
 compare structurally and never raise `CyclicValueError` ([Cycles](#cycles)).

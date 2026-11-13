@@ -93,7 +93,7 @@ Restrictions:
   `text` scrutinee — or any literal other than `null` against a `json`
   scrutinee — is a static error, not a dead branch. A scrutinee whose static
   type is a type parameter `T` (bare, or a field typed `T`) never admits a
-  literal pattern, bounded or not ([Constraint
+  literal pattern, constrained or not ([Constraint
   blocks](generics.md#constraint-blocks)).
 
 ### Constructor patterns

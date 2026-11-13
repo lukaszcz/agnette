@@ -160,7 +160,11 @@ The special built-ins `print`, `render`, `copy`, `shallow-copy`, `parse`,
 positionally only and every option by name only: `print(value = 1)`,
 `exec(command = "ls")`, and `ask("Hi", AgentClaude())` are static errors.
 `Session::open` and the other `Session` operations bind arguments like an
-ordinary `def`.
+ordinary `def`. The generic target `T` of `parse`, `try-parse`, `ask`,
+`ask-request`, `exec`, `Agent::ask`, `Agent::ask-request`, and `Session::ask` is
+declared `{Decodable[T]}`, so a type parameter used as the target needs that
+constraint in the enclosing block ([Decodable agent
+targets](generics.md#decodable-agent-targets)).
 
 Runtime built-ins are first-class values. A value occurrence is contextually
 specialized and behaves like an eta-expanded lambda over the declaration's
@@ -271,6 +275,9 @@ and cannot reference other fields.
 A `def` whose first parameter is `self` and whose enclosing scope resolves to
 a receiver type — a record, enum, enum member, exception, or builtin receiver
 — is a **method**: a scoped function selected by its receiver's **static type**.
+In a [trait's](traits.md#declarations) scope, `def Trait::f(self, …)` or a
+`scope Trait` region declares a [derived method](traits.md#derived-methods)
+instead.
 `p.f(x)` supplies `p` as the first argument of the selected function, while
 `Type::f(p, x)` calls one function by its ordinary scope path. A method is not
 dynamically dispatched.
@@ -336,7 +343,9 @@ static type `T`:
   chain;
 - enum `T` — only `T`'s own methods; a method declared on one of `T`'s own
   members is not part of this level;
-- builtin receiver — only that builtin type's methods.
+- builtin receiver — only that builtin type's methods;
+- trait type `T` — the members of the trait value
+  ([Trait values](traits.md#trait-values)).
 
 Route visibility then decides within the level: exactly one visible method
 wins; two or more are a static ambiguity, listing every declaration; none
@@ -405,7 +414,7 @@ through an alias of a builtin type. These builtin heads are the only
 declaration-path segments that take type arguments, and only for a method:
 `def array[E]::f()` and `def Box[int]::f()` are invalid. As with a nominal
 generic receiver, `_` may occupy an unused receiver slot; it binds a private
-rigid parameter the body cannot name. A `{…}` constraint block may bound the
+rigid parameter the body cannot name. A `{…}` constraint block may constrain the
 receiver's key, element, or value parameter; see [Generic
 methods](generics.md#generic-methods).
 
@@ -614,11 +623,11 @@ on the lambda's own type.
 ## Generic functions
 
 A `def` may declare type parameters in square brackets after its name
-(`def id[T](x: T) -> T = x`) and bound them with a `{…}` constraint block.
+(`def id[T](x: T) -> T = x`) and constrain them with a `{…}` constraint block.
 Type parameters, inference, explicit `::[…]` type arguments, generic functions
 as values, and strict parametricity are specified in [Generics](generics.md).
 
-A bound that carries run-time data (`Decodable`, or a user trait, whose entry is a
+A constraint that carries run-time data (`Decodable`, or a user trait, whose entry is a
 trait value) makes the function take it as an implicit leading argument. A call
 supplies it from the type arguments it resolves, the caller's givens, a visible
 [instance](traits.md#instance-resolution), or
@@ -627,7 +636,7 @@ application, or bound method value of such a function evaluates it once, when th
 value is made, and captures it, so the value's own type and calls are unchanged;
 evidence that cannot be built (a composed `Decodable` target with no wire form, or
 an explicit entry that raises) raises at creation, not at the first call. A lambda
-inside the generic body captures the enclosing bound it uses.
+inside the generic body captures the enclosing constraint it uses.
 
 The evidence belongs to the callee: it is evaluated after the callee and, for a dot or
 leading-dot method call, after the receiver, and before any argument. Evidence that

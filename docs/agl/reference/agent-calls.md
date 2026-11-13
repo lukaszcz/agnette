@@ -26,7 +26,7 @@ program def main(artifact: text) -> unit =
 
 ```text
 @arg-named
-ask[T](@arg-pos prompt: text, agent: Agent = std/config::agent,
+ask[T]{Decodable[T]}(@arg-pos prompt: text, agent: Agent = std/config::agent,
        format: text = "", strict-json: bool = false,
        parse-error-retries: int = std/config::parse-error-retries,
        sandbox: AgentSandbox = default-sandbox(agent),
@@ -84,7 +84,7 @@ program def main() -> unit =
 
 ```text
 @arg-named
-Session::ask[T](self, @arg-pos prompt: text, format: text = "",
+Session::ask[T]{Decodable[T]}(self, @arg-pos prompt: text, format: text = "",
                 strict-json: bool = false,
                 parse-error-retries: int = std/config::parse-error-retries) -> T
 ```
@@ -112,8 +112,8 @@ trait Agentic[A]
 Each instance forwards to the value's own `ask`, so `format`, `strict-json`, and
 `parse-error-retries` behave as there; the options only `Agent::ask` has (`sandbox`,
 `env`) are not part of the trait. `agent.ask(...)` and `session.ask(...)` on a concrete
-value still select the own method. A function bounded by `Agentic` takes either, and its
-target may be a type built from `Decodable`-bounded parameters
+value still select the own method. A function constrained by `Agentic` takes either, and its
+target may be a type built from `Decodable`-constrained parameters
 ([Decodable agent targets](generics.md#decodable-agent-targets)):
 
 ```agl
@@ -311,7 +311,7 @@ discarded-value position is therefore a fire-and-forget call (`ask "Notify the
 reviewer."`). `format`, `strict-json`, and `parse-error-retries` are static
 errors on a `unit` target, whether literal or computed, except the literal
 defaults `format = ""` and `strict-json = false`. For a target that is a
-bounded type parameter instantiated at `unit`, the call is the same
+`Decodable`-constrained type parameter instantiated at `unit`, the call is the same
 fire-and-forget form; a non-empty `format` or a true `strict-json` raises
 `RangeError` at the call instead, and `parse-error-retries` is ignored (a
 negative count still raises `RangeError`).
@@ -321,7 +321,7 @@ first resolves that expression's types and builds the contract from the
 resolved concrete target, so `select(ask("Choose a count."), 1)` with
 `def select[T](first: T, second: T) -> T` asks for an `int`.
 
-The target must be concrete, or built from `Decodable`-bounded type
+The target must be concrete, or built from `Decodable`-constrained type
 parameters of an enclosing generic `def` ([Decodable agent
 targets](generics.md#decodable-agent-targets)), and must have a finite JSON
 Schema, which every non-generic [recursive type](types.md#recursive-types) has
@@ -591,7 +591,7 @@ first-attempt `AgentRequest` that the matching `ask` would dispatch,
 
 ```text
 @arg-named
-ask-request[T](
+ask-request[T]{Decodable[T]}(
   @arg-pos prompt: text,
   agent: Agent = std/config::agent,
   format: text = "",

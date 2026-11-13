@@ -492,7 +492,7 @@ operation: text    # the operator or conversion, e.g. "/" or "as decimal"
 An engine-setting write the host rejects — a `timeout` whose text is not a
 duration, or a blank `trace-file` ([Engine
 settings](host-environment.md#engine-settings)) — or a decoding target with no
-wire form at a `Decodable` instantiation: `parse::[array[T]]` in a function bounded
+wire form at a `Decodable` instantiation: `parse::[array[T]]` in a function constrained by
 `Decodable[T]`, called at `T = unit` ([Decodable type
 parameters](generics.md#decodable-type-parameters)). Other type errors are
 static. Carries only `message`.

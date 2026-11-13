@@ -118,14 +118,24 @@ def prepare_module_instances(
 
     An instance the table retains from an earlier incremental entry is replaced by a
     declaration of the same name (:func:`value_declaration_keys`), or by one of the same scope
-    and head up to renaming its parameters, however the heads are spelled, named or not. A
-    superseded named instance stays usable as a value. It overlaps one of another.
+    and head up to renaming its parameters, however the heads are spelled, named or not. An
+    unnamed instance replaces only by head, so it never replaces another trait's. A
+    superseded named instance stays usable as a value. An instance whose head overlaps another
+    instance's of the same module is rejected.
     """
     table = env.type_table
     table.forget_replaced_instances()
     items = tuple(static_instance_items(resolved.program.body.items))
     current = {item.node_id for item in items}
-    superseding = value_declaration_keys(static_items(resolved.program.body.items), mid)
+    # An unnamed instance's key is its spelling, which names no trait: only the head decides.
+    superseding = value_declaration_keys(
+        (
+            item
+            for item in static_items(resolved.program.body.items)
+            if not (isinstance(item, InstanceDeclaration) and item.name is None)
+        ),
+        mid,
+    )
     for other in table.instances():
         if other.declaration_key in superseding and other.decl_node_id not in current:
             table.supersede_instance(other)

@@ -4,7 +4,7 @@ Execution is everything after match compilation: lowering into a closed, typeles
 
 ## Design Invariant: Typeless Downstream
 
-Every type-dependent decision — built-in route, codec, decode schema, conversion, nominal — is resolved during lowering and baked into typeless descriptors. The evaluator interprets closed nodes and the runtime stays eval-free, keeping the dependency graph acyclic.
+Every type-dependent decision — built-in route, codec, decode schema, conversion, nominal — is resolved during lowering and baked into typeless descriptors; a target over type parameters carries a descriptor template that `runtime/descriptors.py` composes at run time from the evidence it receives. The evaluator interprets closed nodes and the runtime stays eval-free, keeping the dependency graph acyclic.
 
 ## What To Read Next
 
