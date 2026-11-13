@@ -1,0 +1,19 @@
+{
+  "scenarios": [
+    {
+      "name": "base_case_only",
+      "params": {"n": 0},
+      "expect": {"stdout": "0 a true\n1,2\ncircle 1\nsquare 2\n"}
+    },
+    {
+      "name": "odd_depth",
+      "params": {"n": 3},
+      "expect": {"stdout": "1 b false\n2,1\ncircle 4\nempty\n"}
+    },
+    {
+      "name": "even_depth",
+      "params": {"n": 4},
+      "expect": {"stdout": "0 a true\n1,2\ncircle 5\nempty\n"}
+    }
+  ]
+}

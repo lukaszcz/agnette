@@ -3509,6 +3509,47 @@ class TestFuncDef:
 
         assert checked.function_signatures["countdown"].result == IntType()
 
+    @pytest.mark.parametrize(
+        ("result", "base", "patterns"),
+        (
+            ("int", "0", "| 1 => 2 | _ => 3"),
+            ("text", '"a"', '| "a" => "b" | _ => "a"'),
+            ("bool", "true", "| true => false | false => true"),
+            ("P", "P(1, 2)", "| P(x, y) => P(y, x)"),
+            ("Shape", "s", "| Circle(r) => Circle(r) | Empty => Empty | _ => Empty"),
+            ("Shape", "s", "| Circle(_) as c => c | _ => Empty"),
+        ),
+    )
+    def test_recursive_call_result_is_matchable_before_it_is_inferred(
+        self, result: str, base: str, patterns: str
+    ) -> None:
+        checked = resolve_and_check_repl_entry(
+            "record P(x: int, y: int)\n"
+            "enum Shape = | Circle(r: int) | Empty\n"
+            "def rec(n: int, s: Shape) =\n"
+            f"  if n <= 0 => {base}\n"
+            f"  else => (case rec(n - 1, s) of {patterns})\n"
+            "rec"
+        )
+
+        assert repr(checked.function_signatures["rec"].result) == result
+        assert not any(contains_inference_var(typ) for typ in checked.node_types.values())
+
+    def test_recursive_call_result_match_still_checks_patterns_against_inferred_type(self) -> None:
+        err = reject_type(
+            'def rec(n: int) = if n <= 0 => 0 else => (case rec(n - 1) of | "a" => 1 | _ => 2)\nrec'
+        )
+
+        assert "pattern" in str(err).lower()
+
+    def test_match_on_unresolved_non_recursive_type_asks_for_annotation(self) -> None:
+        err = reject_type(
+            "def first[T](xs: array[T]) -> T = xs[0]\ncase first([]) of | 1 => 1 | _ => 2"
+        )
+
+        assert "annotat" in str(err).lower()
+        assert "inference" not in str(err).lower()
+
     def test_direct_recursive_function_infers_from_operator_operands(self) -> None:
         checked = resolve_and_check_repl_entry(
             "def fib(n: int) = if n < 2 => n else => fib(n - 1) + fib(n - 2)\nfib"

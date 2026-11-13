@@ -1,0 +1,59 @@
+# Cases on the not-yet-inferred result of a recursive call in unannotated
+# functions: literal, record and enum patterns all check against the inferred
+# result type.
+record Point
+  x: int
+  y: int
+
+enum Shape =
+  | Circle(r: int)
+  | Square(side: int)
+  | Empty
+
+def parity(n: int) =
+  if n <= 0 => 0
+  else =>
+    case parity(n - 1) of
+      | 0 => 1
+      | _ => 0
+
+def flip-text(n: int) =
+  if n <= 0 => "a"
+  else =>
+    case flip-text(n - 1) of
+      | "a" => "b"
+      | _ => "a"
+
+def flip-bool(n: int) =
+  if n <= 0 => true
+  else =>
+    case flip-bool(n - 1) of
+      | true => false
+      | false => true
+
+def swap-point(n: int) =
+  if n <= 0 => Point(1, 2)
+  else =>
+    case swap-point(n - 1) of
+      | Point(x, y) => Point(y, x)
+
+def grow(shape: Shape, n: int) =
+  if n <= 0 => shape
+  else =>
+    case grow(shape, n - 1) of
+      | Circle(r) => Circle(r + 1)
+      | Square(side as s) as sq => (if s > 1 => Empty else => sq)
+      | _ => Empty
+
+def label(shape: Shape) =
+  case shape of
+    | Circle(r) => "circle %{r}"
+    | Square(side) => "square %{side}"
+    | Empty => "empty"
+
+program def main(n: int) =
+  print("%{parity(n)} %{flip-text(n)} %{flip-bool(n)}")
+  let p = swap-point(n)
+  print("%{p.x},%{p.y}")
+  print(label(grow(Circle(1), n)))
+  print(label(grow(Square(2), n)))

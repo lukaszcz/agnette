@@ -4670,6 +4670,17 @@ class _Checker:
             raise AglTypeError(
                 f"Cannot match on a value of trait type '{subj_type!r}'.", span=node.subject.span
             )
+        if isinstance(subj_type, InferenceVarType):
+            # No pattern can be judged against a type that is still unknown. A
+            # candidate pass contributes no evidence from the case, like a
+            # deferred operation; the authoritative recheck checks every
+            # pattern against the inferred signature.
+            if self._candidate is not None:
+                return self._candidate.session.engine.fresh()
+            raise AglTypeError(
+                "Cannot match on a value whose type is not yet known; annotate it to fix its type.",
+                span=node.subject.span,
+            )
         subject_provenance = self._inferred_return_provenance_for_exprs((node.subject,))
         branch_types: list[Type] = []
         for branch in node.branches:

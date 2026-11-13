@@ -62,6 +62,18 @@ functions](generics.md#recursive-generic-functions)). A group with no concrete
 result evidence — for example one that always raises or only calls within the
 group — needs return type annotations.
 
+A `case` on the result of a call whose return type is still being inferred
+contributes no return evidence; its patterns are checked once the type is known:
+
+```agl
+def parity(n: int) =
+  if n <= 0 => 0
+  else =>
+    case parity(n - 1) of
+      | 0 => 1
+      | _ => 0
+```
+
 ### Early return
 
 `return expr` exits the nearest enclosing `def` or `fn` body immediately and
