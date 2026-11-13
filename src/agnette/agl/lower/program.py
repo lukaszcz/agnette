@@ -349,6 +349,7 @@ def lower_program(
         link.sources[source_id] = SourceFile(
             display_name=display_name,
             normalized_text=normalized,
+            is_standard_library=mid.is_standard_library,
         )
         module_source_ids[mid] = source_id
 

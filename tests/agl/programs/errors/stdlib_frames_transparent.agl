@@ -1,0 +1,22 @@
+# An uncaught error raised inside the shipped standard library is reported at the innermost
+# user-code frame, never at the standard library's own raise site.
+def ask-int[A]{Agentic[A]}(a: A) -> int =
+  a.ask("q", parse-error-retries = 0)
+
+def none-unwrap() -> int =
+  let none: Option[int] = Option::None
+  none.unwrap()
+
+program def main(mode: text) -> unit =
+  let agent: Agent = AgentPi("writer", "model", "high")
+  if
+    | mode == "agentic-agent" => print(ask-int(agent))
+    | mode == "agentic-session" => print(ask-int(Session::open(agent)))
+    | mode == "unwrap" => print(none-unwrap())
+    | mode == "pow" => print(2.pow(-1))
+    | mode == "caught" =>
+        try
+          print(none-unwrap())
+        catch UnwrapError =>
+          raise
+    | else => print("done")

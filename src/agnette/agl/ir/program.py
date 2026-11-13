@@ -247,10 +247,13 @@ class SourceFile:
 
     ``display_name``    — human-readable file name for error messages.
     ``normalized_text`` — the normalised UTF-8 source text (LF line endings).
+    ``is_standard_library`` — whether the file is a ``std`` module; runtime error
+    locations skip such frames (:meth:`IrInterpreter._eval`).
     """
 
     display_name: str
     normalized_text: str
+    is_standard_library: bool = False
 
 
 @dataclass(frozen=True, slots=True)

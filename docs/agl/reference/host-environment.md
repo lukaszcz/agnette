@@ -634,7 +634,7 @@ A run ends in one of three ways:
    host configuration error; nothing was executed.
 3. **Uncaught exception** — the program started and an exception reached the
    top. The host reports the exception's type name, its fields keyed by their
-   effective JSON name, and the source location of the raise site. A field
+   effective JSON name, and the source location of the raise site (the innermost user-code frame; standard-library frames are transparent, see [Exceptions](exceptions.md)). A field
    holding a value with a reference cycle ([Types](types.md#cycles)), or a
    value of a kind with no JSON representation, is reported as a placeholder
    marker, so reporting a failure never fails. A field whose declared type

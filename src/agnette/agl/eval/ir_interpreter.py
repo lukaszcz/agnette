@@ -435,6 +435,9 @@ class IrInterpreter:
         self._trait_nominals = frozenset(
             nominal for nominal, descriptor in program.nominals.items() if descriptor.is_trait
         )
+        self._standard_library_sources = frozenset(
+            source_id for source_id, source in program.sources.items() if source.is_standard_library
+        )
         self._descriptors = ValueDescriptors.from_program(program)
         self._descriptor_composer = DescriptorComposer(
             program.descriptor_templates, program.nominal_shapes
@@ -1508,9 +1511,11 @@ class IrInterpreter:
         ``_eval`` call is always the first to see the exception, so it is
         stamped there -- never with an enclosing statement's or the whole
         function body's location -- and a deeper, already-attributed span is
-        never overwritten. The dispatch and the attribution share one frame
-        (no separate dispatch helper) so this hot recursive path costs no
-        extra Python stack frame per AgL evaluation step.
+        never overwritten, except that a span inside the standard library gives
+        way to the first enclosing user-code node it unwinds through, so an
+        error is reported at the innermost user-code frame. The dispatch and
+        the attribution share one frame (no separate dispatch helper) so this
+        hot recursive path costs no extra Python stack frame per AgL step.
         """
         try:
             match node:
@@ -2006,7 +2011,10 @@ class IrInterpreter:
                 case _ as unreachable:  # pragma: no cover
                     assert_never(unreachable)
         except AglRaise as exc:
-            if exc.span is None:
+            if exc.span is None or (
+                exc.span.source_id in self._standard_library_sources
+                and node.location.source_id not in self._standard_library_sources
+            ):
                 exc.span = node.location
             raise
 

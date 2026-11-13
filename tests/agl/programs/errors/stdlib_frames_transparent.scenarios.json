@@ -1,0 +1,97 @@
+{
+  "scenarios": [
+    {
+      "name": "agentic_over_an_agent_reports_the_user_call",
+      "params": {
+        "mode": "agentic-agent"
+      },
+      "agents": {
+        "writer": [
+          "not a number"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "writer": 1
+        },
+        "raises": {
+          "type": "AgentParseError",
+          "line": 4,
+          "source_contains": "<code>"
+        }
+      },
+      "runtime": {
+        "session_host": true
+      }
+    },
+    {
+      "name": "agentic_over_a_session_reports_the_user_call",
+      "params": {
+        "mode": "agentic-session"
+      },
+      "agents": {
+        "writer": [
+          "not a number"
+        ]
+      },
+      "expect": {
+        "calls": {
+          "writer": 1
+        },
+        "raises": {
+          "type": "AgentParseError",
+          "line": 4,
+          "source_contains": "<code>"
+        }
+      }
+    },
+    {
+      "name": "stdlib_raise_reports_the_user_call",
+      "params": {
+        "mode": "unwrap"
+      },
+      "expect": {
+        "raises": {
+          "type": "UnwrapError",
+          "line": 8,
+          "source_contains": "<code>"
+        }
+      }
+    },
+    {
+      "name": "stdlib_raise_through_a_stdlib_call_reports_the_user_call",
+      "params": {
+        "mode": "pow"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 16,
+          "source_contains": "<code>"
+        }
+      }
+    },
+    {
+      "name": "rethrow_keeps_the_user_location",
+      "params": {
+        "mode": "caught"
+      },
+      "expect": {
+        "raises": {
+          "type": "UnwrapError",
+          "line": 8,
+          "source_contains": "<code>"
+        }
+      }
+    },
+    {
+      "name": "unused",
+      "params": {
+        "mode": "x"
+      },
+      "expect": {
+        "stdout": "done\n"
+      }
+    }
+  ]
+}
