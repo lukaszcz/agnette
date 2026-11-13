@@ -1,0 +1,21 @@
+# A trait member may be named like a built-in call. It is reached as `Trait::name` or by dot
+# notation; the bare name keeps meaning the built-in.
+trait Pretty[A]
+  def render(self) -> text
+  def exec(self, @arg-pos times: int) -> text
+
+instance Pretty[int]
+  def render(self) = "int " ++ render(self)
+  def exec(self, times) = "x%{times}"
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "qualified" =>
+        print(Pretty::render(7))
+        print(Pretty::exec(7, 2))
+    | mode == "dot" =>
+        print(7.render())
+        print(7.exec(3))
+    | else =>
+        print(render(7))
+        print(render("a", quote-strings = true))

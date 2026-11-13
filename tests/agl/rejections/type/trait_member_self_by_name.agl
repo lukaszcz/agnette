@@ -1,0 +1,8 @@
+trait Scale[A]
+  def scale(self, factor: int) -> A
+
+instance Scale[int]
+  def scale(self, factor) = self * factor
+
+program def main() -> unit =
+  print(Scale::scale(self = 3, factor = 2))

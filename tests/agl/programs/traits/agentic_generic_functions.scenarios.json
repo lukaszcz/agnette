@@ -1,0 +1,138 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_function_over_an_agent",
+      "params": {
+        "mode": "agent"
+      },
+      "agents": {
+        "writer": [
+          "{\"verdict\": \"ship\"}",
+          "3"
+        ]
+      },
+      "runtime": {
+        "session_host": true
+      },
+      "expect": {
+        "stdout": "ship\n3\n",
+        "calls": {
+          "writer": 0
+        },
+        "sessions": [
+          {
+            "agent": "writer",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true
+          },
+          {
+            "agent": "writer",
+            "tag": "session-2",
+            "opened": true,
+            "closed": true
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "writer",
+            "session": "session-1",
+            "call": 0,
+            "starts_with": "review the change"
+          },
+          {
+            "agent": "writer",
+            "session": "session-2",
+            "call": 0,
+            "starts_with": "count the items"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_function_over_a_session",
+      "params": {
+        "mode": "session"
+      },
+      "agents": {
+        "writer": [
+          "{\"verdict\": \"hold\"}",
+          "4"
+        ]
+      },
+      "expect": {
+        "stdout": "hold\n4\n",
+        "calls": {
+          "writer": 0
+        },
+        "sessions": [
+          {
+            "agent": "writer",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "writer",
+            "session": "session-1",
+            "call": 0,
+            "starts_with": "review the change"
+          },
+          {
+            "agent": "writer",
+            "session": "session-1",
+            "call": 1,
+            "starts_with": "count the items"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_function_over_a_member_record_at_its_enum",
+      "params": {
+        "mode": "member-record"
+      },
+      "agents": {
+        "writer": [
+          "{\"verdict\": \"fine\"}"
+        ]
+      },
+      "runtime": {
+        "session_host": true
+      },
+      "expect": {
+        "stdout": "fine\n",
+        "calls": {
+          "writer": 0
+        },
+        "sessions": [
+          {
+            "agent": "writer",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "writer",
+            "session": "session-1",
+            "call": 0,
+            "starts_with": "review the change"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unused",
+      "params": {
+        "mode": "x"
+      },
+      "expect": {
+        "stdout": "done\n"
+      }
+    }
+  ]
+}

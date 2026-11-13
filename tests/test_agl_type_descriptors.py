@@ -137,25 +137,28 @@ def test_unit_and_value_descriptors_hold_each_piece_once() -> None:
     )
 
 
-def _output_operands_of(program: ExecutableProgram) -> list[tuple[str, bool | None]]:
+def _output_operands_of(program: ExecutableProgram, source: str) -> list[tuple[str, bool | None]]:
+    """Format/strict-json operands of the asks written in *source*, not in imported modules."""
+    entry = {id_ for id_, file in program.sources.items() if file.normalized_text == source}
     return [
         (
             cast(IrConstText, node.format).value,
             None if node.strict_json is None else cast(IrConstBool, node.strict_json).value,
         )
         for node in program_nodes(program, IrAsk)
+        if node.location.source_id in entry
     ]
 
 
 def test_format_and_strict_json_lower_as_written() -> None:
-    program = lower_inline_ir(
+    source = (
         _AGENT
         + 'let a: int = ask("p", agent = impl)\n'
         + 'let b: int = ask("p", agent = impl, format = "json")\n'
         + 'let c: int = ask("p", agent = impl, strict-json = true)\n'
         + 'let d: int = ask("p", agent = impl, format = "json", strict-json = false)\n()'
     )
-    assert _output_operands_of(program) == [
+    assert _output_operands_of(lower_inline_ir(source), source) == [
         ("", None),
         ("json", None),
         ("", True),

@@ -75,6 +75,7 @@ from agnette.agl.scope.lookup import (
 )
 from agnette.agl.scope.read_memo import ReadMemo, ValueReads
 from agnette.agl.scope.symbols import (
+    BUILTIN_CALL_NAMES,
     AmbiguousConstructorError,
     BinderKind,
     BindingRef,
@@ -498,7 +499,8 @@ class ModuleSources(SourcesHost):
         """Index every enum and trait this module reads by the names of its members.
 
         An inline member wins its name over an injected one; a current
-        declaration supersedes a retained type at its path.
+        declaration supersedes a retained type at its path. A trait member named
+        like a built-in call is not injected: the bare name stays the built-in.
         """
         owners: dict[QName, TypeOwner] = {
             (self._module_id, _bare_atom(path)): retained
@@ -523,7 +525,11 @@ class ModuleSources(SourcesHost):
                     for injected in owner.injected
                     if is_current(self._module_id, self._owner_at, injected)
                 ),
-                *((name, TraitMemberRef(qname, name)) for name in owner.member_names),
+                *(
+                    (name, TraitMemberRef(qname, name))
+                    for name in owner.member_names
+                    if name not in BUILTIN_CALL_NAMES
+                ),
             )
             for member_name, member in members:
                 index.setdefault(member_name, {}).setdefault(qname, member)

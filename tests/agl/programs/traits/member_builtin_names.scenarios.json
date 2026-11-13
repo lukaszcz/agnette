@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "members_are_reached_qualified", "params": {"mode": "qualified"},
+     "expect": {"stdout": "int 7\nx2\n"}},
+    {"name": "members_are_reached_by_dot", "params": {"mode": "dot"},
+     "expect": {"stdout": "int 7\nx3\n"}},
+    {"name": "the_bare_name_stays_the_built_in", "params": {"mode": "bare"},
+     "expect": {"stdout": "7\n\"a\"\n"}}
+  ]
+}

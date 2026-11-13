@@ -1,0 +1,12 @@
+# A trait member's leading `self` is positional-only; the other parameters keep their own
+# calling forms.
+trait Scale[A]
+  def scale(self, @arg-pos factor: int, offset: int = 0) -> A
+
+instance Scale[int]
+  def scale(self, factor, offset) = self * factor + offset
+
+program def main() -> unit =
+  print(Scale::scale(3, 4))
+  print(Scale::scale(3, 4, offset = 1))
+  print(3.scale(5, offset = 2))

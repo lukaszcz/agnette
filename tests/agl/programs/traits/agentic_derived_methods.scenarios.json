@@ -1,0 +1,124 @@
+{
+  "scenarios": [
+    {
+      "name": "derived_method_on_an_agent",
+      "params": {
+        "mode": "agent"
+      },
+      "agents": {
+        "writer": [
+          "short"
+        ]
+      },
+      "expect": {
+        "stdout": "short\n",
+        "calls": {
+          "writer": 1
+        },
+        "prompts": [
+          {
+            "agent": "writer",
+            "call": 0,
+            "equals": "Summarize:\nreport"
+          }
+        ]
+      }
+    },
+    {
+      "name": "derived_method_on_a_member_record_widens_to_agent",
+      "params": {
+        "mode": "member-record"
+      },
+      "agents": {
+        "writer": [
+          "brief"
+        ]
+      },
+      "expect": {
+        "stdout": "brief\n",
+        "calls": {
+          "writer": 1
+        },
+        "prompts": [
+          {
+            "agent": "writer",
+            "call": 0,
+            "equals": "Summarize:\nreport"
+          }
+        ]
+      }
+    },
+    {
+      "name": "derived_method_on_a_session",
+      "params": {
+        "mode": "session"
+      },
+      "agents": {
+        "writer": [
+          "tiny"
+        ]
+      },
+      "expect": {
+        "stdout": "tiny\n",
+        "session_prompts": [
+          {
+            "agent": "writer",
+            "session": "session-1",
+            "call": 0,
+            "equals": "Summarize:\nreport"
+          }
+        ],
+        "calls": {
+          "writer": 0
+        }
+      },
+      "runtime": {
+        "session_host": true
+      }
+    },
+    {
+      "name": "derived_method_on_a_type_variable",
+      "params": {
+        "mode": "generic"
+      },
+      "agents": {
+        "writer": [
+          "a",
+          "b"
+        ]
+      },
+      "expect": {
+        "stdout": "a|b\n",
+        "calls": {
+          "writer": 0
+        },
+        "session_prompts": [
+          {
+            "agent": "writer",
+            "session": "session-1",
+            "call": 0,
+            "equals": "Summarize:\none"
+          },
+          {
+            "agent": "writer",
+            "session": "session-1",
+            "call": 1,
+            "equals": "Summarize:\ntwo"
+          }
+        ]
+      },
+      "runtime": {
+        "session_host": true
+      }
+    },
+    {
+      "name": "unused",
+      "params": {
+        "mode": "x"
+      },
+      "expect": {
+        "stdout": "done\n"
+      }
+    }
+  ]
+}

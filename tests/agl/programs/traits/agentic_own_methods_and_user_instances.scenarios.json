@@ -1,0 +1,38 @@
+{
+  "scenarios": [
+    {
+      "name": "agent_ask_selects_the_own_method_with_its_extra_options",
+      "params": {"mode": "own-agent-method"},
+      "agents": {"writer": ["3"]},
+      "expect": {"stdout": "3\n", "calls": {"writer": 1},
+                 "prompts": [{"agent": "writer", "call": 0, "starts_with": "count", "sandbox": "none"}]}
+    },
+    {
+      "name": "session_ask_selects_the_own_method",
+      "params": {"mode": "own-session-method"},
+      "agents": {"writer": ["4"]},
+      "runtime": {"session_host": true},
+      "expect": {
+        "stdout": "4\n",
+        "calls": {"writer": 0},
+        "sessions": [{"agent": "writer", "tag": "session-1", "opened": true, "closed": true}],
+        "session_prompts": [{"agent": "writer", "session": "session-1", "call": 0, "starts_with": "count"}]
+      }
+    },
+    {
+      "name": "user_instance_serves_a_generic_function",
+      "params": {"mode": "user-instance"},
+      "agents": {"writer": ["5"]},
+      "expect": {"stdout": "5\n", "calls": {"writer": 1},
+                 "prompts": [{"agent": "writer", "call": 0, "starts_with": "Please: count"}]}
+    },
+    {
+      "name": "user_instance_member_is_selected_on_its_record",
+      "params": {"mode": "user-instance-dot"},
+      "agents": {"writer": ["6"]},
+      "expect": {"stdout": "6\n", "calls": {"writer": 1},
+                 "prompts": [{"agent": "writer", "call": 0, "starts_with": "Please: count"}]}
+    },
+    {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
+  ]
+}

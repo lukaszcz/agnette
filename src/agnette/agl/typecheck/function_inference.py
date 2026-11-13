@@ -1037,11 +1037,6 @@ def resolve_constraints(
     return specs
 
 
-def _has_self(node: FuncDef) -> bool:
-    """Whether *node*'s first parameter is the receiver ``self``."""
-    return bool(node.params) and node.params[0].name == "self"
-
-
 def resolve_function_header(
     env: TypeEnvironment,
     node: FuncDef,
@@ -1074,7 +1069,7 @@ def resolve_function_header(
                 None,
             ),
         )
-        if _has_self(node):
+        if node.leads_with_self:
             receiver = TypeVarType(member_of.type_params[0])
     signature_type_params = source_type_params
     resolved_receiver: ResolvedReceiver | None = None
@@ -1163,5 +1158,5 @@ def resolve_trait_member_header(
         name=node.name,
         decl_node_id=node.node_id,
         has_default_body=node.body is not None,
-        has_self=_has_self(node),
+        has_self=node.leads_with_self,
     )

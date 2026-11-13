@@ -44,8 +44,10 @@ trait Show[A]
 A member is a `def` signature in an indented block under the trait. It is
 declared at `Trait::member` and takes its own type parameters and constraint
 block beside the trait's; its own type parameters must differ from the trait's,
-and its name must be neither a built-in call name such as `render` nor a
-built-in type name such as `int` or `text`. Every parameter
+and its name must not be a built-in type name such as `int` or `text`. A member
+named like a built-in call such as `ask` is not injected as a bare name: the bare
+name keeps meaning the built-in function, and the member is reached as
+`Trait::ask` or by dot notation. A leading `self` is positional-only. Every parameter
 and the return type must be annotated, except a leading `self`, which is the
 trait's first type parameter; an explicit `self` annotation must equal it, and
 `self` takes no default. Parameter defaults are checked against their parameter

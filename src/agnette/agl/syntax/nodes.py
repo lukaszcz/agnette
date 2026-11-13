@@ -557,6 +557,11 @@ class FuncDef(GenericDeclaration):
     attributes: tuple[Attribute, ...] = ()
     constraints: tuple[Constraint, ...] = ()
 
+    @property
+    def leads_with_self(self) -> bool:
+        """Whether the first parameter is written ``self``."""
+        return bool(self.params) and self.params[0].name == "self"
+
 
 @dataclass(frozen=True, slots=True)
 class Lambda:

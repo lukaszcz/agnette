@@ -1,0 +1,22 @@
+# A function over `Agentic[A]` takes an agent or a session, and the trait member forwards to
+# the builtin `ask` of either.
+record Review
+  verdict: text
+
+def review[A]{Agentic[A]}(a: A) -> Review = a.ask("review the change")
+
+def count-items[A]{Agentic[A]}(a: A) -> int = a.ask("count the items")
+
+program def main(mode: text) -> unit =
+  let agent: Agent = AgentPi("writer", "model", "high")
+  if
+    | mode == "agent" =>
+        print(review(agent).verdict)
+        print(count-items(agent))
+    | mode == "session" =>
+        let session = Session::open(AgentPi("writer", "model", "high"))
+        print(review(session).verdict)
+        print(count-items(session))
+    | mode == "member-record" =>
+        print(review::[Agent](AgentPi("writer", "model", "high")).verdict)
+    | else => print("done")

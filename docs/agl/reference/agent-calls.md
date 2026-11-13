@@ -93,6 +93,50 @@ Session::ask[T](self, @arg-pos prompt: text, format: text = "",
 [session](#sessions), so it has no `agent`, `sandbox`, or `env` argument. Targets, parse options, and output
 contracts work as for `ask`; parse retries stay in the session's conversation.
 
+### `Agentic`
+
+`Agentic[A]` is the [trait](traits.md) of values that can be asked, with instances for
+`Agent` and `Session`:
+
+```text
+trait Agentic[A]
+  def ask[T]{Decodable[T]}(
+    self,
+    @arg-pos prompt: text,
+    @arg-named format: text = "",
+    @arg-named strict-json: bool = false,
+    @arg-named parse-error-retries: int = std/config::parse-error-retries,
+  ) -> T
+```
+
+Each instance forwards to the value's own `ask`, so `format`, `strict-json`, and
+`parse-error-retries` behave as there; the options only `Agent::ask` has (`sandbox`,
+`env`) are not part of the trait. `agent.ask(...)` and `session.ask(...)` on a concrete
+value still select the own method. A function bounded by `Agentic` takes either, and its
+target may be a type built from `Decodable`-bounded parameters
+([Decodable agent targets](generics.md#decodable-agent-targets)):
+
+```agl
+record Review
+  approved: bool
+
+def review[A]{Agentic[A]}(who: A) -> Review = who.ask("Review the change.")
+
+def Agentic::summarize(self, doc: text) -> text = self.ask("Summarize:\n%{doc}")
+
+program def main() -> unit =
+  let reviewer: Agent = AgentCodex("o3", "high")
+  print(review(reviewer).approved)
+  print(review(Session::open(reviewer)).approved)
+  print(AgentClaude().summarize("the release notes"))
+```
+
+A [derived method](traits.md#derived-methods) such as `summarize` works on agents, on
+sessions, and on member records such as `AgentClaude(...)`, which widen to `Agent`. An
+instance is selected for the argument's exact type, so a member record passed to a generic
+function needs `Agent` spelled out (`review::[Agent](AgentClaude())`). A user type may
+provide its own `instance Agentic[...]`.
+
 ## Agents as values
 
 `Agent` is a built-in enum whose member records select the backend:

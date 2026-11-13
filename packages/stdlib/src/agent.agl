@@ -101,6 +101,29 @@ builtin def ask-request[T]{Decodable[T]}(
   sandbox: AgentSandbox = default-sandbox(agent),
 ) -> AgentRequest
 
+@doc("""
+  Capability to ask an agent-like value and parse its response as the requested type.
+
+  Instances exist for `Agent` and `std/session::Session`. Write `{Agentic[A]}` to accept either.
+""")
+trait Agentic[A]
+  def ask[T]{Decodable[T]}(
+    self,
+    @arg-pos prompt: text,
+    @arg-named format: text = "",
+    @arg-named strict-json: bool = false,
+    @arg-named parse-error-retries: int = std/config::parse-error-retries,
+  ) -> T
+
+instance Agentic[Agent]
+  def ask[T]{Decodable[T]}(self, prompt, format, strict-json, parse-error-retries) =
+    self.ask::[T](
+      prompt,
+      format = format,
+      strict-json = strict-json,
+      parse-error-retries = parse-error-retries,
+    )
+
 @extern-name("default_sandbox")
 @doc("""
   Return the sandboxing a call of `agent` uses when it omits `sandbox`.

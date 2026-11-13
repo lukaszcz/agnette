@@ -1,0 +1,3 @@
+def count[A]{Agentic[A]}(a: A) -> int = a.ask("count", sandbox = Disabled)
+
+program def main() -> unit = print(count::[Agent](AgentCommand("writer")))

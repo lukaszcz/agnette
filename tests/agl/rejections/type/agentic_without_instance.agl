@@ -1,0 +1,3 @@
+def count[A]{Agentic[A]}(a: A) -> int = a.ask("count")
+
+program def main() -> unit = print(count("not an agent"))

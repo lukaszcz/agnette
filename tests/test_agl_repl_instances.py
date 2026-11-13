@@ -487,3 +487,15 @@ def test_a_runtime_failed_record_and_trait_redeclaration_leaves_the_earlier_ones
     declared = s.eval_entry('instance T[int]\n  def d(x) = Q(b = "ok")')
     assert declared.ok, declared.diagnostics
     assert s.eval_entry("d(1).b").value == TextValue("ok")
+
+
+def test_a_trait_member_named_like_a_built_in_leaves_the_bare_name_the_built_in() -> None:
+    s = open_session()
+    assert s.eval_entry("trait Pretty[A]\n  def render(self) -> text").ok
+    assert s.eval_entry('instance Pretty[int]\n  def render(self) = "int"').ok
+
+    qualified = s.eval_entry("Pretty::render(1)")
+    bare = s.eval_entry("render(1)")
+
+    assert qualified.value == TextValue("int")
+    assert bare.value == TextValue("1")

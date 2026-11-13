@@ -1,0 +1,31 @@
+# `agent.ask` and `session.ask` select the builtin own methods, which take options the trait
+# member lacks; a user instance of `Agentic` joins the same generic functions.
+record Polite
+  agent: Agent
+
+instance Agentic[Polite]
+  def ask[T]{Decodable[T]}(self, prompt, format, strict-json, parse-error-retries) =
+    self.agent.ask::[T](
+      "Please: " ++ prompt,
+      format = format,
+      strict-json = strict-json,
+      parse-error-retries = parse-error-retries,
+    )
+
+def count[A]{Agentic[A]}(a: A) -> int = a.ask("count")
+
+program def main(mode: text) -> unit =
+  let agent: Agent = AgentCommand("writer")
+  if
+    | mode == "own-agent-method" =>
+        let n: int = agent.ask("count", sandbox = Disabled)
+        print(n)
+    | mode == "own-session-method" =>
+        let session = Session::open(agent)
+        let n: int = session.ask("count", parse-error-retries = 0)
+        print(n)
+    | mode == "user-instance" =>
+        print(count(Polite(agent)))
+    | mode == "user-instance-dot" =>
+        print(Polite(agent).ask::[int]("count"))
+    | else => print("done")

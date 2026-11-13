@@ -1,0 +1,13 @@
+# `format`, `strict-json` and `parse-error-retries` pass through the trait member to the
+# builtin `ask` of an agent or a session.
+def count[A]{Agentic[A]}(a: A, fmt: text, strict: bool, retries: int) -> int =
+  a.ask("count", format = fmt, strict-json = strict, parse-error-retries = retries)
+
+program def main(mode: text, fmt: text, strict: bool, retries: int) -> unit =
+  if
+    | mode == "agent" =>
+        let agent: Agent = AgentPi("writer", "model", "high")
+        print(count(agent, fmt, strict, retries))
+    | else =>
+        let session = Session::open(AgentPi("writer", "model", "high"))
+        print(count(session, fmt, strict, retries))

@@ -828,7 +828,7 @@ class _Resolver(ModuleSources):
         # scope's single receiver classification artifact for later passes.
         self._method_declarations: dict[DeclarationKey, ReceiverOwner] = {}
         # The trait members registered so far, by node id.
-        self._trait_member_ids: set[int] = set()
+        self._trait_member_paths: dict[int, ScopePath] = {}
         self._scoped_constructor_candidates: dict[tuple[ScopePath, str], list[ConstructorRef]] = {}
         # Constructor candidates: name -> ordered list of ConstructorRef.
         self._constructor_candidates: dict[str, list[ConstructorRef]] = {}
@@ -1271,7 +1271,7 @@ class _Resolver(ModuleSources):
         for member in trait.members:
             self._ensure_scope_path(path, member.node_id, member.span)
             self._register_declaration(member, path, type_param_slots=trait.type_param_slots)
-            self._trait_member_ids.add(member.node_id)
+            self._trait_member_paths[member.node_id] = path
 
     def _declaration_scope(
         self,
@@ -1723,17 +1723,10 @@ class _Resolver(ModuleSources):
     def _validate_function_decl(self, decl: FuncDef) -> None:
         """Apply function declaration validation independently of its scope path."""
         if decl.name in _RESERVED_NAMES and not decl.is_builtin:
-            if decl.node_id in self._trait_member_ids:
-                # A member is injected bare wherever its trait is reached, where the name
-                # is reserved.
-                raise AglScopeError(
-                    f"'{decl.name}' is a built-in name and cannot be used as a trait member name.",
-                    span=decl.span,
-                )
             self._reject_bare_reserved(
                 decl.name,
                 "a function",
-                scope_names(decl.scope_path),
+                self._trait_member_paths.get(decl.node_id) or scope_names(decl.scope_path),
                 decl.span,
             )
 
@@ -1768,6 +1761,9 @@ class _Resolver(ModuleSources):
                 )
 
     def _declares_receiver(self, node: FuncDef) -> bool:
+        """Whether *node* is a method, or a trait member whose first parameter is ``self``."""
+        if node.node_id in self._trait_member_paths:
+            return node.leads_with_self
         return (
             self._module_id,
             _written_scope(node),

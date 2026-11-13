@@ -1,0 +1,20 @@
+# A derived method on `Agentic` works on agents, sessions and member records (widened to
+# `Agent`), and on type variables with an `Agentic` given.
+def Agentic::summarize(self, doc: text) -> text = self.ask("Summarize:\n%{doc}")
+
+def summarize-twice[A]{Agentic[A]}(a: A) -> text = a.summarize("one") ++ "|" ++ a.summarize("two")
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "agent" =>
+        let agent: Agent = AgentPi("writer", "model", "high")
+        print(agent.summarize("report"))
+    | mode == "member-record" =>
+        print(AgentPi("writer", "model", "high").summarize("report"))
+    | mode == "session" =>
+        let session = Session::open(AgentPi("writer", "model", "high"))
+        print(session.summarize("report"))
+    | mode == "generic" =>
+        let session = Session::open(AgentPi("writer", "model", "high"))
+        print(summarize-twice(session))
+    | else => print("done")
