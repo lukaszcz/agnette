@@ -257,6 +257,8 @@ def _at(
         ("more.agl", "lib::Shape::Square", 5, "lib.agl", "enum Shape", 5),
         ("more.agl", "lib::Shape::Square", 12, "lib.agl", "Square(side: int)", 0),
         ("more.agl", "lib::geo::one", 5, "lib.agl", "scope geo", 6),
+        ("more.agl", "g::one", 0, "lib.agl", "scope geo", 6),
+        ("more.agl", "g::one", 3, "lib.agl", "def one", 4),
         ("more.agl", "| lib::Point\n", 2, "lib.agl", "record Point", 0),
         ("more.agl", "| lib::Point\n", 7, "lib.agl", "record Point", 7),
         ("more.agl", "Num = 0", 0, "more.agl", "type Num", 5),
@@ -313,7 +315,6 @@ def test_definitions_reach_the_standard_library(
         ("main.agl", "*\n\ndef", 2),
         ("main.agl", "print(err)\n", 11),
         ("main.agl", "n: int", 3),
-        ("more.agl", "g::one", 0),
         ("more.agl", "use lib::geo as g", 16),
         ("more.agl", "prio +", 5),
     ],
@@ -540,6 +541,7 @@ scope geo
   trait Draw[D]
     def draw(self) -> text
 
+  def one() -> int = 1
   def Spot::norm(self) -> int = self.z
   def Draw::describe(self) -> text = self.draw()
 end geo
@@ -550,11 +552,18 @@ def mk(x: int, y: int = 0) -> Point = Point(x = x, y = y)
 def keep[T](value: T) -> T = value
 def label[T]{n: Named[T]}(x: T) -> text = n.name(x)
 def array[E]::first-of(self) -> E = self[0]
+def array[E]::mapped[U](self, f: (E) -> U) -> array[U] = self.map(f)
+def bump(p: Point) -> Point = p with y = 2
 def dict[_, V]::sizes(self) -> V = self.values()[0]
 """,
     "client.agl": """\
 import decls::*
+import decls::{Point as P, Show as S}
+use decls::geo as g
 
+def P::m1(self) -> int = self.x
+def g::Spot::m3(self) -> int = self.z
+def S::m4(self) -> text = self.show()
 def Point::double(self) -> int = self.x * 2
 def geo::Spot::far(self) -> int = self.z
 def decls::Point::abs(self) -> int = self.x
@@ -579,6 +588,8 @@ program def main() -> unit =
   let l = Tree::Leaf(value = 1)
   print(p.scaled(by = 2) + decls::mk(x = 1, y = 3).x)
   print(keep(value = 1))
+  print((q with x = 3).x + g::one())
+  print((e with second = "b").second)
 """,
 }
 
@@ -591,11 +602,19 @@ program def main() -> unit =
         ("client.agl", "Show::plain", 0, "decls.agl", "trait Show[A]", 6),
         ("client.agl", "geo::Spot::far", 0, "decls.agl", "scope geo", 6),
         ("client.agl", "geo::Spot::far", 5, "decls.agl", "record Spot", 7),
+        ("client.agl", "P::m1", 0, "decls.agl", "record Point", 7),
+        ("client.agl", "g::Spot::m3", 0, "decls.agl", "scope geo", 6),
+        ("client.agl", "g::Spot::m3", 3, "decls.agl", "record Spot", 7),
+        ("client.agl", "S::m4", 0, "decls.agl", "trait Show[A]", 6),
         ("client.agl", "decls::Point::abs", 0, "decls.agl", "record Point", 0),
         ("client.agl", "decls::Point::abs", 7, "decls.agl", "record Point", 7),
         ("client.agl", "Cell::val", 0, "client.agl", "record Cell", 7),
         # An annotated receiver outside a type scope declares an ordinary function.
         ("client.agl", "zone::loose", 6, "client.agl", "zone::loose", 6),
+        ("client.agl", "zone::loose", 0, "client.agl", "scope zone", 6),
+        # An ordinary qualified path spelled through a `use` alias.
+        ("client.agl", "g::one", 0, "decls.agl", "scope geo", 6),
+        ("client.agl", "g::one", 3, "decls.agl", "def one", 4),
         ("decls.agl", "Spot::norm", 0, "decls.agl", "record Spot", 7),
         ("decls.agl", "Draw::describe", 0, "decls.agl", "trait Draw", 6),
         # Type variables of functions, types, traits, instances and constraints.
@@ -613,8 +632,14 @@ program def main() -> unit =
         ("client.agl", "{Show[A]}", 6, "client.agl", "instance[A]", 9),
         # A builtin receiver's parameter is bound in its head.
         ("decls.agl", "-> V = self", 3, "decls.agl", "dict[_, V]", 8),
-        ("decls.agl", "-> E = self", 3, "decls.agl", "array[E]", 6),
-        ("decls.agl", "array[E]::", 6, "decls.agl", "array[E]", 6),
+        ("decls.agl", "-> E = self", 3, "decls.agl", "array[E]::first-of", 6),
+        ("decls.agl", "array[E]::first-of", 6, "decls.agl", "array[E]::first-of", 6),
+        # A builtin receiver method's own and head-bound parameters.
+        ("decls.agl", "array[U] = self", 6, "decls.agl", "mapped[U]", 7),
+        ("decls.agl", "-> U) ->", 3, "decls.agl", "mapped[U]", 7),
+        ("decls.agl", "mapped[U]", 7, "decls.agl", "mapped[U]", 7),
+        ("decls.agl", "(E) -> U", 1, "decls.agl", "array[E]::mapped", 6),
+        ("decls.agl", "array[E]::mapped", 6, "decls.agl", "array[E]::mapped", 6),
         # The implicit Self of a derived method is the trait's first parameter.
         ("decls.agl", "other: Self", 7, "decls.agl", "trait Show[A]", 11),
         ("client.agl", "other: Self", 7, "decls.agl", "trait Show[A]", 11),
@@ -630,6 +655,10 @@ program def main() -> unit =
         ("client.agl", "Leaf(value = 1)", 5, "decls.agl", "Leaf(value: T)", 5),
         ("client.agl", "Show(show = fn", 5, "decls.agl", "show(self) -> text", 0),
         ("client.agl", "p.scaled(by = 2)", 10, "decls.agl", "by: int = 1", 0),
+        # Fields named in a record update, found from the updated expression's type.
+        ("decls.agl", "y = 2", 0, "decls.agl", "y: int\n\nrecord Duo", 0),
+        ("client.agl", "x = 3", 0, "decls.agl", "record Point\n  x: int", 15),
+        ("client.agl", 'second = "b"', 0, "decls.agl", "second: B", 0),
         ("decls.agl", "Point(x = x, y = y)", 6, "decls.agl", "record Point\n  x: int", 15),
         # A named constraint entry declares itself and is resolved from the body.
         ("decls.agl", "label[T]{n:", 9, "decls.agl", "label[T]{n:", 9),
@@ -667,9 +696,36 @@ program def main() -> unit =
 """
 
 
-@pytest.mark.parametrize("needle", ["zz = 2", "a = 1))", "a = 2", "a = 3"])
+@pytest.mark.parametrize("needle", ["zz = 2", "a = 1))", "a = 2"])
 def test_definitions_ignore_named_arguments_without_a_declared_callee(
     tmp_path: Path, needle: str
 ) -> None:
     files = {"main.agl": _UNOWNED_ARGUMENTS}
     assert _find(tmp_path, "main.agl", needle, 0, files) == []
+
+
+def test_definitions_resolve_record_update_fields_of_a_local_record(tmp_path: Path) -> None:
+    files = {"main.agl": "record Box\n  a: int\n\ndef edit(b: Box) -> Box = b with a = 3\n"}
+    assert _find(tmp_path, "main.agl", "a = 3", 0, files) == [
+        _at(tmp_path, "main.agl", "a: int", 0, files)
+    ]
+
+
+def test_definitions_ignore_unknown_record_update_fields(tmp_path: Path) -> None:
+    files = {"main.agl": "record Box\n  a: int\n\ndef edit(b: Box) -> Box = b with zz = 3\n"}
+    assert _find(tmp_path, "main.agl", "zz = 3", 0, files) == []
+
+
+def test_definitions_ignore_named_arguments_of_a_function_parameter(tmp_path: Path) -> None:
+    files = {"main.agl": "def apply(g: (int) -> int) -> int = g(a = 1)\n"}
+    assert _find(tmp_path, "main.agl", "a = 1", 0, files) == []
+
+
+def test_definitions_ignore_pattern_field_labels(tmp_path: Path) -> None:
+    files = {
+        "main.agl": (
+            "enum Shape\n  | Circle(r: int)\n\n"
+            "def radius(s: Shape) -> int =\n  case s of\n    | Circle(r = x) => x\n"
+        )
+    }
+    assert _find(tmp_path, "main.agl", "r = x", 0, files) == []

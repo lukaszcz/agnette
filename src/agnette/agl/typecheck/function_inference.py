@@ -883,9 +883,7 @@ def _trait_receiver(
 
     The method's leading type parameters bind the trait's parameters after the first.
     """
-    trait = env.type_table.trait_named(
-        (owner.module_id, owner.scope_path[:-1], owner.scope_path[-1])
-    )
+    trait = env.type_table.trait_named(owner.key)
     assert trait is not None
     if SELF_TYPE_PARAM in node.type_params:
         raise AglTypeError(

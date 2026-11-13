@@ -299,3 +299,20 @@ def render_qualified_name(qualifier: QualifierChain | None, name: str) -> str:
         return name
     path = render_qualifier_path(qualifier)
     return f"{path}::{name}" if qualifier.segments else f"{path}{name}"
+
+
+def receiver_head_slots(receiver: TypeExpr | None) -> tuple[str, ...]:
+    """Return the positional type-variable slots bound by an applied method receiver head.
+
+    Any applied head (``Box[T]``) contributes its bare-name arguments;
+    whether it is a real builtin receiver is scope's concern.
+    """
+    if isinstance(receiver, ArrayT):
+        children: tuple[TypeExpr, ...] = (receiver.elem,)
+    elif isinstance(receiver, DictT):
+        children = (receiver.key, receiver.value)
+    elif isinstance(receiver, AppliedT):
+        children = receiver.args
+    else:
+        children = ()
+    return tuple(child.name for child in children if isinstance(child, NameT))

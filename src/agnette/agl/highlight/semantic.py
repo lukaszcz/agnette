@@ -253,7 +253,7 @@ def name_occurrences(
             name = declaration_name(node) if isinstance(node, ScopedDeclaration) else node.name
             end = names.mark(node, name, category, after=prefixes)
             if isinstance(node, ScopedDeclaration):
-                for param in node.type_params:
+                for param in node.own_type_params:
                     end = names.mark(node, param, Category.TYPE, start_at=end)
             if isinstance(node, ExceptionDef) and node.base is not None:
                 names.mark(node, node.base, Category.TYPE, start_at=end)

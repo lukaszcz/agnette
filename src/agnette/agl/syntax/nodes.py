@@ -36,7 +36,13 @@ from dataclasses import field as dc_field
 from typing import ClassVar, TypeGuard
 
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.syntax.types import TYPE_PARAMETER_WILDCARD, AppliedT, NameT, TypeExpr
+from agnette.agl.syntax.types import (
+    TYPE_PARAMETER_WILDCARD,
+    AppliedT,
+    NameT,
+    TypeExpr,
+    receiver_head_slots,
+)
 
 # ---------------------------------------------------------------------------
 # Sentinel for the else-branch of If
@@ -512,6 +518,11 @@ class GenericDeclaration:
         slots = self.type_param_slots
         return slots and tuple(slot for slot in slots if slot != TYPE_PARAMETER_WILDCARD)
 
+    @property
+    def own_type_params(self) -> tuple[str, ...]:
+        """The type variables bracketed after the declaration's name."""
+        return self.type_params
+
 
 @dataclass(frozen=True, slots=True)
 class Constraint:
@@ -556,6 +567,12 @@ class FuncDef(GenericDeclaration):
     receiver_type: TypeExpr | None = None
     attributes: tuple[Attribute, ...] = ()
     constraints: tuple[Constraint, ...] = ()
+
+    @property
+    def own_type_params(self) -> tuple[str, ...]:
+        """The type variables bracketed after the name; a builtin receiver head binds the rest."""
+        own = self.type_param_slots[len(receiver_head_slots(self.receiver_type)) :]
+        return tuple(slot for slot in own if slot != TYPE_PARAMETER_WILDCARD)
 
     @property
     def leads_with_self(self) -> bool:

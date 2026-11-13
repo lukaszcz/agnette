@@ -142,6 +142,11 @@ class ReceiverOwner:
     builtin: BuiltinMethodReceiver | None = None
     trait: bool = False
 
+    @property
+    def key(self) -> DeclarationKey:
+        """The declaration key of the owning type or trait; its path ends with the owner."""
+        return (self.module_id, self.scope_path[:-1], self.scope_path[-1])
+
 
 def to_bare_path(atom: BareAtom) -> ScopePath:
     return (atom,) if isinstance(atom, str) else atom

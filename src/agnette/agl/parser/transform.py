@@ -54,6 +54,7 @@ from agnette.agl.syntax.types import (
     TextT,
     TypeExpr,
     UnitT,
+    receiver_head_slots,
 )
 from agnette.agl.value_syntax.lexical import QUOTED_EXPRESSION_OPEN
 from agnette.util.decimal import decimal_in_range
@@ -675,22 +676,6 @@ class AstBuilder(Transformer):
         name, _span = path.segments[-1]
         return name, self._scope_segments(_ScopePath(path.segments[:-1]))
 
-    def _receiver_type_params(self, receiver: TypeExpr | None) -> tuple[str, ...]:
-        """Return the positional type-variable slots bound by an applied receiver.
-
-        Any applied head (``Box[T]``) contributes its bare-name arguments;
-        whether it is a real builtin receiver is scope's concern.
-        """
-        if isinstance(receiver, ArrayT):
-            children: tuple[TypeExpr, ...] = (receiver.elem,)
-        elif isinstance(receiver, DictT):
-            children = (receiver.key, receiver.value)
-        elif isinstance(receiver, AppliedT):
-            children = receiver.args
-        else:
-            children = ()
-        return tuple(child.name for child in children if isinstance(child, NameT))
-
     def _function_declaration_head(
         self, args: _Args
     ) -> tuple[str, tuple[syntax.ScopeSegment, ...], TypeExpr | None]:
@@ -1079,7 +1064,7 @@ class AstBuilder(Transformer):
             params=params,
             return_type=return_type,
             body=body,
-            type_param_slots=self._receiver_type_params(receiver_type) + _find_type_params(args),
+            type_param_slots=receiver_head_slots(receiver_type) + _find_type_params(args),
             span=self._span_from_meta(meta),
             node_id=self._next_id(),
             is_program=is_program,

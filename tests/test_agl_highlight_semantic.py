@@ -9,7 +9,7 @@ import pytest
 from agnette.agl.highlight.categories import Category, Span
 from agnette.agl.highlight.context import HiddenContext
 from agnette.agl.highlight.lexical import lexical_spans
-from agnette.agl.highlight.semantic import semantic_spans
+from agnette.agl.highlight.semantic import name_occurrences, semantic_spans
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver
@@ -354,6 +354,26 @@ def test_generic_parameter_shadows_hidden_constructor(highlight_roots: RootSet) 
     spans = semantic_spans(source, context, roots=highlight_roots)
     _partition(source, spans)
     assert [c for a, b, c in spans if source[a:b] == "T"] == [Category.TYPE, Category.TYPE]
+
+
+def test_builtin_receiver_method_type_parameters_are_marked_where_bound(
+    highlight_roots: RootSet,
+) -> None:
+    source = "def array[E]::mapped[U](self, f: (E) -> U) -> array[U] = self.map(f)\n"
+    prepared = PipelineDriver.prepare_program(source, roots=highlight_roots)
+    assert prepared.resolved is not None
+    found = name_occurrences(
+        source, lexical_spans(source), prepared.resolved, prepared.resolved.entry_id
+    )
+
+    marked = {(o.name, o.start): type(o.node).__name__ for o in found if o.name in ("E", "U")}
+    assert marked == {
+        ("E", source.index("E]")): "NameT",
+        ("E", source.index("(E)") + 1): "NameT",
+        ("U", source.index("[U]") + 1): "FuncDef",
+        ("U", source.index("-> U") + 3): "NameT",
+        ("U", source.index("array[U]") + 6): "NameT",
+    }
 
 
 def test_library_resolution_is_reused(highlight_roots: RootSet) -> None:
