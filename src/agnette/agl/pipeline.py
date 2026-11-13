@@ -2270,7 +2270,7 @@ def exception_value_to_run_error(
     exc: "ExceptionValue",
     *,
     nominals: "Mapping[NominalId, NominalDescriptor]",
-    span: "object" = None,  # Location | SourceSpan | None — avoids import cycle
+    span: "Location | None" = None,
     sources: "Mapping[SourceId, SourceFile] | None" = None,
     exception_field_encodes: "Mapping[NominalId, tuple[ExceptionFieldEncode, ...]]",
     notes: tuple[str, ...] = (),
@@ -2286,38 +2286,29 @@ def exception_value_to_run_error(
     ``nominals`` resolves *exc*'s display spelling for ``RunError.type_name``
     from the running program's own descriptor table.
 
-    *span* is the optional raise-site source span threaded from ``AglRaise``
-    (an IR ``Location``, or a ``SourceSpan`` for a caller that has only a
-    frontend span); when present, ``RunError.line`` and ``RunError.col`` are
-    populated from it so the CLI can include the source location in its
-    exit-2 error output.
+    *span* is the optional raise-site ``Location`` threaded from ``AglRaise``;
+    when present, ``RunError.line`` and ``RunError.col`` are populated from it
+    so the CLI can include the source location in its exit-2 error output.
 
-    *sources* resolves a ``Location``'s ``source_id`` to its display name for
-    ``RunError.source`` (a ``SourceSpan`` already carries its own label).
-    ``None``, or a span with no matching entry, leaves ``RunError.source``
-    unset -- reporting falls back to the bare line/column form.
+    *sources* resolves the span's ``source_id`` to its display name for
+    ``RunError.source``. ``None``, or a span with no matching entry, leaves
+    ``RunError.source`` unset -- reporting falls back to the bare line/column
+    form.
 
     *notes* carries the caught ``AglRaise``'s ``__notes__`` (e.g. a companion
     state closer that failed while this exception was already propagating)
     straight onto ``RunError.notes``.
     """
-    from agnette.agl.ir.ids import Location
     from agnette.agl.runtime.serialize import report_exception_fields
-    from agnette.agl.syntax.spans import UNKNOWN_SOURCE, SourceSpan
 
     fields = report_exception_fields(exc, exception_field_encodes, nominals)
     line: int | None = None
     col: int | None = None
     source: str | None = None
-    if isinstance(span, Location):
+    if span is not None:
         line = span.start_line
         col = span.start_col
         source = _location_source_name(span, sources)
-    elif isinstance(span, SourceSpan):
-        line = span.start_line
-        col = span.start_col
-        if span.source is not UNKNOWN_SOURCE:
-            source = span.source.label
     return RunError(
         type_name=nominals[exc.nominal].display_name,
         fields=fields,

@@ -2259,37 +2259,6 @@ class TestRuntimeErrorPaths:
         assert error.col == 5
         assert error.source is None
 
-    def test_run_error_source_from_frontend_span_label(self) -> None:
-        """A ``SourceSpan`` span (a caller with only a frontend span) reports its own label.
-
-        Unlike a ``Location``, a ``SourceSpan`` already carries its display
-        label directly, so no ``sources`` table is needed to resolve it.
-        """
-        from agnette.agl.pipeline import exception_value_to_run_error
-        from agnette.agl.semantics.values import ExceptionValue, TextValue
-        from agnette.agl.syntax.spans import SourceId as FrontendSourceId
-        from agnette.agl.syntax.spans import SourceSpan
-
-        exc = ExceptionValue(nominal=NominalId(1), fields={"message": TextValue("bad")})
-        nominals = {NominalId(1): _named(NominalId(1), "ValidationError")}
-        span = SourceSpan(
-            start_line=2,
-            start_col=3,
-            end_line=2,
-            end_col=8,
-            start_offset=10,
-            end_offset=15,
-            source=FrontendSourceId("/tmp/mod.agl"),
-        )
-
-        error = exception_value_to_run_error(
-            exc, nominals=nominals, span=span, exception_field_encodes=_scalar_field_encodes(exc)
-        )
-
-        assert error.line == 2
-        assert error.col == 3
-        assert error.source == "/tmp/mod.agl"
-
     def test_convert_host_value_json_type_accepts_any(self) -> None:
         from agnette.agl.semantics.types import JsonType
         from agnette.agl.semantics.values import JsonValue
