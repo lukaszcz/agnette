@@ -808,30 +808,39 @@ level under a deeper body."
 ;; --- Region indentation shares scans across lines ---
 
 (defun agl-ind--reindented-line-by-line (text)
-  "Return TEXT reindented one line at a time, with no scan shared between lines."
+  "Return TEXT reindented one line at a time, each `indent-region' with a fresh cache."
   (with-temp-buffer
     (agl-mode)
     (insert text)
     (goto-char (point-min))
     (while (not (eobp))
-      (unless (or (agl--opaque-line-p) (agl--line-empty-p) (agl--indentation-settled-p))
-        (indent-line-to (agl-calculate-indent)))
+      (indent-region (line-beginning-position) (line-end-position))
       (forward-line 1))
     (buffer-substring-no-properties (point-min) (point-max))))
 
 (defconst agl-ind--region-samples
-  '("scope A\ndef f() =\nx\nscope B\ndef g() =\ny\nend\ndef h() =\nz\nend\ndef k() = 1\n"
-    "scope S\ntrait T\ndef m(x: int) -> int\ndef n(x: int) -> int =\nx\ndef free() =\n1\nend\n"
-    "instance Show[int]\ndef show(x) =\nx\n@attr\ndef other() = 1\ndef top() = 1\n"
-    "enum E\n| A\nx: int\n| B\ny: int\n| C(z: int)\n  | D\ndef f() =\ncase x of\n| 1 => a\n| 2 => b\n"
-    "def f() =\nif a then\nb\nelse\nif c then\nd\nelse\ne\ntry\nx\ncatch\ny\nfinally\nz\n"
-    "def f() =\n# one\n# two\n\n# three\nx\n  # four\ny\n"
-    "def f() =\nexec $\n  raw\n   more\nx\ndef g() =\n  y\n   z\n")
+  '("scope A\n   def f() =\n      x\n  scope B\n def g() =\n  y\n    end\n   def h() =\n z\n end\n  def k() = 1\n"
+    "scope S\n   trait T\n def m(x: int) -> int\n      def n(x: int) -> int =\n x\n  def free() =\n    1\n    end\n"
+    "scope S\n  instance Show[int]\n  def show(x) =\n       x\n @attr\n   def other() = 1\n def top() = 1\nend\n"
+    "scope S\n    enum E\n     | A\n  x: int\n   | B\n         y: int\n | C(z: int)\n    | D\n  def f() =\n case x of\n    | 1 => a\n | 2 => b\n end\n"
+    "def f() =\n   if a then\n  b\n    else\n    if c then\n d\n  else\n     e\n  try\n x\n catch\n   y\n    finally\n z\n"
+    "def f() =\n   # one\n    # two\n\n # three\n x\n   # four\n y\n"
+    "def f() =\n   exec $\n  raw\n   more\n # c\n     x\ndef g() =\n  y\n   z\n"
+    "def f() =\n  exec $\n    echo one\n   # c\n     x\n"
+    "record R\n    @doc(\"a\")\n  a: int\n      @doc(\"b\")\n b: int\n  def g() =\n     x\n")
   "Misindented sources whose lines depend on lines placed earlier in the call.")
 
 (ert-deftest agl-ind-region-matches-line-by-line-indentation ()
   (dolist (text agl-ind--region-samples)
     (should (equal (agl-ind--reindented text) (agl-ind--reindented-line-by-line text)))))
+
+(ert-deftest agl-ind-region-places-misindented-nested-regions ()
+  (should (equal (agl-ind--reindented (nth 0 agl-ind--region-samples))
+                 "scope A\n   def f() =\n      x\n   scope B\n     def g() =\n       y\n   end\n   def h() =\n     z\nend\ndef k() = 1\n"))
+  (should (equal (agl-ind--reindented (nth 1 agl-ind--region-samples))
+                 "scope S\n   trait T\n     def m(x: int) -> int\n     def n(x: int) -> int =\n       x\n     def free() =\n       1\nend\n"))
+  (should (equal (agl-ind--reindented (nth 8 agl-ind--region-samples))
+                 "record R\n    @doc(\"a\")\n    a: int\n    @doc(\"b\")\n    b: int\ndef g() =\n     x\n")))
 
 (ert-deftest agl-ind-region-places-lines-by-their-reindented-headers ()
   ;; The members follow the header's new column, not the one it had when the
@@ -839,28 +848,36 @@ level under a deeper body."
   (should (equal (agl-ind--reindented "scope S\n  def a() =\n    x\n   trait T\n def m(x: int) -> int\nend\n")
                  "scope S\n  def a() =\n    x\n  trait T\n    def m(x: int) -> int\nend\n")))
 
-(ert-deftest agl-ind-region-follows-an-edited-header ()
-  (with-temp-buffer
-    (agl-mode)
-    (insert "scope S\n  trait T\n    def m(x: int) -> int\n  def free() =\n    1\nend\n")
-    (indent-region (point-min) (point-max))
-    (let ((settled (buffer-string)))
-      (should (equal settled (agl-ind--reindented settled)))
-      ;; The header stops being a trait: its members no longer sit in a block.
-      (goto-char (point-min))
-      (search-forward "trait T")
-      (replace-match "type T")
-      (should (equal (agl-ind--reindented (buffer-string))
-                     (agl-ind--reindented-line-by-line (buffer-string))))
-      (indent-region (point-min) (point-max))
-      (should (equal (buffer-string) (agl-ind--reindented (buffer-string))))
-      ;; A closed scope moved to a different column is followed too.
-      (goto-char (point-min))
-      (insert "scope Outer\n")
-      (goto-char (point-max))
-      (insert "end\n")
-      (indent-region (point-min) (point-max))
-      (should (equal (buffer-string) (agl-ind--reindented-line-by-line (buffer-string)))))))
+(ert-deftest agl-ind-region-comment-after-verbatim-block-keeps-the-opener-level ()
+  ;; The scan from the comment crosses the payload and is memoized, so the
+  ;; line below it must still see that a verbatim region was crossed.
+  (dolist (text '("def f() =\n  exec $\n    echo one\n  # c\n     x\n"
+                  "def f() =\n  exec $\n    echo one\n # c\n     x\n"))
+    (should (equal (agl-ind--reindented text)
+                   "def f() =\n  exec $\n    echo one\n  # c\n  x\n"))
+    (should (= (agl-ind--indent-of text 5) 2))))
+
+(defmacro agl-ind--with-scan-budget (&rest body)
+  "Run BODY, signalling an error once the backward scan runs away.
+
+A scan stuck in a loop never returns, so a regression would hang the suite
+instead of failing it."
+  (declare (indent 0))
+  `(let* ((budget 20000)
+          (guard (lambda (&rest _)
+                   (when (< (setq budget (1- budget)) 0)
+                     (error "Scan did not terminate")))))
+     (advice-add 'agl--goto-previous-code-line :before guard)
+     (unwind-protect (progn ,@body)
+       (advice-remove 'agl--goto-previous-code-line guard))))
+
+(ert-deftest agl-ind-pipe-without-owner-terminates ()
+  ;; Sibling `|' lines at the same column with nothing above to own them.
+  (let ((text "| a\n| b\nx"))
+    (agl-ind--with-scan-budget
+      (should (numberp (agl-ind--indent-of text 3))))
+    (agl-ind--with-scan-budget
+      (should (stringp (agl-ind--reindented text))))))
 
 (ert-deftest agl-ind-single-line-indentation-ignores-earlier-region-calls ()
   (with-temp-buffer
@@ -872,7 +889,19 @@ level under a deeper body."
     (agl-indent-line)
     (should (= (current-indentation) 4))
     (agl-indent-line t)
-    (should (= (current-indentation) 2))))
+    (should (= (current-indentation) 2))
+    ;; The next call scans the edited buffer afresh: the header stops being a
+    ;; trait, so its members no longer sit in a block.
+    (erase-buffer)
+    (insert "scope S\n  trait T\n    def m(x: int) -> int\n  def free() =\n    1\nend\n")
+    (indent-region (point-min) (point-max))
+    (let ((settled (buffer-string)))
+      (should (equal settled (agl-ind--reindented settled)))
+      (goto-char (point-min))
+      (search-forward "trait T")
+      (replace-match "type T")
+      (should (equal (agl-ind--reindented (buffer-string))
+                     (agl-ind--reindented-line-by-line (buffer-string)))))))
 
 (provide 'agl-indent-tests)
 ;;; agl-indent-tests.el ends here

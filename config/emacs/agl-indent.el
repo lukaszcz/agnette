@@ -77,7 +77,12 @@ Bound by `agl-indent-region'.  It maps a line\='s start to an alist of
 \(KIND . VALUE), where VALUE depends only on that line and the lines above
 it.  Lines are placed top to bottom and only the line being placed changes,
 after all scans made for it, so every entry made earlier in the call still
-holds and a block is scanned once rather than once per line below it.")
+holds and a block is scanned once rather than once per line below it.
+
+The invariant relied on: a scan whose value depends on a line\='s own
+indentation (`agl--parent-line\=', `agl--pipe-owner\=') is made only for lines
+above the line being placed, never for that line itself, whose
+indentation is about to change.")
 
 (defun agl--cache-get (kind pos)
   "Return (KIND . VALUE) memoized for the line starting at POS, or nil."
@@ -335,11 +340,7 @@ scanned from is jumped over by its memoized answer."
 Skips blank and comment-only lines, and skips over verbatim regions so a
 `$' verbatim payload or template body never acts as the previous line.
 Return non-nil when such a line was found."
-  (let* ((bol (line-beginning-position))
-         (memo (or (cdr (agl--cache-get 'previous bol))
-                   (let ((scan (agl--scan-previous-code-line)))
-                     (agl--cache-put 'previous bol scan)
-                     scan))))
+  (let ((memo (agl--memoized 'previous #'agl--scan-previous-code-line)))
     (goto-char (nth 1 memo))
     (setq agl--crossed-verbatim-region (nth 2 memo))
     (car memo)))
@@ -347,15 +348,18 @@ Return non-nil when such a line was found."
 (defun agl--parent-line ()
   "Return the start of the code line enclosing the current one, or nil.
 
-That is the nearest code line above indented less than this one.  The walk
-jumps over the lines nested in each line it meets through that line\='s own
-memoized parent, so scanning a long block costs its depth, not its length."
+That is the nearest code line above indented less than this one; a line at
+column 0 has none.  While `agl--scan-cache\=' is bound, the walk jumps over
+the lines nested in each line it meets through that line\='s own memoized
+parent, so scanning a long block costs its depth, not its length.  Without
+the cache it visits every line up to the parent."
   (agl--memoized
    'parent
    (lambda ()
-     (let ((indent (current-indentation))
-           (parent nil)
-           (more (agl--goto-previous-code-line)))
+     (let* ((indent (current-indentation))
+            (parent nil)
+            ;; Nothing is indented less than column 0: skip the walk.
+            (more (and (> indent 0) (agl--goto-previous-code-line))))
        (while (and more (null parent))
          (if (< (current-indentation) indent)
              (setq parent (point))
@@ -538,7 +542,7 @@ through their parent."
                  ((agl--closing-bracket-line-p)
                   (setq more (agl--goto-previous-code-line)))
                  ((and (= indent column) (agl--pipe-marker-line-p))
-                  (setq owner (agl--pipe-owner)))
+                  (setq owner (agl--pipe-owner) more nil))
                  (t (setq owner (if (agl--enum-declaration-line-p) 'enum 'other))))))
        owner))))
 
@@ -610,14 +614,10 @@ attribute that prefixes something else entirely."
     (beginning-of-line)
     (when (agl--goto-previous-code-line)
       (or (agl--field-owner-line-p)
-          (let ((body (current-indentation))
-                (header nil)
-                (found nil))
-            (while (and (not found) (agl--goto-previous-code-line))
-              (when (< (current-indentation) body)
-                (setq found t
-                      header (agl--field-owner-line-p))))
-            header)))))
+          (let ((header (agl--parent-line)))
+            (and header
+                 (progn (goto-char header)
+                        (agl--field-owner-line-p))))))))
 
 (defun agl--inner-attribute-line-p ()
   "Return non-nil if the current line\='s first token is an inner attribute `@!\='."
