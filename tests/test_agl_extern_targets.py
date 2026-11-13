@@ -845,7 +845,7 @@ _ECHO = (
     "        return f'contract:{arg.label}#{id(arg)}'\n"
     "    return 'self'\n"
     "def query(*args):\n    return ' '.join(map(_show, args))\n"
-    "rate = convert = query\n"
+    "rate = convert = label = query\n"
 )
 
 
@@ -871,7 +871,9 @@ class TestContractDelivery:
     def test_occurrences_of_one_type_share_a_contract(self, tmp_path: Path) -> None:
         bindings = self._run(
             _QUERY
-            + 'let a: text = query("q")\nlet b: text = query("q")\nlet c: int = query("q")\nb',
+            + "extern def label[T]{Decodable[T]}(question: text) -> text\n"
+            + 'let a: text = query("q")\nlet b: text = query("q")\n'
+            + 'let c: text = label::[int]("q")\nb',
             tmp_path,
         )
         assert bindings["a"] == bindings["b"]

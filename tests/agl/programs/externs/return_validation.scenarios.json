@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {"name": "scalars_and_unit", "params": {"mode": "scalars"},
+     "expect": {"stdout": "accepted\nrejected text_bad\nrejected int_bad\nrejected int_for_bool\nrejected decimal_for_int\naccepted\naccepted\nrejected json_bad\naccepted\nrejected unit_bad\nrejected none_for_text\n"}},
+    {"name": "records_enums_exceptions", "params": {"mode": "nominals"},
+     "expect": {"stdout": "accepted\nrejected point_other\nrejected point_field\nrejected point_dict\naccepted\naccepted\nrejected slot_arg\naccepted\nrejected slot_as_point\nrejected slot_scalar\nrejected slot_other\naccepted\nrejected node_bad\naccepted\naccepted\nrejected unrelated_bad\nrejected exception_for_record\n"}},
+    {"name": "arrays_dicts_functions", "params": {"mode": "containers"},
+     "expect": {"stdout": "accepted\nrejected ints_bad\nrejected points_bad\naccepted\nrejected table_value\nrejected table_key\nrejected table_not_dict\nrejected array_not_array\naccepted\nrejected function_bad\n"}},
+    {"name": "type_parameters_follow_descriptors", "params": {"mode": "parameters"},
+     "expect": {"stdout": "accepted\nrejected make_array\naccepted\nrejected make_slot\naccepted\nrejected make_one\naccepted\nrejected make_pair\n1\n"}},
+    {"name": "trait_values", "params": {"mode": "traits"},
+     "expect": {"stdout": "a1\nrejected as_b\nrejected non_trait\n"}}
+  ]
+}

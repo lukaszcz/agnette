@@ -40,8 +40,10 @@ __all__ = [
     "RecordShape",
     "ScalarKind",
     "ScalarTerm",
+    "TraitTerm",
     "TypeTerm",
     "UnitTerm",
+    "UnknownTerm",
     "free_nominals",
     "param_indices",
     "render_term",
@@ -105,7 +107,7 @@ class ParamTerm:
 
 @dataclass(frozen=True, slots=True)
 class OpaqueTerm:
-    """A type with no wire form (a function, trait, bottom or inference type).
+    """A type with no wire form that is not a trait (a function, bottom or inference type).
 
     It can sit in a phantom argument; deriving a wire form for it fails.  ``label`` is its
     display spelling.
@@ -114,7 +116,33 @@ class OpaqueTerm:
     label: str
 
 
-TypeTerm = ScalarTerm | UnitTerm | ArrayTerm | DictTerm | NominalTerm | ParamTerm | OpaqueTerm
+@dataclass(frozen=True, slots=True)
+class TraitTerm:
+    """A trait application, identified by the trait's declaration; its arguments are not kept.
+
+    Like :class:`OpaqueTerm` it has no wire form.  ``label`` is its display spelling.
+    """
+
+    nominal: NominalId
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class UnknownTerm:
+    """A type no run-time information names, such as a type parameter nothing resolves."""
+
+
+TypeTerm = (
+    ScalarTerm
+    | UnitTerm
+    | ArrayTerm
+    | DictTerm
+    | NominalTerm
+    | ParamTerm
+    | OpaqueTerm
+    | TraitTerm
+    | UnknownTerm
+)
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +270,7 @@ def substitute_params(term: TypeTerm, args: tuple[TypeTerm, ...]) -> TypeTerm:
             return DictTerm(substitute_params(key, args), substitute_params(value, args))
         case NominalTerm(nominal=nominal, args=nominal_args):
             return NominalTerm(nominal, tuple(substitute_params(arg, args) for arg in nominal_args))
-        case ScalarTerm() | UnitTerm() | OpaqueTerm():
+        case ScalarTerm() | UnitTerm() | OpaqueTerm() | TraitTerm() | UnknownTerm():
             return term
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
@@ -261,7 +289,7 @@ def param_indices(term: TypeTerm) -> Iterator[int]:
         case NominalTerm(args=args):
             for arg in args:
                 yield from param_indices(arg)
-        case ScalarTerm() | UnitTerm() | OpaqueTerm():
+        case ScalarTerm() | UnitTerm() | OpaqueTerm() | TraitTerm() | UnknownTerm():
             return
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
@@ -279,7 +307,7 @@ def free_nominals(term: TypeTerm) -> Iterator[NominalId]:
         case DictTerm(key=key, value=value):
             yield from free_nominals(key)
             yield from free_nominals(value)
-        case ScalarTerm() | UnitTerm() | ParamTerm() | OpaqueTerm():
+        case ScalarTerm() | UnitTerm() | ParamTerm() | OpaqueTerm() | TraitTerm() | UnknownTerm():
             return
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
@@ -319,8 +347,10 @@ def render_term(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> str
             return kind.value
         case UnitTerm():
             return "unit"
-        case OpaqueTerm(label=label):
+        case OpaqueTerm(label=label) | TraitTerm(label=label):
             return label
+        case UnknownTerm():
+            return "?"
         case ParamTerm(index=index):
             return f"${index}"
         case ArrayTerm(elem=elem):

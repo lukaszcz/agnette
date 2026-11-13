@@ -39,6 +39,7 @@ from agnette.agl.ir.type_terms import (
     RecordShape,
     ScalarKind,
     ScalarTerm,
+    TraitTerm,
     TypeTerm,
     UnitTerm,
     free_nominals,
@@ -127,7 +128,9 @@ class ShapeBuilder:
             return ParamTerm(leaves.setdefault(typ.name, len(leaves)))
         if isinstance(typ, (TextType, IntType, DecimalType, BoolType, JsonType)):
             return ScalarTerm(_SCALARS[type(typ)])
-        if isinstance(typ, (FunctionType, TraitType, BottomType, InferenceVarType)):
+        if isinstance(typ, TraitType):
+            return TraitTerm(NominalId(typ.decl_id), repr(typ))
+        if isinstance(typ, (FunctionType, BottomType, InferenceVarType)):
             return OpaqueTerm(repr(typ))
         assert_never(typ)  # pragma: no cover
 

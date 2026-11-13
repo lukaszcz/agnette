@@ -1,0 +1,150 @@
+# An extern's return value is checked against its declared type: scalars, `unit`, records,
+# enum members and their type arguments, arrays, dicts, functions, trait values, exceptions
+# (a descendant of the declared one is accepted), cyclic values, and a type parameter a
+# `Decodable` entry names. A mismatch raises `ExternError` naming the extern. A parameter no
+# entry names accepts any representable value.
+record Point
+  x: int
+  y: int
+
+record Other
+  tag: text
+
+record Node
+  var kids: array[Node]
+
+enum Slot[T]
+  | Filled(value: T)
+  | Empty
+
+exception Base extends Exception
+exception Derived extends Base
+exception Unrelated extends Exception
+
+trait ShowA[A]
+  def show-a(x: A) -> text
+
+trait ShowB[A]
+  def show-b(x: A) -> text
+
+extern def text_ok() -> text
+extern def text_bad() -> text
+extern def int_bad() -> int
+extern def int_for_bool() -> int
+extern def decimal_for_int() -> decimal
+extern def decimal_ok() -> decimal
+extern def json_ok() -> json
+extern def json_bad() -> json
+extern def unit_ok() -> unit
+extern def unit_bad() -> unit
+extern def none_for_text() -> text
+extern def point_ok() -> Point
+extern def point_other() -> Point
+extern def point_field() -> Point
+extern def point_dict() -> Point
+extern def slot_ok() -> Slot[int]
+extern def slot_empty() -> Slot[int]
+extern def slot_arg() -> Slot[int]
+extern def slot_nested() -> Slot[Point]
+extern def slot_as_point() -> Point
+extern def slot_scalar() -> Slot[int]
+extern def slot_other() -> Slot[int]
+extern def ints_ok() -> array[int]
+extern def ints_bad() -> array[int]
+extern def points_bad() -> array[Point]
+extern def table_ok() -> dict[text, int]
+extern def table_value() -> dict[text, int]
+extern def table_key() -> dict[int, text]
+extern def table_not_dict() -> dict[text, int]
+extern def array_not_array() -> array[int]
+extern def function_ok(f: (int) -> int) -> (int) -> int
+extern def function_bad() -> (int) -> int
+extern def node_cycle() -> Node
+extern def node_bad() -> Node
+extern def base_ok() -> Base
+extern def derived_ok() -> Base
+extern def unrelated_bad() -> Base
+extern def exception_for_record() -> Point
+extern def make_array[T]{Decodable[T]}() -> array[T]
+extern def make_slot[T]{Decodable[T]}() -> Slot[T]
+extern def make_one[T]{Decodable[T]}() -> T
+extern def make_pair[A, B]{Decodable[B], Decodable[A]}() -> dict[A, B]
+extern def wild[T](x: T) -> array[T]
+extern def as_b(a: ShowA[int]) -> ShowB[int]
+extern def keep_a(a: ShowA[int]) -> ShowA[int]
+extern def non_trait(a: ShowA[int]) -> ShowA[int]
+
+def check[T](f: () -> T) -> text =
+  try
+    let _ignored = f()
+    "accepted"
+  catch ExternError as e => "rejected %{e.function}"
+
+def scalars() -> unit =
+  print(check(text_ok))
+  print(check(text_bad))
+  print(check(int_bad))
+  print(check(int_for_bool))
+  print(check(decimal_for_int))
+  print(check(decimal_ok))
+  print(check(json_ok))
+  print(check(json_bad))
+  print(check(unit_ok))
+  print(check(unit_bad))
+  print(check(none_for_text))
+
+def nominals() -> unit =
+  print(check(point_ok))
+  print(check(point_other))
+  print(check(point_field))
+  print(check(point_dict))
+  print(check(slot_ok))
+  print(check(slot_empty))
+  print(check(slot_arg))
+  print(check(slot_nested))
+  print(check(slot_as_point))
+  print(check(slot_scalar))
+  print(check(slot_other))
+  print(check(node_cycle))
+  print(check(node_bad))
+  print(check(base_ok))
+  print(check(derived_ok))
+  print(check(unrelated_bad))
+  print(check(exception_for_record))
+
+def containers() -> unit =
+  print(check(ints_ok))
+  print(check(ints_bad))
+  print(check(points_bad))
+  print(check(table_ok))
+  print(check(table_value))
+  print(check(table_key))
+  print(check(table_not_dict))
+  print(check(array_not_array))
+  print(check(fn() => function_ok(fn(x: int) => x)))
+  print(check(function_bad))
+
+def parameters() -> unit =
+  print(check(make_array::[int]))
+  print(check(make_array::[text]))
+  print(check(make_slot::[int]))
+  print(check(make_slot::[text]))
+  print(check(make_one::[Point]))
+  print(check(make_one::[text]))
+  print(check(make_pair::[int, text]))
+  print(check(make_pair::[text, int]))
+  print(wild::[int](1).size())
+
+def traits() -> unit =
+  let a: ShowA[int] = ShowA(show-a = fn(x: int) => "a%{x}")
+  print(keep_a(a).show-a(1))
+  print(check(fn() => as_b(a)))
+  print(check(fn() => non_trait(a)))
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "scalars" => scalars()
+    | mode == "nominals" => nominals()
+    | mode == "containers" => containers()
+    | mode == "parameters" => parameters()
+    | else => traits()

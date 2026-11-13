@@ -283,7 +283,7 @@ or `in` over `array[T]`.
 
 This guarantee does not extend to a Python companion behind `extern def`,
 which receives the ordinary runtime representation and is trusted to preserve
-parametricity ([Python FFI](ffi.md#generics-and-trust)). A `Decodable`-constrained
+parametricity ([Python FFI](ffi.md#return-checking)). A `Decodable`-constrained
 extern type parameter reaches its companion as a descriptor ([Type
 descriptors](ffi.md#type-descriptors)).
 

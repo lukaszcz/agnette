@@ -115,18 +115,24 @@ class DescriptorRegistry:
             self._closed[target] = key
         return key
 
+    def term(self, target: Type) -> tuple[TypeTerm, tuple[str, ...]]:
+        """Return *target* as a term and its leaves' names in order, publishing its shapes."""
+        leaves: dict[str, int] = {}
+        term = self._builder.term(target, leaves)
+        self._install(self._publish([term]))
+        return term, tuple(leaves)
+
     def _template_id(self, target: Type) -> tuple[DescriptorId, tuple[str, ...]]:
         """Register *target*'s template, returning its id and the leaves' names in order."""
         cached = self._templates.get(target)
         if cached is None:
-            leaves: dict[str, int] = {}
-            term = self._builder.term(target, leaves)
-            template = DescriptorTemplate(term, len(leaves))
-            entries = self._publish([term])
+            term, names = self.term(target)
+            template = DescriptorTemplate(term, len(names))
+            entries = DescriptorTables()
             key = descriptor_id(template)
             entries.templates[key] = template
             self._install(entries)
-            cached = self._templates[target] = (key, tuple(leaves))
+            cached = self._templates[target] = (key, names)
         return cached
 
     def operand(

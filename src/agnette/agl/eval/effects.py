@@ -44,6 +44,7 @@ from agnette.agl.ir.nodes import (
     IrSessionOpKind,
 )
 from agnette.agl.ir.program import ExecutableProgram, ExternFunctionBody, ValueDescriptors
+from agnette.agl.ir.type_terms import UnknownTerm, substitute_params
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.agents import (
     agent_member_name,
@@ -67,6 +68,7 @@ from agnette.agl.runtime.request import (
 from agnette.agl.runtime.request import (
     ValidationError as ReqValidationError,
 )
+from agnette.agl.runtime.return_check import ExpectedReturn
 from agnette.agl.runtime.sandbox_values import (
     AgentSandboxMode,
     agent_sandbox_value,
@@ -302,7 +304,23 @@ class EffectHandlers:
                     resolve_span=self._ctx._extern_trace_span,
                 ),
                 accepts_descriptors=extern.evidence_count > 0,
+                returns=self._expected_return(extern, args),
             )
+
+    def _expected_return(self, extern: ExternFunctionBody, args: Sequence[Value]) -> ExpectedReturn:
+        """Return *extern*'s declared result type, its leaves resolved by the call's evidence."""
+        term = extern.result
+        if extern.result_leaves:
+            term = substitute_params(
+                term,
+                tuple(
+                    UnknownTerm()
+                    if operand is None
+                    else cast(DescriptorValue, args[operand]).descriptor.term
+                    for operand in extern.result_leaves
+                ),
+            )
+        return ExpectedReturn(term, self._ctx._program.nominal_shapes, self._ctx._program.nominals)
 
     # ------------------------------------------------------------------
     # Agent call helpers

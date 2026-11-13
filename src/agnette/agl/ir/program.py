@@ -26,7 +26,7 @@ from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder, TypeDes
 from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import IrExpr, IrFunctionParam
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
-from agnette.agl.ir.type_terms import DescriptorTemplate, NominalShape
+from agnette.agl.ir.type_terms import DescriptorTemplate, NominalShape, TypeTerm, UnknownTerm
 from agnette.agl.modules.ids import ModuleId, spell_scope_path
 from agnette.agl.zones import ParamZone
 
@@ -290,13 +290,20 @@ class ExternFunctionBody:
                           eta-expand around a direct call, so its raw closure is bound but
                           never loaded or called indirectly (the deep validator rejects
                           such an ``IrLoad``).
-    The boundary dispatches on runtime values, so an extern retains no type
-    schema after lowering.
+    ``result``          — the declared return type, with its type-variable leaves numbered in
+                          order of first occurrence; the boundary checks the companion's
+                          return value against it.
+    ``result_leaves``   — per leaf of ``result``, the index of the evidence operand whose
+                          descriptor resolves it, or ``None`` when no evidence names the
+                          variable (the leaf then accepts any value).
+    Arguments cross by their runtime value class; only the return is checked.
     """
 
     name: str
     companion_name: str
     evidence_count: int = 0
+    result: TypeTerm = UnknownTerm()
+    result_leaves: tuple[int | None, ...] = ()
 
 
 FunctionImpl = IrFunctionBody | ExternFunctionBody

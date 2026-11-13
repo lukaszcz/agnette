@@ -50,6 +50,7 @@ from agnette.agl.runtime.boundary import (
     synthesize_nominal_classes,
 )
 from agnette.agl.runtime.processes import ProcessHost, ProcessHostError
+from agnette.agl.runtime.return_check import ExpectedReturn, ReturnMismatch, check_return
 from agnette.agl.runtime.sessions import SessionHostError, session_error_value
 from agnette.agl.runtime.transfer import ImageTransfer, TransferError
 from agnette.agl.runtime.type_contracts import TypeContract, build_type_contract
@@ -866,12 +867,15 @@ class ExternRegistry:
         function_encoder: Callable[[FunctionValue], object] | None = None,
         active_call: ActiveCall | None = None,
         accepts_descriptors: bool = False,
+        returns: ExpectedReturn | None = None,
     ) -> Value:
         """Cross the boundary for one extern call: encode, call, and decode.
 
         Encodes *args* by their runtime value class, calls *fn*, and decodes
-        its result by Python type. An argument or return value with no
-        boundary representation, and an ordinary exception raised by *fn*,
+        its result by Python type, then checks it against *returns*, the
+        declared return type (unchecked when ``None``). An argument or return
+        value with no boundary representation, a return value of the wrong
+        type, and an ordinary exception raised by *fn*,
         all become catchable ``ExternError`` values; ``python_type`` is empty
         for an unsupported representation and otherwise names the Python
         exception class. A companion repr'ing a cyclic view -- while *fn*
@@ -951,7 +955,17 @@ class ExternRegistry:
                 ) from exc
 
             try:
-                return decode_boundary_value(result)
+                value = decode_boundary_value(result)
+                if returns is not None:
+                    check_return(value, returns)
+                return value
+            except ReturnMismatch as exc:
+                raise _extern_error(
+                    function_name,
+                    f"return value does not have the declared type: {exc}",
+                    python_type="",
+                    nominals=nominals,
+                ) from exc
             except BoundaryViolation as exc:
                 raise _extern_error(
                     function_name,

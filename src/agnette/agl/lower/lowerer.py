@@ -1659,6 +1659,23 @@ class _Lowerer:
                 else:
                     self._link.decl_to_sym[node_id] = sym
 
+    def _decodable_operand(
+        self, constraints: Sequence[ConstraintSpec], evidence: tuple[int, ...], name: str
+    ) -> int | None:
+        """Return the evidence operand of the extern entry constraining type variable *name*.
+
+        An extern's constraint block names only builtin traits, and ``Decodable`` is the one
+        that takes evidence. ``None`` when no entry does.
+        """
+        return next(
+            (
+                operand
+                for operand, entry in enumerate(evidence)
+                if constraints[entry].trait.type_args == (TypeVarType(name),)
+            ),
+            None,
+        )
+
     def _lower_extern_funcdef(self, funcdef: "FuncDef") -> IrExpr:
         """Lower an ``extern def`` to a descriptor + closure binding.
 
@@ -1676,6 +1693,8 @@ class _Lowerer:
             funcdef, fn_id
         )
 
+        evidence = evidence_entries(signature.constraints, self._type_table)
+        result, leaf_names = self._descriptors.term(signature.result)
         desc = FunctionDescriptor(
             function_id=fn_id,
             function_symbol=fn_sym,
@@ -1684,7 +1703,12 @@ class _Lowerer:
             impl=ExternFunctionBody(
                 name=funcdef.name,
                 companion_name=self._checked.resolved.attributes.extern_names[funcdef.node_id],
-                evidence_count=len(evidence_entries(signature.constraints, self._type_table)),
+                evidence_count=len(evidence),
+                result=result,
+                result_leaves=tuple(
+                    self._decodable_operand(signature.constraints, evidence, name)
+                    for name in leaf_names
+                ),
             ),
             param_labels=param_labels,
             result_label=result_label,

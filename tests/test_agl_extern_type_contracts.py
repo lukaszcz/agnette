@@ -360,14 +360,14 @@ class TestConstruction:
         made = bindings["made"]
         assert [element.value for element in made.elements] == ["p"]
 
-    def test_return_stays_unchecked(self, tmp_path: Path) -> None:
+    def test_return_is_checked_against_the_resolved_type(self, tmp_path: Path) -> None:
         companion = "def build(contract, question):\n    return question\n"
-        bindings, _ = evaluate_ir_with_externs(
+        error = evaluate_ir_raises_with_externs(
             'extern def build[T]{Decodable[T]}(question: text) -> T\nlet n: int = build("q")\n0',
             companion,
             tmp_path,
         )
-        assert bindings["n"] == TextValue("q")
+        assert error.type_name == "ExternError"
 
 
 class TestRepl:
