@@ -10,7 +10,11 @@ import pytest
 from agnette.agl import artifact_cache
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
-from agnette.agl.semantics.instances import first_paterson_violation, heads_overlap
+from agnette.agl.semantics.instances import (
+    first_paterson_violation,
+    heads_equivalent,
+    heads_overlap,
+)
 from agnette.agl.semantics.type_table import ConstraintSpec, InstanceDef, TraitDef
 from agnette.agl.semantics.types import (
     ArrayType,
@@ -222,6 +226,28 @@ def test_heads_overlap_when_their_variables_can_be_chosen_to_make_them_equal(
 ) -> None:
     assert heads_overlap(left, right) is overlap
     assert heads_overlap(right, left) is overlap
+
+
+@pytest.mark.parametrize(
+    ("left", "left_params", "right", "right_params", "equivalent"),
+    [
+        (_show_of(ArrayType(_A)), ("A",), _show_of(ArrayType(_B)), ("B",), True),
+        (_show_of(ArrayType(IntType())), (), _show_of(ArrayType(IntType())), (), True),
+        (_show_of(ArrayType(_A)), ("A",), _show_of(ArrayType(IntType())), (), False),
+        (_show_of(ArrayType(IntType())), (), _show_of(ArrayType(_A)), ("A",), False),
+        (_cmp_of(_A, _A), ("A",), _cmp_of(_A, _B), ("A", "B"), False),
+        (_cmp_of(_A, _B), ("A", "B"), _cmp_of(_B, _A), ("A", "B"), True),
+    ],
+)
+def test_heads_are_equivalent_exactly_when_they_differ_only_in_parameter_names(
+    left: TraitType,
+    left_params: tuple[str, ...],
+    right: TraitType,
+    right_params: tuple[str, ...],
+    equivalent: bool,
+) -> None:
+    assert heads_equivalent(left, left_params, right, right_params) is equivalent
+    assert heads_equivalent(right, right_params, left, left_params) is equivalent
 
 
 def test_a_reference_to_a_named_instance_is_typed_by_its_head(tmp_path: Path) -> None:

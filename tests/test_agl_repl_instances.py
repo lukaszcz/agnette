@@ -294,3 +294,196 @@ def test_a_redeclared_unnamed_instance_replaces_the_earlier_one_in_resolution() 
 
     assert redeclared.ok, redeclared.diagnostics
     assert s.eval_entry("show-it(1)").value == TextValue("b")
+
+
+@pytest.mark.parametrize(
+    ("setup", "respelled"),
+    [
+        pytest.param(("type Whole = int",), "Show[Whole]", id="alias"),
+        pytest.param(("scope K\n  type N = int\nend K",), "Show[K::N]", id="qualified"),
+        pytest.param(("scope K\n  type N = int\nend K", "use K::N"), "Show[N]", id="use"),
+    ],
+)
+def test_an_unnamed_instance_redeclared_under_another_spelling_supersedes_the_earlier_one(
+    setup: tuple[str, ...], respelled: str
+) -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    for entry in setup:
+        assert s.eval_entry(entry).ok
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "a"').ok
+
+    redeclared = s.eval_entry(f'instance {respelled}\n  def show(x) = "b"')
+
+    assert redeclared.ok, redeclared.diagnostics
+    assert s.eval_entry("show-it(1)").value == TextValue("b")
+
+
+def test_an_unnamed_instance_redeclared_with_renamed_parameters_supersedes_the_earlier_one() -> (
+    None
+):
+    s = open_session()
+    assert s.eval_entry("trait P[A, B]\n  def p(x: A, y: B) -> text").ok
+    assert s.eval_entry('instance[X, Y] P[X, array[Y]]\n  def p(x, y) = "1"').ok
+
+    redeclared = s.eval_entry('instance[Q, R] P[Q, array[R]]\n  def p(x, y) = "2"')
+
+    assert redeclared.ok, redeclared.diagnostics
+    assert s.eval_entry("p(1, [2])").value == TextValue("2")
+
+
+def test_unnamed_instances_of_different_heads_do_not_supersede_each_other() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    assert s.eval_entry('instance[A] Show[array[A]]\n  def show(x) = "any"').ok
+
+    narrower = s.eval_entry('instance Show[array[int]]\n  def show(x) = "ints"')
+
+    assert not narrower.ok
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later"),
+    [
+        pytest.param(_SHOW_INT, 'instance Show[int]\n  def show(x) = "later"', id="named-unnamed"),
+        pytest.param(
+            _SHOW_INT,
+            'instance other: Show[int]\n  def show(x) = "later"',
+            id="named-named",
+        ),
+        pytest.param(
+            'instance Show[int]\n  def show(x) = "earlier"',
+            'instance other: Show[int]\n  def show(x) = "later"',
+            id="unnamed-named",
+        ),
+    ],
+)
+def test_an_instance_supersedes_a_retained_one_of_an_equivalent_head(
+    earlier: str, later: str
+) -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    assert s.eval_entry("type Whole = int").ok
+    assert s.eval_entry(earlier).ok
+
+    superseding = s.eval_entry(later.replace("Show[int]", "Show[Whole]"))
+
+    assert superseding.ok, superseding.diagnostics
+    assert s.eval_entry("show-it(1)").value == TextValue("later")
+
+
+def test_a_named_instance_superseded_by_head_stays_usable_as_a_value() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    assert s.eval_entry(_SHOW_INT).ok
+
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "later"').ok
+
+    assert s.eval_entry("show-it(1)").value == TextValue("later")
+    assert s.eval_entry("show-int.show(1)").value == TextValue("i1")
+
+
+def test_a_failed_entry_keeps_a_named_instance_its_head_redeclaration_would_supersede() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    assert s.eval_entry(_SHOW_INT).ok
+
+    failed = s.eval_entry('let boom = [1][9]\ninstance Show[int]\n  def show(x) = "later"')
+
+    assert not failed.ok
+    assert s.eval_entry("show-it(1)").value == TextValue("i1")
+
+
+def test_a_more_general_overlapping_instance_is_still_an_overlap_in_the_repl() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_INT).ok
+
+    general = s.eval_entry('instance[A] Show[A]\n  def show(x) = "any"')
+
+    assert not general.ok
+
+
+def test_a_failed_respelled_redeclaration_keeps_the_earlier_unnamed_instance() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    assert s.eval_entry("type Whole = int").ok
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "a"').ok
+
+    failed = s.eval_entry('let boom = [1][9]\ninstance Show[Whole]\n  def show(x) = "b"')
+
+    assert not failed.ok
+    assert s.eval_entry("show-it(1)").value == TextValue("a")
+    assert s.eval_entry('instance Show[Whole]\n  def show(x) = "c"').ok
+    assert s.eval_entry("show-it(1)").value == TextValue("c")
+
+
+def test_instances_of_a_redeclared_trait_keep_the_trait_they_were_declared_for() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_USE).ok
+    assert s.eval_entry(_SHOW_INT).ok
+
+    redeclared = s.eval_entry("trait Show[A]\n  def show(x: A) -> int")
+    retained = s.eval_entry("show-it(1)")
+    kept = s.eval_entry("show-int.show(2)")
+    fresh = s.eval_entry("instance Show[int]\n  def show(x) = 7")
+
+    assert redeclared.ok, redeclared.diagnostics
+    assert retained.value == TextValue("i1")
+    assert kept.value == TextValue("i2")
+    assert fresh.ok, fresh.diagnostics
+    assert s.eval_entry("show(1)").value == IntValue(7)
+
+
+def test_a_redeclared_trait_updates_members_and_defaults_for_later_instances() -> None:
+    s = open_session()
+    assert s.eval_entry('trait D[A]\n  def d(x: A) -> text = "one"').ok
+    assert s.eval_entry("instance old: D[int]").ok
+
+    redeclared = s.eval_entry('trait D[A]\n  def d(x: A) -> text = "two"\n  def e(x: A) -> int = 5')
+    assert redeclared.ok, redeclared.diagnostics
+    assert s.eval_entry("instance new: D[int]").ok
+
+    assert s.eval_entry("old.d(1)").value == TextValue("one")
+    assert s.eval_entry("new.d(1)").value == TextValue("two")
+    assert s.eval_entry("new.e(1)").value == IntValue(5)
+    assert not s.eval_entry("old.e(1)").ok
+
+
+def test_a_redeclared_supertrait_leaves_a_retained_subtrait_on_the_old_one() -> None:
+    s = _session_with_show()
+    assert s.eval_entry("trait Both[A] extends Show[A]\n  def both(x: A) -> text").ok
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "s"').ok
+    assert s.eval_entry('instance Both[int]\n  def both(x) = "b" ++ show(x)').ok
+    assert s.eval_entry("def g[A]{Both[A]}(x: A) -> text = show(x) ++ both(x)").ok
+
+    assert s.eval_entry(_SHOW).ok
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "S"').ok
+
+    assert s.eval_entry("g(1)").value == TextValue("sbs")
+
+
+def test_a_runtime_failed_trait_redeclaration_leaves_the_earlier_trait_intact() -> None:
+    s = open_session()
+    assert s.eval_entry("trait T[A]\n  def d(x: A) -> text").ok
+
+    failed = s.eval_entry("let boom = [1][9]\nrecord Q\n  b: text\ntrait T[A]\n  def d(x: A) -> Q")
+
+    assert not failed.ok
+    declared = s.eval_entry('instance T[int]\n  def d(x) = "ok"')
+    assert declared.ok, declared.diagnostics
+    constrained = s.eval_entry("def g[A]{T[A]}(x: A) -> text = d(x)")
+    assert constrained.ok, constrained.diagnostics
+    assert s.eval_entry("d(1)").value == TextValue("ok")
+    assert s.eval_entry("g(1)").value == TextValue("ok")
+
+
+def test_a_runtime_failed_record_and_trait_redeclaration_leaves_the_earlier_ones_intact() -> None:
+    s = open_session()
+    assert s.eval_entry("record Q\n  b: text\ntrait T[A]\n  def d(x: A) -> Q").ok
+
+    failed = s.eval_entry("let boom = [1][9]\nrecord Q\n  c: int\ntrait T[A]\n  def d(x: A) -> Q")
+
+    assert not failed.ok
+    declared = s.eval_entry('instance T[int]\n  def d(x) = Q(b = "ok")')
+    assert declared.ok, declared.diagnostics
+    assert s.eval_entry("d(1).b").value == TextValue("ok")

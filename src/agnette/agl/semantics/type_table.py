@@ -75,7 +75,7 @@ import enum
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, NamedTuple, assert_never, cast
+from typing import TYPE_CHECKING, Literal, assert_never, cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.contracts import DecodeSource
@@ -147,7 +147,8 @@ DeclId = int
 NominalOwner = RecordType | EnumType | ExceptionType
 
 
-class SuperStep(NamedTuple):
+@dataclass(frozen=True, slots=True, order=True)
+class SuperStep:
     """One projection from the trait declaration *trait* to its supertrait number *position*."""
 
     trait: DeclId
@@ -718,6 +719,7 @@ class TypeTable:
         # Instances by the identity of the trait they provide, then by their own.
         self._instances: dict[DeclId, dict[DeclId, InstanceDef]] = {}
         self._instances_by_decl: dict[DeclId, InstanceDef] = {}
+        self._replaced_instances: dict[DeclId, DeclId] = {}
         self._record_fields_cache: dict[DeclId, dict[RecordType, Mapping[str, Type]]] = {}
         self._enum_members_cache: dict[DeclId, dict[EnumType, tuple[RecordType, ...]]] = {}
         self._enum_member_names_cache: dict[DeclId, dict[EnumType, Mapping[str, RecordType]]] = {}
@@ -812,6 +814,7 @@ class TypeTable:
         result._builtin_trait_ids = self._builtin_trait_ids.copy()
         result._instances = {trait: found.copy() for trait, found in self._instances.items()}
         result._instances_by_decl = self._instances_by_decl.copy()
+        result._replaced_instances = self._replaced_instances.copy()
         result._hashable_proofs = self._hashable_proofs.copy()
         result._inline_members = {
             key: members.copy() for key, members in self._inline_members.items()
@@ -1004,23 +1007,49 @@ class TypeTable:
         if trait.builtin is not None:
             self._builtin_trait_ids[trait.builtin] = trait.decl_node_id
 
+    def rewind_trait_from(self, previous: TypeTable, key: DeclKey) -> None:
+        """Undo the declaration of the trait *key*, giving its name path back to *previous*'s.
+
+        The undone trait stays registered under its own identity, as an unpromoted type does.
+        """
+        survivor = previous._trait_name_index.get(key)
+        if survivor is None:
+            self._trait_name_index.pop(key, None)
+        else:
+            self._trait_name_index[key] = survivor
+
     def register_instance(self, instance: InstanceDef) -> None:
         """Register *instance* under the trait it provides, replacing its own identity."""
         self._instances.setdefault(instance.head.decl_id, {})[instance.decl_node_id] = instance
         self._instances_by_decl[instance.decl_node_id] = instance
 
-    def supersede_instance(self, instance: InstanceDef) -> None:
-        """Stop *instance* from being a candidate; it stays declared, with its checked header."""
+    def supersede_instance(self, instance: InstanceDef, by: InstanceDef | None = None) -> None:
+        """Stop *instance* from being a candidate; it stays declared, with its checked header.
+
+        *by* is the instance of another declaration key that replaces it, which a rewind of
+        *by* brings back.
+        """
         del self._instances[instance.head.decl_id][instance.decl_node_id]
+        if by is not None:
+            self._replaced_instances[instance.decl_node_id] = by.decl_node_id
+
+    def forget_replaced_instances(self) -> None:
+        """Drop the replacements earlier entries recorded; only the current entry can be rewound."""
+        self._replaced_instances.clear()
 
     def rewind_instances_from(self, previous: TypeTable, keys: Collection[DeclKey]) -> None:
         """Undo the instances declared under *keys*, restoring *previous*'s that they replaced."""
+        undone = set()
         for instance in self.instances():
             if instance.declaration_key in keys:
                 self.supersede_instance(instance)
                 del self._instances_by_decl[instance.decl_node_id]
+                undone.add(instance.decl_node_id)
         for instance in previous.instances():
-            if instance.declaration_key in keys:
+            if (
+                instance.declaration_key in keys
+                or self._replaced_instances.get(instance.decl_node_id) in undone
+            ):
                 self.register_instance(instance)
 
     def instances_of(self, trait: DeclId) -> tuple[InstanceDef, ...]:
@@ -2691,6 +2720,7 @@ class TypeTable:
         for trait_id, found in other._instances.items():
             self._instances.setdefault(trait_id, {}).update(found)
         self._instances_by_decl.update(other._instances_by_decl)
+        self._replaced_instances.update(other._replaced_instances)
         for enum_id, members in other._inline_members.items():
             self._inline_members.setdefault(enum_id, {}).update(members)
         # Orphan status travels with the declaration: a session seeds a fresh

@@ -25,7 +25,13 @@ from agnette.agl.semantics.types import (
     type_children,
 )
 
-__all__ = ["PatersonViolation", "first_paterson_violation", "heads_overlap", "match_head"]
+__all__ = [
+    "PatersonViolation",
+    "first_paterson_violation",
+    "heads_equivalent",
+    "heads_overlap",
+    "match_head",
+]
 
 
 def _size(application: TraitType) -> int:
@@ -138,6 +144,19 @@ def _match(
             _match(a, b, parameters, bindings)
             for a, b in zip(pattern_children, target_children, strict=True)
         )
+    )
+
+
+def heads_equivalent(
+    left: TraitType,
+    left_parameters: Collection[str],
+    right: TraitType,
+    right_parameters: Collection[str],
+) -> bool:
+    """Whether *left* and *right* are the same trait application up to renaming their parameters."""
+    return (
+        match_head(left, left_parameters, right) is not None
+        and match_head(right, right_parameters, left) is not None
     )
 
 

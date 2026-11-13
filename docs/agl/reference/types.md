@@ -589,6 +589,34 @@ shares the old one's name and display but is unrelated to it:
   creates new inline member types, and a scope nested under a superseded
   member becomes unspellable.
 
+## REPL trait and instance redeclaration
+
+In the REPL, redeclaring a trait creates a new trait that shares the old one's
+name but is unrelated to it:
+
+- Every later spelling of the name, including a constraint entry, an
+  `extends` clause, and an instance head, means the new trait. Its members,
+  default bodies, and supertraits are those of the new declaration, and the
+  bare member names it injects are its own.
+- A retained instance, function, or trait value keeps the trait it was
+  declared against. An instance of the old trait supplies no evidence for the
+  new one, and a function constrained by the old trait still requires it. A
+  retained trait that extends the redeclared one keeps extending the old one.
+- An instance declaration supersedes an earlier declaration of the same name,
+  whatever its kind. It also supersedes an earlier instance, named or unnamed,
+  declared in the same scope for the same trait and head, however the head is
+  spelled (through an alias, a `use`, or a qualified name) and whatever its
+  type parameters are called. A more general instance whose head only overlaps
+  an earlier one is an overlap error, as in a file.
+- A superseded instance is no longer a candidate for implicit resolution; code
+  that already resolved to it keeps it, and a superseded named instance is
+  still usable as a value under its name.
+- Which instances a failed entry keeps depends on how they are declared. A
+  context-free instance persists only if execution reached it. An instance with
+  a context is kept wherever it is declared in the entry, provided the types
+  its head and context name are kept. An instance that is not kept supersedes
+  nothing, and a trait redeclared in the failed entry is not kept either.
+
 ## Recursive types
 
 A record, enum, or exception may reference its own type, directly or through

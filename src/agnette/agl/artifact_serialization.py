@@ -15,6 +15,12 @@ from typing import cast
 from immutables import Map
 
 from agnette.agl.artifact_storage import artifact_entry, read_payload, write_payload
+from agnette.agl.self_validation import self_validation_enabled
+
+# Every class an artifact holds must pass `_Reader.find_class`: a dataclass or enum of a data
+# layer below, or a table class. In particular, no `NamedTuple`s (not dataclasses) in cached data.
+# A rejected class or a pickling failure is a cache miss, except under self-validation, where it
+# raises so that a gap in these allowlists cannot hide as a silent miss.
 
 # These mutable compiler tables contain data, never host callbacks. All other
 # permitted globals must be dataclasses or enums in the compiler's data layers.
@@ -47,6 +53,10 @@ _DATA_LEAVES = frozenset(
 _SCALARS: dict[tuple[str, str], type[object]] = {
     (cls.__module__, cls.__name__): cls for cls in (type(Path()), Decimal, dict, Map)
 }
+
+
+class _RejectedClass(pickle.UnpicklingError):
+    """An artifact named a class that is not compiler data."""
 
 
 class _Writer(pickle.Pickler):
@@ -88,7 +98,7 @@ class _Reader(pickle.Unpickler):
             )
         ):
             return value
-        raise pickle.UnpicklingError(f"not compiler data: {module}.{name}")
+        raise _RejectedClass(f"not compiler data: {module}.{name}")
 
 
 def load(key: bytes, kind: str, anchors: tuple[object, ...] = ()) -> object:
@@ -98,6 +108,10 @@ def load(key: bytes, kind: str, anchors: tuple[object, ...] = ()) -> object:
         if payload is None:
             return None
         return cast(object, _Reader(io.BytesIO(payload), anchors).load())
+    except _RejectedClass:
+        if self_validation_enabled():
+            raise
+        return None
     except (OSError, EOFError, pickle.UnpicklingError, ValueError, TypeError, AttributeError):
         return None
 
@@ -108,5 +122,8 @@ def save(key: bytes, kind: str, value: object, anchors: tuple[object, ...] = ())
         stream = io.BytesIO()
         _Writer(stream, anchors).dump(value)
         write_payload(*artifact_entry(key, kind), stream.getvalue())
-    except (OSError, pickle.PicklingError, TypeError, AttributeError):
+    except (pickle.PicklingError, TypeError, AttributeError):
+        if self_validation_enabled():
+            raise
+    except OSError:
         pass

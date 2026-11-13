@@ -2492,7 +2492,7 @@ class TypeEnvironment:
         Checking an entry builds metadata for every declaration in it, but a
         runtime failure promotes only the declarations before the failure.
         This takes the forms a declaration reaches this environment
-        under — a type name, a value binding's node id, a function's
+        under — a type or trait name, a value binding's node id, a function's
         node id and name, and the key of an instance — and, for each, drops what the checked entry
         registered and puts back the definition *previous* held. The
         seed-forward counterpart is :meth:`seed_from`; a table added here
@@ -2540,6 +2540,9 @@ class TypeEnvironment:
             # to the checked entry's own declaration, which is the one being
             # rolled back.
             unpromoted = self._type_table.get(self._module_id, declared_name, scope_path)
+            self._type_table.rewind_trait_from(
+                previous._type_table, (self._module_id, scope_path, declared_name)
+            )
             typedef = previous._type_table.get(previous._module_id, declared_name, scope_path)
             if typedef is not None:
                 self._type_table.register(typedef)

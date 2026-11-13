@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl import artifact_serialization
 from agnette.agl.modules import disk_cache
 from agnette.agl.modules.errors import MissingExternCompanion
 from agnette.agl.modules.ids import STD_PRELUDE_ID
@@ -181,7 +182,10 @@ def test_invalid_artifact_payload_is_rebuilt(
 
 
 def test_artifacts_cannot_invoke_non_syntax_constructors(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    self_validation_disabled: None,
 ) -> None:
     source = _library(tmp_path)
     source.write_text(source.read_text() + "\nprogram def main() -> unit = print marker\n")
@@ -246,3 +250,39 @@ def test_cache_io_failure_preserves_compilation(
     result = driver.run("program def main() -> unit = print marker", roots=roots)
     assert result.ok, result.diagnostics
     assert capsys.readouterr().out == "41\n"
+
+
+class _NotCompilerData:
+    """Neither a dataclass nor an enum, so no artifact may hold it."""
+
+
+def _save_and_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: object) -> object:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    artifact_serialization.save(b"k" * 32, "serialization-test", value)
+    return artifact_serialization.load(b"k" * 32, "serialization-test")
+
+
+def test_a_rejected_class_raises_under_self_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(pickle.UnpicklingError):
+        _save_and_load(tmp_path, monkeypatch, _NotCompilerData())
+
+
+def test_a_rejected_class_is_a_miss_in_production(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, self_validation_disabled: None
+) -> None:
+    assert _save_and_load(tmp_path, monkeypatch, _NotCompilerData()) is None
+
+
+def test_an_unpicklable_artifact_raises_under_self_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises((pickle.PicklingError, TypeError, AttributeError)):
+        _save_and_load(tmp_path, monkeypatch, lambda: None)
+
+
+def test_an_unpicklable_artifact_is_a_miss_in_production(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, self_validation_disabled: None
+) -> None:
+    assert _save_and_load(tmp_path, monkeypatch, lambda: None) is None

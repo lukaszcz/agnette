@@ -345,6 +345,9 @@ extending `Base`); a value of the supertrait itself (`b.pair(x, x)`) selects it 
 
 An `extends` entry naming a non-trait is an error.
 
+In the REPL, redeclaring a trait or an instance follows the
+[redeclaration rules](types.md#repl-trait-and-instance-redeclaration).
+
 ## Builtin traits
 
 The standard library declares the host-known traits in `std/value`, available

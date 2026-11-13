@@ -501,6 +501,7 @@ def test_compiled_artifacts_cannot_execute_cached_callables(
     tmp_path: Path,
     compile_again: Callable[[str], RunResult],
     capsys: pytest.CaptureFixture[str],
+    self_validation_disabled: None,
 ) -> None:
     import shlex
 

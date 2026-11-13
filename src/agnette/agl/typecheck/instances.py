@@ -7,7 +7,11 @@ from collections.abc import Iterable
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.instance_keys import declaration_name, display_name
 from agnette.agl.scope.symbols import ModuleResolution
-from agnette.agl.semantics.instances import first_paterson_violation, heads_overlap
+from agnette.agl.semantics.instances import (
+    first_paterson_violation,
+    heads_equivalent,
+    heads_overlap,
+)
 from agnette.agl.semantics.type_table import DeclKey, InstanceDef
 from agnette.agl.semantics.types import TraitType, free_type_vars
 from agnette.agl.syntax.nodes import (
@@ -98,15 +102,27 @@ def value_declaration_keys(items: Iterable[Item], mid: ModuleId) -> frozenset[De
     )
 
 
+def same_head_instance(instance: InstanceDef, other: InstanceDef) -> bool:
+    """Whether both are declared in one scope with the same head up to renaming parameters."""
+    return (
+        instance.module_id == other.module_id
+        and instance.scope_path == other.scope_path
+        and heads_equivalent(instance.head, instance.type_params, other.head, other.type_params)
+    )
+
+
 def prepare_module_instances(
     env: TypeEnvironment, mid: ModuleId, resolved: ModuleResolution
 ) -> None:
     """Register every instance header of one module, rejecting two whose heads overlap.
 
     An instance the table retains from an earlier incremental entry is replaced by a
-    declaration of the same name (:func:`value_declaration_keys`), and overlaps one of another.
+    declaration of the same name (:func:`value_declaration_keys`), or by one of the same scope
+    and head up to renaming its parameters, however the heads are spelled, named or not. A
+    superseded named instance stays usable as a value. It overlaps one of another.
     """
     table = env.type_table
+    table.forget_replaced_instances()
     items = tuple(static_instance_items(resolved.program.body.items))
     current = {item.node_id for item in items}
     superseding = value_declaration_keys(static_items(resolved.program.body.items), mid)
@@ -115,6 +131,9 @@ def prepare_module_instances(
             table.supersede_instance(other)
     for item in items:
         instance = instance_header(env, mid, item)
+        for other in table.instances_of(instance.head.decl_id):
+            if other.decl_node_id not in current and same_head_instance(instance, other):
+                table.supersede_instance(other, by=instance)
         for other in table.instances_of(instance.head.decl_id):
             if (
                 other.module_id == mid
