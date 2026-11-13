@@ -18,7 +18,9 @@ from agnette.config.module_roots import (
     select_stdlib_root,
 )
 from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
-from agnette.packages.record import write_record
+from agnette.packages.distribution import materialize_distribution
+from agnette.packages.manifest import load_manifest
+from agnette.packages.record import RECORD_NAME, write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
 
@@ -28,7 +30,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 def _activate_stdlib(home: Path, version: str) -> Path:
     """Create and activate a store ``std`` package at *version*."""
     root = home / ".agm" / "packages" / "std" / version
-    shutil.copytree(_REPO_ROOT / "packages" / "stdlib", root)
+    shipped = _REPO_ROOT / "packages" / "stdlib"
+    root.mkdir(parents=True)
+    materialize_distribution(shipped, load_manifest(shipped / "package.toml"), root)
     write_record(root)
     write_activation_index(
         global_store(home=home, env={}),
@@ -299,6 +303,39 @@ class TestResolveStdlibRoot:
         store_stdlib = _activate_stdlib(home, AGM_VERSION)
 
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+    def test_same_version_store_stdlib_with_different_content_is_bypassed(
+        self, tmp_path: Path
+    ) -> None:
+        """A stale installed copy at the running version never shadows the shipped tree."""
+        home = tmp_path / "home"
+        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        (store_stdlib / "stale_only.txt").write_text("old", encoding="utf-8")
+        write_record(store_stdlib)
+
+        selection = select_stdlib_root(home=home, env={})
+
+        assert selection.root == _REPO_ROOT / "packages" / "stdlib"
+        assert selection.installed
+
+    def test_edited_store_stdlib_is_bypassed_until_reinstalled(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        first = next(store_stdlib.rglob("*.agl"))
+        first.write_text("changed", encoding="utf-8")
+        write_record(store_stdlib)
+        assert select_stdlib_root(home=home, env={}).root != store_stdlib.resolve()
+
+        shutil.rmtree(store_stdlib)
+        _activate_stdlib(home, AGM_VERSION)
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+    def test_store_stdlib_without_a_readable_record_is_bypassed(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        store_stdlib = _activate_stdlib(home, AGM_VERSION)
+        (store_stdlib / RECORD_NAME).unlink()
+
+        assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
 
     def test_incompatible_active_store_stdlib_requires_the_managed_refresh(
         self, tmp_path: Path

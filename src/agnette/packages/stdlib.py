@@ -11,13 +11,17 @@ the configuration layer. ``agnette.config.module_roots`` handles only the
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
+from typing import cast
 
 import semver
 
 from agnette.packages.activation import PackageActivationError, load_activation_index
 from agnette.packages.development import containing_development_package
+from agnette.packages.distribution import distribution_entries
 from agnette.packages.manifest import ManifestError, load_manifest
 from agnette.packages.model import (
     STD_PACKAGE_NAME,
@@ -25,6 +29,7 @@ from agnette.packages.model import (
     is_std_package_name,
     owning_package,
 )
+from agnette.packages.record import RecordError, content_hash, read_record
 from agnette.packages.store import PackageStore, StoreLayers
 from agnette.stdlib_locator import shipped_stdlib_root
 from agnette.version import AGM_VERSION
@@ -56,6 +61,25 @@ class StdlibSelection:
     installed: bool
 
 
+def _hash_distribution(root: Path) -> str:
+    return content_hash(distribution_entries(root, load_manifest(root / "package.toml")))
+
+
+# Content identity of the shipped distribution at a root, hashed once per process.
+_shipped_content_hash = cast(Callable[[Path], str], lru_cache(maxsize=None)(_hash_distribution))
+
+
+def _matches_shipped(store_stdlib: Path, shipped: Path) -> bool:
+    """Whether the installed tree's ``RECORD`` carries the shipped content identity.
+
+    Reads one small file; a missing or malformed ``RECORD`` counts as a mismatch.
+    """
+    try:
+        return content_hash(read_record(store_stdlib)) == _shipped_content_hash(shipped)
+    except RecordError:
+        return False
+
+
 def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> StdlibSelection:
     """Select the AgL standard library, with its origin.
 
@@ -63,7 +87,9 @@ def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> St
     outright, so working inside the standard library resolves it from the tree
     being edited rather than from a possibly stale installed copy. Otherwise an
     active immutable store ``std`` package wins, but only when its version
-    exactly matches the running AgM binary. Without an active store package,
+    exactly matches the running AgM binary and whose content identity equals the
+    shipped tree's: a same-version but stale copy is bypassed, never served.
+    Without an active store package,
     AgM uses the stdlib bundled in an installed wheel or the repository
     ``packages/stdlib/`` tree in a source checkout. ``std`` is global-only, so only
     the global *store* is consulted.
@@ -105,8 +131,15 @@ def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> St
                 raise StdlibResolutionError(
                     f"cannot read active std package manifest at {store_stdlib}: {exc}"
                 ) from exc
-            return StdlibSelection(store_stdlib, installed=True)
+            shipped = _shipped_selection()
+            if _matches_shipped(store_stdlib, shipped.root):
+                return StdlibSelection(store_stdlib, installed=True)
+            return shipped
 
+    return _shipped_selection()
+
+
+def _shipped_selection() -> StdlibSelection:
     shipped = shipped_stdlib_root()
     if not shipped.is_dir():
         raise StdlibResolutionError(f"shipped standard library is missing at {shipped}")
