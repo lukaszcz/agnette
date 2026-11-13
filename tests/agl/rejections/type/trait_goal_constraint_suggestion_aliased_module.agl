@@ -1,0 +1,3 @@
+import shapes as g
+
+def k[T](t: T) -> text = g::show(t)

@@ -1,0 +1,9 @@
+trait Named[A]
+  def name(self) -> text
+
+record P
+  x: int
+
+instance Named[P]
+  def name(self) = "p"
+  def other(self) = "q"

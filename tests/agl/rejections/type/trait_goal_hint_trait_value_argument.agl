@@ -1,0 +1,5 @@
+import shapes as g
+
+def main() -> text =
+  let d = g::Describe(describe = fn(x: int) => "i")
+  g::pair(d, g::Circle(r = 1))

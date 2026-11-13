@@ -1160,6 +1160,10 @@ class TypeTable:
         trait = self._traits.get(decl_id)
         return self._defs[decl_id] if trait is None else trait
 
+    def declaration_by_id(self, decl_id: DeclId) -> TypeDef | TraitDef | None:
+        """Return the type or trait declared as *decl_id*, current or superseded, if registered."""
+        return self._defs.get(decl_id) or self._traits.get(decl_id)
+
     def get_by_id(self, decl_id: DeclId) -> TypeDef | None:
         """Return the registered ``TypeDef`` for *decl_id*, or ``None`` if unregistered.
 
@@ -1224,7 +1228,7 @@ class TypeTable:
         (:meth:`orphan`) counts for nothing. An identity this table does not declare
         (a host-reserved one) is never superseded.
         """
-        declaration = self._defs.get(decl_id) or self._traits.get(decl_id)
+        declaration = self.declaration_by_id(decl_id)
         if declaration is None or self.is_current(declaration):
             return ""
         generations = (
@@ -1247,9 +1251,12 @@ class TypeTable:
         typedef = self._defs.get(decl_id)
         if typedef is not None and typedef.is_inline_enum_member:
             owner = (typedef.module_id, typedef.scope_path)
-            for enum_def in self._enum_defs_owning_id(decl_id):
-                if (enum_def.module_id, (*enum_def.scope_path, enum_def.name)) == owner:
-                    return NominalLabels(owner=self._supersession_label(enum_def.decl_node_id))
+            enum_def = next(
+                enum_def
+                for enum_def in self._enum_defs_owning_id(decl_id)
+                if (enum_def.module_id, (*enum_def.scope_path, enum_def.name)) == owner
+            )
+            return NominalLabels(owner=self._supersession_label(enum_def.decl_node_id))
         return NominalLabels(name=self._supersession_label(decl_id))
 
     def is_nameable(self, typ: Type) -> bool:
@@ -1258,7 +1265,7 @@ class TypeTable:
             if isinstance(part, InferenceVarType):
                 return False
             if isinstance(part, (RecordType, EnumType, ExceptionType, TraitType)):
-                declaration = self._defs.get(part.decl_id) or self._traits.get(part.decl_id)
+                declaration = self.declaration_by_id(part.decl_id)
                 if declaration is not None and not self.is_current(declaration):
                     return False
         return True

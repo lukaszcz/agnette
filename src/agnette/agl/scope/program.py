@@ -204,7 +204,10 @@ class ResolvedModule:
 
 
 type Speller = Callable[[DeclarationKey, int], str | None]
-"""Spells a declaration as written at a site, named by its node id; ``None`` where none does."""
+"""Spells a declaration as written at a ``case`` or call, named by its node id.
+
+``None`` where none does, or the node is neither.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +264,9 @@ class ResolvedProgram:
         regions = self.modules[module_id].resolved.site_regions
 
         def spell(declaration: DeclarationKey, node_id: int) -> str | None:
-            region = regions[node_id]
+            region = regions.get(node_id)
+            if region is None:
+                return None
             return sources.spell_constructor(
                 declaration,
                 region.scope_path,

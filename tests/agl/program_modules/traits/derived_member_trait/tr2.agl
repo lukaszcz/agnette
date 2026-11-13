@@ -1,0 +1,2 @@
+trait Conv[A, B]
+  def conv(self) -> B

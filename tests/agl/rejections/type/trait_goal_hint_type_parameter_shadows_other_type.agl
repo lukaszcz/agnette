@@ -1,0 +1,3 @@
+import shapes::*
+
+def outer[Token](x: Token) -> text = pair(token(), Circle(r = 1))

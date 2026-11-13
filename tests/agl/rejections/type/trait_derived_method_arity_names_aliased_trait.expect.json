@@ -1,0 +1,1 @@
+{"module_roots": ["program_modules/traits/derived_member_trait"], "diagnostic": {"message_contains": ["tr2::Conv"]}}

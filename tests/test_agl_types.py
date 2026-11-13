@@ -1540,13 +1540,28 @@ def test_spelling_types_at_a_site_needs_a_speller_for_the_declarations_it_holds(
     table = TypeTable()
     declared = _record_def("P", "x")
     table.register(declared)
+    trait = TraitDef("D", ENTRY_ID, (), next_decl_id(), ("A",))
+    table.register_trait(trait)
     unspelled = TypeEnvironment(type_table=table)
     spelled = TypeEnvironment(type_table=table, type_speller=lambda key, node_id: f"at{node_id}")
-    host_reserved = RecordType("Reserved", decl_id=next_decl_id())
 
     assert unspelled.spell_types_at([declared.handle()], 1) is None
-    assert spelled.spell_types_at([ArrayType(declared.handle()), host_reserved], 7) == {
-        declared.decl_node_id: "at7"
+    assert spelled.spell_types_at(
+        [ArrayType(declared.handle()), trait.handle((IntType(),))], 7
+    ) == {
+        declared.decl_node_id: "at7",
+        trait.decl_node_id: "at7",
     }
     refusing = TypeEnvironment(type_table=table, type_speller=lambda key, node_id: None)
     assert refusing.spell_types_at([declared.handle()], 1) is None
+    assert refusing.spell_types_at([trait.handle((IntType(),))], 1) is None
+
+
+def test_a_part_the_table_does_not_declare_cannot_be_spelled_at_a_site() -> None:
+    table = TypeTable()
+    declared = _record_def("P", "x")
+    table.register(declared)
+    spelled = TypeEnvironment(type_table=table, type_speller=lambda key, node_id: "at")
+    host_reserved = RecordType("Reserved", decl_id=next_decl_id())
+
+    assert spelled.spell_types_at([declared.handle(), host_reserved], 1) is None

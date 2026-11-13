@@ -1,0 +1,3 @@
+import tr2 as t
+
+def t::Conv::twice(self) -> int = 1

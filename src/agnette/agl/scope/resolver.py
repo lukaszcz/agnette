@@ -1190,6 +1190,7 @@ class _Resolver(ModuleSources):
         if builtin is not None:
             return builtin
         callee = VarRef(name=operator.name, span=operator.span, node_id=operator.callee_node_id)
+        self._record_site(operator.node_id, operator.span)
         self._resolve_callee(callee, operator.node_id)
         # A bare value always selects a binding.
         ref = self._resolution[callee.node_id]
@@ -3643,9 +3644,9 @@ class _Resolver(ModuleSources):
         reached the declaration never changes the host implementation the
         name denotes.
         """
+        self._record_site(node.node_id, node.span)
         callee = node.callee
         if isinstance(callee, VarRef):
-            self._record_site(node)
             self._resolve_callee(callee, node.node_id)
         elif isinstance(callee, FieldAccess):
             self._resolve_field_access(callee)
@@ -3720,14 +3721,14 @@ class _Resolver(ModuleSources):
             # Branch body: open a child scope if the body is a Block.
             self._resolve_expr_or_block(branch.body)
 
-    def _record_site(self, node: Case | Call) -> None:
-        """Record where *node* is written, for verifying spellings there."""
-        self._site_regions[node.node_id] = SiteRegion(
-            self._named_scope_path(), self._type_params_in_scope, node.span
+    def _record_site(self, node_id: int, span: SourceSpan) -> None:
+        """Record where the ``case`` or call *node_id* is written, for verifying spellings."""
+        self._site_regions[node_id] = SiteRegion(
+            self._named_scope_path(), self._type_params_in_scope, span
         )
 
     def _resolve_case(self, node: Case) -> None:
-        self._record_site(node)
+        self._record_site(node.node_id, node.span)
         self._resolve_expr(node.subject)
         for branch in node.branches:
             with self._child_scope(branch.node_id) as branch_scope:

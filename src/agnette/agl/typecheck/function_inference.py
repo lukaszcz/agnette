@@ -24,6 +24,7 @@ from agnette.agl.semantics.type_table import (
     TraitDef,
     TraitMember,
     TypeTable,
+    qualified_decl_name,
 )
 from agnette.agl.semantics.types import (
     METHOD_TYPE_SLOT_PREFIX,
@@ -892,7 +893,7 @@ def _trait_receiver(
             span=node.span,
         )
     arity = len(trait.type_params)
-    _check_receiver_slots(node, arity - 1, f"trait '{trait.name}'")
+    _check_receiver_slots(node, arity - 1, f"trait '{qualified_decl_name(trait)}'")
     resolved = TraitResolvedReceiver(
         scope_path=scope_names(node.scope_path),
         owner=trait.handle(tuple(TypeVarType(param) for param in trait.type_params)),
@@ -1137,7 +1138,7 @@ def _receiver_mismatch(node: FuncDef, member_of: TraitDef | None, receiver: Type
         )
     return (
         f"Parameter 'self' of trait member '{node.name}' must be annotated '{receiver!r}', "
-        f"the first type parameter of trait '{member_of.name}'."
+        f"the first type parameter of trait '{qualified_decl_name(member_of)}'."
     )
 
 

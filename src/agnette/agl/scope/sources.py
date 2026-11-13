@@ -1050,20 +1050,21 @@ class ModuleSources(SourcesHost):
         """Spell constructor *decl* (in a type position, the type) by the shortest spelling.
 
         Written at *span* in *site* in a *kind* position, with *type_params* in scope there, which
-        shadow a spelling's leading segment. Tried by fewest segments, then
-        fewest characters, then in the order :meth:`_spellings_reaching` gives;
+        shadow a spelling's leading segment (in a type position, a bare type too). Tried by fewest
+        segments, then fewest characters, then in the order :meth:`_spellings_reaching` gives;
         the first the real lookup there selects *decl* by wins. Where *by_scrutinee*,
         a bare spelling is a pattern whose scrutinee selects among its candidates.
         ``None`` when no spelling selects it.
         """
         spellings = sorted(self._spellings_reaching(decl), key=_spelling_cost)
         for qualifier, member, anchor in spellings:
+            written = (*qualifier, member) if kind is LookupKind.TYPE else qualifier
+            if shadowed_by_type_parameter(anchor, written, type_params):
+                continue
             if not qualifier and anchor is None:
                 selects = self._selects_bare(member, decl, span, site, by_scrutinee, kind)
             else:
-                selects = not shadowed_by_type_parameter(
-                    anchor, qualifier, type_params
-                ) and self.selects_constructor(
+                selects = self.selects_constructor(
                     qualifier, member, decl, span, site, anchor=anchor, kind=kind
                 )
             if selects:

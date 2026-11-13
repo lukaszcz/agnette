@@ -482,6 +482,24 @@ def _constraint_hint(entries: Iterable[str]) -> str:
     return f"Add '{{{names}}}' to the enclosing declaration's constraint block"
 
 
+type _SiteTypeSpeller = Callable[[Iterable[Type]], dict[int, str] | None]
+"""Spells the nominals and traits of types as the site of a diagnostic writes them, if it can."""
+
+
+def _written_at_site(
+    types: Sequence[Type], table: TypeTable, spell_types: _SiteTypeSpeller
+) -> list[str] | None:
+    """Spell each of *types* as the site writes it, for a suggestion to paste there.
+
+    ``None`` when the site cannot write one: a part is unknown, superseded or unnameable there.
+    """
+    spelled = spell_types(types)
+    if spelled is None or not all(table.is_nameable(typ) for typ in types):
+        return None
+    with site_spellings(spelled):
+        return [repr(typ) for typ in types]
+
+
 _NOT_KNOWN_YET = "is not known yet; annotate, or use '::[…]'."
 _RECEIVER_NOT_KNOWN_YET = "is not known yet; annotate the receiver."
 
@@ -513,6 +531,7 @@ def _goal_failure_message(
     hole: bool,
     reader: Reader,
     callee: _GoalCallee | None,
+    spell_types: _SiteTypeSpeller,
     visible: Container[DeclKey],
 ) -> str:
     """Describe why *goal* has no solution at the operation named *subject*.
@@ -541,9 +560,15 @@ def _goal_failure_message(
             )
         return f"{needs}, which the givens provide along several supertrait paths; {repair}."
     detail = f"but no instance matches '{failed!r}'"
-    widening = _enum_widening_hint(goal, callee, table, givens, visible)
+    widening = _enum_widening_hint(goal, callee, table, givens, spell_types, visible)
     if free_type_vars(failed):
-        return f"{needs}, {detail}. {_constraint_hint([repr(failed)])}, or {repair}.{widening}"
+        written = _written_at_site((failed,), table, spell_types)
+        hint = (
+            _constraint_hint(written)
+            if written
+            else "Add it to the enclosing declaration's constraint block"
+        )
+        return f"{needs}, {detail}. {hint}, or {repair}.{widening}"
     return f"{needs}, {detail}; {repair}.{widening}"
 
 
@@ -552,6 +577,7 @@ def _enum_widening_hint(
     callee: _GoalCallee | None,
     table: TypeTable,
     givens: Givens,
+    spell_types: _SiteTypeSpeller,
     visible: Container[DeclKey],
 ) -> str:
     """Advise instantiating the callee at the enum of a member record the failed *goal* holds for.
@@ -570,10 +596,9 @@ def _enum_widening_hint(
         return ""
     advice = f"instantiate '{parameter.name}' at '{enum!r}'"
     types = tuple(enum if name == parameter.name else arg for name, arg in callee.bindings)
-    spelled = callee.spell_types(types)
-    if spelled is not None and all(table.is_nameable(typ) for typ in types):
-        with site_spellings(spelled):
-            arguments = ", ".join(repr(typ) for typ in types)
+    written = _written_at_site(types, table, spell_types)
+    if written is not None:
+        arguments = ", ".join(written)
         advice = f"pass the enum explicitly, e.g. '{callee.spelling}::[{arguments}]'"
     return f" '{member!r}' is a member of '{enum!r}', for which the goal holds: {advice}."
 
@@ -582,13 +607,11 @@ def _enum_widening_hint(
 class _GoalCallee:
     """The function whose type arguments, written ``spelling::[…]``, a trait goal constrains.
 
-    ``spell_types`` spells the nominals of types as the call site writes them, if it can.
     ``bindings`` are its type parameters in order with their arguments so far; ``declared`` is
     the goal as its constraint block states it, over those parameters.
     """
 
     spelling: str
-    spell_types: Callable[[Iterable[Type]], dict[int, str] | None]
     bindings: tuple[tuple[str, Type], ...]
     declared: TraitType
 
@@ -2472,13 +2495,7 @@ class _Checker:
             callees=()
             if callee is None
             else tuple(
-                _GoalCallee(
-                    callee,
-                    partial(self._env.spell_types_at, node_id=node_id),
-                    tuple(type_args.items()),
-                    spec.trait,
-                )
-                for spec in constraints
+                _GoalCallee(callee, tuple(type_args.items()), spec.trait) for spec in constraints
             ),
         )
 
@@ -2659,6 +2676,7 @@ class _Checker:
                     hole=slotted.hole,
                     reader=self._reader(),
                     callee=slotted.callee,
+                    spell_types=partial(self._env.spell_types_at, node_id=node_id),
                     visible=self._resolved.reachable_declarations,
                 ),
                 span=span,

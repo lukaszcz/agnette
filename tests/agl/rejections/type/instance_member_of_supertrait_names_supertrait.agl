@@ -1,0 +1,15 @@
+trait Base[A]
+  def base(self) -> text
+
+trait Named[A] extends Base[A]
+  def name(self) -> text
+
+record P
+  x: int
+
+instance Base[P]
+  def base(self) = "b"
+
+instance Named[P]
+  def name(self) = "p"
+  def base(self) = "q"

@@ -214,6 +214,39 @@ def test_the_enum_hint_is_not_code_when_another_type_argument_is_not_nameable() 
     assert "'S'" in message
 
 
+def test_the_enum_hint_is_offered_at_an_infix_operator_call() -> None:
+    session = open_session()
+    _run(session, *_SHAPE, "infixl <+> at 20\ndef <+>[B, A]{D[A]}(b: B, a: A) -> text = a.d()")
+
+    assert "<+>::[int, S]" in _error(session, "1 <+> Ci(r = 1)")
+
+
+def test_the_enum_hint_does_not_spell_the_enum_as_a_type_parameter_that_shadows_it() -> None:
+    session = open_session()
+    _run(session, *_SHAPE, "def pair[B, A]{D[A]}(b: B, a: A) -> text = a.d()")
+
+    message = _error(session, "def shadow[S](t: S) -> text = pair(t, Ci(r = 2))")
+
+    assert "pair::[S, S]" not in message
+
+
+def test_the_constraint_suggestion_names_a_current_trait() -> None:
+    session = open_session()
+    _run(session, *_SHAPE)
+
+    assert "{D[T]}" in _error(session, "def k[T](t: T) -> text = show(t)")
+
+
+def test_the_constraint_suggestion_is_not_code_for_a_superseded_trait() -> None:
+    session = open_session()
+    _run(session, *_SHAPE, "trait D[A]\n  def d(self) -> text")
+
+    message = _error(session, "def k[T](t: T) -> text = show(t)")
+
+    assert "{D" not in message
+    assert "D#1" in message
+
+
 def test_runtime_names_never_carry_supersession_labels() -> None:
     session = open_session()
     _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")

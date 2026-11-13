@@ -91,7 +91,7 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     UnitType,
     contains_inference_var,
-    iter_nominal_types,
+    iter_type,
 )
 from agnette.agl.syntax.nodes import Expr, Pattern, QualifierChain
 from agnette.agl.syntax.spans import SourceSpan
@@ -1733,19 +1733,22 @@ class TypeEnvironment:
         return self._resolve_applied_key(key, self._own_type_name(key), owner_expr.name, args, span)
 
     def spell_types_at(self, types: Iterable[Type], node_id: int) -> dict[int, str] | None:
-        """Spell every nominal in *types* as call *node_id* writes it, by declaration identity.
+        """Spell every nominal and trait in *types* as call *node_id* writes it, by identity.
 
-        ``None`` when the site cannot write one, or a part of one that source could not name.
+        ``None`` when the site cannot write one, or a part of one that source could not name
+        or this table does not declare.
         """
         if self._type_speller is None:
             return None
         spelled: dict[int, str] = {}
         for typ in types:
-            for part in iter_nominal_types(typ):
-                typedef = self._type_table.get_by_id(part.decl_id)
-                if typedef is None:
+            for part in iter_type(typ):
+                if not isinstance(part, (RecordType, EnumType, ExceptionType, TraitType)):
                     continue
-                spelling = self._type_speller(typedef.declaration_key, node_id)
+                declaration = self._type_table.declaration_by_id(part.decl_id)
+                if declaration is None:
+                    return None
+                spelling = self._type_speller(declaration.declaration_key, node_id)
                 if spelling is None:
                     return None
                 spelled[part.decl_id] = spelling
