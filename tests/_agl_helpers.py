@@ -44,6 +44,9 @@ hand-built program needs, marking every exception field as having no JSON form.
 ``dummy_span`` returns a fixed placeholder ``SourceSpan`` for tests that must
 supply one but don't assert on its content.
 
+``assert_no_inference_placeholder`` fails when a diagnostic prints a standalone ``_``
+(an unsolved inference variable) anywhere in its text, nested types included.
+
 ``program_config_engine_seeds`` returns a preflighted entry's resolved engine
 settings (``trace`` derived) as seeds, as ``agnette.agm.commands.exec_program`` applies them;
 ``run_inline_code`` uses it so an inline scenario's ``@config`` engine settings
@@ -63,6 +66,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import os
+import re
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -172,6 +176,14 @@ if TYPE_CHECKING:
 # ids (which start at 0) and from every reserved identity (<= -2, see
 # ir.reserved_nominals) so an ad-hoc type never collides with either.
 _decl_ids = itertools.count(900_000)
+
+
+_INFERENCE_PLACEHOLDER = re.compile(r"(?<![\w-])_(?![\w-])")
+
+
+def assert_no_inference_placeholder(message: object) -> None:
+    """Assert *message* prints no standalone ``_`` token (an unsolved inference variable)."""
+    assert _INFERENCE_PLACEHOLDER.search(str(message)) is None, message
 
 
 def type_var_bounds(bounds: Mapping[str, frozenset[BuiltinTrait]]) -> TypeVarSatisfies:

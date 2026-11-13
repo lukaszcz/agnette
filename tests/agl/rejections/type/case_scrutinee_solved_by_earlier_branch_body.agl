@@ -1,0 +1,8 @@
+def r(n: int) =
+  if n <= 0 => Some(1)
+  else =>
+    case r(n - 1) of
+      | Some(_) as w => (if n > 3 => w else => Some(n))
+      | None => None
+
+program def main() = print("%{r(1)}")

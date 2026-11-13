@@ -50,6 +50,7 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._agl_helpers import (
     REPO_STDLIB_ROOT,
     agl_roots,
+    assert_no_inference_placeholder,
     module_param_values,
     run_inline_code,
 )
@@ -627,6 +628,9 @@ def test_static_rejection(program: Path) -> None:
         assert diagnostics, f"no diagnostic denies {expect['warning']!r}"
     needles = expect.get("message_contains", [])
     excluded = expect.get("message_excludes", [])
+    if expect.get("no_inference_placeholder"):
+        for diagnostic in diagnostics:
+            assert_no_inference_placeholder(diagnostic.message)
     if "line" in expect:
         candidates = [diagnostic for diagnostic in diagnostics if diagnostic.line == expect["line"]]
         message_groups = [needles]

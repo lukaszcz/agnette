@@ -148,6 +148,7 @@ from agnette.agl.typecheck.program import CheckedProgram
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import (
     all_node_ids,
+    assert_no_inference_placeholder,
     builtin_traits_table,
     enum_typedef,
     eq_comparable,
@@ -3578,17 +3579,6 @@ class TestFuncDef:
         assert repr(checked.function_signatures["r"].result) == result
         assert not any(contains_inference_var(typ) for typ in checked.node_types.values())
 
-    def test_match_on_unresolved_type_without_pending_argument_asks_for_annotation(self) -> None:
-        from agnette.agl.typecheck.checker import _Checker, _InferenceRegion
-        from agnette.agl.typecheck.inference import InferenceEngine
-
-        checker = _Checker(TypeEnvironment(), resolve_inline_entry("()"))
-        engine = InferenceEngine()
-        checker._inference_region = _InferenceRegion(engine, {}, {}, [])
-
-        with pytest.raises(AglTypeError, match="annotate"):
-            checker._require_resolved_scrutinee(engine.fresh(), mk_span())
-
     def test_unknown_node_constructor_with_fields_is_rejected_by_the_recheck(self) -> None:
         err = reject_type(
             "enum Shape = | Circle(r: int) | Empty\n"
@@ -3617,7 +3607,7 @@ class TestFuncDef:
         err = reject_type(f"let x = {source}\nx")
 
         assert err.span is not None and err.span.start_line == 1
-        assert "'_'" not in str(err) and "[_]" not in str(err)
+        assert_no_inference_placeholder(err)
 
     def test_recursive_call_result_match_still_checks_patterns_against_inferred_type(self) -> None:
         err = reject_type(
@@ -3643,7 +3633,7 @@ class TestFuncDef:
     def test_match_on_partially_unresolved_type_never_leaks_the_variable(self, source: str) -> None:
         err = reject_type("def first[T](xs: array[T]) -> T = xs[0]\n" + source)
 
-        assert "'_'" not in str(err) and "[_]" not in str(err)
+        assert_no_inference_placeholder(err)
         assert "inference" not in str(err).lower()
 
     def test_match_on_unresolved_call_argument_reports_the_pending_type_argument(self) -> None:
@@ -11731,7 +11721,7 @@ class TestGenerics:
         assert isinstance(err, AglTypeError)
         assert err.span.start_line == 2
         assert "unify" not in str(err).lower()
-        assert "[_]" not in str(err)
+        assert_no_inference_placeholder(err)
 
     def test_finalization_defensively_rejects_an_unresolved_obligation(self) -> None:
         from agnette.agl.typecheck.builtins import (

@@ -1,0 +1,42 @@
+# Positional subpatterns of a constructor whose owner type is still unknown are
+# binders when they name a field of a candidate constructor, even where the same
+# spelling is a visible nullary constructor.
+record Pair[T]
+  left: T
+  right: T
+
+enum Side =
+  | left
+  | right
+
+record Box[T]
+  Empty: T
+
+enum Flag =
+  | Empty
+  | Full
+
+record Wrap[T]
+  inner: T
+  outer: T
+
+enum Kind =
+  | inner
+  | outer
+
+def swap(n: int) =
+  if n <= 0 => Pair(1, 2)
+  else => (case swap(n - 1) of | Pair(left, right) => Pair(right, left + 1))
+
+def unwrap(n: int) =
+  if n <= 0 => Box(1)
+  else => (case unwrap(n - 1) of | Box(Empty) => Box(Empty + 1))
+
+def nested(n: int) =
+  if n <= 0 => Some(Wrap(1, 2))
+  else =>
+    case Some(nested(n - 1)) of
+      | Some(Some(Wrap(inner, outer))) => Some(Wrap(outer, inner + 1))
+
+program def main(n: int) =
+  print("%{swap(n)} %{unwrap(n)} %{nested(n)}")

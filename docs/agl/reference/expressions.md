@@ -44,7 +44,9 @@ program def main() -> unit =
   let items = second([], [1])
 ```
 
-Otherwise it needs an annotation (`let items: array[Issue] = []`).
+Otherwise it needs an annotation (`let items: array[Issue] = []`). So does a
+literal whose elements all raise or return, since none has a type: `let xs =
+[raise Abort(message = "no")]` is a static error.
 
 Under an expected type of `json`, each element is checked against `json`
 directly, so elements need **not** share a type — `[1, "two", true, null]` is a
@@ -67,7 +69,8 @@ variable; a bare name is a reference, not a shorthand key. Under an expected
 type of `json`, keys are always `text`. A non-empty literal's key type must
 satisfy `Hashable`. An empty literal takes its key and value types from an
 expected type or a constraint in the enclosing expression, or needs an
-annotation (`let metadata: dict[text, json] = {}`).
+annotation (`let metadata: dict[text, json] = {}`); so does a literal whose
+keys or values all raise or return.
 
 Two entries are a static error when both keys are [constant
 expressions](bindings-and-scope.md#constant-expressions) with a comparable

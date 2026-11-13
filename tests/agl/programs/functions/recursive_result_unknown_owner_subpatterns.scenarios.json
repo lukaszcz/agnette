@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {
+      "name": "base_case_only",
+      "params": {"n": 0},
+      "expect": {"stdout": "Pair(left = 1, right = 2) Box(Empty = 1) Option::Some(value = Wrap(inner = 1, outer = 2))\n"}
+    },
+    {
+      "name": "recursion_depth_two",
+      "params": {"n": 2},
+      "expect": {"stdout": "Pair(left = 2, right = 3) Box(Empty = 3) Option::Some(value = Wrap(inner = 2, outer = 3))\n"}
+    }
+  ]
+}

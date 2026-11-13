@@ -1,0 +1,32 @@
+# A call on the not-yet-inferred result of a recursive call defers whole:
+# named arguments are checked as values and lambdas that need a context wait.
+record Box
+  v: int
+
+def Box::describe(self, label: text = "x") -> text = label
+
+def inc(x: int) -> int = x + 1
+
+def named-method(n: int) =
+  if n <= 0 => Box(1)
+  else =>
+    let b = named-method(n - 1)
+    let s = b.describe(label = "z")
+    if s == "z" => Box(b.v + 1) else => b
+
+def lambda-value(n: int) =
+  if n <= 0 => (fn(g: int -> int) -> int => g(1))
+  else =>
+    let f = lambda-value(n - 1)
+    if f(fn(x) => x + 1) > 0 => f else => f
+
+def lambda-map(n: int) =
+  if n <= 0 => [1]
+  else => lambda-map(n - 1).map(fn(x) => x + 1)
+
+def lambda-dot(n: int) =
+  if n <= 0 => ["a"]
+  else => lambda-dot(n - 1).map(.upper())
+
+program def main(n: int) =
+  print("%{named-method(n)} %{lambda-value(n)(inc)} %{lambda-map(n)} %{lambda-dot(n)}")
