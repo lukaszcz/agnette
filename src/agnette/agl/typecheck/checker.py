@@ -293,6 +293,7 @@ from agnette.agl.typecheck.function_inference import (
     NominalResolvedReceiver,
     ResolvedReceiver,
     infer_module_component_candidates,
+    non_uniform_recursion_error,
     register_method_header,
     resolve_function_header,
     validate_required_after_defaulted,
@@ -1283,6 +1284,8 @@ class _Checker:
             key: ref.decl_span for key, ref in resolved.declarations.items()
         }
         self._candidate: CandidateBody | None = None
+        # The inferred-return function whose body the authoritative pass is checking.
+        self._checked_candidate: FunctionSignatureRecord | None = None
         # Callers pass only candidate-inferred records here (see
         # ``candidate_records_for`` at each construction site); the checker keys
         # inferred-return provenance by declaration id off this table.
@@ -1744,6 +1747,14 @@ class _Checker:
             return
         # A non-generic def resets the scope to empty (defs never nest, but this stays correct
         # regardless): the body's annotations see exactly this def's type vars.
+        self._checked_candidate = self._candidate_records.get(node.node_id)
+        try:
+            self._check_funcdef_body_in_scope(node, sig)
+        finally:
+            self._checked_candidate = None
+
+    def _check_funcdef_body_in_scope(self, node: FuncDef, sig: FunctionSignature) -> None:
+        """Check the params' defaults and the body of *node* under *sig*'s type variables."""
         with self._declaration_scope(sig.type_params, sig.constraints):
             self._bind_named_constraints(node.constraints, sig.constraints)
             # Bind params in the env.
@@ -3125,10 +3136,10 @@ class _Checker:
     ) -> Type:
         """Delay a provisional generic result until its uniform edge is closed."""
         candidate = self._candidate
-        if (
-            candidate is None
-            or callee_declaration_id not in candidate.session.provisional_declaration_ids
-        ):
+        if candidate is None:
+            self._require_uniform_recursion(callee_declaration_id, type_args, span)
+            return result
+        if callee_declaration_id not in candidate.session.provisional_declaration_ids:
             return result
         delayed = self._active_inference_engine().fresh()
         candidate.session.record_generic_edge(
@@ -3139,6 +3150,27 @@ class _Checker:
             span=span,
         )
         return delayed
+
+    def _require_uniform_recursion(
+        self, callee_declaration_id: int, type_args: tuple[Type, ...], span: SourceSpan
+    ) -> None:
+        """Make an authoritative-pass call within the checked function's recursive group uniform.
+
+        The candidate pass skips lambdas whose parameter types need an unresolved callee, so
+        a call hidden there reaches only this pass; it must pass the caller's own type
+        parameters unchanged.
+        """
+        caller = self._checked_candidate
+        if caller is None or callee_declaration_id not in caller.recursive_group:
+            return
+        callee = self._candidate_records[callee_declaration_id]
+        rigid = tuple(TypeVarType(name) for name in caller.signature.type_params)
+        if len(type_args) != len(rigid):
+            raise non_uniform_recursion_error(caller.name, callee.name, span)
+        engine = self._active_inference_engine()
+        origin = engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject=callee.name)
+        for type_arg, expected in zip(type_args, rigid, strict=True):
+            engine.unify(type_arg, expected, origin)
 
     def _constrain_argument(
         self,

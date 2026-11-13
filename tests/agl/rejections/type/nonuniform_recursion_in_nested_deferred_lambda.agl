@@ -1,0 +1,6 @@
+def g[T](x: T, n: int) =
+  if n <= 0 => [x]
+  else => g(x, n - 1).map(fn(y) => (g([y], 0)).map(fn(w) => w[0])[0])
+
+program def main(n: int) =
+  print("%{g(1, n)}")

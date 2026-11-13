@@ -1,0 +1,11 @@
+def wrap[T](x: T, n: int) =
+  if n <= 0 => [x]
+  else => wrap(x, n - 1).map(fn(y) => wrap(y, 0)[0])
+
+def apply-twice[T](x: T, n: int) =
+  if n <= 0 => (fn(f: (T) -> T) => f(x))
+  else => (fn(f: (T) -> T) => apply-twice(x, n - 1)(fn(y) => apply-twice(y, 0)(f)))
+
+program def main(n: int) -> unit =
+  print wrap(n, 2)
+  print apply-twice(n, 2)(fn(v) => v + 1)

@@ -1,0 +1,10 @@
+def first[T](value: T, n: int) =
+  if n <= 0 => [value]
+  else => first(value, n - 1).map(fn(v) => second(v, [v], 0)[0])
+
+def second[U, V](value: U, extra: V, n: int) =
+  if n <= 0 => [value]
+  else => second(value, extra, n - 1).map(fn(v) => first(v, 0)[0])
+
+program def main() -> unit =
+  print first(4, 1)

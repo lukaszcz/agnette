@@ -1,0 +1,6 @@
+def g[T](x: T, n: int) =
+  if n <= 0 => (fn(f: (T) -> T) => f(x))
+  else => (fn(f: (T) -> T) => g(x, n - 1)(fn(y) => g([y], 0)(fn(z) => z)[0]))
+
+program def main(n: int) =
+  print("%{g(1, n)(fn(v) => v)}")

@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {
+      "name": "recursion_inside_lambdas",
+      "params": {
+        "n": 5
+      },
+      "expect": {
+        "stdout": "[5]\n6\n"
+      }
+    }
+  ]
+}

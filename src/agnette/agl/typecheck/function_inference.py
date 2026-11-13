@@ -217,6 +217,8 @@ class FunctionSignatureRecord:
     declaration_span: SourceSpan
     scope_path: tuple[str, ...] = ()
     candidate_evidence: tuple[SourceSpan, ...] = ()
+    recursive_group: frozenset[int] = frozenset()
+    """Declaration ids of the candidate component this function was inferred with."""
 
 
 def _records_for_return_source(
@@ -668,9 +670,19 @@ def _infer_function_component(
                 declaration_span=node.span,
                 scope_path=scope_names(node.scope_path),
                 candidate_evidence=(body.span,),
+                recursive_group=session.provisional_declaration_ids,
             )
         )
     return tuple(records)
+
+
+def non_uniform_recursion_error(caller: str, callee: str, span: SourceSpan) -> AglTypeError:
+    """The rejection of a recursive call that changes its generic type arguments."""
+    return AglTypeError(
+        f"Cannot infer return type of function '{caller}': recursive call to "
+        f"'{callee}' changes its generic type arguments. Add a return type annotation.",
+        span=span,
+    )
 
 
 def _close_generic_candidate_edges(
@@ -689,12 +701,7 @@ def _close_generic_candidate_edges(
         caller_vector = tuple(TypeVarType(name) for name in caller_signature.type_params)
         type_args = tuple(engine.zonk(arg) for arg in edge.type_args)
         if len(type_args) != len(caller_vector) or type_args != caller_vector:
-            raise AglTypeError(
-                f"Cannot infer return type of function '{caller.name}': recursive call to "
-                f"'{callee.name}' changes its generic type arguments. Add a return type "
-                "annotation.",
-                span=edge.span,
-            )
+            raise non_uniform_recursion_error(caller.name, callee.name, edge.span)
 
     for edge in session.generic_edges:
         callee, callee_result, callee_signature = functions[edge.callee_declaration_id]
