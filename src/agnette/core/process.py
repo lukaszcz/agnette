@@ -21,6 +21,7 @@ from types import FrameType
 from typing import IO, NoReturn, TextIO
 
 from agnette.core import dry_run
+from agnette.core.cleanup import cleanup_on_failure
 
 
 def _write_stream(stream: TextIO, data: str) -> None:
@@ -38,7 +39,10 @@ def exit_with_output(returncode: int, stdout: str = "", stderr: str = "") -> Non
 
 
 def terminate_process(process: subprocess.Popen[bytes]) -> None:
-    """Terminate *process*, escalating to SIGKILL if it does not exit promptly."""
+    """Terminate *process*, escalating to SIGKILL if it does not exit promptly.
+
+    An interrupt of the wait SIGKILLs it at once (generator-owned, see :mod:`core.signals`).
+    """
     if process.poll() is not None:
         return
 
@@ -47,14 +51,15 @@ def terminate_process(process: subprocess.Popen[bytes]) -> None:
     except ProcessLookupError:
         return
 
-    try:
-        process.wait(timeout=1)
-    except subprocess.TimeoutExpired:
+    with cleanup_on_failure(process.kill, label="process kill"):
         try:
-            process.kill()
-        except ProcessLookupError:
-            return
-        process.wait()
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                return
+            process.wait()
 
 
 def kill_group(pgid: int, number: int = signal.SIGKILL) -> bool:
@@ -67,11 +72,20 @@ def kill_group(pgid: int, number: int = signal.SIGKILL) -> bool:
 
 
 def kill_process_group(process: subprocess.Popen[bytes]) -> None:
-    """Tear down *process* and every other member of its process group."""
+    """Tear down *process* and every other member of its process group.
+
+    An interrupt meanwhile SIGKILLs the group at once (generator-owned, see
+    :mod:`core.signals`).
+    """
     group = process.pid
     if not kill_group(group, signal.SIGTERM):
         return
+    with cleanup_on_failure(partial(kill_group, group), label="process group kill"):
+        _await_process_group(process, group)
 
+
+def _await_process_group(process: subprocess.Popen[bytes], group: int) -> None:
+    """Await *process* after its group's SIGTERM, then SIGKILL the group's stragglers."""
     if process.poll() is not None:
         # The main process already exited, but other members of its process
         # group may still be alive.  Give them a brief moment to tear down
@@ -348,8 +362,8 @@ def _drain_process_streams(
 
 
 @contextlib.contextmanager
-def _defer_interrupts() -> Iterator[None]:
-    """Deliver Python termination handlers after child ownership is established.
+def deferred_interrupts() -> Iterator[None]:
+    """Deliver Python termination handlers after the block, e.g. once a child has its owner.
 
     Caught handlers reset on exec, so children retain their ordinary signal
     behavior. Blocking signals across Popen would also block them in the child.
@@ -533,7 +547,7 @@ def _running_process(
     readers: list[threading.Thread] = []
     stdin_writer: threading.Thread | None = None
     try:
-        with _defer_interrupts():
+        with deferred_interrupts():
             process, readers, stream_queue, stdin_writer = _start_process_with_readers(
                 cmd,
                 cwd=cwd,

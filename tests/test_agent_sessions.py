@@ -56,7 +56,7 @@ class FakeBackend:
     reset_calls: int = 0
     names: list[str] = field(default_factory=list)
     close_calls: int = 0
-    close_error: Exception | None = None
+    close_error: BaseException | None = None
     release_calls: int = 0
 
     @property
@@ -407,6 +407,19 @@ def test_close_all_closes_live_backends_once_and_is_safe_to_repeat() -> None:
     assert factory.backends[0].close_calls == 1
     assert factory.backends[1].close_calls == 1
     _assert_error("ask", lambda: service.ask(second, SessionAskRequest(prompt="nope")))
+
+
+def test_an_interrupt_of_close_all_propagates_once_every_session_is_closed() -> None:
+    service, factory = _service()
+    handles = [service.open(object(), SessionTransport.CLI, env={}) for _ in range(3)]
+    factory.backends[0].close_error = KeyboardInterrupt()
+    factory.backends[1].close_error = RuntimeError("busy")
+
+    with pytest.raises(KeyboardInterrupt):
+        service.close_all()
+
+    assert [backend.close_calls for backend in factory.backends] == [1, 1, 1]
+    _assert_error("ask", lambda: service.ask(handles[2], SessionAskRequest(prompt="closed")))
 
 
 def test_close_all_attempts_every_session_and_leaves_failures_retryable() -> None:

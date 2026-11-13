@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import threading
 import time
 from collections.abc import Iterator
@@ -175,6 +176,25 @@ def test_a_prune_does_not_block_the_writer(cache: Path, monkeypatch: pytest.Monk
     assert not release.is_set()
     release.set()
     _settle()
+
+
+def test_the_prune_takes_no_signal(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A signal it took would run a handler in the main thread even where that holds them."""
+    masks: list[set[signal.Signals]] = []
+    real_scandir = os.scandir
+
+    def scandir(path: Path) -> Iterator[os.DirEntry[str]]:
+        masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, []))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    _store(b"entry")
+    _settle()
+
+    assert masks
+    assert all({signal.SIGINT, signal.SIGTERM, signal.SIGUSR1} <= mask for mask in masks)
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == held
 
 
 def test_an_interrupted_prune_is_retried(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:

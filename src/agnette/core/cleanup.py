@@ -8,7 +8,7 @@ from typing import cast
 
 
 @contextmanager
-def cleanup_on_failure(cleanup: Callable[[], None], *, label: str) -> Generator[None]:
+def cleanup_on_failure(cleanup: Callable[[], object], *, label: str) -> Generator[None]:
     """Run *cleanup* only if the body raises, without replacing that exception.
 
     A cleanup failure is attached to the active exception as a note.

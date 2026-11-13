@@ -7,16 +7,17 @@ caller's stack: every path ends in ``os._exit`` or a re-raised signal.
 A child delivers one framed record on a private pipe (tag, length, body), so a truncated
 record is detectable; a complete record wins over the exit status. A child closes its pipe
 only by exiting, so EOF is followed by a reaping. Waiting drains the pipes of all attached
-children, so a child blocked on a full pipe never stalls behind another wait. Signals are
-held only around short critical sections, never across a blocking wait: an interrupt then
-propagates promptly. All of them are held where a descriptor or child changes owner (the fork
-and attach, a pipe close); terminating ones around a chunk read, the reaping, detach, the final
-kill. Completion predicates avoid generators: short-circuit finalization can swallow
-signal-handler exceptions.
+children, so a child blocked on a full pipe never stalls behind another wait. Every signal is
+held wherever a descriptor or child changes owner (the fork and attach, detach, the final kill)
+and throughout a wait but for its blocking calls (:func:`signal_wakeup`): an interrupt then
+propagates promptly, from a blocking call only, and never parts a read from its chunk or a
+reaping from its status. Completion predicates avoid generators: short-circuit finalization
+can swallow signal-handler exceptions.
 
 *Lifetime.* Terminating processes sends SIGTERM to each child and its group, keeps draining
 and reaping until one shared deadline, then SIGKILLs the stragglers; an interrupt meanwhile
-SIGKILLs at once. Process groups remain targets after their leaders are reaped.
+SIGKILLs at once. That kill is owned by a generator, so it runs even if CPython skips the
+terminating frame's handlers. Process groups remain targets after their leaders are reaped.
 :meth:`ProcessHost.scope` terminates the processes forked inside it when
 left by an exception, and :meth:`ProcessHost.end` settles or terminates all of them. A child
 tears down the same way before it exits, with half its parent's grace period, so it ends its
@@ -57,7 +58,13 @@ from agnette.agl.runtime.process_records import (
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 from agnette.core.fs import write_all
 from agnette.core.process import kill_group
-from agnette.core.signals import ALL_SIGNALS, SignalMask, held_signals, signal_wakeup
+from agnette.core.signals import (
+    ALL_SIGNALS,
+    SignalMask,
+    SignalWakeup,
+    held_signals,
+    signal_wakeup,
+)
 
 __all__ = [
     "ChildResult",
@@ -77,7 +84,7 @@ __all__ = [
 _READ_CHUNK = 1 << 16
 # A child that fails outside its callable (a hook, the record write) exits with this status.
 _UNEXPECTED_EXIT = 70
-# Held across a reaping, so no interrupt runs a handler while the state is torn.
+# A child's handlers for these end it as interrupted.
 _TERMINATING = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # Seconds between SIGTERM and SIGKILL when terminating processes.
 TERMINATION_GRACE = 10.0
@@ -242,14 +249,10 @@ def _group_exists(entry: _Entry) -> bool:
 
 
 def _close_pipe(entry: _Entry) -> None:
-    """Close *entry*'s pipe once; signals are held, so no handler parts the mark and the close.
-
-    A handler can run between any two lines under monitoring (e.g. inside coverage's callbacks).
-    """
-    with held_signals(ALL_SIGNALS):
-        fd, entry.fd = entry.fd, -1
-        if fd >= 0:
-            os.close(fd)
+    """Close *entry*'s pipe once; callers hold every signal, so no handler parts the steps."""
+    fd, entry.fd = entry.fd, -1
+    if fd >= 0:
+        os.close(fd)
 
 
 def _problem(outcome: Outcome) -> str | None:
@@ -396,7 +399,7 @@ class ProcessHost:
             run_cleanup_steps([hooks.parent for hooks in prepared])
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
         except BaseException as exc:
-            with held_signals(_TERMINATING):
+            with held_signals(ALL_SIGNALS):
                 self._destroy(entry)
             if isinstance(exc, Exception):
                 raise ProcessHostError(f"cannot fork: {exc}") from exc
@@ -608,7 +611,7 @@ class ProcessHost:
         self._reap_detached()
         entry = self._entry(id)
         # Held, so that an interrupt cannot leave the child or its pipe unreleased.
-        with held_signals(_TERMINATING):
+        with held_signals(ALL_SIGNALS):
             if not entry.done:
                 self._detached.append(entry.pid)
             _close_pipe(entry)
@@ -702,28 +705,24 @@ class ProcessHost:
         SIGTERM goes to them and their groups; the pipes of all attached processes are drained and
         finished ones reaped until the grace period is over, then SIGKILL goes to the
         groups of the stragglers. Any exception meanwhile (an interrupt) skips the wait:
-        the remaining ones are killed and reaped, and it propagates.
+        the remaining ones are killed and reaped, and it propagates. The kill is owned by a
+        generator: it runs even when CPython skips this frame's handlers.
         """
-        targets = [entry for entry in entries if not entry.done or _group_exists(entry)]
-
-        done = self._all_done(targets, groups=True)
-
-        try:
+        with cleanup_on_failure(functools.partial(self._kill, entries), label="process kill"):
+            targets = [entry for entry in entries if not entry.done or _group_exists(entry)]
+            done = self._all_done(targets, groups=True)
             for entry in targets:
                 _signal(entry, signal.SIGTERM)
             self._pump(done, time.monotonic() + self._grace)
-        except BaseException:
-            self._kill(targets)
-            raise
         if not done():
             self._kill(targets)
 
     def _kill(self, targets: Sequence[_Entry]) -> None:
         """SIGKILL pending groups and unreaped children, then reap the children.
 
-        Signals are held: SIGKILL ends the wait, and a pending interrupt then propagates.
+        Every signal is held: SIGKILL ends the wait, and a pending interrupt then propagates.
         """
-        with held_signals(_TERMINATING):
+        with held_signals(ALL_SIGNALS):
             for entry in targets:
                 _signal(entry)
             self._pump(self._all_done(targets))
@@ -740,22 +739,23 @@ class ProcessHost:
         With a *deadline* (``time.monotonic`` seconds), it also returns when that has passed.
         Bounded polls recheck groups whose members have no attached outcome pipe.
 
-        A signal wakes the blocking poll (see :func:`signal_wakeup`), so a Python handler
-        that raises interrupts the wait at once. The wakeup lasts only for this call, never
-        across a fork.
+        Signals are taken only in the wait's blocking calls (see :func:`signal_wakeup`), where
+        any of them wakes it, so a Python handler that raises interrupts the wait at once and
+        never parts a read from its chunk. The wakeup lasts only for this call, never across a
+        fork.
         """
-        entries = list(self._entries.values())
-        for entry in entries:
-            if not entry.done and entry.fd < 0:
-                # At EOF, but an interrupt cut its reaping short.
-                self._reap(entry)
         if done():
             return
-        running = {entry.fd: entry for entry in entries if not entry.done}
-        poller = select.poll()
-        for fd in running:
-            poller.register(fd, select.POLLIN)
         with signal_wakeup() as wakeup:
+            entries = list(self._entries.values())
+            for entry in entries:
+                if not entry.done and entry.fd < 0:
+                    # At EOF, but an interrupt cut its reaping short.
+                    self._reap(entry, wakeup)
+            running = {entry.fd: entry for entry in entries if not entry.done}
+            poller = select.poll()
+            for fd in running:
+                poller.register(fd, select.POLLIN)
             while not done() and (deadline is None or time.monotonic() < deadline):
                 poll_deadline = deadline
                 if deadline is not None:
@@ -763,31 +763,27 @@ class ProcessHost:
                 ready = wakeup.poll(poller, poll_deadline)
                 for fd in ready or ():
                     entry = running[fd]
-                    # Held, so that an interrupt cannot drop a chunk already read.
-                    with held_signals(_TERMINATING):
-                        chunk = os.read(fd, _READ_CHUNK)
-                        if chunk:
-                            entry.buffer += chunk
-                    if not chunk:
+                    chunk = os.read(fd, _READ_CHUNK)
+                    if chunk:
+                        entry.buffer += chunk
+                    else:
                         poller.unregister(fd)
                         del running[fd]
-                        self._reap(entry)
+                        self._reap(entry, wakeup)
 
     @staticmethod
-    def _reap(entry: _Entry) -> None:
+    def _reap(entry: _Entry, wakeup: SignalWakeup) -> None:
         """Reap *entry*'s child at EOF (the child closes its pipe only by exiting).
 
-        The wait for the exit is interruptible and consumes no status. Termination signals
-        are held from the reaping until the result is stored, so an interrupt cannot lose
-        the status. An interrupt before it leaves the entry completable.
+        Only the wait for the exit, which consumes no status, takes signals; an interrupt
+        there leaves the entry completable.
         """
         _close_pipe(entry)
-        os.waitid(os.P_PID, entry.pid, os.WEXITED | os.WNOWAIT)
-        with held_signals(_TERMINATING):
-            _, status = os.waitpid(entry.pid, 0)
-            entry.result = classify(entry.buffer, status)
-            entry.buffer.clear()
-            _group_exists(entry)
+        wakeup.unheld(functools.partial(os.waitid, os.P_PID, entry.pid, os.WEXITED | os.WNOWAIT))
+        _, status = os.waitpid(entry.pid, 0)
+        entry.result = classify(entry.buffer, status)
+        entry.buffer.clear()
+        _group_exists(entry)
 
     def _reap_detached(self) -> None:
         """Reap detached children that have exited; forget those already gone."""

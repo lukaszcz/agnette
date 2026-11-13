@@ -1,14 +1,22 @@
-"""Signal primitives: race-free interruptible polls and held-signal critical sections."""
+"""Signal primitives: waits that take signals only while blocked, and held-signal sections.
+
+A handler that raises can skip cleanup: between any two bytecodes, and under ``sys.monitoring``
+(e.g. branch coverage) CPython even unwinds the frame of a branch whose callback ran the handler
+without running that frame's ``finally`` blocks or class ``__exit__``. Code that changes the
+owner of an OS resource therefore runs with every signal held, and cleanup that must survive a
+skipped frame is owned by a generator, which finalization still runs.
+"""
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import select
 import signal
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
 __all__ = ["ALL_SIGNALS", "SignalMask", "SignalWakeup", "held_signals", "signal_wakeup"]
@@ -35,21 +43,26 @@ def held_signals(numbers: Iterable[signal.Signals]) -> Iterator[SignalMask]:
 
 
 class SignalWakeup:
-    """Makes a blocking ``poll`` return on any signal, even one that arrives just before it.
+    """A wait's signal discipline: every signal is held except inside :meth:`unheld` calls.
 
-    Python runs signal handlers only between bytecodes, so a signal landing after the last
-    check but before ``poll`` enters the kernel would leave ``poll`` blocked, handler pending.
-    The signal's C handler also writes to a self-pipe (``signal.set_wakeup_fd``); :meth:`poll`
-    also waits on :attr:`fd`, so such a poll returns, after which Python-level handlers run (a
+    A raising handler therefore raises only from a blocking call, and the rest of the wait
+    (reads, reaping, releases) is atomic, as long as no other thread takes the signal (the mask
+    is per thread; Python runs every handler in the main thread).
+
+    Python runs signal handlers only between bytecodes, so a signal landing after the unhold
+    but before ``poll`` enters the kernel would leave ``poll`` blocked, handler pending. The
+    signal's C handler also writes to a self-pipe (``signal.set_wakeup_fd``); :meth:`poll` also
+    waits on :attr:`fd`, so such a poll returns, after which Python-level handlers run (a
     raising one propagates). A handler that does not raise leaves the wait to resume.
 
     Bytes the pipe receives are forwarded to the wakeup fd that was installed before (e.g.
     an event loop's). Only the main thread can install a wakeup fd: elsewhere :attr:`fd` is
-    ``None`` and the poll behaves as without it. Installed only by :func:`signal_wakeup`.
+    ``None`` and the poll behaves as without it. Made only by :func:`signal_wakeup`.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, unheld: SignalMask) -> None:
         self.fd: int | None = None
+        self._unheld = unheld
         self._write_fd = -1
         self._previous = -1
 
@@ -65,21 +78,7 @@ class SignalWakeup:
             raise
 
     def _uninstall(self) -> None:
-        """Restore the previous wakeup fd, forward what is left, and close the pipe.
-
-        Signals are held, so no handler runs between the steps and leaks the pipe; if a
-        handler raises as they are held, the steps run unheld.
-        """
-        if self.fd is None:
-            return
-        try:
-            with held_signals(ALL_SIGNALS):
-                self._release()
-        finally:
-            self._release()
-
-    def _release(self) -> None:
-        """The steps of :meth:`_uninstall`; a no-op once done."""
+        """Restore the previous wakeup fd, forward what is left, and close the pipe."""
         if self.fd is None:
             return
         try:
@@ -87,6 +86,17 @@ class SignalWakeup:
             self._drain()
         finally:
             self._close()
+
+    def unheld[R](self, call: Callable[[], R]) -> R:
+        """Run the blocking *call* with the signals the wait holds unheld; held again after.
+
+        Branch-free, so no monitoring callback can unwind it past the re-hold.
+        """
+        try:
+            signal.pthread_sigmask(signal.SIG_SETMASK, self._unheld)
+            return call()
+        finally:
+            signal.pthread_sigmask(signal.SIG_BLOCK, ALL_SIGNALS)
 
     def poll(self, poller: select.poll, deadline: float | None = None) -> list[int] | None:
         """Poll *poller* and the pipe until *deadline* (``time.monotonic``, ``None``: none).
@@ -102,7 +112,8 @@ class SignalWakeup:
             timeout = math.ceil(remaining * 1000)
         if self.fd is not None:
             poller.register(self.fd, select.POLLIN)
-        return [fd for fd, _ in poller.poll(timeout) if not self._consume(fd)]
+        polled = self.unheld(functools.partial(poller.poll, timeout))
+        return [fd for fd, _ in polled if not self._consume(fd)]
 
     def _consume(self, fd: int) -> bool:
         """Drain the pipe if *fd* is it; whether it was."""
@@ -136,21 +147,17 @@ class SignalWakeup:
 
 @contextmanager
 def signal_wakeup() -> Iterator[SignalWakeup]:
-    """Install a :class:`SignalWakeup` for the block, the main thread's only; release it after.
+    """Hold every signal for the block but inside its :class:`SignalWakeup`'s blocking calls.
 
+    The block's own code, the wakeup's release included, is atomic: no handler runs in it.
     Nothing persists past the block, so enter it only after any ``os.fork``; a forked child
-    must enter its own. The generator owns the pipe from its creation, so finalizing it
-    releases the pipe even when the block's frame skips its exit: CPython does so for an
-    exception raised by a branch-monitoring callback, as by a signal handler that runs inside
-    branch coverage's.
+    must enter its own. The wakeup pipe is installed in the main thread only.
     """
-    wakeup = SignalWakeup()
-    if threading.current_thread() is not threading.main_thread():
-        yield wakeup
-        return
-    try:
-        with held_signals(ALL_SIGNALS):
+    with held_signals(ALL_SIGNALS) as unheld:
+        wakeup = SignalWakeup(unheld)
+        if threading.current_thread() is threading.main_thread():
             wakeup._install()
-        yield wakeup
-    finally:
-        wakeup._uninstall()
+        try:
+            yield wakeup
+        finally:
+            wakeup._uninstall()

@@ -42,6 +42,7 @@ from agnette.agent.session.service import AglSessionHost, SessionService
 from agnette.agent.spec import AgentCommand, AgentPi
 from agnette.agl import artifact_storage
 from agnette.agl.modules.ids import ENTRY_ID
+from agnette.agl.runtime import processes
 from agnette.agl.runtime.externs import ExternRegistry, ExternRuntimeState
 from agnette.agl.runtime.fork_participants import (
     CompanionStateParticipant,
@@ -1920,9 +1921,10 @@ def test_a_signal_arriving_as_a_child_leaves_never_unwinds_into_the_callers_stac
     assert report == {"outcome": expected(int(number)), "marker": "x"}
 
 
-def _interrupt_between_read_and_append(workdir: Path) -> list[Any]:
+def _interrupt_between_read_and_append(workdir: Path, number: int) -> list[Any]:
+    _interrupt_on_usr1()
     real = os.read
-    interrupts = [signal.SIGINT]
+    interrupts = [number]
 
     def read(fd: int, size: int) -> bytes:
         data = real(fd, size)
@@ -1940,8 +1942,14 @@ def _interrupt_between_read_and_append(workdir: Path) -> list[Any]:
         return [_show(host.outcome(info.id)), len(interrupts)]
 
 
-def test_an_interrupt_right_after_a_read_does_not_lose_the_chunk(tmp_path: Path) -> None:
-    report = run_callable(_interrupt_between_read_and_append, tmp_path, timeout=RUN_TIMEOUT).value
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGUSR1])
+def test_an_interrupt_right_after_a_read_does_not_lose_the_chunk(
+    tmp_path: Path, number: signal.Signals
+) -> None:
+    # SIGUSR1's handler raises too: not only terminating signals may interrupt.
+    report = run_callable(
+        _interrupt_between_read_and_append, tmp_path, {"number": int(number)}, timeout=RUN_TIMEOUT
+    ).value
 
     assert report == [["D", "done"], 0]
 
@@ -2437,6 +2445,47 @@ def test_an_interrupt_during_termination_kills_the_remaining_processes_at_once(
         "reaped": True,
         "outcome": ["E", None, signal.SIGKILL],
     }
+
+
+def _termination_cut_short_by_a_jump_monitor(workdir: Path) -> dict[str, Any]:
+    ready, gate = _Gate(), _Gate()
+    sent: list[int] = []
+    real_kill_group = processes.kill_group
+
+    def kill_group(group: int, number: int) -> bool:
+        sent.append(number)
+        return real_kill_group(group, number)
+
+    def jumped(code: object, offset: int, destination: int) -> None:
+        # The SIGTERM loop's jump back, once the stubborn child has its SIGTERM.
+        if sent == [signal.SIGTERM]:
+            sent.append(0)
+            raise KeyboardInterrupt
+
+    with _host(grace=600.0) as host:
+        stubborn = host.fork(_stubborn(ready, gate), ())
+        ready.wait()
+        with (
+            mock.patch.object(processes, "kill_group", kill_group),
+            monitoring(ProcessHost._terminate.__code__, {sys.monitoring.events.JUMP: jumped}),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            host.terminate(stubborn.id)
+        reaped = _is_reaped(stubborn.pid)
+        # Only an orphaned child gets this far; it then delivers.
+        gate.open()
+        return {"reaped": reaped, "outcome": _show(host.outcome(stubborn.id))}
+
+
+def test_a_termination_unwound_by_a_jump_monitor_still_kills_the_children(
+    tmp_path: Path,
+) -> None:
+    """CPython skips the terminating frame's handlers for an exception from a jump callback."""
+    report = run_callable(
+        _termination_cut_short_by_a_jump_monitor, tmp_path, timeout=RUN_TIMEOUT
+    ).value
+
+    assert report == {"reaped": True, "outcome": ["E", None, signal.SIGKILL]}
 
 
 def _interrupt_in_completion_predicate(workdir: Path, how: str) -> dict[str, Any]:

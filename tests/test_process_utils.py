@@ -302,6 +302,27 @@ class TestTerminateProcess:
         terminate_process(cast(subprocess.Popen[bytes], fake))
         assert fake._killed
 
+    def test_an_interrupted_wait_kills_the_process_at_once(self) -> None:
+        class FakeProcess:
+            killed = False
+
+            def poll(self) -> int | None:
+                return None
+
+            def terminate(self) -> None:
+                pass
+
+            def wait(self, timeout: float | None = None) -> int:
+                raise KeyboardInterrupt
+
+            def kill(self) -> None:
+                self.killed = True
+
+        fake = FakeProcess()
+        with pytest.raises(KeyboardInterrupt):
+            terminate_process(cast(subprocess.Popen[bytes], fake))
+        assert fake.killed
+
     def test_handles_process_lookup_error_on_terminate(self) -> None:
         class FakeProcess:
             def poll(self) -> int | None:
@@ -429,6 +450,26 @@ class TestKillProcessGroup:
 
         assert signal.SIGTERM in signals_sent
         assert signal.SIGKILL in signals_sent
+
+    def test_an_interrupted_wait_kills_the_group_at_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        signals_sent: list[signal.Signals] = []
+
+        class FakeProcess:
+            pid = 99999
+
+            def poll(self) -> int | None:
+                return None
+
+            def wait(self, timeout: float | None = None) -> int:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(os, "killpg", lambda pgid, sig: signals_sent.append(sig))
+        with pytest.raises(KeyboardInterrupt):
+            kill_process_group(cast(subprocess.Popen[bytes], FakeProcess()))
+
+        assert signals_sent == [signal.SIGTERM, signal.SIGKILL]
 
     def test_handles_process_lookup_error_on_sigkill(self, monkeypatch: pytest.MonkeyPatch) -> None:
         call_count = 0

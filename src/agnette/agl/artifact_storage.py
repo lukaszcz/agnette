@@ -5,7 +5,7 @@ identity by compiler digest plus that key and an optional validator, and
 reads/writes payloads atomically. Reclaims unused entries on a background
 thread, so a prune never delays compilation; :func:`finish_prune` awaits it, as
 a fork must. Shared by the AgL disk caches;
-imports no other Agnette modules.
+imports no other Agnette module but :mod:`agnette.core.signals`.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ from contextlib import suppress
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+
+from agnette.core.signals import ALL_SIGNALS, held_signals
 
 _COMPILER_DIGEST: bytes | None = None
 _PRUNE_SCHEDULED = False
@@ -108,7 +110,9 @@ def _schedule_prune(directory: Path) -> None:
     thread = threading.Thread(
         target=_prune, args=(directory,), name=_PRUNE_THREAD_NAME, daemon=True
     )
-    with suppress(RuntimeError):
+    # It inherits the held mask: signals reach only the main thread, so none bypasses a
+    # section that holds them there (see :mod:`agnette.core.signals`).
+    with suppress(RuntimeError), held_signals(ALL_SIGNALS):
         thread.start()
         _PRUNE_THREAD = thread
 

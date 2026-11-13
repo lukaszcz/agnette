@@ -21,9 +21,15 @@ def trip_signal_off_thread(number: signal.Signals) -> None:
     """Deliver *number* to a helper thread, which has finished when this returns.
 
     Python's C-level handler runs there (and writes the wakeup fd) while the main thread's
-    blocking system call is not interrupted: the signal "arrived just before the call".
+    blocking system call is not interrupted: the signal "arrived just before the call". The
+    thread takes it even when it inherits a mask that holds it.
     """
-    thread = threading.Thread(target=lambda: signal.pthread_kill(threading.get_ident(), number))
+
+    def deliver() -> None:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, [number])
+        signal.pthread_kill(threading.get_ident(), number)
+
+    thread = threading.Thread(target=deliver)
     thread.start()
     thread.join()
 

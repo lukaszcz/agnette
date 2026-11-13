@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import functools
 import json
 import os
 import select
@@ -36,8 +37,9 @@ from agnette.agent.transport import (
     AgentTransportFailureCause,
     stderr_tail,
 )
-from agnette.core.process import CapturedOutput, stop_process
-from agnette.core.signals import SignalWakeup, signal_wakeup
+from agnette.core.cleanup import cleanup_on_failure
+from agnette.core.process import CapturedOutput, deferred_interrupts, stop_process
+from agnette.core.signals import ALL_SIGNALS, SignalWakeup, held_signals, signal_wakeup
 from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError
 from agnette.sandbox.prepare import sandbox_run_for
 from agnette.sandbox.profile import profile_name
@@ -305,11 +307,14 @@ class PiRpcSessionBackend(SandboxFixture):
         )
 
     def close(self) -> None:
-        """Terminate the child process; repeated closes are harmless."""
+        """Terminate the child process; repeated closes are harmless.
+
+        The child is dropped only once terminated, so a close cut short is retried.
+        """
         child = self._child
-        self._child = None
         if child is not None:
             _terminate(child)
+            self._child = None
 
     def release_inherited(self) -> None:
         """Close this process's pipe copies of a process that another process owns.
@@ -318,10 +323,10 @@ class PiRpcSessionBackend(SandboxFixture):
         about a pid this process does not own.
         """
         child = self._child
-        self._child = None
         if child is not None:
             child.process.returncode = 0
             _close_pipes(child)
+            self._child = None
 
     def _write(
         self,
@@ -721,6 +726,11 @@ def _spawn(
     operation: str,
     settings: BackendSettings,
 ) -> _RpcChild:
+    """Start Pi; a start cut short terminates the child and releases its pipes at once.
+
+    Termination handlers are deferred from ``Popen`` until a generator owns the child, so no
+    interrupt leaves it to garbage collection.
+    """
     env = settings.env
     sandbox_run = sandbox_run_for(settings.sandbox, settings.get_sandbox_context)
     prepared: PreparedSandboxCommand | None = None
@@ -732,61 +742,93 @@ def _spawn(
         except (SandboxUnavailableError, SandboxSettingsError, FileNotFoundError) as exc:
             raise SessionHostError(f"could not start Pi RPC session: {exc}", operation) from exc
         argv = prepared.argv
-    try:
-        process: subprocess.Popen[bytes] = subprocess.Popen(
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=False,
-            bufsize=0,
-            start_new_session=True,
-            env=prepared.env if prepared is not None else env,
-            cwd=prepared.cwd if prepared is not None else None,
-        )
-    except (OSError, ValueError) as exc:
-        if prepared is not None:
-            prepared.close()
-        raise SessionHostError(f"could not start Pi RPC session: {exc}", operation) from exc
-    stdout = cast(IO[bytes], process.stdout)
-    stderr = cast(IO[bytes], process.stderr)
-    for pipe in (process.stdin, stdout, stderr):
-        os.set_blocking(cast(IO[bytes], pipe).fileno(), False)
-    return _RpcChild(
-        process, agent, argv, prepared=prepared, stdout_stream=stdout, stderr_stream=stderr
-    )
+    started: list[_RpcChild] = []
+    with cleanup_on_failure(
+        functools.partial(_abandon_start, started, prepared), label="Pi RPC start"
+    ):
+        with deferred_interrupts():
+            try:
+                process: subprocess.Popen[bytes] = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=False,
+                    bufsize=0,
+                    start_new_session=True,
+                    env=prepared.env if prepared is not None else env,
+                    cwd=prepared.cwd if prepared is not None else None,
+                )
+            except (OSError, ValueError) as exc:
+                raise SessionHostError(f"could not start Pi RPC session: {exc}", operation) from exc
+            stdout = cast(IO[bytes], process.stdout)
+            stderr = cast(IO[bytes], process.stderr)
+            started.append(
+                _RpcChild(
+                    process,
+                    agent,
+                    argv,
+                    prepared=prepared,
+                    stdout_stream=stdout,
+                    stderr_stream=stderr,
+                )
+            )
+        for pipe in (process.stdin, stdout, stderr):
+            os.set_blocking(cast(IO[bytes], pipe).fileno(), False)
+    return started[0]
+
+
+def _abandon_start(started: list[_RpcChild], prepared: PreparedSandboxCommand | None) -> None:
+    """Terminate the child of a failed start, if any; else release the prepared command."""
+    if started:
+        _terminate(started[0])
+    elif prepared is not None:
+        prepared.close()
 
 
 def _close_pipes(child: _RpcChild) -> None:
-    """Close all of *child*'s pipes, ignoring those already broken."""
-    for close in (child.stdin.close, child.close_stderr, child.close_stdout):
-        with suppress(OSError):
-            close()
+    """Close all of *child*'s pipes, ignoring those already broken; every signal is held."""
+    with held_signals(ALL_SIGNALS):
+        for close in (child.stdin.close, child.close_stderr, child.close_stdout):
+            with suppress(OSError):
+                close()
 
 
 def _terminate(child: _RpcChild) -> None:
+    """Stop *child*'s process, then release its sandbox and pipes with every signal held.
+
+    The release runs even if the stop raises (e.g. a cleanup command whose binary is missing,
+    or a second interrupt). Branch-free, so no monitoring callback can unwind it past the
+    release.
+    """
+    try:
+        _stop(child)
+    finally:
+        with held_signals(ALL_SIGNALS):
+            _release(child)
+
+
+def _stop(child: _RpcChild) -> None:
     with suppress(OSError):
         child.stdin.close()
     prepared = child.prepared
+    stop_process(
+        child.process,
+        isolate_process_group=True,
+        interrupt_cleanup_cmd=prepared.interrupt_cleanup_cmd if prepared is not None else None,
+        cwd=prepared.cwd if prepared is not None else None,
+        env=prepared.env if prepared is not None else None,
+    )
+
+
+def _release(child: _RpcChild) -> None:
+    """Release the stopped *child*'s sandbox and pipes, keeping its last diagnostics."""
     try:
-        stop_process(
-            child.process,
-            isolate_process_group=True,
-            interrupt_cleanup_cmd=prepared.interrupt_cleanup_cmd if prepared is not None else None,
-            cwd=prepared.cwd if prepared is not None else None,
-            env=prepared.env if prepared is not None else None,
-        )
+        if child.prepared is not None:
+            child.prepared.close()
+        _drain_stderr(child)
     finally:
-        # ``stop_process`` can itself raise (e.g. a cleanup command whose
-        # binary is missing); the sandbox's tracked artifacts and pipes
-        # must still be released rather than leaked.
-        if prepared is not None:
-            prepared.close()
-        try:
-            # The process is dead: keep its last diagnostics for the error report.
-            _drain_stderr(child)
-        finally:
-            _close_pipes(child)
+        _close_pipes(child)
 
 
 def _validate_response(event: dict[str, object]) -> None:

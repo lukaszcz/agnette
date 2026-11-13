@@ -12,7 +12,12 @@ Subprocess work goes through `core/process.py`: terminal-inheriting and captured
 - Captured stdout can stream through a temporary file instead of a pipe for CLIs that cannot tolerate pipe backpressure.
 - Deliberate exceptions: the persistent Pi RPC child ([agents.md](agents.md)) and tmux's interactive terminal handoff.
 
-`core/signals.py` holds signal primitives: `signal_wakeup` installs a `SignalWakeup` that makes a blocking `poll` return on any signal, so a raising handler interrupts the wait at once; `held_signals` blocks signals around a critical section. Both are generator context managers: their cleanup also runs when the owning frame skips its exit (CPython does for an exception raised by a branch-monitoring callback, e.g. a handler run inside coverage's).
+`core/signals.py` holds signal primitives. CPython can unwind a frame without its `finally`/`__exit__` (an exception from a branch or jump monitoring callback, e.g. a handler run inside coverage's), so OS-resource cleanup follows one discipline:
+
+- `signal_wakeup` holds every signal for a wait except inside its `SignalWakeup`'s blocking calls (`unheld`), and wakes a blocking `poll` on any signal; a raising handler thus interrupts only a blocking call, never the wait's own bookkeeping.
+- `held_signals(ALL_SIGNALS)` covers every ownership change (pipe close, release, attach); `deferred_interrupts` (`core/process.py`) covers `Popen` until its child has an owner, since exec must not inherit a mask.
+- Cleanup that must survive a skipped frame is generator-owned (`core/cleanup.py`'s `cleanup_on_failure`, the context managers above); an interrupted termination wait SIGKILLs at once.
+- Masks are per-thread: the artifact prune thread starts holding every signal, so it takes none the main thread holds.
 
 ## Environment Handling
 
@@ -41,7 +46,7 @@ Package companions run in AgM's own interpreter. `core/pyenv.py` classifies PEP 
 ## Code Entry Points
 
 - `src/agnette/core/process.py`, `env.py` — subprocess execution and cleanup registration; environment handling.
-- `src/agnette/core/signals.py` — signal-wakeup for blocking polls, held-signal sections.
+- `src/agnette/core/signals.py` — held-signal waits and sections; `core/cleanup.py` — failure-only cleanup.
 - `src/agnette/core/fs.py`, `toml.py`, `dotenv.py`, `path.py` — dry-run-aware filesystem, TOML, dotenv writing, path helpers.
 - `src/agnette/core/http.py` — the HTTP transport seam; `pyenv.py` — interpreter requirements.
 - `src/agnette/core/dry_run.py`, `cleanup.py`, `log.py` — dry-run state, error-preserving cleanup, logging.

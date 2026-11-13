@@ -663,8 +663,13 @@ class SessionService:
         self._close_every_entry("failed to close one or more agent sessions", discard=False)
 
     def _close_every_entry(self, message: str, *, discard: bool) -> None:
-        """Close every open entry, reporting all failures once the sweep finishes."""
+        """Close every open entry, reporting all failures once the sweep finishes.
+
+        An interrupt also waits for the sweep, so that no other session's child is left
+        running; the first one then propagates instead of the failures.
+        """
         failures: list[Exception] = []
+        interrupts: list[BaseException] = []
         for handle, entry in tuple(self._entries.items()):
             if not entry.closed and not entry.inherited:
                 try:
@@ -672,8 +677,13 @@ class SessionService:
                 except Exception as error:
                     failures.append(error)
                     continue
+                except BaseException as interrupt:
+                    interrupts.append(interrupt)
+                    continue
             if discard:
                 self._entries.pop(handle, None)
+        if interrupts:
+            raise interrupts[0]
         if failures:
             raise ExceptionGroup(message, failures)
 

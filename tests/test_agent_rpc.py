@@ -36,8 +36,8 @@ from tests._agl_helpers import (
     write_sandbox_home,
     write_transparent_sandbox_shims,
 )
-from tests._proc_helpers import reap_child
-from tests._signal_helpers import monitoring
+from tests._proc_helpers import open_fd_count, reap_child
+from tests._signal_helpers import monitoring, signal_handler
 
 _STUB = r"""#!{python}
 import fcntl, json, os, sys, time
@@ -564,6 +564,64 @@ def test_an_interrupt_from_a_branch_monitor_of_a_command_write_releases_its_wake
     assert signal.set_wakeup_fd(-1) == -1
     assert_exited(pid)
     backend.close()
+
+
+def _interrupt(number: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def test_an_interrupt_as_pi_starts_releases_its_child_and_pipes_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupt as ``Popen`` returns, before the session owns the child."""
+    RpcStub(tmp_path, monkeypatch)
+    pids: list[int] = []
+
+    def started(code: object, offset: int, result: object) -> None:
+        if not pids:
+            pids.append(sys._getframe(1).f_locals["self"].pid)
+            signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+
+    returned = {sys.monitoring.events.PY_RETURN: started}
+    fds = open_fd_count()
+    with (
+        signal_handler(signal.SIGINT, _interrupt),
+        monitoring(subprocess.Popen.__init__.__code__, returned),
+        pytest.raises(KeyboardInterrupt) as raised,
+    ):
+        open_backend()
+
+    # The traceback keeps the frames alive: nothing is left for garbage collection.
+    assert raised.value is not None
+    assert open_fd_count() == fds
+    assert_exited(pids[0])
+
+
+def test_an_interrupt_as_a_session_closes_still_closes_every_pipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = RpcStub(tmp_path, monkeypatch)
+    fds = open_fd_count()
+    backend = open_backend()
+    pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
+    sent: list[bool] = []
+
+    def called(code: object, offset: int, callable: object, argument: object) -> None:
+        if not sent:
+            sent.append(True)
+            signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+
+    closing = {sys.monitoring.events.CALL: called}
+    with (
+        signal_handler(signal.SIGINT, _interrupt),
+        monitoring(rpc._close_pipes.__code__, closing),
+        pytest.raises(KeyboardInterrupt) as raised,
+    ):
+        backend.close()
+
+    assert raised.value is not None
+    assert open_fd_count() == fds
+    assert_exited(pid)
 
 
 @pytest.mark.parametrize(

@@ -15,7 +15,7 @@ from unittest import mock
 
 import pytest
 
-from agnette.core.signals import held_signals, signal_wakeup
+from agnette.core.signals import SignalWakeup, held_signals, signal_wakeup
 from tests._proc_helpers import open_fd_count
 from tests._signal_helpers import monitoring, signal_handler, trip_signal_off_thread
 from tests._timeouts import fail_if_slow
@@ -177,14 +177,44 @@ def test_held_signals_are_released_if_a_handler_raises_as_they_are_blocked() -> 
     assert _USR1 not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
 
 
-def test_the_wakeup_pipe_is_released_if_a_handler_raises_as_signals_are_held_to_close_it() -> None:
+def test_the_wakeup_pipe_is_released_if_a_handler_raises_as_a_poll_holds_signals_again() -> None:
     fds = open_fd_count()
-    with _handler_raises_after_blocking(1), pytest.raises(KeyboardInterrupt), signal_wakeup():
-        pass
+    with (
+        _handler_raises_after_blocking(1),
+        pytest.raises(KeyboardInterrupt),
+        signal_wakeup() as wakeup,
+    ):
+        wakeup.poll(select.poll(), time.monotonic() + 0.001)
 
     assert signal.set_wakeup_fd(-1) == -1
     assert open_fd_count() == fds
     assert signal.SIGINT not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+
+
+def test_a_second_interrupt_as_the_wakeup_is_released_leaves_nothing_behind() -> None:
+    seen: list[int] = []
+
+    def interrupt(number: int, frame: object) -> None:
+        seen.append(number)
+        raise KeyboardInterrupt
+
+    def second_interrupt(code: object, offset: int) -> None:
+        if not seen:
+            signal.pthread_kill(threading.get_ident(), _USR1)
+
+    fds = open_fd_count()
+    start = {sys.monitoring.events.PY_START: second_interrupt}
+    with (
+        signal_handler(_USR1, interrupt),
+        monitoring(SignalWakeup._uninstall.__code__, start),
+        pytest.raises(KeyboardInterrupt),
+        signal_wakeup(),
+    ):
+        raise KeyboardInterrupt
+
+    assert seen == [_USR1]
+    assert signal.set_wakeup_fd(-1) == -1
+    assert open_fd_count() == fds
 
 
 def _poll_until_interrupted() -> None:
