@@ -1,0 +1,20 @@
+trait Left[A]
+  def left(self) -> text
+
+trait Right[A]
+  def right(self) -> text
+
+instance Left[int]
+  def left(self) = "l"
+
+instance Right[text]
+  def right(self) = "r"
+
+def Left::name(self) -> text = "left"
+
+def Right::name(self) -> text = "right"
+
+def first[T](xs: array[T]) -> T = xs[0]
+def empty[T]() -> array[T] = []
+
+def main() -> text = first(empty()).name()

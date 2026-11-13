@@ -1,0 +1,5 @@
+def Eq::same(self, other: Self) -> bool = self == other
+
+def main() -> bool =
+  let f = fn(x: int) => x
+  f.same(f)

@@ -1,0 +1,12 @@
+trait Show[A]
+  def show(self) -> text
+
+instance Show[int]
+  def show(self) = "i"
+
+record Point
+  x: int
+
+def main() -> text =
+  let p = Point(x = 1)
+  p.show()

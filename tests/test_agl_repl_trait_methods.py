@@ -69,3 +69,40 @@ def test_a_redeclared_trait_does_not_inherit_the_derived_methods_of_the_old_one(
 
     assert redeclared.ok, redeclared.diagnostics
     assert not caller.ok
+
+
+def test_a_trait_method_reaches_a_concrete_receiver_through_a_later_instance() -> None:
+    s = open_session()
+    assert s.eval_entry(_SHOW).ok
+    assert s.eval_entry(_SHOUT).ok
+
+    before = s.eval_entry("4.shout()")
+    declared = s.eval_entry(_SHOW_INT)
+    after = s.eval_entry("4.shout()")
+
+    assert not before.ok
+    assert declared.ok, declared.diagnostics
+    assert after.value == TextValue("i4!")
+    assert s.eval_entry("4.show()").value == TextValue("i4")
+
+
+def test_a_redeclared_instance_supersedes_the_earlier_one_for_dot_calls() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOUT).ok
+    assert s.eval_entry("let n = 4").ok
+
+    redeclared = s.eval_entry('instance Show[int]\n  def show(self) = "new"')
+
+    assert redeclared.ok, redeclared.diagnostics
+    assert s.eval_entry("n.shout()").value == TextValue("new!")
+
+
+def test_a_redeclared_trait_hides_the_methods_of_the_old_one_from_concrete_receivers() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOUT).ok
+    assert s.eval_entry(_SHOW).ok
+    assert s.eval_entry(_SHOW_INT).ok
+
+    called = s.eval_entry("4.shout()")
+
+    assert not called.ok

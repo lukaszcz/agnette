@@ -1,0 +1,20 @@
+# A trait method reaches a concrete receiver where both the method and an instance for the
+# receiver's type are reached by import routes: the trait's own instances, an orphan instance
+# forwarded by a re-export, and the self-members of a reachable trait.
+import kit
+import shapes
+import facade
+
+def show-circle(c: shapes::Circle) -> text = c.show()
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "home-instance" =>
+        let n = 1
+        print(n.shout())
+    | mode == "orphan-through-a-re-export" =>
+        let c = shapes::Circle(radius = 2)
+        print(c.show())
+        print(c.shout())
+    | mode == "inside-a-function" => print(show-circle(shapes::Circle(radius = 3)))
+    | else => print("done")

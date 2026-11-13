@@ -1,0 +1,1 @@
+{"module_roots": ["program_modules/traits/trait_methods_concrete"], "diagnostic": {"line": 6, "message_contains": ["label", "no instance", "left::Show", "right::Show"]}}

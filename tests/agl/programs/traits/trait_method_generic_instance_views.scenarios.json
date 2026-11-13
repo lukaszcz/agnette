@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {"name": "member_record_selects_through_the_receiver_view", "params": {"mode": "member-record"},
+     "expect": {"stdout": "any!\nany!\n"}},
+    {"name": "enum_receiver", "params": {"mode": "enum"},
+     "expect": {"stdout": "any!\n"}},
+    {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
+  ]
+}

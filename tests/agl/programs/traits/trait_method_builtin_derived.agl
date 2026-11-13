@@ -1,0 +1,29 @@
+# A derived method of a builtin trait applies to every receiver the trait derives for:
+# builtin types, composites, and type-variable composites under the bounds' givens.
+def Eq::same(self, other: Self) -> bool = self == other
+
+def Hashable::keyed(self, value: int) -> dict[Self, int] = {self: value}
+
+def Decodable::tag(self) -> text = "dec"
+
+def array-same[A]{Eq[A]}(x: array[A]) -> bool = x.same(x)
+
+record Point
+  x: int
+  y: int
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "eq" =>
+        print(1.same(1))
+        print(1.same(2))
+        print([1, 2].same([1, 2]))
+        print(Point(x = 1, y = 2).same(Point(x = 1, y = 3)))
+    | mode == "hashable" =>
+        print("a".keyed(3))
+        print(Point(x = 1, y = 2).keyed(4)[Point(x = 1, y = 2)])
+    | mode == "bounded-type-variable" =>
+        print(array-same([1, 2]))
+        print(array-same(["a"]))
+    | mode == "decodable" => print(1.tag())
+    | else => print("done")

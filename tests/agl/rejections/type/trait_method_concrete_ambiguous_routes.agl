@@ -1,0 +1,6 @@
+import kit
+import rival
+
+def main() -> text =
+  let n = 1
+  n.shout()

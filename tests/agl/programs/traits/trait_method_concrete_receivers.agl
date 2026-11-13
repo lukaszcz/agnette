@@ -1,0 +1,72 @@
+# A trait method is selected on a concrete receiver through a visible instance whose head's
+# first argument is the receiver's type: self-members and derived methods alike, with the
+# instance context solved at the call.
+trait Show[A]
+  def show(self) -> text
+
+trait Convert[A, B]
+  def convert(x: A) -> B
+
+instance Show[int]
+  def show(self) = "i%{self}"
+
+instance Show[text]
+  def show(self) = "t" ++ self
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(self) = "%{self.map(.show())}"
+
+record Point
+  x: int
+  y: int
+
+instance Show[Point]
+  def show(self) = "(%{self.x},%{self.y})"
+
+instance int-to-text: Convert[int, text]
+  def convert(x) = "#%{x}"
+
+instance int-to-int: Convert[int, int]
+  def convert(x) = x * 2
+
+def Show::shout(self) -> text = self.show() ++ "!"
+
+def Show::paired[T]{Show[T]}(self, other: T) -> text = self.show() ++ "&" ++ other.show()
+
+def Convert::twice[B](self) -> array[B] =
+  let value: B = convert(self)
+  [value, value]
+
+def Convert::converted-with[B, C](self, extra: C) -> Pair[B, C] =
+  Pair(first = convert(self), second = extra)
+
+record Pair[X, Y]
+  first: X
+  second: Y
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "builtin-receivers" =>
+        let n = 4
+        let s = "a"
+        print(n.show())
+        print(s.shout())
+    | mode == "records-and-arrays" =>
+        let p = Point(x = 1, y = 2)
+        print(p.show())
+        print(p.shout())
+        let xs = [1, 2]
+        print(xs.show())
+        print(xs.shout())
+    | mode == "own-type-parameters" =>
+        let n = 3
+        print(n.paired(4))
+    | mode == "multi-parameter" =>
+        let n = 5
+        let t: array[text] = n.twice()
+        let i: array[int] = n.twice()
+        print(t)
+        print(i)
+        let p: Pair[text, bool] = n.converted-with(true)
+        print("%{p.first}/%{p.second}")
+    | else => print("done")

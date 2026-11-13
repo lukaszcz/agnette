@@ -1,0 +1,84 @@
+# Own methods come first: a record's own method, or one of its owning enum's, hides a trait
+# method of the same name. Trait methods apply only where the own level has no visible
+# candidate; a member record widens to an owning enum that has the instance.
+trait Show[A]
+  def show(self) -> text
+  def kind(self) -> text
+
+record Point
+  x: int
+
+def Point::show(self) -> text = "own point"
+
+instance Show[Point]
+  def show(self) = "trait point"
+  def kind(self) = "point instance"
+
+enum Shape
+  | Circle(r: int)
+  | Square(side: int)
+
+instance Show[Shape]
+  def show(self) =
+    case self of
+      | Circle(r) => "circle %{r}"
+      | Square(side) => "square %{side}"
+  def kind(self) = "shape instance"
+
+def Show::loud(self) -> text = self.show() ++ "!"
+
+enum Flag
+  | On
+  | Off
+
+def Flag::loud(self) -> text = "own flag"
+
+instance Show[Flag]
+  def show(self) = "flag"
+  def kind(self) = "flag instance"
+
+def Show::twice(self) -> text = self.show() ++ self.show()
+
+record Tagged
+  tag: text
+
+instance Show[Tagged]
+  def show(self) = self.tag
+  def kind(self) = "tagged"
+
+def Tagged::kind(self) -> text = "own kind"
+
+enum Tree[T]
+  | Leaf
+  | Node(value: T)
+
+instance[T] Show[Tree[T]]
+  def show(self) = "tree"
+  def kind(self) = "tree instance"
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "own-first" =>
+        let p = Point(x = 1)
+        print(p.show())
+        print(p.kind())
+        print(p.loud())
+    | mode == "widening" =>
+        let c = Circle(r = 2)
+        print(c.show())
+        print(c.kind())
+        print(Square(side = 3).loud())
+        let f = c.show
+        print(f())
+        print([Circle(r = 1), Circle(r = 2)].map(.show()))
+    | mode == "enum-own-method" =>
+        print(On.loud())
+        print(Off.twice())
+        print(Off.kind())
+    | mode == "own-method-hides-self-member" =>
+        print(Tagged(tag = "t").kind())
+        print(Tagged(tag = "t").show())
+    | mode == "generic-enum" =>
+        print(Node(value = 1).show())
+        print(Node(value = "a").kind())
+    | else => print("done")

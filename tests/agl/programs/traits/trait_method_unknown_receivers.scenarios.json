@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {"name": "member_receiver_fixed_by_the_expected_type", "params": {"mode": "expected-type"},
+     "expect": {"stdout": "opt\n"}},
+    {"name": "member_receiver_fixed_by_an_argument", "params": {"mode": "call-argument"},
+     "expect": {"stdout": "opt+opt\n"}},
+    {"name": "unknown_element_receiver_fixed_by_an_argument", "params": {"mode": "unknown-element"},
+     "expect": {"stdout": "i1+i2\n"}},
+    {"name": "member_receiver_fixed_under_a_given", "params": {"mode": "bounded"},
+     "expect": {"stdout": "opt\n"}},
+    {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
+  ]
+}

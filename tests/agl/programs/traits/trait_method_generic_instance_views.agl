@@ -1,0 +1,23 @@
+# One generic instance covers a member record and its owning enum: the receiver itself is
+# the first view of the trait, so the method is selected once, without widening.
+trait Show[A]
+  def show(self) -> text
+
+instance[A] Show[A]
+  def show(self) = "any"
+
+enum Shape
+  | Circle(r: int)
+  | Square(side: int)
+
+def Show::shout(self) -> text = self.show() ++ "!"
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "member-record" =>
+        print(Circle(r = 1).shout())
+        print(Show::shout(Circle(r = 1)))
+    | mode == "enum" =>
+        let s: Shape = Square(side = 2)
+        print(s.shout())
+    | else => print("done")

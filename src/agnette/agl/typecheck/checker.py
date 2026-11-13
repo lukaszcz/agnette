@@ -39,7 +39,7 @@ The checker raises ``AglTypeError`` on the first error (first-error abort).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol, assert_never, cast
@@ -88,6 +88,7 @@ from agnette.agl.semantics.evidence import (
 )
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
+    Applicability,
     ConstraintSpec,
     Givens,
     GoalFailure,
@@ -99,11 +100,14 @@ from agnette.agl.semantics.traits import (
     givens_of,
     goal_may_hold,
     solve_goal,
+    trait_applicability,
 )
 from agnette.agl.semantics.type_table import (
     OPTION_TYPE_DEF,
+    DeclId,
     InstanceDef,
     MethodDef,
+    TypeDef,
     TypeTable,
     cast_classification,
     comparable_shape,
@@ -340,6 +344,12 @@ def _declaration_name(declaration: MethodDef | InstanceDef, reader: Reader) -> s
     )
 
 
+def _owning_trait(method: MethodDef) -> DeclId:
+    """The identity of the trait whose method *method* is."""
+    assert method.trait_owner is not None
+    return method.trait_owner
+
+
 def _no_member(obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
     """Return the diagnostic for a member the receiver declares neither way.
 
@@ -454,16 +464,16 @@ def _constraint_hint(entries: Iterable[str]) -> str:
     return f"Add '{{{names}}}' to the enclosing declaration's constraint block"
 
 
+_NOT_KNOWN_YET = "is not known yet; annotate, or use '::[…]'."
+_RECEIVER_NOT_KNOWN_YET = "is not known yet; annotate the receiver."
+
+
 def _builtin_goal_detail(
     failed: TraitType, failure: GoalFailure, table: TypeTable, givens: Givens
 ) -> str:
     """Why the builtin-trait goal *failed* has no solution, and how the givens could provide it."""
     unknown = failure is GoalFailure.UNKNOWN
-    detail = (
-        "but a type in it is not known yet; annotate, or use '::[…]'."
-        if unknown
-        else "which does not hold."
-    )
+    detail = f"but a type in it {_NOT_KNOWN_YET}" if unknown else "which does not hold."
     hints = [f"{failed.name}[{name}]" for name in fixing_type_vars(failed, table, givens)]
     if (
         not unknown
@@ -532,6 +542,21 @@ class _SelectedBuiltinMethod:
     name: str
     receiver_type: Type
     method: MethodDef
+
+
+@dataclass(frozen=True, slots=True)
+class _SelectedMethod:
+    """A source-declared method selected by member access.
+
+    ``widening`` is the owning enum, with its captured parameters' bindings, that a member
+    record receiver widens to when the method is the enum's own or one of a trait
+    that applies to the enum; ``None`` leaves the receiver as it is. ``definite`` is false
+    when a trait method's trait applies only once an unknown in the receiver is fixed.
+    """
+
+    method: MethodDef
+    widening: tuple[TypeDef, Mapping[str, Type]] | None = None
+    definite: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -2127,7 +2152,7 @@ class _Checker:
             )
 
         selected = self._select_member(receiver_type, target.field, target.span)
-        if isinstance(selected, MethodDef):
+        if isinstance(selected, _SelectedMethod):
             raise AglTypeError(
                 f"Method '{target.field}' of record '{receiver_type.name}' is not assignable.",
                 span=target.span,
@@ -2300,8 +2325,12 @@ class _Checker:
         node_id: int,
         span: SourceSpan,
         subject: str,
+        receiver_params: Collection[str] = (),
     ) -> None:
         """Queue *constraints* at *type_args* to be solved once the region resolves them.
+
+        *receiver_params* are the dot-selected method's receiver type parameters, which only
+        the receiver fixes.
 
         Every instantiation site calls this once its type arguments are
         chosen, whether already concrete or still solver-owned
@@ -2336,7 +2365,9 @@ class _Checker:
                     typ,
                     engine.origin(
                         span,
-                        role=ConstraintRole.EXPECTED_RESULT,
+                        role=ConstraintRole.METHOD_RECEIVER
+                        if name in receiver_params
+                        else ConstraintRole.EXPECTED_RESULT,
                         subject=subject,
                         type_param=name,
                         evidence_entries=name in evidenced,
@@ -5552,6 +5583,7 @@ class _Checker:
             node_id=node_id,
             span=span,
             subject=method.name,
+            receiver_params=method.type_params[: method.receiver_type_param_arity],
         )
         specialized = substitute(method.signature, combined) if combined else method.signature
         parameter_indices = tuple(range(1, len(specialized.params)))
@@ -5703,20 +5735,22 @@ class _Checker:
         declaring, path, member = found
         return trait_member_method(self._env, trait, member, declaring, path)
 
-    def _select_member(self, obj_type: Type, name: str, span: SourceSpan) -> Type | MethodDef:
+    def _select_member(self, obj_type: Type, name: str, span: SourceSpan) -> Type | _SelectedMethod:
         """Select a field (its type) or visible method, rejecting a field/method kind clash.
 
         Method candidates are one flat selection level (``method_candidates``):
         a record's own methods plus its counted owning enums', an exception's
         own plus its ancestors', an enum's own only. No candidate has priority
         over another — visibility alone decides selection. A trait value's own members
-        come first; the trait level (methods of the traits the receiver has givens for)
-        applies to every receiver whose own level finds nothing.
+        come first. When the own level finds nothing, the trait level applies: a method of
+        a trait that applies to the receiver (:meth:`_applicable_trait_methods`) — by a given
+        or a visible instance for a user trait, by derivation for a builtin one — selected
+        on the receiver itself or, for a member record, widened to an owning enum.
         """
         if isinstance(obj_type, TraitType):
             member = self._select_trait_member(obj_type, name, span)
             if member is not None:
-                return member
+                return _SelectedMethod(member)
         fields: Mapping[str, Type] | None = None
         if isinstance(obj_type, ExceptionType):
             fields = self._env.type_table.exception_fields(obj_type)
@@ -5740,7 +5774,7 @@ class _Checker:
             return field_type
 
         if len(visible) == 1:
-            return visible[0]
+            return _SelectedMethod(visible[0], self._own_widening(obj_type, visible[0]))
         if visible:
             declarations = ", ".join(
                 _declaration_name(method, self._reader()) for method in visible
@@ -5751,49 +5785,153 @@ class _Checker:
                 related=self._declaration_related(visible),
             )
         # No visible candidate on the own level: the trait level may still apply.
-        trait_candidates = self._trait_method_candidates(obj_type, name)
+        trait_candidates = self._trait_methods_named(name)
         visible_trait_methods = self._visible_methods(trait_candidates)
-        if len(visible_trait_methods) == 1:
-            return visible_trait_methods[0]
-        if visible_trait_methods:
+        applicable = self._applicable_trait_methods(obj_type, visible_trait_methods)
+        if len(applicable) == 1:
+            return applicable[0]
+        if applicable and not all(selected.definite for selected in applicable):
+            raise AglTypeError(
+                f"Method '{name}' of '{obj_type!r}' may belong to several traits, but the "
+                f"receiver's type {_RECEIVER_NOT_KNOWN_YET}",
+                span=span,
+                related=self._declaration_related([selected.method for selected in applicable]),
+            )
+        if applicable:
             declarations = ", ".join(
-                _declaration_name(method, self._reader()) for method in visible_trait_methods
+                f"{_declaration_name(selected.method, self._reader())} (for '"
+                + (
+                    repr(obj_type)
+                    if selected.widening is None
+                    else qualified_decl_name(selected.widening[0])
+                )
+                + "')"
+                for selected in applicable
             )
             raise AglTypeError(
                 f"Method '{name}' of '{obj_type!r}' is ambiguous between the trait methods "
                 f"{declarations}.",
                 span=span,
-                related=self._declaration_related(visible_trait_methods),
+                related=self._declaration_related(
+                    [
+                        method
+                        for method in visible_trait_methods
+                        if any(selected.method == method for selected in applicable)
+                    ]
+                ),
             )
-        if candidates or trait_candidates:
-            raise AglTypeError(
-                f"Method '{name}' exists for '{obj_type!r}' but is not visible here.", span=span
-            )
+        not_visible = AglTypeError(
+            f"Method '{name}' exists for '{obj_type!r}' but is not visible here.", span=span
+        )
+        if candidates:
+            raise not_visible
+        if visible_trait_methods:
+            raise self._no_instance_for_method(obj_type, name, visible_trait_methods, span)
+        hidden = tuple(method for method in trait_candidates if method not in visible_trait_methods)
+        if self._applicable_trait_methods(obj_type, hidden):
+            raise not_visible
         raise _no_member(obj_type, name, span)
 
-    def _trait_method_candidates(self, obj_type: Type, name: str) -> tuple[MethodDef, ...]:
-        """Return the trait methods named *name* of the traits applicable to *obj_type*.
-
-        A trait applies when a given, supertrait closure included, has *obj_type* as its
-        first argument. Its candidates are its derived methods and its self-members, each
-        once however many givens of the trait apply.
-        """
+    def _trait_methods_named(self, name: str) -> tuple[MethodDef, ...]:
+        """Return every trait method named *name*: derived methods and self-members alike."""
         table = self._env.type_table
-        applicable = {
-            given.trait.decl_id
-            for given in self._current_givens.entries
-            if given.trait.type_args[0] == obj_type
-        }
         methods: list[MethodDef] = []
-        for decl_id in sorted(applicable):
-            trait = table.traits_by_id()[decl_id]
-            methods.extend(table.derived_methods(decl_id, name))
+        for trait in table.traits():
+            methods.extend(table.derived_methods(trait.decl_node_id, name))
             methods.extend(
                 trait_receiver_method(self._env, trait, member)
                 for member in trait.members
                 if member.has_self and member.name == name
             )
         return tuple(methods)
+
+    def _applicable_trait_methods(
+        self, obj_type: Type, methods: tuple[MethodDef, ...]
+    ) -> tuple[_SelectedMethod, ...]:
+        """Select each of the trait *methods* on the receiver *obj_type* its trait applies to.
+
+        Views of the receiver are tried in order: the receiver itself, then, for a member
+        record, its owning enums, to which it then widens. A method is selected at the first
+        view its trait applies to (:func:`~agnette.agl.semantics.traits.trait_applicability`); a
+        later view is not considered. Only several owning enums at the same view, or
+        several methods, yield several selections.
+        """
+        table = self._env.type_table
+
+        def applicability(trait: DeclId, receiver: Type) -> Applicability:
+            return trait_applicability(
+                trait, receiver, table, self._current_givens, self._resolved.reachable_declarations
+            )
+
+        def selections(method: MethodDef) -> tuple[_SelectedMethod, ...]:
+            trait = _owning_trait(method)
+            own = applicability(trait, obj_type)
+            if own is not Applicability.NO:
+                return (_SelectedMethod(method, definite=own is Applicability.DEFINITELY),)
+            if not isinstance(obj_type, RecordType):
+                return ()
+            views = (
+                (
+                    enum_def,
+                    bindings,
+                    applicability(
+                        trait,
+                        enum_def.enum_handle(
+                            tuple(
+                                bindings[param] if param in bindings else InferenceVarType()
+                                for param in enum_def.type_params
+                            )
+                        ),
+                    ),
+                )
+                for enum_def, bindings in table.owning_enums_for_selection(obj_type)
+            )
+            return tuple(
+                _SelectedMethod(method, (enum_def, bindings), applies is Applicability.DEFINITELY)
+                for enum_def, bindings, applies in views
+                if applies is not Applicability.NO
+            )
+
+        return tuple(selected for method in methods for selected in selections(method))
+
+    def _no_instance_for_method(
+        self, obj_type: Type, name: str, methods: tuple[MethodDef, ...], span: SourceSpan
+    ) -> AglTypeError:
+        """Return the diagnostic for trait methods *name* whose traits all lack *obj_type*.
+
+        A receiver still holding an inference variable is reported as not known yet instead.
+        """
+        table = self._env.type_table
+        reader = self._reader()
+        traits = {
+            _owning_trait(method): table.traits_by_id()[_owning_trait(method)] for method in methods
+        }
+        spelled = {
+            decl_id: spell_declaration(
+                trait.module_id, (*trait.scope_path, trait.name), reader=reader
+            )
+            for decl_id, trait in traits.items()
+        }
+        names = " or ".join(f"'{spelling}'" for spelling in sorted(spelled.values()))
+        if contains_inference_var(obj_type):
+            message = (
+                f"Method '{name}' belongs to {names}, but the receiver's type "
+                f"{_RECEIVER_NOT_KNOWN_YET}"
+            )
+        else:
+            message = (
+                f"Method '{name}' belongs to {names}, but there is no instance of "
+                f"{'it' if len(traits) == 1 else 'them'} for '{obj_type!r}'."
+            )
+            if free_type_vars(obj_type):
+                hints = [
+                    f"{spelled[decl_id]}[{obj_type!r}]"
+                    for decl_id, trait in traits.items()
+                    if len(trait.type_params) == 1
+                ]
+                if hints:
+                    message += f" {_constraint_hint(hints)}."
+        return AglTypeError(message, span=span, related=self._declaration_related(methods))
 
     def _visible_methods(self, candidates: tuple[MethodDef, ...]) -> tuple[MethodDef, ...]:
         """Filter method candidates through declarations reachable by this module."""
@@ -5840,8 +5978,23 @@ class _Checker:
         )
         return qualified_decl_name(owner)
 
-    def _widened_method_receiver(self, obj_type: Type, method: MethodDef, span: SourceSpan) -> Type:
-        """Widen a member receiver to its owning enum when the method is the enum's own.
+    def _own_widening(
+        self, obj_type: Type, method: MethodDef
+    ) -> tuple[TypeDef, Mapping[str, Type]] | None:
+        """Return the owning enum a member receiver widens to when *method* is the enum's own."""
+        template = method.signature.params[0]
+        if not (isinstance(obj_type, RecordType) and isinstance(template, EnumType)):
+            return None
+        return next(
+            (enum_def, bindings)
+            for enum_def, bindings in self._env.type_table.owning_enums_for_selection(obj_type)
+            if enum_def.decl_node_id == template.decl_id
+        )
+
+    def _widened_method_receiver(
+        self, obj_type: Type, selected: _SelectedMethod, span: SourceSpan
+    ) -> Type:
+        """Widen a member receiver to the enum its *selected* method widens to, if any.
 
         An identity upcast, not a copy: a captured enum type parameter keeps
         the member's argument, and an uncaptured (phantom) one becomes a fresh
@@ -5849,16 +6002,9 @@ class _Checker:
         record's own methods pass through unchanged — exceptions are never
         generic, and an enum-typed receiver already matches its own methods.
         """
-        if not isinstance(obj_type, RecordType):
+        if selected.widening is None:
             return obj_type
-        receiver_template = method.signature.params[0]
-        if not isinstance(receiver_template, EnumType):
-            return obj_type
-        enum_def, bindings = next(
-            (enum_def, bindings)
-            for enum_def, bindings in self._env.type_table.owning_enums_for_selection(obj_type)
-            if enum_def.decl_node_id == receiver_template.decl_id
-        )
+        enum_def, bindings = selected.widening
         engine = self._active_inference_engine()
         args = tuple(
             bindings[param]
@@ -5893,7 +6039,7 @@ class _Checker:
             return self._active_inference_engine().fresh()
         try:
             selected = self._select_member(obj_type, node.field, node.span)
-            if not isinstance(selected, MethodDef):
+            if not isinstance(selected, _SelectedMethod):
                 if type_args is not None:
                     raise AglTypeError(
                         "Explicit type arguments can only be applied to a generic method.",
@@ -5906,8 +6052,8 @@ class _Checker:
                     )
                 return selected
 
-            method = selected
-            receiver = self._widened_method_receiver(obj_type, method, node.span)
+            method = selected.method
+            receiver = self._widened_method_receiver(obj_type, selected, node.span)
             self._record_method_selection(node.node_id, method)
             if method.is_builtin:
                 return _SelectedBuiltinMethod(

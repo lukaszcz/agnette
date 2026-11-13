@@ -345,11 +345,14 @@ visible here; no candidates is no member. A home-module method and an orphan
 carry equal weight — neither position in the level nor declaration order
 breaks a tie.
 
-When that level has no visible method, the trait level is searched if a constraint
-of the enclosing declaration, or a supertrait of one, has the receiver's type as its
-first argument: the
-trait's self-members and derived methods ([Trait methods](traits.md#trait-methods)).
-Own-level methods always win.
+When that level has no visible method, the trait level is searched: the self-members and
+derived methods of the traits that apply to the receiver's type, by a constraint of the
+enclosing declaration, a visible instance or, for a builtin trait (`Eq`, `Hashable`,
+`Decodable`) that holds for the receiver's type by derivation, the type itself
+([Trait methods](traits.md#trait-methods)). Own-level methods always win. A member
+receiver is tried as itself first; selection is decided per trait, so it widens to an
+owning enum for a trait that does not apply to the member itself, as it does for the
+enum's own methods (below).
 
 Fields and methods are distinct member kinds. A field of the receiver type
 (its own or an inherited one) and any visible method in its level are

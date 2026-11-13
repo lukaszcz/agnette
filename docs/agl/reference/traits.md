@@ -403,14 +403,42 @@ is the trait. Its declaration is visible where a method's is
 ### Dot selection
 
 When `x.f` has no visible field or method named `f` in the own level of the type of
-`x`, the trait level is considered. For a receiver whose type is `R`, a trait applies
-when a constraint of the enclosing declaration, or a supertrait of one, has `R` as its
-first argument. The candidates are the self-members and the derived methods named
-`f` of the applicable traits that are visible: a derived method where its
-declaration is reached by an import route, a self-member where its trait is. Exactly
-one candidate is selected; several are ambiguous, and a qualified call
-(`Show::shout(x)`) selects one. Without an applicable trait, a type variable has no
-fields or methods.
+`x`, the trait level is considered; on a trait-typed receiver the own level is the trait
+value's members ([Trait values](#trait-values)). For a receiver whose type is `R`, a trait
+applies when
+
+- the trait is a builtin trait (`Eq`, `Hashable`, `Decodable`) that holds for `R` by
+  derivation, by its structure or, for a type variable inside `R`, by a constraint of the
+  enclosing declaration (`1.same(1)`, or `x.same(x)` for `x: array[A]` under `{Eq[A]}`,
+  given a derived method `Eq::same`);
+- a constraint of the enclosing declaration, or a supertrait of one, has `R` as its first
+  argument, or
+- an [instance](#instances) visible from the using module has `R` as the first argument of
+  its head. A parameterised head covers every instantiation (`instance[A]{Show[A]}
+  Show[array[A]]` applies to `array[int]`).
+
+The receiver is seen first as itself; for an enum member record, when the trait does not
+apply to the record, it is then seen as each owning enum, and the receiver widens to the
+enum a trait applies to, as for the enum's own methods ([Methods](functions.md#methods)).
+A trait applying to the record itself is therefore selected there even if it also applies
+to the owning enum, so a record's own instance wins over its enum's, and one generic instance
+covering both selects the record.
+
+The candidates are the self-members and the derived methods named `f` of the applicable
+traits that are visible: a derived method where its declaration is reached by an import
+route, a self-member where its trait is. Exactly one candidate is selected, and a
+qualified call (`Show::shout(x)`) selects one. Several are ambiguous: two traits, two
+routes to differently declared methods, or one trait applying to several owning enums.
+When there are visible candidates but none of their traits applies to `R`, the call is an
+error: there is no instance of the trait for `R`, which a constraint, an instance reached
+by an import route, or a qualified call with explicit evidence supplies; if `R` is not
+known yet, it must be annotated first. A part of `R` that is not known yet (the element
+type of an empty array, an enum parameter a member does not fix) matches any type: a trait
+that could apply once it is fixed is selected, and the call's arguments or the expected
+type must then fix it, else the receiver must be annotated. When several traits could
+apply but not all certainly do, the receiver must be annotated too. A method that exists only in a declaration not
+reachable here is reported as not visible. Without visible candidates, a type variable has
+no fields or methods.
 
 ```agl
 trait Show[A]
@@ -435,16 +463,49 @@ program def main() -> unit =
 ```
 
 The method's trait goal is resolved like any constraint: by a given of the
-declaration, here also through a supertrait, or by explicit evidence. Every argument
+declaration, here also through a supertrait, by the visible instance matching it, or by
+explicit evidence. Every argument
 of the goal must be known: a trait argument that no call argument, expected type or
 evidence fixes is an error. Bound method values (`let f = x.shout`), leading-dot
 expressions (`xs.map(.shout())`), partial application (`x.framed("(", ?)`),
 `::[…]` and `::{…}` apply as to any method. On a dot-call, `::[…]` supplies every
 type parameter after `Self`: the trait's later parameters first (`_` slots
 included), then the method's own (`x.pair::[text, bool](true)` above); the
-qualified call `Convert::pair::[int, text, bool](x, true)` supplies `Self` too. The entries of `::{…}` follow the method's constraint block, led by
-the implicit trait entry: `x.framed::{d}()`. A trait value's own members come first on a
-trait-typed receiver ([Trait values](#trait-values)).
+qualified call `Convert::pair::[int, text, bool](x, true)` supplies `Self` too. The
+entries of `::{…}` follow the method's constraint block, led by the implicit trait entry:
+`x.framed::{d}()`.
+
+A concrete receiver reaches the same methods through instances:
+
+```agl
+trait Show[A]
+  def show(self) -> text
+
+record Point
+  x: int
+
+instance Show[int]
+  def show(self) = "#%{self}"
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(self) = "%{self.map(.show())}"
+
+instance Show[Point]
+  def show(self) = "(%{self.x})"
+
+def Show::shout(self) -> text = self.show() ++ "!"
+
+def Point::show(self) -> text = "own"
+
+program def main() -> unit =
+  let p = Point(x = 1)
+  print([1, 2].shout())
+  print(p.show())
+  print(p.shout())
+```
+
+`p.show()` selects the record's own method; `p.shout()` has no own candidate, so the
+trait level selects `Show::shout` through the instance for `Point`.
 
 ## Supertraits
 

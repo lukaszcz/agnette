@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {"name": "eq_derived_method_on_builtin_and_composite_receivers", "params": {"mode": "eq"},
+     "expect": {"stdout": "true\nfalse\ntrue\nfalse\n"}},
+    {"name": "hashable_derived_method_on_text_and_record", "params": {"mode": "hashable"},
+     "expect": {"stdout": "{\"a\": 3}\n4\n"}},
+    {"name": "derived_method_on_a_composite_of_a_bounded_type_variable", "params": {"mode": "bounded-type-variable"},
+     "expect": {"stdout": "true\ntrue\n"}},
+    {"name": "decodable_derived_method_on_a_builtin_receiver", "params": {"mode": "decodable"},
+     "expect": {"stdout": "dec\n"}},
+    {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
+  ]
+}

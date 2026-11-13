@@ -58,6 +58,7 @@ class ConstraintRole(StrEnum):
     LITERAL_ELEMENT = "literal element"
     EXPLICIT_INSTANTIATION = "explicit instantiation"
     RECEIVER_WIDENING = "receiver widening"
+    METHOD_RECEIVER = "method receiver"
     BUILTIN_DEFAULT = "default of"
 
 
@@ -249,6 +250,12 @@ class InferenceEngine:
                         f"Cannot infer type argument '{parameter}' of '{origin.subject}' "
                         "for this widened method receiver; annotate the receiver's type or "
                         "cast it with 'as'.",
+                        span=origin.span,
+                    )
+                if origin.role is ConstraintRole.METHOD_RECEIVER:
+                    raise InferenceError(
+                        f"Cannot infer type argument '{parameter}' of the receiver of "
+                        f"'{origin.subject}'; annotate the receiver's type or cast it with 'as'.",
                         span=origin.span,
                     )
                 if origin.type_param is None:

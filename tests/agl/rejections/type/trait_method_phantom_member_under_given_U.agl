@@ -1,0 +1,10 @@
+trait Show[A]
+  def show(self) -> text
+
+enum Opt[T]
+  | Some(value: T)
+  | Nothing
+
+def Show::shout(self) -> text = self.show() ++ "!"
+
+def g[U]{Show[Opt[U]]}(x: Opt[U]) -> text = Nothing.shout()

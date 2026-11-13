@@ -1,0 +1,6 @@
+import left
+import right
+
+def main() -> text =
+  let n = 1
+  n.label()

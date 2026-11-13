@@ -153,3 +153,69 @@ def test_an_unsolved_wildcard_slot_is_reported_without_its_private_name() -> Non
         )
 
     assert "__method_type_slot" not in str(raised.value)
+
+
+_SHOWN_TRAIT = """\
+trait Show[A]
+  def show(self) -> text
+
+"""
+
+_SHOWN = """\
+instance Show[int]
+  def show(self) = "i"
+
+record Point
+  x: int
+
+enum Shape
+  | Circle(r: int)
+  | Square(side: int)
+
+instance Show[Shape]
+  def show(self) = "shape"
+
+def Show::shout(self) -> text = self.show()
+"""
+
+
+@pytest.mark.parametrize("name", ["shout", "show"])
+def test_dot_selection_on_a_concrete_receiver_publishes_the_trait_method(name: str) -> None:
+    checked = _checked_shown(_SHOWN + f"def go(x: int) -> text = x.{name}()\n")
+
+    method = _selection(checked, name)
+
+    assert method.trait_owner == _trait(checked, "Show").decl_id
+    assert method.name == name
+
+
+def test_a_member_record_widens_to_the_enum_with_the_instance() -> None:
+    checked = _checked_shown(_SHOWN + "def go(c: Shape::Circle) -> text = c.show()\n")
+
+    assert _selection(checked, "show").trait_owner == _trait(checked, "Show").decl_id
+
+
+def test_a_receiver_without_an_instance_names_the_trait_and_the_type() -> None:
+    with pytest.raises(AglTypeError) as raised:
+        _checked_shown(_SHOWN + "def go(p: Point) -> text = p.show()\n")
+
+    message = str(raised.value)
+    assert all(needle in message for needle in ("no instance", "Show", "Point"))
+
+
+def test_an_instance_head_must_match_the_receivers_type_not_only_its_constructor() -> None:
+    with pytest.raises(AglTypeError):
+        _checked_shown(_SHOWN + "def go(xs: array[text]) -> text = xs.show()\n")
+
+
+def test_a_polymorphic_instance_head_applies_to_every_instantiation() -> None:
+    checked = _checked_shown(
+        _SHOWN + 'instance[A]{Show[A]} Show[array[A]]\n  def show(self) = "a"\n'
+        "def go(xs: array[int]) -> text = xs.show()\n"
+    )
+
+    assert _selection(checked, "show").trait_owner == _trait(checked, "Show").decl_id
+
+
+def _checked_shown(source: str) -> CheckedModule:
+    return resolve_and_check_entry(_SHOWN_TRAIT + source)

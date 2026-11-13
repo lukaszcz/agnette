@@ -1,0 +1,38 @@
+# Views are tried in order: the receiver itself, then an owning enum. A member record with
+# its own instance selects it; a member record without one widens to the enum's instance,
+# including a polymorphic one whose phantom parameter the call resolves.
+trait Show[A]
+  def show(self) -> text
+
+enum Shape
+  | Circle(r: int)
+  | Square(side: int)
+
+instance Show[Shape]
+  def show(self) = "shape"
+
+instance Show[Shape::Circle]
+  def show(self) = "circle"
+
+enum Opt[T]
+  | Some(value: T)
+  | Nothing
+
+instance[T] Show[Opt[T]]
+  def show(self) = "opt"
+
+def Show::shout(self) -> text = self.show() ++ "!"
+
+def Show::with-other(self, other: Self) -> text = self.show() ++ "+" ++ other.show()
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "record-instance-first" =>
+        print(Circle(r = 1).show())
+        print(Circle(r = 1).shout())
+    | mode == "enum-instance-for-other-member" =>
+        print(Square(side = 1).show())
+        print(Square(side = 1).shout())
+    | mode == "phantom-member-resolved-by-the-call" =>
+        print(Nothing.with-other(Some(value = 1)))
+    | else => print("done")

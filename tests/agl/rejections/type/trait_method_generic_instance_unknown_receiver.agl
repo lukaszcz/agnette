@@ -1,0 +1,12 @@
+trait Show[A]
+  def show(self) -> text
+
+instance[A] Show[A]
+  def show(self) = "any"
+
+def Show::shout(self) -> text = self.show() ++ "!"
+
+def first[T](xs: array[T]) -> T = xs[0]
+def empty[T]() -> array[T] = []
+
+def main() -> text = first(empty()).shout()

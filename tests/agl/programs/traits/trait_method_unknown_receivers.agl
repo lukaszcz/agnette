@@ -1,0 +1,38 @@
+# A trait method applies to a receiver view holding unknowns when some instance or given could
+# hold once they are fixed; the call or the expected type then fixes them.
+trait Show[A]
+  def show(self) -> text
+
+enum Opt[T]
+  | Some(value: T)
+  | Nothing
+
+instance Show[int]
+  def show(self) = "i%{self}"
+
+instance Show[Opt[int]]
+  def show(self) = "opt"
+
+def Show::me(self) -> Self = self
+
+def Show::with-other(self, other: Self) -> text = self.show() ++ "+" ++ other.show()
+
+def first[T](ys: array[T]) -> T = ys[0]
+
+# Typechecked only: the receiver's unknown type is fixed by the argument, `2`.
+def never-called() -> text = first([]).with-other(2)
+
+def bounded[T]{Show[Opt[T]]}(x: Opt[T]) -> text =
+  let n: Opt[T] = Nothing.me()
+  n.show()
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "expected-type" =>
+        let o: Opt[int] = Nothing.me()
+        print(o.show())
+    | mode == "call-argument" => print(Nothing.with-other(Some(value = 1)))
+    | mode == "unknown-element" =>
+        print(first([1]).with-other(2))
+    | mode == "bounded" => print(bounded(Some(value = 1)))
+    | else => print("done")

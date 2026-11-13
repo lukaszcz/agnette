@@ -1,0 +1,44 @@
+# Trait methods on concrete receivers behave like every other method: bound method values,
+# leading-dot expressions, partial application, explicit type arguments and explicit evidence
+# (the implicit trait entry first).
+trait Show[A]
+  def show(self) -> text
+  def tag(self, tag: text) -> text
+
+instance show-int: Show[int]
+  def show(self) = "i%{self}"
+  def tag(self, tag) = tag ++ "%{self}"
+
+instance show-text: Show[text]
+  def show(self) = "t" ++ self
+  def tag(self, tag) = tag ++ self
+
+def Show::paired[T]{Show[T]}(self, other: T) -> text = self.show() ++ "&" ++ other.show()
+
+def Show::bracket(self, left: text, right: text) -> text = left ++ self.show() ++ right
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "bound" =>
+        let n = 1
+        let f = n.bracket
+        print(f("(", ")"))
+        let g = n.tag
+        print(g("#"))
+    | mode == "leading-dot" =>
+        print([1, 2].map(.bracket("[", "]")))
+        print(["a"].map(.show()))
+    | mode == "partial" =>
+        let n = 3
+        let wrap = n.bracket("{", ?)
+        print(wrap("}"))
+    | mode == "explicit-type-arguments" =>
+        let n = 1
+        print(n.paired::[int](2))
+    | mode == "explicit-evidence" =>
+        let n = 1
+        print(n.paired::{show-int, show-int}(2))
+        print(n.tag::{show-int}("@"))
+        print(n.paired::{_, show-int}(7))
+        print(n.paired::[int]::{show-int, _}(8))
+    | else => print("done")

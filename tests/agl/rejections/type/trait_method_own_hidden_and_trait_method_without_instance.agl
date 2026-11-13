@@ -1,0 +1,6 @@
+import ownkit hiding Point::label
+import left
+
+def main() -> text =
+  let p = ownkit::Point(x = 1)
+  p.label()

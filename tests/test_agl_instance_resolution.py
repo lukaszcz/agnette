@@ -6,7 +6,7 @@ from itertools import count
 
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.semantics.evidence import InstanceEv, evidence_term, instance_decls, instance_reads
-from agnette.agl.semantics.instances import match_head
+from agnette.agl.semantics.instances import head_covers_receiver, match_head
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     ConstraintSpec,
@@ -22,6 +22,7 @@ from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
     DictType,
+    InferenceVarType,
     IntType,
     TextType,
     TraitType,
@@ -101,6 +102,27 @@ class TestMatchHead:
         assert match_head(show.handle((IntType(),)), (), rigid) is None
         assert match_head(show.handle((A,)), ("A",), rigid) == {"A": B}
         assert match_head(show.handle((B,)), (), rigid) == {}
+
+
+class TestHeadCoversReceiver:
+    def test_an_unknown_matches_anything_only_when_asked(self) -> None:
+        show = TraitDef("Show", ENTRY_ID, (), 1, ("A",), (), None)
+        head = show.handle((ArrayType(IntType()),))
+        unknown = ArrayType(InferenceVarType())
+        assert not head_covers_receiver(head, (), unknown)
+        assert head_covers_receiver(head, (), unknown, unknowns=True)
+        assert not head_covers_receiver(head, (), ArrayType(TextType()), unknowns=True)
+
+    def test_a_repeated_parameter_agrees_up_to_unknowns(self) -> None:
+        pair = TraitDef("Pair", ENTRY_ID, (), 1, ("A",), (), None)
+        head = pair.handle((DictType(A, A),))
+        for receiver, covered in (
+            (DictType(ArrayType(InferenceVarType()), ArrayType(IntType())), True),
+            (DictType(InferenceVarType(), IntType()), True),
+            (DictType(ArrayType(IntType()), ArrayType(TextType())), False),
+            (DictType(ArrayType(IntType()), IntType()), False),
+        ):
+            assert head_covers_receiver(head, ("A",), receiver, unknowns=True) is covered
 
 
 class TestSolvingByInstance:

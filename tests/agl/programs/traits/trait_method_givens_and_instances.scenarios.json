@@ -1,0 +1,11 @@
+{
+  "scenarios": [
+    {"name": "given_wins_over_instance", "params": {"mode": "given-first"},
+     "expect": {"stdout": "given\ninst[\"i1\"]\n"}},
+    {"name": "instance_with_context_solved_by_a_given", "params": {"mode": "instance-with-context-given"},
+     "expect": {"stdout": "inst[\"i2\", \"i3\"]\n"}},
+    {"name": "given_for_one_receiver_and_instance_for_another", "params": {"mode": "given-and-concrete-instance"},
+     "expect": {"stdout": "i4inst[\"i5\"]\n"}},
+    {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
+  ]
+}

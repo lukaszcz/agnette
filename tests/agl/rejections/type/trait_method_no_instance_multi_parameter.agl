@@ -1,0 +1,6 @@
+trait Convert[A, B]
+  def convert(x: A) -> B
+
+def Convert::ignoring[_](self) -> int = 7
+
+def f[A](x: A) -> int = x.ignoring()

@@ -15,6 +15,7 @@ from typing import Literal
 
 from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import (
+    InferenceVarType,
     TraitType,
     Type,
     TypeVarType,
@@ -28,6 +29,7 @@ from agnette.agl.semantics.types import (
 __all__ = [
     "PatersonViolation",
     "first_paterson_violation",
+    "head_covers_receiver",
     "heads_equivalent",
     "heads_overlap",
     "match_head",
@@ -132,16 +134,28 @@ def heads_overlap(left: TraitType, right: TraitType) -> bool:
 
 
 def _match(
-    pattern: Type, target: Type, parameters: Collection[str], bindings: dict[str, Type]
+    pattern: Type,
+    target: Type,
+    parameters: Collection[str],
+    bindings: dict[str, Type],
+    *,
+    unknowns: bool = False,
 ) -> bool:
+    """Match *pattern* against *target*, binding *parameters*.
+
+    With *unknowns*, an inference variable of *target* is a wildcard.
+    """
+    if unknowns and isinstance(target, InferenceVarType):
+        return True
     if isinstance(pattern, TypeVarType) and pattern.name in parameters:
-        return bindings.setdefault(pattern.name, target) == target
+        bound = bindings.setdefault(pattern.name, target)
+        return _agree(bound, target, unknowns)
     pattern_children, target_children = type_children(pattern), type_children(target)
     return (
         len(pattern_children) == len(target_children)
         and _shell(pattern, pattern_children) == _shell(target, target_children)
         and all(
-            _match(a, b, parameters, bindings)
+            _match(a, b, parameters, bindings, unknowns=unknowns)
             for a, b in zip(pattern_children, target_children, strict=True)
         )
     )
@@ -160,6 +174,22 @@ def heads_equivalent(
     )
 
 
+def _agree(left: Type, right: Type, unknowns: bool) -> bool:
+    """Whether *left* and *right* are equal, or with *unknowns* could be once those are fixed."""
+    if left == right:
+        return True
+    if not unknowns:
+        return False
+    if isinstance(left, InferenceVarType) or isinstance(right, InferenceVarType):
+        return True
+    left_children, right_children = type_children(left), type_children(right)
+    return (
+        len(left_children) == len(right_children)
+        and _shell(left, left_children) == _shell(right, right_children)
+        and all(_agree(a, b, unknowns) for a, b in zip(left_children, right_children, strict=True))
+    )
+
+
 def match_head(
     head: TraitType, parameters: Collection[str], goal: TraitType
 ) -> dict[str, Type] | None:
@@ -170,3 +200,16 @@ def match_head(
     """
     bindings: dict[str, Type] = {}
     return bindings if _match(head, goal, parameters, bindings) else None
+
+
+def head_covers_receiver(
+    head: TraitType, parameters: Collection[str], receiver: Type, *, unknowns: bool = False
+) -> bool:
+    """Whether *receiver* is the first argument of *head* for some value of *parameters*.
+
+    Only the first argument is matched (one-way, as :func:`match_head`): the trait's other
+    arguments are fixed later, by the goal the receiver's method call raises. With *unknowns*,
+    an inference variable in *receiver* stands for any type: the match then says *receiver*
+    could be covered once those are fixed.
+    """
+    return _match(head.type_args[0], receiver, parameters, {}, unknowns=unknowns)

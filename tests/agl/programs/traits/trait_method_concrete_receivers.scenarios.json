@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {"name": "builtin_receivers", "params": {"mode": "builtin-receivers"},
+     "expect": {"stdout": "i4\nta!\n"}},
+    {"name": "records_and_arrays_through_instances_with_context", "params": {"mode": "records-and-arrays"},
+     "expect": {"stdout": "(1,2)\n(1,2)!\n[\"i1\", \"i2\"]\n[\"i1\", \"i2\"]!\n"}},
+    {"name": "own_type_parameters", "params": {"mode": "own-type-parameters"},
+     "expect": {"stdout": "i3&i4\n"}},
+    {"name": "multi_parameter_derived_methods_on_concrete_types", "params": {"mode": "multi-parameter"},
+     "expect": {"stdout": "[\"#5\", \"#5\"]\n[10, 10]\n#5/true\n"}},
+    {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
+  ]
+}

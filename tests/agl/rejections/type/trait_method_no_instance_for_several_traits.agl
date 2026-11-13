@@ -1,0 +1,13 @@
+trait Left[A]
+  def left(self) -> text
+
+trait Right[A]
+  def right(self) -> text
+
+def Left::name(self) -> text = "left"
+
+def Right::name(self) -> text = "right"
+
+def main() -> text =
+  let n = 1
+  n.name()

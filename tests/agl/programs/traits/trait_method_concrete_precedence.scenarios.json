@@ -1,0 +1,15 @@
+{
+  "scenarios": [
+    {"name": "own_method_hides_trait_methods", "params": {"mode": "own-first"},
+     "expect": {"stdout": "own point\npoint instance\ntrait point!\n"}},
+    {"name": "member_record_widens_to_the_enum_with_the_instance", "params": {"mode": "widening"},
+     "expect": {"stdout": "circle 2\nshape instance\nsquare 3!\ncircle 2\n[\"circle 1\", \"circle 2\"]\n"}},
+    {"name": "enum_own_method_and_trait_methods", "params": {"mode": "enum-own-method"},
+     "expect": {"stdout": "own flag\nflagflag\nflag instance\n"}},
+    {"name": "own_method_hides_a_self_member", "params": {"mode": "own-method-hides-self-member"},
+     "expect": {"stdout": "own kind\nt\n"}},
+    {"name": "member_record_of_a_generic_enum_widens_with_its_arguments", "params": {"mode": "generic-enum"},
+     "expect": {"stdout": "tree\ntree instance\n"}},
+    {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
+  ]
+}

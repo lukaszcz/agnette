@@ -1,0 +1,7 @@
+trait Show[A]
+  def show(self) -> text
+
+instance Show[int]
+  def show(self) = "i%{self}"
+
+def Show::shout(self) -> text = self.show() ++ "!"

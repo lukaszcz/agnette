@@ -37,7 +37,7 @@ from dataclasses import dataclass, replace
 from typing import cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
-from agnette.agl.semantics.instances import match_head
+from agnette.agl.semantics.instances import head_covers_receiver, match_head
 from agnette.agl.semantics.type_table import (
     ConstraintSpec,
     DeclId,
@@ -64,6 +64,7 @@ from agnette.util.graph import sccs
 
 __all__ = [
     "NO_GIVENS",
+    "Applicability",
     "ConstraintSpec",
     "GoalFailure",
     "Given",
@@ -82,6 +83,7 @@ __all__ = [
     "inherited_members",
     "solve_goal",
     "supertrait_cycle",
+    "trait_applicability",
 ]
 
 
@@ -338,6 +340,52 @@ def _solve_by_instance(
             return replace(result, via=(instance, *result.via))
         context.append((required, result))
     return Solved(None, InstanceUse(instance, tuple(context)))
+
+
+class Applicability(enum.Enum):
+    """Whether a trait applies to a receiver: for sure, or only once its unknowns are fixed."""
+
+    NO = "no"
+    POSSIBLY = "possibly"
+    DEFINITELY = "definitely"
+
+
+def trait_applicability(
+    trait: DeclId,
+    receiver: Type,
+    table: TypeTable,
+    givens: Givens,
+    visible: Container[DeclKey],
+) -> Applicability:
+    """Whether the trait *trait* applies to *receiver*, the receiver of its methods.
+
+    A builtin trait applies when its goal for *receiver* is derived (definitely) or awaits
+    an inference variable of *receiver* (possibly; see :func:`goal_may_hold`). A user trait
+    applies when a given, supertrait closure included, or a visible instance has *receiver*
+    as the first argument of its trait application; an inference variable of *receiver*
+    matches anything, and a match that needs one applies only possibly.
+    """
+    definition = table.traits_by_id()[trait]
+    if definition.builtin is not None:
+        result = solve_goal(definition.handle((receiver,)), table, givens)
+        if isinstance(result, Solved):
+            return Applicability.DEFINITELY
+        return Applicability.POSSIBLY if result.failure is GoalFailure.UNKNOWN else Applicability.NO
+    heads = [(given.trait, ()) for given in givens.entries if given.trait.decl_id == trait] + [
+        (instance.head, instance.type_params)
+        for instance in table.instances_of(trait)
+        if instance.declaration_key in visible
+    ]
+    for unknowns, applicability in (
+        (False, Applicability.DEFINITELY),
+        (True, Applicability.POSSIBLY),
+    ):
+        if any(
+            head_covers_receiver(head, parameters, receiver, unknowns=unknowns)
+            for head, parameters in heads
+        ):
+            return applicability
+    return Applicability.NO
 
 
 def goal_may_hold(goal: TraitType, table: TypeTable, givens: Givens) -> bool:

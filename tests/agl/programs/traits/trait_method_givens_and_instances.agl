@@ -1,0 +1,25 @@
+# A generic receiver type may have both a given and an instance for the trait: the method
+# is one candidate, and the goal resolves to the given first.
+trait Show[A]
+  def show(self) -> text
+
+instance show-int: Show[int]
+  def show(self) = "i%{self}"
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(self) = "inst" ++ "%{self.map(.show())}"
+
+def both[A]{Show[A], Show[array[A]]}(xs: array[A]) -> text = xs.show()
+
+def only-instance[A]{Show[A]}(xs: array[A]) -> text = xs.show()
+
+def given-for-concrete[A]{Show[A]}(x: A, ys: array[int]) -> text = x.show() ++ ys.show()
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "given-first" =>
+        print(both::{show-int, Show(show = fn(xs: array[int]) => "given")}([1]))
+        print(both([1]))
+    | mode == "instance-with-context-given" => print(only-instance([2, 3]))
+    | mode == "given-and-concrete-instance" => print(given-for-concrete(4, [5]))
+    | else => print("done")

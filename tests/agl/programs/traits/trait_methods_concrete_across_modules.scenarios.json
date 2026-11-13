@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "instance_of_the_trait_module", "params": {"mode": "home-instance"},
+     "module_roots": ["program_modules/traits/trait_methods_concrete"], "expect": {"stdout": "i1!\n"}},
+    {"name": "orphan_instance_through_a_re_export", "params": {"mode": "orphan-through-a-re-export"},
+     "module_roots": ["program_modules/traits/trait_methods_concrete"], "expect": {"stdout": "circle2\ncircle2!\n"}},
+    {"name": "instance_visible_in_a_function_body", "params": {"mode": "inside-a-function"},
+     "module_roots": ["program_modules/traits/trait_methods_concrete"], "expect": {"stdout": "circle3\n"}},
+    {"name": "unused", "params": {"mode": "x"},
+     "module_roots": ["program_modules/traits/trait_methods_concrete"], "expect": {"stdout": "done\n"}}
+  ]
+}
