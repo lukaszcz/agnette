@@ -1,0 +1,4 @@
+def g[T](x: T, n: int) =
+  if n <= 0 => x else =>
+    let k = g(x, n - 1)
+    if k == x => k else => k

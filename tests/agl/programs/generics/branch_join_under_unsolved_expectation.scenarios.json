@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {
+      "name": "branches_join_in_either_order",
+      "params": {"n": 1},
+      "expect": {"stdout": "1\n2.5\n1\n2.5\n1\n1\n2.5\n1\n"}
+    }
+  ]
+}

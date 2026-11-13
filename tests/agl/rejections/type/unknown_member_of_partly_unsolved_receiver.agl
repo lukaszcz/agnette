@@ -1,0 +1,9 @@
+record Box[T]
+  v: T
+
+def empty[T]() -> array[T] = []
+
+def box[T](x: T) -> Box[T] = Box(x)
+
+def main() -> unit =
+  print box(empty()).foo

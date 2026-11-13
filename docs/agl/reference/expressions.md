@@ -611,7 +611,10 @@ whole enclosing expression before an agent call's output contract is fixed.
 Where no expectation exists, inference is bottom-up and an untyped `ask`
 defaults to `text`; so does a generic type parameter that nothing else in the
 enclosing expression pins (as in `print <| exec "…"`), once sibling
-constraints have settled. A value used as a receiver, a `case` scrutinee, or an
-operand of an operator cannot wait for that: it takes its default at once
-(`id(ask("q")).upper()` is `text`). A type that nothing determines is reported
-as needing an annotation.
+constraints have settled. A default applies earlier only to a value whose own
+type is still unknown where that type is needed: a receiver, an indexed value,
+a `case` scrutinee, an operand, a cast source, a `for` iterable, a `raise`
+operand, a condition, or a called value (`id(ask("q")).upper()` is `text`). A
+value whose type is known only in part, such as `box(ask("q")).v` or
+`single(ask("q"))[0]`, leaves the unknown part to its context. A type that
+nothing determines is reported as needing an annotation.

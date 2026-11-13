@@ -1,0 +1,25 @@
+{
+  "scenarios": [
+    {
+      "name": "targets_follow_context",
+      "agents": {
+        "ask": [
+          "{\"a\": 1}",
+          "{\"score\": 2}",
+          "{\"score\": 3}",
+          "{\"score\": 4}"
+        ]
+      },
+      "shell": [{"command": "ls", "stdout": "7"}],
+      "expect": {
+        "stdout": "{\"a\": 1}\n2\n3\n4\n7\n",
+        "calls": {"ask": 4}, "prompts": [
+          {"agent": "ask", "call": 0, "contains": ["one JSON value"]},
+          {"agent": "ask", "call": 1, "schema_contains": ["score"]},
+          {"agent": "ask", "call": 2, "schema_contains": ["score"]},
+          {"agent": "ask", "call": 3, "schema_contains": ["score"]}
+        ]
+      }
+    }
+  ]
+}

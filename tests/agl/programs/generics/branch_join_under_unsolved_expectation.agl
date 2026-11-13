@@ -1,0 +1,16 @@
+# Branches checked against a still-unsolved expected type join to their common type
+# whatever their order: `int` and `decimal` branches meet at `decimal` in `if`, `case` and
+# `try`, and the join then solves the expectation.
+def id[T](x: T) -> T = x
+
+program def main(n: int) -> unit =
+  print id(if n > 0 => 1 else => 2.5)
+  print id(if n > 0 => 2.5 else => 1)
+  let d: decimal = id(if n > 0 => 1 else => 2.5)
+  print d
+  print id(case n of | 0 => 1 | _ => 2.5)
+  print id(case n of | 0 => 2.5 | _ => 1)
+  print id(try 1 catch _ => 2.5)
+  print id(try 2.5 catch _ => 1)
+  let t: decimal = id(try raise Abort(message = "x") catch _ => 1)
+  print t

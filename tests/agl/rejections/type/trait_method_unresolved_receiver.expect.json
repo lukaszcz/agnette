@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 11, "message_contains": ["shout", "no instance", "array[_]"]}}
+{"diagnostic": {"line": 11, "message_contains": ["shout", "no instance", "array[…]"], "no_unsolved_type": true}}

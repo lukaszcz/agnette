@@ -67,6 +67,7 @@ class ConstraintRole(StrEnum):
     FUNCTION_ARGUMENT = "function argument"
     CONSTRUCTOR_FIELD = "constructor field"
     EXPECTED_RESULT = "expected result"
+    VALUE_BOUNDARY = "value boundary"
     LITERAL_ELEMENT = "literal element"
     EXPLICIT_INSTANTIATION = "explicit instantiation"
     RECEIVER_WIDENING = "receiver widening"

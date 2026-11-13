@@ -1,0 +1,26 @@
+# A value whose head type is known (`Box[?]`, `array[?]`) does not default its `ask`/`exec`
+# target when a member or index is selected or a sibling argument follows: the
+# surrounding expectation still decides the target.
+record Box[T]
+  v: T
+
+record Review
+  score: int
+
+def box[T](x: T) -> Box[T] = Box(x)
+
+def single[T](x: T) -> array[T] = [x]
+
+def select[T](a: T, b: T) -> T = a
+
+program def main() -> unit =
+  let j: json = box(ask("q")).v
+  print j
+  let r: Review = single(ask("q"))[0]
+  print r.score
+  let f: Review = single(ask("q")).first()
+  print f.score
+  let s: Review = select(box(ask("q")).v, Review(1))
+  print s.score
+  let n: int = select(box(exec("ls")).v, 1)
+  print n

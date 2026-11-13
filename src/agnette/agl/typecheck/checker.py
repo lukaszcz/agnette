@@ -366,6 +366,11 @@ def _owning_trait(method: MethodDef) -> DeclId:
     return method.trait_owner
 
 
+def _shown(typ: Type) -> str:
+    """Spell *typ* for a diagnostic: an unsolved part reads ``…``, never ``_``."""
+    return repr(elide_unknowns(typ))
+
+
 def _no_member(obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
     """Return the diagnostic for a member the receiver declares neither way.
 
@@ -375,11 +380,11 @@ def _no_member(obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
     if isinstance(obj_type, TypeVarType):
         return _no_type_var_members(obj_type, "fields or methods", span)
     if isinstance(obj_type, (RecordType, EnumType, ExceptionType)):
-        subject = f"{obj_type.kind.capitalize()} '{obj_type!r}'"
+        subject = f"{obj_type.kind.capitalize()} '{_shown(obj_type)}'"
     elif isinstance(obj_type, TraitType):
-        subject = f"Trait value '{obj_type!r}'"
+        subject = f"Trait value '{_shown(obj_type)}'"
     else:
-        subject = f"Built-in receiver '{elide_unknowns(obj_type)!r}'"
+        subject = f"Built-in receiver '{_shown(obj_type)}'"
     hint = dollar_spacing_hint(field) or ""
     return AglTypeError(f"{subject} has no field or method '{field}'.{hint}", span=span)
 
@@ -2338,16 +2343,19 @@ class _Checker:
         self._apply_builtin_defaults(region)
         self._resolve_operator_values(region, require=final)
 
-    def _apply_builtin_defaults(self, region: _InferenceRegion) -> None:
+    def _apply_builtin_defaults(
+        self, region: _InferenceRegion, only: frozenset[InferenceVarType] | None = None
+    ) -> None:
         """Apply builtin defaults to variables no constraint has pinned.
 
-        A variable already bound to a partially resolved type keeps it; the
-        region-close requirements report what remains unresolved.
+        With *only*, restricted to those variables. A variable already bound to a partially
+        resolved type keeps it; the region-close requirements report what remains unresolved.
         """
         pending = tuple(
             item
             for item in region.builtin_defaults
-            if isinstance(region.engine.zonk(item[0]), InferenceVarType)
+            if isinstance(variable := region.engine.zonk(item[0]), InferenceVarType)
+            and (only is None or variable in only)
         )
         for variable, default, span, subject in pending:
             region.engine.unify(
@@ -2357,26 +2365,19 @@ class _Checker:
             )
 
     def _settle_defaults_within(self, typ: Type) -> Type:
-        """Apply the builtin defaults of *typ*'s unsolved variables now.
+        """Apply the builtin default of *typ* now when its own shape is unknown.
 
-        For a use needing the shape: a receiver or scrutinee cannot wait for the region
-        close, and no later sibling constraint can pin the variables of a value already
-        produced. Candidate passes
-        keep the variables flexible.
+        For a use needing the shape (a receiver, an index target, a scrutinee, an operand):
+        a bare unsolved variable cannot wait for the region close. A known head, such as
+        ``Box[?a]``, needs nothing: its parts stay open for later constraints. Candidate
+        passes keep the variable flexible.
         """
         engine = self._active_inference_engine()
         typ = engine.zonk(typ)
-        if self._candidate is not None or not contains_inference_var(typ):
-            return typ
-        unresolved = {node for node in iter_type(typ) if isinstance(node, InferenceVarType)}
-        for variable, default, span, subject in self._active_region().builtin_defaults:
-            if engine.zonk(variable) in unresolved:
-                engine.unify(
-                    variable,
-                    default,
-                    engine.origin(span, role=ConstraintRole.BUILTIN_DEFAULT, subject=subject),
-                )
-        return engine.zonk(typ)
+        if self._candidate is None and isinstance(typ, InferenceVarType):
+            self._apply_builtin_defaults(self._active_region(), frozenset({typ}))
+            return engine.zonk(typ)
+        return typ
 
     def _check_operand(self, expr: Expr) -> Type:
         """Check an operand whose shape the operation needs (see :meth:`_known_operand_type`)."""
@@ -2385,13 +2386,19 @@ class _Checker:
     def _known_operand_type(self, typ: Type) -> Type:
         """Settle an operand's shape now, so a diagnostic about it never spells `_`.
 
-        Builtin defaults of its unsolved variables apply; one still unsolved reports its
-        pending requirement.
+        An unknown shape takes its builtin default; one still unknown reports its pending
+        requirement.
         """
         typ = self._settle_defaults_within(typ)
-        if self._candidate is None and contains_inference_var(typ):
+        if self._candidate is None and isinstance(typ, InferenceVarType):
             self._active_inference_engine().check_requirements(typ)
         return typ
+
+    def _describe_failed_operand(self, typ: Type) -> str:
+        """Spell an operand a check rejected; one with an unsolved part reports its requirement."""
+        if self._candidate is None and contains_inference_var(typ):
+            self._active_inference_engine().check_requirements(typ)
+        return _shown(typ)
 
     def _defer_builtin_default(
         self, variable: InferenceVarType, default: Type, span: SourceSpan, subject: str
@@ -4665,8 +4672,9 @@ class _Checker:
         with self._frame_direct_candidate_use(exprs=(node.callee,)):
             if not isinstance(callee_type, FunctionType):
                 # No builtin default is a function type: settling only clarifies the report.
+                got = self._describe_failed_operand(self._known_operand_type(callee_type))
                 raise AglTypeError(
-                    f"callee is not a function; got '{self._known_operand_type(callee_type)!r}'.",
+                    f"callee is not a function; got '{got}'.",
                     span=node.callee.span,
                 )
             if len(node.args) != len(callee_type.params):
@@ -5448,13 +5456,14 @@ class _Checker:
                 return BoolType()
             if not self._is_type_or_bottom(left_type, BoolType):
                 raise AglTypeError(
-                    f"'{op.symbol}' requires bool operands; left operand has type '{left_type!r}'.",
+                    f"'{op.symbol}' requires bool operands; "
+                    f"left operand has type '{_shown(left_type)}'.",
                     span=left_span,
                 )
             if not self._is_type_or_bottom(right_type, BoolType):
                 raise AglTypeError(
                     f"'{op.symbol}' requires bool operands; "
-                    f"right operand has type '{right_type!r}'.",
+                    f"right operand has type '{_shown(right_type)}'.",
                     span=right_span,
                 )
             return BoolType()
@@ -5467,7 +5476,7 @@ class _Checker:
             if not comparable_shape(left_type, right_type, self._env.type_table):
                 raise AglTypeError(
                     f"Equality operands must have the same type; "
-                    f"got '{left_type!r}' and '{right_type!r}'.",
+                    f"got '{_shown(left_type)}' and '{_shown(right_type)}'.",
                     span=span,
                 )
             self._require_builtin_trait(
@@ -5508,7 +5517,7 @@ class _Checker:
                 raise AglTypeError(
                     f"Ordering operators require both operands to be numeric "
                     f"(int or decimal) or both to be text; "
-                    f"got '{left_type!r}' and '{right_type!r}'.",
+                    f"got '{_shown(left_type)}' and '{_shown(right_type)}'.",
                     span=span,
                 )
             return BoolType()
@@ -5540,7 +5549,8 @@ class _Checker:
                 and self._is_type_or_bottom(right_type, IntType, DecimalType)
             ):
                 raise AglTypeError(
-                    f"'/' requires numeric operands; got '{left_type!r}' and '{right_type!r}'.",
+                    f"'/' requires numeric operands; "
+                    f"got '{_shown(left_type)}' and '{_shown(right_type)}'.",
                     span=span,
                 )
             return DecimalType()
@@ -5579,8 +5589,8 @@ class _Checker:
                 else ""
             )
             raise AglTypeError(
-                f"'{op_str}' requires numeric operands; got '{left_type!r}' and "
-                f"'{right_type!r}'.{text_hint}",
+                f"'{op_str}' requires numeric operands; got '{_shown(left_type)}' and "
+                f"'{_shown(right_type)}'.{text_hint}",
                 span=span,
             )
         if isinstance(left_type, DecimalType) or isinstance(right_type, DecimalType):
@@ -5606,7 +5616,8 @@ class _Checker:
         if isinstance(right_type, ArrayType):
             if not is_assignable_in(self._env.type_table, left_type, right_type.elem):
                 raise AglTypeError(
-                    f"'in' element type mismatch: '{left_type!r}' in 'array[{right_type.elem!r}]'."
+                    f"'in' element type mismatch: '{_shown(left_type)}' "
+                    f"in 'array[{_shown(right_type.elem)}]'."
                     f"{json_cast_hint(left_type, right_type.elem, self._env.type_table)}",
                     span=span,
                 )
@@ -5622,7 +5633,7 @@ class _Checker:
         if isinstance(right_type, DictType):
             if not is_assignable_in(self._env.type_table, left_type, right_type.key):
                 raise AglTypeError(
-                    f"'in' key type mismatch: '{left_type!r}' in '{right_type!r}'."
+                    f"'in' key type mismatch: '{_shown(left_type)}' in '{_shown(right_type)}'."
                     f"{json_cast_hint(left_type, right_type.key, self._env.type_table)}",
                     span=span,
                 )
@@ -5639,7 +5650,7 @@ class _Checker:
             return BoolType()
         raise AglTypeError(
             f"'in' requires (text in text), (K in array[K]), or (K in dict[K, V]); "
-            f"got '{left_type!r}' in '{right_type!r}'.",
+            f"got '{_shown(left_type)}' in '{_shown(right_type)}'.",
             span=span,
         )
 
@@ -6046,7 +6057,7 @@ class _Checker:
                 _declaration_name(method, self._reader()) for method in visible
             )
             raise AglTypeError(
-                f"Member '{name}' of '{obj_type!r}' is ambiguous between {declarations}.",
+                f"Member '{name}' of '{_shown(obj_type)}' is ambiguous between {declarations}.",
                 span=span,
                 related=self._declaration_related(visible),
             )
@@ -6058,7 +6069,7 @@ class _Checker:
             return applicable[0]
         if applicable and not all(selected.definite for selected in applicable):
             raise AglTypeError(
-                f"Method '{name}' of '{obj_type!r}' may belong to several traits, but the "
+                f"Method '{name}' of '{_shown(obj_type)}' may belong to several traits, but the "
                 f"receiver's type {_RECEIVER_NOT_KNOWN_YET}",
                 span=span,
                 related=self._declaration_related([selected.method for selected in applicable]),
@@ -6165,7 +6176,7 @@ class _Checker:
     ) -> AglTypeError:
         """Return the diagnostic for trait methods *name* whose traits all lack *obj_type*.
 
-        No given or instance matches even with the receiver's unknown parts (spelled ``_``)
+        No given or instance matches even with the receiver's unknown parts (spelled ``…``)
         left open: a receiver one could match once they are fixed is not reported here.
         """
         table = self._env.type_table
@@ -6182,7 +6193,7 @@ class _Checker:
         names = " or ".join(f"'{spelling}'" for spelling in sorted(spelled.values()))
         message = (
             f"Method '{name}' belongs to {names}, but there is no instance of "
-            f"{'it' if len(traits) == 1 else 'them'} for '{obj_type!r}'."
+            f"{'it' if len(traits) == 1 else 'them'} for '{_shown(obj_type)}'."
         )
         if free_type_vars(obj_type) and not contains_inference_var(obj_type):
             hints = [
@@ -7574,9 +7585,15 @@ class _Checker:
         """Fold one branch's checked type into the unification input.
 
         An explicit expectation is what an assignable branch contributes, so
-        unification never sees an incidentally narrower branch type.
+        unification never sees an incidentally narrower branch type. An expectation with
+        an unsolved variable constrains nothing yet: the branches join first, and the
+        caller then unifies the join with it once.
         """
         if expected is None:
+            return actual
+        if self._inference_region is not None and contains_inference_var(
+            self._active_inference_engine().zonk(expected)
+        ):
             return actual
         self._assert_assignable_from(actual, expected, body.span, body)
         return expected
@@ -7640,8 +7657,9 @@ class _Checker:
             return
         cond_type = self._known_operand_type(cond_type)
         if not self._is_type_or_bottom(cond_type, BoolType):
+            got = self._describe_failed_operand(cond_type)
             raise AglTypeError(
-                f"'{kw}' condition must be bool; got '{cond_type!r}'.",
+                f"'{kw}' condition must be bool; got '{got}'.",
                 span=span,
             )
 
@@ -7685,14 +7703,13 @@ class _Checker:
             engine.unify(
                 value_type,
                 target_type,
-                engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject="expression"),
+                engine.origin(span, role=ConstraintRole.VALUE_BOUNDARY, subject="expected type"),
             )
         except InferenceError:
             engine.check_requirements(value_type)
             engine.check_requirements(target_type)
             raise AglTypeError(
-                f"Type mismatch: expected '{elide_unknowns(target_type)!r}', "
-                f"got '{elide_unknowns(value_type)!r}'.",
+                f"Type mismatch: expected '{_shown(target_type)}', got '{_shown(value_type)}'.",
                 span=span,
             ) from None
 
