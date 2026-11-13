@@ -82,6 +82,19 @@ def _bound_values(program: ExecutableProgram) -> dict[str, object]:
     return values
 
 
+def _call_node(value: object) -> object:
+    """The call node of a lowered call, past the temporaries evaluating its operands."""
+    return value.items[-1] if isinstance(value, IrBlock) else value
+
+
+def _operand(value: object, operand: object) -> object:
+    """*operand* of a lowered call *value*, looked up in the temporaries holding it."""
+    if not (isinstance(value, IrBlock) and isinstance(operand, IrLoad)):
+        return operand
+    (bind,) = [i for i in value.items if isinstance(i, IrBind) and i.symbol == operand.symbol]
+    return bind.value
+
+
 def _main_let_values(source: str) -> dict[str, object]:
     return _bound_values(lower_inline_ir(source))
 
@@ -101,7 +114,8 @@ def test_session_open_lowers_omitted_and_explicit_options() -> None:
     values = _bound_values(program)
 
     omitted = values["omitted"]
-    explicit = values["explicit"]
+    explicit_block = values["explicit"]
+    explicit = _call_node(explicit_block)
     assert isinstance(omitted, IrSessionOpen)
     assert isinstance(omitted.agent, IrLoad)
     assert omitted.transport is None
@@ -111,17 +125,19 @@ def test_session_open_lowers_omitted_and_explicit_options() -> None:
     # agent's default at open, exactly like ``ask``'s own omitted operand.
     assert omitted.sandbox is None
     assert isinstance(explicit, IrSessionOpen)
-    assert isinstance(explicit.transport, IrMakeRecord)
+    transport = _operand(explicit_block, explicit.transport)
+    sandbox = _operand(explicit_block, explicit.sandbox)
+    assert isinstance(transport, IrMakeRecord)
     assert isinstance(explicit.name, IrConstText)
     assert explicit.name.value == "review"
-    assert isinstance(explicit.sandbox, IrMakeRecord)
+    assert isinstance(sandbox, IrMakeRecord)
     # Pin the sandbox operand's own identity (the ``AgentSandbox::Native``
     # member record), distinct from ``explicit.transport``'s (an
     # ``Option::Some`` record) -- both are ``IrMakeRecord``, so only the
     # nominal tells them apart; a transport/sandbox operand swap in the
     # lowerer must fail this.
-    assert program.nominals[explicit.sandbox.nominal].declared_name == "Native"
-    assert program.nominals[explicit.transport.nominal].declared_name != "Native"
+    assert program.nominals[sandbox.nominal].declared_name == "Native"
+    assert program.nominals[transport.nominal].declared_name != "Native"
 
 
 def test_session_default_lowers_to_its_dedicated_node() -> None:

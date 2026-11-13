@@ -66,15 +66,12 @@ def test_default_arg_used() -> None:
     assert ir["b"] == IntValue(15)
 
 
-def test_default_and_named_supplied_args_evaluate_in_positional_order() -> None:
-    """A single interleaved pass evaluates arguments in PARAMETER order.
+def test_defaults_evaluate_after_the_written_arguments() -> None:
+    """Written arguments evaluate first, then the defaults of omitted parameters.
 
-    ``f``'s first parameter is defaulted and its second is supplied by name,
-    so reaching ``f`` requires a named argument that leaves an earlier
-    parameter defaulted. Both the default and the supplied expression have a
-    visible side effect (appending to ``log``): the default for ``a`` must
-    run before the caller-supplied expression for ``b``, matching parameter
-    order rather than "every supplied argument, then every default."
+    ``f``'s first parameter is defaulted and its second is supplied by name. Both
+    the default and the supplied expression append to ``log``: the supplied
+    expression runs before the default of the earlier parameter.
     """
     source = (
         'var log = ""\n'
@@ -86,7 +83,7 @@ def test_default_and_named_supplied_args_evaluate_in_positional_order() -> None:
         "()"
     )
     ir = evaluate_ir(source)
-    assert ir["log"] == TextValue("ab")
+    assert ir["log"] == TextValue("ba")
 
 
 def test_return_coercion() -> None:

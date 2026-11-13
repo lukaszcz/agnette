@@ -1,0 +1,40 @@
+{
+  "scenarios": [
+    {
+      "name": "method_defaults_run_at_each_call",
+      "params": {
+        "mode": "defaults"
+      },
+      "expect": {
+        "stdout": "12\n13\n16\n"
+      }
+    },
+    {
+      "name": "method_named_and_numbered_holes",
+      "params": {
+        "mode": "named"
+      },
+      "expect": {
+        "stdout": "33\n13\n"
+      }
+    },
+    {
+      "name": "method_receiver_evaluated_once",
+      "params": {
+        "mode": "eager"
+      },
+      "expect": {
+        "stdout": "receiver\nmade\n11\n12\n"
+      }
+    },
+    {
+      "name": "trait_member_partials",
+      "params": {
+        "mode": "trait"
+      },
+      "expect": {
+        "stdout": "<1>\n[2>\n<3!\n<4?\n"
+      }
+    }
+  ]
+}

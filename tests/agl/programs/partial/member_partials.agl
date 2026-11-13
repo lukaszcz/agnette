@@ -1,0 +1,56 @@
+# Method and trait-member partial applications follow the rules of plain-function partials:
+# defaults of omitted parameters run at each invocation, named arguments and holes may be
+# mixed, and the receiver and written arguments are evaluated once, when the partial is made.
+
+record Ruler
+  base: int
+
+trait Show[A]
+  def show(x: A, prefix: text = "<", @arg-named suffix: text = ">") -> text
+
+instance show-int: Show[int]
+  def show(x, prefix, suffix) = "%{prefix}%{x}%{suffix}"
+
+var ticks = 0
+
+def tick() -> int =
+  ticks := ticks + 1
+  ticks
+
+def Ruler::pad(self, n: int, extra: int = tick(), @arg-named scale: int = 1) -> int =
+  (self.base + n + extra) * scale
+
+def make-ruler() -> Ruler =
+  print("receiver")
+  Ruler(base = 10)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "defaults" =>
+        let r = Ruler(base = 10)
+        let pad: (int) -> int = r.pad(?)
+        print(pad(1))
+        print(pad(1))
+        let pad-one: (int) -> int = r.pad(1, ?)
+        print(pad-one(5))
+    | mode == "named" =>
+        let r = Ruler(base = 10)
+        let by-scale: (int) -> int = r.pad(1, 0, scale = ?)
+        print(by-scale(3))
+        let swapped: (int, int) -> int = r.pad(n = ?2, extra = ?1)
+        print(swapped(1, 2))
+    | mode == "eager" =>
+        let pad: (int) -> int = make-ruler().pad(?, 0)
+        print("made")
+        print(pad(1))
+        print(pad(2))
+    | mode == "trait" =>
+        let show: (int) -> text = show-int.show(?)
+        print(show(1))
+        let wrap: (text) -> text = show-int.show(2, ?)
+        print(wrap("["))
+        let named: (text) -> text = show-int.show(3, suffix = ?)
+        print(named("!"))
+        let both: (int, text) -> text = show-int.show(?, suffix = ?)
+        print(both(4, "?"))
+    | else => print("unknown mode")

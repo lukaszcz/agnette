@@ -638,6 +638,9 @@ class _BuiltinOperands:
         return replace(self, value=receiver)
 
 
+# Expressions whose evaluation has no effect and does not depend on any.
+_LITERALS = (IntLit, DecimalLit, BoolLit, StringLit, NullLit, UnitLit)
+
 _LITERAL_CASE_KINDS: dict[LiteralKind, IrLiteralKind] = {
     LiteralKind.NUMERIC: IrLiteralKind.NUMERIC,
     LiteralKind.TEXT: IrLiteralKind.TEXT,
@@ -725,6 +728,9 @@ class _Lowerer:
         # Occurrences whose evidence a closure under construction captured at creation:
         # their operands load these symbols instead of recomputing the evidence per call.
         self._created_evidence: dict[int, tuple[SymbolId | None, ...]] = {}
+        # Argument expressions of the call being lowered that were already evaluated into a
+        # temporary, by node id: lowering one yields the load (``_lower_in_written_order``).
+        self._prebound: dict[int, IrExpr] = {}
         # The explicit ``::{…}`` entry expressions met so far, by node id (``ExplicitEv``).
         self._explicit_entries: dict[int, Expr] = {}
         # The constraint-block entry each named constraint entry binds, by its node id.
@@ -838,10 +844,20 @@ class _Lowerer:
         )
 
     def _evidence_can_fail(self, node_id: int) -> bool:
-        """Whether building occurrence *node_id*'s evidence can raise: a composed descriptor."""
-        return any(
-            isinstance(term, DecodableEv) and term.args
-            for term in self._checked.evidence.get(node_id, ())
+        """Whether building occurrence *node_id*'s evidence can raise or have effects.
+
+        A composed descriptor can fail to build, and an explicit entry is an arbitrary
+        expression.
+        """
+        return any(self._term_can_fail(term) for term in self._checked.evidence.get(node_id, ()))
+
+    def _term_can_fail(self, term: EvidenceTerm) -> bool:
+        if isinstance(term, ExplicitEv):
+            return True
+        if isinstance(term, GivenEv):
+            return False
+        return (isinstance(term, DecodableEv) and bool(term.args)) or any(
+            self._term_can_fail(arg) for arg in term.args
         )
 
     def _note_explicit_entries(self, entries: tuple[Expr | None, ...]) -> None:
@@ -1901,6 +1917,9 @@ class _Lowerer:
 
     def lower_expr(self, node: Expr) -> IrExpr:
         """Lower an AST expression node to its own-typed IR (no outer coercion)."""
+        prebound = self._prebound.get(node.node_id)
+        if prebound is not None:
+            return prebound
         match node:
             # ----------------------------------------------------------
             # Literals
@@ -3017,7 +3036,7 @@ class _Lowerer:
         op: _BuiltinOp,
         call_node: CompleteCall,
         *,
-        receiver: IrExpr | None,
+        receiver: Expr | None,
         is_session: bool,
     ) -> _BuiltinOperands:
         """Collect one built-in call's arguments into its operation's operands.
@@ -3073,7 +3092,7 @@ class _Lowerer:
             )
         if receiver is None:
             return operands
-        return operands.with_receiver(op, receiver, is_session=is_session)
+        return operands.with_receiver(op, self.lower_expr(receiver), is_session=is_session)
 
     def _lower_optional(self, node: "Expr | None") -> IrExpr | None:
         return None if node is None else self.lower_expr(node)
@@ -3084,45 +3103,101 @@ class _Lowerer:
         call_node: CompleteCall,
         span: "SourceSpan",
         *,
-        receiver: IrExpr | None = None,
+        receiver: Expr | None = None,
         is_session: bool = False,
         dotted: bool = False,
     ) -> IrExpr:
         """Lower a built-in call by collecting its arguments as host operands.
 
-        Evidence that can raise is evaluated after a dotted call's *receiver* and before
-        every argument, as for a user call; a qualified call's receiver is an argument.
+        The host operation reads its operands in an order of its own, so they are evaluated
+        in written order first unless at most one is not a literal. A *dotted* call's
+        *receiver* evaluates ahead of the evidence; a qualified call's is an argument.
         """
-        loc = self._loc(span)
-        node_id = call_node.node_id
-        if not self._evidence_can_fail(node_id):
-            operands = self._call_operands(op, call_node, receiver=receiver, is_session=is_session)
-            return self._lower_builtin_operands(op, operands, node_id=node_id, span=span)
-        binds: list[IrExpr] = []
-        if dotted and receiver is not None:
-            receiver, receiver_bind = self._bound_receiver(receiver, span)
-            binds.append(receiver_bind)
-        operands = self._call_operands(op, call_node, receiver=receiver, is_session=is_session)
-        return self._with_evidence_bound(
-            node_id,
-            span,
-            lambda evidence_binds, _symbols: IrBlock(
-                location=loc,
-                items=(
-                    *binds,
-                    *evidence_binds,
-                    self._lower_builtin_operands(op, operands, node_id=node_id, span=span),
-                ),
+        written = (*call_node.args, *(named.value for named in call_node.named_args))
+        operands = written if receiver is None else (receiver, *written)
+        return self._lower_in_written_order(
+            evidence_node=call_node.node_id,
+            span=span,
+            receiver=receiver if dotted else None,
+            arguments=written if dotted else operands,
+            in_order=sum(not isinstance(e, _LITERALS) for e in operands) < 2,
+            build=lambda: self._lower_builtin_operands(
+                op,
+                self._call_operands(op, call_node, receiver=receiver, is_session=is_session),
+                node_id=call_node.node_id,
+                span=span,
             ),
         )
 
-    def _bound_receiver(self, receiver: IrExpr, span: SourceSpan) -> tuple[IrExpr, IrBind]:
-        """Bind a method receiver to a temporary so it evaluates ahead of the evidence."""
-        symbol = self._alloc_synthetic_sym(mutable=False)
+    def _lower_in_written_order(
+        self,
+        *,
+        evidence_node: int,
+        span: SourceSpan,
+        receiver: Expr | None,
+        arguments: Sequence[Expr],
+        in_order: bool,
+        build: Callable[[], IrExpr],
+    ) -> IrExpr:
+        """Lower a call so that it evaluates its operands as written, left to right.
+
+        The receiver of a dot call evaluates first, then the evidence of *evidence_node*,
+        then the *arguments* in the order given, whatever order the call node reads its
+        operands in. *build* lowers the call node, which reads each of them through
+        ``lower_expr``. Unless the node already reads *arguments* in written order
+        (*in_order*), each non-literal one is evaluated into a temporary ahead of it, so
+        that omitted defaults, which the node evaluates itself, follow them all.
+        """
         loc = self._loc(span)
-        return IrLoad(location=loc, symbol=symbol), IrBind(
-            location=loc, symbol=symbol, value=receiver
-        )
+        fails = self._evidence_can_fail(evidence_node)
+        if in_order and not fails:
+            return build()
+        items: list[IrExpr] = []
+
+        def bind(expr: Expr) -> None:
+            if isinstance(expr, _LITERALS):
+                return
+            symbol = self._alloc_synthetic_sym(mutable=False)
+            items.append(IrBind(location=loc, symbol=symbol, value=self.lower_expr(expr)))
+            self._prebound[expr.node_id] = IrLoad(location=loc, symbol=symbol)
+
+        def assemble(evidence_binds: tuple[IrExpr, ...], _symbols: tuple[SymbolId, ...]) -> IrExpr:
+            items.extend(evidence_binds)
+            if not in_order:
+                for argument in arguments:
+                    bind(argument)
+            items.append(build())
+            return IrBlock(location=loc, items=tuple(items))
+
+        if receiver is not None:
+            bind(receiver)
+        try:
+            if fails:
+                return self._with_evidence_bound(evidence_node, span, assemble)
+            return assemble((), ())
+        finally:
+            for expr in (receiver, *arguments):
+                if expr is not None:
+                    self._prebound.pop(expr.node_id, None)
+
+    @staticmethod
+    def _reads_in_written_order(slots: Sequence[Expr | None], written: Sequence[Expr]) -> bool:
+        """Whether a node reading *slots* in order evaluates the *written* arguments as written.
+
+        A ``None`` slot is an omitted argument, whose default the node evaluates in its place:
+        no argument that is not a literal may follow one.
+        """
+        rank = {expr.node_id: index for index, expr in enumerate(written)}
+        last = -1
+        omitted = False
+        for slot in slots:
+            if slot is None:
+                omitted = True
+            elif not isinstance(slot, _LITERALS):
+                if omitted or rank[slot.node_id] < last:
+                    return False
+                last = rank[slot.node_id]
+        return True
 
     def _lower_builtin_operands(
         self,
@@ -3394,7 +3469,7 @@ class _Lowerer:
                     _BUILTIN_OPS[method.name],
                     call_node,
                     span,
-                    receiver=self.lower_expr(callee.obj),
+                    receiver=callee.obj,
                     is_session=True,
                     dotted=True,
                 )
@@ -3409,7 +3484,7 @@ class _Lowerer:
                         _BUILTIN_OPS[method.name],
                         call_node,
                         span,
-                        receiver=self.lower_expr(callee.obj),
+                        receiver=callee.obj,
                         dotted=True,
                     )
             else:
@@ -3427,7 +3502,7 @@ class _Lowerer:
         if isinstance(callee, VarRef):
             cref = self._checked.constructor_ref_for(callee.node_id)
             if cref is not None:
-                return self._lower_named_constructor_call(nid, span)
+                return self._lower_named_constructor_call(call_node, span)
             callee_ref = self._checked.binding_for(callee.node_id)
             if callee_ref is not None and callee_ref.kind is BinderKind.function_binding:
                 if callee_ref.is_builtin and callee_ref.is_method:
@@ -3453,11 +3528,11 @@ class _Lowerer:
                             _BUILTIN_OPS[callee_ref.name],
                             forwarded,
                             span,
-                            receiver=self.lower_expr(call_node.args[0]),
+                            receiver=call_node.args[0],
                             is_session=is_session,
                         )
                     return self._lower_indirect_call(call_node, span)
-                return self._lower_direct_call(callee_ref, nid, span)
+                return self._lower_direct_call(callee_ref, call_node, span)
 
         # Indirect/value call: callee is an arbitrary expression (lambda, let-bound
         # closure, function-value param, etc.).  Named args are rejected by the checker at
@@ -3484,76 +3559,134 @@ class _Lowerer:
             arguments=(*leading, *self._evidence_operands(evidence_node, span), *arguments),
         )
 
-    def _lower_direct_call(
+    def _lower_method_call_node(
         self,
-        callee_ref: BindingRef,
-        result_node_id: int,
-        span: "SourceSpan",
+        method: MethodDef,
+        receiver: IrExpr,
+        arguments: tuple[IrExpr | UseDefault, ...],
+        *,
+        evidence_node: int,
+        span: SourceSpan,
     ) -> IrDirectCall:
-        """Lower a direct call to a named user function."""
-        fn_id = self._link.fn_node_to_id[callee_ref.decl_node_id]
+        """Build the direct call of a user *method* or trait member on *receiver*.
 
-        # The checker already bound the call; reuse its result (never re-bind).
-        binding = self._checked.argument_bindings.function_calls[result_node_id]
-        param_types = self._checked.argument_bindings.function_param_types[result_node_id]
-        ir_args: list[IrExpr | UseDefault] = []
-        for i, (param_type, bound_expr) in enumerate(zip(param_types, binding)):
-            if bound_expr is None:
-                ir_args.append(UseDefault(param_index=i))
-            else:
-                ir_args.append(self.lower_coerced(bound_expr, param_type))
-
-        return self._lower_direct_call_with_args(
-            function_id=fn_id,
-            span=span,
-            arguments=tuple(ir_args),
-            evidence_node=result_node_id,
-        )
-
-    def _lower_direct_method_call(
-        self, call_node: CompleteCall, method: MethodDef, span: SourceSpan
-    ) -> IrDirectCall | IrBlock:
-        """Lower a checker-selected member call without allocating a bound closure.
-
-        The checker bound the arguments against the method's declared
-        (non-receiver) parameters, so this mirrors ``_lower_direct_call`` and
-        never re-binds. ``UseDefault.param_index`` indexes the callee
-        *declaration*'s parameters. A method's receiver occupies index 0 while
-        the recorded binding covers only the other parameters, so its indices
-        shift by one; a trait member's receiver is the dispatcher's leading
-        evidence, not a parameter, so they do not shift.
+        A method takes its receiver as the first argument. A trait member's dispatcher takes
+        the trait value, projected from *receiver* to the member's trait, as leading evidence
+        instead.
         """
-        receiver_arg = self.lower_expr(cast(FieldAccess, call_node.callee).obj)
-        # The call evaluates the receiver, then the evidence, then the arguments; the evidence
-        # operands lead the argument list, so a receiver ahead of evidence is bound first. A trait
-        # member's receiver is itself a leading evidence operand.
-        receiver_bind: IrBind | None = None
-        if method.is_trait_member or self._checked.evidence.get(call_node.callee.node_id):
-            receiver_arg, receiver_bind = self._bound_receiver(receiver_arg, span)
-        binding = self._checked.argument_bindings.function_calls[call_node.node_id]
-        param_types = self._checked.argument_bindings.function_param_types[call_node.node_id]
-        # A trait member's receiver is its dispatcher's leading evidence, not an argument.
-        ir_args: list[IrExpr | UseDefault] = [] if method.is_trait_member else [receiver_arg]
-        shift = 0 if method.is_trait_member else 1
-        for index, (param_type, bound_expr) in enumerate(zip(param_types, binding)):
-            if bound_expr is None:
-                ir_args.append(UseDefault(param_index=index + shift))
-            else:
-                ir_args.append(self.lower_coerced(bound_expr, param_type))
-        call = self._lower_direct_call_with_args(
+        return self._lower_direct_call_with_args(
             function_id=self._link.fn_node_to_id[method.decl_node_id],
             span=span,
-            arguments=tuple(ir_args),
-            evidence_node=call_node.callee.node_id,
+            arguments=arguments if method.is_trait_member else (receiver, *arguments),
+            evidence_node=evidence_node,
             trait_value=(
-                self._project_supertrait(receiver_arg, method.supertrait_path, self._loc(span))
+                self._project_supertrait(receiver, method.supertrait_path, self._loc(span))
                 if method.is_trait_member
                 else None
             ),
         )
-        if receiver_bind is None:
-            return call
-        return IrBlock(location=self._loc(span), items=(receiver_bind, call))
+
+    def _lower_direct_call(
+        self,
+        callee_ref: BindingRef,
+        call_node: CompleteCall,
+        span: "SourceSpan",
+    ) -> IrExpr:
+        """Lower a direct call to a named user function."""
+        fn_id = self._link.fn_node_to_id[callee_ref.decl_node_id]
+        binding = self._checked.argument_bindings.function_calls[call_node.node_id]
+        return self._lower_bound_call(
+            call_node,
+            binding,
+            span,
+            evidence_node=call_node.node_id,
+            receiver=None,
+            build=lambda: self._lower_direct_call_with_args(
+                function_id=fn_id,
+                span=span,
+                arguments=self._bound_arguments(call_node, binding),
+                evidence_node=call_node.node_id,
+            ),
+        )
+
+    @staticmethod
+    def _receiver_shift(method: MethodDef) -> int:
+        """The offset of *method*'s declared parameters past its receiver parameter, if any."""
+        return 0 if method.is_trait_member else 1
+
+    def _bound_arguments(
+        self, call_node: CompleteCall, binding: Sequence[Expr | None], *, shift: int = 0
+    ) -> tuple[IrExpr | UseDefault, ...]:
+        """Lower the checker's *binding* of *call_node*'s arguments to its callee's parameters.
+
+        The checker bound the call; this never re-binds. An omitted argument is a
+        ``UseDefault`` indexing the callee declaration's parameters, offset by *shift*.
+        """
+        param_types = self._checked.argument_bindings.function_param_types[call_node.node_id]
+        return tuple(
+            UseDefault(param_index=index + shift)
+            if bound_expr is None
+            else self.lower_coerced(bound_expr, param_type)
+            for index, (param_type, bound_expr) in enumerate(zip(param_types, binding))
+        )
+
+    def _lower_bound_call(
+        self,
+        call_node: CompleteCall,
+        binding: Sequence[Expr | None],
+        span: SourceSpan,
+        *,
+        evidence_node: int,
+        receiver: Expr | None,
+        build: Callable[[], IrExpr],
+    ) -> IrExpr:
+        """Lower a call whose arguments the checker *bound* to its parameters in written order.
+
+        The call node reads the bound arguments in parameter order, so they are evaluated
+        into temporaries first unless that is the written order too. Written arguments
+        absent from *binding* are left to *build*.
+        """
+        written = (*call_node.args, *(named.value for named in call_node.named_args))
+        bound = {expr.node_id for expr in binding if expr is not None}
+        return self._lower_in_written_order(
+            evidence_node=evidence_node,
+            span=span,
+            receiver=receiver,
+            arguments=tuple(expr for expr in written if expr.node_id in bound),
+            in_order=self._reads_in_written_order(binding, written),
+            build=build,
+        )
+
+    def _lower_direct_method_call(
+        self, call_node: CompleteCall, method: MethodDef, span: SourceSpan
+    ) -> IrExpr:
+        """Lower a checker-selected member call without allocating a bound closure.
+
+        ``UseDefault.param_index`` indexes the callee *declaration*'s parameters. A method's
+        receiver occupies index 0 while the recorded binding covers only the other
+        parameters, so its indices shift by one; a trait member's receiver is the
+        dispatcher's leading evidence, not a parameter, so they do not shift.
+        """
+        receiver = cast(FieldAccess, call_node.callee).obj
+        binding = self._checked.argument_bindings.function_calls[call_node.node_id]
+
+        def build() -> IrExpr:
+            return self._lower_method_call_node(
+                method,
+                self.lower_expr(receiver),
+                self._bound_arguments(call_node, binding, shift=self._receiver_shift(method)),
+                evidence_node=call_node.callee.node_id,
+                span=span,
+            )
+
+        return self._lower_bound_call(
+            call_node,
+            binding,
+            span,
+            evidence_node=call_node.callee.node_id,
+            receiver=receiver,
+            build=build,
+        )
 
     def _lower_indirect_call_with_args(
         self,
@@ -3599,17 +3732,31 @@ class _Lowerer:
 
     def _lower_named_constructor_call(
         self,
-        result_node_id: int,
+        call_node: CompleteCall,
         span: "SourceSpan",
     ) -> IrExpr:
         """Lower a constructor call to an IrMake* node.
 
         Reuses the field→expr binding the checker already computed (never re-binds),
-        then builds the Ir node via ``_lower_constructor_from_type``.
+        then builds the Ir node via ``_lower_constructor_from_type``. The node reads the
+        fields in declaration order; an omitted field's default is a constant, and a
+        polymorphic trait member is lowered as such, not as an argument value.
         """
-        typ = cast("RecordType | ExceptionType | TraitType", self._node_type(result_node_id))
-        arg_exprs = self._checked.argument_bindings.constructor_calls[result_node_id]
-        return self._lower_constructor_from_type(typ, arg_exprs, span, result_node_id)
+        node_id = call_node.node_id
+        typ = cast("RecordType | ExceptionType | TraitType", self._node_type(node_id))
+        arg_exprs = self._checked.argument_bindings.constructor_calls[node_id]
+        return self._lower_bound_call(
+            call_node,
+            [
+                arg_exprs[name]
+                for name, (_type, scheme) in self._constructor_fields(typ).items()
+                if name in arg_exprs and scheme is None
+            ],
+            span,
+            evidence_node=node_id,
+            receiver=None,
+            build=lambda: self._lower_constructor_from_type(typ, arg_exprs, span, node_id),
+        )
 
     def _lower_constructor_from_type(
         self,
@@ -3810,13 +3957,19 @@ class _Lowerer:
         capture_symbols: dict[int, SymbolId],
         param_symbols: tuple[SymbolId, ...],
         span: SourceSpan,
+        shift: int = 0,
     ) -> tuple[IrExpr | UseDefault, ...]:
+        """Load each slot of a partial call: a captured argument, a hole's parameter or a default.
+
+        An omitted slot is a ``UseDefault`` indexing the callee declaration's parameters,
+        offset by *shift*.
+        """
         loc = self._loc(span)
         slots: list[IrExpr | UseDefault] = []
         for index, (argument, target_type) in enumerate(zip(arguments, target_types)):
             match argument:
                 case None:
-                    slots.append(UseDefault(param_index=index))
+                    slots.append(UseDefault(param_index=index + shift))
                 case int() as hole_index:
                     slots.append(IrLoad(location=loc, symbol=param_symbols[hole_index]))
                 case _:
@@ -3833,9 +3986,13 @@ class _Lowerer:
         spec: PartialCallSpec,
         capture_symbols: dict[int, SymbolId],
         param_symbols: tuple[SymbolId, ...],
+        method: MethodDef | None,
+        receiver_symbol: SymbolId | None,
     ) -> IrExpr:
-        callee_ref = cast(BindingRef, self._checked.binding_for(call_node.callee.node_id))
-        fn_id = self._link.fn_node_to_id[callee_ref.decl_node_id]
+        """Build the call a partial application of a declared function or *method* makes.
+
+        A method's receiver is captured in *receiver_symbol*.
+        """
         target_types = self._checked.argument_bindings.function_param_types[call_node.node_id]
         arguments = self._partial_slot_loads(
             arguments=spec.arguments,
@@ -3843,9 +4000,19 @@ class _Lowerer:
             capture_symbols=capture_symbols,
             param_symbols=param_symbols,
             span=span,
+            shift=0 if method is None else self._receiver_shift(method),
         )
+        if method is not None:
+            return self._lower_method_call_node(
+                method,
+                IrLoad(location=self._loc(span), symbol=cast(SymbolId, receiver_symbol)),
+                arguments,
+                evidence_node=call_node.callee.node_id,
+                span=span,
+            )
+        callee_ref = cast(BindingRef, self._checked.binding_for(call_node.callee.node_id))
         return self._lower_direct_call_with_args(
-            function_id=fn_id,
+            function_id=self._link.fn_node_to_id[callee_ref.decl_node_id],
             span=span,
             arguments=arguments,
             evidence_node=call_node.node_id,
@@ -3955,16 +4122,8 @@ class _Lowerer:
                     node_id=node.node_id,
                     span=node.span,
                 )
-            return self._lower_direct_call_with_args(
-                function_id=self._link.fn_node_to_id[method.decl_node_id],
-                span=node.span,
-                arguments=operands if method.is_trait_member else (receiver, *operands),
-                evidence_node=node.node_id,
-                trait_value=(
-                    self._project_supertrait(receiver, method.supertrait_path, loc)
-                    if method.is_trait_member
-                    else None
-                ),
+            return self._lower_method_call_node(
+                method, receiver, operands, evidence_node=node.node_id, span=node.span
             )
 
         receiver_bind = IrBind(
@@ -3991,22 +4150,35 @@ class _Lowerer:
         spec: PartialCallSpec,
         span: SourceSpan,
     ) -> IrExpr:
+        """Lower a partial application to a closure over its evaluated callee and arguments.
+
+        The callee is a function value, or the receiver of a selected *method*; evaluation
+        order is that callee, its evidence, then the written arguments.
+        """
         partial_type = cast(FunctionType, self._node_type(call_node.node_id))
         loc = self._loc(span)
+        method = (
+            self._checked.method_selection_for(call_node.callee.node_id)
+            if spec.callee_kind == "declared" and isinstance(call_node.callee, FieldAccess)
+            else None
+        )
         callee_items: list[IrExpr] = []
         argument_items: list[IrExpr] = []
         captures: list[IrCapture] = []
         capture_symbols: dict[int, SymbolId] = {}
         callee_symbol: SymbolId | None = None
 
-        if spec.callee_kind == "value":
+        callee_expr = (
+            call_node.callee
+            if spec.callee_kind == "value"
+            else None
+            if method is None
+            else cast(FieldAccess, call_node.callee).obj
+        )
+        if callee_expr is not None:
             callee_symbol = self._alloc_synthetic_sym(mutable=False)
             callee_items.append(
-                IrBind(
-                    location=loc,
-                    symbol=callee_symbol,
-                    value=self.lower_expr(call_node.callee),
-                )
+                IrBind(location=loc, symbol=callee_symbol, value=self.lower_expr(callee_expr))
             )
             captures.append(IrCapture(symbol=callee_symbol, by_cell=False))
 
@@ -4019,7 +4191,7 @@ class _Lowerer:
         def build_body(param_symbols: tuple[SymbolId, ...]) -> IrExpr:
             if spec.callee_kind == "declared":
                 return self._partial_declared_body(
-                    call_node, span, spec, capture_symbols, param_symbols
+                    call_node, span, spec, capture_symbols, param_symbols, method, callee_symbol
                 )
             if spec.callee_kind == "value":
                 return self._partial_value_body(
@@ -4034,9 +4206,8 @@ class _Lowerer:
                 call_node, span, spec, capture_symbols, param_symbols
             )
 
-        # Evaluation order: the callee value, its evidence, then the written arguments.
         return self._closure_over_evidence(
-            call_node.node_id,
+            call_node.node_id if method is None else call_node.callee.node_id,
             span,
             lambda binds, evidence_captures: IrBlock(
                 location=loc,

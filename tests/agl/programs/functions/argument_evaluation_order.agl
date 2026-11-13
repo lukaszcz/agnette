@@ -1,0 +1,92 @@
+# Every call evaluates its arguments as written, left to right: user functions, methods (dot,
+# qualified and leading-dot), trait members, constructors and built-ins alike. Defaults of
+# omitted parameters and fields run afterwards, in parameter order. Each line printed names the argument
+# or default being evaluated.
+
+record Cell
+  v: int
+
+record Triple
+  a: int
+  b: int = 0
+  c: int = 0
+
+trait Combine[A]
+  def combine(x: A, left: int, mid: int = mark("default mid", 0), right: int = mark("default right", 0)) -> int
+
+instance combine-cell: Combine[Cell]
+  def combine(x, left, mid, right) = x.v + left + mid + right
+
+def mark(label: text, n: int) -> int =
+  print(label)
+  n
+
+def pick-cell() -> Cell =
+  print("receiver")
+  Cell(v = 1)
+
+def pick-agent() -> Agent =
+  print("receiver")
+  AgentCommand("worker")
+
+def pick-combine() -> Combine[Cell] =
+  print("receiver")
+  combine-cell
+
+def plain(a: int, b: int = mark("default b", 0), c: int = mark("default c", 0)) -> int = a + b + c
+
+def Cell::add(
+  self,
+  a: int,
+  b: int = mark("default b", 0),
+  c: int = mark("default c", 0),
+) -> int = self.v + a + b + c
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "function-named-reordered" =>
+        print(plain(mark("a", 1), c = mark("c", 3), b = mark("b", 2)))
+    | mode == "function-default-skipped" =>
+        print(plain(mark("a", 1), c = mark("c", 3)))
+    | mode == "function-defaults-last" =>
+        print(plain(mark("a", 1)))
+    | mode == "method" =>
+        print(pick-cell().add(mark("a", 1), c = mark("c", 3), b = mark("b", 2)))
+        print(pick-cell().add(mark("a", 1), c = mark("c", 3)))
+    | mode == "qualified-method" =>
+        print(Cell::add(pick-cell(), mark("a", 1), c = mark("c", 3), b = mark("b", 2)))
+        print(Cell::add(pick-cell(), c = mark("c", 3), a = mark("a", 1)))
+    | mode == "leading-dot" =>
+        let add: Cell -> int = .add(mark("a", 1), c = mark("c", 3), b = mark("b", 2))
+        print(add(Cell(v = 1)))
+    | mode == "trait-member" =>
+        print(pick-combine().combine(Cell(v = 1), right = mark("right", 3), left = mark("left", 1)))
+        print(pick-combine().combine(Cell(v = mark("x", 0)), mark("left", 1)))
+    | mode == "constructor" =>
+        print(Triple(c = mark("c", 3), a = mark("a", 1), b = mark("b", 2)).a)
+        print(Triple(c = mark("c", 3), a = mark("a", 1)).a)
+    | mode == "builtin" =>
+        print(
+          render(
+            mark("value", 1),
+            quote-strings = mark("quote", 1) == 1,
+            pretty = mark("pretty", 1) == 1,
+          ),
+        )
+    | mode == "ask-method" =>
+        print(
+          pick-agent().ask::[int](
+            "prompt",
+            parse-error-retries = mark("retries", 0),
+            strict-json = mark("strict", 1) == 1,
+          ),
+        )
+    | mode == "ask-agent-named" =>
+        print(
+          ask::[int](
+            "prompt",
+            parse-error-retries = mark("retries", 0),
+            agent = pick-agent(),
+          ),
+        )
+    | else => print("unknown mode")

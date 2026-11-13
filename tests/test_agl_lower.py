@@ -348,6 +348,19 @@ def _let_root_capture(initializer: object) -> IrBind:
     return root_capture
 
 
+def _ask_call(value: object) -> object:
+    """The call node of a lowered call, past the temporaries evaluating its operands."""
+    return value.items[-1] if isinstance(value, IrBlock) else value
+
+
+def _ask_operand(value: object, operand: object) -> object:
+    """*operand* of a lowered call *value*, looked up in the temporaries holding it."""
+    if not (isinstance(value, IrBlock) and isinstance(operand, IrLoad)):
+        return operand
+    (bind,) = [i for i in value.items if isinstance(i, IrBind) and i.symbol == operand.symbol]
+    return bind.value
+
+
 def _simple_let_binder(initializer: object) -> IrBind:
     """Return the public binding from a lowered let."""
     if isinstance(initializer, IrBind):
@@ -2816,12 +2829,14 @@ class TestHostOpLowering:
         (ask_bind,) = [
             _let_root_capture(n)
             for n in inits
-            if isinstance(n, (IrSequence, IrBind)) and isinstance(_let_root_capture(n).value, IrAsk)
+            if isinstance(n, (IrSequence, IrBind))
+            and isinstance(_ask_call(_let_root_capture(n).value), IrAsk)
         ]
-        ask = ask_bind.value
+        ask = _ask_call(ask_bind.value)
         assert isinstance(ask, IrAsk)
-        assert not isinstance(ask.sandbox, IrBuiltinLoad)
-        assert isinstance(ask.sandbox, IrMakeRecord)
+        sandbox = _ask_operand(ask_bind.value, ask.sandbox)
+        assert not isinstance(sandbox, IrBuiltinLoad)
+        assert isinstance(sandbox, IrMakeRecord)
 
     def test_ask_without_sandbox_lowers_no_sandbox_operand(self) -> None:
         """An agent-routed ask() without 'sandbox' leaves the agent default to the evaluator."""

@@ -1,0 +1,119 @@
+{
+  "scenarios": [
+    {
+      "name": "function_named_reordered",
+      "params": {
+        "mode": "function-named-reordered"
+      },
+      "expect": {
+        "stdout": "a\nc\nb\n6\n"
+      }
+    },
+    {
+      "name": "function_default_skipped",
+      "params": {
+        "mode": "function-default-skipped"
+      },
+      "expect": {
+        "stdout": "a\nc\ndefault b\n4\n"
+      }
+    },
+    {
+      "name": "function_defaults_last",
+      "params": {
+        "mode": "function-defaults-last"
+      },
+      "expect": {
+        "stdout": "a\ndefault b\ndefault c\n1\n"
+      }
+    },
+    {
+      "name": "method_dot_call",
+      "params": {
+        "mode": "method"
+      },
+      "expect": {
+        "stdout": "receiver\na\nc\nb\n7\nreceiver\na\nc\ndefault b\n5\n"
+      }
+    },
+    {
+      "name": "method_qualified_call",
+      "params": {
+        "mode": "qualified-method"
+      },
+      "expect": {
+        "stdout": "receiver\na\nc\nb\n7\nreceiver\nc\na\ndefault b\n5\n"
+      }
+    },
+    {
+      "name": "method_leading_dot_call",
+      "params": {
+        "mode": "leading-dot"
+      },
+      "expect": {
+        "stdout": "a\nc\nb\n7\n"
+      }
+    },
+    {
+      "name": "trait_member_call",
+      "params": {
+        "mode": "trait-member"
+      },
+      "expect": {
+        "stdout": "receiver\nright\nleft\ndefault mid\n5\nreceiver\nx\nleft\ndefault mid\ndefault right\n1\n"
+      }
+    },
+    {
+      "name": "constructor_call",
+      "params": {
+        "mode": "constructor"
+      },
+      "expect": {
+        "stdout": "c\na\nb\n1\nc\na\n1\n"
+      }
+    },
+    {
+      "name": "builtin_call",
+      "params": {
+        "mode": "builtin"
+      },
+      "expect": {
+        "stdout": "value\nquote\npretty\n1\n"
+      }
+    },
+    {
+      "name": "builtin_method_call",
+      "params": {
+        "mode": "ask-method"
+      },
+      "expect": {
+        "stdout": "receiver\nretries\nstrict\n7\n",
+        "calls": {
+          "worker": 1
+        }
+      },
+      "agents": {
+        "worker": [
+          "7"
+        ]
+      }
+    },
+    {
+      "name": "builtin_named_agent",
+      "params": {
+        "mode": "ask-agent-named"
+      },
+      "expect": {
+        "stdout": "retries\nreceiver\n7\n",
+        "calls": {
+          "worker": 1
+        }
+      },
+      "agents": {
+        "worker": [
+          "7"
+        ]
+      }
+    }
+  ]
+}

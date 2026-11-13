@@ -4050,20 +4050,15 @@ class _Checker:
                     callee_ref=callee_ref,
                     hole_indices=hole_indices,
                 )
-        # Member call (``p.f(...)``)? A non-partial call whose callee resolves to
-        # a method takes the declared-name path so named arguments and defaults
-        # work exactly as they do for the qualified ``Type::f(p, ...)`` spelling.
-        # A partial member call (``p.f(?)``) keeps the value-call path: it
-        # allocates a bound-method closure value, and ``_partial_declared_body``
-        # in the lowerer requires a ``VarRef`` callee for the declared-partial
-        # shape, so a partial member call cannot take this path.
-        if is_complete_call(node) and isinstance(node.callee, FieldAccess):
-            return self._check_member_call(node, node.callee, expected=expected)
+        # Member call (``p.f(...)``, complete or partial)? A callee that resolves to a
+        # method takes the declared-name path so named arguments and defaults work
+        # exactly as they do for the qualified ``Type::f(p, ...)`` spelling.
+        if isinstance(node.callee, FieldAccess):
+            return self._check_member_call(
+                node, node.callee, expected=expected, hole_indices=hole_indices
+            )
 
-        # Value call (lambda or higher-order, or a partial member call). A
-        # selected method still has a first-class bound-function type here; the
-        # recorded method selection on the callee lets lowering replace a
-        # non-partial call with the receiver-first direct path later.
+        # Value call (lambda or higher-order).
         return self._check_value_call(node, expected=expected, hole_indices=hole_indices)
 
     # --- shared call-argument checker ---
@@ -4339,9 +4334,14 @@ class _Checker:
     # --- member call (``p.f(...)``) ---
 
     def _check_member_call(
-        self, node: CompleteCall, field_access: FieldAccess, *, expected: Type | None
+        self,
+        node: Call | CompleteCall,
+        field_access: FieldAccess,
+        *,
+        expected: Type | None,
+        hole_indices: Mapping[int, int],
     ) -> Type:
-        """Check a non-partial member call, preferring the declared-name path.
+        """Check a member call, complete or partial, preferring the declared-name path.
 
         The callee is checked exactly once here — via the same specialized-vs-
         plain branching ``_check_value_call_head`` would otherwise perform —
@@ -4349,11 +4349,11 @@ class _Checker:
         that method's own type variables as a side effect (``_bound_method_type``),
         and checking it a second time would leave the first set of variables
         permanently unsolved. When the callee did not select a method (a plain
-        field holding a function value), this falls back to the value-call
-        finish, reusing the callee type already computed here instead of
-        re-checking it. A selected method always has a registered signature:
-        header registration publishes the signature before the method, so
-        selection can never observe an unregistered one.
+        field holding a function value) or a partial call selected a built-in
+        method, this falls back to the value-call finish, reusing the callee type
+        already computed here instead of re-checking it. A selected method always
+        has a registered signature: header registration publishes the signature
+        before the method, so selection can never observe an unregistered one.
         """
         if node.type_args:
             callee_type = self._check_specialized_field_access(
@@ -4363,6 +4363,15 @@ class _Checker:
             callee_type = self._check_field_access(field_access, expected=None)
             if not isinstance(callee_type, _SelectedBuiltinMethod):
                 self._record_node_type(field_access.node_id, callee_type)
+        if isinstance(callee_type, _SelectedBuiltinMethod) and hole_indices:
+            return self._check_value_call(
+                node,
+                expected=expected,
+                hole_indices=hole_indices,
+                callee_type=self._require_field_access_type(
+                    field_access, callee_type, expected=expected, type_args=node.type_args or None
+                ),
+            )
         if isinstance(callee_type, _SelectedBuiltinMethod):
             checker: _BuiltinMethodChecker | None = None
             if isinstance(callee_type.receiver_type, (RecordType, EnumType)):
@@ -4371,8 +4380,9 @@ class _Checker:
                 if checker is None:
                     checker = self._agent_builtin_method_checkers.get(callee_type.name)
             if checker is not None:
+                # A partial call returned above.
                 return checker(
-                    node,
+                    cast(CompleteCall, node),
                     expected=expected,
                     receiver_type=callee_type.receiver_type,
                     signature=self._env.function_signature_of(callee_type.method.decl_node_id),
@@ -4388,7 +4398,7 @@ class _Checker:
         method = self._method_selections.get(field_access.node_id)
         if method is None:
             return self._check_value_call(
-                node, expected=expected, hole_indices={}, callee_type=callee_type
+                node, expected=expected, hole_indices=hole_indices, callee_type=callee_type
             )
         sig = method_call_signature(self._env, method)
         # A selected method's callee type is its bound function type.
@@ -4417,7 +4427,7 @@ class _Checker:
             error_subject=f"call to '{method.name}'",
         )
         result_type = self._finish_declared_call(
-            node, params, callee_type.result, binding, {}, check_args=False
+            node, params, callee_type.result, binding, hole_indices, check_args=False
         )
         if expected is not None:
             engine = self._active_inference_engine()
@@ -4434,7 +4444,6 @@ class _Checker:
         self,
         node: Call | CompleteCall,
         *,
-        expected: Type | None,
         callee_type: Type | None = None,
     ) -> FunctionType:
         """Validate a function-value call site and return the callee's function type.
@@ -4456,27 +4465,7 @@ class _Checker:
                 span=node.span,
             )
         if callee_type is None:
-            # A direct member call carries its explicit type arguments on Call,
-            # whereas value-position syntax uses TypeApply; both route through
-            # ``_check_specialized_field_access`` (see its docstring for why the
-            # specialization must be published on the inner node here too).
-            if isinstance(node.callee, FieldAccess):
-                if node.type_args:
-                    callee_type = self._require_field_access_type(
-                        node.callee,
-                        self._check_specialized_field_access(node.callee, type_args=node.type_args),
-                        expected=expected,
-                        type_args=node.type_args,
-                    )
-                else:
-                    callee_type = self._require_field_access_type(
-                        node.callee,
-                        self._check_field_access(node.callee, expected=None),
-                        expected=expected,
-                    )
-                    self._record_node_type(node.callee.node_id, callee_type)
-            else:
-                callee_type = self._check_expr(node.callee, expected=None)
+            callee_type = self._check_expr(node.callee, expected=None)
         with self._frame_direct_candidate_use(exprs=(node.callee,)):
             if not isinstance(callee_type, FunctionType):
                 raise AglTypeError(
@@ -4499,7 +4488,7 @@ class _Checker:
         hole_indices: Mapping[int, int],
         callee_type: Type | None = None,
     ) -> Type:
-        callee_type = self._check_value_call_head(node, expected=expected, callee_type=callee_type)
+        callee_type = self._check_value_call_head(node, callee_type=callee_type)
         binding: tuple[CallArg | None, ...] = node.args
         if hole_indices:
             self._record_partial_call(node, binding, hole_indices, callee_kind="value")

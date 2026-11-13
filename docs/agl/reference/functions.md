@@ -264,8 +264,8 @@ def with-named-default(x: int, @arg-named tag: text = "ok") -> text =
   "%{tag}: %{x}"
 ```
 
-Defaults are evaluated at each call that omits them, in parameter order.
-They can reference earlier parameters (including `self` in methods), using
+Defaults are evaluated at each call that omits them, after every written
+argument, in parameter order. They can reference earlier parameters (including `self` in methods), using
 that call's supplied or defaulted values. Earlier parameters shadow enclosing
 bindings; the parameter being defaulted and later parameters are not yet in
 scope.
@@ -657,6 +657,24 @@ cannot be built raises before any argument is evaluated. A qualified call's rece
 (`Shelf::read-as(shelf(), "[]")`) is an ordinary argument. Traits do not change the
 order in which arguments are evaluated.
 
+Every call (of a function, method, trait member, constructor, or built-in) evaluates
+its arguments as written, left to right, whatever the order of the parameters they
+bind to: named arguments are evaluated where they are written. The defaults of omitted
+parameters are evaluated afterwards, in parameter order.
+
+```agl
+def show(label: text, n: int) -> int =
+  print(label)
+  n
+
+def pair(a: int, b: int = show("default b", 0), c: int = show("default c", 0)) -> int =
+  a + b + c
+
+program def main() -> unit =
+  print(pair(show("a", 1), c = show("c", 3)))
+  # prints a, c, default b, 4
+```
+
 ## Calling functions
 
 All calls use the same parenthesized syntax, whether the callee is a user
@@ -755,7 +773,7 @@ A parenthesized call that contains one or more placeholder arguments evaluates
 to a new function value instead of calling the callee. A placeholder is the
 whole value of a positional argument (`?`, `?1`, `?2`, …) or of a named
 argument (`name = ?`). Placeholders work with declared functions,
-constructors, function values, and bound methods.
+constructors, function values, methods, and trait members.
 
 ```agl
 def add(a: int, b: int) -> int = a + b
@@ -834,6 +852,12 @@ program def main() -> unit =
   catch Abort as e =>
     print(e.message)              # created
 ```
+
+A method or trait-member call follows the same rules, its receiver being the
+callee evaluated first: `meter.add(?)` and `shape.scale(factor = ?)` accept named
+holes, omit defaulted parameters (which run at each invocation), and capture the
+receiver and the other written arguments once, when the partial application is
+evaluated.
 
 Generic callees infer type arguments jointly from non-placeholder arguments,
 placeholder parameter types, and an expected function type, also when the

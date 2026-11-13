@@ -1,0 +1,9 @@
+record Ruler
+  base: int
+
+def Ruler::pad(self, n: int, m: int) -> int = self.base + n + m
+
+program def main() -> unit =
+  let r = Ruler(base = 1)
+  let bad = r.pad(?)
+  bad

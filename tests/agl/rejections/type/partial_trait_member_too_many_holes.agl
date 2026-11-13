@@ -1,0 +1,9 @@
+trait Show[A]
+  def show(x: A, prefix: text = "<") -> text
+
+instance show-int: Show[int]
+  def show(x, prefix) = "%{prefix}%{x}"
+
+program def main() -> unit =
+  let bad = show-int.show(?, ?, ?)
+  bad

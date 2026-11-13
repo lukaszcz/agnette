@@ -6986,13 +6986,9 @@ class TestFieldAccess:
         result = checked.resolved.program.body.items[-1]
         assert checked.node_types[result.node_id] == ArrayType(TextType())
 
-    def test_partial_member_call_still_typechecks(self) -> None:
-        """A partial member call (``p.f(?, ...)``) keeps its value-call, closure-producing shape.
-
-        Unlike the declared-name path, a value call (which a partial member call
-        still is) requires every parameter to be supplied — placeholder or not;
-        it does not support skipping a trailing default.
-        """
+    def test_partial_member_call_takes_the_declared_path(self) -> None:
+        """A partial member call (``p.f(?, ...)``) binds like a declared call: a trailing
+        default may be skipped and a named hole is accepted."""
         checked = resolve_and_check_repl_entry(
             "record Point\n"
             "  x: int\n"
@@ -7000,18 +6996,22 @@ class TestFieldAccess:
             '"%{self.x + n}%{label}"\n'
             "let p = Point(x = 1)\n"
             'let fill: (int) -> text = p.add(?, "x")\n'
+            "let skip: (int) -> text = p.add(?)\n"
+            "let named: (text) -> text = p.add(label = ?)\n"
             "fill(2)"
         )
         result = checked.resolved.program.body.items[-1]
         assert checked.node_types[result.node_id] == TextType()
-        fill_decl = checked.resolved.program.body.items[-2]
+        fill_decl, skip_decl, named_decl = checked.resolved.program.body.items[-4:-1]
         assert isinstance(fill_decl, LetDecl)
         assert isinstance(fill_decl.value, Call)
-        assert checked.partial_calls[fill_decl.value.node_id].callee_kind == "value"
-        assert _partial_slots(checked.partial_calls[fill_decl.value.node_id]) == (0, "arg")
-        # Placeholders still take the value-call path: the callee keeps its
-        # method selection (used by lowering to build the bound closure), but
-        # the call itself is never routed through the declared-name path.
+        spec = checked.partial_calls[fill_decl.value.node_id]
+        assert spec.callee_kind == "declared"
+        assert _partial_slots(spec) == (0, "arg")
+        assert isinstance(skip_decl, LetDecl) and isinstance(skip_decl.value, Call)
+        assert _partial_slots(checked.partial_calls[skip_decl.value.node_id]) == (0, None)
+        assert isinstance(named_decl, LetDecl) and isinstance(named_decl.value, Call)
+        assert _partial_slots(checked.partial_calls[named_decl.value.node_id]) == (None, 0)
         assert isinstance(fill_decl.value.callee, FieldAccess)
         assert checked.method_selection_for(fill_decl.value.callee.node_id) is not None
 
