@@ -10,7 +10,7 @@ The project directory comes from walking up from the invocation directory to a r
 
 One AgM home holds config, sandbox settings, the AgL global library, and the package store: `AGM_HOME`, else a populated `<install-prefix>/.agm`, else `~/.agm`. `just install` copies the templates from the repository's `config/` into it.
 
-The standard library resolves from `AGM_STDLIB` (unchecked override), then a development `std` checkout containing the invocation's anchor, then the active managed `std` store package, then the shipped tree located by `agnette.stdlib_locator` ([package-store.md](package-store.md)).
+The standard library resolves from `AGM_STDLIB` (unchecked override), then a development `std` checkout containing the invocation's anchor, then the active managed `std` store package (matching the shipped files), then the shipped tree located by `agnette.stdlib_locator` ([package-store.md](package-store.md)).
 
 ## Highlighting and Editor Assets
 

@@ -10,7 +10,7 @@ import pytest
 import semver
 
 import agnette.agm.commands.pkg.check as check_command
-import agnette.packages.discipline as discipline
+import agnette.stdlib_locator as stdlib_locator
 from agnette.agm.cli_support.args import PkgCheckArgs
 from agnette.config.context import ConfigContext
 from agnette.packages.discipline import (
@@ -1629,7 +1629,7 @@ class TestInheritAddressDiscipline:
         prelude.write_text(
             prelude.read_text(encoding="utf-8") + "export std/knob\n", encoding="utf-8"
         )
-        monkeypatch.setattr(discipline, "shipped_stdlib_root", lambda: stdlib)
+        monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: stdlib)
         validate_package(self._own(tmp_path / "control", "tools.review.limit"))
 
         with pytest.raises(DisciplineError):

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import semver
 
+from agnette import stdlib_locator
 from agnette.core import fs
 from agnette.packages.activation import PackageActivationError, load_activation_index
 from agnette.packages.development import containing_development_package
@@ -29,7 +30,6 @@ from agnette.packages.model import (
 )
 from agnette.packages.record import RECORD_NAME, RecordError, file_digest, parse_record
 from agnette.packages.store import PackageStore, StoreLayers
-from agnette.stdlib_locator import shipped_stdlib_root
 from agnette.version import AGM_VERSION
 
 
@@ -59,30 +59,45 @@ class StdlibSelection:
     installed: bool
 
 
-# File digests of the shipped distribution per root, with the change signal they were
+# File digests of the shipped distribution per root, with the tree signature they were
 # computed under; a long-lived process re-hashes only after the shipped tree changes.
-_shipped_digests: dict[Path, tuple[tuple[int, int], dict[str, str]]] = {}
+_shipped_digests: dict[Path, tuple[tuple[tuple[str, int, int], ...], dict[str, str]]] = {}
 
 
-def _tree_signature(root: Path) -> tuple[int, int]:
-    """File count and newest mtime below *root*, skipping dot and ``__pycache__`` directories."""
-    count = newest = 0
+def _tree_signature(root: Path) -> tuple[tuple[str, int, int], ...]:
+    """Sorted ``(relative path, size, mtime_ns)`` of the files a distribution walk can see.
+
+    Dot entries (but for ``.gitignore``, which selects files) and ``__pycache__``
+    never reach a distribution, so they are skipped.
+    """
+    files: list[tuple[str, int, int]] = []
     pending = [root]
-    while pending:
-        with os.scandir(pending.pop()) as entries:
-            for entry in entries:
-                if entry.is_dir(follow_symlinks=False):
-                    if entry.name != "__pycache__" and not entry.name.startswith("."):
+    try:
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if entry.name == "__pycache__" or (
+                        entry.name.startswith(".") and entry.name != ".gitignore"
+                    ):
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
                         pending.append(Path(entry.path))
-                else:
-                    count += 1
-                    newest = max(newest, entry.stat(follow_symlinks=False).st_mtime_ns)
-    return count, newest
+                    else:
+                        status = entry.stat(follow_symlinks=False)
+                        relative = Path(entry.path).relative_to(root).as_posix()
+                        files.append((relative, status.st_size, status.st_mtime_ns))
+    except OSError as exc:
+        raise StdlibResolutionError(f"cannot read the shipped standard library: {exc}") from exc
+    return tuple(sorted(files))
 
 
 def _shipped_file_digests(root: Path) -> dict[str, str]:
-    """Relative path to digest of the shipped distribution's files, as ``RECORD`` records them."""
-    from agnette.packages.distribution import DistributionError, distribution_files
+    """Relative path to digest of the shipped distribution's files and its source manifest.
+
+    Digests are those ``RECORD`` records; the source ``package.toml`` is listed
+    too, though the installed tree's own manifest is rendered from it.
+    """
+    from agnette.packages.distribution import MANIFEST_NAME, DistributionError, distribution_files
 
     signature = _tree_signature(root)
     cached = _shipped_digests.get(root)
@@ -90,29 +105,36 @@ def _shipped_file_digests(root: Path) -> dict[str, str]:
         return cached[1]
     try:
         digests = {relative: file_digest(path) for relative, path in distribution_files(root)}
+        digests[MANIFEST_NAME] = file_digest(root / MANIFEST_NAME)
     except (DistributionError, RecordError) as exc:
         raise StdlibResolutionError(f"cannot hash the shipped standard library: {exc}") from exc
     _shipped_digests[root] = (signature, digests)
     return digests
 
 
-def _matches_shipped(store_stdlib: Path, shipped: Path) -> bool:
-    """Whether the installed tree's ``RECORD`` lists exactly the shipped distribution's files.
+def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path) -> bool:
+    """Whether the store's ``std`` copy was installed from exactly the shipped source.
 
-    Every shipped file must appear with the same digest, and nothing else may
-    appear besides the installer-generated manifest, which is a function of those
-    files and the version already checked. A missing or malformed ``RECORD``
-    counts as a mismatch. The shipped files are hashed at most once per change of
-    their tree; failing to hash them raises :class:`StdlibResolutionError`.
+    Its ``RECORD`` must list the shipped distribution's files with the same
+    digests and nothing else besides the rendered manifest, and the digest the
+    installer recorded for the source manifest must equal the shipped
+    ``package.toml``'s (the rendered manifest cannot be compared directly). A
+    missing or malformed ``RECORD`` or digest counts as a mismatch. The shipped
+    files are hashed at most once per change of their tree; failing to hash them
+    raises :class:`StdlibResolutionError`.
     """
     from agnette.packages.distribution import MANIFEST_NAME
 
     try:
-        entries = parse_record(fs.read_text(store_stdlib / RECORD_NAME))
-    except (OSError, UnicodeDecodeError, RecordError):
+        package_path = store.canonical_package_path(STD_PACKAGE_NAME, version)
+        entries = parse_record(fs.read_text(package_path / RECORD_NAME))
+        recorded = fs.read_text(store.source_manifest_digest_path(STD_PACKAGE_NAME, version))
+    except (OSError, UnicodeDecodeError, RecordError, ValueError):
         return False
+    expected = _shipped_file_digests(shipped)
     installed = {entry.path: entry.digest for entry in entries if entry.path != MANIFEST_NAME}
-    return installed == _shipped_file_digests(shipped)
+    installed[MANIFEST_NAME] = recorded
+    return installed == expected
 
 
 def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> StdlibSelection:
@@ -122,8 +144,9 @@ def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> St
     outright, so working inside the standard library resolves it from the tree
     being edited rather than from a possibly stale installed copy. Otherwise an
     active immutable store ``std`` package wins, but only when its version
-    exactly matches the running AgM binary and its files equal the
-    shipped tree's; a stale or unreadable copy falls back to the shipped tree.
+    exactly matches the running AgM binary and it was installed from exactly
+    the shipped files and manifest; a stale or unreadable copy falls back to the
+    shipped tree.
     Without an active store package, AgM uses the stdlib bundled in an installed
     wheel or the repository ``packages/stdlib/`` tree in a source checkout.
     ``std`` is global-only, so only the global *store* is consulted.
@@ -166,7 +189,7 @@ def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> St
                     f"cannot read active std package manifest at {store_stdlib}: {exc}"
                 ) from exc
             shipped = _shipped_selection()
-            if _matches_shipped(store_stdlib, shipped.root):
+            if _matches_shipped(store, active.version, shipped.root):
                 return StdlibSelection(store_stdlib, installed=True)
             return shipped
 
@@ -174,7 +197,7 @@ def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> St
 
 
 def _shipped_selection() -> StdlibSelection:
-    shipped = shipped_stdlib_root()
+    shipped = stdlib_locator.shipped_stdlib_root()
     if not shipped.is_dir():
         raise StdlibResolutionError(f"shipped standard library is missing at {shipped}")
     return StdlibSelection(shipped, installed=True)

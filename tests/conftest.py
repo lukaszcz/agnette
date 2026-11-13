@@ -685,7 +685,10 @@ def _installed_stdlib_store(tmp_path_factory: pytest.TempPathFactory) -> Package
     from agnette.stdlib_locator import shipped_stdlib_root
 
     store = global_store(home=tmp_path_factory.mktemp("std-store-home"), env={})
-    refresh_managed_stdlib(store, shipped_stdlib_root())
+    with pytest.MonkeyPatch.context() as isolated:
+        isolated.setenv("HOME", str(tmp_path_factory.mktemp("std-install-home")))
+        isolated.chdir(tmp_path_factory.mktemp("std-install-cwd"))
+        refresh_managed_stdlib(store, shipped_stdlib_root())
     return store
 
 
@@ -717,10 +720,7 @@ def install_store_stdlib(
             for relative, text in files.items():
                 (source / relative).parent.mkdir(parents=True, exist_ok=True)
                 (source / relative).write_text(text, encoding="utf-8")
-            for module in ("stdlib", "install", "discipline"):
-                monkeypatch.setattr(
-                    f"agnette.packages.{module}.shipped_stdlib_root", lambda: source
-                )
+            monkeypatch.setattr("agnette.stdlib_locator.shipped_stdlib_root", lambda: source)
             refresh_managed_stdlib(store, source)
         return store.canonical_package_path("std", semver.Version.parse(AGM_VERSION))
 

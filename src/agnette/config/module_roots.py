@@ -146,8 +146,8 @@ def select_stdlib_root(
     trees, and is never installed. Otherwise this delegates to the package
     domain, which prefers a development ``std`` checkout whose modules contain
     *anchor* (the entry file or the working directory), then an active
-    immutable store ``std`` package matching the running AgM version, then the
-    shipped standard library.
+    immutable store ``std`` package matching the running AgM version and the
+    shipped files, then the shipped standard library.
     """
     override = resolve_env(env).get("AGM_STDLIB")
     if override is not None and override.strip():

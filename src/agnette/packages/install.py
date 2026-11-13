@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import semver
 
+from agnette import stdlib_locator
 from agnette.config import context as config_context
 from agnette.core import dry_run, fs
 from agnette.core.pyenv import RequirementInstallError
@@ -78,6 +79,7 @@ from agnette.packages.record import (
     RecordEntry,
     RecordError,
     content_hash,
+    file_digest,
     read_record,
     validate_record_paths,
     verify_record,
@@ -92,7 +94,6 @@ from agnette.packages.store import (
 from agnette.packages.store import (
     installed_packages as installed_packages,
 )
-from agnette.stdlib_locator import shipped_stdlib_root
 from agnette.version import AGM_VERSION
 
 if TYPE_CHECKING:
@@ -193,7 +194,7 @@ def _validate_managed_stdlib_install(
         )
     if editable:
         raise PackageInstallError("the managed std package cannot be installed editable")
-    if source is None or source.resolve() != shipped_stdlib_root().resolve():
+    if source is None or source.resolve() != stdlib_locator.shipped_stdlib_root().resolve():
         raise PackageInstallError(
             "the managed std package must be installed from AgM's shipped stdlib"
         )
@@ -378,6 +379,11 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
             _activate_package(installed, state, editable_root=None, shadow=False)
             _commit_activation(store, state.index)
             published = None
+            # Last, so a recorded digest never describes a tree not yet published.
+            fs.write_text_atomic(
+                store.source_manifest_digest_path(package.manifest.name, package.manifest.version),
+                file_digest(package.root / MANIFEST_NAME),
+            )
             _cleanup_previous_refreshes(destination.parent)
             return installed
         except (
@@ -1415,11 +1421,12 @@ def _finish_uninstall(
 
 
 def _remove_package_provenance(store: PackageStore, name: str, version: semver.Version) -> None:
-    """Remove one immutable package's activation sidecar."""
+    """Remove one immutable package's activation and source-manifest sidecars."""
 
     try:
         fs.unlink(checked_provenance_path(store, name, version), missing_ok=True)
-    except (OSError, PackageActivationError) as exc:
+        fs.unlink(store.source_manifest_digest_path(name, version), missing_ok=True)
+    except (OSError, PackageActivationError, ValueError) as exc:
         raise PackageInstallError(f"cannot remove package provenance for {name!r}: {exc}") from exc
 
 

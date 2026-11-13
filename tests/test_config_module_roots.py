@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -381,7 +382,7 @@ class TestResolveStdlibRoot:
         store_stdlib = install_store_stdlib(
             global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
         )
-        shipped = stdlib_module.shipped_stdlib_root()
+        shipped = stdlib_locator.shipped_stdlib_root()
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
 
         (shipped / "src" / "probe.agl").write_text("def p() -> int = 2\n", encoding="utf-8")
@@ -417,6 +418,81 @@ class TestResolveStdlibRoot:
         with pytest.raises(StdlibResolutionError):
             select_stdlib_root(home=home, env={})
 
+    def test_editing_only_the_shipped_manifest_bypasses_the_installed_copy(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        shipped = stdlib_locator.shipped_stdlib_root()
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+        manifest = shipped / "package.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+    def test_a_store_copy_without_a_recorded_source_manifest_is_bypassed(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        install_store_stdlib(store)
+        store.source_manifest_digest_path("std", semver.Version.parse(AGM_VERSION)).unlink()
+
+        assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
+
+    def test_renaming_a_shipped_file_bypasses_the_installed_copy(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        shipped = stdlib_locator.shipped_stdlib_root()
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+        (shipped / "src" / "probe.agl").rename(shipped / "src" / "renamed.agl")
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+    def test_swapping_a_shipped_file_for_another_of_the_same_size_bypasses_the_copy(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        """Same file count, same size, older mtime: only the path set differs."""
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        shipped = stdlib_locator.shipped_stdlib_root()
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+        original = shipped / "src" / "probe.agl"
+        swapped = shipped / "src" / "other.agl"
+        stamp = original.stat().st_mtime_ns
+        original.unlink()
+        swapped.write_text("def p() -> int = 1\n", encoding="utf-8")
+        os.utime(swapped, ns=(stamp, stamp))
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+    def test_an_unreadable_shipped_directory_is_a_resolution_error(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        install_store_stdlib(
+            global_store(home=home, env={}), files={"src/sub/probe.agl": "def p() -> int = 1\n"}
+        )
+        locked = stdlib_locator.shipped_stdlib_root() / "src" / "sub"
+        locked.chmod(0)
+        try:
+            with pytest.raises(StdlibResolutionError):
+                select_stdlib_root(home=home, env={})
+        finally:
+            locked.chmod(0o755)
+
     def test_a_file_added_to_the_shipped_tree_bypasses_the_installed_copy(
         self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
     ) -> None:
@@ -424,7 +500,7 @@ class TestResolveStdlibRoot:
         store_stdlib = install_store_stdlib(
             global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
         )
-        shipped = stdlib_module.shipped_stdlib_root()
+        shipped = stdlib_locator.shipped_stdlib_root()
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
 
         (shipped / "src" / "added.agl").write_text("def a() -> int = 1\n", encoding="utf-8")

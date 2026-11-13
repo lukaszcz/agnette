@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, TypeVar
 
+from agnette import stdlib_locator
 from agnette.agl.diagnostics import AglError
 from agnette.agl.ir.static_keys import (
     FunctionParamKey,
@@ -59,7 +60,6 @@ from agnette.packages.manifest import (
     split_program_reference,
 )
 from agnette.packages.model import PackageInfo, is_std_package_name
-from agnette.stdlib_locator import shipped_stdlib_root
 from agnette.util.graph import reachable_nodes
 from agnette.util.ident import is_identifier
 from agnette.util.text import normalize_newlines
@@ -283,7 +283,7 @@ def _load_resolved(
     stdlib_root = (
         package.root
         if is_std_package_name(package.manifest.name)
-        else shipped_stdlib_root().resolve()
+        else stdlib_locator.shipped_stdlib_root().resolve()
     )
     roots = RootSet(
         roots=frozenset(),
