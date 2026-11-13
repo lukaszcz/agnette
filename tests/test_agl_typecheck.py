@@ -4418,6 +4418,19 @@ class TestFuncDef:
         assert "cannot infer return type" in str(err).lower()
         assert "annotation" in str(err).lower()
 
+    def test_incompatible_literal_outside_result_position_is_not_a_return_type_problem(
+        self,
+    ) -> None:
+        err = reject_type('def f(n: int) =\n  let x = [1, "x"]\n  n\nf')
+
+        assert "literal elements" in str(err).lower()
+        assert "return type" not in str(err).lower()
+
+    def test_incompatible_literal_in_return_statement_requires_annotation(self) -> None:
+        err = reject_type('def f(n: int) =\n  if n == 0 => return [1, "x"]\n  [2]\nf')
+
+        assert "cannot infer return type" in str(err).lower()
+
     def test_direct_recursive_incompatible_literal_evidence_nested_in_case_requires_annotation(
         self,
     ) -> None:

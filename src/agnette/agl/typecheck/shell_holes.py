@@ -21,18 +21,15 @@ from agnette.agl.semantics.type_table import MethodDef
 from agnette.agl.semantics.types import BoolType, DecimalType, IntType, Type
 from agnette.agl.syntax.module_constants import FoldFailure, fold_hole_text
 from agnette.agl.syntax.nodes import (
-    Block,
     Call,
-    Case,
     Expr,
-    If,
     InterpSegment,
     Item,
     Placeholder,
     Template,
     TextSegment,
-    Try,
     VarRef,
+    result_positions,
 )
 from agnette.agl.typecheck.constant_bindings import ModuleConstantBindings
 from agnette.agl.typecheck.env import FunctionSignature, TypeEnvironment
@@ -82,26 +79,12 @@ class HoleCheckCtx(Protocol):
 def checked_templates(command: Item) -> Iterator[Template]:
     """Yield the template literals in *command*'s result positions.
 
-    A template is its own result; ``if``/``case`` arms, a block's final item, and
-    a ``try`` body and its ``catch`` arms pass their results through. Nothing
-    else is followed: bindings, pipes and operators do not make a template reach
-    the command.
+    Only result positions are followed (:func:`result_positions`): bindings, pipes
+    and operators do not make a template reach the command.
     """
-    match command:
-        case Template():
-            yield command
-        case If(branches=branches):
-            for branch in branches:
-                yield from checked_templates(branch.body)
-        case Case(branches=branches):
-            for case_branch in branches:
-                yield from checked_templates(case_branch.body)
-        case Block(items=items):
-            yield from checked_templates(items[-1])
-        case Try(body=body, handlers=handlers):
-            yield from checked_templates(body)
-            for handler in handlers:
-                yield from checked_templates(handler.body)
+    for item in result_positions(command):
+        if isinstance(item, Template):
+            yield item
 
 
 def calls_exempt_function(expr: Expr, warning: StaticWarning, ctx: HoleCheckCtx) -> bool:

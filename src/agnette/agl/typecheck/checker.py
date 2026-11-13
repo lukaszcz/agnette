@@ -244,6 +244,7 @@ from agnette.agl.syntax.nodes import (
     WildcardPattern,
     declares_source_entry,
     is_complete_call,
+    result_positions,
     scope_names,
     static_items,
 )
@@ -734,7 +735,22 @@ class _InferenceRegion:
 
 
 class _CandidateEvidenceError(AglTypeError):
-    """An incompatible common type discovered from candidate return evidence."""
+    """An incompatible common type discovered from candidate evidence.
+
+    ``node_id`` names the literal or branching expression whose values conflict;
+    ``None`` is the function's own return unification.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        span: SourceSpan | None = None,
+        related: Sequence[tuple[str, SourceSpan]] = (),
+        node_id: int | None = None,
+    ) -> None:
+        super().__init__(message, span=span, related=related)
+        self.node_id = node_id
 
 
 class _FramedCandidateEvidenceError(AglTypeError):
@@ -1941,30 +1957,35 @@ class _Checker:
         session: CandidateSession,
     ) -> Type:
         """Infer disposable evidence for one provisional component result."""
-        self._candidate = CandidateBody(session, node.node_id)
+        candidate = CandidateBody(
+            session, node.node_id, return_depth=len(self._return_collected_stack) + 1
+        )
+        candidate.result_nodes.update(item.node_id for item in result_positions(body))
+        self._candidate = candidate
         try:
             with self._declaration_scope(signature.type_params, signature.constraints):
                 self._bind_named_constraints(node.constraints, signature.constraints)
                 for param, spec in zip(node.params, signature.params, strict=True):
                     self._env.set_binding_type(param.node_id, spec.type)
-                try:
-                    with self._return_context(None) as collected:
-                        body_type = self._check_expr(body, expected=None)
-                    result = self._unify_branch_types(
-                        [*collected, body_type],
-                        node.span,
-                        "Function return",
-                        engine=session.engine,
-                    )
-                except _CandidateEvidenceError as exc:
-                    raise AglTypeError(
-                        f"{exc} Cannot infer return type of function '{node.name}' from "
-                        "incompatible values; add a return type annotation.",
-                        span=exc.span,
-                        related=exc.related,
-                    ) from exc
+                with self._return_context(None) as collected:
+                    body_type = self._check_expr(body, expected=None)
+                result = self._unify_branch_types(
+                    [*collected, body_type],
+                    node.span,
+                    "Function return",
+                    engine=session.engine,
+                )
                 session.evidence.append(body.span)
                 return result
+        except _CandidateEvidenceError as exc:
+            if exc.node_id is not None and exc.node_id not in candidate.result_nodes:
+                raise
+            raise AglTypeError(
+                f"{exc} Cannot infer return type of function '{node.name}' from "
+                "incompatible values; add a return type annotation.",
+                span=exc.span,
+                related=exc.related,
+            ) from exc
         finally:
             self._candidate = None
 
@@ -4841,7 +4862,9 @@ class _Checker:
             return UnitType()
 
         try:
-            result = self._unify_branch_types(branch_types, node.span, "If expression")
+            result = self._unify_branch_types(
+                branch_types, node.span, "If expression", node_id=node.node_id
+            )
         except AglTypeError as exc:
             raise self._frame_inferred_return_error(
                 exc, exprs=tuple(branch.body for branch in node.branches)
@@ -4878,7 +4901,9 @@ class _Checker:
             bt = self._check_expr(branch.body, expected=expected)
             branch_types.append(self._branch_result(bt, expected, branch.body))
         try:
-            result = self._unify_branch_types(branch_types, node.span, "Case expression")
+            result = self._unify_branch_types(
+                branch_types, node.span, "Case expression", node_id=node.node_id
+            )
         except AglTypeError as exc:
             raise self._frame_inferred_return_error(
                 exc, exprs=tuple(branch.body for branch in node.branches)
@@ -4992,7 +5017,9 @@ class _Checker:
             handler_types.append(self._branch_result(ht, expected, clause.body))
             handler_bodies.append(clause.body)
         try:
-            result = self._unify_branch_types(handler_types, node.span, "Try expression")
+            result = self._unify_branch_types(
+                handler_types, node.span, "Try expression", node_id=node.node_id
+            )
         except AglTypeError as exc:
             raise self._frame_inferred_return_error(
                 exc, exprs=(node.body, *handler_bodies)
@@ -5078,6 +5105,14 @@ class _Checker:
         if not self._return_expected_stack:
             raise AglTypeError("'return' used outside a function.", span=node.span)
         expected = self._return_expected_stack[-1]
+        if (
+            self._candidate is not None
+            and node.value is not None
+            and len(self._return_collected_stack) == self._candidate.return_depth
+        ):
+            self._candidate.result_nodes.update(
+                item.node_id for item in result_positions(node.value)
+            )
         value_type = (
             UnitType() if node.value is None else self._check_expr(node.value, expected=expected)
         )
@@ -6500,7 +6535,9 @@ class _Checker:
             # narrowed json assignability rule is not meant to touch.
             return self._literal_result_type(expected, ArrayType(elem=elem_expected))
         with self._frame_direct_candidate_use(exprs=node.elements):
-            unified = self._unify_elements(node.elements, kind="Array", span=node.span)
+            unified = self._unify_elements(
+                node.elements, kind="Array", span=node.span, node_id=node.node_id
+            )
         self._set_inferred_return_expr_provenance(
             node.node_id, self._provenance_for_result(unified, node.elements)
         )
@@ -6640,7 +6677,9 @@ class _Checker:
         else:
             keys = tuple(entry.key for entry in node.entries)
             with self._frame_direct_candidate_use(exprs=keys):
-                key_type = self._unify_elements(keys, kind="Dict key", span=node.span)
+                key_type = self._unify_elements(
+                    keys, kind="Dict key", span=node.span, node_id=node.node_id
+                )
         # Hashable is required before a static duplicate is even looked for: a
         # non-hashable key type (unit, a record with a non-hashable field)
         # must report that, not a spurious duplicate. A key type with an
@@ -6661,7 +6700,9 @@ class _Checker:
             return self._literal_result_type(expected, DictType(key=key_type, value=val_expected))
         values = tuple(entry.value for entry in node.entries)
         with self._frame_direct_candidate_use(exprs=values):
-            unified = self._unify_elements(values, kind="Dict", span=node.span)
+            unified = self._unify_elements(
+                values, kind="Dict", span=node.span, node_id=node.node_id
+            )
         self._set_inferred_return_expr_provenance(
             node.node_id, self._provenance_for_result(unified, values)
         )
@@ -6676,7 +6717,9 @@ class _Checker:
             return ""
         return f" Annotate the {noun} with its enum type."
 
-    def _unify_elements(self, elements: Sequence[Expr], *, kind: str, span: SourceSpan) -> Type:
+    def _unify_elements(
+        self, elements: Sequence[Expr], *, kind: str, span: SourceSpan, node_id: int
+    ) -> Type:
         """Find a literal's common element type without coercing flexible variables."""
         types = [self._check_expr(e, expected=None) for e in elements]
         engine = self._active_inference_engine()
@@ -6692,7 +6735,7 @@ class _Checker:
                 ),
             )
             return element
-        return self._common_types(types, span, f"{kind} literal elements")
+        return self._common_types(types, span, f"{kind} literal elements", node_id=node_id)
 
     def _widen_pair(self, left: Type, right: Type) -> Type | None:
         """Return the common concrete type of two branch results, when one exists."""
@@ -6728,8 +6771,12 @@ class _Checker:
         subject: str,
         *,
         engine: InferenceEngine | None = None,
+        node_id: int | None = None,
     ) -> Type:
         """Combine candidate common-type evidence, normalizing concretes first.
+
+        *node_id* names the expression whose values are combined (see
+        :class:`_CandidateEvidenceError`).
 
         At least one of *types* must not be bottom.
         """
@@ -6759,7 +6806,9 @@ class _Checker:
                 )
             return result
         except AglTypeError as exc:
-            raise _CandidateEvidenceError(str(exc), span=exc.span, related=exc.related) from exc
+            raise _CandidateEvidenceError(
+                str(exc), span=exc.span, related=exc.related, node_id=node_id
+            ) from exc
 
     def _unify_provisional_common_types(
         self,
@@ -7504,8 +7553,12 @@ class _Checker:
         construct: str,
         *,
         engine: InferenceEngine | None = None,
+        node_id: int | None = None,
     ) -> Type:
-        """Find a branch common type, normalizing candidate evidence before solving."""
+        """Find a branch common type, normalizing candidate evidence before solving.
+
+        *node_id* is the branching expression (``None``: a function's own returns).
+        """
         if engine is None:
             engine = self._active_inference_engine()
         non_bottom = [
@@ -7516,7 +7569,9 @@ class _Checker:
         if not non_bottom:
             return BottomType()
         if self._candidate is not None:
-            return self._common_types(non_bottom, span, f"{construct} branches", engine=engine)
+            return self._common_types(
+                non_bottom, span, f"{construct} branches", engine=engine, node_id=node_id
+            )
 
         result_type: Type = non_bottom[0]
         for branch_type in non_bottom[1:]:

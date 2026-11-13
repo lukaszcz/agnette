@@ -971,6 +971,28 @@ def is_complete_call(call: Call) -> TypeGuard[CompleteCall]:
     )
 
 
+def result_positions(item: Item) -> Iterator[Item]:
+    """Yield *item* and the nodes whose value it passes through as its own.
+
+    ``if``/``case`` arms, a block's final item, and a ``try`` body and its
+    ``catch`` arms pass their results through; bindings, pipes and operators do not.
+    """
+    yield item
+    match item:
+        case If(branches=branches):
+            for branch in branches:
+                yield from result_positions(branch.body)
+        case Case(branches=branches):
+            for case_branch in branches:
+                yield from result_positions(case_branch.body)
+        case Block(items=items):
+            yield from result_positions(items[-1])
+        case Try(body=body, handlers=handlers):
+            yield from result_positions(body)
+            for handler in handlers:
+                yield from result_positions(handler.body)
+
+
 # ---------------------------------------------------------------------------
 # Pattern nodes
 # ---------------------------------------------------------------------------

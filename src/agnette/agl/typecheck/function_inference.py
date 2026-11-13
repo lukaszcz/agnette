@@ -142,6 +142,10 @@ class CandidateBody:
 
     session: CandidateSession
     declaration_id: int
+    return_depth: int
+    """Depth of the body's own return-collection frame (lambdas nest deeper)."""
+    result_nodes: set[int] = field(default_factory=set)
+    """Nodes whose value flows into the function's result."""
 
 
 @dataclass(frozen=True, slots=True)

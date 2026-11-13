@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 2, "no_unsolved_type": true}}
+{"diagnostic": {"line": 2, "no_unsolved_type": true, "message_contains": ["Array literal elements"], "message_excludes": ["return type"]}}
