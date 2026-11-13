@@ -32,7 +32,7 @@ from agnette.agl.semantics.values import (
     Value,
     values_equal,
 )
-from tests._agl_helpers import repl_session_with_root
+from tests._agl_helpers import ANY_RETURN, repl_session_with_root
 from tests.agl.ir_harness import (
     evaluate_ir_raises_with_externs,
     evaluate_ir_with_externs,
@@ -445,6 +445,7 @@ def test_nested_ordinary_extern_call_resolves_no_outer_contract(tmp_path: Path) 
             [DescriptorValue(descriptor)],
             nominals=program.builtin_nominals,
             descriptors=descriptors,
+            returns=ANY_RETURN,
             accepts_descriptors=accepts_descriptors,
         )
 

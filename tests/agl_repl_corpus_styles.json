@@ -480,7 +480,7 @@
   "tests/agl/programs/externs/opaque_records.agl": "3b8eab4eab24e6d6e4dcf9113d3501dad0a45885f9fa2cf5fce4853b0ebd4f99",
   "tests/agl/programs/externs/process_host.agl": "23b290b4e5bf9d9e7ae768813a14c3d2a7751909435ee37380bf4be3f34e4b9d",
   "tests/agl/programs/externs/recursive_tree_boundary.agl": "a820540f1ef77d8a0f2cc8e51465c4a0d7c813d7f52de353054954d87b4d8166",
-  "tests/agl/programs/externs/return_validation.agl": "5ce955d15e7e64ce7e341ff29ecbeaeca16532809cb029fcd6795fbe2d350940",
+  "tests/agl/programs/externs/return_validation.agl": "0f4d9587d70845b773187ae030a01d85b06d6b24a3d6b8f0c3c7f88bb27e81cc",
   "tests/agl/programs/externs/safe_divide.agl": "842707aece2938c31eae13461734f17c86a9af367d4cd359022ddece718ec5ab",
   "tests/agl/programs/externs/scoped_services.agl": "4fd88510d3b164a4ef3035cf862cfdca564545f82cea1fcef8d39d76e3532ae0",
   "tests/agl/programs/externs/step_loop.agl": "325deb9340b7d5fe6a2d636bf6d4b93faa9c232200a351573beea9d1bfde87d2",

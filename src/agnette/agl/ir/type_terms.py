@@ -235,9 +235,13 @@ class EnumShape:
 
 @dataclass(frozen=True, slots=True)
 class ExceptionShape:
-    """An exception, which encodes by its runtime identity alone."""
+    """An exception, which encodes by its runtime identity alone.
+
+    ``fields`` is every field, inherited ones first, as a name and its closed type term.
+    """
 
     display: NominalDisplay
+    fields: tuple[tuple[str, TypeTerm], ...]
 
 
 NominalShape = RecordShape | EnumShape | ExceptionShape
@@ -322,8 +326,9 @@ def shape_terms(shape: NominalShape) -> Iterator[TypeTerm]:
         case EnumShape(members=members):
             for member in members:
                 yield from member.args
-        case ExceptionShape():
-            return
+        case ExceptionShape(fields=fields):
+            for _name, term in fields:
+                yield term
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 

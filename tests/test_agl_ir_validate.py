@@ -98,6 +98,14 @@ from agnette.agl.ir.program import (
     VariantDescriptor,
 )
 from agnette.agl.ir.static_keys import StaticBindingKey
+from agnette.agl.ir.type_terms import (
+    ArrayTerm,
+    NominalTerm,
+    ParamTerm,
+    ScalarTerm,
+    TypeTerm,
+    UnknownTerm,
+)
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
 from agnette.agl.modules.ids import STD_CONFIG_ID, ModuleId
 from agnette.agl.zones import ParamZone
@@ -158,6 +166,22 @@ def _sym_desc_mut() -> SymbolDescriptor:
 
 def _default_symbols() -> dict[SymbolId, SymbolDescriptor]:
     return {SYM0: _sym_desc_imm(), SYM_MUT: _sym_desc_mut()}
+
+
+def _extern_body(
+    name: str,
+    *,
+    evidence_count: int = 0,
+    result: TypeTerm = UnknownTerm(),
+    result_leaves: tuple[int | None, ...] = (),
+) -> ExternFunctionBody:
+    return ExternFunctionBody(
+        name=name,
+        companion_name=name,
+        evidence_count=evidence_count,
+        result=result,
+        result_leaves=result_leaves,
+    )
 
 
 def _source_file(text: str = SOURCE_TEXT) -> SourceFile:
@@ -1681,7 +1705,7 @@ class TestProgramEntryMaps:
             function_symbol=SYM0,
             module_id=MOD_A,
             params=(),
-            impl=ExternFunctionBody(name="main", companion_name="main"),
+            impl=_extern_body("main"),
         )
         prog = _make_program(
             functions={FN0: extern},
@@ -2309,9 +2333,7 @@ class TestExternEvidenceOperands:
             function_symbol=SYM0,
             module_id=MOD_A,
             params=(IrFunctionParam(symbol=SYM1, default=default),),
-            impl=ExternFunctionBody(
-                name="query", companion_name="query", evidence_count=evidence_count
-            ),
+            impl=_extern_body("query", evidence_count=evidence_count),
         )
         prog = _make_program(
             symbols={SYM0: _sym_desc_imm(), SYM1: _fn_sym_desc()},
@@ -2809,3 +2831,42 @@ class TestIrTryValidation:
         node = IrTry(location=LOC, body=_int(), handlers=(handler,), finalizer=bad)
         with pytest.raises(InvalidIrError):
             validate_ir(_make_program(initializers=(node,)), deep=False)
+
+
+class TestExternResult:
+    """An extern's declared result is a well-formed term over its evidence operands."""
+
+    @staticmethod
+    def _validate(
+        result: TypeTerm, result_leaves: tuple[int | None, ...], evidence_count: int = 1
+    ) -> None:
+        extern = FunctionDescriptor(
+            function_id=FN0,
+            function_symbol=SYM0,
+            module_id=MOD_A,
+            params=(),
+            impl=_extern_body(
+                "f",
+                evidence_count=evidence_count,
+                result=result,
+                result_leaves=result_leaves,
+            ),
+        )
+        validate_ir(_make_program(symbols={SYM0: _sym_desc_imm()}, functions={FN0: extern}))
+
+    def test_a_result_over_its_leaves_passes(self) -> None:
+        self._validate(ArrayTerm(ParamTerm(0)), (0,))
+        self._validate(ArrayTerm(ParamTerm(0)), (None,))
+        self._validate(ArrayTerm(ScalarTerm(ScalarKind.INT)), ())
+
+    def test_a_result_leaf_beyond_the_listed_leaves_raises(self) -> None:
+        with pytest.raises(InvalidIrError, match="parameter"):
+            self._validate(ArrayTerm(ParamTerm(1)), (0,))
+
+    def test_a_leaf_operand_beyond_the_evidence_raises(self) -> None:
+        with pytest.raises(InvalidIrError, match="evidence"):
+            self._validate(ArrayTerm(ParamTerm(0)), (1,))
+
+    def test_a_result_nominal_without_a_shape_raises(self) -> None:
+        with pytest.raises(InvalidIrError, match="shape"):
+            self._validate(NominalTerm(NominalId(987654)), ())

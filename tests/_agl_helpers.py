@@ -92,6 +92,7 @@ from agnette.agl.ir.static_keys import (
     Reachable,
     StaticBindingKey,
 )
+from agnette.agl.ir.type_terms import UnknownTerm
 from agnette.agl.modules.ids import ENTRY_ID, STD_CONFIG_ID, ModuleId
 from agnette.agl.modules.loader import ModuleGraph
 from agnette.agl.modules.roots import RootSet, assemble_roots
@@ -99,6 +100,7 @@ from agnette.agl.pipeline import ArgumentPreflight, PreparedProgram, ProgramDisc
 from agnette.agl.repl import ReplSession
 from agnette.agl.repl.entry import EntryResult
 from agnette.agl.runtime.engine_config import decode_engine_raw
+from agnette.agl.runtime.return_check import ExpectedReturn
 from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.semantics.traits import (
@@ -929,6 +931,9 @@ def write_transparent_sandbox_shims(directory: Path, *, log_dir: Path) -> None:
 
 #: The reachable set of a hand-built program declaration that references nothing.
 EMPTY_REACHABLE = Reachable(frozenset(), frozenset())
+
+# A declared return type that accepts every value, for tests that exercise the boundary alone.
+ANY_RETURN = ExpectedReturn(UnknownTerm(), {}, {})
 
 REPO_STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
 

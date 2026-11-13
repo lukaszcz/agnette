@@ -4,16 +4,18 @@ The declared type is a ``TypeTerm`` whose type-variable leaves the call has reso
 terms of the descriptors it carries; a leaf nothing resolves is ``UnknownTerm`` and accepts
 any value. The walk reads each node of the value once, by its runtime class and the
 program's nominal shapes, and never re-serializes. It is iterative, so value depth costs no
-Python recursion, and identity-memoized, so shared and cyclic values terminate.
+Python recursion, and memoized per container, so shared and cyclic values terminate. Scalar
+and unit elements are checked in place and an unknown term not at all, so the walk costs
+nothing beyond the nodes the declared type constrains.
 
 Eval-free: it reads only IR data and runtime values.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import assert_never
+from typing import NoReturn, assert_never
 
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.program import NominalDescriptor, nominal_conforms
@@ -81,98 +83,195 @@ def check_return(value: Value, expected: ExpectedReturn) -> None:
     """Raise :class:`ReturnMismatch` unless *value* has the type *expected* declares.
 
     Records and enum members are matched by nominal identity and their fields checked at the
-    declared arguments; an exception also matches through its ``extends`` chain.
+    declared arguments; an exception also matches through its ``extends`` chain, and its
+    fields are checked as a record's are.
     """
-    _Walk(expected).run(value)
+    term = expected.term
+    if isinstance(term, UnknownTerm):
+        return
+    leaf = _leaf_class(term)
+    if leaf is None:
+        _Walk(expected).run(value)
+    elif type(value) is not leaf:
+        raise _mismatch(value, term, expected.shapes, None)
+
+
+def _leaf_class(term: TypeTerm) -> type | None:
+    """Return the one value class a scalar or unit *term* admits, else ``None``."""
+    match term:
+        case ScalarTerm(kind=kind):
+            return _SCALAR_VALUES[kind]
+        case UnitTerm():
+            return UnitValue
+        case _:
+            return None
+
+
+_Path = tuple["_Path", str, object] | None
+"""Where a value sits: its parent's path, what it is of that parent, and its key or index."""
+
+
+def _mismatch(
+    value: Value, term: TypeTerm, shapes: Mapping[NominalId, NominalShape], path: _Path
+) -> ReturnMismatch:
+    steps = []
+    while path is not None:
+        path, what, label = path
+        steps.append(f"{what} {label!r} of ")
+    where = "".join(steps) + "the result"
+    found = type(value).__name__.removesuffix("Value").lower()
+    return ReturnMismatch(f"expected {render_term(term, shapes)}, found {found}, at {where}")
 
 
 class _Walk:
-    """One check: the pending ``(value, term)`` pairs, the pairs done, and resolved nominals."""
+    """One check: the container nodes still to read and those already queued."""
 
     def __init__(self, expected: ExpectedReturn) -> None:
         self._expected = expected
-        self._pending: list[tuple[Value, TypeTerm]] = []
-        # Keyed by identity: every term of a pair is the root's part or interned in `_terms`.
+        self._pending: list[tuple[Value, TypeTerm, _Path]] = []
+        # Keyed by identity. Every queued value is part of the checked result, so the walk
+        # keeps it alive; every term is the root's part or interned in `_terms`.
         self._done: set[tuple[int, int]] = set()
         self._terms: dict[TypeTerm, TypeTerm] = {}
-        self._resolved: dict[TypeTerm, tuple[tuple[str, TypeTerm], ...]] = {}
+        self._resolved: dict[int, tuple[tuple[str, TypeTerm, type | None], ...]] = {}
+        self._members: dict[int, dict[NominalId, TypeTerm]] = {}
 
     def run(self, value: Value) -> None:
-        self._pending.append((value, self._expected.term))
+        self._expect(value, self._expected.term, None)
         while self._pending:
-            value, term = self._pending.pop()
-            key = (id(value), id(term))
-            if key in self._done:
-                continue
-            self._done.add(key)
-            if not self._step(value, term):
-                raise ReturnMismatch(
-                    f"expected {render_term(term, self._expected.shapes)},"
-                    f" found {type(value).__name__.removesuffix('Value').lower()}"
-                )
+            self._visit(*self._pending.pop())
 
-    def _step(self, value: Value, term: TypeTerm) -> bool:
-        """Check *value* against *term* itself and queue the checks of its parts."""
+    def _fail(self, value: Value, term: TypeTerm, path: _Path) -> NoReturn:
+        raise _mismatch(value, term, self._expected.shapes, path)
+
+    def _expect(self, value: Value, term: TypeTerm, path: _Path) -> None:
+        """Check *value* against *term*, queueing it when it is a container to read."""
         match term:
+            case ArrayTerm() | DictTerm() | NominalTerm():
+                key = (id(value), id(term))
+                if key not in self._done:
+                    self._done.add(key)
+                    self._pending.append((value, term, path))
             case UnknownTerm():
-                return True
-            case UnitTerm():
-                return isinstance(value, UnitValue)
-            case ScalarTerm(kind=kind):
-                return isinstance(value, _SCALAR_VALUES[kind])
+                return
+            case ScalarTerm() | UnitTerm():
+                if type(value) is not _leaf_class(term):
+                    self._fail(value, term, path)
             case OpaqueTerm():
-                return isinstance(value, (IrClosureValue, ConstructorValue))
+                if not isinstance(value, (IrClosureValue, ConstructorValue)):
+                    self._fail(value, term, path)
             case TraitTerm(nominal=nominal):
-                return isinstance(value, TraitValue) and value.nominal == nominal
-            case ArrayTerm(elem=elem):
-                if not isinstance(value, ArrayValue):
-                    return False
-                self._pending.extend((element, elem) for element in value.elements)
-                return True
-            case DictTerm(key=key_term, value=value_term):
-                if not isinstance(value, DictValue):
-                    return False
-                for key, item in value.items():
-                    self._pending.append((key, key_term))
-                    self._pending.append((item, value_term))
-                return True
-            case NominalTerm():
-                return self._nominal(value, term)
+                if not (isinstance(value, TraitValue) and value.nominal == nominal):
+                    self._fail(value, term, path)
             case ParamTerm():  # pragma: no cover
                 raise AssertionError("a return type's leaves are resolved before the check")
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
 
-    def _nominal(self, value: Value, term: NominalTerm) -> bool:
+    def _each(
+        self, children: Iterable[tuple[object, Value]], term: TypeTerm, path: _Path, what: str
+    ) -> None:
+        """Check each ``(label, child)`` against *term*; scalars and unit run without queueing."""
+        leaf = _leaf_class(term)
+        for label, child in children:
+            if leaf is None:
+                self._expect(child, term, (path, what, label))
+            elif type(child) is not leaf:
+                self._fail(child, term, (path, what, label))
+
+    def _visit(self, value: Value, term: TypeTerm, path: _Path) -> None:
+        """Check the container *value* against its container *term* and read its parts."""
+        match term:
+            case ArrayTerm(elem=elem):
+                if not isinstance(value, ArrayValue):
+                    self._fail(value, term, path)
+                if not isinstance(elem, UnknownTerm):
+                    self._each(enumerate(value.elements), elem, path, "element")
+            case DictTerm(key=key_term, value=value_term):
+                if not isinstance(value, DictValue):
+                    self._fail(value, term, path)
+                self._dict(value, key_term, value_term, path)
+            case NominalTerm():
+                self._nominal(value, term, path)
+            case _:  # pragma: no cover
+                raise AssertionError("only container terms are queued")
+
+    def _dict(
+        self, value: DictValue, key_term: TypeTerm, value_term: TypeTerm, path: _Path
+    ) -> None:
+        text_keys = isinstance(key_term, UnknownTerm) or (
+            isinstance(key_term, ScalarTerm) and key_term.kind is ScalarKind.TEXT
+        )
+        unknown_values = isinstance(value_term, UnknownTerm)
+        if value.is_text_keyed() and text_keys:
+            if not unknown_values:
+                self._each(value.text_items(), value_term, path, "value for key")
+        elif not (unknown_values and isinstance(key_term, UnknownTerm)):
+            for key, item in value.items():
+                self._expect(key, key_term, (path, "key", key))
+                self._expect(item, value_term, (path, "value for key", key))
+
+    def _nominal(self, value: Value, term: NominalTerm, path: _Path) -> None:
         shape = self._expected.shapes[term.nominal]
         match shape:
             case ExceptionShape():
-                return isinstance(value, ExceptionValue) and nominal_conforms(
-                    self._expected.nominals, value.nominal, (term.nominal,)
-                )
-            case RecordShape(fields=fields):
+                if not (
+                    isinstance(value, ExceptionValue)
+                    and nominal_conforms(self._expected.nominals, value.nominal, (term.nominal,))
+                ):
+                    self._fail(value, term, path)
+                self._fields(value.fields, term, shape, path)
+            case RecordShape():
                 if not isinstance(value, RecordValue) or value.nominal != term.nominal:
-                    return False
-                resolved = self._resolved.get(term)
-                if resolved is None:
-                    resolved = self._resolved[term] = tuple(
-                        (field.name, self._intern(substitute_params(field.type, term.args)))
-                        for field in fields
-                    )
-                self._pending.extend((value.fields[name], typ) for name, typ in resolved)
-                return True
+                    self._fail(value, term, path)
+                self._fields(value.fields, term, shape, path)
             case EnumShape(members=members):
                 if not isinstance(value, RecordValue):
-                    return False
-                for member in members:
-                    if member.nominal == value.nominal:
-                        args = tuple(substitute_params(arg, term.args) for arg in member.args)
-                        member_term = self._intern(NominalTerm(member.nominal, args))
-                        self._pending.append((value, member_term))
-                        return True
-                return False
+                    self._fail(value, term, path)
+                by_nominal = self._members.get(id(term))
+                if by_nominal is None:
+                    by_nominal = self._members[id(term)] = {
+                        member.nominal: self._intern(
+                            NominalTerm(
+                                member.nominal,
+                                tuple(substitute_params(arg, term.args) for arg in member.args),
+                            )
+                        )
+                        for member in members
+                    }
+                member_term = by_nominal.get(value.nominal)
+                if member_term is None:
+                    self._fail(value, term, path)
+                self._expect(value, member_term, path)
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
+
+    def _fields(
+        self,
+        values: Mapping[str, Value],
+        term: NominalTerm,
+        shape: RecordShape | ExceptionShape,
+        path: _Path,
+    ) -> None:
+        """Check each declared field of a record or exception at *term*'s arguments."""
+        resolved = self._resolved.get(id(term))
+        if resolved is None:
+            declared = (
+                [(field.name, field.type) for field in shape.fields]
+                if isinstance(shape, RecordShape)
+                else shape.fields
+            )
+            resolved = self._resolved[id(term)] = tuple(
+                (name, field_term, _leaf_class(field_term))
+                for name, typ in declared
+                for field_term in (self._intern(substitute_params(typ, term.args)),)
+            )
+        for name, field_term, leaf in resolved:
+            field = values[name]
+            if leaf is None:
+                self._expect(field, field_term, (path, "field", name))
+            elif type(field) is not leaf:
+                self._fail(field, field_term, (path, "field", name))
 
     def _intern(self, term: TypeTerm) -> TypeTerm:
         """Return the one retained term equal to *term*, so an identity names it for the walk."""

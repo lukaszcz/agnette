@@ -269,6 +269,7 @@ def test_indirect_extern_call_uses_the_default_for_an_omitted_trailing_argument(
         SourceFile,
         SymbolDescriptor,
     )
+    from agnette.agl.ir.type_terms import UnknownTerm
 
     companion = tmp_path / "companion.py"
     companion.write_text("def increment(value, step): return value + step\n")
@@ -289,7 +290,13 @@ def test_indirect_extern_call_uses_the_default_for_an_omitted_trailing_argument(
                 default=IrLoad(location, SymbolId(4)) if dependent else IrConstInt(location, 1),
             ),
         ),
-        impl=ExternFunctionBody(name="increment", companion_name="increment"),
+        impl=ExternFunctionBody(
+            name="increment",
+            companion_name="increment",
+            evidence_count=0,
+            result=UnknownTerm(),
+            result_leaves=(),
+        ),
     )
 
     program = ExecutableProgram(

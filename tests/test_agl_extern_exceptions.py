@@ -16,6 +16,7 @@ from agnette.agl.runtime.externs import AglCallableProxy, ExternCallWindow, Exte
 from agnette.agl.runtime.sessions import SessionHostError
 from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.values import ExceptionValue, IrClosureValue, TextValue, Value
+from tests._agl_helpers import ANY_RETURN
 
 _NO_DESCRIPTORS = ValueDescriptors(nominals={}, functions={}, exception_field_encodes={})
 
@@ -61,6 +62,7 @@ def test_callback_exception_returns_as_the_same_agl_exception_value() -> None:
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
 
     assert excinfo.value.exc is problem
@@ -86,6 +88,7 @@ def test_companion_can_catch_and_reraise_a_callback_exception_transparently() ->
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
 
     assert excinfo.value.exc is problem
@@ -120,6 +123,7 @@ def test_companion_can_raise_a_synthesized_exception_through_the_carrier() -> No
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
 
     assert excinfo.value.exc == ExceptionValue(
@@ -168,6 +172,7 @@ def test_carrier_name_is_reserved_when_an_agl_exception_uses_it(tmp_path: Path) 
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
 
     assert excinfo.value.exc == ExceptionValue(exception_id, {"message": TextValue("companion")})
@@ -191,6 +196,7 @@ def test_ordinary_python_exceptions_become_extern_error_and_base_exceptions_prop
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
     assert ordinary.value.exc.nominal == NO_BUILTIN_DECLARATIONS.resolve("ExternError")
     assert ordinary.value.exc.fields["python-type"] == TextValue("RuntimeError")
@@ -202,6 +208,7 @@ def test_ordinary_python_exceptions_become_extern_error_and_base_exceptions_prop
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
 
 
@@ -218,6 +225,7 @@ def test_a_session_host_failure_escaping_a_companion_becomes_a_session_error() -
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
 
     value = raised.value.exc

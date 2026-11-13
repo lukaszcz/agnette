@@ -26,7 +26,7 @@ from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder, TypeDes
 from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import IrExpr, IrFunctionParam
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
-from agnette.agl.ir.type_terms import DescriptorTemplate, NominalShape, TypeTerm, UnknownTerm
+from agnette.agl.ir.type_terms import DescriptorTemplate, NominalShape, TypeTerm
 from agnette.agl.modules.ids import ModuleId, spell_scope_path
 from agnette.agl.zones import ParamZone
 
@@ -301,9 +301,9 @@ class ExternFunctionBody:
 
     name: str
     companion_name: str
-    evidence_count: int = 0
-    result: TypeTerm = UnknownTerm()
-    result_leaves: tuple[int | None, ...] = ()
+    evidence_count: int
+    result: TypeTerm
+    result_leaves: tuple[int | None, ...]
 
 
 FunctionImpl = IrFunctionBody | ExternFunctionBody

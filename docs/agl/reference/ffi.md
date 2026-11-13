@@ -398,8 +398,8 @@ def id_of(handle):
 
 Minting is checked like every extern return: the companion supplies the
 declared fields, and the type arguments it claims that no field mentions are not
-checked. Whatever else the companion needs to associate with the handle belongs in
-[companion state](#companion-state), keyed by a field of the handle.
+checked. Whatever else the companion needs to associate with the handle belongs
+in [companion state](#companion-state), keyed by a field of the handle.
 
 ## Container views
 
@@ -432,9 +432,9 @@ unhashable Python object (a list, dict, live record view) or one with no AgL
 key form raises `TypeError`. A missing key raises `KeyError`.
 
 Keys a companion writes must have the dict's key type; like written values,
-they are not checked at the write. `agl.dict` builds a dict from any such keys, given as
-a Python `dict` or an iterable of `(key, value)` pairs; a later pair replaces
-an earlier key that is AgL-equal.
+they are not checked at the write. `agl.dict` builds a dict from any such keys,
+given as a Python `dict` or an iterable of `(key, value)` pairs; a later pair
+replaces an earlier key that is AgL-equal.
 
 ## Callbacks
 
@@ -573,18 +573,17 @@ value exists only during an extern call, so `loads` may run only inside one;
 
 ## Return checking
 
-The boundary checks every return value against the declared return type, by the
-value's runtime class and the type's declaration, without copying or
-re-serializing it:
+The boundary checks every return value against the declared return type:
 
 - `unit` accepts only `None`; `text`, `int`, `decimal`, `bool`, and `json` accept
   only their own kind (an `int` is not a `decimal`, a `bool` is not an `int`).
 - A record or enum member must be of the declared record, or of a member of the
   declared enum, and its fields are checked at the declared type arguments, so
   `Slot[int]` rejects `Slot.Filled(value="three")`. An exception must be the
-  declared exception or a descendant of it.
+  declared exception or a descendant of it, and its fields are checked the same
+  way.
 - An `array` and a `dict` are checked element by element, keys included, however
-  deeply nested; shared and cyclic values are checked once.
+  deeply nested.
 - A function value must be a function, and a trait value must be a value of the
   declared trait. An [opaque handle](#opaque-values) is checked as a record.
 - A type parameter that a `Decodable` entry names is checked as the type the
@@ -610,10 +609,10 @@ return value outside the fixed decimal context's range, or non-finite, raises
 `ExternError` ([Numbers: int and decimal](types.md#numbers-int-and-decimal)).
 
 Arguments are not re-checked. A value a companion writes into a live `array`,
-`dict`, or mutable-record view must have the declared type, but the write does not check it: a representable value of
-the wrong type is accepted, and the program is then free to fail later, at an
-unrelated point, with an error the program cannot catch, unless a return value
-reaches it first.
+`dict`, or mutable-record view must have the declared type, but the write does
+not check it: a representable value of the wrong type is accepted, and the
+program is then free to fail later, at an unrelated point, with an error the
+program cannot catch, unless a return value reaches it first.
 
 ## Type descriptors
 

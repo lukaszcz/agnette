@@ -21,6 +21,9 @@ exception Base extends Exception
 exception Derived extends Base
 exception Unrelated extends Exception
 
+exception Coded extends Exception
+  code: int
+
 trait ShowA[A]
   def show-a(x: A) -> text
 
@@ -65,11 +68,14 @@ extern def base_ok() -> Base
 extern def derived_ok() -> Base
 extern def unrelated_bad() -> Base
 extern def exception_for_record() -> Point
+extern def coded_ok() -> Coded
+extern def coded_field() -> Coded
 extern def make_array[T]{Decodable[T]}() -> array[T]
 extern def make_slot[T]{Decodable[T]}() -> Slot[T]
 extern def make_one[T]{Decodable[T]}() -> T
 extern def make_pair[A, B]{Decodable[B], Decodable[A]}() -> dict[A, B]
 extern def wild[T](x: T) -> array[T]
+extern def wild_bad[T](x: T) -> array[T]
 extern def as_b(a: ShowA[int]) -> ShowB[int]
 extern def keep_a(a: ShowA[int]) -> ShowA[int]
 extern def non_trait(a: ShowA[int]) -> ShowA[int]
@@ -111,6 +117,8 @@ def nominals() -> unit =
   print(check(derived_ok))
   print(check(unrelated_bad))
   print(check(exception_for_record))
+  print(check(coded_ok))
+  print(check(coded_field))
 
 def containers() -> unit =
   print(check(ints_ok))
@@ -134,6 +142,7 @@ def parameters() -> unit =
   print(check(make_pair::[int, text]))
   print(check(make_pair::[text, int]))
   print(wild::[int](1).size())
+  print(check(fn() => wild_bad::[int](1)))
 
 def traits() -> unit =
   let a: ShowA[int] = ShowA(show-a = fn(x: int) => "a%{x}")

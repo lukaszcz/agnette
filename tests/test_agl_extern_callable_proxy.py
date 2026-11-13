@@ -19,6 +19,7 @@ from agnette.agl.runtime.externs import (
 )
 from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.values import ConstructorValue, IntValue, IrClosureValue, Value
+from tests._agl_helpers import ANY_RETURN
 from tests.agl.ir_harness import (
     evaluate_ir_raises_with_externs,
     evaluate_ir_with_externs,
@@ -52,6 +53,7 @@ def test_proxy_converts_arguments_and_result_on_the_owner_thread_during_an_exter
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         ) == IntValue(3)
 
 
@@ -78,7 +80,12 @@ def test_proxy_rejects_worker_registry_window_bypass() -> None:
             return None
 
         registry.invoke(
-            "worker", call_proxy, (), nominals=NO_BUILTIN_DECLARATIONS, descriptors=_NO_DESCRIPTORS
+            "worker",
+            call_proxy,
+            (),
+            nominals=NO_BUILTIN_DECLARATIONS,
+            descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
 
     with window.active():
@@ -123,6 +130,7 @@ def test_proxy_remains_valid_for_nested_and_later_owner_extern_calls() -> None:
                 (),
                 nominals=NO_BUILTIN_DECLARATIONS,
                 descriptors=_NO_DESCRIPTORS,
+                returns=ANY_RETURN,
             )
         assert isinstance(nested, IntValue)
         return nested.value
@@ -134,6 +142,7 @@ def test_proxy_remains_valid_for_nested_and_later_owner_extern_calls() -> None:
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         ) == IntValue(3)
     with window.active():
         assert registry.invoke(
@@ -142,6 +151,7 @@ def test_proxy_remains_valid_for_nested_and_later_owner_extern_calls() -> None:
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         ) == IntValue(3)
 
 
@@ -168,6 +178,7 @@ def test_shared_registry_keeps_interpreter_callback_windows_independent() -> Non
                     (),
                     nominals=NO_BUILTIN_DECLARATIONS,
                     descriptors=_NO_DESCRIPTORS,
+                    returns=ANY_RETURN,
                 )
             )
         )
@@ -179,7 +190,12 @@ def test_shared_registry_keeps_interpreter_callback_windows_independent() -> Non
 
     with first_window.active():
         assert registry.invoke(
-            "first", invoke_first, (), nominals=NO_BUILTIN_DECLARATIONS, descriptors=_NO_DESCRIPTORS
+            "first",
+            invoke_first,
+            (),
+            nominals=NO_BUILTIN_DECLARATIONS,
+            descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         ) == IntValue(3)
     assert second_results == [IntValue(3)]
 
@@ -203,6 +219,7 @@ def test_proxy_rejects_keyword_arguments() -> None:
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         ) == IntValue(1)
 
 
@@ -225,6 +242,7 @@ def test_proxy_rejects_the_wrong_number_of_positional_arguments() -> None:
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         ) == IntValue(1)
 
 
@@ -247,6 +265,7 @@ def test_proxy_rejects_unsupported_python_arguments() -> None:
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         ) == IntValue(1)
 
 
@@ -267,6 +286,7 @@ def test_python_callable_return_remains_a_boundary_error() -> None:
             (),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
 
 
@@ -280,6 +300,7 @@ def test_unencodable_argument_remains_an_extern_error() -> None:
             (ConstructorValue(NominalId(1)),),
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
         )
 
 

@@ -1670,8 +1670,8 @@ def _validate_program_tables(ctx: _Context) -> None:
         match fn_desc.impl:
             case IrFunctionBody(body=body):
                 _validate_expr(body, ctx)
-            case ExternFunctionBody():
-                pass
+            case ExternFunctionBody() as extern:
+                _validate_extern_result(extern, ctx)
             case other:  # pragma: no cover
                 assert_never(other)
 
@@ -1932,6 +1932,17 @@ def _check_term(term: TypeTerm, arity: int | None, ctx: _Context) -> None:
             pending.append(current.elem)
         elif isinstance(current, DictTerm):
             pending.extend((current.key, current.value))
+
+
+def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:
+    """Deep tier: an extern's result is well formed and its leaves name evidence operands."""
+    _check_term(extern.result, len(extern.result_leaves), ctx)
+    for operand in extern.result_leaves:
+        if operand is not None and operand >= extern.evidence_count:
+            raise InvalidIrError(
+                f"extern {extern.name!r} resolves a result leaf by operand {operand}"
+                f" but takes {extern.evidence_count} evidence operands"
+            )
 
 
 def _param_count(shape: NominalShape) -> int:

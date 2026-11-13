@@ -667,6 +667,24 @@ def _int_against_decimal(operand: Type, expected: Type) -> bool:
     return isinstance(expected, DecimalType) and isinstance(operand, IntType)
 
 
+def _decodable_operand(
+    constraints: Sequence[ConstraintSpec], evidence: tuple[int, ...], name: str
+) -> int | None:
+    """Return the evidence operand of the extern entry constraining type variable *name*.
+
+    An extern's constraint block names only builtin traits, and ``Decodable`` is the one
+    that takes evidence. ``None`` when no entry does.
+    """
+    return next(
+        (
+            operand
+            for operand, entry in enumerate(evidence)
+            if constraints[entry].trait.type_args == (TypeVarType(name),)
+        ),
+        None,
+    )
+
+
 class _Lowerer:
     """Holds all mutable state for one lowering pass."""
 
@@ -1676,23 +1694,6 @@ class _Lowerer:
                 else:
                     self._link.decl_to_sym[node_id] = sym
 
-    def _decodable_operand(
-        self, constraints: Sequence[ConstraintSpec], evidence: tuple[int, ...], name: str
-    ) -> int | None:
-        """Return the evidence operand of the extern entry constraining type variable *name*.
-
-        An extern's constraint block names only builtin traits, and ``Decodable`` is the one
-        that takes evidence. ``None`` when no entry does.
-        """
-        return next(
-            (
-                operand
-                for operand, entry in enumerate(evidence)
-                if constraints[entry].trait.type_args == (TypeVarType(name),)
-            ),
-            None,
-        )
-
     def _lower_extern_funcdef(self, funcdef: "FuncDef") -> IrExpr:
         """Lower an ``extern def`` to a descriptor + closure binding.
 
@@ -1723,8 +1724,7 @@ class _Lowerer:
                 evidence_count=len(evidence),
                 result=result,
                 result_leaves=tuple(
-                    self._decodable_operand(signature.constraints, evidence, name)
-                    for name in leaf_names
+                    _decodable_operand(signature.constraints, evidence, name) for name in leaf_names
                 ),
             ),
             param_labels=param_labels,

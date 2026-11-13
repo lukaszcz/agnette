@@ -646,7 +646,7 @@ def test_validation_rejects_a_stray_parameter_beside_an_unshaped_nominal() -> No
 
 def test_derivation_rejects_terms_without_a_wire_form() -> None:
     boom = NominalId(1)
-    shapes = {boom: ExceptionShape(NominalDisplay("Boom", ENTRY_ID, (), True))}
+    shapes = {boom: ExceptionShape(NominalDisplay("Boom", ENTRY_ID, (), True), ())}
     for term in (UnitTerm(), NominalTerm(boom)):
         with pytest.raises(NoWireFormError):
             derive_schema_and_decode(term, shapes)

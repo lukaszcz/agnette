@@ -43,6 +43,7 @@ from agnette.agl.semantics.values import (
     Value,
 )
 from agnette.util.recursion import raised_recursion_limit
+from tests._agl_helpers import ANY_RETURN
 
 _NO_DESCRIPTORS = ValueDescriptors(nominals={}, functions={}, exception_field_encodes={})
 _ids = itertools.count(9_300_000)
@@ -140,6 +141,7 @@ class _World:
             args,
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
+            returns=ANY_RETURN,
             function_encoder=_proxy,
         )
 

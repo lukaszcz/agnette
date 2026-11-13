@@ -1,7 +1,7 @@
 import decimal
 
 import agl
-from agl import Base, Derived, Node, Other, Point, Slot, Unrelated
+from agl import Base, Coded, Derived, Node, Other, Point, Slot, Unrelated
 
 
 def text_ok():
@@ -160,6 +160,14 @@ def exception_for_record():
     return Base(message="b")
 
 
+def coded_ok():
+    return Coded(message="m", code=1)
+
+
+def coded_field():
+    return Coded(message="m", code="x")
+
+
 def make_array(target):
     return agl.array([1])
 
@@ -190,3 +198,7 @@ def keep_a(a):
 
 def non_trait(a):
     return 5
+
+
+def wild_bad(x):
+    return 1

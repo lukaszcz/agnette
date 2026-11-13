@@ -161,7 +161,15 @@ class ShapeBuilder:
             elif typedef.kind == "enum":
                 shape = self._enum_shape(typedef)
             else:
-                shape = ExceptionShape(self._display(typedef))
+                shape = ExceptionShape(
+                    self._display(typedef),
+                    tuple(
+                        (name, self.term(field_type))
+                        for name, _json_name, field_type in self._table.json_fields(
+                            typedef.exception_handle()
+                        )
+                    ),
+                )
             self._shapes[nominal] = shape
         return shape
 

@@ -18,6 +18,7 @@ from agnette.agl.ir.program import (
     ValueDescriptors,
     VariantDescriptor,
 )
+from agnette.agl.ir.type_terms import UnknownTerm
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.runtime.boundary import (
     AglArrayView,
@@ -440,7 +441,13 @@ def test_two_programs_reusing_a_function_id_render_each_views_own_spelling() -> 
             function_symbol=SymbolId(1),
             module_id=ENTRY_ID,
             params=(),
-            impl=ExternFunctionBody(name="fn", companion_name="fn"),
+            impl=ExternFunctionBody(
+                name="fn",
+                companion_name="fn",
+                evidence_count=0,
+                result=UnknownTerm(),
+                result_leaves=(),
+            ),
             param_labels=param_labels,
             result_label=result_label,
         )

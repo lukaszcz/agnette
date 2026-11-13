@@ -862,16 +862,16 @@ class ExternRegistry:
         *,
         nominals: BuiltinNominals,
         descriptors: ValueDescriptors,
+        returns: ExpectedReturn,
         function_encoder: Callable[[FunctionValue], object] | None = None,
         active_call: ActiveCall | None = None,
         accepts_descriptors: bool = False,
-        returns: ExpectedReturn | None = None,
     ) -> Value:
         """Cross the boundary for one extern call: encode, call, and decode.
 
         Encodes *args* by their runtime value class, calls *fn*, and decodes
         its result by Python type, then checks it against *returns*, the
-        declared return type (unchecked when ``None``). An argument or return
+        declared return type. An argument or return
         value with no boundary representation, a return value of the wrong
         type, and an ordinary exception raised by *fn*,
         all become catchable ``ExternError`` values; ``python_type`` is empty
@@ -954,8 +954,7 @@ class ExternRegistry:
 
             try:
                 value = decode_boundary_value(result)
-                if returns is not None:
-                    check_return(value, returns)
+                check_return(value, returns)
                 return value
             except ReturnMismatch as exc:
                 raise _extern_error(
