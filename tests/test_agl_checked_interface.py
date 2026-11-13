@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
+from collections.abc import Iterator, MutableMapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -57,7 +57,9 @@ class _Compiled:
 
 
 @pytest.fixture
-def compiled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Compiled:
+def compiled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Compiled]:
+    """Compile ``lib``. Tests mutate the program tables the retained standard-library
+    modules share, so the retained artifacts are dropped again afterwards."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     clear_retained_artifacts()
     graph = make_file_graph_from_files(
@@ -66,7 +68,10 @@ def compiled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Compiled:
         default_stdlib=True,
     )
     resolved = resolve_program(graph)
-    return _Compiled(resolved, check_program(resolved).modules[_LIB_ID])
+    try:
+        yield _Compiled(resolved, check_program(resolved).modules[_LIB_ID])
+    finally:
+        clear_retained_artifacts()
 
 
 def _assert_immutable(interface: ModuleTypeInterface) -> None:

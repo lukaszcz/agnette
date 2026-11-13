@@ -209,7 +209,8 @@ def preload_coverage(*, warm: bool = True) -> None:
     sysmon.branch_trails = branch_trails
     if not warm:
         return
-    pending = [obj.__code__ for obj in gc.get_objects() if isinstance(obj, FunctionType)]
+    # Exact type: ``isinstance`` raises on a dead weak proxy in the heap.
+    pending = [obj.__code__ for obj in gc.get_objects() if type(obj) is FunctionType]
     seen: set[CodeType] = set()
     while pending:
         code = pending.pop()

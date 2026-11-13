@@ -91,18 +91,19 @@ def test_program_retains_reusable_source_readings(tmp_path: Path) -> None:
     assert sources() is None
 
 
+def _type_environments() -> list[TypeEnvironment]:
+    """Live ``TypeEnvironment`` objects. Exact type: ``isinstance`` raises on dead weak proxies."""
+    return [obj for obj in gc.get_objects() if type(obj) is TypeEnvironment]
+
+
 def test_discarded_check_releases_its_type_environments(tmp_path: Path) -> None:
     graph = _make_graph_from_files(
         tmp_path, {"entry": "type Number = int\nlet n: Number = 1"}, default_stdlib=False
     )
     resolved = resolve_program(graph)
-    existing = {id(obj) for obj in gc.get_objects() if isinstance(obj, TypeEnvironment)}
+    existing = {id(obj) for obj in _type_environments()}
     checked = check_program(resolved)
-    environments = [
-        ref(obj)
-        for obj in gc.get_objects()
-        if isinstance(obj, TypeEnvironment) and id(obj) not in existing
-    ]
+    environments = [ref(obj) for obj in _type_environments() if id(obj) not in existing]
     del checked
     assert environments
     assert all(environment() is None for environment in environments)
