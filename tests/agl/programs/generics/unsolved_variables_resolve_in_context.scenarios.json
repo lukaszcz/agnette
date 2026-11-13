@@ -1,0 +1,30 @@
+{
+  "scenarios": [
+    {
+      "name": "matching_scrutinee",
+      "params": {
+        "n": 3
+      },
+      "agents": {
+        "ask": ["hi", "left", "right", "x"]
+      },
+      "expect": {
+        "stdout": "3\n3\n[1]\nHI\nleftRIGHT\n1\n",
+        "calls": {"ask": 4}
+      }
+    },
+    {
+      "name": "other_scrutinee",
+      "params": {
+        "n": 1
+      },
+      "agents": {
+        "ask": ["quiet", "l", "r", "y"]
+      },
+      "expect": {
+        "stdout": "1\n1\n[1]\nQUIET\nlR\n2\n",
+        "calls": {"ask": 4}
+      }
+    }
+  ]
+}

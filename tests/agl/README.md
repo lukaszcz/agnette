@@ -267,7 +267,8 @@ Expectations:
 
 The program must be rejected statically with nothing executed, with a diagnostic on `line`
 (1-based, optional) containing the `message_contains` fragments (case-insensitive,
-optional) and none of the `message_excludes` fragments (optional). `module_roots`, `packages`, `stdlib_root` and `warning_levels` work as in scenarios; the
+optional) and none of the `message_excludes` fragments (optional). `"no_unsolved_type": true` also
+requires that no diagnostic contains a standalone `_` (an unsolved type variable). `module_roots`, `packages`, `stdlib_root` and `warning_levels` work as in scenarios; the
 optional `"warning"` names a denied warning the matching diagnostic must carry.
 
 ## Rejection categories

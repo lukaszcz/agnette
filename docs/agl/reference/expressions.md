@@ -611,4 +611,7 @@ whole enclosing expression before an agent call's output contract is fixed.
 Where no expectation exists, inference is bottom-up and an untyped `ask`
 defaults to `text`; so does a generic type parameter that nothing else in the
 enclosing expression pins (as in `print <| exec "…"`), once sibling
-constraints have settled.
+constraints have settled. A value used as a receiver, a `case` scrutinee, or an
+operand of an operator cannot wait for that: it takes its default at once
+(`id(ask("q")).upper()` is `text`). A type that nothing determines is reported
+as needing an annotation.

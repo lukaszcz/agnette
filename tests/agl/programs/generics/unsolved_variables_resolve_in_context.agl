@@ -1,0 +1,27 @@
+# An expected type, a sibling argument, or a builtin default settles a type variable
+# that is still unsolved where a use needs its shape: a diverging array literal
+# indexed in an `int` position, an empty-array `if` argument beside a typed sibling,
+# and an untyped `ask` that is a method receiver or a `case` scrutinee defaults to
+# `text`.
+def select[T](a: T, b: T) -> T = a
+
+def id[T](x: T) -> T = x
+
+def diverging_index(n: int) -> int =
+  if n > 0 => n else => [raise Abort(message = "unreachable")][0]
+
+def diverging_dict_index(n: int) -> int =
+  if n > 0 => n else => {"a": raise Abort(message = "unreachable")}["a"]
+
+def pick(n: int) -> array[int] = select([1], (if n > 0 => [] else => []))
+
+program def main(n: int) -> unit =
+  print diverging_index(n)
+  print diverging_dict_index(n)
+  print pick(n)
+  print id(ask("shout")).upper()
+  print (id(ask("left")) ++ id(ask("right")).upper())
+  let kind = case id(ask("kind")) of
+    | "x" => 1
+    | _ => 2
+  print kind

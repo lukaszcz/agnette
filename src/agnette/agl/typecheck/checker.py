@@ -300,6 +300,7 @@ from agnette.agl.typecheck.inference import (
     ConstraintRole,
     InferenceEngine,
     InferenceError,
+    elide_unknowns,
 )
 from agnette.agl.typecheck.instance_members import instance_member_signatures
 from agnette.agl.typecheck.instances import prepare_module_instances
@@ -376,7 +377,7 @@ def _no_member(obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
     elif isinstance(obj_type, TraitType):
         subject = f"Trait value '{obj_type!r}'"
     else:
-        subject = f"Built-in receiver '{obj_type!r}'"
+        subject = f"Built-in receiver '{elide_unknowns(obj_type)!r}'"
     hint = dollar_spacing_hint(field) or ""
     return AglTypeError(f"{subject} has no field or method '{field}'.{hint}", span=span)
 
@@ -1957,9 +1958,9 @@ class _Checker:
                     )
                 except _CandidateEvidenceError as exc:
                     raise AglTypeError(
-                        f"Cannot infer return type of function '{node.name}': return values "
-                        "have incompatible types. Add a return type annotation.",
-                        span=node.span,
+                        f"{exc} Cannot infer return type of function '{node.name}' from "
+                        "incompatible values; add a return type annotation.",
+                        span=exc.span,
                         related=exc.related,
                     ) from exc
                 session.evidence.append(body.span)
@@ -2322,6 +2323,43 @@ class _Checker:
                 default,
                 region.engine.origin(span, role=ConstraintRole.BUILTIN_DEFAULT, subject=subject),
             )
+
+    def _settle_defaults_within(self, typ: Type) -> Type:
+        """Apply the builtin defaults of *typ*'s unsolved variables now.
+
+        For a use needing the shape: a receiver or scrutinee cannot wait for the region
+        close, and no later sibling constraint can pin the variables of a value already
+        produced. Candidate passes
+        keep the variables flexible.
+        """
+        engine = self._active_inference_engine()
+        typ = engine.zonk(typ)
+        if self._candidate is not None or not contains_inference_var(typ):
+            return typ
+        unresolved = {node for node in iter_type(typ) if isinstance(node, InferenceVarType)}
+        for variable, default, span, subject in self._active_region().builtin_defaults:
+            if engine.zonk(variable) in unresolved:
+                engine.unify(
+                    variable,
+                    default,
+                    engine.origin(span, role=ConstraintRole.BUILTIN_DEFAULT, subject=subject),
+                )
+        return engine.zonk(typ)
+
+    def _check_operand(self, expr: Expr) -> Type:
+        """Check an operand whose shape the operation needs (see :meth:`_known_operand_type`)."""
+        return self._known_operand_type(self._check_expr(expr, expected=None))
+
+    def _known_operand_type(self, typ: Type) -> Type:
+        """Settle an operand's shape now, so a diagnostic about it never spells `_`.
+
+        Builtin defaults of its unsolved variables apply; one still unsolved reports its
+        pending requirement.
+        """
+        typ = self._settle_defaults_within(typ)
+        if self._candidate is None and contains_inference_var(typ):
+            self._active_inference_engine().check_requirements(typ)
+        return typ
 
     def _defer_builtin_default(
         self, variable: InferenceVarType, default: Type, span: SourceSpan, subject: str
@@ -2761,7 +2799,7 @@ class _Checker:
         if isinstance(expr, OperatorRef):
             return self._check_operator_ref(expr, expected=expected)
         if isinstance(expr, UnaryNot):
-            operand_type = self._check_expr(expr.operand, expected=None)
+            operand_type = self._check_operand(expr.operand)
             if self._candidate_operation_can_defer((operand_type,), (BoolType,)):
                 return BoolType()
             if not isinstance(operand_type, BoolType):
@@ -3438,7 +3476,7 @@ class _Checker:
     # --- Cast ---
 
     def _check_cast(self, node: Cast) -> Type:
-        source_type = self._check_expr(node.expr, expected=None)
+        source_type = self._check_operand(node.expr)
         target_type = self._env.resolve_type_expr(
             node.target_type, span=node.span, type_vars=self._current_type_vars
         )
@@ -4816,7 +4854,7 @@ class _Checker:
     # --- case ---
 
     def _check_case(self, node: Case, *, expected: Type | None) -> Type:
-        subj_type = self._check_expr(node.subject, expected=None)
+        subj_type = self._settle_defaults_within(self._check_expr(node.subject, expected=None))
         if isinstance(subj_type, TraitType):
             raise AglTypeError(
                 f"Cannot match on a value of trait type '{subj_type!r}'.", span=node.subject.span
@@ -4902,7 +4940,7 @@ class _Checker:
             self._env.set_binding_type(node.node_id, IntType())
         elif node.for_iter is not None:
             # Collection for: for VAR in COLLECTION
-            iter_type = self._check_expr(node.for_iter, expected=None)
+            iter_type = self._check_operand(node.for_iter)
             with self._frame_direct_candidate_use(exprs=(node.for_iter,)):
                 if isinstance(iter_type, ArrayType):
                     elem_type: Type = iter_type.elem
@@ -5024,7 +5062,7 @@ class _Checker:
     def _infer_raise(self, node: Raise) -> BottomType:
         if node.exc is None:
             return BottomType()
-        exc_type = self._check_expr(node.exc, expected=None)
+        exc_type = self._check_operand(node.exc)
         if not isinstance(exc_type, ExceptionType):
             error = AglTypeError(
                 f"'raise' requires an exception value; got '{exc_type!r}'.",
@@ -5226,8 +5264,8 @@ class _Checker:
         return self._candidate_operation_can_defer((left, right), (), can_defer=can_defer)
 
     def _check_binary_op(self, node: BinaryOp) -> Type:
-        left_type = self._check_expr(node.left, expected=None)
-        right_type = self._check_expr(node.right, expected=None)
+        left_type = self._check_operand(node.left)
+        right_type = self._check_operand(node.right)
         try:
             result = self._check_binary_operands(
                 node.op,
@@ -5537,7 +5575,7 @@ class _Checker:
     # --- unary ---
 
     def _check_unary_neg(self, node: UnaryNeg) -> Type:
-        t = self._check_expr(node.operand, expected=None)
+        t = self._check_operand(node.operand)
         with self._frame_direct_candidate_use(exprs=(node.operand,)):
             if self._candidate_defers(t):
                 return t
@@ -6189,6 +6227,7 @@ class _Checker:
         obj_type = self._check_expr(node.obj, expected=None)
         if self._candidate_defers(obj_type):
             return self._active_inference_engine().fresh()
+        obj_type = self._settle_defaults_within(obj_type)
         try:
             selected = self._select_member(obj_type, node.field, node.span)
             if not isinstance(selected, _SelectedMethod):
@@ -6306,7 +6345,7 @@ class _Checker:
         )
 
     def _check_index_access(self, node: _IndexLike) -> Type:
-        obj_type = self._check_expr(node.obj, expected=None)
+        obj_type = self._settle_defaults_within(self._check_expr(node.obj, expected=None))
         result = self._check_index_operand(
             obj_type, node.index, node_id=node.node_id, span=node.span, obj_expr=node.obj
         )
@@ -7508,6 +7547,7 @@ class _Checker:
     def _require_bool_condition(self, cond_type: Type, span: SourceSpan, kw: str) -> None:
         if self._candidate_operation_can_defer((cond_type,), (BoolType,)):
             return
+        cond_type = self._known_operand_type(cond_type)
         if not self._is_type_or_bottom(cond_type, BoolType):
             raise AglTypeError(
                 f"'{kw}' condition must be bool; got '{cond_type!r}'.",
@@ -7527,6 +7567,12 @@ class _Checker:
             # ``decimal`` and make later evidence conflict, so defer to the
             # authoritative pass, which validates once the result is concrete.
             return
+        if self._inference_region is not None:
+            engine = self._active_inference_engine()
+            value_type, target_type = engine.zonk(value_type), engine.zonk(target_type)
+            if contains_inference_var(value_type) or contains_inference_var(target_type):
+                self._unify_flexible_boundary(value_type, target_type, span)
+                return
         if is_assignable_in(self._env.type_table, value_type, target_type):
             return
         raise AglTypeError(
@@ -7534,6 +7580,30 @@ class _Checker:
             f"{json_cast_hint(value_type, target_type, self._env.type_table)}",
             span=span,
         )
+
+    def _unify_flexible_boundary(
+        self, value_type: Type, target_type: Type, span: SourceSpan
+    ) -> None:
+        """Constrain a boundary whose types are not yet solved, as an argument slot does.
+
+        A mismatch reports a pending requirement on either type in preference, so the
+        message never spells an unsolved variable.
+        """
+        engine = self._active_inference_engine()
+        try:
+            engine.unify(
+                value_type,
+                target_type,
+                engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject="expression"),
+            )
+        except InferenceError:
+            engine.check_requirements(value_type)
+            engine.check_requirements(target_type)
+            raise AglTypeError(
+                f"Type mismatch: expected '{elide_unknowns(target_type)!r}', "
+                f"got '{elide_unknowns(value_type)!r}'.",
+                span=span,
+            ) from None
 
     def _resolve_annotation(self, ann: TypeExpr | None, span: SourceSpan) -> Type | None:
         if ann is None:

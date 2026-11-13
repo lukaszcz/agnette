@@ -1,0 +1,4 @@
+def twice(n: int) -> int = n + n
+
+program def main() -> unit =
+  print twice((+))

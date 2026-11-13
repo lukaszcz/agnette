@@ -1,0 +1,5 @@
+def id[T](x: T) -> T = x
+
+program def main() -> unit =
+  let n = id(ask("q")) + 1
+  print n

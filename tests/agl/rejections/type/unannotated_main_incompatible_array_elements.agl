@@ -1,0 +1,3 @@
+program def main() =
+  let x = [ask("Q"), []]
+  print "done"

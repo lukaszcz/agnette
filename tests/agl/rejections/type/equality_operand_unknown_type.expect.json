@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 3, "message_contains": ["same type", "'_' and 'int'"]}}
+{"diagnostic": {"line": 3, "message_contains": ["first"], "no_unsolved_type": true}}

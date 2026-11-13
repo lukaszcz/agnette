@@ -1,0 +1,4 @@
+def select[T](a: T, b: T) -> T = a
+
+program def main() -> unit =
+  print select([], "a")

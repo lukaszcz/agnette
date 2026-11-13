@@ -50,6 +50,17 @@ def _same_nominal_declaration(
     return left.decl_id == right.decl_id
 
 
+def elide_unknowns(typ: Type) -> Type:
+    """Return *typ* with each unsolved variable replaced by a ``…`` placeholder, for diagnostics."""
+    if isinstance(typ, InferenceVarType):
+        return TypeVarType("…")
+    children = type_children(typ)
+    elided = tuple(elide_unknowns(child) for child in children)
+    if all(new is old for new, old in zip(elided, children, strict=True)):
+        return typ
+    return replace_type_children(typ, elided)
+
+
 class ConstraintRole(StrEnum):
     """The semantic source of an equality or contextual constraint."""
 
@@ -553,7 +564,11 @@ class InferenceEngine:
         origin: ConstraintOrigin,
         evidence: _Evidence,
     ) -> None:
-        self._raise_error(f"Cannot unify {left!r} with {right!r}.", origin, evidence)
+        self._raise_error(
+            f"Cannot unify {elide_unknowns(left)!r} with {elide_unknowns(right)!r}.",
+            origin,
+            evidence,
+        )
 
     def _raise_infinite(
         self,

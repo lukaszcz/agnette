@@ -607,6 +607,10 @@ def test_program_scenarios(
             )
 
 
+# An unsolved inference variable spells as a standalone `_` (`no_unsolved_type` forbids it).
+_UNSOLVED_TYPE = re.compile(r"(?<!\w)_(?!\w)")
+
+
 @pytest.mark.parametrize("program", _rejection_params())
 def test_static_rejection(program: Path) -> None:
     from agnette.agl import PipelineDriver
@@ -623,6 +627,9 @@ def test_static_rejection(program: Path) -> None:
     assert result.error is None, "static rejection must happen before execution"
     diagnostics = list(result.diagnostics)
     assert diagnostics, "expected at least one diagnostic"
+    if expect.get("no_unsolved_type"):
+        for diagnostic in diagnostics:
+            assert not _UNSOLVED_TYPE.search(diagnostic.message), diagnostic.message
     if "warning" in expect:
         diagnostics = [d for d in diagnostics if d.warning_name == expect["warning"]]
         assert diagnostics, f"no diagnostic denies {expect['warning']!r}"
