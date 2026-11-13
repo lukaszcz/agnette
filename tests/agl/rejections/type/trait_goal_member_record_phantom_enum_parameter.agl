@@ -1,0 +1,11 @@
+trait Describe[A]
+  def describe(self) -> text
+
+enum Result[T] = Ok(v: int) | Failed(e: T)
+
+instance Describe[Result[text]]
+  def describe(self) = "result"
+
+def show[A]{Describe[A]}(a: A) -> text = a.describe()
+
+def main() -> text = show(Ok(v = 1))

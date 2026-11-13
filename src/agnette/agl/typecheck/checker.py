@@ -39,7 +39,16 @@ The checker raises ``AglTypeError`` on the first error (first-error abort).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Container,
+    Hashable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol, assert_never, cast
@@ -99,12 +108,14 @@ from agnette.agl.semantics.traits import (
     fixing_type_vars,
     givens_of,
     goal_may_hold,
+    owning_enum_widenings,
     solve_goal,
     trait_applicability,
 )
 from agnette.agl.semantics.type_table import (
     OPTION_TYPE_DEF,
     DeclId,
+    DeclKey,
     InstanceDef,
     MethodDef,
     TypeDef,
@@ -145,6 +156,7 @@ from agnette.agl.semantics.types import (
     free_type_vars,
     fresh_type_var,
     iter_type,
+    labelling_superseded_declarations,
     match_nominal_owner_template,
     reroot_type,
     standard_option_type,
@@ -495,6 +507,8 @@ def _goal_failure_message(
     *,
     hole: bool,
     reader: Reader,
+    callee: str | None,
+    visible: Container[DeclKey],
 ) -> str:
     """Describe why *goal* has no solution at the operation named *subject*.
 
@@ -522,9 +536,32 @@ def _goal_failure_message(
             )
         return f"{needs}, which the givens provide along several supertrait paths; {repair}."
     detail = f"but no instance matches '{failed!r}'"
+    widening = _enum_widening_hint(goal, callee, table, givens, visible)
     if free_type_vars(failed):
-        return f"{needs}, {detail}. {_constraint_hint([repr(failed)])}, or {repair}."
-    return f"{needs}, {detail}; {repair}."
+        return f"{needs}, {detail}. {_constraint_hint([repr(failed)])}, or {repair}.{widening}"
+    return f"{needs}, {detail}; {repair}.{widening}"
+
+
+def _enum_widening_hint(
+    goal: TraitType,
+    callee: str | None,
+    table: TypeTable,
+    givens: Givens,
+    visible: Container[DeclKey],
+) -> str:
+    """Advise passing the enum explicitly when *goal* holds for the enum of a member record.
+
+    Empty unless *callee* takes explicit type arguments and an owning enum of one of the
+    goal's member records solves the goal (:func:`owning_enum_widenings`).
+    """
+    widenings = owning_enum_widenings(goal, table, givens, visible) if callee else ()
+    if not widenings:
+        return ""
+    member, enum = widenings[0]
+    return (
+        f" '{member!r}' is a member of '{enum!r}', for which the goal holds:"
+        f" pass the enum explicitly, e.g. '{callee}::[{enum!r}](…)'."
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -562,11 +599,16 @@ class _SelectedMethod:
 
 @dataclass(frozen=True, slots=True)
 class _SlottedGoal:
-    """A trait goal with the slot its evidence takes among its occurrence's evidence slots."""
+    """A trait goal with the slot its evidence takes among its occurrence's evidence slots.
+
+    ``callee`` names the function whose type arguments the goal constrains, when they can be
+    given explicitly (``callee::[…]``).
+    """
 
     goal: TraitType
     slot: int
     hole: bool = False
+    callee: str | None = None
 
 
 @dataclass(slots=True)
@@ -2327,11 +2369,13 @@ class _Checker:
         span: SourceSpan,
         subject: str,
         receiver_params: Collection[str] = (),
+        method: bool = False,
     ) -> None:
         """Queue *constraints* at *type_args* to be solved once the region resolves them.
 
         *receiver_params* are the dot-selected method's receiver type parameters, which only
-        the receiver fixes.
+        the receiver fixes; *method* marks a method, whose type arguments are not written
+        as ``subject::[…]``.
 
         Every instantiation site calls this once its type arguments are
         chosen, whether already concrete or still solver-owned
@@ -2375,7 +2419,12 @@ class _Checker:
                     ),
                 )
         self._register_trait_goals(
-            goals, node_id=node_id, span=span, subject=f"'{subject}'", explicit=explicit
+            goals,
+            node_id=node_id,
+            span=span,
+            subject=f"'{subject}'",
+            explicit=explicit,
+            callee=None if method else subject,
         )
 
     def _take_explicit_evidence(
@@ -2437,6 +2486,7 @@ class _Checker:
         subject: str,
         provenance: frozenset[int] = frozenset(),
         explicit: tuple[Expr | None, ...] = (),
+        callee: str | None = None,
     ) -> None:
         """Register *goals* needed at one site: the single path every trait goal takes.
 
@@ -2453,7 +2503,7 @@ class _Checker:
         slot = 0
         for index, goal in enumerate(goals):
             entry = explicit[index] if explicit else None
-            slotted = _SlottedGoal(goal, slot, hole=bool(explicit) and entry is None)
+            slotted = _SlottedGoal(goal, slot, hole=bool(explicit) and entry is None, callee=callee)
             slot += takes_evidence(goal, table)
             if entry is not None:
                 self._record_explicit_evidence(slotted, entry, node_id, subject)
@@ -2541,7 +2591,15 @@ class _Checker:
         if isinstance(result, Unsolved):
             error = AglTypeError(
                 _goal_failure_message(
-                    goal, result, subject, table, givens, hole=slotted.hole, reader=self._reader()
+                    goal,
+                    result,
+                    subject,
+                    table,
+                    givens,
+                    hole=slotted.hole,
+                    reader=self._reader(),
+                    callee=slotted.callee,
+                    visible=self._resolved.reachable_declarations,
                 ),
                 span=span,
                 related=self._declaration_related(result.candidates),
@@ -5596,6 +5654,7 @@ class _Checker:
             span=span,
             subject=method.name,
             receiver_params=method.type_params[: method.receiver_type_param_arity],
+            method=True,
         )
         specialized = substitute(method.signature, combined) if combined else method.signature
         parameter_indices = tuple(range(1, len(specialized.params)))
@@ -5911,7 +5970,8 @@ class _Checker:
     ) -> AglTypeError:
         """Return the diagnostic for trait methods *name* whose traits all lack *obj_type*.
 
-        A receiver still holding an inference variable is reported as not known yet instead.
+        No given or instance matches even with the receiver's unknown parts (spelled ``_``)
+        left open: a receiver one could match once they are fixed is not reported here.
         """
         table = self._env.type_table
         reader = self._reader()
@@ -5925,24 +5985,18 @@ class _Checker:
             for decl_id, trait in traits.items()
         }
         names = " or ".join(f"'{spelling}'" for spelling in sorted(spelled.values()))
-        if contains_inference_var(obj_type):
-            message = (
-                f"Method '{name}' belongs to {names}, but the receiver's type "
-                f"{_RECEIVER_NOT_KNOWN_YET}"
-            )
-        else:
-            message = (
-                f"Method '{name}' belongs to {names}, but there is no instance of "
-                f"{'it' if len(traits) == 1 else 'them'} for '{obj_type!r}'."
-            )
-            if free_type_vars(obj_type):
-                hints = [
-                    f"{spelled[decl_id]}[{obj_type!r}]"
-                    for decl_id, trait in traits.items()
-                    if len(trait.type_params) == 1
-                ]
-                if hints:
-                    message += f" {_constraint_hint(hints)}."
+        message = (
+            f"Method '{name}' belongs to {names}, but there is no instance of "
+            f"{'it' if len(traits) == 1 else 'them'} for '{obj_type!r}'."
+        )
+        if free_type_vars(obj_type) and not contains_inference_var(obj_type):
+            hints = [
+                f"{spelled[decl_id]}[{obj_type!r}]"
+                for decl_id, trait in traits.items()
+                if len(trait.type_params) == 1
+            ]
+            if hints:
+                message += f" {_constraint_hint(hints)}."
         return AglTypeError(message, span=span, related=self._declaration_related(methods))
 
     def _visible_methods(self, candidates: tuple[MethodDef, ...]) -> tuple[MethodDef, ...]:
@@ -7400,28 +7454,29 @@ def _check_prepared_module(
     program driver disables it and validates shared tables once at its graph
     boundary instead of separately for each module.
     """
-    if prepare_headers:
-        prepare_module_headers(
-            resolved,
-            env=env,
-            module_id=module_id,
-        )
-    if infer_candidates:
-        inferred_records = infer_module_component_candidates(
-            ModuleCandidateComponent.singleton(resolved, env, module_id)
-        )
-        candidate_records = {record.declaration_node_id: record for record in inferred_records}
+    with labelling_superseded_declarations(env.type_table.supersession_label):
+        if prepare_headers:
+            prepare_module_headers(
+                resolved,
+                env=env,
+                module_id=module_id,
+            )
+        if infer_candidates:
+            inferred_records = infer_module_component_candidates(
+                ModuleCandidateComponent.singleton(resolved, env, module_id)
+            )
+            candidate_records = {record.declaration_node_id: record for record in inferred_records}
 
-    checker = _Checker(
-        env=env,
-        resolved=resolved,
-        module_id=module_id,
-        candidate_records=candidate_records,
-        declaration_spans=declaration_spans,
-    )
-    checker.check_body(resolved.program)
-    checked = checker.result()
-    seal_checked_module(checked)
-    if self_validation_enabled() and validate_shared_tables:
-        checked.type_env.assert_shared_tables_closed()
-    return checked
+        checker = _Checker(
+            env=env,
+            resolved=resolved,
+            module_id=module_id,
+            candidate_records=candidate_records,
+            declaration_spans=declaration_spans,
+        )
+        checker.check_body(resolved.program)
+        checked = checker.result()
+        seal_checked_module(checked)
+        if self_validation_enabled() and validate_shared_tables:
+            checked.type_env.assert_shared_tables_closed()
+        return checked

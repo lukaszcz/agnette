@@ -1,0 +1,3 @@
+def summarize[A]{Agentic[A]}(a: A) -> text = a.ask("summarize")
+
+def main() -> text = summarize(AgentClaude(model = "m"))

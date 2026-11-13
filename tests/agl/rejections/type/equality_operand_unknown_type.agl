@@ -1,0 +1,3 @@
+def first[T](xs: array[T]) -> T = xs[0]
+
+def main() -> bool = first([]) == 1

@@ -51,6 +51,8 @@ from agnette.agl.semantics.type_table import (
     satisfies,
 )
 from agnette.agl.semantics.types import (
+    EnumType,
+    RecordType,
     TraitType,
     Type,
     TypeVarType,
@@ -81,6 +83,7 @@ __all__ = [
     "givens_of",
     "goal_may_hold",
     "inherited_members",
+    "owning_enum_widenings",
     "solve_goal",
     "supertrait_cycle",
     "trait_applicability",
@@ -386,6 +389,32 @@ def trait_applicability(
         ):
             return applicability
     return Applicability.NO
+
+
+def owning_enum_widenings(
+    goal: TraitType, table: TypeTable, givens: Givens, visible: Container[DeclKey]
+) -> tuple[tuple[RecordType, EnumType], ...]:
+    """Return the enum member records of *goal* paired with an owning enum that solves it.
+
+    A trait goal is solved at the type a function is instantiated at, so a member record
+    argument does not borrow an instance or a given of its enum: widening the argument to
+    that enum explicitly (``f::[Enum](…)``) is what makes the goal hold. Only an enum whose
+    parameters the member fixes can be named.
+    """
+    widenings = []
+    for index, argument in enumerate(goal.type_args):
+        if not isinstance(argument, RecordType):
+            continue
+        for enum_def, bindings in table.owning_enums_for_selection(argument):
+            if not all(name in bindings for name in enum_def.type_params):
+                continue
+            widened = enum_def.enum_handle(tuple(bindings[name] for name in enum_def.type_params))
+            type_args = (*goal.type_args[:index], widened, *goal.type_args[index + 1 :])
+            if isinstance(
+                solve_goal(replace(goal, type_args=type_args), table, givens, visible), Solved
+            ):
+                widenings.append((argument, widened))
+    return tuple(widenings)
 
 
 def goal_may_hold(goal: TraitType, table: TypeTable, givens: Givens) -> bool:

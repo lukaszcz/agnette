@@ -1198,6 +1198,27 @@ class TypeTable:
         key = (typedef.module_id, typedef.scope_path, typedef.name)
         return self._name_index.get(key) == typedef.decl_node_id
 
+    def supersession_label(self, decl_id: DeclId) -> str:
+        """Return ``#n`` for a declaration its name path no longer resolves to, else ``""``.
+
+        ``n`` counts the declarations registered under that path (of one kind: types or
+        traits), oldest first, so each earlier declaration of a redeclared name spells apart
+        from the current one and from the others.
+        """
+        for index, declared in (
+            (
+                self._name_index,
+                {i: (t.module_id, t.scope_path, t.name) for i, t in self._defs.items()},
+            ),
+            (self._trait_name_index, {i: t.declaration_key for i, t in self._traits.items()}),
+        ):
+            key = declared.get(decl_id)
+            if key is not None:
+                if index.get(key) == decl_id:
+                    return ""
+                return f"#{[i for i, k in declared.items() if k == key].index(decl_id) + 1}"
+        return ""
+
     @staticmethod
     def _method_sort_key(method: MethodDef) -> tuple[tuple[str, ...], tuple[str, ...], str]:
         return method.module_id.segments, method.scope_path, method.name

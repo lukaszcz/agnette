@@ -55,6 +55,8 @@ from __future__ import annotations
 import enum as _enum
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import count
 from threading import Lock
@@ -217,7 +219,7 @@ class RecordType:
 
     def __repr__(self) -> str:
         prefix = "" if spells_bare(self.module_id, self.name) else f"{self.module_id.path_str()}::"
-        scoped_name = "::".join((*self.scope_path, self.name))
+        scoped_name = _scoped_spelling(self.scope_path, self.name, self.decl_id)
         if self.type_args:
             args_str = ", ".join(repr(a) for a in self.type_args)
             return f"{prefix}{scoped_name}[{args_str}]"
@@ -257,7 +259,7 @@ class EnumType:
 
     def __repr__(self) -> str:
         prefix = "" if spells_bare(self.module_id, self.name) else f"{self.module_id.path_str()}::"
-        scoped_name = "::".join((*self.scope_path, self.name))
+        scoped_name = _scoped_spelling(self.scope_path, self.name, self.decl_id)
         if self.type_args:
             args_str = ", ".join(repr(a) for a in self.type_args)
             return f"{prefix}{scoped_name}[{args_str}]"
@@ -303,7 +305,7 @@ class ExceptionType:
     def __repr__(self) -> str:
         # Built-in exceptions and entry-module exceptions render as bare
         # names; other exceptions follow the record/enum qualification style.
-        scoped_name = "::".join((*self.scope_path, self.name))
+        scoped_name = _scoped_spelling(self.scope_path, self.name, self.decl_id)
         if spells_bare(self.module_id, self.name):
             return scoped_name
         return f"{self.module_id.path_str()}::{scoped_name}"
@@ -335,7 +337,7 @@ class TraitType:
 
     def __repr__(self) -> str:
         prefix = "" if spells_bare(self.module_id, self.name) else f"{self.module_id.path_str()}::"
-        scoped_name = "::".join((*self.scope_path, self.name))
+        scoped_name = _scoped_spelling(self.scope_path, self.name, self.decl_id)
         args_str = ", ".join(repr(a) for a in self.type_args)
         return f"{prefix}{scoped_name}[{args_str}]"
 
@@ -448,8 +450,8 @@ _inference_var_ids = count()
 class InferenceVarType:
     """An internal flexible type variable identified by a fresh solver id.
 
-    Unlike rigid :class:`TypeVarType`, this form has no source spelling and is
-    never emitted from checking.
+    Unlike rigid :class:`TypeVarType`, it is never emitted from checking. A
+    diagnostic spells it as the wildcard ``_``: a part not known yet.
     """
 
     _id: int = field(default_factory=lambda: next(_inference_var_ids), init=False, repr=False)
@@ -459,7 +461,7 @@ class InferenceVarType:
         return "inferencevar"
 
     def __repr__(self) -> str:
-        return "<inference-var>"
+        return "_"
 
 
 # Closed union of all semantic types.
@@ -1236,6 +1238,33 @@ def terminal_name(display_name: str) -> str:
     a host that keys on the declaration alone wants only that final segment.
     """
     return display_name.rsplit("::", maxsplit=1)[-1]
+
+
+_SUPERSESSION_LABELS: ContextVar[Callable[[int], str] | None] = ContextVar(
+    "agl_supersession_labels", default=None
+)
+
+
+@contextmanager
+def labelling_superseded_declarations(label_of: Callable[[int], str]) -> Iterator[None]:
+    """Spell each nominal handle's name followed by ``label_of(decl_id)`` while active.
+
+    A name path can be redeclared (in the REPL), leaving handles of the earlier declaration
+    that spell exactly like the current one. Checking installs the type table's labels so a
+    diagnostic never shows two distinct declarations alike.
+    """
+    token = _SUPERSESSION_LABELS.set(label_of)
+    try:
+        yield
+    finally:
+        _SUPERSESSION_LABELS.reset(token)
+
+
+def _scoped_spelling(scope_path: tuple[str, ...], name: str, decl_id: int) -> str:
+    """Spell ``A::B::name`` for a nominal handle, *name* carrying its supersession label."""
+    label_of = _SUPERSESSION_LABELS.get()
+    label = "" if label_of is None else label_of(decl_id)
+    return "::".join((*scope_path, f"{name}{label}"))
 
 
 def spells_bare(module_id: ModuleId, name: str) -> bool:

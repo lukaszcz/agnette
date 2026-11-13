@@ -1,0 +1,8 @@
+trait Describe[A]
+  def describe(self) -> text
+
+enum Box[T] = Full(v: T) | Empty(e: T)
+
+def show[A]{Describe[A]}(a: A) -> text = a.describe()
+
+def draw[T]{Describe[Box[T]]}(v: T) -> text = show(Full(v = v))
