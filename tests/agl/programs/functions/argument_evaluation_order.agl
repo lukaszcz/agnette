@@ -29,6 +29,11 @@ trait Stamper[A]
   def stamp[T](owner: A, x: T) -> text
   def tag(owner: A) -> text
 
+# A member's implicit evidence is built where the reference is written, before later arguments.
+trait Decoder[A]
+  def tag(owner: A) -> text
+  def dec[U]{Decodable[U]}(owner: A, s: text) -> U
+
 exception Boom
   code: int
 
@@ -44,9 +49,18 @@ def tagger(label: text) -> (int) -> text =
   print(label)
   fn(owner: int) => "t"
 
+def tagger-any[A](label: text) -> (A) -> text =
+  print(label)
+  fn(owner: A) => "t"
+
 def dump-with[T, B]{Label[T], Label[B]}(owner: int, x: T) -> text = label(x)
 
 def stamp-with[T, B]{Label[B]}(owner: int, x: T) -> text = "s"
+
+def dec-with[W, U]{Decodable[U], Decodable[W]}(owner: W, s: text) -> U = parse(s)
+
+def build-decoder[T]{Decodable[T]}() -> Decoder[array[T]] =
+  Decoder(dec = dec-with, tag = tagger-any("tag"))
 
 def labelled[T]{Label[T]}(x: T, n: int, m: int = mark("default m", 0)) -> text = label(x)
 
@@ -135,6 +149,11 @@ program def main(mode: text) -> unit =
     | mode == "trait-constructor-plain" =>
         let d: Stamper[int] = Stamper(tag = tagger("tag"), stamp = stamp-with::{labeler()})
         print("done")
+    | mode == "trait-constructor-implicit-evidence" =>
+        try
+          let d = build-decoder::[unit]()
+          print("built")
+        catch TypeError as e => print("type error")
     | mode == "evidence-reordered" =>
         print(labelled::{labeler()}(n = mark("n", 1), x = mark("x", 2)))
     | mode == "variable-argument" =>

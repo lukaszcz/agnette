@@ -651,10 +651,9 @@ evidence that cannot be built (a composed `Decodable` target with no wire form, 
 an explicit entry that raises) raises at creation, not at the first call. A lambda
 inside the generic body captures the enclosing constraint it uses.
 
-The evidence belongs to the callee: it is evaluated after the callee and, for a dot or
-leading-dot method call, after the receiver, and before any argument. Evidence that
-cannot be built raises before any argument is evaluated. A qualified call's receiver
-(`Shelf::read-as(shelf(), "[]")`) is an ordinary argument.
+The evidence belongs to the callee, so for a dot or leading-dot method call it follows
+the receiver. A qualified call's receiver (`Shelf::read-as(shelf(), "[]")`) is an
+ordinary argument.
 
 ## Calling functions
 
@@ -694,8 +693,10 @@ or built-in) evaluates the receiver of a dot call, then the evidence of a
 [constrained callee](#generic-functions), then its arguments as written, left to right,
 whatever the order of the parameters they bind to: named arguments are evaluated where
 they are written. The defaults of omitted parameters are evaluated afterwards, in
-parameter order. An argument that raises stops the call before any later argument or
-default is evaluated.
+parameter order. The evidence, implicit or explicit, is built in full before any
+argument, so evidence that cannot be built raises first; a trait constructor builds that
+of a polymorphic member where the member is written. An argument that raises stops the
+call before any later argument or default is evaluated.
 
 ```agl
 def show(label: text, n: int) -> int =

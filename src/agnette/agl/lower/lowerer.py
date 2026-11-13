@@ -643,7 +643,7 @@ class _BuiltinOperands:
 _LITERALS = (IntLit, DecimalLit, BoolLit, StringLit, NullLit, UnitLit)
 
 # The binders whose loads are immutable and cheap: see ``_Lowerer._is_pure``.
-_IMMUTABLE_LOCAL_KINDS = frozenset(
+_IMMUTABLE_BINDER_KINDS = frozenset(
     {
         BinderKind.let_binding,
         BinderKind.param_binding,
@@ -912,11 +912,7 @@ class _Lowerer:
         if not isinstance(expr, VarRef):
             return False
         ref = self._checked.binding_for(expr.node_id)
-        return (
-            ref is not None
-            and ref.kind in _IMMUTABLE_LOCAL_KINDS
-            and not self._evidence_can_fail(expr.node_id)
-        )
+        return ref is not None and ref.kind in _IMMUTABLE_BINDER_KINDS
 
     def _note_explicit_entries(self, entries: tuple[Expr | None, ...]) -> None:
         """Index the explicit ``::{…}`` *entries* of an occurrence about to be lowered."""
@@ -3153,7 +3149,7 @@ class _Lowerer:
         in written order first unless at most one is not pure. A *dotted* call's
         *receiver* evaluates ahead of the evidence; a qualified call's is an argument.
         """
-        written = (*call_node.args, *(named.value for named in call_node.named_args))
+        written = self._written_arguments(call_node)
         operands = written if receiver is None else (receiver, *written)
         return self._lower_in_written_order(
             evidence_node=call_node.node_id,
@@ -3169,6 +3165,11 @@ class _Lowerer:
             ),
         )
 
+    @staticmethod
+    def _written_arguments(call_node: CompleteCall) -> tuple[Expr, ...]:
+        """The argument expressions of *call_node* in written order."""
+        return (*call_node.args, *(named.value for named in call_node.named_args))
+
     def _lower_in_written_order(
         self,
         *,
@@ -3178,6 +3179,7 @@ class _Lowerer:
         arguments: Sequence[Expr],
         in_order: bool,
         build: Callable[[], IrExpr],
+        lower_operand: Callable[[Expr], IrExpr] | None = None,
     ) -> IrExpr:
         """Lower a call so that it evaluates its operands as written, left to right.
 
@@ -3185,8 +3187,9 @@ class _Lowerer:
         then the *arguments* in the order given, whatever order the call node reads its
         operands in. *build* lowers the call node, which reads each of them through
         ``lower_expr``. Unless the node already reads *arguments* in written order
-        (*in_order*), each non-literal one is evaluated into a temporary ahead of it, so
-        that omitted defaults, which the node evaluates itself, follow them all.
+        (*in_order*), each impure one (``_is_pure``) is evaluated into a temporary ahead of it, so
+        that omitted defaults, which the node evaluates itself, follow them all. An operand is
+        lowered by *lower_operand*, ``lower_expr`` by default.
         """
         loc = self._loc(span)
         fails = self._evidence_can_fail(evidence_node)
@@ -3198,7 +3201,8 @@ class _Lowerer:
             if self._is_pure(expr):
                 return
             symbol = self._alloc_synthetic_sym(mutable=False)
-            items.append(IrBind(location=loc, symbol=symbol, value=self.lower_expr(expr)))
+            value = self.lower_expr(expr) if lower_operand is None else lower_operand(expr)
+            items.append(IrBind(location=loc, symbol=symbol, value=value))
             self._prebound[expr.node_id] = IrLoad(location=loc, symbol=symbol)
 
         def assemble(evidence_binds: tuple[IrExpr, ...], _symbols: tuple[SymbolId, ...]) -> IrExpr:
@@ -3681,16 +3685,18 @@ class _Lowerer:
         receiver: Expr | None,
         build: Callable[[], IrExpr],
         written: Sequence[Expr] | None = None,
+        lower_operand: Callable[[Expr], IrExpr] | None = None,
     ) -> IrExpr:
         """Lower a call whose arguments the checker *bound* to its parameters in written order.
 
         The call node reads the bound arguments in parameter order, so they are evaluated
         into temporaries first unless that is the written order too. Written arguments
         absent from *binding* are left to *build*. *written* are the operands to evaluate
-        in written order when they are not the call's arguments themselves.
+        in written order when they are not the call's arguments themselves; *lower_operand*
+        lowers one into its temporary.
         """
         if written is None:
-            written = (*call_node.args, *(named.value for named in call_node.named_args))
+            written = self._written_arguments(call_node)
         bound = {expr.node_id for expr in binding if expr is not None}
         return self._lower_in_written_order(
             evidence_node=evidence_node,
@@ -3699,6 +3705,7 @@ class _Lowerer:
             arguments=tuple(expr for expr in written if expr.node_id in bound),
             in_order=self._reads_in_written_order(binding, written),
             build=build,
+            lower_operand=lower_operand,
         )
 
     def _lower_direct_method_call(
@@ -3784,48 +3791,60 @@ class _Lowerer:
         Reuses the field→expr binding the checker already computed (never re-binds),
         then builds the Ir node via ``_lower_constructor_from_type``. The node reads the
         fields in declaration order; an omitted field's default is a constant. The operands
-        evaluated in written order are those of ``_written_operands``.
+        evaluated in written order are those of ``_evaluates_with_value``.
         """
         node_id = call_node.node_id
         typ = cast("RecordType | ExceptionType | TraitType", self._node_type(node_id))
         arg_exprs = self._checked.argument_bindings.constructor_calls[node_id]
-        operands = {
-            arg_exprs[name].node_id: self._written_operands(arg_exprs[name], scheme)
-            for name, (_type, scheme) in self._constructor_fields(typ).items()
+        fields = self._constructor_fields(typ)
+        members = {
+            arg_exprs[name].node_id: (field_type, scheme)
+            for name, (field_type, scheme) in fields.items()
             if name in arg_exprs
+            and scheme is not None
+            and evidence_entries(scheme.constraints, self._type_table)
         }
+        operands = [
+            arg_exprs[name]
+            for name, (_type, scheme) in fields.items()
+            if name in arg_exprs and self._evaluates_with_value(arg_exprs[name], scheme)
+        ]
+        bound = {expr.node_id for expr in operands}
+
+        def lower_operand(expr: Expr) -> IrExpr:
+            if expr.node_id in members:
+                return self._lower_polymorphic_member(expr, *members[expr.node_id])
+            return self.lower_expr(expr)
+
         return self._lower_bound_call(
             call_node,
-            [expr for field_operands in operands.values() for expr in field_operands],
+            operands,
             span,
             evidence_node=node_id,
             receiver=None,
             build=lambda: self._lower_constructor_from_type(typ, arg_exprs, span, node_id),
-            written=[
-                expr
-                for arg in (*call_node.args, *(named.value for named in call_node.named_args))
-                for expr in operands[arg.node_id]
-            ],
+            written=[arg for arg in self._written_arguments(call_node) if arg.node_id in bound],
+            lower_operand=lower_operand,
         )
 
-    def _written_operands(self, arg: Expr, scheme: MemberScheme | None) -> tuple[Expr, ...]:
-        """The parts of a constructor field's *arg* that evaluate when the value is built.
+    def _evaluates_with_value(self, arg: Expr, scheme: MemberScheme | None) -> bool:
+        """Whether a constructor field's *arg* can have effects when the value is built.
 
-        The argument itself, except for a trait member that takes evidence of its own: a
-        lambda is created without effects, and a function reference evaluates its explicit
-        evidence entries once, with the value, in written order. Entries reading the member's
-        own evidence are evaluated at each call instead.
+        True of any argument but one for a trait member that takes evidence of its own: a
+        lambda is created without effects, and a function reference builds its observable
+        evidence once, with the value. Evidence reading the member's own evidence is built at
+        each call instead.
         """
         if scheme is None or not evidence_entries(scheme.constraints, self._type_table):
-            return (arg,)
+            return True
+        core = self._strip_applications(arg)
+        if isinstance(core, Lambda):
+            return False
         deferred = frozenset(self._member_own_evidence(arg, scheme).entries)
-        entries: list[Expr] = []
-        core = arg
-        while isinstance(core, TypeApply | EvidenceApply):
-            if isinstance(core, EvidenceApply):
-                entries[:0] = (entry for entry in core.entries if entry is not None)
-            core = core.expr
-        return tuple(entry for entry in entries if not self._expr_reads(entry, deferred))
+        return any(
+            self._term_is_observable(term) and not self._term_reads(term, deferred)
+            for term in self._checked.evidence.get(core.node_id, ())
+        )
 
     def _member_own_evidence(self, arg: Expr, scheme: MemberScheme) -> _OwnEvidence:
         """The own evidence of the polymorphic trait member that *arg* implements."""
@@ -3897,6 +3916,9 @@ class _Lowerer:
         """
         if not evidence_entries(scheme.constraints, self._type_table):
             return self.lower_coerced(arg, field_type)
+        prebound = self._prebound.get(arg.node_id)
+        if prebound is not None:
+            return prebound
         own = self._member_own_evidence(arg, scheme)
         core = self._strip_applications(arg)
         if isinstance(core, Lambda):

@@ -170,6 +170,15 @@
       }
     },
     {
+      "name": "trait_constructor_implicit_evidence",
+      "params": {
+        "mode": "trait-constructor-implicit-evidence"
+      },
+      "expect": {
+        "stdout": "type error\n"
+      }
+    },
+    {
       "name": "mutable_variable_read_in_written_position",
       "params": {
         "mode": "variable-argument"
