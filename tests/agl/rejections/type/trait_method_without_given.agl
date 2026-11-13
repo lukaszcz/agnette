@@ -1,0 +1,9 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def Show::shout(self) -> text = "!"
+
+def loud[A](x: A) -> text = x.shout()
+
+program def main() -> unit =
+  print("unreachable")

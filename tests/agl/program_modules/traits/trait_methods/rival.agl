@@ -1,0 +1,3 @@
+import kit::*
+
+def Show::shout(self) -> text = "rival " ++ self.show()

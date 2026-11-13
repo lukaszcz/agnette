@@ -1,0 +1,15 @@
+{
+  "scenarios": [
+    {"name": "second_parameter_is_bound", "params": {"mode": "second-parameter"},
+     "expect": {"stdout": "[\"#1\", \"#1\"]\n[4, 4]\n"}},
+    {"name": "the_expected_type_selects_the_given", "params": {"mode": "result-selects-the-given"},
+     "expect": {"stdout": "[\"#3\", \"#3\"][6, 6]\n"}},
+    {"name": "own_type_parameters_follow_the_bound_ones", "params": {"mode": "own-type-parameters"},
+     "expect": {"stdout": "#4/5\n"}},
+    {"name": "wildcard_slots", "params": {"mode": "wildcard"},
+     "expect": {"stdout": "7\na1\n"}},
+    {"name": "explicit_type_arguments_follow_the_receiver", "params": {"mode": "explicit-type-arguments"},
+     "expect": {"stdout": "[\"#1\", \"#1\"]\n7\n[\"#2\", \"#2\"]\n"}},
+    {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
+  ]
+}

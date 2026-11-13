@@ -266,6 +266,7 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.spans import SourceSpan, span_covering
 from agnette.agl.syntax.types import (
+    SELF_TYPE_PARAM,
     TYPE_PARAMETER_WILDCARD,
     AppliedT,
     ArrayT,
@@ -1601,12 +1602,6 @@ class _Resolver(ModuleSources):
         if isinstance(found, AglError):
             return found
         key = None if found is None else found.key
-        if key is not None and self._type_owners.trait_owner(_key_qname(key)) is not None:
-            return AglScopeError(
-                "Derived trait methods are not supported yet: a trait scope holds "
-                "only functions without 'self'.",
-                span=span,
-            )
         owner = None if key is None else self._receiver_key_owner(key)
         if owner is not None:
             return owner
@@ -1621,18 +1616,21 @@ class _Resolver(ModuleSources):
         )
 
     def _receiver_key_owner(self, key: DeclarationKey) -> ReceiverOwner | None:
-        """Return the receiver owner type *key* names.
+        """Return the receiver owner type or trait *key* names.
 
         Never an alias: :meth:`_reject_alias_receiver` rejects those first.
         """
         module_id, path, name = key
-        if module_id == self._module_id:
-            return (
-                ReceiverOwner(module_id, (*path, name))
-                if self._type_owners.is_declared(_key_qname(key))
-                else None
+        qname = _key_qname(key)
+        if module_id != self._module_id:
+            return self._cross_module_type_owners.get(qname)
+        return (
+            ReceiverOwner(
+                module_id, (*path, name), trait=self._type_owners.trait_owner(qname) is not None
             )
-        return self._cross_module_type_owners.get(_key_qname(key))
+            if self._type_owners.is_declared(qname)
+            else None
+        )
 
     def _build_scope_nodes(self, root: ScopeNode) -> dict[ScopePath, ScopeNode]:
         """Build named-scope layers and populate their declaration memberships."""
@@ -1775,6 +1773,11 @@ class _Resolver(ModuleSources):
             _written_scope(node),
             node.name,
         ) in self._method_declarations
+
+    def _declares_trait_receiver(self, node: FuncDef) -> bool:
+        """Whether *node* is a derived method: a method whose receiver is a trait."""
+        owner = self._method_declarations.get((self._module_id, _written_scope(node), node.name))
+        return owner is not None and owner.trait
 
     def _validate_extern_backing(self) -> None:
         """Reject extern declarations only after their module-wide collection."""
@@ -2612,16 +2615,25 @@ class _Resolver(ModuleSources):
                 base = self._scope.scope_path
                 with self._named_scope(_written_scope(node)):
                     self._classify_function_head(node, base)
-                    self._validate_qualifier_chains(node, node.type_params)
-                    self._validate_constraints(node, node.type_params)
-                    self._resolve_program_config(node)
-                    self._resolve_params_and_body(node)
+                    self._resolve_classified_funcdef(node)
                 return
             # Defaults are resolved in the enclosing (root) scope — they are
             # evaluated in the function's definition scope.
             self._classify_function_head(node, ())
-            self._validate_qualifier_chains(node, node.type_params)
-            self._validate_constraints(node, node.type_params)
+            self._resolve_classified_funcdef(node)
+
+    def _resolve_classified_funcdef(self, node: FuncDef) -> None:
+        """Resolve *node*'s qualifiers, constraints, parameters and body once classified.
+
+        A derived trait method has the implicit type parameter ``Self`` in scope throughout.
+        """
+        implicit: tuple[str, ...] = (
+            (SELF_TYPE_PARAM,) if self._declares_trait_receiver(node) else ()
+        )
+        type_params = (*node.type_params, *implicit)
+        with self._type_params_ctx(implicit):
+            self._validate_qualifier_chains(node, type_params)
+            self._validate_constraints(node, type_params)
             self._resolve_program_config(node)
             self._resolve_params_and_body(node)
 

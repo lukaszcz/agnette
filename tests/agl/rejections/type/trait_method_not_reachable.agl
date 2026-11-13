@@ -1,0 +1,7 @@
+import kit
+import extras hiding Show::banner
+
+def banner[A]{kit::Show[A]}(x: A) -> text = x.banner()
+
+program def main() -> unit =
+  print("unreachable")

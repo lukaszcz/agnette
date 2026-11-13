@@ -1,0 +1,7 @@
+import kit
+import rival
+
+def loud[A]{kit::Show[A]}(x: A) -> text = x.shout()
+
+program def main() -> unit =
+  print("unreachable")

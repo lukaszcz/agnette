@@ -1,0 +1,155 @@
+"""Trait methods: derived method headers, their registration and dot selection."""
+
+from __future__ import annotations
+
+import pytest
+
+from agnette.agl.modules.ids import ENTRY_ID
+from agnette.agl.semantics.type_table import MethodDef
+from agnette.agl.semantics.types import TextType, TraitType, TypeVarType
+from agnette.agl.syntax.nodes import FieldAccess
+from agnette.agl.syntax.visitor import walk
+from agnette.agl.typecheck.env import AglTypeError, CheckedModule
+from tests.agl.module_graph import check_resolved, resolve_and_check_entry, resolve_inline_entry
+
+_TRAITS = """\
+trait Show[A]
+  def show(self) -> text
+  def label(x: A) -> text
+
+trait Convert[A, B]
+  def convert(x: A) -> B
+
+"""
+
+
+def _checked(source: str) -> CheckedModule:
+    return resolve_and_check_entry(_TRAITS + source)
+
+
+def _trait(checked: CheckedModule, name: str) -> TraitType:
+    trait = checked.type_env.type_table.trait_named((ENTRY_ID, (), name))
+    assert trait is not None
+    return trait.handle()
+
+
+def _selection(checked: CheckedModule, field: str) -> MethodDef:
+    """The method the entry's last dot access of *field* selected."""
+    accesses: list[FieldAccess] = []
+
+    def collect(node: object) -> None:
+        if isinstance(node, FieldAccess) and node.field == field:
+            accesses.append(node)
+
+    for item in checked.resolved.program.body.items:
+        walk(item, collect)
+    access = accesses[-1]
+    selection = checked.method_selections.get(access.node_id)
+    assert selection is not None
+    return selection
+
+
+def test_a_derived_method_scheme_leads_with_self_and_the_trait() -> None:
+    checked = _checked("def Show::shout(self, times: int) -> text = self.show()\n")
+
+    (method,) = checked.type_env.type_table.derived_methods(
+        _trait(checked, "Show").decl_id, "shout"
+    )
+    signature = checked.type_env.function_signature_of(method.decl_node_id)
+
+    assert method.scope_path == ("Show",)
+    assert method.receiver_type_param_arity == 1
+    assert method.trait_owner == _trait(checked, "Show").decl_id
+    assert signature.type_params == ("Self",)
+    assert signature.params[0].type == TypeVarType("Self")
+    assert [spec.trait.type_args for spec in signature.constraints] == [(TypeVarType("Self"),)]
+    assert signature.constraints[0].trait.name == "Show"
+
+
+def test_a_derived_method_binds_the_other_trait_parameters_positionally() -> None:
+    checked = _checked("def Convert::twice[B, C](self, other: C) -> array[B] = []\n")
+
+    (method,) = checked.type_env.type_table.derived_methods(
+        _trait(checked, "Convert").decl_id, "twice"
+    )
+    signature = checked.type_env.function_signature_of(method.decl_node_id)
+
+    assert method.receiver_type_param_arity == 1
+    assert method.trait_owner == _trait(checked, "Convert").decl_id
+    assert signature.type_params == ("Self", "B", "C")
+    assert signature.constraints[0].trait.type_args == (TypeVarType("Self"), TypeVarType("B"))
+
+
+def test_a_wildcard_slot_is_a_private_parameter_of_the_trait_entry() -> None:
+    checked = _checked("def Convert::ignoring[_](self) -> int = 1\n")
+
+    (method,) = checked.type_env.type_table.derived_methods(
+        _trait(checked, "Convert").decl_id, "ignoring"
+    )
+    signature = checked.type_env.function_signature_of(method.decl_node_id)
+
+    slot = signature.type_params[1]
+    assert slot != "_"
+    assert signature.constraints[0].trait.type_args == (TypeVarType("Self"), TypeVarType(slot))
+
+
+def test_a_module_checked_alone_registers_its_derived_methods() -> None:
+    checked = check_resolved(
+        resolve_inline_entry(_TRAITS + "def Show::shout(self) -> text = self.show()\n")
+    )
+
+    methods = checked.type_env.type_table.derived_methods(_trait(checked, "Show").decl_id, "shout")
+
+    assert [method.name for method in methods] == ["shout"]
+
+
+def test_a_derived_method_without_self_is_no_method() -> None:
+    checked = _checked("def Show::banner(text: text) -> text = text\n")
+
+    assert (
+        checked.type_env.type_table.derived_methods(_trait(checked, "Show").decl_id, "banner") == ()
+    )
+
+
+@pytest.mark.parametrize("name", ["shout", "show"])
+def test_dot_selection_on_a_type_variable_publishes_the_trait_method(name: str) -> None:
+    checked = _checked(
+        "def Show::shout(self) -> text = self.show()\n"
+        f"def go[A]{{Show[A]}}(x: A) -> text = x.{name}()\n"
+    )
+
+    method = _selection(checked, name)
+
+    assert method.scope_path == ("Show",)
+    assert method.name == name
+    assert method.receiver_type_param_arity == 1
+    assert method.signature.params[0] == TypeVarType("Self" if name == "shout" else "A")
+    assert method.signature.result == TextType()
+
+
+def test_a_supertrait_method_is_selected_through_a_subtrait_given() -> None:
+    checked = _checked(
+        "trait Ord[A] extends Show[A]\n  def compare(self, other: A) -> int\n"
+        "def go[A]{Ord[A]}(x: A) -> text = x.show()\n"
+    )
+
+    assert _selection(checked, "show").scope_path == ("Show",)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["def Convert::f(self) -> int = 1\n", "def Convert::f[B, _](self) -> int = 1\n"],
+)
+def test_a_derived_method_header_is_validated(source: str) -> None:
+    with pytest.raises(AglTypeError):
+        _checked(source)
+
+
+def test_an_unsolved_wildcard_slot_is_reported_without_its_private_name() -> None:
+    with pytest.raises(AglTypeError) as raised:
+        _checked(
+            "def Convert::ignoring[_](self) -> int = 1\n"
+            "def go[A, B]{Convert[A, B]}(x: A) -> int = x.ignoring()\n"
+        )
+
+    assert "__method_type_slot" not in str(raised.value)

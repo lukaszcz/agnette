@@ -1,0 +1,7 @@
+trait Show[A]
+  def show(self) -> text
+
+def Show::dup{Show[Self]}(self) -> text = self.show()
+
+program def main() -> unit =
+  print("unreachable")

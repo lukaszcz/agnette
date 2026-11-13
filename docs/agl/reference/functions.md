@@ -345,6 +345,12 @@ visible here; no candidates is no member. A home-module method and an orphan
 carry equal weight — neither position in the level nor declaration order
 breaks a tie.
 
+When that level has no visible method, the trait level is searched if a constraint
+of the enclosing declaration, or a supertrait of one, has the receiver's type as its
+first argument: the
+trait's self-members and derived methods ([Trait methods](traits.md#trait-methods)).
+Own-level methods always win.
+
 Fields and methods are distinct member kinds. A field of the receiver type
 (its own or an inherited one) and any visible method in its level are
 ambiguous, for a read and for `receiver.name := value` alike; hide the

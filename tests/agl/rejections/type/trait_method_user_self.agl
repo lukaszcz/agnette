@@ -1,0 +1,7 @@
+trait Show[A]
+  def show(x: A) -> text
+
+def Show::f[Self](self) -> text = "x"
+
+program def main() -> unit =
+  print("unreachable")

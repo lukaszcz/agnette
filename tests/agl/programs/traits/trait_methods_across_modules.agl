@@ -1,0 +1,20 @@
+# A trait method is a candidate where its declaration is reached by an import route: a derived
+# method the trait's module or an orphan module declares, one forwarded by a re-export, and
+# the trait's self-members. Where a rival derived method of the same name is also reached,
+# `hiding` its route restores the single candidate.
+import kit
+import facade
+import rival hiding Show::shout
+
+def banner[A]{kit::Show[A]}(x: A) -> text = x.banner()
+
+def self-member[A]{kit::Show[A]}(x: A) -> text = x.show()
+
+def shout[A]{kit::Show[A]}(x: A) -> text = x.shout()
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "home-module" => print(kit::shouted(1))
+    | mode == "orphan-through-a-re-export" => print(banner(2))
+    | mode == "self-member" => print(self-member(3))
+    | else => print(shout(4))

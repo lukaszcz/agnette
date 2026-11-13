@@ -1,0 +1,39 @@
+# Derived methods are also reached by qualified path, as ordinary functions whose trait
+# entry is resolved like any constraint. A `def Trait::g(…)` without `self` is an ordinary
+# scoped function and takes no evidence implicitly.
+trait Show[A]
+  def show(x: A) -> text
+
+instance show-int: Show[int]
+  def show(x) = "i%{x}"
+
+instance show-text: Show[text]
+  def show(x) = "t" ++ x
+
+def Show::shout(self) -> text = show(self) ++ "!"
+
+def Show::width[B](self, other: B) -> int = show(self).size()
+
+def Show::banner(message: text) -> text = "== " ++ message ++ " =="
+
+def Show::greeting() -> text = "hello"
+
+def qualified[A]{Show[A]}(x: A) -> text = Show::shout(x)
+
+def with-evidence[A](x: A, d: Show[A]) -> text = Show::shout::{d}(x)
+
+def as-value[A]{Show[A]}(xs: array[A]) -> array[text] = xs.map(Show::shout)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "concrete" =>
+        print(Show::shout(1))
+        print(Show::shout("a"))
+    | mode == "generic" =>
+        print(qualified(2))
+        print(with-evidence("b", show-text))
+        print(as-value([3, 4]))
+    | mode == "without-self" =>
+        print(Show::banner("hi"))
+        print(Show::greeting())
+    | else => print(Show::width::[int, int](1, 2))

@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "plain_derived_method", "params": {"mode": "plain"},
+     "expect": {"stdout": "i1!\nta!\n"}},
+    {"name": "defaults_and_named_arguments", "params": {"mode": "defaults"},
+     "expect": {"stdout": "<i2](i2)\n<tb](tb)\n"}},
+    {"name": "self_in_the_body", "params": {"mode": "self-type"},
+     "expect": {"stdout": "[\"i3\", \"i3\"]\n"}},
+    {"name": "result_is_an_ordinary_value", "params": {"mode": "chained"},
+     "expect": {"stdout": "i3\n"}}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "self_member_through_a_given", "params": {"mode": "given"},
+     "expect": {"stdout": "i1\n2:4:- 2:8:*\n"}},
+    {"name": "member_of_a_supertrait_through_a_subtrait_given", "params": {"mode": "supertrait"},
+     "expect": {"stdout": "i9\ni10\n5:2:-\n"}},
+    {"name": "members_without_self_are_called_by_name", "params": {"mode": "by-name"},
+     "expect": {"stdout": "n=6\n"}}
+  ]
+}

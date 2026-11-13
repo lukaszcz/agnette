@@ -28,9 +28,9 @@ A trait shares its type namespace with records, enums, exceptions, and type
 aliases, so it is declared, exported, imported (`import … hiding`, `use`),
 renamed, and qualified like them, and a name declared twice in one scope is an
 error. `@doc` is the only attribute a trait accepts. A trait opens a
-same-named scope that holds scoped functions (`def Show::describe(x: int) -> text`
-declares an ordinary function reached as `Show::describe`). A method
-declaration under a trait (`def Show::describe(self)`) is an error.
+same-named scope that holds its members, its [derived methods](#derived-methods) and
+scoped functions: `def Show::describe(x: int) -> text` declares an ordinary function
+reached as `Show::describe`, and a `def` whose first parameter is `self` a derived method.
 
 ## Members
 
@@ -323,6 +323,128 @@ A trait value is an opaque handle: it renders as `<Show>` wherever it occurs,
 type arguments erased, `copy` and `shallow-copy` return it as is, and it has no
 equality and no JSON form. It crosses the [extern boundary](ffi.md) as an opaque
 handle that decodes back to the identical value.
+
+## Trait methods
+
+A trait method is called with dot notation, `x.f(…)`. It is either a
+[member](#members) whose first parameter is `self`, or a derived method.
+
+### Derived methods
+
+```agl
+trait Show[A]
+  def show(x: A) -> text
+
+instance Show[int]
+  def show(x) = "#%{x}"
+
+def Show::shout(self) -> text = show(self) ++ "!"
+
+def Show::framed(self, left: text = "<", right: text = ">") -> text =
+  left ++ show(self) ++ right
+
+def Show::banner(message: text) -> text = "== " ++ message ++ " =="
+
+def loud[A]{Show[A]}(x: A) -> text = x.shout() ++ x.framed(right = "]")
+
+program def main() -> unit =
+  print(loud(7))
+  print(Show::shout(8))
+  print(Show::banner("hi"))
+```
+
+`def Trait::f(self, …)` declares a **derived method** of `Trait`: a function with an
+implicit type parameter `Self`, the type of `self`, and an implicit leading
+constraint `Trait[Self]`. Its body calls the trait's members, and those of its
+supertraits, through that constraint, and may name `Self`. Declaring a type parameter
+named `Self` is an error, and an annotation on `self` must be `Self`. A derived method
+may also be declared for a builtin trait (`def Eq::same(self, other: Self) -> bool =
+self == other`). A `def Trait::g(…)` without `self` is an ordinary scoped function,
+reached as `Trait::g`.
+
+For a trait of `n` parameters, the method's first `n - 1` type parameters bind the
+trait's second to `n`-th parameters in order, and `_` binds one the method does not name.
+Further type parameters, and the constraint block, are the method's own; the block may
+name `Self`, but an entry repeating the implicit trait entry is an error, as is a
+member's entry repeating its trait. A derived method may not reuse the name of a member
+of its trait.
+
+```agl
+trait Convert[A, B]
+  def convert(x: A) -> B
+
+record Pair[X, Y]
+  first: X
+  second: Y
+
+instance Convert[int, text]
+  def convert(x) = "#%{x}"
+
+def Convert::twice[B](self) -> array[B] = [convert(self), convert(self)]
+
+def Convert::pair[B, C](self, other: C) -> Pair[B, C] =
+  Pair(first = convert(self), second = other)
+
+def twice-as-text[A]{Convert[A, text]}(x: A) -> array[text] = x.twice()
+
+def pair-with-flag[A]{Convert[A, text]}(x: A) -> Pair[text, bool] = x.pair::[text, bool](true)
+
+program def main() -> unit =
+  print(twice-as-text(1))
+  print(pair-with-flag(2).first)
+```
+
+A derived method is not injected as a bare name: it is called with dot notation or
+by its qualified path, `Show::shout(x)`, as a function whose type parameters are
+`Self`, those it binds, and its own, in that order, and whose first constraint entry
+is the trait. Its declaration is visible where a method's is
+([Methods](functions.md#methods)): where its module is reached by an import route.
+
+### Dot selection
+
+When `x.f` has no visible field or method named `f` in the own level of the type of
+`x`, the trait level is considered. For a receiver whose type is `R`, a trait applies
+when a constraint of the enclosing declaration, or a supertrait of one, has `R` as its
+first argument. The candidates are the self-members and the derived methods named
+`f` of the applicable traits that are visible: a derived method where its
+declaration is reached by an import route, a self-member where its trait is. Exactly
+one candidate is selected; several are ambiguous, and a qualified call
+(`Show::shout(x)`) selects one. Without an applicable trait, a type variable has no
+fields or methods.
+
+```agl
+trait Show[A]
+  def show(self) -> text
+  def pad(self, width: int = 4) -> text
+
+trait Ord[A] extends Show[A]
+  def compare(self, other: A) -> int
+
+instance Show[int]
+  def show(self) = "#%{self}"
+  def pad(self, width) = "%{self}:%{width}"
+
+instance Ord[int]
+  def compare(self, other) = self - other
+
+def largest[A]{Ord[A]}(x: A, y: A) -> text =
+  if x.compare(y) > 0 => x.pad(2) | else => y.show()
+
+program def main() -> unit =
+  print(largest(3, 9))
+```
+
+The method's trait goal is resolved like any constraint: by a given of the
+declaration, here also through a supertrait, or by explicit evidence. Every argument
+of the goal must be known: a trait argument that no call argument, expected type or
+evidence fixes is an error. Bound method values (`let f = x.shout`), leading-dot
+expressions (`xs.map(.shout())`), partial application (`x.framed("(", ?)`),
+`::[…]` and `::{…}` apply as to any method. On a dot-call, `::[…]` supplies every
+type parameter after `Self`: the trait's later parameters first (`_` slots
+included), then the method's own (`x.pair::[text, bool](true)` above); the
+qualified call `Convert::pair::[int, text, bool](x, true)` supplies `Self` too. The entries of `::{…}` follow the method's constraint block, led by
+the implicit trait entry: `x.framed::{d}()`. A trait value's own members come first on a
+trait-typed receiver ([Trait values](#trait-values)).
 
 ## Supertraits
 

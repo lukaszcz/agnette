@@ -1,0 +1,22 @@
+# A trait value is a receiver like any other: its own members come first, then the methods of
+# the traits the context gives for the value's type.
+trait Show[A]
+  def show(self) -> text
+
+instance show-int: Show[int]
+  def show(self) = "i%{self}"
+
+instance show-of-show: Show[Show[int]]
+  def show(self) = "<" ++ self.show(1) ++ ">"
+
+def Show::shout(self) -> text = self.show() ++ "!"
+
+def shout-trait-value[A]{Show[Show[A]]}(m: Show[A]) -> text = m.shout()
+
+def own-member-first(m: Show[int]) -> text = m.show(2)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "trait-level" => print(shout-trait-value(show-int))
+    | mode == "own-member" => print(own-member-first(show-int))
+    | else => print("done")

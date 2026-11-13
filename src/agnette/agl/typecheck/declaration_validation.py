@@ -14,9 +14,13 @@ from agnette.agl.scope.symbols import ModuleResolution
 from agnette.agl.semantics.type_table import (
     DeclId,
     ExceptionNesting,
+    TypeDef,
     TypeTable,
-    decl_id_sort_key,
+    decl_def_sort_key,
     qualified_decl_name,
+)
+from agnette.agl.semantics.type_table import (
+    TraitDef as RegisteredTraitDef,
 )
 from agnette.agl.syntax.nodes import (
     EnumDef,
@@ -25,6 +29,7 @@ from agnette.agl.syntax.nodes import (
     Item,
     Program,
     RecordDef,
+    TraitDef,
     TypeNamespaceDeclaration,
     scope_names,
     static_items,
@@ -41,7 +46,7 @@ class _DeclarationInventory:
     """Immutable source facts, never receiver classifications or validation results."""
 
     program: Program
-    types: tuple[tuple[RecordDef | EnumDef | ExceptionDef, tuple[str, ...]], ...]
+    types: tuple[tuple[RecordDef | EnumDef | ExceptionDef | TraitDef, tuple[str, ...]], ...]
     functions: tuple[FuncDef, ...]
     builtins: tuple[tuple[tuple[str, ...], str, SourceSpan], ...]
     scoped_names: frozenset[tuple[str, ...]]
@@ -60,7 +65,7 @@ def _declaration_inventory(program: Program) -> _DeclarationInventory:
     if cached is not None:
         _INVENTORIES[key] = cached
         return cached
-    types: list[tuple[RecordDef | EnumDef | ExceptionDef, tuple[str, ...]]] = []
+    types: list[tuple[RecordDef | EnumDef | ExceptionDef | TraitDef, tuple[str, ...]]] = []
     functions: list[FuncDef] = []
     builtins: list[tuple[tuple[str, ...], str, SourceSpan]] = []
     scoped_names: set[tuple[str, ...]] = set()
@@ -71,7 +76,7 @@ def _declaration_inventory(program: Program) -> _DeclarationInventory:
         scoped_names.add((*path, item.name))
         if isinstance(item, FuncDef):
             functions.append(item)
-        elif isinstance(item, (RecordDef, EnumDef, ExceptionDef)):
+        elif isinstance(item, (RecordDef, EnumDef, ExceptionDef, TraitDef)):
             types.append((item, path))
         if item.is_builtin:
             builtins.append((path, item.name, item.span))
@@ -100,12 +105,21 @@ class _MemberDeclaration:
     module (the module whose program declares the function, not its owner's
     — orphan methods exist), or a field's owner's own module (a field never
     participates in the same-module pair rule, so its value is unused there).
+
+    ``kind`` names the declaration in diagnostics: a record or exception
+    ``"field"``, a trait ``"member"``, a ``"method"``. A field and a member
+    both occupy the owner's non-method namespace (:attr:`is_data`).
     """
 
-    kind: Literal["field", "method"]
+    kind: Literal["field", "member", "method"]
     span: SourceSpan | None
     module_id: ModuleId
     origin: Literal["source", "registered"]
+
+    @property
+    def is_data(self) -> bool:
+        """Whether this is a record or exception field, or a trait member, not a method."""
+        return self.kind != "method"
 
 
 @dataclass(slots=True)
@@ -133,17 +147,30 @@ def _index_registered_owner(index: _MemberIndex, type_table: TypeTable, owner_id
     """Index an owner outside this compile unit from its registered declaration."""
     if owner_id in index.members:
         return
-    typedef = type_table.typedef_of(owner_id)
+    owner = type_table.member_owner_def(owner_id)
     members = index.members.setdefault(owner_id, {})
-    for field_name, _field_type in typedef.fields:
+    kind = _data_kind(owner)
+    for field_name in _field_names(owner):
         members.setdefault(field_name, []).append(
-            _MemberDeclaration("field", None, typedef.module_id, "registered")
+            _MemberDeclaration(kind, None, owner.module_id, "registered")
         )
     for method_name, methods in type_table.declared_methods(owner_id).items():
         same_named = members.setdefault(method_name, [])
         same_named.extend(
             _MemberDeclaration("method", None, method.module_id, "registered") for method in methods
         )
+
+
+def _data_kind(owner: TypeDef | RegisteredTraitDef) -> Literal["field", "member"]:
+    """What *owner*'s non-method declarations are called: trait members, else fields."""
+    return "member" if isinstance(owner, RegisteredTraitDef) else "field"
+
+
+def _field_names(owner: TypeDef | RegisteredTraitDef) -> tuple[str, ...]:
+    """The names of *owner*'s fields, or of a trait's members, which a method must not reuse."""
+    if isinstance(owner, RegisteredTraitDef):
+        return tuple(member.name for member in owner.members)
+    return tuple(name for name, _type in owner.fields)
 
 
 def _member_declarations(
@@ -155,20 +182,23 @@ def _member_declarations(
     for module_id, resolved in modules.items():
         inventory = _declaration_inventory(resolved.program)
         for item, declared_path in inventory.types:
-            decl_owner_id = type_table.named(module_id, item.name, declared_path).decl_node_id
+            decl_owner_id = type_table.member_owner_id(module_id, item.name, declared_path)
             owner_ids[module_id, (*declared_path, item.name)] = decl_owner_id
             index.declared.add(decl_owner_id)
             members = index.members.setdefault(decl_owner_id, {})
-            if isinstance(item, (RecordDef, ExceptionDef)):
-                for source_field in item.fields:
+            if isinstance(item, (RecordDef, ExceptionDef, TraitDef)):
+                data_kind: Literal["field", "member"] = (
+                    "member" if isinstance(item, TraitDef) else "field"
+                )
+                for source_field in item.members if isinstance(item, TraitDef) else item.fields:
                     same_named = members.setdefault(source_field.name, [])
                     same_named[:] = [
                         member
                         for member in same_named
-                        if not (member.kind == "field" and member.origin == "registered")
+                        if not (member.is_data and member.origin == "registered")
                     ]
                     same_named.append(
-                        _MemberDeclaration("field", source_field.span, module_id, "source")
+                        _MemberDeclaration(data_kind, source_field.span, module_id, "source")
                     )
         for function in inventory.functions:
             owner_path = resolved.receiver_owner_for(module_id, function)
@@ -178,9 +208,9 @@ def _member_declarations(
             if method_owner_id is None:
                 # A method on an owner retained from an earlier REPL entry or
                 # another module: its members come from the shared type table.
-                method_owner_id = type_table.named(
+                method_owner_id = type_table.member_owner_id(
                     owner_path.module_id, owner_path.scope_path[-1], owner_path.scope_path[:-1]
-                ).decl_node_id
+                )
                 owner_ids[owner_path.module_id, owner_path.scope_path] = method_owner_id
                 _index_registered_owner(index, type_table, method_owner_id)
             index.declared.add(method_owner_id)
@@ -259,7 +289,7 @@ class _ExceptionRelatives:
         for exception_id in nesting.pre:
             _index_registered_owner(index, type_table, exception_id)
             for name, members in index.members_of(exception_id).items():
-                if any(member.kind == "field" for member in members):
+                if any(member.is_data for member in members):
                     fields.setdefault(name, []).append(exception_id)
                 for module_id in {m.module_id for m in members if m.kind == "method"}:
                     methods.setdefault((name, module_id), []).append(exception_id)
@@ -274,9 +304,7 @@ class _ExceptionRelatives:
         ancestor = None if owners is None else owners.nearest_ancestor(owner_id)
         if ancestor is None:
             return None
-        return ancestor, next(
-            m for m in self._index.members_of(ancestor)[name] if m.kind == "field"
-        )
+        return ancestor, next(m for m in self._index.members_of(ancestor)[name] if m.is_data)
 
     def related_method(
         self, owner_id: DeclId, name: str, module_id: ModuleId
@@ -318,8 +346,10 @@ class _Relatives:
         return self._exceptions
 
     def _mates_of(self, owner_id: DeclId) -> tuple[DeclId, ...]:
-        """The record or enum *owner_id*'s mates, indexed on first use."""
+        """The record or enum *owner_id*'s mates, indexed on first use; a trait has none."""
         mates = self._mates.get(owner_id)
+        if mates is None and owner_id in self._type_table.traits_by_id():
+            return ()
         if mates is None:
             type_table = self._type_table
             typedef = type_table.typedef_of(owner_id)
@@ -343,7 +373,8 @@ class _Relatives:
         return mates
 
     def _is_exception(self, owner_id: DeclId) -> bool:
-        return self._type_table.typedef_of(owner_id).kind == "exception"
+        typedef = self._type_table.get_by_id(owner_id)
+        return typedef is not None and typedef.kind == "exception"
 
     def ancestor_field(
         self, owner_id: DeclId, name: str
@@ -398,8 +429,8 @@ def _raise_collision(
         owner_id, conflicting_id = conflicting_id, owner_id
         declared, conflicting = conflicting, declared
 
-    owner_typedef = type_table.typedef_of(owner_id)
-    conflicting_typedef = type_table.typedef_of(conflicting_id)
+    owner_typedef = type_table.member_owner_def(owner_id)
+    conflicting_typedef = type_table.member_owner_def(conflicting_id)
     related = (
         ()
         if conflicting.span is None
@@ -545,7 +576,8 @@ def validate_method_declaration_collisions(
     """Reject field collisions and same-module, same-level method pairs.
 
     A method collides with a field of its owner or an ancestor regardless of
-    module. A method also collides with a same-named, same-module method
+    module; a trait's members are its fields, so a derived method may not reuse one.
+    A method also collides with a same-named, same-module method
     declared on a record and a current enum that declares or references it,
     or on an exception and one of its ancestors or descendants — the only
     pairs one selection level (see :meth:`TypeTable.method_candidates`) can
@@ -556,14 +588,14 @@ def validate_method_declaration_collisions(
     relatives = _Relatives(index, type_table)
 
     # Order owners deterministically so a program reports one stable collision.
-    sort_key = partial(decl_id_sort_key, type_table.defs)
+    def sort_key(owner: DeclId) -> tuple[tuple[str, ...], tuple[str, ...], str]:
+        return decl_def_sort_key(type_table.member_owner_def(owner))
+
     for owner_id in sorted(index.declared, key=sort_key):
         same_named_by_name = index.members[owner_id]
         for name, same_named_members in same_named_by_name.items():
             for method in (member for member in same_named_members if member.kind == "method"):
-                field = next(
-                    (member for member in same_named_members if member.kind == "field"), None
-                )
+                field = next((member for member in same_named_members if member.is_data), None)
                 if field is not None:
                     _raise_collision(type_table, owner_id, name, method, owner_id, field)
                 conflict = relatives.ancestor_field(owner_id, name)

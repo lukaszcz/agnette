@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {"name": "trait_level_method_through_a_given_of_the_trait_value_type",
+     "params": {"mode": "trait-level"}, "expect": {"stdout": "<i1>!\n"}},
+    {"name": "own_member_is_selected_before_the_trait_level",
+     "params": {"mode": "own-member"}, "expect": {"stdout": "i2\n"}},
+    {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
+  ]
+}

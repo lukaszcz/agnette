@@ -1,6 +1,5 @@
 trait Show[A]
-
-def Show::describe(self) -> int = 1
+  def dup{Show[A]}(x: A) -> text
 
 program def main() -> unit =
   print("unreachable")

@@ -1,0 +1,3 @@
+import kit::*
+
+def Show::show(self, width: int) -> text = "x"

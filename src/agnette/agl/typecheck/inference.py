@@ -27,6 +27,7 @@ from agnette.agl.semantics.types import (
     RecordType,
     TraitType,
     Type,
+    TypeVarType,
     contains_inference_var,
     replace_type_children,
     substitute,
@@ -241,9 +242,11 @@ class InferenceEngine:
         for requirement in self._requirements:
             if not self.is_solved(requirement.variable):
                 origin = requirement.origin
+                # Rendered as the user wrote it: a ``_`` slot has a private rigid name.
+                parameter = origin.type_param and repr(TypeVarType(origin.type_param))
                 if origin.role is ConstraintRole.RECEIVER_WIDENING:
                     raise InferenceError(
-                        f"Cannot infer type argument '{origin.type_param}' of '{origin.subject}' "
+                        f"Cannot infer type argument '{parameter}' of '{origin.subject}' "
                         "for this widened method receiver; annotate the receiver's type or "
                         "cast it with 'as'.",
                         span=origin.span,
@@ -261,7 +264,7 @@ class InferenceEngine:
                 )
                 raise InferenceError(
                     f"Cannot infer type arguments for '{origin.subject}': "
-                    f"type argument '{origin.type_param}' remains unresolved; "
+                    f"type argument '{parameter}' remains unresolved; "
                     f"supply it explicitly via '{origin.subject}::[…]'{evidence}.",
                     span=origin.span,
                 )

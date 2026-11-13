@@ -2520,6 +2520,25 @@ class TestMethodOrphanRule:
             ),
         }
 
+    def test_an_imported_trait_owns_a_derived_method_declared_by_the_importer(
+        self, tmp_path: Path
+    ) -> None:
+        graph = _make_graph_from_files(
+            tmp_path,
+            {
+                "entry": "import kit::*\n\ndef Show::tag(self) -> int = 1",
+                "kit": "trait Show[A]\n  def show(x: A) -> text",
+            },
+        )
+
+        resolved = resolve_program(graph).modules[ENTRY_ID].resolved
+
+        assert resolved.method_declarations == {
+            (ENTRY_ID, ("Show",), "tag"): ReceiverOwner(
+                ModuleId.from_path("kit"), ("Show",), trait=True
+            ),
+        }
+
     def test_use_exposes_an_imported_receiver(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
             tmp_path,

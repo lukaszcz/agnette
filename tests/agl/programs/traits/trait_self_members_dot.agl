@@ -1,0 +1,40 @@
+# Self-members of a trait are dot-callable on a type variable the trait constrains, through
+# a given or through a given whose supertrait declares the member.
+trait Show[A]
+  def show(self) -> text
+  def pad(self, width: int = 4, @arg-named fill: text = "-") -> text
+  def label(x: A, prefix: text) -> text
+
+trait Ord[A] extends Show[A]
+  def compare(self, other: A) -> int
+
+instance Show[int]
+  def show(self) = "i%{self}"
+  def pad(self, width, fill) = "%{self}:%{width}:%{fill}"
+  def label(x, prefix) = prefix ++ "%{x}"
+
+instance Ord[int]
+  def compare(self, other) = self - other
+
+def shown[A]{Show[A]}(x: A) -> text = x.show()
+
+def padded[A]{Show[A]}(x: A) -> text = x.pad() ++ " " ++ x.pad(8, fill = "*")
+
+def biggest[A]{Ord[A]}(x: A, y: A) -> text =
+  if x.compare(y) > 0 => x.show() | else => y.show()
+
+def through-supertrait[A]{o: Ord[A]}(x: A) -> text = x.pad(2)
+
+# Members without `self` are reached by name only.
+def by-name[A]{Show[A]}(x: A) -> text = label(x, "n=")
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "given" =>
+        print(shown(1))
+        print(padded(2))
+    | mode == "supertrait" =>
+        print(biggest(3, 9))
+        print(biggest(10, 4))
+        print(through-supertrait(5))
+    | else => print(by-name(6))

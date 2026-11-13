@@ -216,6 +216,26 @@ def trait_member_method(
     )
 
 
+def trait_receiver_method(env: TypeEnvironment, trait: TraitDef, member: TraitMember) -> MethodDef:
+    """Return the self-member *member* of *trait* as a method of a receiver of its first parameter.
+
+    Like a derived method, its scheme leads with the receiver (``self`` has the trait's first
+    type parameter, the only one the receiver binds) and the trait applied to the scheme's
+    parameters, which is the evidence the call takes.
+    """
+    signature = env.member_signature(member)
+    return MethodDef(
+        module_id=trait.module_id,
+        scope_path=(*trait.scope_path, trait.name),
+        name=member.name,
+        decl_node_id=member.decl_node_id,
+        signature=signature.value_type,
+        receiver_type_param_arity=1,
+        type_params=signature.type_params,
+        trait_owner=trait.decl_node_id,
+    )
+
+
 def method_call_signature(env: TypeEnvironment, method: MethodDef) -> FunctionSignature:
     """Return the declared signature of *method*, receiver first.
 

@@ -38,6 +38,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     TextType,
+    TraitType,
     Type,
     TypeVarType,
     contains_inference_var,
@@ -69,7 +70,7 @@ if TYPE_CHECKING:
     )
     from agnette.agl.typecheck.checker import _Checker
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.syntax.types import TYPE_PARAMETER_WILDCARD, TypeExpr
+from agnette.agl.syntax.types import SELF_TYPE_PARAM, TYPE_PARAMETER_WILDCARD, TypeExpr
 from agnette.agl.typecheck.env import (
     AglTypeError,
     FunctionSignature,
@@ -787,7 +788,25 @@ class BuiltinResolvedReceiver:
     constructor: str
 
 
-ResolvedReceiver = NominalResolvedReceiver | BuiltinResolvedReceiver
+@dataclass(frozen=True, slots=True)
+class TraitResolvedReceiver:
+    """A classified derived method's receiver: the trait it extends.
+
+    The receiver binds only ``Self``: ``type_param_arity`` is 1, so a dot-call's type
+    arguments cover the trait's later parameters (``trait_arity`` - 1 of them, bound by
+    the method's leading type parameters) and then the method's own.
+    """
+
+    scope_path: tuple[str, ...]
+    owner: TraitType
+    trait_arity: int
+
+    @property
+    def type_param_arity(self) -> int:
+        return 1
+
+
+ResolvedReceiver = NominalResolvedReceiver | BuiltinResolvedReceiver | TraitResolvedReceiver
 
 
 def _method_type_parameter_name(node: FuncDef, index: int) -> str:
@@ -836,10 +855,60 @@ def _builtin_receiver_type(node: FuncDef, owner: "ReceiverOwner") -> tuple[Type,
     return receiver_type, receiver.arity, receiver.name
 
 
+def _check_receiver_slots(node: FuncDef, arity: int, requirer: str = "its receiver") -> None:
+    """Reject a method whose type parameters do not fit its receiver's *arity* prefix.
+
+    The prefix must be declared, and a ``_`` beyond it is no receiver slot to leave unused.
+    *requirer* names what requires the prefix.
+    """
+    if len(node.type_param_slots) < arity:
+        raise AglTypeError(
+            f"Method '{node.name}' declares {len(node.type_param_slots)} type parameter(s), "
+            f"but {requirer} requires {arity}.",
+            span=node.span,
+        )
+    for index in range(arity, len(node.type_param_slots)):
+        if node.type_param_slots[index] == TYPE_PARAMETER_WILDCARD:
+            raise AglTypeError(
+                f"Method '{node.name}' type parameter {index} is its own, not a receiver "
+                "slot, so it needs a name; '_' may only fill an unused receiver slot.",
+                span=node.span,
+            )
+
+
+def _trait_receiver(
+    env: TypeEnvironment, node: FuncDef, owner: "ReceiverOwner"
+) -> tuple[Type, TraitResolvedReceiver]:
+    """Build the receiver type ``Self`` and the resolved trait of a derived method.
+
+    The method's leading type parameters bind the trait's parameters after the first.
+    """
+    trait = env.type_table.trait_named(
+        (owner.module_id, owner.scope_path[:-1], owner.scope_path[-1])
+    )
+    assert trait is not None
+    if SELF_TYPE_PARAM in node.type_params:
+        raise AglTypeError(
+            f"'{SELF_TYPE_PARAM}' is the implicit type parameter of derived method "
+            f"'{node.name}' and cannot be declared.",
+            span=node.span,
+        )
+    arity = len(trait.type_params)
+    _check_receiver_slots(node, arity - 1, f"trait '{trait.name}'")
+    resolved = TraitResolvedReceiver(
+        scope_path=scope_names(node.scope_path),
+        owner=trait.handle(tuple(TypeVarType(param) for param in trait.type_params)),
+        trait_arity=arity,
+    )
+    return TypeVarType(SELF_TYPE_PARAM), resolved
+
+
 def _receiver_type(
     env: TypeEnvironment, node: FuncDef, owner: "ReceiverOwner"
 ) -> tuple[Type, ResolvedReceiver]:
     """Build the receiver type and its resolved owner from a classified method declaration."""
+    if owner.trait:
+        return _trait_receiver(env, node, owner)
     builtin = _builtin_receiver_type(node, owner)
     declaration_scope_path = scope_names(node.scope_path)
     if builtin is not None:
@@ -854,19 +923,7 @@ def _receiver_type(
     resolved = NominalResolvedReceiver(
         scope_path=declaration_scope_path, owner=nominal_owner, type_param_arity=arity
     )
-    if len(node.type_param_slots) < arity:
-        raise AglTypeError(
-            f"Method '{node.name}' declares {len(node.type_param_slots)} type parameter(s), "
-            f"but its receiver requires {arity}.",
-            span=node.span,
-        )
-    for index in range(arity, len(node.type_param_slots)):
-        if node.type_param_slots[index] == TYPE_PARAMETER_WILDCARD:
-            raise AglTypeError(
-                f"Method '{node.name}' type parameter {index} is its own, not a receiver "
-                "slot, so it needs a name; '_' may only fill an unused receiver slot.",
-                span=node.span,
-            )
+    _check_receiver_slots(node, arity)
     if generic is None:
         return nominal_owner, resolved
 
@@ -877,6 +934,20 @@ def _receiver_type(
         env.instantiate_from_gdef("::".join(owner.scope_path), generic, receiver_args, node.span),
         resolved,
     )
+
+
+def _signature_type_params(node: FuncDef, receiver: ResolvedReceiver) -> tuple[str, ...]:
+    """The type parameters of a method's scheme: receiver prefix, then its own.
+
+    A derived method's scheme leads with ``Self``, then the parameters its leading type
+    parameters bind.
+    """
+    if isinstance(receiver, TraitResolvedReceiver):
+        return (
+            SELF_TYPE_PARAM,
+            *_method_signature_type_params(node, receiver.trait_arity - 1),
+        )
+    return _method_signature_type_params(node, receiver.type_param_arity)
 
 
 def register_method_header(
@@ -898,6 +969,7 @@ def register_method_header(
         receiver_type_param_arity=receiver.type_param_arity,
         type_params=signature.type_params,
         is_builtin=node.is_builtin,
+        trait_owner=receiver.owner.decl_id if isinstance(receiver, TraitResolvedReceiver) else None,
     )
     env.register_method_def(
         receiver.constructor if isinstance(receiver, BuiltinResolvedReceiver) else receiver.owner,
@@ -933,9 +1005,9 @@ def resolve_constraints(
     """Resolve the constraint block of declaration *owner*, led by the *implicit* entries.
 
     Scope has validated each entry's trait, arity and arguments, and rejected
-    a duplicate; an entry that is a supertrait of another entry's trait, an
-    implicit one included (for instance ``Eq[K]`` beside ``Hashable[K]``), adds
-    nothing and is rejected here.
+    a duplicate; an entry equal to an implicit one, or that is a supertrait of another
+    entry's trait, an implicit one included (for instance ``Eq[K]`` beside
+    ``Hashable[K]``), adds nothing and is rejected here.
     """
     declared = tuple(
         ConstraintSpec(
@@ -946,6 +1018,13 @@ def resolve_constraints(
         )
         for constraint in constraints
     )
+    implicit_traits = {spec.trait for spec in implicit}
+    for constraint, spec in zip(constraints, declared, strict=True):
+        if spec.trait in implicit_traits:
+            raise AglTypeError(
+                f"Constraint '{spec.trait!r}' on '{owner}' repeats an implicit constraint.",
+                span=constraint.span,
+            )
     specs = (*implicit, *declared)
     redundant = first_redundant_entry(specs, len(implicit), env.type_table)
     if redundant is not None:
@@ -956,6 +1035,11 @@ def resolve_constraints(
             span=constraints[entailed - len(implicit)].span,
         )
     return specs
+
+
+def _has_self(node: FuncDef) -> bool:
+    """Whether *node*'s first parameter is the receiver ``self``."""
+    return bool(node.params) and node.params[0].name == "self"
 
 
 def resolve_function_header(
@@ -990,16 +1074,20 @@ def resolve_function_header(
                 None,
             ),
         )
-        if node.params and node.params[0].name == "self":
+        if _has_self(node):
             receiver = TypeVarType(member_of.type_params[0])
-    type_vars = frozenset(source_type_params)
     signature_type_params = source_type_params
     resolved_receiver: ResolvedReceiver | None = None
     if receiver_owner is not None:
         receiver, resolved_receiver = _receiver_type(env, node, receiver_owner)
-        signature_type_params = _method_signature_type_params(
-            node, resolved_receiver.type_param_arity
-        )
+        signature_type_params = _signature_type_params(node, resolved_receiver)
+        if isinstance(resolved_receiver, TraitResolvedReceiver):
+            trait_args = tuple(
+                TypeVarType(name) for name in signature_type_params[: resolved_receiver.trait_arity]
+            )
+            implicit = (ConstraintSpec(replace(resolved_receiver.owner, type_args=trait_args)),)
+            source_type_params = (*source_type_params, SELF_TYPE_PARAM)
+    type_vars = frozenset(source_type_params)
 
     params: list[ParamSpec] = []
     for index, param in enumerate(node.params):
@@ -1072,5 +1160,8 @@ def resolve_trait_member_header(
         member_of=trait,
     )
     return signature, TraitMember(
-        name=node.name, decl_node_id=node.node_id, has_default_body=node.body is not None
+        name=node.name,
+        decl_node_id=node.node_id,
+        has_default_body=node.body is not None,
+        has_self=_has_self(node),
     )

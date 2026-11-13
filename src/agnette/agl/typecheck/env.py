@@ -964,7 +964,7 @@ class MethodHeaderFact(EnvironmentFact):
 
     _MUTATOR = "register_method_def"
 
-    receiver: NominalOwner | str
+    receiver: NominalOwner | TraitType | str
     method: MethodDef
 
 
@@ -1257,11 +1257,13 @@ class TypeEnvironment:
 
     # --- Shared type-table registration ---
 
-    def register_method_def(self, receiver: NominalOwner | str, method: MethodDef) -> None:
+    def register_method_def(
+        self, receiver: NominalOwner | TraitType | str, method: MethodDef
+    ) -> None:
         """Publish a resolved method header in the shared table, journaled.
 
-        A built-in receiver is named by its type constructor, a nominal one by
-        its handle.
+        A built-in receiver is named by its type constructor, a nominal one or a trait
+        (for a derived method) by its handle.
         """
         if isinstance(receiver, str):
             self._type_table.register_builtin_method(receiver, method)

@@ -1,0 +1,28 @@
+# Derived methods on the builtin traits `Eq` and `Hashable`: erased evidence, a given under
+# `Hashable` entails `Eq`, so a method of `Eq` is reachable through it.
+def Eq::same(self, other: Self) -> bool = self == other
+
+def Eq::differs(self, other: Self) -> bool = not self.same(other)
+
+def Hashable::keyed(self, value: int) -> dict[Self, int] = {self: value}
+
+def same-as[A]{Eq[A]}(a: A, b: A) -> bool = a.same(b)
+
+def differ[A]{Hashable[A]}(a: A, b: A) -> bool = a.differs(b)
+
+def lookup[K]{Hashable[K]}(x: K, y: K) -> int =
+  let table = x.keyed(7)
+  if y in table => table[y] | else => 0
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "eq" =>
+        print(same-as(1, 1))
+        print(same-as("a", "b"))
+        print(same-as([1, 2], [1, 2]))
+    | mode == "supertrait-given" =>
+        print(differ(1, 2))
+        print(differ("a", "a"))
+    | else =>
+        print(lookup("a", "a"))
+        print(lookup(3, 4))

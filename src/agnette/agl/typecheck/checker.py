@@ -292,6 +292,7 @@ from agnette.agl.typecheck.trait_members import (
     prepare_module_trait_members,
     trait_constructor_signature,
     trait_member_method,
+    trait_receiver_method,
 )
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
 
@@ -345,8 +346,12 @@ def _no_member(obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
     Appends :func:`~agnette.agl.diagnostics.dollar_spacing_hint` when *field*
     looks like a verbatim literal written without a space (``a.ask$ "hi"``).
     """
+    if isinstance(obj_type, TypeVarType):
+        return _no_type_var_members(obj_type, "fields or methods", span)
     if isinstance(obj_type, (RecordType, EnumType, ExceptionType)):
         subject = f"{obj_type.kind.capitalize()} '{obj_type.name}'"
+    elif isinstance(obj_type, TraitType):
+        subject = f"Trait value '{obj_type!r}'"
     else:
         subject = f"Built-in receiver '{obj_type!r}'"
     hint = dollar_spacing_hint(field) or ""
@@ -5505,7 +5510,10 @@ class _Checker:
                 )
                 if isinstance(template_arg, TypeVarType)
             }
-        elif isinstance(receiver_template, (ArrayType, DictType)):
+        elif isinstance(receiver_template, (ArrayType, DictType, TypeVarType)):
+            # A trait method's receiver template is the type variable ``Self`` (or the
+            # trait's first parameter): it binds to the receiver, and the trait's other
+            # parameters stay unsolved until the method's trait goal fixes them.
             # Selection (``TypeTable.method_candidates``/``method_receiver_match``)
             # only confirms *receiver* is STRUCTURALLY compatible with this
             # method's receiver template — an uninferred receiver position
@@ -5677,13 +5685,15 @@ class _Checker:
         self._record_node_type(node.node_id, bound)
         return bound
 
-    def _select_trait_member(self, obj_type: TraitType, name: str, span: SourceSpan) -> MethodDef:
-        """Select the member *name* of the trait *obj_type* applies or of a supertrait."""
+    def _select_trait_member(
+        self, obj_type: TraitType, name: str, span: SourceSpan
+    ) -> MethodDef | None:
+        """Select the member *name* of the trait *obj_type* applies or of a supertrait, if any."""
         table = self._env.type_table
         trait = table.traits_by_id().get(obj_type.decl_id)
         found = None if trait is None else find_trait_member(trait, name, table)
         if trait is None or found is None:
-            raise _no_member(obj_type, name, span)
+            return None
         if isinstance(found, GoalFailure):
             raise AglTypeError(
                 f"Member '{name}' of '{obj_type!r}' is ambiguous: it is reached along several "
@@ -5699,10 +5709,14 @@ class _Checker:
         Method candidates are one flat selection level (``method_candidates``):
         a record's own methods plus its counted owning enums', an exception's
         own plus its ancestors', an enum's own only. No candidate has priority
-        over another — visibility alone decides selection.
+        over another — visibility alone decides selection. A trait value's own members
+        come first; the trait level (methods of the traits the receiver has givens for)
+        applies to every receiver whose own level finds nothing.
         """
         if isinstance(obj_type, TraitType):
-            return self._select_trait_member(obj_type, name, span)
+            member = self._select_trait_member(obj_type, name, span)
+            if member is not None:
+                return member
         fields: Mapping[str, Type] | None = None
         if isinstance(obj_type, ExceptionType):
             fields = self._env.type_table.exception_fields(obj_type)
@@ -5736,11 +5750,50 @@ class _Checker:
                 span=span,
                 related=self._declaration_related(visible),
             )
-        if candidates:
+        # No visible candidate on the own level: the trait level may still apply.
+        trait_candidates = self._trait_method_candidates(obj_type, name)
+        visible_trait_methods = self._visible_methods(trait_candidates)
+        if len(visible_trait_methods) == 1:
+            return visible_trait_methods[0]
+        if visible_trait_methods:
+            declarations = ", ".join(
+                _declaration_name(method, self._reader()) for method in visible_trait_methods
+            )
+            raise AglTypeError(
+                f"Method '{name}' of '{obj_type!r}' is ambiguous between the trait methods "
+                f"{declarations}.",
+                span=span,
+                related=self._declaration_related(visible_trait_methods),
+            )
+        if candidates or trait_candidates:
             raise AglTypeError(
                 f"Method '{name}' exists for '{obj_type!r}' but is not visible here.", span=span
             )
         raise _no_member(obj_type, name, span)
+
+    def _trait_method_candidates(self, obj_type: Type, name: str) -> tuple[MethodDef, ...]:
+        """Return the trait methods named *name* of the traits applicable to *obj_type*.
+
+        A trait applies when a given, supertrait closure included, has *obj_type* as its
+        first argument. Its candidates are its derived methods and its self-members, each
+        once however many givens of the trait apply.
+        """
+        table = self._env.type_table
+        applicable = {
+            given.trait.decl_id
+            for given in self._current_givens.entries
+            if given.trait.type_args[0] == obj_type
+        }
+        methods: list[MethodDef] = []
+        for decl_id in sorted(applicable):
+            trait = table.traits_by_id()[decl_id]
+            methods.extend(table.derived_methods(decl_id, name))
+            methods.extend(
+                trait_receiver_method(self._env, trait, member)
+                for member in trait.members
+                if member.has_self and member.name == name
+            )
+        return tuple(methods)
 
     def _visible_methods(self, candidates: tuple[MethodDef, ...]) -> tuple[MethodDef, ...]:
         """Filter method candidates through declarations reachable by this module."""
@@ -5839,9 +5892,6 @@ class _Checker:
         if self._candidate_defers(obj_type):
             return self._active_inference_engine().fresh()
         try:
-            if isinstance(obj_type, TypeVarType):
-                raise _no_type_var_members(obj_type, "fields or methods", node.span)
-
             selected = self._select_member(obj_type, node.field, node.span)
             if not isinstance(selected, MethodDef):
                 if type_args is not None:

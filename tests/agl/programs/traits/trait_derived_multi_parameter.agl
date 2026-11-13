@@ -1,0 +1,77 @@
+# For an n-parameter trait, the first n-1 type parameters of a derived method bind the trait's
+# second and later parameters positionally; `_` leaves one unnamed. The receiver is the first
+# parameter.
+trait Convert[A, B]
+  def convert(x: A) -> B
+
+trait Merge[A, B, C]
+  def merge(x: A, y: B) -> C
+
+instance int-to-text: Convert[int, text]
+  def convert(x) = "#%{x}"
+
+instance int-to-int: Convert[int, int]
+  def convert(x) = x * 2
+
+instance Merge[int, text, text]
+  def merge(x, y) = y ++ "%{x}"
+
+def Convert::twice[B](self) -> array[B] =
+  let value: B = convert(self)
+  [value, value]
+
+def Convert::converted-with[B, C](self, extra: C) -> Pair[B, C] = Pair(first = convert(self), second = extra)
+
+def Convert::ignoring[_](self) -> int = 7
+
+def Merge::joined[B, C](self, y: B) -> C = merge(self, y)
+
+record Pair[X, Y]
+  first: X
+  second: Y
+
+def twice-as-text[A]{Convert[A, text]}(x: A) -> array[text] = x.twice()
+
+def twice-as-int[A]{Convert[A, int]}(x: A) -> array[int] = x.twice()
+
+def both-ways[A]{Convert[A, text], Convert[A, int]}(x: A) -> text =
+  let t: array[text] = x.twice()
+  let n: array[int] = x.twice()
+  "%{t}%{n}"
+
+def with-extra[A]{Convert[A, text]}(x: A) -> text =
+  let p: Pair[text, int] = x.converted-with(5)
+  "%{p.first}/%{p.second}"
+
+# The unnamed slot is only fixed by evidence: `d` is the evidence for `Convert[A, int]`.
+def pick[A]{Convert[A, text]}(x: A, d: Convert[A, int]) -> int = x.ignoring::{d}()
+
+# A dot-call's `::[...]` supplies every type parameter after the receiver's: the trait's
+# later parameters first (`_` slots included), then the method's own.
+def explicit-own[A]{Convert[A, text]}(x: A) -> array[text] = x.twice::[text]()
+
+def explicit-slot[A]{Convert[A, int]}(x: A) -> int = x.ignoring::[int]()
+
+def explicit-bound[A]{Convert[A, text]}(x: A) -> array[text] =
+  let f = x.twice::[text]
+  f()
+
+def joined[A, B, C]{Merge[A, B, C]}(x: A, y: B) -> C = x.joined(y)
+
+def joined-text(x: int, y: text) -> text = joined(x, y)
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "second-parameter" =>
+        print(twice-as-text(1))
+        print(twice-as-int(2))
+    | mode == "result-selects-the-given" => print(both-ways(3))
+    | mode == "own-type-parameters" => print(with-extra(4))
+    | mode == "wildcard" =>
+        print(pick(1, int-to-int))
+        print(joined-text(1, "a"))
+    | mode == "explicit-type-arguments" =>
+        print(explicit-own(1))
+        print(explicit-slot(1))
+        print(explicit-bound(2))
+    | else => print("done")

@@ -1,0 +1,25 @@
+# The receiver type's own methods come first: trait methods are considered only when that
+# level has no visible candidate, even if the trait applies to the receiver.
+trait Measure[A]
+  def size(self) -> text
+  def weigh(self) -> text
+
+instance Measure[array[int]]
+  def size(self) = "trait-size"
+  def weigh(self) = "trait-weigh"
+
+def Measure::describe(self) -> text = "trait-first"
+
+def own[A]{Measure[array[A]]}(xs: array[A]) -> int = xs.size()
+
+def trait-level[A]{Measure[array[A]]}(xs: array[A]) -> text = xs.weigh() ++ "," ++ xs.describe()
+
+# The member is found on the trait value itself: the trait's own level.
+def on-value[A](m: Measure[array[A]], xs: array[A]) -> text = m.size(xs)
+
+program def main(mode: text) -> unit =
+  let m: Measure[array[int]] = Measure(size = fn(xs: array[int]) => "value", weigh = fn(xs: array[int]) => "w")
+  if
+    | mode == "own-method" => print(own([1, 2, 3]))
+    | mode == "trait-level" => print(trait-level([1]))
+    | else => print(on-value(m, [1]))

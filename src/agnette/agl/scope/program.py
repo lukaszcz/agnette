@@ -117,6 +117,7 @@ from agnette.agl.syntax.nodes import (
     RecordDef,
     ScopedDeclaration,
     ScopeRegion,
+    TraitDef,
     TypeAlias,
     TypeNamespaceDeclaration,
     VarDecl,
@@ -361,12 +362,14 @@ def _compute_local_exports(self_id: ModuleId, program: Program) -> dict[NameAtom
 def _public_type_owners(
     all_public_types: Mapping[QName, TypeNamespaceDeclaration],
 ) -> dict[QName, ReceiverOwner]:
-    """Index public nominal declarations and inline enum members by QName."""
+    """Index public nominal declarations, traits and inline enum members by QName."""
     result: dict[QName, ReceiverOwner] = {}
     for (module_id, atom), declaration in all_public_types.items():
         path = _path(atom)
         if isinstance(declaration, (RecordDef, EnumDef, ExceptionDef)):
             result[module_id, atom] = ReceiverOwner(module_id, path)
+        if isinstance(declaration, TraitDef):
+            result[module_id, atom] = ReceiverOwner(module_id, path, trait=True)
         if isinstance(declaration, EnumDef):
             for member, member_atom in _inline_members(declaration, path):
                 result[module_id, member_atom] = ReceiverOwner(module_id, (*path, member.name))

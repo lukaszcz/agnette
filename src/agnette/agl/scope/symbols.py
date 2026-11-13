@@ -120,17 +120,20 @@ class BuiltinMethodReceiver:
 
 @dataclass(frozen=True, slots=True)
 class ReceiverOwner:
-    """The nominal declaration or builtin scope a method receiver extends.
+    """The nominal declaration, trait or builtin scope a method receiver extends.
 
-    ``module_id`` and ``scope_path`` identify a nominal receiver type where it
-    was declared, or a builtin receiver scope in the method's declaring module;
-    ``builtin`` is set exactly for the latter. The method itself remains keyed
-    by its declaring module and scope path in ``method_declarations``.
+    ``module_id`` and ``scope_path`` identify a nominal receiver type or a trait
+    where it was declared, or a builtin receiver scope in the method's declaring
+    module; ``builtin`` is set exactly for the latter and ``trait`` exactly for a
+    trait, whose method is *derived*: its receiver is the implicit type parameter
+    ``Self`` of the trait's first parameter. The method itself remains keyed by its
+    declaring module and scope path in ``method_declarations``.
     """
 
     module_id: ModuleId
     scope_path: ScopePath
     builtin: BuiltinMethodReceiver | None = None
+    trait: bool = False
 
 
 def to_bare_path(atom: BareAtom) -> ScopePath:

@@ -1,0 +1,39 @@
+# A derived method `def Trait::f(self, …)` is dot-callable on a value whose type is a type
+# variable constrained by the trait. The body names `Self` and sees the trait as a given.
+trait Show[A]
+  def show(x: A) -> text
+
+instance Show[int]
+  def show(x) = "i%{x}"
+
+instance Show[text]
+  def show(x) = "t" ++ x
+
+def Show::shout(self) -> text = show(self) ++ "!"
+
+def Show::framed(self, left: text = "<", right: text = ">") -> text = left ++ show(self) ++ right
+
+def Show::twice(self: Self) -> array[text] =
+  let one: Self = self
+  [show(one), show(self)]
+
+def loud[A]{Show[A]}(x: A) -> text = x.shout()
+
+def framed-both[A]{Show[A]}(x: A) -> text = x.framed(right = "]") ++ x.framed("(", ")")
+
+def double[A]{Show[A]}(x: A) -> array[text] = x.twice()
+
+def chained[A]{Show[A]}(x: A) -> text = x.shout().size() |> show
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "plain" =>
+        print(loud(1))
+        print(loud("a"))
+    | mode == "defaults" =>
+        print(framed-both(2))
+        print(framed-both("b"))
+    | mode == "self-type" =>
+        print(double(3))
+    | else =>
+        print(chained(4))

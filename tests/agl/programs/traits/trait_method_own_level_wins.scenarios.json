@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "builtin_own_method_beats_the_trait_member", "params": {"mode": "own-method"},
+     "expect": {"stdout": "3\n"}},
+    {"name": "trait_level_applies_when_the_own_level_is_empty", "params": {"mode": "trait-level"},
+     "expect": {"stdout": "trait-weigh,trait-first\n"}},
+    {"name": "trait_value_members_are_its_own_level", "params": {"mode": "value"},
+     "expect": {"stdout": "value\n"}}
+  ]
+}

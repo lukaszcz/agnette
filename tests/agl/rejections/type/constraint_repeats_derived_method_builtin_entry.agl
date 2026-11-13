@@ -1,0 +1,4 @@
+def Eq::same{Eq[Self]}(self, other: Self) -> bool = self == other
+
+program def main() -> unit =
+  print("unreachable")

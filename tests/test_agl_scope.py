@@ -2109,6 +2109,34 @@ class TestMethodReceiverClassification:
             (ENTRY_ID, (owner,), "identity"): ReceiverOwner(ENTRY_ID, (owner,)),
         }
 
+    def test_receiver_in_a_trait_scope_is_a_derived_method(self) -> None:
+        resolved = parse_and_resolve(
+            'trait Show[A]\n  def show(x: A) -> text\ndef Show::shout(self) -> text = ""\n()'
+        )
+
+        assert resolved.method_declarations == {
+            (ENTRY_ID, ("Show",), "shout"): ReceiverOwner(ENTRY_ID, ("Show",), trait=True),
+        }
+
+    def test_a_derived_method_names_self_but_an_ordinary_function_does_not(self) -> None:
+        trait = "trait Show[A]\n  def show(x: A) -> text\n"
+
+        parse_and_resolve(trait + "def Show::copy(self) -> Self = self\n()")
+        with pytest.raises(AglTypeError, match="Self"):
+            parse_and_resolve(trait + "def Show::copy(x: int) -> Self = x\n()")
+
+    def test_a_derived_method_constraint_may_mention_self(self) -> None:
+        resolved = parse_and_resolve(
+            "trait Show[A]\n  def show(x: A) -> text\n"
+            "trait Other[A]\n  def other(x: A) -> text\n"
+            'def Show::both{Other[Self]}(self) -> text = ""\n()'
+        )
+
+        assert (ENTRY_ID, ("Show",), "both") in resolved.method_declarations
+
+    def test_self_without_a_type_scope_is_still_an_error(self) -> None:
+        reject_scope("def f(self) -> int = 1\n()")
+
     def test_inline_member_type_scope_allows_methods(self) -> None:
         resolved = parse_and_resolve(
             "enum Tree = Leaf | Node(value: int)\ndef Tree::Node::identity(self) -> int = 1\n()"

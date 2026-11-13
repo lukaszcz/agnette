@@ -157,7 +157,7 @@ class SuperStep:
 
 @dataclass(frozen=True, slots=True)
 class MethodDef:
-    """Plain declaration data for one nominal or built-in receiver method.
+    """Plain declaration data for one nominal, built-in or trait-receiver method.
 
     ``module_id``/``scope_path``/``name`` and ``decl_node_id`` identify the
     declared function, not its owner: a root ``Point`` method ``Point::move``
@@ -168,7 +168,9 @@ class MethodDef:
     many leading method type parameters belong to the receiver type. Its
     constraint block lives on the method's own ``FunctionSignature``
     (``TypeEnvironment.get_function_signature_by_node_id(decl_node_id)``), not
-    here.
+    here. ``trait_owner`` is the trait a derived method or self-member extends, whose
+    receiver is the trait's first parameter and binds only it (``receiver_type_param_arity``
+    is 1); it is ``None`` for nominal and built-in receiver methods.
 
     A trait member selected on a trait value (``is_trait_member``) is a synthetic
     ``MethodDef`` over the member's declared header: its ``signature`` leads with the trait
@@ -189,6 +191,7 @@ class MethodDef:
     is_trait_member: bool = False
     supertrait_application: TraitType | None = None
     supertrait_path: tuple[SuperStep, ...] = ()
+    trait_owner: DeclId | None = None
 
     @property
     def declaration_key(self) -> DeclKey:
@@ -197,7 +200,7 @@ class MethodDef:
 
 @dataclass(frozen=True, slots=True)
 class TraitMember:
-    """One trait member: its name and whether it carries a default body.
+    """One trait member: its name, whether it carries a default body, and whether it has ``self``.
 
     The member's scheme ``[P…, own…]{Trait[P…], own…}(params) -> result`` is its ordinary
     function signature: the trait's type parameters then the member's own, the trait
@@ -208,6 +211,7 @@ class TraitMember:
     name: str
     decl_node_id: DeclId
     has_default_body: bool
+    has_self: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1115,6 +1119,22 @@ class TypeTable:
         """Return the ``TypeDef`` registered for a declaration a checked program declares."""
         return self._defs[decl_id]
 
+    def member_owner_id(
+        self, module_id: ModuleId, name: str, scope_path: tuple[str, ...] = ()
+    ) -> DeclId:
+        """Return the identity of the trait or nominal type declared at a name path."""
+        trait = self.trait_named((module_id, scope_path, name))
+        return (
+            self.named(module_id, name, scope_path).decl_node_id
+            if trait is None
+            else trait.decl_node_id
+        )
+
+    def member_owner_def(self, decl_id: DeclId) -> TypeDef | TraitDef:
+        """Return the declaration of the member owner *decl_id*: a trait or a nominal type."""
+        trait = self._traits.get(decl_id)
+        return self._defs[decl_id] if trait is None else trait
+
     def get_by_id(self, decl_id: DeclId) -> TypeDef | None:
         """Return the registered ``TypeDef`` for *decl_id*, or ``None`` if unregistered.
 
@@ -1202,8 +1222,13 @@ class TypeTable:
     def _put_method(self, decl_id: DeclId, method: MethodDef) -> None:
         self._file_method(self._methods.setdefault(decl_id, {}).setdefault(method.name, {}), method)
 
-    def register_method(self, owner: NominalOwner, method: MethodDef) -> None:
+    def register_method(self, owner: NominalOwner | TraitType, method: MethodDef) -> None:
+        """Register *method* under a nominal type, or under a trait for a derived method."""
         self._put_method(owner.decl_id, method)
+
+    def derived_methods(self, trait: DeclId, name: str) -> tuple[MethodDef, ...]:
+        """Return the derived methods named *name* declared for the trait *trait*."""
+        return self._method_level(self._methods.get(trait, {}).get(name, {}))
 
     def register_builtin_method(self, constructor: str, method: MethodDef) -> None:
         """Register *method* under a built-in receiver type constructor."""
@@ -2738,7 +2763,7 @@ class TypeTable:
                     self.register_builtin_method(constructor, method)
 
 
-def decl_def_sort_key(typedef: TypeDef) -> tuple[tuple[str, ...], tuple[str, ...], str]:
+def decl_def_sort_key(typedef: TypeDef | TraitDef) -> tuple[tuple[str, ...], tuple[str, ...], str]:
     """Deterministic sort key for a ``TypeDef`` (module, scope path, then name).
 
     Name-based, never identity-based, so a "first"/"culprit" declaration
@@ -2761,7 +2786,7 @@ def decl_id_sort_key(
     return decl_def_sort_key(defs[decl_id])
 
 
-def qualified_decl_name(typedef: TypeDef) -> str:
+def qualified_decl_name(typedef: TypeDef | TraitDef) -> str:
     """Return *typedef*'s user-facing name, module-qualified where a reader needs it.
 
     Bare names from an imported module can otherwise be ambiguous; the

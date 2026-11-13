@@ -36,6 +36,9 @@ NULLARY_BUILTIN_TYPE_NAMES: frozenset[str] = BUILTIN_TYPE_NAMES - {"array", "dic
 # semantic binding sites read its derived ``type_params``.
 TYPE_PARAMETER_WILDCARD = "_"
 
+#: The implicit type parameter of a derived trait method: its receiver's type.
+SELF_TYPE_PARAM = "Self"
+
 
 @dataclass(frozen=True, slots=True)
 class TextT:

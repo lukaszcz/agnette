@@ -1,0 +1,58 @@
+# Trait methods behave like every other method on a type-variable receiver: bound method
+# values, leading-dot expressions, partial application, explicit type arguments and explicit
+# evidence, with the implicit trait entry first.
+trait Show[A]
+  def show(self) -> text
+  def tag(self, tag: text) -> text
+
+instance show-int: Show[int]
+  def show(self) = "i%{self}"
+  def tag(self, tag) = tag ++ "%{self}"
+
+instance show-text: Show[text]
+  def show(self) = "t" ++ self
+  def tag(self, tag) = tag ++ self
+
+def Show::paired[T]{Show[T]}(self, other: T) -> text = show(self) ++ "&" ++ show(other)
+
+def Show::bracket(self, left: text, right: text) -> text = left ++ show(self) ++ right
+
+def bound[A]{Show[A]}(x: A) -> text =
+  let f = x.bracket
+  f("(", ")")
+
+def leading-dot[A]{Show[A]}(xs: array[A]) -> array[text] = xs.map(.bracket("[", "]"))
+
+def partial[A]{Show[A]}(x: A) -> text =
+  let wrap = x.bracket("{", ?)
+  wrap("}")
+
+def explicit-types[A, B]{Show[A], Show[B]}(x: A, y: B) -> text = x.paired::[B](y)
+
+def explicit-evidence[A, B]{Show[A]}(x: A, y: B, d: Show[B]) -> text = x.paired::{_, d}(y)
+
+def explicit-both[A, B]{Show[A]}(x: A, y: B, d: Show[A], e: Show[B]) -> text =
+  x.paired::[B]::{d, e}(y)
+
+def bound-member[A]{Show[A]}(x: A) -> text =
+  let f = x.tag
+  f("#")
+
+def bound-evidence[A]{Show[A]}(x: A, d: Show[A]) -> text =
+  let f = x.tag::{d}
+  f("@")
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "bound" =>
+        print(bound(1))
+        print(bound-member("a"))
+        print(bound-evidence(2, show-int))
+    | mode == "leading-dot" =>
+        print(leading-dot([1, 2]))
+    | mode == "partial" => print(partial(3))
+    | mode == "explicit-type-arguments" => print(explicit-types(1, "b"))
+    | mode == "explicit-evidence" =>
+        print(explicit-evidence(1, "b", show-text))
+        print(explicit-both(1, 2, show-int, show-int))
+    | else => print("done")

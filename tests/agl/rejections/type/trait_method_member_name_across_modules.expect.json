@@ -1,0 +1,8 @@
+{
+  "module_roots": [
+    "program_modules/traits/trait_method_member_name"
+  ],
+  "diagnostic": {
+    "message_contains": ["conflicts", "member"]
+  }
+}

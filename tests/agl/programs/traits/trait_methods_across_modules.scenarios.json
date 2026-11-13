@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "derived_method_of_the_trait_module", "params": {"mode": "home-module"},
+     "module_roots": ["program_modules/traits/trait_methods"], "expect": {"stdout": "i1!\n"}},
+    {"name": "orphan_derived_method_through_a_re_export", "params": {"mode": "orphan-through-a-re-export"},
+     "module_roots": ["program_modules/traits/trait_methods"], "expect": {"stdout": "[i2]\n"}},
+    {"name": "self_member_of_a_reachable_trait", "params": {"mode": "self-member"},
+     "module_roots": ["program_modules/traits/trait_methods"], "expect": {"stdout": "i3\n"}},
+    {"name": "hiding_a_route_removes_the_rival", "params": {"mode": "hidden"},
+     "module_roots": ["program_modules/traits/trait_methods"], "expect": {"stdout": "i4!\n"}}
+  ]
+}

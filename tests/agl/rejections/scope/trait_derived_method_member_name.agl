@@ -1,0 +1,7 @@
+trait Show[A]
+  def show(self) -> text
+
+def Show::show(self, width: int) -> text = "x"
+
+program def main() -> unit =
+  print("unreachable")

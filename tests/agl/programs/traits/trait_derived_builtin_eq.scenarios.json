@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "derived_on_eq", "params": {"mode": "eq"},
+     "expect": {"stdout": "true\nfalse\ntrue\n"}},
+    {"name": "reached_through_a_supertrait_given", "params": {"mode": "supertrait-given"},
+     "expect": {"stdout": "true\nfalse\n"}},
+    {"name": "derived_on_hashable", "params": {"mode": "hashable"},
+     "expect": {"stdout": "7\n0\n"}}
+  ]
+}

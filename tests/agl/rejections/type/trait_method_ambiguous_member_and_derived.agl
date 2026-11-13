@@ -1,0 +1,12 @@
+trait Left[A]
+  def name(self) -> text
+
+trait Right[A]
+  def right(self) -> text
+
+def Right::name(self) -> text = "right"
+
+def both[A]{Left[A], Right[A]}(x: A) -> text = x.name()
+
+program def main() -> unit =
+  print("unreachable")
