@@ -65,9 +65,9 @@ def before_each_poll(before: Callable[[int], None]) -> Iterator[None]:
 
 @contextmanager
 def signal_handler(
-    number: signal.Signals, handler: Callable[[int, object], None]
+    number: signal.Signals, handler: Callable[[int, object], None] | signal.Handlers
 ) -> Iterator[None]:
-    """Install *handler* for *number* (main thread only) and restore the previous one."""
+    """Install *handler* (or a disposition) for *number* (main thread only); restore the old."""
     previous = signal.signal(number, handler)
     try:
         yield

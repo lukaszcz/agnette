@@ -7,7 +7,7 @@ caller's stack: every path ends in ``os._exit`` or a re-raised signal.
 A child delivers one framed record on a private pipe (tag, length, body), so a truncated
 record is detectable; a complete record wins over the exit status. A child closes its pipe
 only by exiting, so EOF is followed by a reaping. Waiting drains the pipes of all attached
-children, so a child blocked on a full pipe never stalls behind another wait. Every signal is
+children, so a child blocked on a full pipe never stalls behind another wait. Signals are
 held wherever a descriptor or child changes owner (the fork and attach, detach, the final kill)
 and throughout a wait but for its blocking calls (:func:`signal_wakeup`): an interrupt then
 propagates promptly, from a blocking call only, and never parts a read from its chunk or a
@@ -59,9 +59,9 @@ from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 from agnette.core.fs import write_all
 from agnette.core.process import kill_group
 from agnette.core.signals import (
-    ALL_SIGNALS,
     SignalMask,
     SignalWakeup,
+    handled_signals,
     held_signals,
     signal_wakeup,
 )
@@ -147,7 +147,7 @@ class ForkParticipant[S](ABC):
         """
 
     def parent(self, state: S) -> None:
-        """Run in the parent after a successful fork."""
+        """Run in the parent after a successful fork, with signals no longer held."""
 
     def child(self, state: S) -> None:
         """Run in the child right after the fork."""
@@ -249,7 +249,7 @@ def _group_exists(entry: _Entry) -> bool:
 
 
 def _close_pipe(entry: _Entry) -> None:
-    """Close *entry*'s pipe once; callers hold every signal, so no handler parts the steps."""
+    """Close *entry*'s pipe once; callers hold signals, so no handler parts the steps."""
     fd, entry.fd = entry.fd, -1
     if fd >= 0:
         os.close(fd)
@@ -335,7 +335,8 @@ class ProcessHost:
         Signals are held from the pipe's creation until the fork is consistent: in the parent
         until the child and its pipe are attached, in the child until its handlers are
         installed. A signal held in the parent then interrupts the fork, which kills the child.
-        Any failure aborts the prepared states once no child is left.
+        The ``parent`` hooks run after that, unheld. Any failure aborts the prepared states once
+        no child is left.
         """
         self._reap_detached()
         finish_prune()
@@ -348,12 +349,9 @@ class ProcessHost:
         ):
             for prepare in self._participants:
                 prepared.append(prepare(request))
-            with held_signals(ALL_SIGNALS) as previous:
-                pid, read_fd, write_fd = self._spawn()
-                if pid == 0:
-                    # Never returns: the restoring exit of ``held_signals`` is the parent's alone.
-                    self._run_child(child, prepared, read_fd, write_fd, previous)
-                return self._attach(pid, read_fd, write_fd, prepared, previous)
+            with self._forked(child, prepared) as info:
+                run_cleanup_steps([hooks.parent for hooks in prepared])
+            return info
 
     @staticmethod
     def _abort(prepared: list[_Prepared]) -> None:
@@ -373,38 +371,40 @@ class ProcessHost:
         except OSError as exc:
             raise ProcessHostError(f"cannot fork: {exc}") from exc
 
-    def _attach(
-        self,
-        pid: int,
-        read_fd: int,
-        write_fd: int,
-        prepared: Sequence[_Prepared],
-        previous: SignalMask,
-    ) -> ProcessInfo:
-        """In the parent after the fork: attach the child, run the ``parent`` hooks.
+    @contextmanager
+    def _forked(
+        self, child: Callable[[], ChildResult], prepared: list[_Prepared]
+    ) -> Iterator[ProcessInfo]:
+        """Fork and attach the child with signals held; the block runs with the mask restored.
 
-        Restores the signal mask last, so a held signal interrupts here. Any failure kills
-        the child's process group (:func:`kill_group`) and reaps it, as no caller holds its id;
-        an ``Exception`` is reported as a :class:`ProcessHostError`.
+        The child's handlers are held too, until it has installed them. The restore runs a held
+        handler here. A failure of the attach, the restore or the block kills the child's process
+        group (:func:`kill_group`) and reaps it, as no caller holds its id; an ``Exception`` is
+        reported as a :class:`ProcessHostError`. Generator-owned, so the kill survives a frame
+        that CPython unwinds without its handlers.
         """
-        entry = _Entry(uuid4().hex, pid, read_fd)
-        self._entries[entry.id] = entry
-        try:
-            os.close(write_fd)
+        with held_signals(handled_signals() | set(_TERMINATING)) as previous:
+            pid, read_fd, write_fd = self._spawn()
+            if pid == 0:
+                # Never returns: the restoring exit of ``held_signals`` is the parent's alone.
+                self._run_child(child, prepared, read_fd, write_fd, previous)
+            entry = _Entry(uuid4().hex, pid, read_fd)
+            self._entries[entry.id] = entry
             try:
-                os.setpgid(pid, pid)
-            except (ProcessLookupError, PermissionError):
-                # The child is gone or has moved on; it also sets its own group.
-                pass
-            run_cleanup_steps([hooks.parent for hooks in prepared])
-            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
-        except BaseException as exc:
-            with held_signals(ALL_SIGNALS):
-                self._destroy(entry)
-            if isinstance(exc, Exception):
-                raise ProcessHostError(f"cannot fork: {exc}") from exc
-            raise
-        return ProcessInfo(entry.id, pid)
+                os.close(write_fd)
+                try:
+                    os.setpgid(pid, pid)
+                except (ProcessLookupError, PermissionError):
+                    # The child is gone or has moved on; it also sets its own group.
+                    pass
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+                yield ProcessInfo(entry.id, pid)
+            except BaseException as exc:
+                with held_signals():
+                    self._destroy(entry)
+                if isinstance(exc, Exception):
+                    raise ProcessHostError(f"cannot fork: {exc}") from exc
+                raise
 
     def _destroy(self, entry: _Entry) -> None:
         """Kill *entry*'s child and its process group, reap it, and forget it."""
@@ -611,7 +611,7 @@ class ProcessHost:
         self._reap_detached()
         entry = self._entry(id)
         # Held, so that an interrupt cannot leave the child or its pipe unreleased.
-        with held_signals(ALL_SIGNALS):
+        with held_signals():
             if not entry.done:
                 self._detached.append(entry.pid)
             _close_pipe(entry)
@@ -720,9 +720,9 @@ class ProcessHost:
     def _kill(self, targets: Sequence[_Entry]) -> None:
         """SIGKILL pending groups and unreaped children, then reap the children.
 
-        Every signal is held: SIGKILL ends the wait, and a pending interrupt then propagates.
+        Signals are held: SIGKILL ends the wait, and a pending interrupt then propagates.
         """
-        with held_signals(ALL_SIGNALS):
+        with held_signals():
             for entry in targets:
                 _signal(entry)
             self._pump(self._all_done(targets))

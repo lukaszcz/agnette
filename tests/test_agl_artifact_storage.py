@@ -13,6 +13,7 @@ import pytest
 
 from agnette.agl import artifact_storage
 from agnette.agl.artifact_storage import artifact_entry, read_payload, write_payload
+from tests._signal_helpers import signal_handler
 
 _DAY = 24 * 60 * 60
 _OLD = 60 * _DAY
@@ -22,6 +23,7 @@ _OLD = 60 * _DAY
 def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     monkeypatch.setattr(artifact_storage, "_PRUNE_SCHEDULED", False)
+    monkeypatch.setattr(artifact_storage, "_PRUNE_THREAD", None)
     return tmp_path / "agm" / "agl"
 
 
@@ -184,16 +186,25 @@ def test_the_prune_takes_no_signal(cache: Path, monkeypatch: pytest.MonkeyPatch)
     real_scandir = os.scandir
 
     def scandir(path: Path) -> Iterator[os.DirEntry[str]]:
-        masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, []))
+        # Only the prune's: the main thread scans too, e.g. for the compiler digest's metadata.
+        if threading.current_thread() is not threading.main_thread():
+            masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, []))
         return real_scandir(path)
 
     monkeypatch.setattr(os, "scandir", scandir)
     held = signal.pthread_sigmask(signal.SIG_BLOCK, [])
-    _store(b"entry")
-    _settle()
+    with (
+        signal_handler(signal.SIGQUIT, signal.SIG_DFL),
+        signal_handler(signal.SIGTERM, lambda number, frame: None),
+        signal_handler(signal.SIGUSR1, lambda number, frame: None),
+    ):
+        _store(b"entry")
+        _settle()
 
     assert masks
     assert all({signal.SIGINT, signal.SIGTERM, signal.SIGUSR1} <= mask for mask in masks)
+    # A default disposition runs no Python code, so the prune need not hold it.
+    assert not any(signal.SIGQUIT in mask for mask in masks)
     assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == held
 
 
@@ -223,6 +234,8 @@ def test_failing_to_start_the_prune_leaves_the_write_intact(
     entry, identity = artifact_entry(b"entry", "ir")
     write_payload(entry, identity, b"payload")
     assert read_payload(entry, identity) == b"payload"
+    # A fork does not wait for a prune that never started.
+    _settle()
 
 
 def test_an_undeletable_entry_does_not_stop_the_prune(cache: Path) -> None:

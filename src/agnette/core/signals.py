@@ -3,8 +3,13 @@
 A handler that raises can skip cleanup: between any two bytecodes, and under ``sys.monitoring``
 (e.g. branch coverage) CPython even unwinds the frame of a branch whose callback ran the handler
 without running that frame's ``finally`` blocks or class ``__exit__``. Code that changes the
-owner of an OS resource therefore runs with every signal held, and cleanup that must survive a
+owner of an OS resource therefore runs with signals held, and cleanup that must survive a
 skipped frame is owned by a generator, which finalization still runs.
+
+Only the signals with a Python handler are held (:func:`handled_signals`): no Python code runs
+for the others, so holding them would add no atomicity and only take away the user's fallback
+(e.g. Ctrl-\\ or Ctrl-Z). A held section must not run foreign code or block (but on a SIGKILLed
+child), as no handler can interrupt it.
 """
 
 from __future__ import annotations
@@ -19,35 +24,62 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
-__all__ = ["ALL_SIGNALS", "SignalMask", "SignalWakeup", "held_signals", "signal_wakeup"]
+__all__ = [
+    "SignalMask",
+    "SignalWakeup",
+    "handled_signals",
+    "held_signals",
+    "signal_wakeup",
+    "start_signal_free",
+]
 
 SignalMask = set[int | signal.Signals]
 _DRAIN_CHUNK = 512
-ALL_SIGNALS = frozenset(signal.valid_signals())
+
+
+def handled_signals() -> SignalMask:
+    """The signals that now have a Python handler: the only ones whose delivery runs Python code.
+
+    A section holding them does not cover a handler installed inside it for another signal.
+    """
+    return {number for number in signal.valid_signals() if callable(signal.getsignal(number))}
 
 
 @contextmanager
-def held_signals(numbers: Iterable[signal.Signals]) -> Iterator[SignalMask]:
-    """Block *numbers* in the calling thread; yield the previous mask, restored on exit.
+def held_signals(numbers: Iterable[int] | None = None) -> Iterator[SignalMask]:
+    """Block *numbers* (default: :func:`handled_signals`) in the calling thread.
 
-    A blocked signal stays pending and is delivered when the mask is restored. Python runs
-    pending handlers as ``pthread_sigmask`` returns, so one may raise just after the block
-    or the restore; the mask is restored regardless.
+    Yields the previous mask, restored on exit. A blocked signal stays pending and is delivered
+    when the mask is restored. Python runs pending handlers as ``pthread_sigmask`` returns, so
+    one may raise just after the block or the restore; the mask is restored regardless.
     """
+    held = handled_signals() if numbers is None else numbers
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, [])
     try:
-        signal.pthread_sigmask(signal.SIG_BLOCK, numbers)
+        signal.pthread_sigmask(signal.SIG_BLOCK, held)
         yield previous
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
+def start_signal_free(thread: threading.Thread) -> None:
+    """Start *thread* with the handled signals held, so that it never takes one.
+
+    A signal the kernel delivers to another thread still runs its Python handler in the main
+    thread, even where that holds it. The caller's mask is restored after the start, which may
+    run a pending handler.
+    """
+    with held_signals():
+        thread.start()
+
+
 class SignalWakeup:
-    """A wait's signal discipline: every signal is held except inside :meth:`unheld` calls.
+    """A wait's signal discipline: the handled signals are held except inside :meth:`unheld`.
 
     A raising handler therefore raises only from a blocking call, and the rest of the wait
     (reads, reaping, releases) is atomic, as long as no other thread takes the signal (the mask
-    is per thread; Python runs every handler in the main thread).
+    is per thread; Python runs every handler in the main thread). The wait must therefore run
+    any blocking call or foreign code (callbacks, I/O that can stall) through :meth:`unheld`.
 
     Python runs signal handlers only between bytecodes, so a signal landing after the unhold
     but before ``poll`` enters the kernel would leave ``poll`` blocked, handler pending. The
@@ -60,9 +92,10 @@ class SignalWakeup:
     ``None`` and the poll behaves as without it. Made only by :func:`signal_wakeup`.
     """
 
-    def __init__(self, unheld: SignalMask) -> None:
+    def __init__(self, unheld: SignalMask, held: SignalMask) -> None:
         self.fd: int | None = None
         self._unheld = unheld
+        self._held = held
         self._write_fd = -1
         self._previous = -1
 
@@ -96,7 +129,7 @@ class SignalWakeup:
             signal.pthread_sigmask(signal.SIG_SETMASK, self._unheld)
             return call()
         finally:
-            signal.pthread_sigmask(signal.SIG_BLOCK, ALL_SIGNALS)
+            signal.pthread_sigmask(signal.SIG_BLOCK, self._held)
 
     def poll(self, poller: select.poll, deadline: float | None = None) -> list[int] | None:
         """Poll *poller* and the pipe until *deadline* (``time.monotonic``, ``None``: none).
@@ -147,14 +180,17 @@ class SignalWakeup:
 
 @contextmanager
 def signal_wakeup() -> Iterator[SignalWakeup]:
-    """Hold every signal for the block but inside its :class:`SignalWakeup`'s blocking calls.
+    """Hold the handled signals for the block but inside its :class:`SignalWakeup`'s ``unheld``.
 
-    The block's own code, the wakeup's release included, is atomic: no handler runs in it.
-    Nothing persists past the block, so enter it only after any ``os.fork``; a forked child
-    must enter its own. The wakeup pipe is installed in the main thread only.
+    The block's own code, the wakeup's release included, is atomic: no handler runs in it. The
+    block must not block or run foreign code (callbacks, writes that can stall) but through
+    ``unheld``, or no signal can interrupt it. Nothing persists past the block, so enter it only
+    after any ``os.fork``; a forked child must enter its own. The wakeup pipe is installed in
+    the main thread only.
     """
-    with held_signals(ALL_SIGNALS) as unheld:
-        wakeup = SignalWakeup(unheld)
+    held = handled_signals()
+    with held_signals(held) as unheld:
+        wakeup = SignalWakeup(unheld, held)
         if threading.current_thread() is threading.main_thread():
             wakeup._install()
         try:

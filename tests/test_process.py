@@ -78,7 +78,8 @@ def test_startup_interrupt_reaps_child_and_runs_cleanup(
                 options["stdin_text"] = "input"
             elif mode == "file":
                 options["stdout_to_file"] = True
-            elif mode == "foreground" and not boundary.startswith("reader"):
+            elif mode == "foreground" and boundary == "spawn":
+                # Only the spawn boundary exists without output threads.
                 options["isolate_process_group"] = True
                 run = run_foreground
             run(

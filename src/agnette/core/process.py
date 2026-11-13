@@ -22,6 +22,7 @@ from typing import IO, NoReturn, TextIO
 
 from agnette.core import dry_run
 from agnette.core.cleanup import cleanup_on_failure
+from agnette.core.signals import start_signal_free
 
 
 def _write_stream(stream: TextIO, data: str) -> None:
@@ -446,64 +447,54 @@ def _start_process_with_readers(
 
         stream_queue: queue.Queue[tuple[str, bytes | None]] = queue.Queue()
 
-        # Block SIGINT while the worker threads are created so they inherit a
-        # blocked signal mask.  A process-directed SIGINT (e.g. Ctrl-C) may be
-        # delivered to any thread that has it unblocked; if it lands on a reader
-        # thread, the main thread stays blocked in wait()/get() and the interrupt
-        # is effectively lost.  By blocking it in the workers, the kernel must
-        # deliver it to the main thread, which restores its own mask below.
-        previous_sigmask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
-        try:
-            if stdin_text is not None and process.stdin is not None:
-                stdin_pipe_ref = process.stdin
+        # The workers take no signal: one landing on a worker would leave the main thread
+        # blocked in wait()/get() until its handler next gets to run.
+        if stdin_text is not None and process.stdin is not None:
+            stdin_pipe_ref = process.stdin
 
-                def _write_stdin(data: bytes, pipe: IO[bytes]) -> None:
-                    try:
-                        with pipe:
-                            pipe.write(data)
-                    except BrokenPipeError:
-                        # Child exited before reading all stdin — normal outcome, not an error.
-                        pass
+            def _write_stdin(data: bytes, pipe: IO[bytes]) -> None:
+                try:
+                    with pipe:
+                        pipe.write(data)
+                except BrokenPipeError:
+                    # Child exited before reading all stdin — normal outcome, not an error.
+                    pass
 
-                stdin_writer = threading.Thread(
-                    target=_write_stdin,
-                    args=(stdin_text.encode(), stdin_pipe_ref),
-                    daemon=True,
-                )
-                stdin_writer.start()
+            stdin_writer = threading.Thread(
+                target=_write_stdin,
+                args=(stdin_text.encode(), stdin_pipe_ref),
+                daemon=True,
+            )
+            start_signal_free(stdin_writer)
 
-            stdout_stream = stdout_file if stdout_file is not None else process.stdout
-            if stdout_stream is not None:
-                reader = threading.Thread(
-                    target=partial(
-                        _read_file_chunks, stdout_stream, process, output_queue=stream_queue
-                    )
-                    if stdout_file is not None
-                    else partial(
-                        _read_pipe_chunks,
-                        stdout_stream,
-                        name="stdout",
-                        output_queue=stream_queue,
-                    ),
-                    daemon=True,
-                )
-                reader.start()
-                readers.append(reader)
+        stdout_stream = stdout_file if stdout_file is not None else process.stdout
+        if stdout_stream is not None:
+            reader = threading.Thread(
+                target=partial(_read_file_chunks, stdout_stream, process, output_queue=stream_queue)
+                if stdout_file is not None
+                else partial(
+                    _read_pipe_chunks,
+                    stdout_stream,
+                    name="stdout",
+                    output_queue=stream_queue,
+                ),
+                daemon=True,
+            )
+            start_signal_free(reader)
+            readers.append(reader)
 
-            if process.stderr is not None:
-                reader = threading.Thread(
-                    target=partial(
-                        _read_pipe_chunks,
-                        process.stderr,
-                        name="stderr",
-                        output_queue=stream_queue,
-                    ),
-                    daemon=True,
-                )
-                reader.start()
-                readers.append(reader)
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, previous_sigmask)
+        if process.stderr is not None:
+            reader = threading.Thread(
+                target=partial(
+                    _read_pipe_chunks,
+                    process.stderr,
+                    name="stderr",
+                    output_queue=stream_queue,
+                ),
+                daemon=True,
+            )
+            start_signal_free(reader)
+            readers.append(reader)
 
         return process, readers, stream_queue, stdin_writer
     except BaseException:

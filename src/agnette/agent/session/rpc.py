@@ -39,7 +39,7 @@ from agnette.agent.transport import (
 )
 from agnette.core.cleanup import cleanup_on_failure
 from agnette.core.process import CapturedOutput, deferred_interrupts, stop_process
-from agnette.core.signals import ALL_SIGNALS, SignalWakeup, held_signals, signal_wakeup
+from agnette.core.signals import SignalWakeup, held_signals, signal_wakeup
 from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError
 from agnette.sandbox.prepare import sandbox_run_for
 from agnette.sandbox.profile import profile_name
@@ -647,20 +647,34 @@ def _read_stdout(child: _RpcChild, stream: IO[bytes]) -> None:
         child.stdout_buffer.extend(chunk)
 
 
-def _read_stderr(child: _RpcChild, stream: IO[bytes]) -> bool:
-    """Move one chunk of stderr into the tail (and echo); false if none was pending."""
+def _read_stderr(child: _RpcChild, stream: IO[bytes]) -> str | None:
+    """Move one chunk of stderr into the tail; its text to echo, ``None`` if none was pending."""
     chunk = _read_chunk(stream)
     if chunk is None:
         child.close_stderr()
-    elif chunk:
-        _capture_stderr(child, chunk)
-    return bool(chunk)
+        return None
+    if not chunk:
+        return None
+    child.stderr.append(chunk)
+    return child.stderr_decoder.decode(chunk)
+
+
+def _echo_stderr(child: _RpcChild, text: str) -> None:
+    """Echo *text* while an ask is active; never with signals held, as the echo can block."""
+    callback = child.output_callback
+    if callback is not None and text:
+        try:
+            callback("stderr", text)
+        except OSError:
+            pass
 
 
 def _drain_stderr(child: _RpcChild) -> None:
-    """Move all pending stderr into the tail (and echo) without blocking."""
-    while (stream := child.stderr_stream) is not None and _read_stderr(child, stream):
-        pass
+    """Move all pending stderr into the tail and echo it, without blocking on the pipe."""
+    while (stream := child.stderr_stream) is not None and (
+        text := _read_stderr(child, stream)
+    ) is not None:
+        _echo_stderr(child, text)
 
 
 def _pump(
@@ -692,7 +706,10 @@ def _pump(
     ready = set(polled)
     # Any event, hangup and error included, is resolved by the read or write itself.
     if stderr is not None and stderr.fileno() in ready:
-        _read_stderr(child, stderr)
+        text = _read_stderr(child, stderr)
+        if text:
+            # Before the other pipes: an interrupt of the echo leaves no write unaccounted for.
+            wakeup.unheld(functools.partial(_echo_stderr, child, text))
     if stdout is not None and stdout.fileno() in ready:
         _read_stdout(child, stdout)
     if pending and stdin_fd in ready:
@@ -787,15 +804,15 @@ def _abandon_start(started: list[_RpcChild], prepared: PreparedSandboxCommand | 
 
 
 def _close_pipes(child: _RpcChild) -> None:
-    """Close all of *child*'s pipes, ignoring those already broken; every signal is held."""
-    with held_signals(ALL_SIGNALS):
+    """Close all of *child*'s pipes, ignoring those already broken; signals are held."""
+    with held_signals():
         for close in (child.stdin.close, child.close_stderr, child.close_stdout):
             with suppress(OSError):
                 close()
 
 
 def _terminate(child: _RpcChild) -> None:
-    """Stop *child*'s process, then release its sandbox and pipes with every signal held.
+    """Stop *child*'s process, then release its sandbox and pipes with signals held.
 
     The release runs even if the stop raises (e.g. a cleanup command whose binary is missing,
     or a second interrupt). Branch-free, so no monitoring callback can unwind it past the
@@ -804,7 +821,7 @@ def _terminate(child: _RpcChild) -> None:
     try:
         _stop(child)
     finally:
-        with held_signals(ALL_SIGNALS):
+        with held_signals():
             _release(child)
 
 
@@ -822,7 +839,11 @@ def _stop(child: _RpcChild) -> None:
 
 
 def _release(child: _RpcChild) -> None:
-    """Release the stopped *child*'s sandbox and pipes, keeping its last diagnostics."""
+    """Release the stopped *child*'s sandbox and pipes, keeping its last diagnostics.
+
+    They go to the tail only: an echo can block (a paused terminal), here with signals held.
+    """
+    child.output_callback = None
     try:
         if child.prepared is not None:
             child.prepared.close()
@@ -894,18 +915,6 @@ def _event_text_delta(event: dict[str, object]) -> str | None:
     if not isinstance(delta, str):
         raise _RpcProtocolError("Pi RPC text delta was not text")
     return delta
-
-
-def _capture_stderr(child: _RpcChild, chunk: bytes) -> None:
-    """Retain Pi diagnostics and echo decoded stderr while an ask is active."""
-    child.stderr.append(chunk)
-    text = child.stderr_decoder.decode(chunk)
-    callback = child.output_callback
-    if callback is not None and text:
-        try:
-            callback("stderr", text)
-        except OSError:
-            pass
 
 
 def _finish_stderr_delivery(child: _RpcChild) -> None:

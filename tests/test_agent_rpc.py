@@ -5,11 +5,13 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import threading
+from contextlib import suppress
 from decimal import Decimal
 from pathlib import Path
 from time import monotonic, sleep
@@ -404,6 +406,93 @@ def test_stderr_is_echoed_live_while_the_prompt_is_still_running(
 
     assert answer == "answer"
     assert output == [("stderr", "pi diagnostic\n")]
+
+
+def test_an_ask_whose_stderr_echo_blocks_is_still_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As an echo to a paused terminal: a signal must interrupt the blocked write."""
+    stub = RpcStub(
+        tmp_path,
+        monkeypatch,
+        {
+            "prompt": [
+                {"id": "$id", "type": "response", "command": "prompt", "success": True},
+                {"stderr": "pi diagnostic\n"},
+                {"gate": "never"},
+            ]
+        },
+    )
+    backend = open_backend()
+    pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(write_fd, False)
+    with suppress(BlockingIOError):
+        while True:
+            os.write(write_fd, bytes(65_536))
+    blocking = threading.Event()
+    main = threading.get_ident()
+
+    def interrupt_once_blocking() -> None:
+        blocking.wait(30)
+        signal.pthread_kill(main, signal.SIGINT)
+
+    sender = threading.Thread(target=interrupt_once_blocking)
+    unblocked: list[bool] = []
+
+    def echo(phase: str, text: str, **_metadata: object) -> None:
+        blocking.set()
+        # Waits for the full pipe to drain, as a write to it would; bounded, so a held
+        # signal fails the test instead of hanging it.
+        select.select([], [write_fd], [], 5)
+        unblocked.append(True)
+
+    sender.start()
+    try:
+        with signal_handler(signal.SIGINT, _interrupt), pytest.raises(KeyboardInterrupt):
+            backend.ask(SessionAskRequest("question", output_callback=echo))
+    finally:
+        blocking.set()
+        sender.join()
+        os.close(read_fd)
+        os.close(write_fd)
+        backend.close()
+
+    assert unblocked == []
+    assert_exited(pid)
+
+
+def test_closing_an_interrupted_ask_keeps_its_last_stderr_without_echoing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = RpcStub(
+        tmp_path,
+        monkeypatch,
+        {"prompt": [{"stderr": "last words\n"}, {"gate": "interrupt"}]},
+    )
+    backend = open_backend()
+    pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
+
+    def interrupted(_child: object) -> dict[str, object]:
+        # The stub has flushed its stderr: the close finds it in the pipe.
+        stub.wait_for_file("waiting-interrupt")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(backend, "_next_event", interrupted)
+    echoed: list[str] = []
+    child = backend._child
+    assert child is not None
+
+    def echo(phase: str, text: str, **_metadata: object) -> None:
+        echoed.append(text)
+
+    with pytest.raises(KeyboardInterrupt):
+        backend.ask(SessionAskRequest("question", output_callback=echo))
+
+    # The close runs with signals held, where an echo to a paused terminal could block for good.
+    assert echoed == []
+    assert child.stderr.data == b"last words\n"
+    assert_exited(pid)
 
 
 def test_events_buffered_while_idle_are_processed_by_the_next_operation(

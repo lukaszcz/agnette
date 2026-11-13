@@ -20,7 +20,7 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from agnette.core.signals import ALL_SIGNALS, held_signals
+from agnette.core.signals import start_signal_free
 
 _COMPILER_DIGEST: bytes | None = None
 _PRUNE_SCHEDULED = False
@@ -110,16 +110,16 @@ def _schedule_prune(directory: Path) -> None:
     thread = threading.Thread(
         target=_prune, args=(directory,), name=_PRUNE_THREAD_NAME, daemon=True
     )
-    # It inherits the held mask: signals reach only the main thread, so none bypasses a
-    # section that holds them there (see :mod:`agnette.core.signals`).
-    with suppress(RuntimeError), held_signals(ALL_SIGNALS):
-        thread.start()
-        _PRUNE_THREAD = thread
+    # Recorded first: an interrupt as the start returns must not leave it unawaited.
+    _PRUNE_THREAD = thread
+    with suppress(RuntimeError):
+        start_signal_free(thread)
 
 
 def finish_prune() -> None:
     """Wait until this process's background prune, if any, has ended (e.g. before a fork)."""
-    if _PRUNE_THREAD is not None:
+    # A thread that failed to start has no ident.
+    if _PRUNE_THREAD is not None and _PRUNE_THREAD.ident is not None:
         _PRUNE_THREAD.join()
 
 

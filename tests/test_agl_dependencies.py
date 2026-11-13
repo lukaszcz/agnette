@@ -343,8 +343,9 @@ def test_shared_leaves_sit_below_every_pass(leaf: str, allowed: tuple[str, ...])
     warning catalog its ``@allow``/``@exempts`` name sets are derived from, all
     pure data leaves, and nothing else; ``artifact_storage`` is the disk envelope
     every disk cache writes through and imports only the stdlib-only signal
-    primitives that keep its prune thread from taking signals; ``keywords`` names only the identifier grammar leaf its
-    plain-name predicate cross-checks; ``warnings`` is the static warning
+    primitives that keep its prune thread from taking signals; ``keywords``
+    names only the identifier grammar leaf its plain-name predicate
+    cross-checks; ``warnings`` is the static warning
     catalog and, like ``zones``, imports nothing under ``agnette``.
     """
     violations = [

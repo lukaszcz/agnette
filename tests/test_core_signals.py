@@ -15,7 +15,7 @@ from unittest import mock
 
 import pytest
 
-from agnette.core.signals import SignalWakeup, held_signals, signal_wakeup
+from agnette.core.signals import SignalWakeup, held_signals, signal_wakeup, start_signal_free
 from tests._proc_helpers import open_fd_count
 from tests._signal_helpers import monitoring, signal_handler, trip_signal_off_thread
 from tests._timeouts import fail_if_slow
@@ -149,6 +149,57 @@ def test_held_signals_stay_pending_until_the_mask_is_restored() -> None:
             assert seen == []
         assert seen == [_USR1]
         assert _USR1 not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+
+
+@contextmanager
+def _default_dispositions() -> Iterator[None]:
+    """SIGQUIT and SIGTSTP at their defaults, SIGUSR1 with a Python handler."""
+    with (
+        signal_handler(signal.SIGQUIT, signal.SIG_DFL),
+        signal_handler(signal.SIGTSTP, signal.SIG_DFL),
+        signal_handler(_USR1, lambda number, frame: None),
+    ):
+        yield
+
+
+def _assert_holds_only_handled(mask: set[signal.Signals]) -> None:
+    assert {signal.SIGINT, _USR1} <= mask
+    assert not {signal.SIGQUIT, signal.SIGTSTP} & mask
+
+
+def test_only_signals_with_a_python_handler_are_held() -> None:
+    """A default disposition runs no Python code: holding it only takes Ctrl-\\ or Ctrl-Z away."""
+    masks: list[set[signal.Signals]] = []
+
+    def record() -> None:
+        masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, []))
+
+    with _default_dispositions():
+        with held_signals():
+            record()
+        with signal_wakeup():
+            record()
+        # A wait inside a held section (e.g. for SIGKILLed children) takes no handled signal.
+        with held_signals(), signal_wakeup() as wakeup:
+            wakeup.unheld(record)
+
+    assert len(masks) == 3
+    for mask in masks:
+        _assert_holds_only_handled(mask)
+
+
+def test_a_signal_free_thread_takes_no_handled_signal() -> None:
+    masks: list[set[signal.Signals]] = []
+    with _default_dispositions():
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        thread = threading.Thread(
+            target=lambda: masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, []))
+        )
+        start_signal_free(thread)
+        thread.join()
+        assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == before
+
+    _assert_holds_only_handled(masks[0])
 
 
 @contextmanager

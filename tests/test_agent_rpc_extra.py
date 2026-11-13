@@ -688,9 +688,8 @@ def test_pi_output_helpers_handle_empty_and_closed_output_channels() -> None:
         raise BrokenPipeError
 
     child.output_callback = closed_channel
-    rpc._capture_stderr(child, b"diagnostic")
-
-    assert child.stderr.data == b"diagnostic"
+    # A closed echo channel is not a session failure.
+    rpc._echo_stderr(child, "diagnostic")
 
 
 class _Pipe:
@@ -961,27 +960,28 @@ def test_terminate_keeps_the_last_stderr_and_closes_both_streams(
     assert stdout_pipe.stream.closed and stderr_pipe.stream.closed
 
 
-def test_terminate_closes_the_streams_when_the_stderr_echo_is_interrupted(
+def test_terminate_keeps_the_final_stderr_unechoed_and_closes_the_streams(
     stdout_pipe: _Pipe, stderr_pipe: _Pipe
 ) -> None:
+    """The release holds signals, where an echo to a stalled terminal could block for good."""
+
     class Dead:
         stdin = cast(io.BufferedWriter, io.BytesIO())
 
         def poll(self) -> int:
             return 0
 
-    def interrupted(_phase: str, _text: str, **_metadata: object) -> None:
-        raise KeyboardInterrupt
-
+    echoed: list[str] = []
     child = _child(Dead())
     child.stdout_stream = stdout_pipe.stream
     child.stderr_stream = stderr_pipe.stream
-    child.output_callback = interrupted
+    child.output_callback = lambda _phase, text, **_metadata: echoed.append(text)
     stderr_pipe.write(b"final")
 
-    with pytest.raises(KeyboardInterrupt):
-        rpc._terminate(child)
+    rpc._terminate(child)
 
+    assert echoed == []
+    assert child.stderr.data == b"final"
     assert stdout_pipe.stream.closed and stderr_pipe.stream.closed
 
 

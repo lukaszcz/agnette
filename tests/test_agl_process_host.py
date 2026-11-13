@@ -1375,6 +1375,22 @@ def test_a_failing_parent_hook_runs_the_rest_and_kills_the_refused_child(
     assert report["next"] == ["D", "next"]
 
 
+def _parent_hook_mask(workdir: Path) -> list[bool]:
+    held: list[bool] = []
+
+    def record() -> None:
+        held.append(signal.SIGINT in signal.pthread_sigmask(signal.SIG_BLOCK, []))
+
+    with _host(_ParentHook(workdir / "log", "only", record)) as host:
+        host.outcome(host.fork(lambda: b"x", ()).id)
+    return held
+
+
+def test_parent_hooks_run_with_signals_unheld(tmp_path: Path) -> None:
+    """A hook may block or spawn: the user must be able to interrupt it."""
+    assert run_callable(_parent_hook_mask, tmp_path, timeout=RUN_TIMEOUT).value == [False]
+
+
 def _unexpected_setpgid_error(workdir: Path) -> dict[str, Any]:
     real = os.setpgid
 
