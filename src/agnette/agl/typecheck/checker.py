@@ -4608,8 +4608,9 @@ class _Checker:
             )
         with self._frame_direct_candidate_use(exprs=(node.callee,)):
             if not isinstance(callee_type, FunctionType):
+                # No builtin default is a function type: settling only clarifies the report.
                 raise AglTypeError(
-                    f"callee is not a function; got '{callee_type!r}'.",
+                    f"callee is not a function; got '{self._known_operand_type(callee_type)!r}'.",
                     span=node.callee.span,
                 )
             if len(node.args) != len(callee_type.params):
