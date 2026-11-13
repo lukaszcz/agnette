@@ -1068,11 +1068,14 @@ class EntryPipeline:
         )
         kind, name = self._ctx._classify(checked.resolved.program)
         value, value_type = self._ctx._echo_data_ir(orig_program, checked, captured)
+        with self._ctx.spelling_superseded_apart():
+            value_type_display = None if value_type is None else repr(value_type)
         return EntryResult(
             kind=kind,
             name=name,
             value=value,
             value_type=value_type,
+            value_type_display=value_type_display,
             diagnostics=[],
             warnings=warnings,
             error=None,

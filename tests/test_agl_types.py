@@ -18,13 +18,13 @@ Coverage:
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from agnette.agl.modules.ids import ENTRY_ID, ModuleId
+from agnette.agl.modules.ids import ENTRY_ID, ModuleId, NominalLabels
 from agnette.agl.semantics import types as types_module
-from agnette.agl.semantics.type_table import TypeDef, TypeTable, is_assignable_in
+from agnette.agl.semantics.type_table import TraitDef, TypeDef, TypeTable, is_assignable_in
 from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
@@ -56,7 +56,7 @@ from agnette.agl.semantics.types import (
     substitute,
 )
 from agnette.agl.typecheck.env import TypeEnvironment
-from tests._agl_helpers import eq_comparable
+from tests._agl_helpers import eq_comparable, next_decl_id
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
 # Comparability tests below only exercise scalar/agent/unit/function/typevar
@@ -1499,3 +1499,54 @@ def test_fresh_type_var_primes_a_name_until_it_is_free(
     taken: tuple[str, ...], expected: str
 ) -> None:
     assert fresh_type_var("T", taken) == expected
+
+
+def _record_def(name: str, field_name: str) -> TypeDef:
+    return TypeDef(
+        kind="record",
+        name=name,
+        module_id=ENTRY_ID,
+        fields=((field_name, IntType()),),
+        decl_node_id=next_decl_id(),
+    )
+
+
+def test_merging_tables_counts_each_declaration_once_in_its_generations() -> None:
+    first = _record_def("P", "x")
+    second = _record_def("P", "y")
+    older = TraitDef("D", ENTRY_ID, (), next_decl_id(), ("A",))
+    newer = TraitDef("D", ENTRY_ID, (), next_decl_id(), ("A",))
+    source = TypeTable()
+    source.register(first)
+    source.register_trait(older)
+    table = TypeTable()
+    table.merge_from(source)
+    table.merge_from(source)
+    # A declaration already held under another definition, then a successor of each name.
+    changed = TypeTable()
+    changed.register(replace(first, fields=(("z", IntType()),)))
+    changed.register(second)
+    changed.register_trait(older)
+    changed.register_trait(newer)
+    table.merge_from(changed)
+
+    assert table.spelling_labels(first.decl_node_id) == NominalLabels(name="#1")
+    assert table.spelling_labels(second.decl_node_id) == NominalLabels()
+    assert table.spelling_labels(older.decl_node_id) == NominalLabels(name="#1")
+    assert table.spelling_labels(newer.decl_node_id) == NominalLabels()
+
+
+def test_spelling_types_at_a_site_needs_a_speller_for_the_declarations_it_holds() -> None:
+    table = TypeTable()
+    declared = _record_def("P", "x")
+    table.register(declared)
+    unspelled = TypeEnvironment(type_table=table)
+    spelled = TypeEnvironment(type_table=table, type_speller=lambda key, node_id: f"at{node_id}")
+    host_reserved = RecordType("Reserved", decl_id=next_decl_id())
+
+    assert unspelled.spell_types_at([declared.handle()], 1) is None
+    assert spelled.spell_types_at([ArrayType(declared.handle()), host_reserved], 7) == {
+        declared.decl_node_id: "at7"
+    }
+    refusing = TypeEnvironment(type_table=table, type_speller=lambda key, node_id: None)
+    assert refusing.spell_types_at([declared.handle()], 1) is None

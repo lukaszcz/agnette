@@ -118,7 +118,6 @@ from agnette.agl.scope.symbols import (
     BuiltinKind,
     BuiltinMethodReceiver,
     BuiltinStaticKind,
-    CaseRegion,
     ConstructorRef,
     ContributionLayer,
     DeclarationKey,
@@ -134,6 +133,7 @@ from agnette.agl.scope.symbols import (
     ReceiverOwner,
     ScopeNode,
     ScopePath,
+    SiteRegion,
     SlotCandidate,
     SpacedQualifierError,
     TypeArgumentsError,
@@ -854,7 +854,7 @@ class _Resolver(ModuleSources):
         self._scope_qualified_spellings: set[int] = set()
         # The type parameters of the declarations enclosing the walk, and where each ``case`` is.
         self._type_params_in_scope: frozenset[str] = frozenset()
-        self._case_regions: dict[int, CaseRegion] = {}
+        self._site_regions: dict[int, SiteRegion] = {}
         # Each case branch creates one shared slot per pattern binding name.
         # The checker selects its final target after the branch is classified.
         self._pattern_slots: dict[int, PatternSlot] = {}
@@ -1067,7 +1067,7 @@ class _Resolver(ModuleSources):
                 key: tuple(refs) for key, refs in self._scoped_constructor_candidates.items()
             },
             fixities=fixities,
-            case_regions=dict(self._case_regions),
+            site_regions=dict(self._site_regions),
         )
 
     # ------------------------------------------------------------------
@@ -3645,6 +3645,7 @@ class _Resolver(ModuleSources):
         """
         callee = node.callee
         if isinstance(callee, VarRef):
+            self._record_site(node)
             self._resolve_callee(callee, node.node_id)
         elif isinstance(callee, FieldAccess):
             self._resolve_field_access(callee)
@@ -3719,10 +3720,14 @@ class _Resolver(ModuleSources):
             # Branch body: open a child scope if the body is a Block.
             self._resolve_expr_or_block(branch.body)
 
-    def _resolve_case(self, node: Case) -> None:
-        self._case_regions[node.node_id] = CaseRegion(
+    def _record_site(self, node: Case | Call) -> None:
+        """Record where *node* is written, for verifying spellings there."""
+        self._site_regions[node.node_id] = SiteRegion(
             self._named_scope_path(), self._type_params_in_scope, node.span
         )
+
+    def _resolve_case(self, node: Case) -> None:
+        self._record_site(node)
         self._resolve_expr(node.subject)
         for branch in node.branches:
             with self._child_scope(branch.node_id) as branch_scope:

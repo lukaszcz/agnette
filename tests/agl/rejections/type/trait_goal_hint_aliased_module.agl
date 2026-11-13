@@ -1,0 +1,3 @@
+import shapes as g
+
+def main() -> text = g::show(g::Circle(r = 1))

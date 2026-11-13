@@ -1014,7 +1014,10 @@ class ModuleSources(SourcesHost):
         anchor: QualifierAnchor | None = None,
         kind: LookupKind = LookupKind.CONSTRUCTOR,
     ) -> bool:
-        """Whether ``qualifier::member``, written at *span* in *site* as *kind*, selects *decl*."""
+        """Whether ``qualifier::member``, written at *span* in *site* as *kind*, selects *decl*.
+
+        In a type position it selects the type itself, else the constructor's declaration.
+        """
         found = lookup_qualified(
             self,
             self._probe_chain(qualifier, member, span, anchor=anchor),
@@ -1022,11 +1025,17 @@ class ModuleSources(SourcesHost):
             kind,
             span=span,
         )
-        return (
-            isinstance(found, QualifiedTarget)
-            and found.constructor is not None
-            and self.constructor_declaration(found.constructor) == decl
-        )
+        return self._selected_declaration(found, kind) == decl
+
+    def _selected_declaration(
+        self, found: QualifiedTarget | Misfit | AglError | None, kind: LookupKind
+    ) -> DeclarationKey | None:
+        """The declaration *found* selects: what it constructs, or in a type position, itself."""
+        if not isinstance(found, QualifiedTarget):
+            return None
+        if found.constructor is not None:
+            return self.constructor_declaration(found.constructor)
+        return found.key if kind is LookupKind.TYPE else None
 
     def spell_constructor(
         self,
@@ -1038,7 +1047,7 @@ class ModuleSources(SourcesHost):
         by_scrutinee: bool = False,
         kind: LookupKind = LookupKind.CONSTRUCTOR,
     ) -> str | None:
-        """Spell constructor *decl* by the shortest spelling that selects it where written.
+        """Spell constructor *decl* (in a type position, the type) by the shortest spelling.
 
         Written at *span* in *site* in a *kind* position, with *type_params* in scope there, which
         shadow a spelling's leading segment. Tried by fewest segments, then
@@ -1076,11 +1085,8 @@ class ModuleSources(SourcesHost):
                 self.constructor_declaration(candidate) == decl
                 for candidate in self.pattern_constructors(name, site)
             )
-        found = lookup_bare(self, name, site, kind, span=span)
         return (
-            isinstance(found, QualifiedTarget)
-            and found.constructor is not None
-            and self.constructor_declaration(found.constructor) == decl
+            self._selected_declaration(lookup_bare(self, name, site, kind, span=span), kind) == decl
         )
 
     def _spellings_reaching(self, decl: DeclarationKey) -> dict[_Spelling, None]:

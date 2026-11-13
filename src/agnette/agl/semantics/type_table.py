@@ -1201,8 +1201,8 @@ class TypeTable:
             del self._name_index[key]
         self._invalidate_cache_for(decl_id)
 
-    def is_current(self, typedef: TypeDef) -> bool:
-        """Return whether *typedef*'s identity is the one its name path currently resolves to.
+    def is_current(self, declaration: TypeDef | TraitDef) -> bool:
+        """Return whether *declaration*'s identity is the one its name path currently resolves to.
 
         Answers "does this identity currently bear its name path?" via the
         name index (see the class and module docstrings) rather than via
@@ -1212,39 +1212,30 @@ class TypeTable:
         what :meth:`get` resolves their shared name path to any more, so
         this returns ``False`` for both.
         """
-        key = typedef.declaration_key
-        return self._name_index.get(key) == typedef.decl_node_id
+        index = self._name_index if isinstance(declaration, TypeDef) else self._trait_name_index
+        return index.get(declaration.declaration_key) == declaration.decl_node_id
 
-    def supersession_label(self, decl_id: DeclId) -> str:
+    def _supersession_label(self, decl_id: DeclId) -> str:
         """Return ``#n`` for a declaration its name path no longer resolves to, else ``""``.
 
-        ``n`` counts the declarations registered under that path (of one kind: types or
+        ``n`` counts the declarations the session kept under that path (of one kind: types or
         traits), oldest first, so each earlier declaration of a redeclared name spells apart
-        from the current one and from the others. An identity this table does not declare
+        from the current one and from the others; one released after its entry failed
+        (:meth:`orphan`) counts for nothing. An identity this table does not declare
         (a host-reserved one) is never superseded.
         """
-        typedef = self._defs.get(decl_id)
-        if typedef is not None:
-            return self._generation_label(
-                self._name_index, self._type_generations, typedef.declaration_key, decl_id
-            )
-        trait = self._traits.get(decl_id)
-        if trait is not None:
-            return self._generation_label(
-                self._trait_name_index, self._trait_generations, trait.declaration_key, decl_id
-            )
-        return ""
-
-    @staticmethod
-    def _generation_label(
-        index: Mapping[DeclKey, DeclId],
-        generations: Mapping[DeclKey, list[DeclId]],
-        key: DeclKey,
-        decl_id: DeclId,
-    ) -> str:
-        if index.get(key) == decl_id:
+        declaration = self._defs.get(decl_id) or self._traits.get(decl_id)
+        if declaration is None or self.is_current(declaration):
             return ""
-        return f"#{generations[key].index(decl_id) + 1}"
+        generations = (
+            self._type_generations if isinstance(declaration, TypeDef) else self._trait_generations
+        )
+        kept = [
+            earlier
+            for earlier in generations[declaration.declaration_key]
+            if earlier == decl_id or earlier not in self._orphaned
+        ]
+        return f"#{kept.index(decl_id) + 1}"
 
     def spelling_labels(self, decl_id: DeclId) -> NominalLabels:
         """Return the labels marking declaration *decl_id* in a spelling.
@@ -1258,23 +1249,17 @@ class TypeTable:
             owner = (typedef.module_id, typedef.scope_path)
             for enum_def in self._enum_defs_owning_id(decl_id):
                 if (enum_def.module_id, (*enum_def.scope_path, enum_def.name)) == owner:
-                    return NominalLabels(owner=self.supersession_label(enum_def.decl_node_id))
-        return NominalLabels(name=self.supersession_label(decl_id))
+                    return NominalLabels(owner=self._supersession_label(enum_def.decl_node_id))
+        return NominalLabels(name=self._supersession_label(decl_id))
 
     def is_nameable(self, typ: Type) -> bool:
         """Return whether source can write *typ*: nothing in it is unknown or superseded."""
         for part in iter_type(typ):
             if isinstance(part, InferenceVarType):
                 return False
-            if isinstance(part, (RecordType, EnumType, ExceptionType)):
-                typedef = self._defs.get(part.decl_id)
-                if typedef is not None and not self.is_current(typedef):
-                    return False
-            elif isinstance(part, TraitType):
-                trait = self._traits.get(part.decl_id)
-                if trait is not None and self._trait_name_index.get(trait.declaration_key) != (
-                    trait.decl_node_id
-                ):
+            if isinstance(part, (RecordType, EnumType, ExceptionType, TraitType)):
+                declaration = self._defs.get(part.decl_id) or self._traits.get(part.decl_id)
+                if declaration is not None and not self.is_current(declaration):
                     return False
         return True
 

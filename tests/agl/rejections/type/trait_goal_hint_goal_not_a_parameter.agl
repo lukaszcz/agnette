@@ -1,0 +1,11 @@
+trait Convert[A, B]
+  def convert(self) -> B
+
+enum Shape = Circle(r: int) | Square(s: int)
+
+instance Convert[int, Shape]
+  def convert(self) = Circle(r = self)
+
+def f[A]{Convert[A, Shape::Circle]}(a: A) -> text = "x"
+
+def main() -> text = f(1)

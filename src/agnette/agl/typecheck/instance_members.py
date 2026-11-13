@@ -11,7 +11,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from agnette.agl.semantics.traits import inherited_members
-from agnette.agl.semantics.type_table import InstanceDef, TraitDef, TraitMember
+from agnette.agl.semantics.type_table import (
+    InstanceDef,
+    TraitDef,
+    TraitMember,
+    qualified_decl_name,
+)
 from agnette.agl.semantics.types import Type, TypeVarType, substitute
 from agnette.agl.syntax.nodes import FuncDef
 from agnette.agl.syntax.nodes import InstanceDef as InstanceBlock
@@ -57,7 +62,7 @@ def instance_member_signatures(
     if missing:
         raise AglTypeError(
             f"'{instance.display_name}' does not define the member(s) "
-            f"{', '.join(map(repr, missing))} of '{trait.name}': "
+            f"{', '.join(map(repr, missing))} of '{qualified_decl_name(trait)}': "
             "missing members have no default body.",
             span=block.span,
         )
@@ -70,10 +75,13 @@ def _extra_member_message(
     """Describe why *node* is no member the instance of *trait* may define."""
     if any(member.name == node.name for _, member in inherited_members(trait, env.type_table)):
         return (
-            f"'{node.name}' is a member of a supertrait of '{trait.name}'; "
+            f"'{node.name}' is a member of a supertrait of '{qualified_decl_name(trait)}'; "
             f"'{instance.display_name}' defines only the members of its own trait."
         )
-    return f"'{trait.name}' has no member '{node.name}' for '{instance.display_name}' to define."
+    return (
+        f"'{qualified_decl_name(trait)}' has no member '{node.name}' "
+        f"for '{instance.display_name}' to define."
+    )
 
 
 def _member_signature(

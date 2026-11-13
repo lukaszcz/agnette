@@ -37,6 +37,7 @@ from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, require_reserved_nominal_id
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
+from agnette.agl.scope.program import Speller
 from agnette.agl.scope.symbols import (
     BindingRef,
     ConstructorRef,
@@ -90,6 +91,7 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     UnitType,
     contains_inference_var,
+    iter_nominal_types,
 )
 from agnette.agl.syntax.nodes import Expr, Pattern, QualifierChain
 from agnette.agl.syntax.spans import SourceSpan
@@ -1132,6 +1134,8 @@ class TypeEnvironment:
       expression, caught exception and ``extends`` base, keyed by node id
       (see ``ModuleResolution.owner_declarations``). A named type resolves
       only through it; a bare name scope left unselected is a built-in.
+    - ``type_speller`` spells a type as written at a call of this module
+      (:meth:`spell_types_at`); absent, none can be.
 
     Every environment the checker or match compiler actually queries carries
     these fields. Absent program tables are empty: on the transient,
@@ -1152,6 +1156,7 @@ class TypeEnvironment:
         type_table: TypeTable | None = None,
         declared_seed: DeclaredHeaderSeed | None = None,
         owner_declarations: Mapping[int, TypeSelection] | None = None,
+        type_speller: Speller | None = None,
     ) -> None:
         # Shared nominal type-declaration table (dual-write target alongside
         # ``_types``): defaults to a fresh table seeded with built-in prelude
@@ -1209,6 +1214,7 @@ class TypeEnvironment:
         self._owner_declarations: Mapping[int, TypeSelection] = (
             {} if owner_declarations is None else owner_declarations
         )
+        self._type_speller = type_speller
         # Mutation journal, recording from begin_facts() until end_facts() takes
         # it; seal() leaves it in place, where no further mutator can reach it,
         # so own_facts() keeps answering from it. rewind_from,
@@ -1294,7 +1300,10 @@ class TypeEnvironment:
         Validates the environment when self-validation is enabled. Shared tables
         are not transitively frozen; callers must not mutate sealed own facts.
         No journaled mutator runs afterward, so :meth:`own_facts` stays final.
+        Checking is over, so the type speller, which pins scope data a persisted
+        environment must not carry, is released.
         """
+        self._type_speller = None
         if self_validation_enabled():
             self.assert_closed()
 
@@ -1722,6 +1731,25 @@ class TypeEnvironment:
             self.resolve_type_expr(arg, span=span, type_vars=type_vars) for arg in owner_expr.args
         )
         return self._resolve_applied_key(key, self._own_type_name(key), owner_expr.name, args, span)
+
+    def spell_types_at(self, types: Iterable[Type], node_id: int) -> dict[int, str] | None:
+        """Spell every nominal in *types* as call *node_id* writes it, by declaration identity.
+
+        ``None`` when the site cannot write one, or a part of one that source could not name.
+        """
+        if self._type_speller is None:
+            return None
+        spelled: dict[int, str] = {}
+        for typ in types:
+            for part in iter_nominal_types(typ):
+                typedef = self._type_table.get_by_id(part.decl_id)
+                if typedef is None:
+                    continue
+                spelling = self._type_speller(typedef.declaration_key, node_id)
+                if spelling is None:
+                    return None
+                spelled[part.decl_id] = spelling
+        return spelled
 
     def with_owner_declarations(self, entries: Mapping[int, TypeSelection]) -> "TypeEnvironment":
         """Return a read-only view of this environment with *entries* merged in.

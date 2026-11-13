@@ -101,6 +101,7 @@ def _result(
         name=name,
         value=value,
         value_type=value_type,
+        value_type_display=None if value_type is None else repr(value_type),
         diagnostics=diagnostics if diagnostics is not None else [],
         warnings=warnings if warnings is not None else [],
         error=error,
@@ -466,9 +467,7 @@ class TestSetOptions:
 
 class TestRenderHelpers:
     def test_format_typed_value(self) -> None:
-        line = render_mod.format_typed_value(
-            "x", IntType(), IntValue(Decimal(5)), _EMPTY_DESCRIPTORS
-        )
+        line = render_mod.format_typed_value("x", "int", IntValue(Decimal(5)), _EMPTY_DESCRIPTORS)
         assert line == "x : int = 5"
 
     def test_binding_echo_matches_format_helper(self) -> None:
@@ -476,12 +475,10 @@ class TestRenderHelpers:
         value = TextValue("hi")
         result = _result(kind="binding", name="g", value=value, value_type=TextType())
         echoed = render_mod.render_entry_result(result, echo=True)
-        assert echoed == render_mod.format_typed_value("g", TextType(), value, _EMPTY_DESCRIPTORS)
+        assert echoed == render_mod.format_typed_value("g", "text", value, _EMPTY_DESCRIPTORS)
 
     def test_format_typed_value_without_name(self) -> None:
-        line = render_mod.format_typed_value(
-            None, IntType(), IntValue(Decimal(5)), _EMPTY_DESCRIPTORS
-        )
+        line = render_mod.format_typed_value(None, "int", IntValue(Decimal(5)), _EMPTY_DESCRIPTORS)
         assert line == ": int = 5"
 
     def test_unnamed_binding_echo_matches_format_helper(self) -> None:
@@ -489,7 +486,7 @@ class TestRenderHelpers:
         value = TextValue("hi")
         result = _result(kind="binding", name=None, value=value, value_type=TextType())
         echoed = render_mod.render_entry_result(result, echo=True)
-        assert echoed == render_mod.format_typed_value(None, TextType(), value, _EMPTY_DESCRIPTORS)
+        assert echoed == render_mod.format_typed_value(None, "text", value, _EMPTY_DESCRIPTORS)
 
 
 # ---------------------------------------------------------------------------

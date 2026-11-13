@@ -65,6 +65,7 @@ from agnette.agl.semantics.type_table import (
     TraitDef,
     TypeDef,
     TypeTable,
+    qualified_decl_name,
 )
 from agnette.agl.semantics.types import (
     BUILTIN_ALIAS_TARGETS,
@@ -210,8 +211,8 @@ def reject_supertrait_cycle(table: TypeTable, spans: Mapping[DeclId, SourceSpan]
     if cyclic:
         first = cyclic[0]
         raise AglTypeError(
-            f"Trait '{first.name}' is on a supertrait cycle "
-            f"({', '.join(trait.name for trait in cyclic)}).",
+            f"Trait '{qualified_decl_name(first)}' is on a supertrait cycle "
+            f"({', '.join(qualified_decl_name(trait) for trait in cyclic)}).",
             span=spans[first.decl_node_id],
         )
 

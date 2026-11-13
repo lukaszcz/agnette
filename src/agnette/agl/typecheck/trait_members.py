@@ -13,6 +13,7 @@ from agnette.agl.semantics.type_table import (
     TraitDef,
     TraitMember,
     TypeTable,
+    qualified_decl_name,
 )
 from agnette.agl.semantics.types import (
     FunctionType,
@@ -100,14 +101,14 @@ def reject_member_name_clashes(mid: ModuleId, trait: TraitDeclaration, table: Ty
         earlier = declaring.setdefault(member.name, application)
         if earlier != application:
             raise AglTypeError(
-                f"Trait '{trait.name}' inherits member '{member.name}' from both "
+                f"Trait '{qualified_decl_name(shell)}' inherits member '{member.name}' from both "
                 f"'{earlier!r}' and '{application!r}'.",
                 span=trait.span,
             )
     for node in trait.members:
         if node.name in declaring:
             raise AglTypeError(
-                f"Member '{node.name}' of trait '{trait.name}' is already declared "
+                f"Member '{node.name}' of trait '{qualified_decl_name(shell)}' is already declared "
                 f"by its supertrait '{declaring[node.name]!r}'.",
                 span=node.span,
             )

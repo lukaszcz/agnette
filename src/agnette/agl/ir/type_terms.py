@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import assert_never
 
 from agnette.agl.ir.ids import NominalId
-from agnette.agl.modules.ids import ModuleId
+from agnette.agl.modules.ids import ModuleId, spell_declaration
 from agnette.agl.zones import ParamZone
 
 __all__ = [
@@ -169,10 +169,8 @@ class NominalDisplay:
 
     @property
     def qualified_name(self) -> str:
-        """The scoped name, module-qualified unless ``bare``."""
-        if self.bare:
-            return self.scoped_name
-        return f"{self.module_id.path_str()}::{self.scoped_name}"
+        """The scoped name, module-qualified unless ``bare`` (:func:`spell_declaration`)."""
+        return spell_declaration(self.module_id, (*self.scope_path, self.name), bare=self.bare)
 
 
 @dataclass(frozen=True, slots=True)

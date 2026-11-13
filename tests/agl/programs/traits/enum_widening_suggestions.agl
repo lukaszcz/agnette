@@ -1,7 +1,9 @@
 # The explicit type arguments a failed trait goal suggests do type-check: the enum replaces the
-# member record at its parameter, every other argument is listed in parameter order, and a
-# qualified callee keeps its qualifier.
+# member record at its parameter, every other argument is listed in parameter order, a
+# qualified callee keeps its qualifier, and each type is spelled the way its call site writes it.
+import lib
 import shapes
+import shapes as g
 
 trait Describe[A]
   def describe(self) -> text
@@ -25,3 +27,6 @@ program def main() -> unit =
   print(pair::[int, Shape](1, Circle(r = 1)))
   print(widen::[Shape, int](1, Circle(r = 2)))
   print(shapes::show::[shapes::Shape](shapes::Circle(r = 3)))
+  print(g::show::[g::Shape](g::Circle(r = 4)))
+  print(lib::circle-text())
+  print(pair::[Option::Some[int], Shape](Some(1), Circle(r = 5)))

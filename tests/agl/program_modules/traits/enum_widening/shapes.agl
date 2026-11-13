@@ -7,3 +7,12 @@ instance Describe[Shape]
   def describe(self) = "shape"
 
 def show[A]{Describe[A]}(a: A) -> text = a.describe()
+
+def circle() -> Shape::Circle = Circle(r = 1)
+
+record Token
+  id: int
+
+def pair[B, A]{Describe[A]}(b: B, a: A) -> text = a.describe()
+
+def token() -> Token = Token(id = 1)

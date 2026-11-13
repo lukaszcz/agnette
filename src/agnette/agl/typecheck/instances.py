@@ -48,7 +48,7 @@ def instance_header(env: TypeEnvironment, mid: ModuleId, item: InstanceDeclarati
     builtin = env.type_table.builtin_trait_kind(head)
     if builtin is not None:
         raise AglTypeError(
-            f"'{head.name}' is a builtin trait and has no user instances (in '{name}').",
+            f"'{head!r}' is a builtin trait and has no user instances (in '{name}').",
             span=item.head.span,
         )
     absent = next((p for p in item.type_params if p not in free_type_vars(head)), None)

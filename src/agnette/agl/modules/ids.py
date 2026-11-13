@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import NamedTuple
 
 # Regex for a valid identifier segment: must start with letter or underscore,
@@ -200,7 +201,7 @@ class _DiagnosticSpelling:
 
     __slots__ = ("labels_of",)
 
-    def __init__(self, labels_of: Callable[[int], NominalLabels] | None) -> None:
+    def __init__(self, labels_of: Callable[[int], NominalLabels]) -> None:
         self.labels_of = labels_of
 
 
@@ -247,10 +248,30 @@ def plain_spelling() -> Iterator[None]:
         _SPELLING.reset(token)
 
 
+_SITE_SPELLINGS: ContextVar[Mapping[int, str]] = ContextVar(
+    "agl_site_spellings", default=MappingProxyType({})
+)
+
+
+@contextmanager
+def site_spellings(spelled: Mapping[int, str]) -> Iterator[None]:
+    """Spell the declarations *spelled* (by identity) as given while active.
+
+    A suggestion for source to write spells a declaration the way its site can
+    (:meth:`~agnette.agl.typecheck.env.TypeEnvironment.spell_types_at`) instead of by
+    the diagnostic spelling.
+    """
+    token = _SITE_SPELLINGS.set(spelled)
+    try:
+        yield
+    finally:
+        _SITE_SPELLINGS.reset(token)
+
+
 def _labelled(path: Sequence[str], decl_id: int | None) -> Sequence[str]:
     """Return *path* with the active labels of declaration *decl_id* appended to its segments."""
     active = _SPELLING.get()
-    if decl_id is None or active is None or active.labels_of is None:
+    if decl_id is None or active is None:
         return path
     labels = active.labels_of(decl_id)
     if labels == NominalLabels():
@@ -285,6 +306,8 @@ def spell_declaration(
     A nominal declaration passes its *decl_id*: while a labelling is installed
     (:func:`diagnostic_spelling`), a superseded one is marked in the spelling.
     """
+    if decl_id is not None and decl_id in (site := _SITE_SPELLINGS.get()):
+        return site[decl_id]
     scoped = spell_scope_path(_labelled(path, decl_id))
     if module_id.is_reserved or bare or (reader is not None and module_id == reader.module):
         return scoped

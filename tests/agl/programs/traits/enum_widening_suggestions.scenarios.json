@@ -1,6 +1,6 @@
 {
   "scenarios": [
     {"name": "suggested_explicit_instantiations_run", "module_roots": ["program_modules/traits/enum_widening"],
-     "expect": {"stdout": "local shape\nShape::Circle(r = 1)\nshape\n"}}
+     "expect": {"stdout": "local shape\nShape::Circle(r = 1)\nshape\nshape\nlib shape\nlocal shape\n"}}
   ]
 }

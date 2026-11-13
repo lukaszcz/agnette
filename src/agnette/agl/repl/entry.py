@@ -69,6 +69,9 @@ class EntryResult:
         failures, which never evaluate.
     ``value_type``
         The static type of the echoed value; ``None`` when not applicable.
+    ``value_type_display``
+        ``value_type`` spelled as the session spells it, superseded declarations
+        apart (``P#1``); set on a successful evaluated entry whose type is known.
     ``type_display``
         Pre-rendered type-focused display text for REPL-only type entries that
         are definitions rather than concrete semantic ``Type`` instances (for
@@ -123,6 +126,7 @@ class EntryResult:
     installed: tuple[str, ...] = ()
     quote_strings: bool = True
     type_display: str | None = None
+    value_type_display: str | None = None
     type_table: "TypeTable | None" = None
     descriptors: "ValueDescriptors | None" = None
     failure: "AglError | None" = None

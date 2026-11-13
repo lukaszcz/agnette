@@ -98,7 +98,7 @@ from agnette.agl.artifact_cache import (
 )
 from agnette.agl.diagnostics import AglError, CycleAlias, Diagnostic, alias_cycle_error
 from agnette.agl.modules.ids import ModuleId, rebind_diagnostic_spelling
-from agnette.agl.scope.program import ResolvedProgram
+from agnette.agl.scope.program import ResolvedProgram, Speller
 from agnette.agl.scope.symbols import (
     RESERVED_BUILTIN_TYPE_NAMES,
     DeclarationKey,
@@ -1080,6 +1080,7 @@ def _prepare_module_environment(
     module_seeds: _ModuleTypeSeeds,
     declared_func_sig_table: dict[int, FunctionSignatureRecord],
     type_table: TypeTable,
+    type_speller: Speller,
     entry_seed_env: TypeEnvironment | None = None,
     declared_seed: DeclaredHeaderSeed | None = None,
     retired_member_scopes: frozenset[ScopePath] = frozenset(),
@@ -1120,6 +1121,7 @@ def _prepare_module_environment(
         type_table=type_table,
         declared_seed=declared_seed,
         owner_declarations=resolved.owner_declarations,
+        type_speller=type_speller,
     )
 
     # Seed from the REPL session type env first (for the entry module in REPL
@@ -1362,6 +1364,7 @@ def _prepare_program(
             module_seeds,
             declared_func_sig_table,
             shared_type_table,
+            resolved.type_speller(mid),
             entry_seed_env=entry_seed_env if mid == resolved.entry_id else None,
             declared_seed=(
                 None if entry_seed_env is not None and mid == resolved.entry_id else declared_seed

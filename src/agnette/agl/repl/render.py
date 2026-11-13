@@ -61,9 +61,12 @@ def _render_value_or_cyclic_message(
 
 
 def format_typed_value(
-    name: "str | None", value_type: "Type", value: "Value", descriptors: "ValueDescriptors"
+    name: "str | None", type_text: str, value: "Value", descriptors: "ValueDescriptors"
 ) -> str:
     """Format a ``name : Type = value`` line, or ``: Type = value`` when unnamed.
+
+    *type_text* is the static type as the session spells it (``EntryResult.value_type_display``);
+    the value renders as runtime data, never labelled.
 
     This is the single source of truth for the binding/value display shared by
     the entry-echo path (:func:`_render_echo`) and the ``:bindings``
@@ -73,7 +76,7 @@ def format_typed_value(
     """
     prefix = f"{name} :" if name is not None else ":"
     rendered = _render_value_or_cyclic_message(value, descriptors, quote_strings=True)
-    return f"{prefix} {value_type!r} = {rendered}"
+    return f"{prefix} {type_text} = {rendered}"
 
 
 def _is_unit_entry(result: "EntryResult") -> bool:
@@ -159,7 +162,7 @@ def _render_echo(result: "EntryResult") -> str | None:
         # display is shared with ``:bindings``.
         return format_typed_value(
             result.name,
-            cast("Type", result.value_type),
+            cast("str", result.value_type_display),
             cast("Value", result.value),
             cast("ValueDescriptors", result.descriptors),
         )

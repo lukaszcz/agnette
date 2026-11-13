@@ -1282,7 +1282,8 @@ def spells_bare(module_id: ModuleId, name: str) -> bool:
     declaration, and a named module the host happened to select as the entry —
     still qualifies, matching how a reader would write it.
 
-    Shared by :func:`spell_nominal`.
+    Shared by :func:`spell_nominal` and the schema display
+    (:func:`agnette.agl.type_schema._display`), which spell a nominal the same way.
     """
     return (
         module_id.is_entry

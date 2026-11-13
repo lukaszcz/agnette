@@ -1135,10 +1135,10 @@ class BuiltinCallChecker:
                 )
                 if nominal.decl_id != selected_id:
                     raise AglTypeError(
-                        f"{contract_type.name}'s field '{field_name}' is typed "
+                        f"{contract_type!r}'s field '{field_name}' is typed "
                         f"'{field_type!r}', which does not name the selected "
                         f"'{nominal.name}' builtin declaration. "
-                        f"{contract_type.name} is produced directly by the host, which "
+                        f"{contract_type!r} is produced directly by the host, which "
                         f"fills '{field_name}' with the selected '{nominal.name}' identity, "
                         "so this contract cannot be used here.",
                         span=span,

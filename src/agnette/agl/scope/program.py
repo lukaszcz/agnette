@@ -70,6 +70,7 @@ from agnette.agl.scope.imports import (
     validate_import_items,
 )
 from agnette.agl.scope.instance_keys import declaration_name
+from agnette.agl.scope.lookup import LookupKind
 from agnette.agl.scope.resolver import _Resolver, reject_declaring_beneath_retained
 from agnette.agl.scope.sources import ModuleSources, ResolvedSources
 from agnette.agl.scope.symbols import (
@@ -202,6 +203,10 @@ class ResolvedModule:
     source: Program
 
 
+type Speller = Callable[[DeclarationKey, int], str | None]
+"""Spells a declaration as written at a site, named by its node id; ``None`` where none does."""
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedProgram:
     """Output of :func:`resolve_program`.
@@ -235,24 +240,35 @@ class ResolvedProgram:
     sources: Callable[[ModuleId], ModuleSources] = field(repr=False, compare=False)
     retired_member_scopes: frozenset[ScopePath] = frozenset()
 
-    def speller(self, module_id: ModuleId) -> Callable[[DeclarationKey, int], str | None]:
+    def speller(self, module_id: ModuleId) -> Speller:
         """Return the speller of constructors as written in *module_id*'s ``case`` expressions.
 
         Spelled by what the real lookup accepts there
         (:meth:`~agnette.agl.scope.sources.ModuleSources.spell_constructor`); the
         ``case`` is named by its node id.
         """
-        sources = self.sources(module_id)
-        regions = self.modules[module_id].resolved.case_regions
+        return self._speller(module_id, LookupKind.CONSTRUCTOR)
 
-        def spell(constructor: DeclarationKey, case_node_id: int) -> str | None:
-            region = regions[case_node_id]
+    def type_speller(self, module_id: ModuleId) -> Speller:
+        """Return the speller of types as written in *module_id* at a call, named by its node id.
+
+        Like :meth:`speller`, verified against the real type lookup at the call.
+        """
+        return self._speller(module_id, LookupKind.TYPE)
+
+    def _speller(self, module_id: ModuleId, kind: LookupKind) -> Speller:
+        sources = self.sources(module_id)
+        regions = self.modules[module_id].resolved.site_regions
+
+        def spell(declaration: DeclarationKey, node_id: int) -> str | None:
+            region = regions[node_id]
             return sources.spell_constructor(
-                constructor,
+                declaration,
                 region.scope_path,
                 region.span,
                 type_params=region.type_params,
-                by_scrutinee=True,
+                by_scrutinee=kind is LookupKind.CONSTRUCTOR,
+                kind=kind,
             )
 
         return spell

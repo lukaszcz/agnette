@@ -626,6 +626,7 @@ def test_static_rejection(program: Path) -> None:
         diagnostics = [d for d in diagnostics if d.warning_name == expect["warning"]]
         assert diagnostics, f"no diagnostic denies {expect['warning']!r}"
     needles = expect.get("message_contains", [])
+    excluded = expect.get("message_excludes", [])
     if "line" in expect:
         candidates = [diagnostic for diagnostic in diagnostics if diagnostic.line == expect["line"]]
         message_groups = [needles]
@@ -637,6 +638,7 @@ def test_static_rejection(program: Path) -> None:
     for group in message_groups:
         assert any(
             all(needle.lower() in diagnostic.message.lower() for needle in group)
+            and not any(text.lower() in diagnostic.message.lower() for text in excluded)
             for diagnostic in candidates
         ), f"no single diagnostic matches {group!r} at {expect!r}; diagnostics: {diagnostics!r}"
 

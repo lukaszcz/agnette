@@ -184,7 +184,9 @@ def _handle_bindings(arg: str, ctx: MetaContext) -> MetaOutcome:
         return MetaOutcome(text="No bindings.")
     descriptors = ctx.session.descriptors()
     with ctx.session.spelling_superseded_apart():
-        lines = [format_typed_value(name, typ, value, descriptors) for name, typ, value in bindings]
+        lines = [
+            format_typed_value(name, repr(typ), value, descriptors) for name, typ, value in bindings
+        ]
     return MetaOutcome(text="\n".join(lines))
 
 

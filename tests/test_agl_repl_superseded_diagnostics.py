@@ -6,10 +6,17 @@ import pytest
 
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID
 from agnette.agl.modules.ids import NominalLabels, diagnostic_spelling, rebind_diagnostic_spelling
-from agnette.agl.repl import ReplSession
+from agnette.agl.repl import ReplSession, meta
+from agnette.agl.repl.render import render_entry_result
 from agnette.agl.semantics.traits import NO_GIVENS, owning_enum_widenings
 from agnette.agl.semantics.type_table import qualified_decl_name
-from agnette.agl.semantics.types import RecordType, runtime_label
+from agnette.agl.semantics.types import (
+    ArrayType,
+    InferenceVarType,
+    IntType,
+    RecordType,
+    runtime_label,
+)
 from tests.test_agl_repl_session import open_session
 
 # Per kind: the declaration, a definition typed by it, then a use of that definition that
@@ -66,6 +73,19 @@ def test_each_superseded_generation_is_spelled_distinctly() -> None:
     assert "P#2" in second
 
 
+def test_generations_count_the_declarations_the_session_kept() -> None:
+    session = open_session()
+    _run(session, "record P\n  x: int", "let v = P(x = 1)")
+    # Fails at run time before the declaration of P takes effect: it is released, never kept.
+    assert not session.eval_entry("let bad: int = [1][5]\nrecord P\n  y: int").ok
+    _run(session, "record P\n  z: int", "let w = P(z = 1)", "record P\n  q: int")
+
+    listing = meta.dispatch_meta(":bindings", meta.MetaContext(session=session)).text
+
+    assert "v : P#1" in listing
+    assert "w : P#2" in listing
+
+
 def test_a_declaration_is_spelled_plainly_when_nothing_supersedes_it() -> None:
     session = open_session()
     for entry in ("record P\n  x: int", "def make() -> P = P(x = 1)"):
@@ -104,6 +124,42 @@ def test_a_binding_of_a_superseded_type_is_described_apart() -> None:
 
     assert description is not None
     assert "P#1" in description
+
+
+def test_a_missing_member_of_a_superseded_record_spells_it_apart() -> None:
+    session = open_session()
+    _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")
+
+    assert "P#1" in _error(session, "v.y")
+
+
+def test_a_with_update_of_a_superseded_record_spells_it_apart() -> None:
+    session = open_session()
+    _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")
+
+    assert "P#1" in _error(session, "v with y = 2")
+
+
+def test_the_echo_of_a_binding_of_a_superseded_type_labels_its_type() -> None:
+    session = open_session()
+    _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")
+
+    result = session.eval_entry("let w = v")
+    echo = render_entry_result(result, echo=True)
+
+    assert echo is not None
+    assert "w : P#1 =" in echo
+    assert "P#1" not in echo.split("=", 1)[1]
+
+
+def test_the_echo_of_a_binding_of_a_current_type_is_plain() -> None:
+    session = open_session()
+    _run(session, "record P\n  x: int")
+
+    echo = render_entry_result(session.eval_entry("let w = P(x = 1)"), echo=True)
+
+    assert echo is not None
+    assert "#" not in echo
 
 
 def test_a_member_record_labels_its_superseded_owner() -> None:
@@ -202,7 +258,6 @@ def test_rebinding_without_an_active_labelling_changes_nothing() -> None:
 def test_a_declaration_the_table_does_not_hold_is_never_superseded() -> None:
     table = open_session()._type_env.type_table
 
-    assert table.supersession_label(NO_DECL_ID) == ""
     assert table.spelling_labels(NO_DECL_ID) == NominalLabels()
 
 
@@ -260,3 +315,10 @@ def test_no_widening_is_offered_for_an_enum_instantiated_at_a_superseded_type() 
     )
 
     assert _widenings(session, "h") == ()
+
+
+def test_a_type_with_an_unknown_part_is_not_nameable() -> None:
+    table = open_session()._type_env.type_table
+
+    assert not table.is_nameable(ArrayType(InferenceVarType()))
+    assert table.is_nameable(ArrayType(IntType()))

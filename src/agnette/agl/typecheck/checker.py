@@ -51,6 +51,7 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Literal, Protocol, assert_never, cast
 from weakref import proxy
 
@@ -68,6 +69,7 @@ from agnette.agl.modules.ids import (
     ModuleId,
     Reader,
     is_std_config_root,
+    site_spellings,
     spell_declaration,
 )
 from agnette.agl.scope.symbols import (
@@ -370,7 +372,7 @@ def _no_member(obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
     if isinstance(obj_type, TypeVarType):
         return _no_type_var_members(obj_type, "fields or methods", span)
     if isinstance(obj_type, (RecordType, EnumType, ExceptionType)):
-        subject = f"{obj_type.kind.capitalize()} '{obj_type.name}'"
+        subject = f"{obj_type.kind.capitalize()} '{obj_type!r}'"
     elif isinstance(obj_type, TraitType):
         subject = f"Trait value '{obj_type!r}'"
     else:
@@ -567,12 +569,11 @@ def _enum_widening_hint(
     if not (isinstance(parameter, TypeVarType) and parameter.name in dict(callee.bindings)):
         return ""
     advice = f"instantiate '{parameter.name}' at '{enum!r}'"
-    if all(
-        table.is_nameable(argument) for name, argument in callee.bindings if name != parameter.name
-    ):
-        arguments = ", ".join(
-            repr(enum if name == parameter.name else argument) for name, argument in callee.bindings
-        )
+    types = tuple(enum if name == parameter.name else arg for name, arg in callee.bindings)
+    spelled = callee.spell_types(types)
+    if spelled is not None and all(table.is_nameable(typ) for typ in types):
+        with site_spellings(spelled):
+            arguments = ", ".join(repr(typ) for typ in types)
         advice = f"pass the enum explicitly, e.g. '{callee.spelling}::[{arguments}]'"
     return f" '{member!r}' is a member of '{enum!r}', for which the goal holds: {advice}."
 
@@ -581,11 +582,13 @@ def _enum_widening_hint(
 class _GoalCallee:
     """The function whose type arguments, written ``spelling::[…]``, a trait goal constrains.
 
+    ``spell_types`` spells the nominals of types as the call site writes them, if it can.
     ``bindings`` are its type parameters in order with their arguments so far; ``declared`` is
     the goal as its constraint block states it, over those parameters.
     """
 
     spelling: str
+    spell_types: Callable[[Iterable[Type]], dict[int, str] | None]
     bindings: tuple[tuple[str, Type], ...]
     declared: TraitType
 
@@ -2213,13 +2216,13 @@ class _Checker:
         """Return the type of the ``var`` field *target* names on *receiver_type*."""
         if isinstance(receiver_type, EnumType):
             raise AglTypeError(
-                f"Enum values expose no fields; narrow '{receiver_type.name}' directly "
+                f"Enum values expose no fields; narrow '{receiver_type!r}' directly "
                 "through 'case' or 'as' before assigning.",
                 span=target.span,
             )
         if isinstance(receiver_type, ExceptionType):
             raise AglTypeError(
-                f"Field assignment is not permitted on exception type '{receiver_type.name}'.",
+                f"Field assignment is not permitted on exception type '{receiver_type!r}'.",
                 span=target.span,
             )
         if isinstance(receiver_type, TypeVarType):
@@ -2233,12 +2236,12 @@ class _Checker:
         selected = self._select_member(receiver_type, target.field, target.span)
         if isinstance(selected, _SelectedMethod):
             raise AglTypeError(
-                f"Method '{target.field}' of record '{receiver_type.name}' is not assignable.",
+                f"Method '{target.field}' of record '{receiver_type!r}' is not assignable.",
                 span=target.span,
             )
         if target.field not in self._env.type_table.record_mutable_fields(receiver_type):
             raise AglTypeError(
-                f"Field '{target.field}' of record '{receiver_type.name}' is immutable; "
+                f"Field '{target.field}' of record '{receiver_type!r}' is immutable; "
                 "declare it with 'var' to assign to it.",
                 span=target.span,
             )
@@ -2469,7 +2472,13 @@ class _Checker:
             callees=()
             if callee is None
             else tuple(
-                _GoalCallee(callee, tuple(type_args.items()), spec.trait) for spec in constraints
+                _GoalCallee(
+                    callee,
+                    partial(self._env.spell_types_at, node_id=node_id),
+                    tuple(type_args.items()),
+                    spec.trait,
+                )
+                for spec in constraints
             ),
         )
 
@@ -4996,7 +5005,7 @@ class _Checker:
             ):
                 raise AglTypeError(
                     f"this catch handler can never match: an earlier handler for"
-                    f" '{earlier_type.name}' already catches '{clause_type.name}'.",
+                    f" '{earlier_type!r}' already catches '{clause_type!r}'.",
                     span=clause.span,
                 )
 
@@ -6225,7 +6234,7 @@ class _Checker:
             elif isinstance(obj_type, RecordType):
                 if obj_type.decl_id in self._env.type_table.opaque_declaration_ids():
                     raise AglTypeError(
-                        f"'{obj_type.name}' is an opaque record and cannot be updated with `with`.",
+                        f"'{obj_type!r}' is an opaque record and cannot be updated with `with`.",
                         span=node.span,
                     )
                 fields = self._env.type_table.record_fields(obj_type)
@@ -6245,7 +6254,7 @@ class _Checker:
                 seen.add(update.name)
                 if update.name not in fields:
                     raise AglTypeError(
-                        f"{kind_label} '{obj_type.name}' has no field '{update.name}'.",
+                        f"{kind_label} '{obj_type!r}' has no field '{update.name}'.",
                         span=update.span,
                     )
                 field_type = fields[update.name]
@@ -6504,7 +6513,7 @@ class _Checker:
                 call.named_args,
                 has_default=signature.field_has_default,
                 call_span=call.span,
-                context_desc=f"constructor '{owner.name}'",
+                context_desc=f"constructor '{owner!r}'",
             )
             return ctor, bound
         kind = self._resolved.builtin_calls.get(call.node_id)
@@ -6898,7 +6907,7 @@ class _Checker:
                 subject="Constructor pattern",
             )
             fields = self._env.type_table.record_fields(owner_type)
-            context_desc = f"member '{subj_type.name}.{owner_type.name}'"
+            context_desc = f"member '{owner_type!r}'"
         elif isinstance(subj_type, RecordType):
             constructor_ref = self._record_constructor_pattern_ref(pattern, subj_type)
             if pattern.qualifier is not None:
@@ -6925,7 +6934,7 @@ class _Checker:
                     )
             owner_type = subj_type
             fields = self._env.type_table.record_fields(owner_type)
-            context_desc = f"constructor '{owner_type.name}'"
+            context_desc = f"constructor '{owner_type!r}'"
         else:
             raise AglTypeError(
                 f"Cannot match constructor pattern '{pattern.name}' against non-record or non-enum "
@@ -7192,7 +7201,7 @@ class _Checker:
                 raise _pattern_outside_owner(pattern.name, subj_type, pattern.span)
             if self._env.type_table.record_fields(subj_type):
                 raise AglTypeError(
-                    f"Constructor '{subj_type.name}' requires fields.", span=pattern.span
+                    f"Constructor '{subj_type!r}' requires fields.", span=pattern.span
                 )
             self._record_pattern_classification(pattern.node_id, (candidate, subj_type))
             return

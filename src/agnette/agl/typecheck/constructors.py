@@ -390,7 +390,7 @@ class ConstructorChecker:
         for name, scheme in zip(sig.field_names, sig.field_schemes, strict=True):
             if scheme is not None:
                 raise AglTypeError(
-                    f"Member '{name}' of trait '{sig.result_template.name}' has type parameters "
+                    f"Member '{name}' of trait '{sig.result_template!r}' has type parameters "
                     "or constraints of its own, so the constructor cannot be used as a function "
                     "value; call it with the members.",
                     span=span,
@@ -677,8 +677,8 @@ class ConstructorChecker:
     ) -> tuple[Mapping[str, Type], str]:
         owner = self._ctx._zonk_constructor_owner(owner)
         if isinstance(owner, RecordType):
-            return self._ctx._env.type_table.record_fields(owner), f"constructor '{owner.name}'"
-        return self._ctx._env.type_table.exception_fields(owner), f"exception '{owner.name}'"
+            return self._ctx._env.type_table.record_fields(owner), f"constructor '{owner!r}'"
+        return self._ctx._env.type_table.exception_fields(owner), f"exception '{owner!r}'"
 
     @staticmethod
     def _constructor_call_result_type(
@@ -839,7 +839,7 @@ class ConstructorChecker:
             and owner.decl_id in self._ctx._env.type_table.opaque_declaration_ids()
         ):
             raise AglTypeError(
-                f"'{owner.name}' is an opaque record and cannot be constructed in source.",
+                f"'{owner!r}' is an opaque record and cannot be constructed in source.",
                 span=span,
             )
 
