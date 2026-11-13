@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "use_brings_methods_in_bare",
+     "expect": {"stdout": "21\n43\n10\n6\n"}}
+  ]
+}

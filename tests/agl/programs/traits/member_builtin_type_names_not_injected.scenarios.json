@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "builtin_constructors_keep_their_meaning",
+     "expect": {"stdout": "boom\n3\n5\n6\nr7\n"}}
+  ]
+}

@@ -76,6 +76,7 @@ from agnette.agl.scope.lookup import (
 from agnette.agl.scope.read_memo import ReadMemo, ValueReads
 from agnette.agl.scope.symbols import (
     BUILTIN_CALL_NAMES,
+    RESERVED_BUILTIN_TYPE_NAMES,
     AmbiguousConstructorError,
     BinderKind,
     BindingRef,
@@ -528,7 +529,7 @@ class ModuleSources(SourcesHost):
                 *(
                     (name, TraitMemberRef(qname, name))
                     for name in owner.member_names
-                    if name not in BUILTIN_CALL_NAMES
+                    if name not in BUILTIN_CALL_NAMES and name not in RESERVED_BUILTIN_TYPE_NAMES
                 ),
             )
             for member_name, member in members:

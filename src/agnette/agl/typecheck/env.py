@@ -1466,7 +1466,7 @@ class TypeEnvironment:
 
         Built-in exception names and built-in prelude type names are never
         removed: they are non-shadowable (rejected earlier by
-        ``_BUILTIN_TYPE_NAMES``), so the builder never calls this for them,
+        ``RESERVED_BUILTIN_TYPE_NAMES``), so the builder never calls this for them,
         but the guard makes the helper safe to call defensively.
         """
         if name in BUILTIN_FALLBACK_TYPE_NAMES:

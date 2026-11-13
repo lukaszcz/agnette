@@ -1,0 +1,21 @@
+# A trait member named after a built-in record or exception is not injected bare, so the
+# built-in constructor keeps its meaning; the member stays reachable as `Trait::name` and by
+# dot notation.
+trait Cast[A]
+  def Abort(self) -> int
+  def ExecResult(self) -> text
+
+instance Cast[int]
+  def Abort(self) = self
+  def ExecResult(self) = "r%{self}"
+
+program def main() -> unit =
+  try
+    raise Abort(message = "boom")
+  catch Abort as e =>
+    print(e.message)
+  let r = ExecResult(stdout = "out", exit-code = 3, stderr = "", timed-out = false)
+  print(r.exit-code)
+  print(Cast::Abort(5))
+  print(6.Abort())
+  print(7.ExecResult())

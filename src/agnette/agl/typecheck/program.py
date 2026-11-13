@@ -99,7 +99,12 @@ from agnette.agl.artifact_cache import (
 from agnette.agl.diagnostics import AglError, CycleAlias, Diagnostic, alias_cycle_error
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.program import ResolvedProgram
-from agnette.agl.scope.symbols import DeclarationKey, ModuleResolution, ScopePath
+from agnette.agl.scope.symbols import (
+    RESERVED_BUILTIN_TYPE_NAMES,
+    DeclarationKey,
+    ModuleResolution,
+    ScopePath,
+)
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.analyses import compute_uninhabited, uninhabitable_message
 from agnette.agl.semantics.persistent import PersistentDict
@@ -786,8 +791,6 @@ def _build_program_func_sig_table(
     signatures can safely seed every module environment, making explicitly
     annotated cross-module recursion independent of module traversal order.
     """
-    from agnette.agl.typecheck.checker import _BUILTIN_TYPE_NAMES
-
     result: dict[int, FunctionSignatureRecord] = {}
 
     for mid, rmod in resolved.modules.items():
@@ -827,7 +830,7 @@ def _build_program_func_sig_table(
             # A builtin declaration may reuse a builtin type name -- std spells
             # Agent and Session that way -- and such an item carries no function
             # header metadata.
-            if receiver_owner is None and item.name in _BUILTIN_TYPE_NAMES:
+            if receiver_owner is None and item.name in RESERVED_BUILTIN_TYPE_NAMES:
                 continue
             if item.return_type is None:
                 continue

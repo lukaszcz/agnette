@@ -57,7 +57,7 @@ from typing import NamedTuple, cast
 
 from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
-from agnette.agl.scope.symbols import AttributeFacts, field_facts
+from agnette.agl.scope.symbols import RESERVED_BUILTIN_TYPE_NAMES, AttributeFacts, field_facts
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
 from agnette.agl.semantics.traits import supertrait_cycle
 from agnette.agl.semantics.type_table import (
@@ -68,8 +68,6 @@ from agnette.agl.semantics.type_table import (
 )
 from agnette.agl.semantics.types import (
     BUILTIN_ALIAS_TARGETS,
-    BUILTIN_EXCEPTION_NAMES,
-    BUILTIN_PRELUDE_TYPE_NAMES,
     EnumType,
     ExceptionType,
     RecordType,
@@ -98,7 +96,6 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import (
-    NULLARY_BUILTIN_TYPE_NAMES,
     AppliedT,
     NameT,
     TypeExpr,
@@ -123,15 +120,10 @@ from agnette.agl.zones import ParamZone
 # Constants
 # ---------------------------------------------------------------------------
 
-# Built-in type names that the user may not shadow with a record/enum/alias.
-_BUILTIN_TYPE_NAMES: frozenset[str] = (
-    NULLARY_BUILTIN_TYPE_NAMES | BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES
-)
 
-
-def reject_builtin_type_name(node: FuncDef, what: str) -> None:
-    """Reject *node*, a *what*, named after a built-in type."""
-    if node.name in _BUILTIN_TYPE_NAMES:
+def reject_builtin_type_name(node: FuncDef, what: str, *, is_method: bool) -> None:
+    """Reject *node*, a *what*, named after a built-in type unless it is a method."""
+    if not is_method and node.name in RESERVED_BUILTIN_TYPE_NAMES:
         raise AglTypeError(
             f"'{node.name}' is a built-in type name and cannot be used as a {what} name.",
             span=node.span,
@@ -735,7 +727,7 @@ class _TypeBuilder:
                 f"Unknown builtin type '{name}'.",
                 span=span,
             )
-        if name in _BUILTIN_TYPE_NAMES and not is_builtin:
+        if name in RESERVED_BUILTIN_TYPE_NAMES and not is_builtin:
             raise AglTypeError(
                 f"'{name}' is a built-in type name and cannot be redeclared.",
                 span=span,

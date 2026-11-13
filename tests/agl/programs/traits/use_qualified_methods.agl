@@ -1,0 +1,28 @@
+# A derived method is brought in bare by `use`, and infix where the module gives it a
+# fixity; `use` of a record scope supplies its methods bare.
+use Cat::<<>>
+use Meter::*
+
+infixl +++ at 30
+infixl <<>> at 20
+
+trait Cat[A]
+  def +++(self, other: A) -> A
+
+def Cat::<<>>(self, other: Self) -> Self = other +++ self
+
+instance Cat[int]
+  def +++(self, other) = self * 10 + other
+
+record Meter
+  value: int
+
+def Meter::double(self) -> int = self.value * 2
+def Meter::+-+(self, other: int) -> int = self.value + other
+
+program def main() -> unit =
+  print(1 <<>> 2)
+  print(<<>>(3, 4))
+  let m = Meter(value = 5)
+  print(double(m))
+  print(+-+(m, 1))

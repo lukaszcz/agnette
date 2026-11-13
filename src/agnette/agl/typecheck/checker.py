@@ -253,7 +253,6 @@ from agnette.agl.syntax.types import (
 )
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.arguments import bind_call_args, bind_constructor_args, bind_pattern_args
-from agnette.agl.typecheck.builder import _BUILTIN_TYPE_NAMES as _BUILTIN_TYPE_NAMES
 from agnette.agl.typecheck.builder import _TypeBuilder, reject_builtin_type_name
 from agnette.agl.typecheck.builtins import (
     BuiltinCallChecker,
@@ -1367,8 +1366,7 @@ class _Checker:
         static_kind = _builtin_static_kind(
             self._resolved, self._env.type_table, self._module_id, node
         )
-        if not is_method:
-            reject_builtin_type_name(node, "function")
+        reject_builtin_type_name(node, "function", is_method=is_method)
         if not is_method and node.is_builtin and node.name not in _BUILTIN_FUNC_NAMES:
             if static_kind is None and builtin_call_kind(node.name) is None:
                 raise AglTypeError(

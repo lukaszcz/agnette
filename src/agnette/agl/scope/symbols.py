@@ -43,7 +43,14 @@ from agnette.agl.modules.ids import (
 )
 from agnette.agl.operator_names import is_operator_name
 from agnette.agl.semantics.external_names import ExternalName
-from agnette.agl.semantics.types import ExceptionType, RecordType, TraitType, TypeVarType
+from agnette.agl.semantics.types import (
+    BUILTIN_EXCEPTION_NAMES,
+    BUILTIN_PRELUDE_TYPE_NAMES,
+    ExceptionType,
+    RecordType,
+    TraitType,
+    TypeVarType,
+)
 from agnette.agl.syntax.nodes import (
     AttributeKeyedArg,
     ExportItem,
@@ -61,7 +68,7 @@ from agnette.agl.syntax.nodes import (
     static_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.syntax.types import AppliedT, NameT, TypeExpr
+from agnette.agl.syntax.types import NULLARY_BUILTIN_TYPE_NAMES, AppliedT, NameT, TypeExpr
 from agnette.agl.zones import ParamZone
 
 ScopePath = tuple[str, ...]
@@ -230,6 +237,12 @@ class BuiltinStaticKind(enum.Enum):
     SESSION_OPEN = "SESSION_OPEN"
     SESSION_DEFAULT = "SESSION_DEFAULT"
 
+
+# The single source of truth for the built-in type names a user declaration or bare
+# function name may not take: the nullary built-in types, built-in exceptions and prelude types.
+RESERVED_BUILTIN_TYPE_NAMES: frozenset[str] = (
+    NULLARY_BUILTIN_TYPE_NAMES | BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES
+)
 
 # The single source of truth for the built-in call names and their kinds.
 # The resolver classifies calls by this mapping; the checker and any other

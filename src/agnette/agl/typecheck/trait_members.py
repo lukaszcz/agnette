@@ -77,8 +77,7 @@ def register_trait_members(
     assert shell is not None
     members: list[TraitMember] = []
     for node in trait.members:
-        if not node.leads_with_self:
-            reject_builtin_type_name(node, "trait member")
+        reject_builtin_type_name(node, "trait member", is_method=node.leads_with_self)
         signature, member = resolve_trait_member_header(env, shell, node, attributes=attributes)
         records[node.node_id] = declared_signature_record(
             mid, node, signature, trait.member_scope_path

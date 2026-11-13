@@ -136,3 +136,16 @@ def test_operator_named_members_are_declared_and_used_across_entries() -> None:
     assert s.eval_entry("1 +++ 2").value == IntValue(12)
     assert s.eval_entry("Cat::+++(3, 4)").value == IntValue(34)
     assert s.eval_entry("Cat::<<>>(3, 4)").value == IntValue(43)
+
+
+def test_a_member_named_after_a_builtin_exception_does_not_shadow_its_constructor() -> None:
+    s = open_session()
+    entries = [
+        "trait Cast[A]\n  def Abort(self) -> int",
+        "instance Cast[int]\n  def Abort(self) = self",
+    ]
+
+    assert all(s.eval_entry(entry).ok for entry in entries)
+    assert s.eval_entry('try\n  raise Abort(message = "boom")\ncatch Abort as e => e.message').ok
+    assert s.eval_entry("Cast::Abort(3)").value == IntValue(3)
+    assert s.eval_entry("4.Abort()").value == IntValue(4)

@@ -46,9 +46,10 @@ declared at `Trait::member` and takes its own type parameters and constraint
 block beside the trait's; its own type parameters must differ from the trait's.
 Its name follows the [function naming rule](lexical-structure.md#identifiers),
 [below](#member-names). A member
-named like a built-in call such as `ask` is not injected as a bare name: the bare
-name keeps meaning the built-in function, and the member is reached as
-`Trait::ask` or by dot notation. A leading `self` is positional-only. Every parameter
+named like a built-in call such as `ask`, or like a built-in type such as `Abort`
+or `ExecResult`, is not injected as a bare name: the bare name keeps meaning the
+built-in function or constructor, and the member is reached as `Trait::ask` or by
+dot notation. A leading `self` is positional-only. Every parameter
 and the return type must be annotated, except a leading `self`, which is the
 trait's first type parameter; an explicit `self` annotation must equal it, and
 `self` takes no default. Parameter defaults are checked against their parameter
@@ -104,7 +105,7 @@ function cannot, while one that does may, as a method may. An operator name is
 legal: it is reached as `Trait::+++`, bare where the member is
 [injected](#members), and as an infix operator when the declaring module gives
 it a fixity; an operator-named member or derived method cannot be selected with
-dot notation. A derived method is never injected, so it is not used infix.
+dot notation. A derived method is not injected; `use` brings it in bare, and then infix where its module gives it a fixity.
 A name that is a reserved token (`==`) cannot be declared.
 
 ## Instances

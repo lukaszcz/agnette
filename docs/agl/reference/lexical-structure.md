@@ -195,9 +195,9 @@ particular positions:
   one may be declared with that name. Elsewhere it is an ordinary name.
 - **Built-in type names** — `text`, `json`, `bool`, `int`, `decimal`,
   `array`, `dict`, and `unit` — denote the built-in types in type positions. A
-  function that is not a method may not be named after a built-in type, these
-  names and those of the built-in exception and other built-in record types
-  included; a method may.
+  function that is not a method may not be named `text`, `json`, `bool`, `int`,
+  `decimal`, or `unit`, nor after a built-in exception or built-in record or enum
+  type (`Abort`, `ExecResult`, …); a method may.
 - **`Eq` and `Hashable`** are ordinary names of the builtin [traits](traits.md)
   the standard library declares; a constraint block (`{Eq[T]}`, `{Hashable[K]}`)
   resolves them by scope ([Constraint blocks](generics.md#constraint-blocks)).
@@ -356,7 +356,7 @@ declares a function, `def Owner::+++(self, other: Owner)` a method or scoped
 function. A function is called by its name, `+++(1, 2)` or `Owner::+++(a, b)`, and an operator name
 is also used infix once an `infixl`/`infixr` declaration gives it a fixity
 ([User-defined operators](#user-defined-operators)). Dot notation takes only a
-`NAME`, so a method with an operator name is called by its qualified path. Trait
+`NAME`, so a method with an operator name is reached by its qualified path, or bare through `use`. Trait
 members, derived methods and instance members follow this rule
 ([Trait member names](traits.md#member-names)).
 
