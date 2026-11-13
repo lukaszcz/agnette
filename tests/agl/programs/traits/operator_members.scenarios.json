@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "operator_named_members_in_every_form",
+     "expect": {"stdout": "123\na+b+c\n45\n54\n67\nyx\nyx\n89\n"}}
+  ]
+}

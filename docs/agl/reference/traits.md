@@ -43,8 +43,9 @@ trait Show[A]
 
 A member is a `def` signature in an indented block under the trait. It is
 declared at `Trait::member` and takes its own type parameters and constraint
-block beside the trait's; its own type parameters must differ from the trait's,
-and its name must not be a built-in type name such as `int` or `text`. A member
+block beside the trait's; its own type parameters must differ from the trait's.
+Its name follows the [function naming rule](lexical-structure.md#identifiers),
+[below](#member-names). A member
 named like a built-in call such as `ask` is not injected as a bare name: the bare
 name keeps meaning the built-in function, and the member is reached as
 `Trait::ask` or by dot notation. A leading `self` is positional-only. Every parameter
@@ -74,6 +75,37 @@ that a [given](generics.md#constraint-blocks) of the enclosing declaration, a vi
 instance ([instance resolution](#instance-resolution)) or
 [explicit evidence](generics.md#explicit-evidence) provides, and is a type error
 while none does.
+
+### Member names
+
+```agl
+infixl +++ at 30
+
+trait Cat[A]
+  def +++(self, other: A) -> A
+
+def Cat::<<>>(self, other: Self) -> Self = other +++ self
+
+instance Cat[int]
+  def +++(self, other) = self * 10 + other
+
+program def main() -> unit =
+  print(1 +++ 2 +++ 3)
+  print(Cat::+++(4, 5))
+  print(Cat::<<>>(4, 5))
+```
+
+A member, a [derived method](#derived-methods) and a member defined in an
+[instance block](#instance-blocks) are named under the same rules as a function
+or method of that shape ([function names](lexical-structure.md#identifiers)), so
+a name is valid for one exactly when it is valid for the other. In particular a
+member that does not lead with `self` cannot be named after a built-in type, as a
+function cannot, while one that does may, as a method may. An operator name is
+legal: it is reached as `Trait::+++`, bare where the member is
+[injected](#members), and as an infix operator when the declaring module gives
+it a fixity; an operator-named member or derived method cannot be selected with
+dot notation. A derived method is never injected, so it is not used infix.
+A name that is a reserved token (`==`) cannot be declared.
 
 ## Instances
 

@@ -1,0 +1,11 @@
+infixl +++ at 30
+infixl <+> at 20
+
+trait Cat[A]
+  def +++(self, other: A) -> A
+  def <+>(x: A, y: A) -> A = x +++ y
+
+def Cat::<<>>(self, other: Self) -> Self = other +++ self
+
+instance Cat[int]
+  def +++(self, other) = self * 10 + other

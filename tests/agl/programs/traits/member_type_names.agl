@@ -1,0 +1,17 @@
+# A trait member that leads with `self` is a method, so like a record method it may be named
+# after a built-in type; it is reached by dot notation or `Trait::name`. A derived method
+# follows the same rule.
+trait Cast[A]
+  def text(self) -> text
+  def int(self, extra: int) -> int
+
+instance Cast[int]
+  def text(self) = "i%{self}"
+  def int(self, extra) = self + extra
+
+def Cast::bool(self) -> bool = self.int(0) != 0
+
+program def main() -> unit =
+  print(7.text())
+  print(Cast::int(7, 1))
+  print(0.bool())

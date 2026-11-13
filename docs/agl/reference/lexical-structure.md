@@ -194,7 +194,10 @@ particular positions:
 - **`Self`** is the implicit type parameter of a derived method; no type parameter of
   one may be declared with that name. Elsewhere it is an ordinary name.
 - **Built-in type names** — `text`, `json`, `bool`, `int`, `decimal`,
-  `array`, `dict`, and `unit` — denote the built-in types in type positions.
+  `array`, `dict`, and `unit` — denote the built-in types in type positions. A
+  function that is not a method may not be named after a built-in type, these
+  names and those of the built-in exception and other built-in record types
+  included; a method may.
 - **`Eq` and `Hashable`** are ordinary names of the builtin [traits](traits.md)
   the standard library declares; a constraint block (`{Eq[T]}`, `{Hashable[K]}`)
   resolves them by scope ([Constraint blocks](generics.md#constraint-blocks)).
@@ -346,6 +349,16 @@ Both classes are ordinary names in declaration and reference positions:
 | ----- | ----- | -------- |
 | `NAME` | a letter or `_` | Every kind of name: types, constructors, variables, fields, functions, parameters, type parameters |
 | `OP_NAME` | an operator-name character | Variables, functions, constructors, and other positions that accept a name |
+
+**Function names.** A `def` takes either class as its name, subject to the
+reserved and special names under [Keywords](#keywords): `def +++(a: int, b: int)`
+declares a function, `def Owner::+++(self, other: Owner)` a method or scoped
+function. A function is called by its name, `+++(1, 2)` or `Owner::+++(a, b)`, and an operator name
+is also used infix once an `infixl`/`infixr` declaration gives it a fixity
+([User-defined operators](#user-defined-operators)). Dot notation takes only a
+`NAME`, so a method with an operator name is called by its qualified path. Trait
+members, derived methods and instance members follow this rule
+([Trait member names](traits.md#member-names)).
 
 **Capitalization carries no syntactic or semantic meaning.** `option` and
 `Option`, `some` and `Some` are equally valid as type names, value names,

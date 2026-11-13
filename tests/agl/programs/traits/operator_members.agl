@@ -1,0 +1,31 @@
+# Trait members, derived methods and instance members take operator names under the same
+# rules as functions. A trait member is injected bare, so it is used infix once its module
+# declares a fixity; every operator-named member is also reached as `Trait::name`.
+infixl +++ at 30
+infixl <+> at 20
+
+trait Cat[A]
+  def +++(self, other: A) -> A
+  def <+>(x: A, y: A) -> A = x +++ y
+
+def Cat::<<>>(self, other: Self) -> Self = other +++ self
+
+instance Cat[int]
+  def +++(self, other) = self * 10 + other
+
+instance Cat[text]
+  def +++(self, other) = self ++ "+" ++ other
+  def <+>(x, y) = y ++ x
+
+def join3[A]{Cat[A]}(x: A, y: A, z: A) -> A = x +++ y +++ z
+
+program def main() -> unit =
+  print(1 +++ 2 +++ 3)
+  print(join3("a", "b", "c"))
+  print(Cat::+++(4, 5))
+  print(Cat::<<>>(4, 5))
+  print(Cat::<+>(6, 7))
+  print("x" <+> "y")
+  print(Cat::<+>("x", "y"))
+  let f = Cat::+++::[int]
+  print(f(8, 9))

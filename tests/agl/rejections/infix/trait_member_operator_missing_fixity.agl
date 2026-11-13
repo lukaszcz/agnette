@@ -1,0 +1,8 @@
+trait Cat[A]
+  def +++(self, other: A) -> A
+
+instance Cat[int]
+  def +++(self, other) = self * 10 + other
+
+program def main() -> unit =
+  print(1 +++ 2)

@@ -70,13 +70,15 @@ def register_trait_members(
 ) -> None:
     """Resolve *trait*'s member signatures into *records* and its registered members.
 
-    A member cannot be named after a built-in type.
+    A member that does not lead with `self` cannot be named after a built-in type, as for
+    a function; a method may be.
     """
     shell = env.type_table.trait_named((mid, scope_names(trait.scope_path), trait.name))
     assert shell is not None
     members: list[TraitMember] = []
     for node in trait.members:
-        reject_builtin_type_name(node, "trait member")
+        if not node.leads_with_self:
+            reject_builtin_type_name(node, "trait member")
         signature, member = resolve_trait_member_header(env, shell, node, attributes=attributes)
         records[node.node_id] = declared_signature_record(
             mid, node, signature, trait.member_scope_path

@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "self_members_take_type_names",
+     "expect": {"stdout": "i7\n8\nfalse\n"}}
+  ]
+}

@@ -1,0 +1,12 @@
+# An operator-named member is injected bare where its trait is imported and takes the fixity
+# its own module declares; the instance and the derived method come along with the module.
+import kit::Cat
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "bare" =>
+        print(1 +++ 2 +++ 3)
+        print(1 <+> 2)
+    | else =>
+        print(Cat::+++(1, 2))
+        print(Cat::<<>>(1, 2))

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from agnette.agl.repl import ReplSession
-from agnette.agl.semantics.values import TextValue
+from agnette.agl.semantics.values import IntValue, TextValue
 from tests.test_agl_repl_session import open_session
 
 _SHOW = "trait Show[A]\n  def show(self) -> text"
@@ -121,3 +121,18 @@ def test_a_redeclared_trait_hides_its_methods_from_concrete_receivers_without_ne
     assert not s.eval_entry("4.shout()").ok
     assert not s.eval_entry("1.show()").ok
     assert s.eval_entry("g(1)").value == TextValue("i1")
+
+
+def test_operator_named_members_are_declared_and_used_across_entries() -> None:
+    s = open_session()
+    entries = [
+        "trait Cat[A]\n  def +++(self, other: A) -> A",
+        "instance Cat[int]\n  def +++(self, other) = self * 10 + other",
+        "infixl +++ at 5",
+        "def Cat::<<>>(self, other: Self) -> Self = other +++ self",
+    ]
+
+    assert all(s.eval_entry(entry).ok for entry in entries)
+    assert s.eval_entry("1 +++ 2").value == IntValue(12)
+    assert s.eval_entry("Cat::+++(3, 4)").value == IntValue(34)
+    assert s.eval_entry("Cat::<<>>(3, 4)").value == IntValue(43)

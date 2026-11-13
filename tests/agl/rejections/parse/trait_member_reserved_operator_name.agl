@@ -1,0 +1,2 @@
+trait Same[A]
+  def ==(self, other: A) -> bool

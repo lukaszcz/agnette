@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "bare_operators_of_an_imported_trait",
+     "module_roots": ["program_modules/traits/operator_members"],
+     "params": {"mode": "bare"},
+     "expect": {"stdout": "123\n12\n"}},
+    {"name": "qualified_operators_of_an_imported_trait",
+     "module_roots": ["program_modules/traits/operator_members"],
+     "params": {"mode": "qualified"},
+     "expect": {"stdout": "12\n21\n"}}
+  ]
+}
