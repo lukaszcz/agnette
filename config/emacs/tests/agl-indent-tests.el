@@ -744,5 +744,66 @@ level under a deeper body."
   (should (equal (agl-ind--typed "def f() -> unit =\nlet xs = [\n1,\n]")
                  "def f() -> unit =\n  let xs = [\n    1,\n  ]")))
 
+;; --- Traits and instances ---
+
+(ert-deftest agl-ind-trait-and-instance-headers-open-a-block ()
+  (should (= (agl-ind--indent-of "trait Show[A]\ndef show(x: A) -> text\n" 2) 2))
+  (should (= (agl-ind--indent-of "trait Sorted[A] extends Eq[A]\ndef f(x: A) -> text\n" 2) 2))
+  (should (= (agl-ind--indent-of "instance Show[int]\ndef show(x) = 1\n" 2) 2))
+  (should (= (agl-ind--indent-of "instance[A]{Show[A]} Show[array[A]]\ndef show(x) = 1\n" 2) 2))
+  (should (= (agl-ind--indent-of "instance box[B]{s: Show[B]}: Show[Box[B]]\ndef show(x) = 1\n" 2) 2)))
+
+(ert-deftest agl-ind-builtin-trait-and-instance-value-own-no-block ()
+  (should (= (agl-ind--indent-of "builtin trait Eq[A]\nlet x = 1\n" 2) 0))
+  (should (= (agl-ind--indent-of "instance def s: Show[int] = x\nlet y = 1\n" 2) 0))
+  (should (= (agl-ind--indent-of "instance def s: Show[int] =\nx\n" 2) 2)))
+
+(ert-deftest agl-ind-members-are-siblings-inside-a-trait-or-instance ()
+  (let ((trait "trait Show[A]\n  def show(x: A) -> text\ndef pad(x: A) -> text\n"))
+    (should (= (agl-ind--indent-of trait 3) 2)))
+  (let ((instance "instance Show[int]\n  def show(x) = 1\n@doc(\"p\")\n  def pad(x) = 2\n@doc(\"q\")\n"))
+    (should (= (agl-ind--indent-of instance 3) 2))
+    (should (= (agl-ind--indent-of instance 5) 2)))
+  (let ((default "trait Show[A]\n  def show(x: A) -> text =\n    \"a\"\ndef pad(x: A) -> text\n"))
+    (should (= (agl-ind--indent-of default 4) 2))))
+
+(ert-deftest agl-ind-declarations-leave-a-trait-or-instance-body ()
+  (should (= (agl-ind--indent-of "trait Show[A]\n  def show(x: A) -> text\nrecord R\n" 3) 0))
+  (should (= (agl-ind--indent-of "instance Show[int]\n  def show(x) = 1\ninstance Show[text]\n" 3) 0))
+  (should (= (agl-ind--indent-of "trait Show[A]\n  def show(x: A) -> text\nlet y = 1\n" 3) 2))
+  (should (= (agl-ind--indent-of "scope S\n  trait T[A]\n    def f(x: A) -> int\n  def g(x: int) = 1\nend S\n" 4) 4)))
+
+;; A `def' without `=' takes a suite body, so only a trait's own member
+;; signature, written inside the trait, is body-less.
+(ert-deftest agl-ind-top-level-def-after-a-trait-owns-its-body ()
+  (let ((text "trait Show[A]\n  def show(x: A) -> text\ndef top(x: int) -> int\n  x\n"))
+    (should (= (agl-ind--indent-of text 4) 2))
+    (should (equal (agl-ind--reindented text) text))))
+
+(ert-deftest agl-ind-instance-member-with-a-suite-body-owns-it ()
+  (let ((text "instance Show[int]\n  def show(x) -> text\n    let y = x\n    y\n"))
+    (should (= (agl-ind--indent-of text 3) 4))
+    (should (equal (agl-ind--reindented text) text))))
+
+(ert-deftest agl-ind-trait-default-member-keeps-a-suite-body ()
+  (let ((text "trait Show[A]\n  def twice(x: A) -> text\n    show(x) ++ show(x)\n  def pad(x: A) -> text\n"))
+    (should (equal (agl-ind--reindented text) text))
+    (should (= (agl-ind--indent-of text 3) 2))
+    (should (= (agl-ind--indent-of text 4) 2))
+    ;; TAB offers the body level after the sibling level.
+    (with-temp-buffer
+      (agl-mode)
+      (insert "trait Show[A]\n  def twice(x: A) -> text\n")
+      (agl-indent-line)
+      (should (= (current-indentation) 2))
+      (agl-indent-line t)
+      (should (= (current-indentation) 4)))))
+
+(ert-deftest agl-ind-typing-a-trait-body ()
+  (should (equal (agl-ind--typed "trait Show[A]\ndef show(x: A) -> text\ndef pad(x: A) -> text")
+                 "trait Show[A]\n  def show(x: A) -> text\n  def pad(x: A) -> text"))
+  (should (equal (agl-ind--typed "instance Show[int]\ndef show(x) = 1\n\r\ninstance Show[text]\ndef show(x) = 2")
+                 "instance Show[int]\n  def show(x) = 1\n\ninstance Show[text]\n  def show(x) = 2")))
+
 (provide 'agl-indent-tests)
 ;;; agl-indent-tests.el ends here

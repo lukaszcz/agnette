@@ -41,6 +41,13 @@ def _at(source: str, spelling: str) -> list[Category]:
         ("@doc(record Box) record Real", "Real", Category.TYPE),
         ("@!doc(record Box) record Real", "Real", Category.TYPE),
         ('@!doc("x")', "@!", Category.ATTRIBUTE),
+        ("trait Agentic[A]\n  def ask(self) -> text", "ask", Category.NAME),
+        ("def Show::ask(self) = 1", "ask", Category.NAME),
+        ("def Show::ask(self) = 1", "Show::", Category.MODULE),
+        ("let x = ask(1)", "ask", Category.BUILTIN_CALL),
+        ("prelude::print(1)", "print", Category.BUILTIN_CALL),
+        ("std/io::print(1)", "print", Category.BUILTIN_CALL),
+        ('a.ask("q")', "ask", Category.BUILTIN_CALL),
     ],
 )
 def test_local_context_features(source: str, spelling: str, category: Category) -> None:

@@ -16,8 +16,10 @@ from agnette.agl.highlight.categories import Category, Span
 from agnette.agl.keywords import (
     CONSTANT_KEYWORDS,
     KEYWORDS,
+    KW_DEF,
     KW_EXCEPTION,
     KW_RECORD,
+    KW_TRAIT,
     OPERATOR_SOFT_KEYWORDS,
     TYPE_DECLARATION_KEYWORDS,
 )
@@ -42,7 +44,8 @@ from agnette.agl.value_syntax.lexical import decode_escape
 from agnette.util.text import normalize_newlines
 
 _KEYWORD_TOKENS = KEYWORDS | SOFT_KEYWORD_TOKENS
-_DECL_CONSTRUCTOR_KEYWORDS = frozenset({KW_RECORD, KW_EXCEPTION})
+_DECLARED_NAME_KEYWORDS = TYPE_DECLARATION_KEYWORDS | {KW_DEF}
+_DECL_CONSTRUCTOR_KEYWORDS = frozenset({KW_RECORD, KW_EXCEPTION, KW_TRAIT})
 _CALL_LOOKAHEAD = frozenset({"LPAR", "DCOLON"})
 _OPERATOR_TOKENS = frozenset(
     {
@@ -179,6 +182,7 @@ def _decl_site_styles(
 ) -> tuple[dict[int, Category], set[str], set[str]]:
     """Seed local type/constructor names and recognize contextual infix ``at``."""
     forced, attribute_tokens = _attribute_styles(tokens)
+    next_sig = _next_significant_types(tokens)
     types: set[str] = set()
     constructors: set[str] = set()
     expect: str | None = None
@@ -204,6 +208,8 @@ def _decl_site_styles(
                 if expect in _DECL_CONSTRUCTOR_KEYWORDS:
                     constructors.add(name)
                 in_enum_variants = expect == "enum"
+            elif expect == KW_DEF and next_sig[index] == "LPAR":
+                forced[index] = Category.NAME  # a member such as `ask` is not the built-in call
             elif in_enum_variants and prev_sig == "PIPE":
                 forced[index] = Category.CONSTRUCTOR
                 constructors.add(name)
@@ -212,7 +218,7 @@ def _decl_site_styles(
             # The qualified declaration name still follows this scope prefix.
             pass
         elif ttype in KEYWORDS:
-            expect = ttype if ttype in TYPE_DECLARATION_KEYWORDS else None
+            expect = ttype if ttype in _DECLARED_NAME_KEYWORDS else None
             in_enum_variants = False
             if ttype in {"infixl", "infixr"}:
                 infix_state = "expect_op"

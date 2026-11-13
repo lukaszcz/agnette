@@ -646,6 +646,35 @@ docs/agl/reference/lexical-structure.md).  Inherits `agl--escape-face'
     (skip-chars-backward " \t")
     (bolp)))
 
+(defun agl--preceded-by-word-p (pos word)
+  "Return non-nil if the whole word WORD ends right before POS, modulo whitespace.
+
+`program def' is the Programs imenu category, while a bare `def'/`extern
+def' is Functions; `builtin def' names a built-in call."
+  (save-excursion
+    (goto-char pos)
+    (skip-chars-backward " \t\n")
+    (let ((start (- (point) (length word))))
+      (and (>= start (point-min))
+           (string= word (buffer-substring-no-properties start (point)))
+           (agl--ident-boundary-before-p start)))))
+
+(defun agl--user-def-name-p (pos)
+  "Return non-nil if the name at POS heads a `def' that is not a `builtin def'.
+
+A `builtin def' declares the built-in call itself, so its name keeps the
+built-in face; any other declaration, such as a trait member `def ask',
+declares an ordinary name."
+  (save-excursion
+    (goto-char pos)
+    (while (looking-back "::" (- (point) 2))
+      (backward-char 2)
+      (skip-chars-backward agl--ident-continue-skip))
+    (and (agl--preceded-by-word-p (point) "def")
+         (progn (skip-chars-backward " \t\n")
+                (backward-char 3)
+                (not (agl--preceded-by-word-p (point) "builtin"))))))
+
 (defun agl--on-import-export-use-line-p (pos)
   "Return non-nil if POS's line begins, at item-start, with a soft keyword.
 
@@ -678,8 +707,11 @@ The window is item-start, followed by a `NAME (:: NAME)*' closer path."
   (agl--search-ident-forward agl--constant-keyword-re limit))
 
 (defun agl--match-contextual-builtin (limit)
-  "`font-lock-keywords' MATCHER for `print'/`ask'/`exec', up to LIMIT."
-  (agl--search-ident-forward agl--contextual-builtin-re limit))
+  "`font-lock-keywords' MATCHER for `print'/`ask'/`exec', up to LIMIT.
+
+A declared name is not the call: only a `builtin def' keeps the face."
+  (agl--search-ident-forward agl--contextual-builtin-re limit
+                             (lambda (pos) (not (agl--user-def-name-p pos)))))
 
 (defun agl--match-use-keyword (limit)
   "`font-lock-keywords' MATCHER for item-start `use', up to LIMIT."
@@ -742,17 +774,73 @@ rejected: the scan resumes inside the pair after the first one fails."
   (or (eq (char-after anchor-end) ?:)
       (eq (char-before pos) ?:)))
 
+(defun agl--constraint-brace-p (open)
+  "Return non-nil if the `{' at OPEN opens a constraint block.
+
+A constraint block follows a name or a type-parameter list directly
+(`def f[T]{Eq[T]}(...)', `instance[A]{Show[A]} ...'); a dict literal
+never abuts what precedes it, and evidence `::{...}' follows a `:'."
+  (let ((before (char-before open)))
+    (and before
+         (or (eq before ?\])
+             (string-match-p agl--ident-continue-char-re (string before))))))
+
 (defun agl--dict-entry-colon-p (pos)
   "Return non-nil if the `:' at POS separates a dict-literal entry.
 
 A `:' whose innermost enclosing bracket is a brace belongs to a dict
 literal (`{ key: value }'), where the value is an ordinary expression
-rather than a type annotation.  Parameter and field lists use
+rather than a type annotation; the label of a constraint entry
+\(`{s: Show[T]}') is the exception.  Parameter and field lists use
 parentheses, and layout-form field blocks and return types are not
 inside a brace at all, so this rejects only the dict case."
   (save-excursion
     (let ((open (nth 1 (syntax-ppss pos))))
-      (and open (eq (char-after open) ?\{)))))
+      (and open (eq (char-after open) ?\{) (not (agl--constraint-brace-p open))))))
+
+(defun agl--trait-head-start-p (pos)
+  "Return non-nil if a trait application may start at POS.
+
+The positions are an `extends' list entry, a constraint entry, and the
+head of an unnamed `instance'.  A named instance's and a labelled
+entry's head follows a `:' and is faced as a type annotation."
+  (save-excursion
+    (goto-char pos)
+    (let ((open (nth 1 (syntax-ppss pos)))
+          (line-start (line-beginning-position)))
+      (skip-chars-backward " \t\n")
+      (let ((before (char-before)))
+        (cond
+         ((agl--preceded-by-word-p pos "extends"))
+         (open (and (eq (char-after open) ?\{)
+                    (agl--constraint-brace-p open)
+                    (memq before '(?\{ ?,))))
+         ((eq before ?,)
+          (save-excursion
+            (goto-char line-start)
+            (looking-at "[ \t]*\\(?:builtin[ \t]+\\)?trait[ \t]")))
+         (t (save-excursion
+              (goto-char line-start)
+              (and (looking-at "[ \t]*instance[ \t[{]")
+                   (not (looking-at "[ \t]*instance[ \t]+def[ \t]"))
+                   (or (agl--preceded-by-word-p pos "instance")
+                       (memq before '(?\} ?\])))))))))))
+
+(defun agl--match-trait-head (limit)
+  "`font-lock-keywords' MATCHER for a trait application's head, up to LIMIT.
+
+Faces the terminal segment of the head's qualifier chain; a constraint
+entry's label (`name: Trait[args]') is not a head.  Group 1 is the segment."
+  (let (found)
+    (while (and (not found)
+                (agl--search-ident-forward agl--name-re limit #'agl--trait-head-start-p))
+      (let* ((start (match-beginning 0))
+             (chain (progn (goto-char start) (agl--parse-type-head-chain))))
+        (if (looking-at-p "[ \t]*:[^:]")
+            (goto-char (nth 2 chain))
+          (set-match-data (list (nth 1 chain) (nth 2 chain) (nth 1 chain) (nth 2 chain)))
+          (setq found t))))
+    found))
 
 (defun agl--match-type-annotation (limit)
   "`font-lock-keywords' MATCHER for a type head in annotation position.
@@ -1163,8 +1251,39 @@ success."
             (setq found t)))))
     found))
 
+(defconst agl--type-head-keywords '("record" "enum" "type" "exception" "trait")
+  "Keywords whose declaration head names a type.")
+
+(defun agl--search-instance-name (limit)
+  "Search forward for a named `instance' declaration's name, up to LIMIT.
+
+`instance NAME[Ps]{Cs}: Head' names the instance; `instance Head' and
+`instance[Ps]{Cs} Head' do not, and `instance def NAME' is a `def'
+declaration.  The name is the one followed, past its optional type
+parameters and context, by a lone `:'.  Sets `match-data' like
+`agl--search-decl-head': group 3 is the name.  Return non-nil on success."
+  (let (found)
+    (while (and (not found) (agl--search-ident-forward "instance" limit))
+      (let ((kw-start (match-beginning 0)) (kw-end (match-end 0))
+            (chain (agl--parse-decl-head-chain)))
+        (if (and chain
+                 (not (string= "def" (buffer-substring-no-properties (nth 1 chain) (nth 2 chain))))
+                 (progn (dolist (open '(?\[ ?{))
+                          (skip-chars-forward " \t")
+                          (when (eq (char-after) open)
+                            (goto-char (or (ignore-errors (scan-sexps (point) 1)) (point-max)))))
+                        (looking-at ":[^:]")))
+            (let ((full-start (nth 0 chain)) (seg-start (nth 1 chain)) (seg-end (nth 2 chain)))
+              (set-match-data (list kw-start seg-end kw-start kw-end full-start seg-end
+                                    seg-start seg-end))
+              (goto-char seg-end)
+              (setq found t))
+          (goto-char kw-end))))
+    found))
+
 (defconst agl--code-font-lock-rules
-  (list
+  (append
+   (list
    (list #'agl--match-reserved-keyword 'font-lock-keyword-face)
    (list #'agl--match-constant-keyword 'font-lock-constant-face)
    (list #'agl--match-import-keyword 'font-lock-keyword-face)
@@ -1175,23 +1294,24 @@ success."
    (list #'agl--match-end-keyword 'font-lock-keyword-face)
    (list #'agl--match-contextual-builtin 'font-lock-builtin-face)
    (list (lambda (limit) (agl--search-decl-head "def" limit)) 'font-lock-function-name-face 3)
-   (list (lambda (limit) (agl--search-decl-head "record" limit)) 'font-lock-type-face 3)
-   (list (lambda (limit) (agl--search-decl-head "enum" limit)) 'font-lock-type-face 3)
-   (list (lambda (limit) (agl--search-decl-head "type" limit)) 'font-lock-type-face 3)
-   (list (lambda (limit) (agl--search-decl-head "exception" limit)) 'font-lock-type-face 3)
-   (list (lambda (limit) (agl--search-decl-head "trait" limit)) 'font-lock-type-face 3)
+   (list #'agl--search-instance-name 'font-lock-function-name-face 3))
+   (mapcar (lambda (keyword)
+             (list (lambda (limit) (agl--search-decl-head keyword limit)) 'font-lock-type-face 3))
+           agl--type-head-keywords)
+   (list
    (list (lambda (limit) (agl--search-decl-head "let" limit nil t))
          'font-lock-variable-name-face 3)
    (list (lambda (limit) (agl--search-decl-head "var" limit nil t))
          'font-lock-variable-name-face 3)
    (list #'agl--search-catch-binder 'font-lock-variable-name-face 1)
    (list #'agl--match-type-annotation 'font-lock-type-face 1)
+   (list #'agl--match-trait-head 'font-lock-type-face 1)
    ;; The operator rule precedes the number rule so that a `?N' placeholder
    ;; faces as the one token it is; otherwise its digits would already carry
    ;; the number face, which font-lock's default OVERRIDE never replaces.
    (list #'agl--match-operator 'agl--operator-face)
    (list #'agl--match-number 'agl--number-face)
-   (list #'agl--match-attribute 'font-lock-preprocessor-face 0 t))
+   (list #'agl--match-attribute 'font-lock-preprocessor-face 0 t)))
   "Font-lock rules shared by ordinary code and interpolation bodies.")
 
 (defun agl--match-interpolation-code (matcher limit)
@@ -1252,19 +1372,6 @@ design (structural highlighting only).")
 ;; imenu and defun navigation.
 ;; ---------------------------------------------------------------------------
 
-(defun agl--decl-head-preceded-by-program-p (kw-start)
-  "Return non-nil if `program' precedes KW-START, modulo whitespace.
-
-KW-START is a `def' match's keyword start; `program def' is the
-Programs imenu category, while a bare `def'/`extern def' is Functions."
-  (save-excursion
-    (goto-char kw-start)
-    (skip-chars-backward " \t\n")
-    (let ((end (point)))
-      (and (>= (- end 7) (point-min))
-           (string= "program" (buffer-substring-no-properties (- end 7) end))
-           (agl--ident-boundary-before-p (- end 7))))))
-
 (defun agl--decl-head-candidate-rejected-p (kw-start)
   "Return non-nil if a decl-head candidate starting at KW-START is only text.
 
@@ -1293,22 +1400,56 @@ open `scope' region's own path text, per `agl--search-decl-head')."
       (concat (mapconcat #'identity (reverse scope-stack) "::") "::" name)
     name))
 
+(defun agl--search-type-head (limit)
+  "Search forward for any of `agl--type-head-keywords' and its head, up to LIMIT.
+
+Sets `match-data' like `agl--search-decl-head', for the first keyword
+that matches.  Return non-nil on success."
+  (let ((start (point)) found)
+    (dolist (keyword agl--type-head-keywords found)
+      (unless found
+        (goto-char start)
+        (setq found (agl--search-decl-head keyword limit))))))
+
+(defun agl--leaves-member-block-p (indent)
+  "Return non-nil if the current line is code indented at most INDENT columns.
+
+Blank lines, comments and the insides of strings never end a block."
+  (save-excursion
+    (skip-chars-forward " \t")
+    (and (not (eolp))
+         (<= (current-column) indent)
+         (not (agl--in-string-or-comment-p (1+ (point)))))))
+
+(defun agl--unnamed-instance-line-p ()
+  "Return non-nil if the current line opens an `instance' member block."
+  (save-excursion
+    (beginning-of-line)
+    (and (looking-at "[ \t]*instance[ \t[{]")
+         (not (looking-at "[ \t]*instance[ \t]+def[ \t]"))
+         (not (agl--in-string-or-comment-p (+ (match-end 0) -1))))))
+
 (defun agl-imenu-create-index ()
   "`imenu-create-index-function' for `agl-mode'.
 
 Categories: Programs (`program def'), Functions (`def', `extern def',
-`builtin def'), Types (`record'/`enum'/`type'/`exception'), and Scopes
+`builtin def', named `instance'), Types
+\(`record'/`enum'/`type'/`exception'/`trait'), and Scopes
 \(`scope' paths).  A declaration inside an open `scope' region, or
 written with its own `Type::member' qualifier, indexes under a
-qualified name (e.g. `Point::distance').  Reuses `agl--search-decl-head'
+qualified name (e.g. `Point::distance').  A `def' inside a `trait'
+block indexes under its trait (`Shape::area'); the members of an
+`instance' block are not indexed.  Reuses `agl--search-decl-head'
 -- the same declaration matcher `agl-font-lock-keywords' calls -- driven
 line-by-line here so open/close `scope' regions can be tracked as a
 stack in text order."
-  (let (programs functions types scopes scope-stack)
+  (let (programs functions types scopes scope-stack member-block)
     (save-excursion
       (goto-char (point-min))
       (while (not (eobp))
         (let ((line-start (point)) (line-end (line-end-position)))
+          (when (and member-block (agl--leaves-member-block-p (car member-block)))
+            (setq member-block nil))
           ;; Each `agl--search-decl-head' call below must start from
           ;; LINE-START: when the previous attempt's match is rejected
           ;; (e.g. the "end" inside "extends"), `agl--search-ident-forward'
@@ -1328,35 +1469,33 @@ stack in text order."
             (let ((chain (match-string-no-properties 2)))
               (when (and scope-stack (string= (car scope-stack) chain))
                 (pop scope-stack))))
+           ((progn (goto-char line-start) (agl--unnamed-instance-line-p))
+            (setq member-block (cons (current-indentation) t))
+            (goto-char line-start)
+            (when (agl--search-instance-name line-end)
+              (push (cons (agl--qualify-decl-name (match-string-no-properties 3) scope-stack)
+                          (copy-marker (match-beginning 3)))
+                    functions)))
            ((and (progn (goto-char line-start) (agl--search-decl-head "def" line-end))
                  (not (agl--decl-head-candidate-rejected-p (match-beginning 0))))
             (let* ((chain (match-string-no-properties 2))
-                   (qualified (agl--qualify-decl-name chain scope-stack))
+                   (owner (cdr member-block))
+                   (qualified (if (stringp owner)
+                                  (concat owner "::" chain)
+                                (agl--qualify-decl-name chain scope-stack)))
                    (marker (copy-marker (match-beginning 3)))
                    (entry (cons qualified marker)))
-              (if (agl--decl-head-preceded-by-program-p (match-beginning 1))
-                  (push entry programs)
-                (push entry functions))))
-           ((and (progn (goto-char line-start) (agl--search-decl-head "record" line-end))
+              (cond ((eq owner t))
+                    ((agl--preceded-by-word-p (match-beginning 1) "program")
+                     (push entry programs))
+                    (t (push entry functions)))))
+           ((and (progn (goto-char line-start) (agl--search-type-head line-end))
                  (not (agl--decl-head-candidate-rejected-p (match-beginning 0))))
-            (push (cons (agl--qualify-decl-name (match-string-no-properties 2) scope-stack)
-                        (copy-marker (match-beginning 3)))
-                  types))
-           ((and (progn (goto-char line-start) (agl--search-decl-head "enum" line-end))
-                 (not (agl--decl-head-candidate-rejected-p (match-beginning 0))))
-            (push (cons (agl--qualify-decl-name (match-string-no-properties 2) scope-stack)
-                        (copy-marker (match-beginning 3)))
-                  types))
-           ((and (progn (goto-char line-start) (agl--search-decl-head "type" line-end))
-                 (not (agl--decl-head-candidate-rejected-p (match-beginning 0))))
-            (push (cons (agl--qualify-decl-name (match-string-no-properties 2) scope-stack)
-                        (copy-marker (match-beginning 3)))
-                  types))
-           ((and (progn (goto-char line-start) (agl--search-decl-head "exception" line-end))
-                 (not (agl--decl-head-candidate-rejected-p (match-beginning 0))))
-            (push (cons (agl--qualify-decl-name (match-string-no-properties 2) scope-stack)
-                        (copy-marker (match-beginning 3)))
-                  types)))
+            (let ((qualified (agl--qualify-decl-name (match-string-no-properties 2) scope-stack)))
+              (when (string= (match-string-no-properties 1) "trait")
+                (setq member-block (cons (progn (goto-char line-start) (current-indentation))
+                                         qualified)))
+              (push (cons qualified (copy-marker (match-beginning 3))) types))))
           (goto-char line-start)
           (forward-line 1))))
     (delq nil

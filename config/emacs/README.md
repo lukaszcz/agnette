@@ -97,9 +97,14 @@ final prompt appear. REPL input is highlighted like source buffers.
 - Where the grammar fixes a line's level, that level wins: module items return to their
   enclosing root or scope region; `until`, `done`, `catch`, `finally`, and `else` align
   with their header; a closing bracket aligns with its opening line; enum member fields
-  hang one level under the member. A line re-indents as soon as typing settles its construct (an `@` or
-  closing bracket, the space after a declaration keyword, a complete branch marker, or the
-  newline after a lone `builtin`, `extern`, or `program`).
+  hang one level under the member; the `def` members and attributes of a `trait` or
+  `instance` block stay at the block's level (`TAB` cycles out of it, and offers the body
+  level under a trait member signature). A line re-indents as soon as typing settles its
+  construct (an `@` or closing bracket, the space after a declaration keyword, a complete
+  branch marker, or the newline after a lone `builtin`, `extern`, or `program`).
+- Trait applications (`extends` and constraint entries, instance heads) are faced as types.
+  Imenu lists a trait's members as `Trait::member`, a named `instance` as a function, and
+  skips instance members.
 
 ## Tests
 

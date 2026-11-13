@@ -221,6 +221,26 @@ def test_explicit_evidence_leaves_the_callee_a_name_and_the_braces_punctuation()
     assert categories["}"] == Category.PUNCTUATION
 
 
+def test_members_named_like_builtin_calls_are_declared_names() -> None:
+    source = (
+        "trait Agentic[A]\n  def ask(self, q: text) -> text\n"
+        "instance Agentic[int]\n  def ask(self, q) = q\n"
+        "def Agentic::ask-twice(self) = ask(self, 1)\nlet x = ask(1)\n"
+    )
+    spans = lexical_spans(source)
+    asks = [category for a, b, category in spans if source[a:b] == "ask"]
+
+    assert asks == [Category.NAME, Category.NAME, Category.BUILTIN_CALL, Category.BUILTIN_CALL]
+
+
+def test_trait_constructor_calls_are_constructors() -> None:
+    source = "trait Show[A]\n  def show(x: A) -> text\nlet s = Show(show = fn(x: int) => 'a')\n"
+    spans = lexical_spans(source)
+    shows = [category for a, b, category in spans if source[a:b] == "Show"]
+
+    assert shows == [Category.TYPE, Category.CONSTRUCTOR]
+
+
 def test_qualified_declarations_retain_lexical_classification_and_names() -> None:
     source = "record S::Point\n  x: int\nenum S::Color\n  | Red\n"
 

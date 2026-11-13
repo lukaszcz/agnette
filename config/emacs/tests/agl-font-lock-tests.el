@@ -722,5 +722,67 @@
   (agl-flt--with-buffer "def f(p: Nested::Point) -> int = 1\n"
     (should (eq (agl-flt--face-of "Point") 'font-lock-type-face))))
 
+;; --- Traits and instances ---
+
+(ert-deftest agl-flt-trait-names-are-type-face ()
+  (agl-flt--with-buffer "trait Show[A] extends Eq[A]
+"
+    (should (eq (agl-flt--face-of "trait") 'font-lock-keyword-face))
+    (should (eq (agl-flt--face-of "Show") 'font-lock-type-face))
+    (should (eq (agl-flt--face-of "extends") 'font-lock-keyword-face)))
+  (agl-flt--with-buffer "builtin trait Hashable[A] extends Eq[A]\n"
+    (should (eq (agl-flt--face-of "builtin") 'font-lock-keyword-face))
+    (should (eq (agl-flt--face-of "Hashable") 'font-lock-type-face)))
+  (agl-flt--with-buffer "trait Kit::Weighed[A]\n"
+    (should (eq (agl-flt--face-of "Weighed") 'font-lock-type-face))))
+
+(ert-deftest agl-flt-member-named-like-a-builtin-is-function-face ()
+  ;; Declaring `ask' or `render' declares a name, not the built-in call.
+  (agl-flt--with-buffer "trait Agentic[A]\n  def ask(self, q: text) -> text\n"
+    (should (eq (agl-flt--face-of "ask") 'font-lock-function-name-face)))
+  (agl-flt--with-buffer "instance Agentic[int]\n  def render(self) = 1\n"
+    (should (eq (agl-flt--face-of "render") 'font-lock-function-name-face)))
+  (agl-flt--with-buffer "def Agentic::exec(self) -> text = \"\"\n"
+    (should (eq (agl-flt--face-of "exec") 'font-lock-function-name-face)))
+  (agl-flt--with-buffer "def f() = ask(1)\n"
+    (should (eq (agl-flt--face-of "ask") 'font-lock-builtin-face))))
+
+(ert-deftest agl-flt-instance-heads-and-names ()
+  (agl-flt--with-buffer "instance Show[int]\n"
+    (should (eq (agl-flt--face-of "instance") 'font-lock-keyword-face))
+    (should-not (eq (agl-flt--face-of "Show") 'font-lock-function-name-face)))
+  (agl-flt--with-buffer "instance show-box[B]{s: Show[B]}: Show[Box[B]]\n"
+    (should (eq (agl-flt--face-of "show-box") 'font-lock-function-name-face))
+    (should (eq (agl-flt--face-of "Show[B]") 'font-lock-type-face)))
+  (agl-flt--with-buffer "instance show-int: Show[int]\n"
+    (should (eq (agl-flt--face-of "show-int") 'font-lock-function-name-face)))
+  (agl-flt--with-buffer "instance def show-text: Show[text] = x\n"
+    (should (eq (agl-flt--face-of "instance") 'font-lock-keyword-face))
+    (should (eq (agl-flt--face-of "def") 'font-lock-keyword-face))
+    (should (eq (agl-flt--face-of "show-text") 'font-lock-function-name-face))))
+
+(ert-deftest agl-flt-trait-applications-are-type-face ()
+  (agl-flt--with-buffer "trait Sortable[A] extends Ordered[A], value::Eq[A]\n"
+    (should (eq (agl-flt--face-of "Ordered") 'font-lock-type-face))
+    (should (eq (agl-flt--face-of "Eq") 'font-lock-type-face))
+    (should-not (eq (agl-flt--face-of "value") 'font-lock-type-face)))
+  (agl-flt--with-buffer "def f[T]{Eq[T], s: Show[T], Hashable[T]}(x: T) = x\n"
+    (should (eq (agl-flt--face-of "Eq") 'font-lock-type-face))
+    (should (eq (agl-flt--face-of "Show") 'font-lock-type-face))
+    (should-not (eq (agl-flt--face-of "s:") 'font-lock-type-face))
+    (should (eq (agl-flt--face-of "Hashable") 'font-lock-type-face)))
+  (agl-flt--with-buffer "instance[A]{Show[A]} Show[array[A]]\n"
+    (should (eq (agl-flt--face-of "Show[A]") 'font-lock-type-face))
+    (should (eq (agl-flt--face-of "Show[array") 'font-lock-type-face)))
+  (agl-flt--with-buffer "instance Show[int]\n"
+    (should (eq (agl-flt--face-of "Show") 'font-lock-type-face)))
+  (agl-flt--with-buffer "instance Show[int]\n  def show(x) = {a: 1, b: 2}\n"
+    (should-not (eq (agl-flt--face-of "a:") 'font-lock-type-face))))
+
+(ert-deftest agl-flt-evidence-arguments-are-ordinary-calls ()
+  (agl-flt--with-buffer "let x = show::{s}(1)\n"
+    (should-not (eq (agl-flt--face-of "show") 'font-lock-type-face))
+    (should (eq (agl-flt--face-of "::") agl--operator-face))))
+
 (provide 'agl-font-lock-tests)
 ;;; agl-font-lock-tests.el ends here

@@ -63,6 +63,33 @@
     (let ((index (agl-imenu-create-index)))
       (should (member "|>" (agl-nav--category-names index "Functions"))))))
 
+(ert-deftest agl-nav-imenu-trait-is-a-type-and-instance-values-are-functions ()
+  (agl-nav--with-buffer
+      (concat "trait Show[A]\n  def show(x: A) -> text\n"
+              "instance def show-int: Show[int] = x\n")
+    (let ((index (agl-imenu-create-index)))
+      (should (member "Show" (agl-nav--category-names index "Types")))
+      (should (member "show-int" (agl-nav--category-names index "Functions"))))))
+
+(ert-deftest agl-nav-imenu-trait-members-are-qualified-by-their-trait ()
+  (agl-nav--with-buffer
+      (concat "trait Show[A]\n  def show(x: A) -> text\n  def twice(x: A) -> text =\n    show(x)\n"
+              "def after() -> int = 1\n"
+              "scope K\n  trait Shape[A]\n    def area(self) -> int\n  def other() = 1\nend K\n")
+    (let ((functions (agl-nav--category-names (agl-imenu-create-index) "Functions")))
+      (should (equal functions '("Show::show" "Show::twice" "after" "K::Shape::area" "K::other"))))))
+
+(ert-deftest agl-nav-imenu-instance-members-are-not-listed ()
+  (agl-nav--with-buffer
+      (concat "instance Show[int]\n  def show(x) = 1\n"
+              "instance[A]{Show[A]} Show[array[A]]\n  def show(x) = 2\n"
+              "instance show-box[B]{s: Show[B]}: Show[Box[B]]\n  def show(x) = 3\n"
+              "instance def show-text: Show[text] = x\n"
+              "scope K\n  instance k-box[B]{s: Show[B]}: Show[Box[B]]\n    def show(x) = 4\nend K\n"
+              "def after() -> int = 1\n")
+    (let ((functions (agl-nav--category-names (agl-imenu-create-index) "Functions")))
+      (should (equal functions '("show-box" "show-text" "K::k-box" "after"))))))
+
 (ert-deftest agl-nav-imenu-types-category ()
   (agl-nav--with-buffer
       (concat "record Point(x: int, y: int)\n"

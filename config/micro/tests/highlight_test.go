@@ -227,6 +227,43 @@ func TestKeywordsAreFaced(t *testing.T) {
 	assertFace(t, "let w = x as? int", "as?", "statement")
 }
 
+func TestTraitAndInstanceSyntaxIsFaced(t *testing.T) {
+	assertFace(t, "trait Show[A]", "trait", "statement")
+	assertFace(t, "builtin trait Eq[A]", "builtin", "preproc")
+	assertFace(t, "builtin trait Eq[A]", "trait", "statement")
+	assertFace(t, "trait Sorted[A] extends Eq[A]", "extends", "statement")
+	assertFace(t, "instance Show[int]", "instance", "statement")
+	assertFace(t, "instance Show[int]", "int", "type")
+	assertFace(t, "instance def show-text: Show[text] = x", "instance", "statement")
+	assertFace(t, "instance def show-text: Show[text] = x", "def", "statement")
+	assertFace(t, "instance def show-text: Show[text] = x", "show-text", "default")
+	assertFace(t, "instance show-box[B]{s: Show[B]}: Show[Box[B]]", "show-box", "default")
+	assertFace(t, "instance show-box[B]{s: Show[B]}: Show[Box[B]]", "{", "symbol.brackets")
+}
+
+func TestEvidenceArgumentsAreCallSyntax(t *testing.T) {
+	assertFace(t, "let x = show::{s}(1)", "::", "symbol.operator")
+	assertFace(t, "let x = show::{s}(1)", "{", "symbol.brackets")
+	assertFace(t, "let x = show::{s}(1)", "}", "symbol.brackets")
+	assertFace(t, "let x = print::{s}(1)", "print", "identifier")
+}
+
+// A member may be named like a built-in call; declaring it is not calling it,
+// except in a `builtin def', which declares the built-in call itself.
+func TestDeclaredNamesAreNotBuiltinCalls(t *testing.T) {
+	for _, name := range builtins {
+		assertFace(t, "  def "+name+"(self) -> text", name, "default")
+		assertFace(t, "  def "+name+"(self) -> text", "def", "statement")
+		assertFace(t, "def Show::"+name+"(self) -> text", name, "default")
+		assertFace(t, "def Show::"+name+"(self) -> text", "::", "symbol.operator")
+		assertFace(t, "def "+name+"(self) -> text", "(", "symbol.brackets")
+		assertFace(t, "builtin def "+name+"(self) -> text", name, "identifier")
+		assertFace(t, "builtin def "+name+"(self) -> text", "builtin", "preproc")
+		assertFace(t, "builtin def "+name+"(self) -> text", "def", "statement")
+	}
+	assertFace(t, "def show(self) = ask(self)", "ask", "identifier")
+}
+
 func TestTypesAndLiterals(t *testing.T) {
 	assertFace(t, "def f(a: int) -> text", "int", "type")
 	assertFace(t, "let b = true", "true", "constant.bool")

@@ -249,6 +249,46 @@ def test_trait_and_member_declaration_names(highlight_roots: RootSet) -> None:
     assert _category(source, spans, "x") == Category.PARAMETER
 
 
+def test_trait_instance_and_constraint_names(highlight_roots: RootSet) -> None:
+    source = (
+        "trait Show[A]\n  def show(x: A) -> text\n  def ask(self, q: text) -> text = q\n"
+        'instance Show[int]\n  def show(x) = "%{x}"\n  def ask(self, q) = q\n'
+        "instance show-pair[B]{s: Show[B]}: Show[array[B]]\n  def show(x) = s.show(x[0])\n"
+        "instance def show-text: Show[text] = Show(show = fn(x: text) => x)\n"
+        "def Show::shout(self) -> Self = show(self)\n"
+        "def f[T]{s: Show[T], Hashable[T]}(x: T) -> text = show::{s}(x)\n"
+    )
+
+    spans = semantic_spans(source, roots=highlight_roots)
+
+    _partition(source, spans)
+    categories = [(source[a:b], c) for a, b, c in spans]
+    assert categories.count(("ask", Category.FUNCTION)) == 2
+    assert ("show-pair", Category.LOCAL) in categories
+    assert ("show-text", Category.LOCAL) in categories
+    assert ("Hashable", Category.TYPE) in categories
+    assert ("Self", Category.TYPE) in categories
+    assert categories.count(("s", Category.PARAMETER)) == 4
+    assert [c for t, c in categories if t == "Show"][:5] == [Category.TYPE] * 5
+    assert ("show", Category.FUNCTION) in categories
+
+
+def test_qualified_trait_member_named_like_a_builtin_is_a_function(
+    highlight_roots: RootSet,
+) -> None:
+    source = (
+        "import std/prelude\ntrait Agentic[A]\n  def ask(self, q: text) -> text\n"
+        'def use[A]{Agentic[A]}(a: A) -> text = Agentic::ask(a, "q")\n'
+        'program def main() -> unit =\n  prelude::print("x")\n'
+    )
+
+    spans = semantic_spans(source, roots=highlight_roots)
+
+    categories = [(source[a:b], c) for a, b, c in spans]
+    assert categories.count(("ask", Category.FUNCTION)) == 2
+    assert ("print", Category.BUILTIN_CALL) in categories
+
+
 @pytest.mark.parametrize(
     ("key", "parameter"),
     [

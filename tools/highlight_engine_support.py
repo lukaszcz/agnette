@@ -75,6 +75,13 @@ LEXICAL_CASES = (
     CorpusCase(
         "identifier-boundaries", 'resource-path record-id αname foo"bar a+b ++ <=> 123abc １２'
     ),
+    CorpusCase(
+        "traits",
+        "builtin trait Eq[A]\ntrait Show[A] extends Eq[A]\n  def ask(self, q: text) -> text\n"
+        "instance show-box[B]{s: Show[B]}: Show[Box[B]]\n  def ask(self, q) = ask(q)\n"
+        "instance def show-text: Show[text] = x\ndef Show::exec(self) = show::{s}(1)\n"
+        "let c = Show::exec(1) + std/io::print(2) + Show(show = fn(x) => x)",
+    ),
     CorpusCase("keyword-regression", "1if 1true 1int 1print(2) +if resource+if"),
     CorpusCase(
         "builtin-regression", "resource-path resource-dir( resource( as? a+b xrecord record-id"

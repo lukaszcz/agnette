@@ -121,8 +121,8 @@ which is what `agl--block-opener-keyword-p' checks.")
 end-of-line anchor.")
 
 (defconst agl--declaration-keyword-re
-  (regexp-opt '("def" "record" "enum" "exception" "type" "trait" "extern"
-                "builtin" "program" "import" "use" "export" "scope"
+  (regexp-opt '("def" "record" "enum" "exception" "type" "trait" "instance"
+                "extern" "builtin" "program" "import" "use" "export" "scope"
                 "infixl" "infixr"))
   "Regexp matching a keyword that declares a module item.
 
@@ -149,12 +149,13 @@ than listing what a name admits.")
 lets start on the line below, which is then that modifier's sibling
 rather than its body.")
 
-(defconst agl--body-less-function-re
-  (concat "\\`[ \t]*" (regexp-opt '("builtin" "extern")) "[ \t]+def[ \t]")
-  "Regexp matching a function declaration that never carries a body.
+(defconst agl--body-less-declaration-re
+  (concat "\\`[ \t]*\\(?:" (regexp-opt '("builtin" "extern")) "[ \t]+def\\|builtin[ \t]+trait\\)[ \t]")
+  "Regexp matching a declaration that never carries a body.
 
 A `builtin def' is implemented by the host and an `extern def' by its
-Python companion, so no block follows either.")
+Python companion, and a `builtin trait' declares no members, so no block
+follows any of them.")
 
 (defconst agl--type-declaration-re
   (concat "\\`[ \t]*\\(?:builtin[ \t]+\\)?"
@@ -189,8 +190,8 @@ line.")
 
 (defconst agl--block-header-re
   (concat "\\`[ \t]*\\(?:"
-          (regexp-opt '("record" "enum" "exception" "scope" "program" "def"
-                        "extern" "builtin" "for" "while" "do" "if" "case" "try"))
+          (regexp-opt '("record" "enum" "exception" "trait" "instance" "scope" "program"
+                        "def" "extern" "builtin" "for" "while" "do" "if" "case" "try"))
           "\\)")
   "Regexp matching a line that starts a declaration or compound statement.
 
@@ -555,7 +556,8 @@ also stops at a declaration already written at that level."
                  (setq column (if declaration
                                   (+ (current-indentation) agl-indent-offset)
                                 (current-indentation)))))
-              ((and declaration (zerop depth) (agl--declaration-line-p))
+              ((and declaration (zerop depth) (agl--declaration-line-p)
+                    (not (agl--written-in-member-block-p)))
                (setq column (current-indentation)))))
       column)))
 
@@ -566,13 +568,80 @@ An `end\=' closes the nearest scope region still open above it and stands
 at that region header\='s own column."
   (or (agl--enclosing-region-column nil) 0))
 
-(defun agl--declaration-indent ()
-  "Return the column this line\='s module-level declaration should sit at.
+(defconst agl--member-header-re "\\`[ \t]*\\(?:trait\\|instance\\)[ \t[{]"
+  "Regexp matching the start of a trait or instance header line.")
 
-A declaration belongs to the module root or to a scope region, never to
-a block body, so it returns to the level of the region enclosing it —
-named by the region\='s header or by a declaration already written there."
-  (or (agl--enclosing-region-column t) 0))
+(defconst agl--instance-value-re "\\`[ \t]*instance[ \t]+def[ \t]"
+  "Regexp matching the start of an `instance def' line, whose body is a value.")
+
+(defun agl--member-header-line-p ()
+  "Return non-nil if the current line opens the member block of a trait or instance."
+  (let ((code (buffer-substring-no-properties (line-beginning-position) (agl--line-code-end))))
+    (and (string-match-p agl--member-header-re code)
+         (not (string-match-p agl--instance-value-re code))
+         (agl--opens-block-p))))
+
+(defun agl--member-block ()
+  "Return (COLUMN . TRAIT-P) for the trait or instance block above, or nil.
+
+COLUMN is where the block\='s members sit and TRAIT-P tells a trait from an
+instance.  The previous code line is either the header or lies inside
+its block, at any depth, so the header is the nearest line above that is
+indented less than every line between it and here."
+  (save-excursion
+    (beginning-of-line)
+    (when (agl--goto-previous-code-line)
+      (let ((limit (1+ (current-indentation)))
+            (block nil)
+            (more t))
+        (while more
+          (when (< (current-indentation) limit)
+            (setq limit (current-indentation))
+            (when (agl--member-header-line-p)
+              (setq block (cons (+ limit agl-indent-offset)
+                                (agl--first-word-p "trait")))))
+          (setq more (and (null block) (> limit 0) (agl--goto-previous-code-line))))
+        block))))
+
+(defun agl--member-block-column-of-line ()
+  "Return the column of the trait or instance block the current line is a member of.
+
+Nil unless the line is a `def\=' or an attribute written inside such a block.
+The line\='s own indentation is not consulted, so this is where it belongs."
+  (and (or (agl--first-word-p "def") (agl--attribute-line-p))
+       (car (agl--member-block))))
+
+(defun agl--written-in-member-block-p (&optional trait-only)
+  "Return non-nil if the current `def\=' or attribute stands at its block\='s member column.
+
+A line indented elsewhere, such as a top-level declaration after the
+block, is not one of its members.  With TRAIT-ONLY, the block must be a
+trait\='s."
+  (and (or (agl--first-word-p "def") (agl--attribute-line-p))
+       (let ((block (agl--member-block)))
+         (and block
+              (or (cdr block) (not trait-only))
+              (= (car block) (current-indentation))))))
+
+(defun agl--trait-signature-line-p ()
+  "Return non-nil if the current line is a `def\=' written as a trait\='s member.
+
+Without `=\=', it is a signature, or a default whose body is a suite
+written on the lines below; an instance member always owns its body."
+  (and (agl--first-word-p "def")
+       (agl--written-in-member-block-p t)))
+
+(defun agl--declaration-indent ()
+  "Return the column this line\='s declaration should sit at.
+
+A module-level declaration belongs to the module root or to a scope
+region, never to a block body, so it returns to the level of the region
+enclosing it — named by the region\='s header or by a declaration already
+written there.  A member, a `def\=' or an attribute, written inside a
+trait or instance block stays at the block\='s level instead."
+  (or (agl--member-block-column-of-line)
+      (agl--enclosing-region-column t)
+      0))
 
 (defun agl--pipe-marker-line-p ()
   "Return non-nil if the current line begins with a `|\=' branch marker."
@@ -728,13 +797,15 @@ price $') is payload content, not a second opener."
 CODE and START are as in `agl--block-opener-symbol-p'.  A header owns a
 block only when its body is not written inline on the same line, and
 only when the declaration has a body at all: a bare modifier, a
-`builtin def', an `extern def', and a record or enum whose members are
-written inline all own nothing that follows them."
+`builtin def', an `extern def', a trait's member signature, and a record
+or enum whose members are written inline all own nothing that follows
+them: a member with a body ends in `=' or carries it inline."
   (and (string-match agl--block-header-re code)
        (agl--ident-boundary-after-p (+ start (match-end 0)))
        (not (string-match-p "=[ \t]*[^ \t]" code))
        (not (string-match-p agl--modifier-only-re code))
-       (not (string-match-p agl--body-less-function-re code))
+       (not (string-match-p agl--body-less-declaration-re code))
+       (not (agl--trait-signature-line-p))
        (or (not (string-match-p agl--type-declaration-re code))
            (string-match-p agl--type-header-re code))))
 
@@ -812,13 +883,23 @@ levels cannot be derived arithmetically from it."
             (push column levels))))
       (nreverse levels))))
 
+(defun agl--trait-signature-body-column ()
+  "Return the column a suite body would take under the trait member above, or nil."
+  (save-excursion
+    (beginning-of-line)
+    (when (and (agl--goto-previous-code-line) (agl--trait-signature-line-p))
+      (+ (current-indentation) agl-indent-offset))))
+
 (defun agl--indent-levels ()
   "Return the candidate indentation columns for the current line.
 
-The computed target comes first, then each enclosing level down to
-column zero: an indentation-sensitive language cannot know which level a
+The computed target comes first, then the body level under a trait
+member signature, which may carry a suite body, then each enclosing
+level down to column zero: an indentation-sensitive language cannot know which level a
 line belongs to once a block has ended, so TAB offers them in turn."
   (let ((levels (list (agl-calculate-indent))))
+    (let ((body (agl--trait-signature-body-column)))
+      (when body (setq levels (append levels (list body)))))
     (dolist (level (agl--enclosing-levels))
       (unless (memq level levels) (setq levels (append levels (list level)))))
     (unless (memq 0 levels) (setq levels (append levels (list 0))))

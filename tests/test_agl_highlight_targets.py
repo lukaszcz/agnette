@@ -108,7 +108,14 @@ def test_kde_registration_determinism_metadata_and_structure() -> None:
     assert f"AgL release {AGM_VERSION}" in output
     contexts = _contexts(root)
     assert len(contexts) == len(root.findall("./highlighting/contexts/context"))
-    assert len(contexts) < 30  # Shared finite stages, not a stack/state cross product.
+    # Shared finite stages, linear in the rules, not a stack/state cross product: a state, a
+    # context per keyword list, and at most two stages per captured group.
+    rules = {rule for state in AGL_GRAMMAR.states for rule in state.rules}
+    assert len(contexts) <= (
+        len(AGL_GRAMMAR.states)
+        + sum(bool(rule.words) for rule in rules)
+        + 2 * sum(len(rule.captures) for rule in rules)
+    )
     items = {
         node.attrib["name"]: node for node in root.findall("./highlighting/itemDatas/itemData")
     }

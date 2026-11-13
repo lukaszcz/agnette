@@ -18,6 +18,7 @@ from agnette.agl.highlight.unicode_vocabulary import unicode_character_classes
 from agnette.agl.keywords import (
     CONSTANT_KEYWORDS,
     KEYWORDS,
+    KW_DEF,
     KW_EXPORT,
     KW_IMPORT,
     KW_USE,
@@ -55,6 +56,8 @@ _PLAIN = f"(?!{_RESERVED}){_NAME}"
 _QUALIFIER = r"::(?![ \t]*[\[{])"  # Type and evidence arguments are core call syntax, not paths.
 _HEADER = "|".join((KW_IMPORT, KW_USE, KW_EXPORT))
 _DECLARATION = keyword_rule(TYPE_DECLARATION_KEYWORDS, Category.KEYWORD, token_start=True).pattern
+_DEF = keyword_rule({KW_DEF}, Category.KEYWORD, token_start=True).pattern
+_CALLED = r"(?=[ \t]*\()"
 
 # These same-line captures deliberately do not track declarations, enum owners,
 # attribute arguments, module headers, or softword/layout promotion windows.
@@ -66,6 +69,15 @@ _CONTEXT = (
     Rule(
         f"({_DECLARATION})([ \\t]+)({_PLAIN})",
         captures=(Capture(1, Category.KEYWORD), Capture(3, Category.TYPE)),
+    ),
+    # A called declaration name is no built-in call (`def ask(self)`), qualified or not.
+    Rule(
+        f"({_DEF})([ \\t]+)((?:{_PLAIN}::)*)({_PLAIN}){_CALLED}",
+        captures=(
+            Capture(1, Category.KEYWORD),
+            Capture(3, Category.MODULE),
+            Capture(4, Category.NAME),
+        ),
     ),
     Rule(
         r"(\|" + _OPERATOR_END + r")([ \t]*)(" + _PLAIN + ")",
