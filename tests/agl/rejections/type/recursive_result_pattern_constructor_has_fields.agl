@@ -1,0 +1,12 @@
+enum Shape =
+  | Circle(r: int)
+  | Empty
+
+def mk(n: int) -> Shape = Circle(n)
+
+def r(n: int) =
+  if n <= 0 => mk(0)
+  else => (case Some(r(n - 1)) of | Some(Circle) => Circle(1) | _ => mk(2))
+
+program def main(n: int) =
+  print("%{r(n)}")

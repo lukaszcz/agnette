@@ -1,0 +1,4 @@
+program def main(n: int) =
+  let y = case [raise Abort(message = "a")][0] of
+    | _ as k => k
+  print("x")

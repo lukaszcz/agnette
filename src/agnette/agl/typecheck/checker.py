@@ -242,7 +242,6 @@ from agnette.agl.syntax.nodes import (
     WildcardPattern,
     declares_source_entry,
     is_complete_call,
-    pattern_binder_candidates,
     scope_names,
     static_items,
 )
@@ -2281,9 +2280,15 @@ class _Checker:
         self._resolve_operator_values(region, require=final)
 
     def _apply_builtin_defaults(self, region: _InferenceRegion) -> None:
-        """Apply unresolved builtin defaults after contextual constraints settle."""
+        """Apply builtin defaults to variables no constraint has pinned.
+
+        A variable already bound to a partially resolved type keeps it; the
+        region-close requirements report what remains unresolved.
+        """
         pending = tuple(
-            item for item in region.builtin_defaults if not region.engine.is_solved(item[0])
+            item
+            for item in region.builtin_defaults
+            if isinstance(region.engine.zonk(item[0]), InferenceVarType)
         )
         for variable, default, span, subject in pending:
             region.engine.unify(
@@ -4503,11 +4508,13 @@ class _Checker:
         node: Call | CompleteCall,
         *,
         callee_type: Type | None = None,
-    ) -> FunctionType:
+    ) -> FunctionType | None:
         """Validate a function-value call site and return the callee's function type.
 
         Rejects named arguments (accepted only at declared-function call sites),
         requires the callee to be a function value, and checks positional arity.
+        A candidate pass defers a callee whose type is still being inferred: it
+        checks the arguments alone and returns ``None``.
 
         When *callee_type* is supplied, it is used as-is instead of re-checking
         ``node.callee``: the member-call declared path (``_check_member_call``)
@@ -4524,6 +4531,11 @@ class _Checker:
             )
         if callee_type is None:
             callee_type = self._check_expr(node.callee, expected=None)
+        if self._is_unresolved_candidate_var(callee_type):
+            for arg in node.args:
+                if not isinstance(arg, Placeholder):
+                    self._check_expr(arg, expected=None)
+            return None
         with self._frame_direct_candidate_use(exprs=(node.callee,)):
             if not isinstance(callee_type, FunctionType):
                 raise AglTypeError(
@@ -4546,7 +4558,10 @@ class _Checker:
         hole_indices: Mapping[int, int],
         callee_type: Type | None = None,
     ) -> Type:
-        callee_type = self._check_value_call_head(node, callee_type=callee_type)
+        head = self._check_value_call_head(node, callee_type=callee_type)
+        if head is None:
+            return self._active_inference_engine().fresh()
+        callee_type = head
         binding: tuple[CallArg | None, ...] = node.args
         if hole_indices:
             self._record_partial_call(node, binding, hole_indices, callee_kind="value")
@@ -4774,24 +4789,18 @@ class _Checker:
             raise AglTypeError(
                 f"Cannot match on a value of trait type '{subj_type!r}'.", span=node.subject.span
             )
-        # A candidate pass cannot judge patterns against a type that is still
-        # being inferred; it binds their names untyped and the authoritative
-        # recheck judges every pattern against the inferred signature.
-        deferred = self._candidate_defers(subj_type)
-        if not deferred and contains_inference_var(subj_type):
-            # A type argument still pending for the region-close diagnostic is
-            # the more specific cause of the unknown scrutinee type.
-            self._active_inference_engine().check_requirements(subj_type)
+        # A candidate pass cannot judge a pattern node against a type that is
+        # still being inferred (see ``_bind_pattern_types``); elsewhere an
+        # unresolved scrutinee type cannot be matched.
+        if not self._candidate_defers(subj_type):
+            self._require_resolved_scrutinee(subj_type, node.subject.span)
         subject_provenance = self._inferred_return_provenance_for_exprs((node.subject,))
         branch_types: list[Type] = []
         for branch in node.branches:
             try:
-                if deferred:
-                    self._bind_deferred_pattern_names(branch, subj_type, subject_provenance)
-                else:
-                    self._bind_pattern_types(
-                        branch.pattern, subj_type, branch, candidate_provenance=subject_provenance
-                    )
+                self._bind_pattern_types(
+                    branch.pattern, subj_type, branch, candidate_provenance=subject_provenance
+                )
                 self._select_match_site_pattern_slots(branch)
             except AglTypeError as exc:
                 raise self._frame_inferred_return_error(exc, exprs=(node.subject,)) from exc
@@ -4809,33 +4818,19 @@ class _Checker:
         )
         return result
 
-    def _bind_deferred_pattern_names(
-        self, branch: CaseBranch, subj_type: Type, provenance: set[int]
-    ) -> None:
-        """Bind *branch*'s pattern names without judging the pattern against *subj_type*.
+    def _require_resolved_scrutinee(self, subj_type: Type, span: SourceSpan) -> None:
+        """Reject a scrutinee type that still contains an inference variable.
 
-        Root ``as`` binders take the scrutinee type; every other binder an
-        unconstrained variable. A bare name that can be a nullary constructor is
-        classified as its first candidate.
+        A type argument still pending for the region-close diagnostic is the
+        more specific cause and is reported in preference.
         """
-        engine = self._active_inference_engine()
-        roots: set[int] = set()
-        root: Pattern = branch.pattern
-        while isinstance(root, AsPattern):
-            roots.add(root.node_id)
-            root = root.pattern
-        for candidate in pattern_binder_candidates(branch.pattern):
-            constructors = self._resolved.pattern_constructor_candidates.get(candidate.node_id, ())
-            nullary = next((c for c in constructors if c.can_match_bare_pattern), None)
-            if candidate.is_as_pattern or (candidate.nested and nullary is None):
-                self._env.set_binding_type(
-                    candidate.node_id, subj_type if candidate.node_id in roots else engine.fresh()
-                )
-                self._set_inferred_return_binding_provenance(candidate.node_id, provenance)
-                self._record_pattern_classification(candidate.node_id, None)
-            elif candidate.nested and nullary is not None:
-                member = cast(RecordType, constructed_template(self._env, nullary).template)
-                self._record_pattern_classification(candidate.node_id, (nullary, member))
+        if not contains_inference_var(self._active_inference_engine().zonk(subj_type)):
+            return
+        self._active_inference_engine().check_requirements(subj_type)
+        raise AglTypeError(
+            "Cannot match on a value whose type is not yet known; annotate it to fix its type.",
+            span=span,
+        )
 
     # --- loop ---
 
@@ -6627,7 +6622,19 @@ class _Checker:
         """Find a literal's common element type without coercing flexible variables."""
         types = [self._check_expr(e, expected=None) for e in elements]
         subject = f"{kind} literal elements"
-        return self._common_types(types, span, subject)
+        common = self._common_types(types, span, subject)
+        engine = self._active_inference_engine()
+        if all(isinstance(engine.zonk(typ), BottomType) for typ in types):
+            # No element carries a type, so it must be annotated.
+            engine.require_solved(
+                cast(InferenceVarType, common),
+                engine.origin(
+                    span,
+                    role=ConstraintRole.LITERAL_ELEMENT,
+                    subject=f"{kind.lower()} literal with only non-returning elements",
+                ),
+            )
+        return common
 
     def _widen_pair(self, left: Type, right: Type) -> Type | None:
         """Return the common concrete type of two branch results, when one exists."""
@@ -6735,11 +6742,21 @@ class _Checker:
         field_names: frozenset[str] = frozenset(),
         candidate_provenance: set[int] | None = None,
     ) -> None:
-        """Type and finally classify one pattern at its matched occurrence."""
+        """Type and finally classify one pattern at its matched occurrence.
+
+        In a candidate pass, a node whose *subj_type* is still a bare unresolved
+        variable cannot be judged: its literal is only checked, its constructor
+        pattern binds every subpattern at a fresh unknown type, and a bare name
+        is read by ``_check_field_bare_pattern`` without its field's type. The
+        authoritative recheck judges every pattern against the inferred signature.
+        """
         if isinstance(pattern, WildcardPattern):
             return
+        unknown = self._is_unresolved_candidate_var(subj_type)
         if isinstance(pattern, LiteralPattern):
             lit_type = self._check_expr(pattern.literal, expected=None)
+            if unknown:
+                return
             if not comparable_shape(lit_type, subj_type, self._env.type_table):
                 raise AglTypeError(
                     f"Literal pattern of type '{lit_type!r}' is incompatible with "
@@ -6764,11 +6781,7 @@ class _Checker:
                 field_names=field_names,
                 candidate_provenance=candidate_provenance,
             )
-            self._env.set_binding_type(pattern.node_id, subj_type)
-            self._set_inferred_return_binding_provenance(
-                pattern.node_id, candidate_provenance or set()
-            )
-            self._record_pattern_classification(pattern.node_id, None)
+            self._bind_pattern_name(pattern.node_id, subj_type, candidate_provenance)
             return
         if isinstance(pattern, VarPattern):
             if field_name is None:
@@ -6777,6 +6790,9 @@ class _Checker:
                 self._check_field_bare_pattern(
                     pattern, subj_type, field_name, field_names, candidate_provenance
                 )
+            return
+        if unknown:
+            self._bind_unknown_constructor_pattern(pattern, candidate_provenance)
             return
 
         owner_type, fields, context_desc, constructor_ref = (
@@ -6809,6 +6825,40 @@ class _Checker:
                     ),
                 )
         self._record_constructor_pattern_binding(pattern.node_id, tuple(bound_pairs))
+
+    def _bind_pattern_name(
+        self, node_id: int, typ: Type, candidate_provenance: set[int] | None
+    ) -> None:
+        """Bind a pattern binder at *node_id* to *typ* and classify it as a binder."""
+        self._env.set_binding_type(node_id, typ)
+        self._set_inferred_return_binding_provenance(node_id, candidate_provenance or set())
+        self._record_pattern_classification(node_id, None)
+
+    def _is_unresolved_candidate_var(self, typ: Type) -> bool:
+        """Whether a candidate pass sees *typ* as a bare, still unresolved variable."""
+        return self._candidate is not None and isinstance(
+            self._candidate.session.engine.zonk(typ), InferenceVarType
+        )
+
+    def _bind_unknown_constructor_pattern(
+        self, pattern: ConstructorPattern, candidate_provenance: set[int] | None
+    ) -> None:
+        """Bind the subpatterns of a constructor pattern whose owner type is unknown.
+
+        Each subpattern matches a fresh unknown field type. A positional one has
+        no known field name (``""``), so none equals a bare name.
+        """
+        engine = self._active_inference_engine()
+        subpatterns = [("", sub) for sub in pattern.positional]
+        subpatterns += [(named.name, named.pattern) for named in pattern.named]
+        for name, sub in subpatterns:
+            self._bind_pattern_types(
+                sub,
+                engine.fresh(),
+                pattern,
+                field_name=name,
+                candidate_provenance=candidate_provenance,
+            )
 
     @staticmethod
     def _require_enum_scrutinee(name: str, subj_type: Type, span: SourceSpan) -> EnumType:
@@ -7132,6 +7182,11 @@ class _Checker:
 
     def _check_top_level_bare_constructor(self, pattern: VarPattern, subj_type: Type) -> None:
         """Finalize a top-level bare pattern as a nullary constructor."""
+        if self._is_unresolved_candidate_var(subj_type):
+            selected = self._visible_nullary_constructor(pattern)
+            if selected is not None:
+                self._record_pattern_classification(pattern.node_id, selected)
+            return
         if isinstance(subj_type, RecordType):
             candidate = self._record_constructor_pattern_ref(pattern, subj_type)
             if candidate is None:
@@ -7155,6 +7210,18 @@ class _Checker:
         self._require_nullary_bare_constructor(pattern, member)
         self._record_pattern_classification(pattern.node_id, (candidate, member))
 
+    def _visible_nullary_constructor(
+        self, pattern: VarPattern
+    ) -> tuple[ConstructorRef, RecordType] | None:
+        """The first visible nullary constructor *pattern*'s spelling names, with its record."""
+        nullary = next(
+            (c for c in self._pattern_constructor_candidates(pattern) if c.can_match_bare_pattern),
+            None,
+        )
+        if nullary is None:
+            return None
+        return nullary, cast(RecordType, constructed_template(self._env, nullary).template)
+
     def _check_field_bare_pattern(
         self,
         pattern: VarPattern,
@@ -7163,26 +7230,37 @@ class _Checker:
         field_names: frozenset[str],
         candidate_provenance: set[int] | None,
     ) -> None:
-        """Finalize one bare subpattern after shared field binding selected its slot."""
-        selected = self._candidate_for_field_type(pattern, field_type)
+        """Finalize one bare subpattern after shared field binding selected its slot.
+
+        Whether the name is a constructor of the field's own type is unknowable
+        while a candidate pass has no type for the field: the name then is the
+        field binder when it equals the field name, otherwise a visible nullary
+        constructor if there is one, otherwise a binder.
+        """
+        unknown = self._is_unresolved_candidate_var(field_type)
+        selected = (
+            self._visible_nullary_constructor(pattern)
+            if unknown
+            else self._candidate_for_field_type(pattern, field_type)
+        )
         if pattern.name == field_name:
-            if selected is not None:
+            if selected is not None and not unknown:
                 raise AglTypeError(
                     f"'{pattern.name}' is both field '{field_name}' and a constructor of its type. "
                     f"Write '{pattern.name}()' for the constructor or '_ as {pattern.name}' "
                     "for the field binder.",
                     span=pattern.span,
                 )
-            self._env.set_binding_type(pattern.node_id, field_type)
-            self._set_inferred_return_binding_provenance(
-                pattern.node_id, candidate_provenance or set()
-            )
-            self._record_pattern_classification(pattern.node_id, None)
+            self._bind_pattern_name(pattern.node_id, field_type, candidate_provenance)
             return
         if selected is not None:
             candidate, member = selected
-            self._require_nullary_bare_constructor(pattern, member)
+            if not unknown:
+                self._require_nullary_bare_constructor(pattern, member)
             self._record_pattern_classification(pattern.node_id, (candidate, member))
+            return
+        if unknown:
+            self._bind_pattern_name(pattern.node_id, field_type, candidate_provenance)
             return
         if pattern.name in field_names:
             raise AglTypeError(

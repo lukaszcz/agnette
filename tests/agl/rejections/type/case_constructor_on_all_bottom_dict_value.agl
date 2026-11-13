@@ -1,0 +1,5 @@
+program def main(n: int) =
+  let y = case {"a": raise Abort(message = "a")}["a"] of
+    | Some(_) => 1
+    | _ => 2
+  print("x")

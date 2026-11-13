@@ -3538,6 +3538,87 @@ class TestFuncDef:
         assert repr(checked.function_signatures["rec"].result) == result
         assert not any(contains_inference_var(typ) for typ in checked.node_types.values())
 
+    @pytest.mark.parametrize(
+        ("result", "base", "body"),
+        (
+            ("text", '"a"', "r(n - 1).upper()"),
+            ("text", '"a"', 'r(n - 1).replace("a", "b")'),
+            ("text", '"a"', "(case r(n - 1) of | _ as v => v.upper())"),
+            ("text", '"a"', "(case Some(r(n - 1)) of | Some(value) => value.upper())"),
+            ("text", '"a"', "(case Some(r(n - 1)) of | Some(_ as v) => v.upper())"),
+            ("text", '"a"', '(case Some(r(n - 1)) of | Some("x") => "y" | _ => r(0))'),
+            ("text", '"a"', "(case Box(r(n - 1)) of | Box(inner) => inner.upper())"),
+            ("text", '"a"', "(case Box(r(n - 1)) of | Box(inner = _ as i) => i.upper())"),
+            ("text", '"a"', "(case Pair(r(n - 1), r(0)) of | Pair(a, b) => a ++ b)"),
+            ("Box[text]", 'Box("a")', "(case r(n - 1) of | Box(inner) => Box(inner))"),
+            ("Box[text]", 'Box("a")', "(case r(n - 1) of | Box(inner = _ as i) => Box(i))"),
+            ("text", '"a"', '(case r(n - 1) of | "x" => r(0) | _ => r(0))'),
+            ("Level", "lvl()", "(case r(n - 1) of | Hi => lvl() | _ => r(0))"),
+            ("Level", "lvl()", "(case Box(r(n - 1)) of | Box(Hi) => lvl() | _ => r(0))"),
+            ("Level", "lvl()", "(case Box(r(n - 1)) of | Box(inner) => inner)"),
+            ("int -> int", "inc", "(let f = r(n - 1); f(?))"),
+            ("int -> int", "inc", "(let f = r(n - 1); fn(x: int) -> int => f(x + 1))"),
+        ),
+    )
+    def test_unknown_pattern_and_call_nodes_defer_while_the_result_is_inferred(
+        self, result: str, base: str, body: str
+    ) -> None:
+        checked = resolve_and_check_repl_entry(
+            "enum Level = | Hi | Lo\n"
+            "record Box[T](inner: T)\n"
+            "record Pair[T](a: T, b: T)\n"
+            "def lvl() -> Level = Hi\n"
+            "def inc(x: int) -> int = x + 1\n"
+            "def r(n: int) =\n"
+            f"  if n <= 0 => {base}\n"
+            f"  else => {body}\n"
+            "r"
+        )
+
+        assert repr(checked.function_signatures["r"].result) == result
+        assert not any(contains_inference_var(typ) for typ in checked.node_types.values())
+
+    def test_match_on_unresolved_type_without_pending_argument_asks_for_annotation(self) -> None:
+        from agnette.agl.typecheck.checker import _Checker, _InferenceRegion
+        from agnette.agl.typecheck.inference import InferenceEngine
+
+        checker = _Checker(TypeEnvironment(), resolve_inline_entry("()"))
+        engine = InferenceEngine()
+        checker._inference_region = _InferenceRegion(engine, {}, {}, [])
+
+        with pytest.raises(AglTypeError, match="annotate"):
+            checker._require_resolved_scrutinee(engine.fresh(), mk_span())
+
+    def test_unknown_node_constructor_with_fields_is_rejected_by_the_recheck(self) -> None:
+        err = reject_type(
+            "enum Shape = | Circle(r: int) | Empty\n"
+            "def mk() -> Shape = Empty\n"
+            "def r(n: int) =\n"
+            "  if n <= 0 => mk()\n"
+            "  else => (case r(n - 1) of | Circle => mk() | _ => mk())\n"
+            "r"
+        )
+
+        assert err.span is not None and err.span.start_line == 5
+        assert "fields" in str(err)
+
+    @pytest.mark.parametrize(
+        "source",
+        (
+            '[raise Abort(message = "a")]',
+            '{"a": raise Abort(message = "a")}',
+            '{raise Abort(message = "a"): 1}',
+            'case [raise Abort(message = "a")][0] of | _ as k => k',
+            'case [raise Abort(message = "a")][0] of | 1 => 1 | _ => 2',
+            'case {"a": raise Abort(message = "a")}["a"] of | Some(_) => 1 | _ => 2',
+        ),
+    )
+    def test_literal_of_only_non_returning_elements_asks_for_annotation(self, source: str) -> None:
+        err = reject_type(f"let x = {source}\nx")
+
+        assert err.span is not None and err.span.start_line == 1
+        assert "'_'" not in str(err) and "[_]" not in str(err)
+
     def test_recursive_call_result_match_still_checks_patterns_against_inferred_type(self) -> None:
         err = reject_type(
             'def rec(n: int) = if n <= 0 => 0 else => (case rec(n - 1) of | "a" => 1 | _ => 2)\nrec'
@@ -3562,7 +3643,7 @@ class TestFuncDef:
     def test_match_on_partially_unresolved_type_never_leaks_the_variable(self, source: str) -> None:
         err = reject_type("def first[T](xs: array[T]) -> T = xs[0]\n" + source)
 
-        assert "_" not in str(err)
+        assert "'_'" not in str(err) and "[_]" not in str(err)
         assert "inference" not in str(err).lower()
 
     def test_match_on_unresolved_call_argument_reports_the_pending_type_argument(self) -> None:
@@ -11643,10 +11724,14 @@ class TestGenerics:
         )
         assert "decodable" in str(err).lower() and "no json representation" in str(err).lower()
 
-    def test_unresolved_builtin_target_fails_at_region_close(self) -> None:
-        err = reject_type('def select[T](first: T, second: T) -> T = first\nselect(ask("Q"), [])')
+    @pytest.mark.parametrize("arguments", ('ask("Q"), []', '[], ask("Q")'))
+    def test_unresolved_builtin_target_fails_at_region_close(self, arguments: str) -> None:
+        # A target a sibling argument pins to a container is not defaulted to text.
+        err = reject_type(f"def select[T](first: T, second: T) -> T = first\nselect({arguments})")
         assert isinstance(err, AglTypeError)
         assert err.span.start_line == 2
+        assert "unify" not in str(err).lower()
+        assert "[_]" not in str(err)
 
     def test_finalization_defensively_rejects_an_unresolved_obligation(self) -> None:
         from agnette.agl.typecheck.builtins import (

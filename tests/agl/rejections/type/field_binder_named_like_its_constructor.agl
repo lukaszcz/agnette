@@ -1,0 +1,10 @@
+enum Flag =
+  | Empty
+  | Full
+
+record Box
+  Empty: Flag
+
+program def main(n: int) =
+  case Box(Full) of
+    | Box(Empty) => print("x")

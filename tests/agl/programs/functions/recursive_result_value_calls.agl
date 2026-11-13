@@ -1,0 +1,26 @@
+# Calling the not-yet-inferred result of a recursive call defers until the
+# result is known, whatever the call shape.
+def via-case(n: int) =
+  if n <= 0 => "a"
+  else =>
+    case via-case(n - 1) of
+      | _ as v => v.upper()
+
+def via-method(n: int) =
+  if n <= 0 => "a"
+  else => via-method(n - 1).upper()
+
+def via-let(n: int) =
+  if n <= 0 => "a"
+  else =>
+    let v = via-let(n - 1)
+    v.upper()
+
+def via-value(n: int) =
+  if n <= 0 =>
+    let id = fn(x: int) -> int => x
+    id
+  else => via-value(n - 1)
+
+program def main(n: int) =
+  print("%{via-case(n)} %{via-method(n)} %{via-let(n)} %{via-value(n)(n)}")

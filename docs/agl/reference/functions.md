@@ -63,8 +63,8 @@ result evidence — for example one that always raises or only calls within the
 group — needs return type annotations.
 
 Patterns of a `case` on the result of a call whose return type is still being
-inferred are checked once that type is known; the branches still contribute
-return evidence:
+inferred, and member access, indexing and calls on that result, are checked once
+that type is known; the branches still contribute return evidence:
 
 ```agl
 def parity(n: int) =

@@ -1,0 +1,8 @@
+def f(n: int) =
+  if n > 0 => n
+  else =>
+    case [raise Abort(message = "a")][0] of
+      | _ as k => k
+
+program def main(n: int) =
+  print("%{f(n)}")

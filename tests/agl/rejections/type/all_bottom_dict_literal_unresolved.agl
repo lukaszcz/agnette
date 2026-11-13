@@ -1,0 +1,3 @@
+program def main(n: int) =
+  let xs = {"a": raise Abort(message = "a")}
+  print("x")

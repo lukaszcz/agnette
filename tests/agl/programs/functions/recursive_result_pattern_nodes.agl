@@ -1,0 +1,43 @@
+# A pattern is judged node by node while a recursive result is inferred: only a
+# node whose type is still unknown is bound untyped, so a constructor's field
+# binders keep their field types and carry evidence back.
+enum Flag =
+  | value
+  | other
+
+record Box[T]
+  Empty: T
+
+def lower(n: int) =
+  if n <= 0 => 1
+  else =>
+    case Some(lower(n - 1)) of
+      | Some(value) => value + 1
+
+def generic-field(n: int) =
+  if n <= 0 => 1
+  else =>
+    case Box(generic-field(n - 1)) of
+      | Box(Empty) => Empty + 1
+
+def a(n: int) =
+  case Some(b(n)) of
+    | Some(value) => [value]
+
+def b(n: int) =
+  if n <= 0 => 1
+  else => a(n - 1)[0]
+
+def mk-flag(n: int) -> Flag =
+  if n > 0 => Flag::other
+  else => Flag::value
+
+def flip(n: int) =
+  if n <= 0 => mk-flag(0)
+  else =>
+    case flip(n - 1) of
+      | value => mk-flag(1)
+      | _ => mk-flag(0)
+
+program def main(n: int) =
+  print("%{lower(n)} %{generic-field(n)} %{a(n)} %{flip(n)}")
