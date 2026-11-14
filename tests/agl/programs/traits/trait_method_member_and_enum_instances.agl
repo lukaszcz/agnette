@@ -1,6 +1,7 @@
 # Views are tried in order: the receiver itself, then an owning enum. A member record with
 # its own instance selects it; a member record without one widens to the enum's instance,
-# including a polymorphic one whose phantom parameter the call resolves.
+# including a polymorphic one whose phantom parameter the call resolves. Among owning
+# enums, the member's declaring enum wins over one that only references it.
 trait Show[A]
   def show(self) -> text
 
@@ -21,6 +22,13 @@ enum Opt[T]
 instance[T] Show[Opt[T]]
   def show(self) = "opt"
 
+enum Wide[T]
+  | Opt::Some[T]
+  | Extra
+
+instance[T] Show[Wide[T]]
+  def show(self) = "wide"
+
 def Show::shout(self) -> text = self.show() ++ "!"
 
 def Show::with-other(self, other: Self) -> text = self.show() ++ "+" ++ other.show()
@@ -35,4 +43,7 @@ program def main(mode: text) -> unit =
         print(Square(side = 1).shout())
     | mode == "phantom-member-resolved-by-the-call" =>
         print(Nothing.with-other(Some(value = 1)))
+    | mode == "declaring-enum-instance-wins" =>
+        print(Some(value = 1).show())
+        print((Some(value = 1) as Wide[int]).show())
     | else => print("done")

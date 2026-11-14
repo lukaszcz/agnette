@@ -1,0 +1,20 @@
+# Item is declared by Base and referenced by Left and Right. Base declares no `f`,
+# so the two referencing enums' methods stay ambiguous on an Item receiver.
+enum Base
+  | Item(n: int)
+  | Empty
+
+enum Left
+  | Base::Item
+  | L
+
+enum Right
+  | Base::Item
+  | R
+
+def Left::f(self) -> text = "left"
+
+def Right::f(self) -> text = "right"
+
+program def main() -> unit =
+  print(Item(n = 1).f())

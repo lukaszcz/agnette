@@ -232,7 +232,8 @@ contextual receiver, as in `meters |> .map(.value)`. Arrays and dictionaries
 have no fields; use indexing. An enum-typed value has no fields, even when
 every member defines the same field, and exposes only the enum's own methods;
 narrow it with a pattern or a member-record cast first. A member-record value
-also exposes the methods of every enum that declares or references it. A
+also exposes the methods of every enum that declares or references it, the
+declaring enum's winning a name they share. A
 same-named field and visible method are ambiguous. On a
 [trait value](traits.md#trait-values) the dot projects the value's members, and
 a visible [trait method](traits.md#trait-methods) is also selected this way. See

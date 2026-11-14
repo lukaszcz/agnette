@@ -1,0 +1,9 @@
+# `Some`/`None` are declared by `Option` and referenced by `Optional`. A bare member
+# receiver selects `Option`'s same-named method; a method only `Optional` declares
+# widens the member to `Optional`, as does an explicit upcast.
+program def main(n: int) -> unit =
+  print(Some(n).unwrap-or(0))
+  print(None.unwrap-or(n))
+  print(Some(n).map(fn(value) => value + 1).is-some())
+  print(Some(n).is-default())
+  print((None as Optional[int]).unwrap-or(1, 2))

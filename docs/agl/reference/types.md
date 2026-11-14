@@ -509,7 +509,8 @@ Each member is a record type usable in any type position, such as
 Member records support construction, field access, methods, `with`, casts,
 and standalone JSON decoding like other records. A member's methods include
 those of every enum that declares or references it, widening the receiver to
-that enum when one is selected ([Methods](functions.md#methods)). A member
+that enum when one is selected; the declaring enum's method wins over a
+same-named one of a referencing enum ([Methods](functions.md#methods)). A member
 value widens to an enum only in a known enum-typed slot, so its inferred type
 is the member record type; `with` applies while it has that type.
 

@@ -54,6 +54,17 @@
         "stdout": "2\n3\n",
         "calls": {}
       }
+    },
+    {
+      "name": "declaring_enum_method_wins_over_referencing_enum",
+      "params": {
+        "mode": "declaring",
+        "n": 1
+      },
+      "expect": {
+        "stdout": "base\nwide only\nwider\n",
+        "calls": {}
+      }
     }
   ]
 }

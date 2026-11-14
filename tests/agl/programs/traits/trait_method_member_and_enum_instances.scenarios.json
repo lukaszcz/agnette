@@ -6,6 +6,8 @@
      "expect": {"stdout": "shape\nshape!\n"}},
     {"name": "phantom_member_through_a_polymorphic_enum_instance", "params": {"mode": "phantom-member-resolved-by-the-call"},
      "expect": {"stdout": "opt+opt\n"}},
+    {"name": "declaring_enum_instance_wins_over_referencing_enum", "params": {"mode": "declaring-enum-instance-wins"},
+     "expect": {"stdout": "opt\nwide\n"}},
     {"name": "unused", "params": {"mode": "x"}, "expect": {"stdout": "done\n"}}
   ]
 }

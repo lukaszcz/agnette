@@ -663,6 +663,17 @@ class _SelectedMethod:
     definite: bool = True
 
 
+def _receiver_enum_id(method: MethodDef) -> DeclId | None:
+    """Return the enum *method* is declared on, if its receiver is an enum."""
+    receiver = method.signature.params[0]
+    return receiver.decl_id if isinstance(receiver, EnumType) else None
+
+
+def _widening_enum_id(selected: _SelectedMethod) -> DeclId | None:
+    """Return the owning enum *selected* widens a member receiver to, if any."""
+    return None if selected.widening is None else selected.widening[0].decl_node_id
+
+
 @dataclass(frozen=True, slots=True)
 class _SlottedGoal:
     """A trait goal with the slot its evidence takes among its occurrence's evidence slots.
@@ -6023,12 +6034,14 @@ class _Checker:
 
         Method candidates are one flat selection level (``method_candidates``):
         a record's own methods plus its counted owning enums', an exception's
-        own plus its ancestors', an enum's own only. No candidate has priority
-        over another — visibility alone decides selection. A trait value's own members
-        come first. When the own level finds nothing, the trait level applies: a method of
-        a trait that applies to the receiver (:meth:`_applicable_trait_methods`) — by a given
-        or a visible instance for a user trait, by derivation for a builtin one — selected
-        on the receiver itself or, for a member record, widened to an owning enum.
+        own plus its ancestors', an enum's own only. Visibility decides selection;
+        the only priority is an inline member's declaring enum over enums merely
+        referencing it (:meth:`_prefer_declaring_enum`), on this and the trait level.
+        A trait value's own members come first. When the own level finds nothing,
+        the trait level applies: a method of a trait that applies to the receiver
+        (:meth:`_applicable_trait_methods`) — by a given or a visible instance for a user
+        trait, by derivation for a builtin one — selected on the receiver itself or, for a
+        member record, widened to an owning enum.
         """
         if isinstance(obj_type, TraitType):
             member = self._select_trait_member(obj_type, name, span)
@@ -6042,7 +6055,9 @@ class _Checker:
         field_type = None if fields is None else fields.get(name)
 
         candidates = self._env.type_table.method_candidates(obj_type, name)
-        visible = self._visible_methods(candidates)
+        visible = self._prefer_declaring_enum(
+            obj_type, self._visible_methods(candidates), _receiver_enum_id
+        )
         if field_type is not None and visible:
             declarations = ", ".join(
                 _declaration_name(method, self._reader()) for method in visible
@@ -6070,7 +6085,11 @@ class _Checker:
         # No visible candidate on the own level: the trait level may still apply.
         trait_candidates = self._trait_methods_named(name)
         visible_trait_methods = self._visible_methods(trait_candidates)
-        applicable = self._applicable_trait_methods(obj_type, visible_trait_methods)
+        applicable = self._prefer_declaring_enum(
+            obj_type,
+            self._applicable_trait_methods(obj_type, visible_trait_methods),
+            _widening_enum_id,
+        )
         if len(applicable) == 1:
             return applicable[0]
         if applicable and not all(selected.definite for selected in applicable):
@@ -6255,6 +6274,30 @@ class _Checker:
             typedefs[0],
         )
         return qualified_decl_name(owner)
+
+    def _prefer_declaring_enum[C](
+        self, obj_type: Type, candidates: tuple[C, ...], enum_of: Callable[[C], DeclId | None]
+    ) -> tuple[C, ...]:
+        """Drop referencing enums' candidates for member *obj_type* if its declaring enum has one.
+
+        *enum_of* names the owning enum a candidate selects through, ``None`` for one that is not
+        an owning enum's.
+        """
+        if not isinstance(obj_type, RecordType):
+            return candidates
+        table = self._env.type_table
+
+        def declaring(candidate: C) -> bool:
+            enum_id = enum_of(candidate)
+            return enum_id is not None and table.declares_inline_member(enum_id, obj_type.decl_id)
+
+        if not any(declaring(candidate) for candidate in candidates):
+            return candidates
+        return tuple(
+            candidate
+            for candidate in candidates
+            if enum_of(candidate) is None or declaring(candidate)
+        )
 
     def _own_widening(
         self, obj_type: Type, method: MethodDef

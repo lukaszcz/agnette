@@ -1015,6 +1015,13 @@ class TypeTable:
         type_params, member = self._inline_members[owner.decl_id][name]
         return substitute(member, dict(zip(type_params, owner.type_args, strict=True)))
 
+    def declares_inline_member(self, enum_id: DeclId, record_decl_id: DeclId) -> bool:
+        """Return whether enum *enum_id* declares *record_decl_id* inline, not by reference."""
+        return any(
+            member.decl_id == record_decl_id
+            for _type_params, member in self._inline_members.get(enum_id, {}).values()
+        )
+
     def register_trait(self, trait: TraitDef) -> None:
         """Register *trait* under its identity and claim its name path.
 

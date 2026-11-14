@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {
+      "name": "member_receivers_select_the_declaring_enum_method",
+      "params": {
+        "n": 3
+      },
+      "expect": {
+        "stdout": "3\n3\ntrue\nfalse\n2\n",
+        "calls": {}
+      }
+    }
+  ]
+}

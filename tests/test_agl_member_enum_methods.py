@@ -188,13 +188,17 @@ def test_result_phantom_error_parameter_left_unresolved_is_rejected() -> None:
     assert "infer" in str(err).lower()
 
 
-def test_option_none_member_method_is_ambiguous_with_optional() -> None:
-    """`Option::None` is also a member of `std/optional::Optional`, so its
+def test_option_some_member_method_selects_the_declaring_option(tmp_path: Path) -> None:
+    """`Option::Some` is also a member of `std/optional::Optional`, whose `is-some`
 
-    selection level carries both enums' `is-some`, an accepted ambiguity.
+    yields to the declaring `Option`'s.
     """
-    err = reject_type("None.is-some()")
-    assert "ambiguous" in str(err).lower()
+    checked = check_agl_program(tmp_path, {"entry": "Some(1).is-some()\n"})
+    assert checked_program_selection_key(checked) == (
+        ModuleId(("std", "option")),
+        ("Option",),
+        "is-some",
+    )
 
 
 # ---------------------------------------------------------------------------

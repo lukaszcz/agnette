@@ -360,12 +360,15 @@ static type `T`:
 - trait type `T` — the members of the trait value
   ([Trait values](traits.md#trait-values)).
 
-Route visibility then decides within the level: exactly one visible method
-wins; two or more are a static ambiguity, listing every declaration; none
-visible but candidates exist reports that the method exists but is not
-visible here; no candidates is no member. A home-module method and an orphan
-carry equal weight — neither position in the level nor declaration order
-breaks a tie.
+Route visibility then decides within the level. For an inline enum member,
+when a visible method belongs to the enum that declares the member, the
+visible methods of enums that only reference it drop out: `Some(1).map(f)`
+selects `Option::map` even where an enum referencing `Option::Some` has its
+own `map`. Then exactly one visible method wins; two or more are a static
+ambiguity, listing every declaration; none visible but candidates exist
+reports that the method exists but is not visible here; no candidates is no
+member. A home-module method and an orphan carry equal weight — neither
+position in the level nor declaration order breaks a tie.
 
 When that level has no visible method, the trait level is searched: the self-members and
 derived methods of the traits that apply to the receiver's type, by a constraint of the
@@ -374,7 +377,8 @@ enclosing declaration, a visible instance or, for a builtin trait (`Eq`, `Hashab
 ([Trait methods](traits.md#trait-methods)). Own-level methods always win. A member
 receiver is tried as itself first; selection is decided per trait, so it widens to an
 owning enum for a trait that does not apply to the member itself, as it does for the
-enum's own methods (below).
+enum's own methods (below). When that widening reaches the member's declaring enum, the
+enums that only reference the member drop out, as on the own level.
 
 Fields and methods are distinct member kinds. A field of the receiver type
 (its own or an inherited one) and any visible method in its level are
@@ -394,10 +398,11 @@ member's own type arguments; any parameter the member doesn't capture must be
 solved by the call's arguments, its expected type, or its result, or the call
 is rejected with a suggestion to annotate or cast the receiver.
 
-Along the member→owning-enum axis and the exception descendant→ancestor axis,
-changing the receiver's static type by an annotation or an identity upcast
-may turn a call into an error or back, but never changes *which* function the
-call selects. Widening one enum to an overlapping enum is outside this: they
+Along the member→declaring-enum axis and the exception descendant→ancestor
+axis, changing the receiver's static type by an annotation or an identity
+upcast may turn a call into an error or back, but never changes *which*
+function the call selects. Widening a member to an enum that only references
+it may: that enum's method replaces the declaring enum's same-named one. Widening one enum to an overlapping enum is outside this: they
 remain distinct nominal types, each with its own methods, even when one's
 members are a subset of the other's.
 

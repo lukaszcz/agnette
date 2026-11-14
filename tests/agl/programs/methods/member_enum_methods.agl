@@ -1,5 +1,6 @@
 # A member record's method level is its own methods plus the methods of
-# every current enum that declares or references it. A selected enum method
+# every current enum that declares or references it; the declaring enum's
+# method wins over a same-named one of a referencing enum. A selected enum method
 # widens the receiver to that enum; a phantom enum parameter the member
 # doesn't capture is solved from the call site, and the widening never
 # copies, so mutation through it is observed on the original value.
@@ -41,6 +42,20 @@ enum Stored = ::Saved | Fresh(value: int)
 
 def Stored::mark(self) -> text = "stored"
 
+enum Base
+  | Item(n: int)
+  | Empty
+
+def Base::tag(self) -> text = "base"
+
+enum Wider
+  | Base::Item
+  | Extra
+
+def Wider::tag(self) -> text = "wider"
+
+def Wider::wide-only(self) -> text = "wide only"
+
 program def main(mode: text, n: int) -> unit =
   if
     | mode == "nullary" =>
@@ -52,6 +67,10 @@ program def main(mode: text, n: int) -> unit =
         print(Leaf.or-default(n))
     | mode == "referenced" =>
         print(Saved(id = n).mark())
+    | mode == "declaring" =>
+        print(Item(n = n).tag())
+        print(Item(n = n).wide-only())
+        print((Item(n = n) as Wider).tag())
     | else =>
         let t = Tally(n = n)
         t.bump()

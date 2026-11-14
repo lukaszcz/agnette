@@ -3,10 +3,12 @@
 A member record's own methods and the methods of its counted owning enum(s)
 form one selection level; an exception's `extends` chain forms one level.
 The invariant these tests pin: changing a receiver's *static* spelling along
-the member->enum or exception-descendant->ancestor axis never changes
-*which* function a call selects -- it may only turn a working call into a
-type error, or vice versa. Enum-to-enum subset widening (`A` vs `B` where
-`A subseteq B`) is explicitly outside this invariant.
+the member->declaring-enum or exception-descendant->ancestor axis never
+changes *which* function a call selects -- it may only turn a working call
+into a type error, or vice versa. Widening a member to an enum that only
+references it, whose method then replaces the declaring enum's, and
+enum-to-enum subset widening (`A` vs `B` where `A subseteq B`) are
+explicitly outside this invariant.
 
 Every case that pairs two same-named methods at one selection level declares
 them in different modules, since a same-module pair is rejected at
@@ -122,14 +124,12 @@ def test_member_only_method_stays_unreachable_from_an_enum_receiver(tmp_path: Pa
     _assert_rejected(upcast, "method")
 
 
-def test_overlapping_enum_membership_widens_a_shared_members_selection_level(
-    tmp_path: Path,
-) -> None:
-    """A member counted by two current enums carries both enums' methods.
+def test_overlapping_enum_membership_prefers_the_declaring_enum(tmp_path: Path) -> None:
+    """A member counted by two current enums selects its declaring enum's method.
 
     `A::X` is a member of both `A` (inline) and `B` (referenced), so a bare
-    `A::X.f()` sees both `A::f` and `B::f` -- an ambiguity. A narrowly typed
-    receiver, or an identity upcast to it, sees only its own enum's method.
+    `A::X.f()` sees both `A::f` and `B::f`; the declaring `A`'s wins. An
+    identity upcast to the referencing `B` selects `B::f` instead.
     """
     declarations = (
         "enum A\n  | X\n  | Y\n"
@@ -140,10 +140,12 @@ def test_overlapping_enum_membership_widens_a_shared_members_selection_level(
     bare = _run_entry(tmp_path, {}, declarations + "A::X.f()\n")
     typed = _run_entry(tmp_path, {}, declarations + "let a: A = X\na.f()\n")
     upcast = _run_entry(tmp_path, {}, declarations + "(X as A).f()\n")
-    _assert_rejected(bare, "ambiguous")
+    referencing = _run_entry(tmp_path, {}, declarations + "(X as B).f()\n")
     a_f = (ENTRY_ID, ("A",), "f")
+    _assert_selects(bare, *a_f)
     _assert_selects(typed, *a_f)
     _assert_selects(upcast, *a_f)
+    _assert_selects(referencing, ENTRY_ID, ("B",), "f")
 
 
 def test_referenced_record_gains_a_foreign_owning_enums_method(tmp_path: Path) -> None:

@@ -7099,21 +7099,19 @@ class TestFieldAccess:
         assert isinstance(fill_decl.value.callee, FieldAccess)
         assert checked.method_selection_for(fill_decl.value.callee.node_id) is not None
 
-    def test_option_member_method_is_ambiguous_with_optional(self) -> None:
+    def test_option_member_method_selects_option_over_optional(self) -> None:
         # The prelude's Optional references Option's members, so both enums' methods share
-        # the member's level; an Option-typed receiver selects Option's method.
-        err = reject_type('Option::Some(value = "x").map(fn(value: text) => "%{value}!")')
-        assert "ambiguous" in str(err).lower()
-
-        checked = resolve_and_check_repl_entry(
-            'let some: Option[text] = Option::Some(value = "x")\n'
-            'let result = some.map(fn(value: text) => "%{value}!")\nresult'
-        )
-        result = checked.resolved.program.body.items[-1]
-        result_type = checked.node_types[result.node_id]
-        assert isinstance(result_type, EnumType)
-        assert result_type.name == "Option"
-        assert result_type.type_args == (TextType(),)
+        # the member's level; the declaring Option's method wins, as on an Option receiver.
+        for receiver in ('Option::Some(value = "x")', "some"):
+            checked = resolve_and_check_repl_entry(
+                'let some: Option[text] = Option::Some(value = "x")\n'
+                f'let result = {receiver}.map(fn(value: text) => "%{{value}}!")\nresult'
+            )
+            result = checked.resolved.program.body.items[-1]
+            result_type = checked.node_types[result.node_id]
+            assert isinstance(result_type, EnumType)
+            assert result_type.name == "Option"
+            assert result_type.type_args == (TextType(),)
 
     def test_option_member_satisfies_a_generic_option_argument(self) -> None:
         checked = resolve_and_check_repl_entry(
@@ -7135,18 +7133,19 @@ class TestFieldAccess:
         assert result_type.name == "Option"
         assert result_type.type_args == (IntType(),)
 
-    def test_member_owned_by_two_enums_is_ambiguous_on_the_shared_name(self) -> None:
-        err = reject_type(
+    def test_member_owned_by_two_enums_selects_the_declaring_enums_method(self) -> None:
+        checked = resolve_and_check_repl_entry(
             "enum First\n"
             "  | shared(value: int)\n"
             "enum Second\n"
             "  | First::shared\n"
             "def First::describe(self) -> int = 1\n"
-            "def Second::describe(self) -> int = 2\n"
+            'def Second::describe(self) -> text = "second"\n'
             "let x = shared(value = 1)\n"
             "x.describe()"
         )
-        assert "ambiguous" in str(err).lower()
+        result = checked.resolved.program.body.items[-1]
+        assert checked.node_types[result.node_id] == IntType()
 
     def test_widened_bound_method_is_a_projectable_value(self) -> None:
         checked = resolve_and_check_repl_entry(
