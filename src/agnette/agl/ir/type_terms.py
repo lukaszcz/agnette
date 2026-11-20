@@ -241,6 +241,16 @@ class ExceptionShape:
     display: NominalDisplay
     fields: tuple[tuple[str, TypeTerm], ...]
 
+    @property
+    def param_count(self) -> int:
+        """Exceptions take no type parameters."""
+        return 0
+
+    @property
+    def relevant(self) -> tuple[int, ...]:
+        """No parameter reaches a field: there are none."""
+        return ()
+
 
 NominalShape = RecordShape | EnumShape | ExceptionShape
 
@@ -276,6 +286,11 @@ def substitute_params(term: TypeTerm, args: tuple[TypeTerm, ...]) -> TypeTerm:
             return term
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
+
+
+def member_term(member: EnumMember, args: tuple[TypeTerm, ...]) -> NominalTerm:
+    """Return enum *member*'s record under the enum's arguments *args*."""
+    return NominalTerm(member.nominal, tuple(substitute_params(arg, args) for arg in member.args))
 
 
 def param_indices(term: TypeTerm) -> Iterator[int]:

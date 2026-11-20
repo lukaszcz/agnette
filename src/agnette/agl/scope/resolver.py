@@ -277,7 +277,7 @@ from agnette.agl.syntax.types import (
     render_qualified_name,
     render_type_expr,
 )
-from agnette.agl.syntax.visitor import SyntaxNode, walk
+from agnette.agl.syntax.visitor import SyntaxNode, plain_type_names, walk
 
 _RootDeclItem = TypeVar(
     "_RootDeclItem",
@@ -427,15 +427,9 @@ _Declaration = ScopedDeclaration | BuiltinVarDecl | LetDecl | VarDecl
 
 def _mentions(type_expr: TypeExpr, params: frozenset[str]) -> bool:
     """Whether *type_expr* names, unqualified, one of the type parameters *params*."""
-    found = False
-
-    def visit(node: object) -> None:
-        nonlocal found
-        if isinstance(node, NameT) and node.qualifier is None and node.name in params:
-            found = True
-
-    walk(type_expr, visit)
-    return found
+    return any(
+        isinstance(name, NameT) and name.name in params for name in plain_type_names(type_expr)
+    )
 
 
 def _written_scope(item: _Declaration) -> ScopePath:
@@ -1826,7 +1820,11 @@ class _Resolver(ModuleSources):
     def _selected_trait(self, node_id: int) -> tuple[QName, TypeOwner] | None:
         """Return the trait type spelling *node_id* selects with its identity, if any."""
         selection = self._owner_declarations.get(node_id)
-        qname = None if selection is None else self._type_owners.declared_path(selection)
+        return None if selection is None else self._trait_of(selection)
+
+    def _trait_of(self, selection: TypeSelection) -> tuple[QName, TypeOwner] | None:
+        """Return the trait *selection* selects with its identity, if it selects a trait."""
+        qname = self._type_owners.declared_path(selection)
         owner = None if qname is None else self._type_owners.trait_owner(qname)
         return None if qname is None or owner is None else (qname, owner)
 
@@ -1838,8 +1836,8 @@ class _Resolver(ModuleSources):
         kind: str,
         *,
         constrains: bool = True,
-    ) -> tuple[QName, TypeOwner]:
-        """Return the trait *spelling* applies, or raise if it is not a well-formed application.
+    ) -> tuple[QName, str, TypeOwner]:
+        """Return the trait *spelling* applies, its name and owner, or raise if it is ill-formed.
 
         An entry (a *kind* of ``constraint`` or ``'extends' entry``) names a
         trait, with as many type arguments as it has parameters, and mentions
@@ -1867,7 +1865,7 @@ class _Resolver(ModuleSources):
                 "of the enclosing declaration.",
                 span=spelling.span,
             )
-        return named
+        return qname, name, owner
 
     def _trait_entries(
         self,
@@ -1881,10 +1879,9 @@ class _Resolver(ModuleSources):
         """Yield each of *spellings* with its trait's name and owner, rejecting a bad entry."""
         seen: set[tuple[QName, tuple[TypeExpr, ...]]] = set()
         for spelling in spellings:
-            qname, owner = self._validate_trait_application(
+            qname, name, owner = self._validate_trait_application(
                 spelling, params, where, kind, constrains=constrains
             )
-            name = _bare_path(qname[1])[-1]
             args = spelling.args if isinstance(spelling, AppliedT) else ()
             if (qname, args) in seen:
                 raise AglScopeError(f"Duplicate {kind} '{name}' on {where}.", span=spelling.span)
@@ -3383,9 +3380,10 @@ class _Resolver(ModuleSources):
         """Return *selection*, noting the host trait it selects when it selects a builtin trait."""
         if not isinstance(selection, DeclarationSelection):
             return selection
-        qname = self._type_owners.declared_path(selection)
-        owner = None if qname is None else self._type_owners.trait_owner(qname)
-        return selection if owner is None else replace(selection, builtin_trait=owner.builtin_trait)
+        trait = self._trait_of(selection)
+        return (
+            selection if trait is None else replace(selection, builtin_trait=trait[1].builtin_trait)
+        )
 
     def _type_name_target(
         self, spelling: NameT | AppliedT | VariantRef

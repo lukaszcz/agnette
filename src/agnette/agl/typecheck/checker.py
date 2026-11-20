@@ -104,7 +104,6 @@ from agnette.agl.semantics.traits import (
     Givens,
     GoalFailure,
     Unsolved,
-    builtin_goal,
     decoding_obstacle,
     find_trait_member,
     fixing_type_vars,
@@ -2709,7 +2708,7 @@ class _Checker:
     ) -> None:
         """Require *kind* of each of *types* at one builtin-operation site."""
         self._register_trait_goals(
-            tuple(builtin_goal(kind, self._env.type_table, typ) for typ in types),
+            tuple(self._env.type_table.builtin_trait(kind, (typ,)) for typ in types),
             node_id=node_id,
             span=span,
             subject=subject,
@@ -5343,7 +5342,7 @@ class _Checker:
     def _goal_may_hold(self, kind: BuiltinTrait, typ: Type) -> bool:
         """Whether ``kind[typ]`` holds here or awaits an unsolved part of *typ*."""
         return goal_may_hold(
-            builtin_goal(kind, self._env.type_table, typ),
+            self._env.type_table.builtin_trait(kind, (typ,)),
             self._env.type_table,
             self._current_givens,
         )

@@ -252,6 +252,10 @@ class TraitDef:
     def declaration_key(self) -> DeclKey:
         return self.module_id, self.scope_path, self.name
 
+    def generic_handle(self) -> TraitType:
+        """Return this trait applied to its own type parameters."""
+        return self.handle(tuple(TypeVarType(param) for param in self.type_params))
+
     def handle(self, type_args: tuple[Type, ...] = ()) -> TraitType:
         """Return this trait applied to *type_args*."""
         return TraitType(
@@ -582,6 +586,10 @@ class TypeDef:
                 return self.exception_handle()
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
+
+    def generic_handle(self) -> RecordType | EnumType | ExceptionType:
+        """Return the handle naming this declaration applied to its own type parameters."""
+        return self.handle(tuple(TypeVarType(param) for param in self.type_params))
 
     @property
     def declaration_key(self) -> DeclKey:
@@ -3363,10 +3371,7 @@ def _builtin_enum_defs(
         )
         for member_name, fields in variants
     )
-    members = tuple(
-        cast(RecordType, member.handle(tuple(TypeVarType(param) for param in member.type_params)))
-        for member in member_defs
-    )
+    members = tuple(cast(RecordType, member.generic_handle()) for member in member_defs)
     return (
         TypeDef(
             kind="enum",

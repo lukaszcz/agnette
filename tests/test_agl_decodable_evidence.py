@@ -25,7 +25,6 @@ from agnette.agl.semantics.traits import (
     NO_GIVENS,
     ConstraintSpec,
     Solved,
-    builtin_goal,
     decodable,
     givens_of,
     solve_goal,
@@ -78,7 +77,7 @@ def _table() -> TypeTable:
 
 def _bound(table: TypeTable, *variables: TypeVarType) -> list[ConstraintSpec]:
     return [
-        ConstraintSpec(builtin_goal(BuiltinTrait.DECODABLE, table, variable))
+        ConstraintSpec(table.builtin_trait(BuiltinTrait.DECODABLE, (variable,)))
         for variable in variables
     ]
 
@@ -164,10 +163,10 @@ class TestEvidenceTerms:
     def test_only_non_erased_entries_take_evidence(self) -> None:
         table = _table()
         constraints = [
-            ConstraintSpec(builtin_goal(BuiltinTrait.HASHABLE, table, T)),
-            ConstraintSpec(builtin_goal(BuiltinTrait.DECODABLE, table, T)),
-            ConstraintSpec(builtin_goal(BuiltinTrait.EQ, table, U)),
-            ConstraintSpec(builtin_goal(BuiltinTrait.DECODABLE, table, U)),
+            ConstraintSpec(table.builtin_trait(BuiltinTrait.HASHABLE, (T,))),
+            ConstraintSpec(table.builtin_trait(BuiltinTrait.DECODABLE, (T,))),
+            ConstraintSpec(table.builtin_trait(BuiltinTrait.EQ, (U,))),
+            ConstraintSpec(table.builtin_trait(BuiltinTrait.DECODABLE, (U,))),
         ]
         assert evidence_entries(constraints, table) == (1, 3)
 
@@ -177,7 +176,7 @@ class TestEvidenceTerms:
 
     def test_a_structural_goal_has_no_evidence(self) -> None:
         table = _table()
-        goal = builtin_goal(BuiltinTrait.EQ, table, IntType())
+        goal = table.builtin_trait(BuiltinTrait.EQ, (IntType(),))
         solved = solve_goal(goal, table, NO_GIVENS)
         assert isinstance(solved, Solved)
         assert evidence_term(goal, solved, table, NO_GIVENS) is None
@@ -185,14 +184,14 @@ class TestEvidenceTerms:
     def test_a_given_is_its_own_evidence(self) -> None:
         table = _table()
         givens = givens_of(_bound(table, U, T), table)
-        goal = builtin_goal(BuiltinTrait.DECODABLE, table, T)
+        goal = table.builtin_trait(BuiltinTrait.DECODABLE, (T,))
         solved = solve_goal(goal, table, givens)
         assert isinstance(solved, Solved)
         assert evidence_term(goal, solved, table, givens) == GivenEv(1)
 
     def test_a_closed_type_is_a_descriptor_without_arguments(self) -> None:
         table = _table()
-        goal = builtin_goal(BuiltinTrait.DECODABLE, table, ArrayType(IntType()))
+        goal = table.builtin_trait(BuiltinTrait.DECODABLE, (ArrayType(IntType()),))
         solved = solve_goal(goal, table, NO_GIVENS)
         assert isinstance(solved, Solved)
         assert evidence_term(goal, solved, table, NO_GIVENS) == DecodableEv(
@@ -203,7 +202,7 @@ class TestEvidenceTerms:
         table = _table()
         givens = givens_of(_bound(table, U, T), table)
         typ = DictType(TextType(), ArrayType(T))
-        goal = builtin_goal(BuiltinTrait.DECODABLE, table, typ)
+        goal = table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
         solved = solve_goal(goal, table, givens)
         assert isinstance(solved, Solved)
         assert evidence_term(goal, solved, table, givens) == DecodableEv(typ, (GivenEv(1),))
@@ -211,11 +210,14 @@ class TestEvidenceTerms:
     def test_two_leaves_are_supplied_in_name_order(self) -> None:
         table = _table()
         givens = givens_of(
-            [*_bound(table, U, T), ConstraintSpec(builtin_goal(BuiltinTrait.HASHABLE, table, U))],
+            [
+                *_bound(table, U, T),
+                ConstraintSpec(table.builtin_trait(BuiltinTrait.HASHABLE, (U,))),
+            ],
             table,
         )
         typ = DictType(U, ArrayType(T))
-        goal = builtin_goal(BuiltinTrait.DECODABLE, table, typ)
+        goal = table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
         solved = solve_goal(goal, table, givens)
         assert isinstance(solved, Solved)
         assert evidence_term(goal, solved, table, givens) == DecodableEv(

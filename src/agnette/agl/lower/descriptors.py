@@ -1,9 +1,8 @@
 """Type-descriptor builder for the AgL lowering phase.
 
-``build_type_descriptor`` is the ONLY place that reads a checker ``Type`` to
-produce the typeless ``TypeDescriptor`` every ask, exec, cast and type-directed
-extern position reads: it turns the type into a runtime-neutral term plus nominal
-shapes (``type_schema.ShapeBuilder``) and runs the one derivation over them
+A checker ``Type`` becomes the typeless ``TypeDescriptor`` every ask, exec, cast and
+type-directed extern position reads by turning into a runtime-neutral term plus nominal
+shapes (``type_schema.ShapeBuilder``) and running the one derivation over them
 (``type_derivation``). ``descriptor_id`` content-addresses a descriptor or template, so
 modules lowered independently still agree on one table entry per type; ``merge_table``
 adds entries to a table and, under self-validation, checks that equal keys name equal
@@ -36,20 +35,10 @@ from agnette.agl.type_schema import ShapeBuilder
 
 __all__ = [
     "DescriptorRegistry",
-    "build_type_descriptor",
     "descriptor_id",
     "merge_table",
     "merge_tables",
 ]
-
-
-def build_type_descriptor(
-    target: Type, type_table: TypeTable, builder: ShapeBuilder | None = None
-) -> TypeDescriptor:
-    """Build the descriptor of the closed type *target*."""
-    builder = builder or ShapeBuilder(type_table)
-    term = builder.term(target)
-    return derive_descriptor(term, builder.closure([term]))
 
 
 def descriptor_id(entry: TypeDescriptor | DescriptorTemplate) -> DescriptorId:

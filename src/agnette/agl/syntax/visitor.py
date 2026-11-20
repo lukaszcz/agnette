@@ -250,6 +250,19 @@ def walk(node: SyntaxNode, callback: Callback) -> None:
     _WALKERS[type(node)](node, callback)
 
 
+def plain_type_names(*roots: SyntaxNode) -> list[NameT | AppliedT]:
+    """Return the unqualified type names within *roots*, in source order."""
+    found: list[NameT | AppliedT] = []
+
+    def visit(node: object) -> None:
+        if isinstance(node, (NameT, AppliedT)) and node.qualifier is None:
+            found.append(node)
+
+    for root in roots:
+        walk(root, visit)
+    return found
+
+
 def _walks[N: SyntaxNode](cls: type[N], walker: Callable[[N, Callback], None]) -> None:
     """Register *walker* as the walker of *cls* nodes."""
     # ``walk`` hands a walker only nodes of the class it is registered under.

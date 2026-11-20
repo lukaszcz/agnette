@@ -83,7 +83,7 @@ from agnette.agl.syntax.nodes import (
     scope_names,
 )
 from agnette.agl.syntax.types import SELF_TYPE_PARAM, AppliedT, NameT
-from agnette.agl.syntax.visitor import SyntaxNode, walk
+from agnette.agl.syntax.visitor import plain_type_names, walk
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import CheckedProgram
 from agnette.util.text import normalize_newlines
@@ -154,19 +154,6 @@ class _ScopeSegment:
     path: ScopePath
     written: tuple[str, ...]
     position: int
-
-
-def _plain_type_names(*roots: SyntaxNode) -> list[NameT | AppliedT]:
-    """The unqualified type names within *roots*, in source order."""
-    found: list[NameT | AppliedT] = []
-
-    def visit(node: object) -> None:
-        if isinstance(node, (NameT, AppliedT)) and node.qualifier is None:
-            found.append(node)
-
-    for root in roots:
-        walk(root, visit)
-    return found
 
 
 def source_offset(text: str, line: int, column: int) -> int | None:
@@ -242,13 +229,13 @@ class _ModuleIndex:
         head = declaration.receiver_type if isinstance(declaration, FuncDef) else None
         if head is not None:
             # A builtin receiver binds the parameters its head spells, first spelling first.
-            for name in reversed(_plain_type_names(head)):
+            for name in reversed(plain_type_names(head)):
                 if name.name in declaration.type_params:
                     candidates[name.name] = (name.node_id, name.name)
         # Only parameters with a located binding occurrence are navigable.
         binders = {name: binder for name, binder in candidates.items() if binder in self.named}
         roots = (declaration,) if head is None else (declaration, head)
-        for name in _plain_type_names(*roots):
+        for name in plain_type_names(*roots):
             if name.name in binders:
                 self.type_variables[name.node_id] = binders[name.name]
             elif trait_owner is not None and name.name == SELF_TYPE_PARAM:

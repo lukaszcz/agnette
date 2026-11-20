@@ -3,8 +3,10 @@
 Provides:
 - ``GraphCycleError`` — raised by :func:`toposort` when a cycle is detected.
 - ``bfs_first`` — deterministic breadth-first search for the nearest hit.
-- ``reachable_nodes`` — depth-first pre-order of the nodes reachable from a start node.
-- ``sccs`` — Tarjan's strongly-connected-components (reverse topological order).
+- ``reachable_nodes`` / ``reachable_from`` — depth-first pre-order of the nodes reachable from
+  one start node / several.
+- ``sccs`` — Tarjan's strongly-connected-components (reverse topological order); ``is_cycle``
+  tells whether a component is a cycle.
 - ``toposort`` — Kahn's topological sort (leaves first, deterministic).
 """
 
@@ -12,7 +14,7 @@ from __future__ import annotations
 
 import bisect
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 if TYPE_CHECKING:
@@ -25,7 +27,15 @@ else:
 T = TypeVar("T")
 R = TypeVar("R")
 
-__all__ = ["GraphCycleError", "bfs_first", "reachable_nodes", "sccs", "toposort"]
+__all__ = [
+    "GraphCycleError",
+    "bfs_first",
+    "is_cycle",
+    "reachable_from",
+    "reachable_nodes",
+    "sccs",
+    "toposort",
+]
 
 
 def bfs_first(
@@ -85,9 +95,14 @@ class GraphCycleError(Exception):
 
 def reachable_nodes(start: T, successors: Callable[[T], Iterable[T]]) -> tuple[T, ...]:
     """Return *start* and every node reachable from it, depth-first in successor order."""
+    return reachable_from((start,), successors)
+
+
+def reachable_from(starts: Iterable[T], successors: Callable[[T], Iterable[T]]) -> tuple[T, ...]:
+    """Return *starts* and every node reachable from them, depth-first from each in turn."""
     seen: set[T] = set()
     order: list[T] = []
-    pending = [start]
+    pending = list(reversed(tuple(starts)))
     while pending:
         current = pending.pop()
         if current in seen:
@@ -96,6 +111,14 @@ def reachable_nodes(start: T, successors: Callable[[T], Iterable[T]]) -> tuple[T
         order.append(current)
         pending.extend(reversed(tuple(successors(current))))
     return tuple(order)
+
+
+def is_cycle(component: Sequence[T], adj: Mapping[T, Iterable[T]]) -> bool:
+    """Whether the strongly-connected *component* of *adj* is a cycle.
+
+    It is when it has several nodes, or its one node has an edge to itself.
+    """
+    return len(component) > 1 or component[0] in adj.get(component[0], ())
 
 
 def sccs(

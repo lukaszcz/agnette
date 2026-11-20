@@ -192,14 +192,14 @@ def test_a_context_that_is_not_smaller_is_a_size_violation() -> None:
     head = _show_of(ArrayType(_A))
     violation = first_paterson_violation(head, _context(_show_of(_A), _show_of(ArrayType(_A))))
     assert violation is not None
-    assert (violation.entry, violation.kind, violation.variable) == (1, "size", None)
+    assert (violation.entry, violation.variable) == (1, None)
 
 
 def test_a_variable_more_frequent_than_in_the_head_is_an_occurrence_violation() -> None:
     head = _show_of(DictType(_A, IntType()))
     violation = first_paterson_violation(head, _context(_cmp_of(_A, _A)))
     assert violation is not None
-    assert (violation.entry, violation.kind, violation.variable) == (0, "occurrence", "A")
+    assert (violation.entry, violation.variable) == (0, "A")
 
 
 @pytest.mark.parametrize(

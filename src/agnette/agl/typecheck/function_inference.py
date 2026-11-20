@@ -907,7 +907,7 @@ def _trait_receiver(
     _check_receiver_slots(node, arity - 1, f"trait '{qualified_decl_name(trait)}'")
     resolved = TraitResolvedReceiver(
         scope_path=scope_names(node.scope_path),
-        owner=trait.handle(tuple(TypeVarType(param) for param in trait.type_params)),
+        owner=trait.generic_handle(),
         trait_arity=arity,
     )
     return TypeVarType(SELF_TYPE_PARAM), resolved
@@ -1075,7 +1075,7 @@ def resolve_function_header(
         source_type_params = (*member_of.type_params, *source_type_params)
         implicit = (
             ConstraintSpec(
-                member_of.handle(tuple(TypeVarType(param) for param in member_of.type_params)),
+                member_of.generic_handle(),
                 None,
             ),
         )

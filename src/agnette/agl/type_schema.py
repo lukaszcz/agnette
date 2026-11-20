@@ -8,8 +8,9 @@ and encode plans.  The shapes record everything the derivation reads from the ta
 field and member types as terms over the declaration's own parameters, JSON names, zones,
 default presence, docs, external names, schema-relevant parameters and display data.
 
-:func:`derive_schema_and_decode` and :func:`build_encode_plan` keep their checker-type
-signatures, and the host-parameter decoders are built here from the same derivation.
+:func:`build_type_descriptor`, :func:`derive_schema_and_decode` and
+:func:`build_encode_plan` keep their checker-type signatures, and the host-parameter
+decoders are built here from the same derivation.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from agnette.agl.ir.contracts import (
     EncodePlan,
     ExceptionFieldEncode,
     ParamDecoder,
+    TypeDescriptor,
 )
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.type_terms import (
@@ -323,6 +325,13 @@ class ExceptionFieldEncodes:
         )
 
 
+def build_type_descriptor(target: Type, type_table: TypeTable) -> TypeDescriptor:
+    """Build the descriptor of the closed type *target*."""
+    builder = ShapeBuilder(type_table)
+    term = builder.term(target)
+    return derive_descriptor(term, builder.closure([term]))
+
+
 def build_param_decoder(typ: Type, type_table: TypeTable) -> ParamDecoder:
     """Compile a checker ``Type`` into the typeless ``ParamDecoder`` used to
     decode one host-supplied entry parameter.
@@ -339,9 +348,7 @@ def build_param_decoder(typ: Type, type_table: TypeTable) -> ParamDecoder:
     typeless decode walk).
     *type_table* resolves record/enum shapes.
     """
-    builder = ShapeBuilder(type_table)
-    term = builder.term(typ)
-    descriptor = derive_descriptor(term, builder.closure([term]))
+    descriptor = build_type_descriptor(typ, type_table)
     recipe = descriptor.decode
     assert recipe is not None, f"compiler bug: parameter type {descriptor.label} has no decoder"
     return ParamDecoder(

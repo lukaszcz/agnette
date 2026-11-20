@@ -25,7 +25,7 @@ needs, and :func:`solve_goal` resolves it in the order below:
 :func:`goal_may_hold` is the same resolution for a caller that may defer on
 unknown arguments. A builtin trait is the declaration the table indexes for it
 (:meth:`~agnette.agl.semantics.type_table.TypeTable.builtin_trait`), so a goal
-a host operation phrases (:func:`builtin_goal`) matches a given spelled
+a host operation phrases (``TypeTable.builtin_trait``) matches a given spelled
 through the standard library's declaration.
 """
 
@@ -62,7 +62,7 @@ from agnette.agl.semantics.types import (
     substitute,
 )
 from agnette.agl.semantics.wire import ObstacleKind, WireObstacle, wire_obstacle
-from agnette.util.graph import sccs
+from agnette.util.graph import is_cycle, sccs
 
 __all__ = [
     "NO_GIVENS",
@@ -75,7 +75,6 @@ __all__ = [
     "Solved",
     "SuperStep",
     "Unsolved",
-    "builtin_goal",
     "decodable",
     "entailed_entries",
     "fixing_type_vars",
@@ -112,11 +111,6 @@ class Givens:
 
 
 NO_GIVENS = Givens(())
-
-
-def builtin_goal(kind: BuiltinTrait, table: TypeTable, *type_args: Type) -> TraitType:
-    """Return the goal ``kind[type_args]`` a host operation needs."""
-    return table.builtin_trait(kind, type_args)
 
 
 def _supertraits(trait: TraitType, table: TypeTable) -> tuple[TraitType, ...]:
@@ -158,11 +152,7 @@ def entailed_entries(
         if not given.path:
             continue
         for index, constraint in enumerate(constraints):
-            if (
-                index != given.entry
-                and constraint.trait.decl_id == given.trait.decl_id
-                and constraint.trait.type_args == given.trait.type_args
-            ):
+            if index != given.entry and _spells(given, constraint.trait):
                 pairs.append((index, given.entry))
     return tuple(pairs)
 
@@ -278,13 +268,14 @@ def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:
     return given.entry, given.path
 
 
+def _spells(given: Given, goal: TraitType) -> bool:
+    """Whether *given* is the trait application *goal*."""
+    return given.trait.decl_id == goal.decl_id and given.trait.type_args == goal.type_args
+
+
 def _providing(goal: TraitType, candidates: Iterable[Given]) -> tuple[Given, ...]:
     """Return the *candidates* that spell *goal*, one per supertrait path reaching it."""
-    return tuple(
-        given
-        for given in candidates
-        if given.trait.decl_id == goal.decl_id and given.trait.type_args == goal.type_args
-    )
+    return tuple(given for given in candidates if _spells(given, goal))
 
 
 def solve_goal(
@@ -467,7 +458,7 @@ def inherited_members(
     A member reached along several paths at one application appears once; two
     applications of one trait (``Base[A]`` and ``Base[array[A]]``) supply distinct members.
     """
-    start = trait.handle(tuple(TypeVarType(param) for param in trait.type_params))
+    start = trait.generic_handle()
     seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
     pending = list(_supertraits(start, table))
     found: list[tuple[TraitType, TraitMember]] = []
@@ -493,7 +484,7 @@ def find_trait_member(
     two supertraits supply differently. Like a given, the declaring application must
     be reached along one supertrait path, else the result is ``GoalFailure.AMBIGUOUS``.
     """
-    start = trait.handle(tuple(TypeVarType(param) for param in trait.type_params))
+    start = trait.generic_handle()
     closure = _closure(start, 0, (), table)
     for given in closure:
         declaring = table.traits_by_id()[given.trait.decl_id]
@@ -524,6 +515,6 @@ def supertrait_cycle(traits: Sequence[TraitDef]) -> tuple[TraitDef, ...]:
     }
     cyclic: list[TraitDef] = []
     for component in sccs(edges, key=_identity):
-        if len(component) > 1 or component[0] in edges[component[0]]:
+        if is_cycle(component, edges):
             cyclic.extend(by_id[decl_id] for decl_id in component)
     return tuple(sorted(cyclic, key=_trait_identity))

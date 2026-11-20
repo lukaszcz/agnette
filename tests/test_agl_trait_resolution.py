@@ -19,7 +19,6 @@ from agnette.agl.semantics.traits import (
     GoalFailure,
     Solved,
     Unsolved,
-    builtin_goal,
     entailed_entries,
     fixing_type_vars,
     givens_of,
@@ -219,8 +218,8 @@ class TestGoalResolution:
 
     def test_a_structural_trait_is_derived_from_the_type(self) -> None:
         table = TypeTable()
-        eq_of_ints = builtin_goal(BuiltinTrait.EQ, table, ArrayType(IntType()))
-        eq_of_vars = builtin_goal(BuiltinTrait.EQ, table, ArrayType(T))
+        eq_of_ints = table.builtin_trait(BuiltinTrait.EQ, (ArrayType(IntType()),))
+        eq_of_vars = table.builtin_trait(BuiltinTrait.EQ, (ArrayType(T),))
 
         assert solve_goal(eq_of_ints, table, NO_GIVENS) == Solved(None)
         assert _failure(solve_goal(eq_of_vars, table, NO_GIVENS)) is GoalFailure.UNSATISFIED
@@ -228,18 +227,18 @@ class TestGoalResolution:
     def test_a_structural_goal_over_an_unsolved_element_is_unknown(self) -> None:
         """Unknown arguments are reported before any derivation."""
         table = TypeTable()
-        goal = builtin_goal(BuiltinTrait.EQ, table, ArrayType(InferenceVarType()))
+        goal = table.builtin_trait(BuiltinTrait.EQ, (ArrayType(InferenceVarType()),))
 
         assert _failure(solve_goal(goal, table, NO_GIVENS)) is GoalFailure.UNKNOWN
 
     def test_a_goal_may_hold_when_solved_or_unknown_but_not_when_failed(
         self, table: TypeTable
     ) -> None:
-        unknown = builtin_goal(BuiltinTrait.EQ, table, InferenceVarType())
+        unknown = table.builtin_trait(BuiltinTrait.EQ, (InferenceVarType(),))
 
-        assert goal_may_hold(builtin_goal(BuiltinTrait.EQ, table, IntType()), table, NO_GIVENS)
+        assert goal_may_hold(table.builtin_trait(BuiltinTrait.EQ, (IntType(),)), table, NO_GIVENS)
         assert goal_may_hold(unknown, table, NO_GIVENS)
-        assert not goal_may_hold(builtin_goal(BuiltinTrait.EQ, table, T), table, NO_GIVENS)
+        assert not goal_may_hold(table.builtin_trait(BuiltinTrait.EQ, (T,)), table, NO_GIVENS)
         diamond = givens_of([_spec(table, "Top")], table)
         assert not goal_may_hold(_by_name(table, "Base").handle((T,)), table, diamond)
 
@@ -248,7 +247,7 @@ class TestGoalResolution:
         _declare(table, "Eq", builtin=BuiltinTrait.EQ)
         _declare(table, "Hashable", ("Eq",), builtin=BuiltinTrait.HASHABLE)
         givens = givens_of([_spec(table, "Hashable")], table)
-        eq_goal = builtin_goal(BuiltinTrait.EQ, table, T)
+        eq_goal = table.builtin_trait(BuiltinTrait.EQ, (T,))
 
         assert isinstance(solve_goal(eq_goal, table, givens), Solved)
         assert _failure(solve_goal(eq_goal, table, NO_GIVENS)) is GoalFailure.UNSATISFIED
@@ -260,9 +259,9 @@ class TestGoalResolution:
         givens = givens_of([_spec(table, "Hashable")], table)
 
         for argument in (T, ArrayType(T), ArrayType(ArrayType(T))):
-            goal = builtin_goal(BuiltinTrait.EQ, table, argument)
+            goal = table.builtin_trait(BuiltinTrait.EQ, (argument,))
             assert isinstance(solve_goal(goal, table, givens), Solved)
-        hashable_array = builtin_goal(BuiltinTrait.HASHABLE, table, ArrayType(T))
+        hashable_array = table.builtin_trait(BuiltinTrait.HASHABLE, (ArrayType(T),))
         assert _failure(solve_goal(hashable_array, table, givens)) is GoalFailure.UNSATISFIED
 
     def test_a_builtin_trait_reached_by_two_paths_is_solved_for_bare_and_nested_variables(
@@ -276,7 +275,7 @@ class TestGoalResolution:
         givens = givens_of([_spec(table, "L"), _spec(table, "R")], table)
 
         for argument in (T, ArrayType(T)):
-            goal = builtin_goal(BuiltinTrait.EQ, table, argument)
+            goal = table.builtin_trait(BuiltinTrait.EQ, (argument,))
             assert isinstance(solve_goal(goal, table, givens), Solved)
 
     def test_a_user_trait_reached_by_two_paths_stays_ambiguous(self) -> None:
@@ -297,32 +296,30 @@ class TestGoalResolution:
         givens = givens_of([_spec(table, "Decodable")], table)
 
         assert isinstance(
-            solve_goal(builtin_goal(BuiltinTrait.DECODABLE, table, T), table, givens), Solved
+            solve_goal(table.builtin_trait(BuiltinTrait.DECODABLE, (T,)), table, givens), Solved
         )
-        assert (
-            _failure(solve_goal(builtin_goal(BuiltinTrait.DECODABLE, table, T), table, NO_GIVENS))
-            is GoalFailure.UNSATISFIED
-        )
+        goal = table.builtin_trait(BuiltinTrait.DECODABLE, (T,))
+        assert _failure(solve_goal(goal, table, NO_GIVENS)) is GoalFailure.UNSATISFIED
 
 
 class TestFixingTypeVars:
     def test_a_variable_lacking_the_trait_is_named_when_constraining_it_helps(
         self, table: TypeTable
     ) -> None:
-        goal = builtin_goal(BuiltinTrait.EQ, table, ArrayType(T))
+        goal = table.builtin_trait(BuiltinTrait.EQ, (ArrayType(T),))
         assert fixing_type_vars(goal, table, NO_GIVENS) == ("T",)
 
     def test_nothing_is_named_when_the_variable_already_has_the_trait(
         self, table: TypeTable
     ) -> None:
-        eq = builtin_goal(BuiltinTrait.EQ, table, T)
+        eq = table.builtin_trait(BuiltinTrait.EQ, (T,))
         givens = givens_of([ConstraintSpec(eq)], table)
-        failing = builtin_goal(BuiltinTrait.HASHABLE, table, ArrayType(T))
+        failing = table.builtin_trait(BuiltinTrait.HASHABLE, (ArrayType(T),))
         assert fixing_type_vars(failing, table, givens) == ()
 
     def test_nothing_is_named_when_constraining_would_not_help(self, table: TypeTable) -> None:
         fn_array = ArrayType(FunctionType(params=(T,), result=T))
-        goal = builtin_goal(BuiltinTrait.EQ, table, fn_array)
+        goal = table.builtin_trait(BuiltinTrait.EQ, (fn_array,))
         assert fixing_type_vars(goal, table, NO_GIVENS) == ()
 
     def test_a_goal_over_several_arguments_names_nothing(self, table: TypeTable) -> None:
@@ -335,12 +332,12 @@ class TestBuiltinIdentity:
         table = TypeTable()
         eq = _declare(table, "Eq", builtin=BuiltinTrait.EQ)
 
-        assert builtin_goal(BuiltinTrait.EQ, table, T) == eq.handle((T,))
+        assert table.builtin_trait(BuiltinTrait.EQ, (T,)) == eq.handle((T,))
         assert table.builtin_trait_kind(eq.handle((IntType(),))) is BuiltinTrait.EQ
 
     def test_a_table_without_the_declaration_falls_back_to_a_reserved_identity(self) -> None:
         table = TypeTable()
-        goals = {kind: builtin_goal(kind, table, T) for kind in BuiltinTrait}
+        goals = {kind: table.builtin_trait(kind, (T,)) for kind in BuiltinTrait}
 
         assert len({goal.decl_id for goal in goals.values()}) == len(BuiltinTrait)
         for kind, goal in goals.items():

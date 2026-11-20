@@ -113,11 +113,12 @@ from agnette.agl.ir.type_terms import (
     ScalarTerm,
     TypeTerm,
     UnitTerm,
+    member_term,
     render_term,
     substitute_params,
 )
 from agnette.util.decimal import JSON_NUMBER_TEXT_PATTERN
-from agnette.util.graph import sccs
+from agnette.util.graph import is_cycle, sccs
 
 __all__ = [
     "NoWireFormError",
@@ -221,8 +222,7 @@ class _World:
         return term
 
     def _relevant(self, nominal: NominalId) -> tuple[int, ...]:
-        shape = self.shapes[nominal]
-        return () if isinstance(shape, ExceptionShape) else shape.relevant
+        return self.shapes[nominal].relevant
 
     def relevant_args(self, term: NominalTerm) -> tuple[TypeTerm, ...]:
         """Return *term*'s canonical arguments at its declaration's relevant parameters."""
@@ -244,11 +244,7 @@ class _World:
         cached = self._members.get(term)
         if cached is None:
             cached = self._members[term] = tuple(
-                NominalTerm(
-                    member.nominal,
-                    tuple(substitute_params(arg, term.args) for arg in member.args),
-                )
-                for member in self.enum(term).members
+                member_term(member, term.args) for member in self.enum(term).members
             )
         return cached
 
@@ -577,10 +573,8 @@ def _plan_types(types: Iterable[TypeTerm], world: _World) -> _SchemaPlan:
     components = sccs(adjacency, key=lambda node: _instantiation_sort_key(node, world))
     hoisted: set[Instantiation] = {node for node, count in occurrences.items() if count > 1}
     for component in components:
-        if len(component) > 1:
+        if is_cycle(component, adjacency):
             hoisted.update(component)
-        elif component[0] in adjacency[component[0]]:
-            hoisted.add(component[0])
     hoisted_order = tuple(node for node in order if node in hoisted)
     return _SchemaPlan(
         hoisted=frozenset(hoisted),

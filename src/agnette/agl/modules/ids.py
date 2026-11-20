@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import NamedTuple
+
+from agnette.util.scoping import ScopedVar
 
 # Regex for a valid identifier segment: must start with letter or underscore,
 # followed by letters, digits, underscores, or hyphens. AgL names are
@@ -210,8 +211,9 @@ _SPELLING: ContextVar[_DiagnosticSpelling | None] = ContextVar(
 )
 
 
-@contextmanager
-def diagnostic_spelling(labels_of: Callable[[int], NominalLabels]) -> Iterator[None]:
+def diagnostic_spelling(
+    labels_of: Callable[[int], NominalLabels],
+) -> ScopedVar[_DiagnosticSpelling | None]:
     """Spell declarations with their *labels_of* (by declaration identity) while active.
 
     A REPL redeclares a name path, leaving declarations of the earlier generation that
@@ -220,11 +222,7 @@ def diagnostic_spelling(labels_of: Callable[[int], NominalLabels]) -> Iterator[N
     within it marks the superseded ones. Names a running program carries never do
     (:func:`plain_spelling`).
     """
-    token = _SPELLING.set(_DiagnosticSpelling(labels_of))
-    try:
-        yield
-    finally:
-        _SPELLING.reset(token)
+    return ScopedVar(_SPELLING, _DiagnosticSpelling(labels_of))
 
 
 def rebind_diagnostic_spelling(labels_of: Callable[[int], NominalLabels]) -> None:
@@ -238,14 +236,9 @@ def rebind_diagnostic_spelling(labels_of: Callable[[int], NominalLabels]) -> Non
         active.labels_of = labels_of
 
 
-@contextmanager
-def plain_spelling() -> Iterator[None]:
+def plain_spelling() -> ScopedVar[_DiagnosticSpelling | None]:
     """Spell declarations without labels while active, whatever labelling is installed."""
-    token = _SPELLING.set(None)
-    try:
-        yield
-    finally:
-        _SPELLING.reset(token)
+    return ScopedVar(_SPELLING, None)
 
 
 _SITE_SPELLINGS: ContextVar[Mapping[int, str]] = ContextVar(
@@ -253,19 +246,14 @@ _SITE_SPELLINGS: ContextVar[Mapping[int, str]] = ContextVar(
 )
 
 
-@contextmanager
-def site_spellings(spelled: Mapping[int, str]) -> Iterator[None]:
+def site_spellings(spelled: Mapping[int, str]) -> ScopedVar[Mapping[int, str]]:
     """Spell the declarations *spelled* (by identity) as given while active.
 
     A suggestion for source to write spells a declaration the way its site can
     (:meth:`~agnette.agl.typecheck.env.TypeEnvironment.spell_types_at`) instead of by
     the diagnostic spelling.
     """
-    token = _SITE_SPELLINGS.set(spelled)
-    try:
-        yield
-    finally:
-        _SITE_SPELLINGS.reset(token)
+    return ScopedVar(_SITE_SPELLINGS, spelled)
 
 
 def _labelled(path: Sequence[str], decl_id: int | None) -> Sequence[str]:

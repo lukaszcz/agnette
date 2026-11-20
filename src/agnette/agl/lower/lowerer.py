@@ -299,7 +299,7 @@ from agnette.agl.typecheck.env import (
     MemberScheme,
     PartialCallSpec,
 )
-from agnette.agl.typecheck.trait_members import trait_member_fields
+from agnette.agl.typecheck.trait_members import constructor_fields
 from agnette.util.graph import toposort
 from agnette.util.text import normalize_newlines
 
@@ -847,9 +847,7 @@ class _Lowerer:
         """Whether evaluating *term* reads one of the constraint-block *entries*."""
         if isinstance(term, ExplicitEv):
             return self._expr_reads(self._explicit_entries[term.entry], entries)
-        if isinstance(term, GivenEv):
-            return term.entry in entries
-        return any(self._term_reads(arg, entries) for arg in term.args)
+        return not entries.isdisjoint(given_entries((term,)))
 
     def _closure_over_evidence(
         self,
@@ -1992,9 +1990,8 @@ class _Lowerer:
             # ----------------------------------------------------------
             case VarRef(node_id=nid, span=span):
                 if self._checked.constructor_ref_for(nid) is not None:
-                    node_typ = self._node_type(nid)
-                    if isinstance(node_typ, FunctionType):
-                        return self._lower_constructor_function_value(nid, node_typ, span)
+                    if isinstance(self._node_type(nid), FunctionType):
+                        return self._lower_constructor_function_value(nid, span)
                     # Fieldless or all-defaulted constructor as a value → construct now.
                     return self._lower_nullary_constructor(nid, span)
 
@@ -2857,9 +2854,7 @@ class _Lowerer:
             self._constructor_result_type(ref_node_id), {}, span, ref_node_id
         )
 
-    def _lower_constructor_function_value(
-        self, ref_node_id: int, function_type: FunctionType, span: "SourceSpan"
-    ) -> IrExpr:
+    def _lower_constructor_function_value(self, ref_node_id: int, span: "SourceSpan") -> IrExpr:
         """Lower a constructor with fields used as a value.
 
         A constructor of a trait with supertrait evidence is a closure over that evidence,
@@ -2870,22 +2865,15 @@ class _Lowerer:
             return IrMakeConstructor(
                 location=self._loc(span), nominal=NominalId(result_type.decl_id)
             )
-        loc = self._loc(span)
         member_names = tuple(self._constructor_field_types(result_type))
-
-        def build_body(param_symbols: tuple[SymbolId, ...]) -> IrExpr:
-            slots: dict[str, IrExpr] = {
-                name: IrLoad(location=loc, symbol=symbol)
-                for name, symbol in zip(member_names, param_symbols, strict=True)
-            }
-            return self._lower_constructor_from_slots(result_type, slots, span, ref_node_id)
-
-        return self._closure_over_evidence(
+        return self._eta_expand(
             ref_node_id,
             span,
-            lambda binds, captures: self._block_of(
-                loc, (*binds, self._make_partial_closure(function_type, span, captures, build_body))
+            lambda loads: self._lower_constructor_from_slots(
+                result_type, dict(zip(member_names, loads, strict=True)), span, ref_node_id
             ),
+            own=None,
+            captures=(),
         )
 
     def _explicit_builtin_target_type(self, call_node: CompleteCall) -> Type | None:
@@ -3947,14 +3935,7 @@ class _Lowerer:
         self, typ: RecordType | ExceptionType | TraitType
     ) -> dict[str, tuple[Type, MemberScheme | None]]:
         """Each field of *typ* by name: its type, and the scheme of a polymorphic trait member."""
-        if isinstance(typ, TraitType):
-            return dict(trait_member_fields(self._checked.type_env, typ))
-        fields = (
-            self._type_table.record_fields(typ)
-            if isinstance(typ, RecordType)
-            else self._type_table.exception_fields(typ)
-        )
-        return {name: (field_type, None) for name, field_type in fields.items()}
+        return constructor_fields(self._checked.type_env, typ)
 
     def _constructor_field_types(
         self, typ: RecordType | ExceptionType | TraitType

@@ -51,7 +51,6 @@ from agnette.agl.ir.type_terms import (
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
 from agnette.agl.lower.descriptors import (
     DescriptorRegistry,
-    build_type_descriptor,
     descriptor_id,
     merge_tables,
 )
@@ -81,7 +80,7 @@ from agnette.agl.type_derivation import (
     derive_schema_and_decode,
     derive_template_encode_plan,
 )
-from agnette.agl.type_schema import ShapeBuilder
+from agnette.agl.type_schema import ShapeBuilder, build_type_descriptor
 from tests._agl_helpers import enum_typedef, next_decl_id, record_type, type_table_for
 from tests.agl.ir_harness import lower_modules
 

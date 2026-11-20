@@ -47,7 +47,7 @@ from agnette.agl.typecheck.env import (
     TypeEnvironment,
 )
 from agnette.agl.typecheck.inference import ConstraintRole, InferenceEngine
-from agnette.agl.typecheck.trait_members import trait_constructor_signature
+from agnette.agl.typecheck.trait_members import constructor_fields, trait_constructor_signature
 from agnette.agl.zones import ParamZone
 
 
@@ -66,14 +66,10 @@ def _constructor_signature_of_nominal(
     if isinstance(owner, TraitType):
         return trait_constructor_signature(env, owner, type_params)
     table = env.type_table
-    fields = (
-        table.record_fields(owner)
-        if isinstance(owner, RecordType)
-        else table.exception_fields(owner)
-    )
+    fields = constructor_fields(env, owner)
     return ConstructorSignature(
         field_names=tuple(fields),
-        field_templates=tuple(fields.values()),
+        field_templates=tuple(field_type for field_type, _scheme in fields.values()),
         field_zones=tuple(zone for _name, zone in table.field_kinds(owner)),
         field_has_default=tuple(flag for _name, flag in table.field_has_default(owner)),
         field_schemes=(None,) * len(fields),
@@ -108,7 +104,7 @@ def constructed_template(env: TypeEnvironment, ctor_ref: ConstructorRef) -> Type
     ) or env.type_table.traits_by_id().get(ctor_ref.owner_decl_node_id)
     if declaration is not None:
         return TypeTemplate(
-            declaration.handle(tuple(TypeVarType(param) for param in declaration.type_params)),
+            declaration.generic_handle(),
             declaration.type_params,
         )
     # Scope publishes an alias constructor only for a declared, checked alias.

@@ -16,8 +16,11 @@ from agnette.agl.semantics.type_table import (
     qualified_decl_name,
 )
 from agnette.agl.semantics.types import (
+    ExceptionType,
     FunctionType,
+    RecordType,
     TraitType,
+    Type,
     TypeVarType,
     free_type_vars,
     fresh_type_var,
@@ -184,6 +187,25 @@ def trait_member_fields(
     return fields
 
 
+def constructor_fields(
+    env: TypeEnvironment, owner: RecordType | ExceptionType | TraitType
+) -> dict[str, tuple[Type, MemberScheme | None]]:
+    """Each field of the constructor producing *owner* by name: its type, and its scheme.
+
+    An exception's fields include its bases'; a trait's are its members (see
+    :func:`trait_member_fields`), the only fields with a scheme.
+    """
+    if isinstance(owner, TraitType):
+        return dict(trait_member_fields(env, owner))
+    table = env.type_table
+    fields = (
+        table.record_fields(owner)
+        if isinstance(owner, RecordType)
+        else table.exception_fields(owner)
+    )
+    return {name: (field_type, None) for name, field_type in fields.items()}
+
+
 def trait_member_method(
     env: TypeEnvironment,
     trait: TraitDef,
@@ -200,7 +222,7 @@ def trait_member_method(
     """
     signature = env.member_signature(member)
     owner = env.type_table.traits_by_id()[declaring.decl_id]
-    receiver = owner.handle(tuple(TypeVarType(param) for param in owner.type_params))
+    receiver = owner.generic_handle()
     inherited = declaring.decl_id != trait.decl_node_id
     return MethodDef(
         module_id=owner.module_id,

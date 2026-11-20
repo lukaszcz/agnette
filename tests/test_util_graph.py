@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from agnette.util.graph import GraphCycleError, bfs_first, reachable_nodes, sccs, toposort
+from agnette.util.graph import (
+    GraphCycleError,
+    bfs_first,
+    is_cycle,
+    reachable_from,
+    reachable_nodes,
+    sccs,
+    toposort,
+)
 
 # ---------------------------------------------------------------------------
 # GraphCycleError
@@ -373,3 +381,13 @@ class TestReachableNodes:
     def test_excludes_unreachable_nodes(self) -> None:
         graph = {"a": (), "b": ("a",)}
         assert reachable_nodes("a", graph.__getitem__) == ("a",)
+
+    def test_several_starts_each_in_turn_without_repeats(self) -> None:
+        graph = {"a": ("c",), "b": ("c", "d"), "c": (), "d": ()}
+        assert reachable_from(("a", "b"), graph.__getitem__) == ("a", "c", "b", "d")
+
+
+class TestIsCycle:
+    def test_several_nodes_or_a_self_edge_are_cycles(self) -> None:
+        graph = {"a": ("b",), "b": ("a",), "c": ("c",), "d": ("a",)}
+        assert [is_cycle(c, graph) for c in sccs(graph, key=str)] == [True, True, False]

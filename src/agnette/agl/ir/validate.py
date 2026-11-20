@@ -204,8 +204,6 @@ from agnette.agl.ir.type_terms import (
     ArrayTerm,
     DictTerm,
     EnumShape,
-    ExceptionShape,
-    NominalShape,
     NominalTerm,
     ParamTerm,
     RecordShape,
@@ -1923,7 +1921,7 @@ def _check_term(term: TypeTerm, arity: int | None, ctx: _Context) -> None:
                 raise InvalidIrError(
                     f"type term names nominal {current.nominal!r} which has no shape"
                 )
-            if len(current.args) != _param_count(shape):
+            if len(current.args) != shape.param_count:
                 raise InvalidIrError(
                     f"type term applies {shape.display.name} to {len(current.args)} arguments"
                 )
@@ -1945,10 +1943,6 @@ def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:
             )
 
 
-def _param_count(shape: NominalShape) -> int:
-    return 0 if isinstance(shape, ExceptionShape) else shape.param_count
-
-
 def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> None:
     """Deep tier: templates are well formed and every shape's terms and members are shaped."""
     for template in program.descriptor_templates.values():
@@ -1960,7 +1954,7 @@ def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> No
             )
         _check_term(template.term, template.arity, ctx)
     for shape in program.nominal_shapes.values():
-        count = _param_count(shape)
+        count = shape.param_count
         for term in shape_terms(shape):
             _check_term(term, count, ctx)
         if isinstance(shape, EnumShape):

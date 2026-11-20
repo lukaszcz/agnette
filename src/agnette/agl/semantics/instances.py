@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import Literal
 
 from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import (
@@ -55,7 +54,6 @@ class PatersonViolation:
     """
 
     entry: int
-    kind: Literal["size", "occurrence"]
     variable: str | None = None
 
 
@@ -67,7 +65,7 @@ def first_paterson_violation(
     head_occurrences = _occurrences(head)
     for index, entry in enumerate(context):
         if _size(entry.trait) >= head_size:
-            return PatersonViolation(index, "size")
+            return PatersonViolation(index)
         excess = next(
             (
                 name
@@ -77,13 +75,23 @@ def first_paterson_violation(
             None,
         )
         if excess is not None:
-            return PatersonViolation(index, "occurrence", excess)
+            return PatersonViolation(index, excess)
     return None
 
 
 def _shell(part: Type, children: tuple[Type, ...]) -> Type:
     """Return *part* with every child replaced by ``unit``: its constructor alone."""
     return replace_type_children(part, tuple(UnitType() for _ in children))
+
+
+def _child_pairs(left: Type, right: Type) -> list[tuple[Type, Type]] | None:
+    """Pair the children of *left* and *right* when both share one constructor, else ``None``."""
+    left_children, right_children = type_children(left), type_children(right)
+    if len(left_children) != len(right_children) or _shell(left, left_children) != _shell(
+        right, right_children
+    ):
+        return None
+    return list(zip(left_children, right_children, strict=True))
 
 
 def _resolve(part: Type, bindings: dict[str, Type]) -> Type:
@@ -110,12 +118,8 @@ def _unify(left: Type, right: Type, bindings: dict[str, Type]) -> bool:
                 return False
             bindings[variable.name] = other
             return True
-    left_children, right_children = type_children(left), type_children(right)
-    return (
-        len(left_children) == len(right_children)
-        and _shell(left, left_children) == _shell(right, right_children)
-        and all(_unify(a, b, bindings) for a, b in zip(left_children, right_children, strict=True))
-    )
+    pairs = _child_pairs(left, right)
+    return pairs is not None and all(_unify(a, b, bindings) for a, b in pairs)
 
 
 def _renamed(head: TraitType, suffix: str) -> TraitType:
@@ -150,14 +154,9 @@ def _match(
     if isinstance(pattern, TypeVarType) and pattern.name in parameters:
         bound = bindings.setdefault(pattern.name, target)
         return _agree(bound, target, unknowns)
-    pattern_children, target_children = type_children(pattern), type_children(target)
-    return (
-        len(pattern_children) == len(target_children)
-        and _shell(pattern, pattern_children) == _shell(target, target_children)
-        and all(
-            _match(a, b, parameters, bindings, unknowns=unknowns)
-            for a, b in zip(pattern_children, target_children, strict=True)
-        )
+    pairs = _child_pairs(pattern, target)
+    return pairs is not None and all(
+        _match(a, b, parameters, bindings, unknowns=unknowns) for a, b in pairs
     )
 
 
@@ -182,12 +181,8 @@ def _agree(left: Type, right: Type, unknowns: bool) -> bool:
         return False
     if isinstance(left, InferenceVarType) or isinstance(right, InferenceVarType):
         return True
-    left_children, right_children = type_children(left), type_children(right)
-    return (
-        len(left_children) == len(right_children)
-        and _shell(left, left_children) == _shell(right, right_children)
-        and all(_agree(a, b, unknowns) for a, b in zip(left_children, right_children, strict=True))
-    )
+    pairs = _child_pairs(left, right)
+    return pairs is not None and all(_agree(a, b, unknowns) for a, b in pairs)
 
 
 def match_head(

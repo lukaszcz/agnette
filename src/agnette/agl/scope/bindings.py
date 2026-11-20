@@ -25,7 +25,7 @@ from agnette.agl.syntax.nodes import (
     static_items,
 )
 from agnette.agl.syntax.visitor import node_id_of, walk
-from agnette.util.graph import sccs
+from agnette.util.graph import is_cycle, reachable_from, sccs
 
 __all__ = ["ModuleBindingReferences"]
 
@@ -130,16 +130,16 @@ class ModuleBindingReferences:
         self, reads: frozenset[int], implicit: Mapping[int, frozenset[int]]
     ) -> frozenset[int]:
         """Return *reads* with the instance reads of every instance among them, transitively."""
-        found: set[int] = set()
-        pending = list(reads)
-        while pending:
-            decl_node_id = pending.pop()
-            if decl_node_id in found:
-                continue
-            found.add(decl_node_id)
-            if decl_node_id in self.instances:
-                pending.extend(self._instance_dependencies(decl_node_id, implicit))
-        return frozenset(found)
+        return frozenset(
+            reachable_from(
+                reads,
+                lambda decl_node_id: (
+                    self._instance_dependencies(decl_node_id, implicit)
+                    if decl_node_id in self.instances
+                    else ()
+                ),
+            )
+        )
 
     def _instance_dependencies(
         self, decl_node_id: int, implicit: Mapping[int, frozenset[int]]
@@ -165,7 +165,7 @@ class ModuleBindingReferences:
         cyclic = [
             decl_node_id
             for component in sccs(reads, key=self._source_order.__getitem__)
-            if len(component) > 1 or component[0] in reads.get(component[0], ())
+            if is_cycle(component, reads)
             for decl_node_id in component
         ]
         return (

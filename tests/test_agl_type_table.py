@@ -29,7 +29,7 @@ from agnette.agl.semantics.analyses import (
     compute_uninhabited,
     nominal_references,
 )
-from agnette.agl.semantics.traits import Solved, builtin_goal, solve_goal
+from agnette.agl.semantics.traits import Solved, solve_goal
 from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_TYPE_DEFS,
     BadDictKey,
@@ -3200,7 +3200,7 @@ class TestSatisfiesEq:
     def test_type_variable_given_hashable_satisfies_eq_through_the_supertrait(self) -> None:
         table = builtin_traits_table()
         givens = type_var_givens(table, {"T": BuiltinTrait.HASHABLE})
-        goal = builtin_goal(BuiltinTrait.EQ, table, TypeVarType("T"))
+        goal = table.builtin_trait(BuiltinTrait.EQ, (TypeVarType("T"),))
         assert isinstance(solve_goal(goal, table, givens), Solved)
 
     def test_type_variable_bound_only_applies_to_its_own_name(self) -> None:
@@ -3963,7 +3963,7 @@ class TestHashableImpliesEq:
         givens = type_var_givens(table, held)
 
         def holds(kind: BuiltinTrait) -> bool:
-            return isinstance(solve_goal(builtin_goal(kind, table, typ), table, givens), Solved)
+            return isinstance(solve_goal(table.builtin_trait(kind, (typ,)), table, givens), Solved)
 
         assert not holds(BuiltinTrait.HASHABLE) or holds(BuiltinTrait.EQ)
 

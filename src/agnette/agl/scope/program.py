@@ -132,6 +132,7 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import AppliedT, NameT, TypeExpr, member_type_params
+from agnette.util.graph import is_cycle
 
 type _SourceLookup = Callable[[ModuleId], ModuleSources]
 
@@ -1418,7 +1419,7 @@ def resolve_program(
                 for mid in members:
                     prepare(mid)
                 continue
-            if len(members) > 1 or members[0] in graph.adjacency.get(members[0], ()):
+            if is_cycle(members, graph.adjacency):
                 _resolve_reexports(
                     export_maps,
                     scope_export_maps,

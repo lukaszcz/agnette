@@ -35,6 +35,7 @@ from agnette.agl.ir.type_terms import (
     TypeTerm,
     UnitTerm,
     UnknownTerm,
+    member_term,
     render_term,
     substitute_params,
 )
@@ -231,18 +232,13 @@ class _Walk:
                 by_nominal = self._members.get(id(term))
                 if by_nominal is None:
                     by_nominal = self._members[id(term)] = {
-                        member.nominal: self._intern(
-                            NominalTerm(
-                                member.nominal,
-                                tuple(substitute_params(arg, term.args) for arg in member.args),
-                            )
-                        )
+                        member.nominal: self._intern(member_term(member, term.args))
                         for member in members
                     }
-                member_term = by_nominal.get(value.nominal)
-                if member_term is None:
+                selected = by_nominal.get(value.nominal)
+                if selected is None:
                     self._fail(value, term, path)
-                self._expect(value, member_term, path)
+                self._expect(value, selected, path)
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
 

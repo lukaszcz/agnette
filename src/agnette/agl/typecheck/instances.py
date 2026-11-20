@@ -95,7 +95,7 @@ def value_declaration_keys(items: Iterable[Item], mid: ModuleId) -> frozenset[De
         (
             mid,
             scope_names(item.scope_path),
-            declaration_name(item) if isinstance(item, InstanceDeclaration) else item.name,
+            declaration_name(item),
         )
         for item in items
         if isinstance(item, (FuncDef, LetDecl, VarDecl, InstanceDeclaration))

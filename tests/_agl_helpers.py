@@ -112,7 +112,6 @@ from agnette.agl.semantics.traits import (
     ConstraintSpec,
     Givens,
     Solved,
-    builtin_goal,
     givens_of,
     solve_goal,
 )
@@ -230,7 +229,7 @@ def type_var_givens(table: TypeTable, held: Mapping[str, BuiltinTrait]) -> Given
 def eq_comparable(left: Type, right: Type, table: TypeTable, givens: Givens = NO_GIVENS) -> bool:
     """Whether ``left == right`` type-checks: comparable shapes and each operand ``Eq``."""
     return comparable_shape(left, right, table) and all(
-        isinstance(solve_goal(builtin_goal(BuiltinTrait.EQ, table, typ), table, givens), Solved)
+        isinstance(solve_goal(table.builtin_trait(BuiltinTrait.EQ, (typ,)), table, givens), Solved)
         for typ in (left, right)
     )
 
