@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 20, "message_contains": ["name", "not known yet", "annotate the receiver"]}}
+{"diagnostic": {"line": 20, "message_contains": ["name", "not known yet", "annotate the receiver"], "no_unsolved_type": true}}

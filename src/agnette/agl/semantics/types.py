@@ -448,7 +448,7 @@ class InferenceVarType:
     """An internal flexible type variable identified by a fresh solver id.
 
     Unlike rigid :class:`TypeVarType`, it is never emitted from checking. A
-    diagnostic spells it ``_``: a part not known yet.
+    diagnostic spells it :data:`ELIDED`: a part not known yet.
     """
 
     _id: int = field(default_factory=lambda: next(_inference_var_ids), init=False, repr=False)
@@ -458,7 +458,7 @@ class InferenceVarType:
         return "inferencevar"
 
     def __repr__(self) -> str:
-        return "_"
+        return ELIDED
 
 
 # Closed union of all semantic types.
@@ -1271,12 +1271,15 @@ def runtime_label(typ: Type) -> str:
         return repr(typ)
 
 
+#: How a diagnostic spells a part left out: an unsolved variable or a subterm past the budget.
+ELIDED = "…"
+
 #: Nodes a diagnostic spells before eliding the rest; no ordinary type reaches it.
 SPELLING_BUDGET = 200
 
 
 def spell_bounded(t: Type, budget: int = SPELLING_BUDGET) -> str:
-    """Spell *t*, eliding every subterm past the first *budget* nodes (depth-first) as ``…``.
+    """Spell *t*, eliding subterms past the first *budget* nodes (depth-first) as :data:`ELIDED`.
 
     A type shared along a doubling chain spells exponentially large; this bounds the text.
     """
@@ -1285,7 +1288,7 @@ def spell_bounded(t: Type, budget: int = SPELLING_BUDGET) -> str:
     def cut(node: Type) -> Type:
         nonlocal left
         if left <= 0:
-            return TypeVarType("…")
+            return TypeVarType(ELIDED)
         left -= 1
         children = type_children(node)
         cut_children = tuple(cut(child) for child in children)

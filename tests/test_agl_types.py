@@ -884,11 +884,11 @@ class TestInferenceVarType:
         assert alias == variable
         assert hash(alias) == hash(variable)
 
-    def test_representation_is_the_wildcard(self) -> None:
+    def test_representation_is_the_ellipsis(self) -> None:
         variable = InferenceVarType()
 
         assert variable.kind == "inferencevar"
-        assert repr(variable) == "_"
+        assert repr(variable) == "…"
         assert "T" not in repr(variable)
 
     def test_is_not_a_source_or_rigid_type_variable(self) -> None:

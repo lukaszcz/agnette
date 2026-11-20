@@ -11734,6 +11734,77 @@ class TestGenerics:
         assert "unify" not in str(err).lower()
         assert_no_inference_placeholder(err)
 
+    @pytest.mark.parametrize(
+        ("tail", "line"),
+        (
+            ("first([]) with a = 1", 1),
+            ("first([])[0]", 1),
+            ("if true => empty() else => 1", 1),
+            ("empty() and true", 1),
+            ("empty() < 1", 1),
+            ("empty() / 1", 1),
+            ("empty() + 1", 1),
+            ("1 in [empty()]", 1),
+            ("empty() in {1: 2}", 1),
+            ("empty() in 1", 1),
+            ("empty().foo", 1),
+            ("not empty()", 1),
+            ("-empty()", 1),
+            ("raise empty()", 1),
+            ("empty() as int", 1),
+            ("empty() is Abort", 1),
+            ("case empty() of\n  | 1 => 1\n  | _ => 2", 2),
+            ("case empty() of\n  | Some(x) => 1\n  | _ => 2", 2),
+            (
+                "record Item[T]\n  v: T\n\n"
+                "enum A[T] = ::Item[T] | X\n\nenum B[T] = ::Item[T] | Y\n\n"
+                'def A::f[T](self) -> text = "a"\n\ndef B::f[T](self) -> text = "b"\n\n'
+                "Item(v = empty()).f()",
+                12,
+            ),
+            (
+                "trait Left[A]\n  def left(self) -> text\n\n"
+                "trait Right[A]\n  def right(self) -> text\n\n"
+                'instance[T] Left[array[T]]\n  def left(self) = "l"\n\n'
+                'instance[T] Right[array[T]]\n  def right(self) = "r"\n\n'
+                'def Left::name(self) -> text = "left"\n\n'
+                'def Right::name(self) -> text = "right"\n\n'
+                "empty().name()",
+                17,
+            ),
+        ),
+        ids=(
+            "with",
+            "index",
+            "branches",
+            "bool-operand",
+            "ordering",
+            "division",
+            "arithmetic",
+            "in-element",
+            "in-key",
+            "in-general",
+            "builtin-no-member",
+            "not",
+            "negation",
+            "raise",
+            "cast",
+            "is-test",
+            "literal-pattern",
+            "constructor-pattern",
+            "member-ambiguous",
+            "trait-method-ambiguous",
+        ),
+    )
+    def test_diagnostic_spells_an_unsolved_part_as_an_ellipsis(self, tail: str, line: int) -> None:
+        err = reject_type(
+            "def first[T](xs: array[T]) -> T = xs[0]\ndef empty[T]() -> array[T] = []\n" + tail
+        )
+
+        assert isinstance(err, AglTypeError)
+        assert err.span is not None and err.span.start_line == 2 + line
+        assert_no_inference_placeholder(err)
+
     def test_finalization_defensively_rejects_an_unresolved_obligation(self) -> None:
         from agnette.agl.typecheck.builtins import (
             BuiltinObligationKind,
