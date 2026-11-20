@@ -1,0 +1,31 @@
+{
+  "scenarios": [
+    {
+      "name": "base_case_only",
+      "params": {
+        "n": 0
+      },
+      "expect": {
+        "stdout": "1 [1, 2] 1 true true 1 8 1 1 Color::Red Box(v = 1) 1 [1, 2] true 1\n"
+      }
+    },
+    {
+      "name": "recursion_depth_two",
+      "params": {
+        "n": 2
+      },
+      "expect": {
+        "stdout": "1 [1, 2] 1 true true 1 2 4 1 Color::Red Box(v = 2) 3 [3, 2] true 1\n"
+      }
+    },
+    {
+      "name": "recursion_depth_three",
+      "params": {
+        "n": 3
+      },
+      "expect": {
+        "stdout": "1 [1, 2] 1 false true 1 1 5.5 -1 Color::Blue Box(v = 3) 4 [4, 2] false 1\n"
+      }
+    }
+  ]
+}

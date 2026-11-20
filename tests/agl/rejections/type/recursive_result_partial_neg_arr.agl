@@ -1,0 +1,7 @@
+def f(n: int) =
+  if n <= 0 => 1
+  else =>
+    let b = -[f(n - 1)]
+    1
+
+program def main() = print(f(3))

@@ -303,6 +303,7 @@ from agnette.agl.typecheck.inference import (
     ConstraintRole,
     InferenceEngine,
     InferenceError,
+    unresolved_parts,
 )
 from agnette.agl.typecheck.instance_members import instance_member_signatures
 from agnette.agl.typecheck.instances import prepare_module_instances
@@ -3144,6 +3145,24 @@ class _Checker:
         """Return the solver for the expression region currently being checked."""
         return self._active_region().engine
 
+    def _when_solved[R](
+        self, types: Sequence[Type], judge: Callable[..., R], otherwise: Callable[[], R]
+    ) -> R:
+        """Judge *types* once none has an unresolved part; a candidate pass defers to ``otherwise``.
+
+        Outside any region the types hold no variables, so the judge runs directly.
+        """
+        if self._inference_region is None:
+            return judge(*types)
+        engine = self._inference_region.engine
+        zonked = tuple(engine.zonk(typ) for typ in types)
+        parts = [part for typ in zonked for part in unresolved_parts(typ)]
+        return engine.when_solved(parts, lambda *_: judge(*zonked), otherwise)
+
+    def _fresh_variable(self) -> InferenceVarType:
+        """Allocate a variable in the active region's solver."""
+        return self._active_inference_engine().fresh()
+
     def _candidate_generic_result(
         self,
         *,
@@ -5272,13 +5291,6 @@ class _Checker:
         # annotation like any other underconstrained group.
         return engine.fresh()
 
-    def _candidate_defers(self, *types: Type) -> bool:
-        """Whether candidate mode must defer a check because some *type* is still unresolved."""
-        if self._candidate is None:
-            return False
-        zonk = self._candidate.session.engine.zonk
-        return any(contains_inference_var(zonk(typ)) for typ in types)
-
     def _candidate_operation_can_defer(
         self,
         types: Sequence[Type],
@@ -5665,56 +5677,64 @@ class _Checker:
     def _check_unary_neg(self, node: UnaryNeg) -> Type:
         t = self._check_operand(node.operand)
         with self._frame_direct_candidate_use(exprs=(node.operand,)):
-            if self._candidate_defers(t):
-                return t
-            # Reject operations on bare type variables.
-            if isinstance(t, TypeVarType):
-                raise AglTypeError(
-                    f"unary '-' is not permitted on a value of abstract type variable '{t.name}'.",
-                    span=node.span,
-                )
-            if not isinstance(t, (IntType, DecimalType)):
-                raise AglTypeError(
-                    f"Unary '-' requires a numeric operand; got '{t!r}'.",
-                    span=node.span,
-                )
-            self._set_inferred_return_expr_provenance(
-                node.node_id, self._provenance_for_result(t, (node.operand,))
+            return self._when_solved(
+                [t], lambda operand: self._judge_unary_neg(node, operand), lambda: t
             )
-            return t
+
+    def _judge_unary_neg(self, node: UnaryNeg, t: Type) -> Type:
+        # Reject operations on bare type variables.
+        if isinstance(t, TypeVarType):
+            raise AglTypeError(
+                f"unary '-' is not permitted on a value of abstract type variable '{t.name}'.",
+                span=node.span,
+            )
+        if not isinstance(t, (IntType, DecimalType)):
+            raise AglTypeError(
+                f"Unary '-' requires a numeric operand; got '{t!r}'.",
+                span=node.span,
+            )
+        self._set_inferred_return_expr_provenance(
+            node.node_id, self._provenance_for_result(t, (node.operand,))
+        )
+        return t
 
     # --- is test ---
 
     def _check_is_test(self, node: IsTest) -> BoolType:
         expr_type = self._check_expr(node.expr, expected=None)
         with self._frame_direct_candidate_use(exprs=(node.expr,)):
-            if self._candidate_defers(expr_type):
-                return BoolType()
-            # Reject operations on bare type variables.
-            if isinstance(expr_type, TypeVarType):
-                raise AglTypeError(
-                    f"an abstract type variable '{expr_type.name}' cannot be tested with 'is'.",
-                    span=node.span,
-                )
-            if isinstance(expr_type, ExceptionType):
-                return self._check_exception_is_test(node, expr_type)
-            if not isinstance(expr_type, EnumType):
-                raise AglTypeError(
-                    "'is' / 'is not' requires an enum-typed or exception-typed left-hand side; "
-                    f"got '{expr_type!r}'.",
-                    span=node.span,
-                )
-            _constructor, member = self._select_enum_member(
-                node.node_id,
-                node.qualifier,
-                node.variant,
-                expr_type,
-                self._resolved.is_test_constructor_candidates.get(node.node_id, ()),
-                node.span,
-                subject="'is' member",
+            return self._when_solved(
+                [expr_type],
+                lambda subject: self._judge_is_test(node, subject),
+                BoolType,
             )
-            self._record_selected_constructor_ref(node.node_id, ConstructorRef.for_nominal(member))
-            return BoolType()
+
+    def _judge_is_test(self, node: IsTest, expr_type: Type) -> BoolType:
+        # Reject operations on bare type variables.
+        if isinstance(expr_type, TypeVarType):
+            raise AglTypeError(
+                f"an abstract type variable '{expr_type.name}' cannot be tested with 'is'.",
+                span=node.span,
+            )
+        if isinstance(expr_type, ExceptionType):
+            return self._check_exception_is_test(node, expr_type)
+        if not isinstance(expr_type, EnumType):
+            raise AglTypeError(
+                "'is' / 'is not' requires an enum-typed or exception-typed left-hand side; "
+                f"got '{expr_type!r}'.",
+                span=node.span,
+            )
+        _constructor, member = self._select_enum_member(
+            node.node_id,
+            node.qualifier,
+            node.variant,
+            expr_type,
+            self._resolved.is_test_constructor_candidates.get(node.node_id, ()),
+            node.span,
+            subject="'is' member",
+        )
+        self._record_selected_constructor_ref(node.node_id, ConstructorRef.for_nominal(member))
+        return BoolType()
 
     def _check_exception_is_test(self, node: IsTest, exception_type: ExceptionType) -> BoolType:
         """Check ``is``/``is not`` whose left-hand side is an exception type.
@@ -6344,9 +6364,19 @@ class _Checker:
         *,
         type_args: tuple[TypeExpr, ...] | None = None,
     ) -> Type | _SelectedBuiltinMethod:
-        obj_type = self._check_expr(node.obj, expected=None)
-        if self._candidate_defers(obj_type):
-            return self._active_inference_engine().fresh()
+        return self._when_solved(
+            [self._check_expr(node.obj, expected=None)],
+            lambda obj_type: self._judge_field_access(node, obj_type, expected, type_args),
+            self._fresh_variable,
+        )
+
+    def _judge_field_access(
+        self,
+        node: FieldAccess,
+        obj_type: Type,
+        expected: Type | None,
+        type_args: tuple[TypeExpr, ...] | None,
+    ) -> Type | _SelectedBuiltinMethod:
         obj_type = self._settle_defaults_within(obj_type)
         try:
             selected = self._select_member(obj_type, node.field, node.span)
@@ -6386,13 +6416,20 @@ class _Checker:
 
     def _check_record_update(self, node: RecordUpdate, expected: Type | None = None) -> Type:
         """Check ``target with field = value, ...``; the result type is the target's type."""
-        obj_type = self._check_expr(node.target, expected=expected)
-        if self._candidate_defers(obj_type):
-            # The result has the target's type even before the target type is
-            # solved; field checks are deferred to the definitive pass.
-            for update in node.updates:
-                self._check_expr(update.value, expected=None)
-            return obj_type
+        target_type = self._check_expr(node.target, expected=expected)
+        return self._when_solved(
+            [target_type],
+            lambda obj_type: self._judge_record_update(node, obj_type),
+            lambda: self._defer_record_update(node, target_type),
+        )
+
+    def _defer_record_update(self, node: RecordUpdate, target_type: Type) -> Type:
+        """The result has the target's type even before it is solved; the field checks wait."""
+        for update in node.updates:
+            self._check_expr(update.value, expected=None)
+        return target_type
+
+    def _judge_record_update(self, node: RecordUpdate, obj_type: Type) -> Type:
         try:
             if isinstance(obj_type, TypeVarType):
                 raise _no_type_var_members(obj_type, "fields", node.span)
@@ -6455,11 +6492,6 @@ class _Checker:
         enclosing declaration (``Hashable`` supplies ``Eq`` as a supertrait).
         It is registered as any trait goal is (:meth:`_register_trait_goals`).
         """
-        if self._candidate_defers(typ):
-            # Candidate return inference may not know a recursive callee's
-            # result yet. The definitive body pass rechecks this constraint
-            # after candidate signatures have been resolved.
-            return
         self._require_builtin_trait(
             kind, (typ,), node_id=node_id, span=span, subject=subject, provenance=provenance
         )
@@ -6483,9 +6515,28 @@ class _Checker:
         span: SourceSpan,
         obj_expr: Expr,
     ) -> Type:
-        if self._candidate_defers(obj_type):
-            self._check_expr(index, expected=None)
-            return self._active_inference_engine().fresh()
+        return self._when_solved(
+            [obj_type],
+            lambda solved: self._judge_index_operand(
+                solved, index, node_id=node_id, span=span, obj_expr=obj_expr
+            ),
+            lambda: self._defer_index_operand(index),
+        )
+
+    def _defer_index_operand(self, index: Expr) -> Type:
+        """Check the index alone; the result stays a fresh variable until the object is known."""
+        self._check_expr(index, expected=None)
+        return self._fresh_variable()
+
+    def _judge_index_operand(
+        self,
+        obj_type: Type,
+        index: Expr,
+        *,
+        node_id: int,
+        span: SourceSpan,
+        obj_expr: Expr,
+    ) -> Type:
         # reject operations on bare type variables.
         if isinstance(obj_type, TypeVarType):
             error = AglTypeError(
@@ -7719,20 +7770,23 @@ class _Checker:
     # ------------------------------------------------------------------
 
     def _assert_assignable(self, value_type: Type, target_type: Type, span: SourceSpan) -> None:
-        if self._candidate_defers(value_type, target_type):
-            # Candidate return inference is definition-local: a use-site
-            # assignability check (an annotation or a callee's parameter slot)
-            # must not pin a still-flexible provisional result. Exact unification
-            # here would drop a widening assignability such as ``int`` into
-            # ``decimal`` and make later evidence conflict, so defer to the
-            # authoritative pass, which validates once the result is concrete.
+        # Candidate return inference is definition-local: a use-site assignability
+        # check (an annotation or a callee's parameter slot) must not pin a
+        # still-flexible provisional result. Exact unification would drop a widening
+        # such as ``int`` into ``decimal`` and make later evidence conflict, so the
+        # authoritative pass validates once the result is concrete.
+        self._when_solved(
+            [value_type, target_type],
+            lambda value, target: self._judge_assignable(value, target, span),
+            lambda: None,
+        )
+
+    def _judge_assignable(self, value_type: Type, target_type: Type, span: SourceSpan) -> None:
+        if self._inference_region is not None and (
+            contains_inference_var(value_type) or contains_inference_var(target_type)
+        ):
+            self._unify_flexible_boundary(value_type, target_type, span)
             return
-        if self._inference_region is not None:
-            engine = self._active_inference_engine()
-            value_type, target_type = engine.zonk(value_type), engine.zonk(target_type)
-            if contains_inference_var(value_type) or contains_inference_var(target_type):
-                self._unify_flexible_boundary(value_type, target_type, span)
-                return
         if is_assignable_in(self._env.type_table, value_type, target_type):
             return
         raise AglTypeError(

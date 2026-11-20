@@ -9,7 +9,7 @@ outer unification boundary.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import overload
@@ -116,6 +116,13 @@ class InferenceError(AglError):
         self.origins = origins
 
 
+def unresolved_parts(typ: Type) -> tuple[InferenceVarType, ...]:
+    """Return the inference variables left in the already-zonked *typ*."""
+    if not contains_inference_var(typ):
+        return ()
+    return tuple(node for node in iter_type(typ) if isinstance(node, InferenceVarType))
+
+
 class InferenceEngine:
     """A provenance-aware, first-order unifier for one inference region.
 
@@ -128,8 +135,9 @@ class InferenceEngine:
     :meth:`zonk`.
     """
 
-    def __init__(self, type_table: TypeTable | None = None) -> None:
+    def __init__(self, type_table: TypeTable | None = None, *, candidate: bool = False) -> None:
         self._type_table = type_table
+        self.candidate = candidate
         self._parent: dict[InferenceVarType, InferenceVarType] = {}
         self._solution: dict[InferenceVarType, Type] = {}
         self._evidence: dict[InferenceVarType, _Evidence] = {}
@@ -220,6 +228,24 @@ class InferenceEngine:
     def is_solved(self, variable: InferenceVarType) -> bool:
         """Return whether ``variable`` has a fully resolved final solution."""
         return not self._contains_unresolved_variable(variable)
+
+    def when_solved[R](
+        self,
+        types: Sequence[Type],
+        judge: Callable[..., R],
+        otherwise: Callable[[], R],
+    ) -> R:
+        """Run ``judge`` on the resolved *types*, unless a candidate pass cannot yet.
+
+        A candidate engine (recursive-result inference) drops ``judge`` and returns
+        ``otherwise()`` while some type is still a bare unresolved variable; the
+        authoritative pass rechecks. Any other engine always runs ``judge``, which
+        settles or reports an unsolved variable itself.
+        """
+        resolved = tuple(self.zonk(typ) for typ in types)
+        if self.candidate and any(isinstance(typ, InferenceVarType) for typ in resolved):
+            return otherwise()
+        return judge(*resolved)
 
     def require_solved(self, variable: InferenceVarType, origin: ConstraintOrigin) -> None:
         """Register a requirement that this quantified variable resolves.

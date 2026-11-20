@@ -549,7 +549,7 @@ def _infer_function_component(
     """Infer one cross-module function component and publish concrete schemes."""
     from agnette.agl.typecheck.checker import _Checker
 
-    engine = InferenceEngine(functions[0].module.env.type_table)
+    engine = InferenceEngine(functions[0].module.env.type_table, candidate=True)
     session = CandidateSession(engine, frozenset(function.node.node_id for function in functions))
     provisional: list[_ProvisionalHeader] = []
     discovery_envs = component.discovery_targets()

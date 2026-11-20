@@ -1,0 +1,10 @@
+record Box[T]
+  v: T
+
+def f(n: int) =
+  if n <= 0 => 1
+  else =>
+    let b = Box(f(n - 1))
+    b.w
+
+program def main() = print(f(3))

@@ -1,0 +1,28 @@
+# A recursive result nested in a container or record stays open: using the
+# container's element or field must not tie that result to the use.
+record Box[T]
+  v: T
+
+def via-field(n: int) =
+  if n <= 0 => 1
+  else =>
+    let b = Box(via-field(n - 1))
+    let x = if n > 5 => b.v else => 2.5
+    1
+
+def via-index(n: int) =
+  if n <= 0 => 1
+  else =>
+    let a = [via-index(n - 1)]
+    let x = if n > 5 => a[0] else => 2.5
+    1
+
+def via-dict(n: int) =
+  if n <= 0 => 1
+  else =>
+    let d = {"k": via-dict(n - 1)}
+    let x = if n > 5 => d["k"] else => 2.5
+    1
+
+program def main(n: int) =
+  print("%{via-field(n)} %{via-index(n)} %{via-dict(n)}")

@@ -1,0 +1,22 @@
+{
+  "scenarios": [
+    {
+      "name": "base_case_only",
+      "params": {
+        "n": 0
+      },
+      "expect": {
+        "stdout": "1 1 1\n"
+      }
+    },
+    {
+      "name": "recursion_depth_seven",
+      "params": {
+        "n": 7
+      },
+      "expect": {
+        "stdout": "1 1 1\n"
+      }
+    }
+  ]
+}

@@ -2332,5 +2332,11 @@
   "tests/agl/rejections/type/json_cast_doubling_cycle_dict_key.agl": "182b886b6b77ca6ce7dfe93e6824b319f5074a476200c91c7778bb797ea06aed",
   "tests/agl/rejections/type/decodable_method_on_unresolved_receiver.agl": "c39b44efd87038e9b036ec91e53e0dc0f39a9ee265c48025a42c5fa35cc60957",
   "tests/agl/rejections/type/decodable_unresolved_argument_offers_no_evidence_hint.agl": "75a3c650a152529d8c60ce7fc8a66a66a3186674d29c3a7a697a051b87b3d6f4",
-  "tests/agl/rejections/type/eq_unresolved_argument_offers_no_evidence_hint.agl": "378e1c82990d38ef86547eba763725f4b88529a59c01f4fa157d301ac8af856d"
+  "tests/agl/rejections/type/eq_unresolved_argument_offers_no_evidence_hint.agl": "378e1c82990d38ef86547eba763725f4b88529a59c01f4fa157d301ac8af856d",
+  "tests/agl/programs/functions/recursive_result_operators.agl": "2b0b19409b1758174b4aa320532657f503ff7d86de5eebff53af9574a2515093",
+  "tests/agl/programs/functions/recursive_result_partial_shapes.agl": "df994c09893c7bd6fbc460170db0d979fd15eae25b279473ce748215861309d0",
+  "tests/agl/rejections/type/recursive_result_partial_field_missing.agl": "284e771200d62af1260de5ac92cf4365fd0ed006cfab5a71165b81de07f2d0d2",
+  "tests/agl/rejections/type/recursive_result_partial_is_arr.agl": "dcda116a9f3cde2919d29395ff264810e9feabd526c3c0d5b9b47ccb2e72d3eb",
+  "tests/agl/rejections/type/recursive_result_partial_neg_arr.agl": "f3b8c69442cd1371547809c7a8277883f04eef15d1bb75961d67be04a719ce65",
+  "tests/agl/rejections/type/recursive_result_partial_update_bad.agl": "8750f9b615696a2df41f69467e364566cc8439035e648bbd90b9ebb7a85f78ad"
 }

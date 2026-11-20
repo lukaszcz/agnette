@@ -30,6 +30,7 @@ from agnette.agl.typecheck.inference import (
     ConstraintRole,
     InferenceEngine,
     InferenceError,
+    unresolved_parts,
 )
 from tests._agl_helpers import strip_decl_ids
 from tests.agl.module_graph import resolve_and_check_inline_entry
@@ -794,3 +795,46 @@ def test_conflicting_constructor_fields_cite_the_fields_they_constrain() -> None
     origins = cause.origins
     assert [origin.subject for origin in origins] == ["a", "b"]
     assert {origin.role for origin in origins} == {ConstraintRole.CONSTRUCTOR_FIELD}
+
+
+class TestWhenSolved:
+    @pytest.mark.parametrize("candidate", [False, True])
+    def test_a_solved_type_is_judged_resolved(self, candidate: bool) -> None:
+        engine = InferenceEngine(candidate=candidate)
+        variable = engine.fresh()
+        engine.unify(variable, IntType(), _origin(engine, 1))
+
+        judged = engine.when_solved([variable], lambda typ: typ, lambda: TextType())
+
+        assert judged == IntType()
+
+    def test_normal_mode_judges_an_unsolved_variable(self) -> None:
+        engine = InferenceEngine()
+        variable = engine.fresh()
+
+        judged = engine.when_solved([variable], lambda typ: typ, lambda: TextType())
+
+        assert judged == variable
+
+    def test_candidate_mode_drops_the_judge_for_an_unsolved_head(self) -> None:
+        engine = InferenceEngine(candidate=True)
+        variable = engine.fresh()
+
+        def judge(*_types: Type) -> Type:
+            raise AssertionError("judge must not run")
+
+        assert engine.when_solved([IntType(), variable], judge, lambda: TextType()) == TextType()
+
+    def test_candidate_mode_judges_a_head_with_unsolved_parts(self) -> None:
+        engine = InferenceEngine(candidate=True)
+        array = ArrayType(engine.fresh())
+
+        assert engine.when_solved([array], lambda typ: typ, lambda: TextType()) == array
+
+
+def test_unresolved_parts_lists_the_variables_left_in_a_type() -> None:
+    engine = InferenceEngine()
+    left, right = engine.fresh(), engine.fresh()
+
+    assert unresolved_parts(IntType()) == ()
+    assert unresolved_parts(DictType(left, ArrayType(right))) == (left, right)
