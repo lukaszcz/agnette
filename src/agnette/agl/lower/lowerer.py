@@ -590,8 +590,21 @@ _SESSION_OP_ARGUMENTS: dict[IrSessionOpKind, str] = {
 
 
 @dataclass(frozen=True, slots=True)
-class _BuiltinOperands:
-    """The lowered operands one built-in host operation reads.
+class _CallOperand:
+    """An operand of a call or make, lowered ahead of the node that evaluates it.
+
+    *position* is its place in the node's own order of evaluating operands, ``None`` when that
+    order is unspecified.
+    """
+
+    ir: IrExpr
+    observable: bool
+    position: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _BuiltinOperands[T]:
+    """The operands one built-in host operation reads: source expressions or lowered IR.
 
     ``value`` is the operation's leading operand: the printed, rendered,
     copied or parsed value, an ``ask`` prompt, an ``exec`` command, an
@@ -599,31 +612,56 @@ class _BuiltinOperands:
     operations that declare it, and ``None`` selects the host default.
     """
 
-    value: IrExpr | None = None
-    agent: IrExpr | None = None
-    session: IrExpr | None = None
-    argument: IrExpr | None = None
-    transport: IrExpr | None = None
-    name: IrExpr | None = None
-    pretty: IrExpr | None = None
-    quote_strings: IrExpr | None = None
-    env: IrExpr | None = None
-    cwd: IrExpr | None = None
-    timeout: IrExpr | None = None
-    sandbox: IrExpr | None = None
+    value: T | None = None
+    agent: T | None = None
+    session: T | None = None
+    argument: T | None = None
+    transport: T | None = None
+    name: T | None = None
+    pretty: T | None = None
+    quote_strings: T | None = None
+    env: T | None = None
+    cwd: T | None = None
+    timeout: T | None = None
+    sandbox: T | None = None
     path: str | None = None
-    parse_error_retries: IrExpr | None = None
-    format: IrExpr | None = None
-    strict_json: IrExpr | None = None
+    parse_error_retries: T | None = None
+    format: T | None = None
+    strict_json: T | None = None
 
     @property
-    def subject(self) -> IrExpr:
+    def subject(self) -> T:
         """The leading operand, which every operation that reads one is given."""
-        return cast(IrExpr, self.value)
+        return cast(T, self.value)
+
+    def map[U](self, convert: Callable[[T], U]) -> "_BuiltinOperands[U]":
+        """The same placement with every operand converted."""
+
+        def lift(operand: T | None) -> U | None:
+            return None if operand is None else convert(operand)
+
+        return _BuiltinOperands(
+            value=lift(self.value),
+            agent=lift(self.agent),
+            session=lift(self.session),
+            argument=lift(self.argument),
+            transport=lift(self.transport),
+            name=lift(self.name),
+            pretty=lift(self.pretty),
+            quote_strings=lift(self.quote_strings),
+            env=lift(self.env),
+            cwd=lift(self.cwd),
+            timeout=lift(self.timeout),
+            sandbox=lift(self.sandbox),
+            path=self.path,
+            parse_error_retries=lift(self.parse_error_retries),
+            format=lift(self.format),
+            strict_json=lift(self.strict_json),
+        )
 
     def with_receiver(
-        self, op: "_BuiltinOp", receiver: IrExpr, *, is_session: bool
-    ) -> "_BuiltinOperands":
+        self, op: "_BuiltinOp", receiver: T, *, is_session: bool
+    ) -> "_BuiltinOperands[T]":
         """Place a built-in method's receiver in the slot *op* reads it from.
 
         An ``ask`` dispatches on its receiver (an agent, or a session it is
@@ -642,7 +680,7 @@ class _BuiltinOperands:
 # Literals: expressions whose evaluation has no effect and does not depend on any.
 _LITERALS = (IntLit, DecimalLit, BoolLit, StringLit, NullLit, UnitLit)
 
-# The binders whose loads are immutable and cheap: see ``_Lowerer._is_pure``.
+# The binders whose loads are immutable and cheap: see ``_Lowerer._is_observable``.
 _IMMUTABLE_BINDER_KINDS = frozenset(
     {
         BinderKind.let_binding,
@@ -756,12 +794,10 @@ class _Lowerer:
         # The evidence parameters of the function being lowered, by constraint-block entry.
         # A closure that uses one captures it like any other binding (``_compute_captures_for``).
         self._evidence_env: dict[int, SymbolId] = {}
-        # Occurrences whose evidence a closure under construction captured at creation:
-        # their operands load these symbols instead of recomputing the evidence per call.
-        self._created_evidence: dict[int, tuple[SymbolId | None, ...]] = {}
-        # Argument expressions of the call being lowered that were already evaluated into a
-        # temporary, by node id: lowering one yields the load (``_lower_in_written_order``).
-        self._prebound: dict[int, IrExpr] = {}
+        # Occurrences whose evidence is already lowered, by node id: their operands reuse it
+        # (a load of what a closure captured at creation, or an operand lowered ahead of the
+        # call) instead of lowering the evidence again. ``None`` marks an entry still to lower.
+        self._lowered_evidence_irs: dict[int, tuple[IrExpr | None, ...]] = {}
         # The explicit ``::{…}`` entry expressions met so far, by node id (``ExplicitEv``).
         self._explicit_entries: dict[int, Expr] = {}
         # The constraint-block entry each named constraint entry binds, by its node id.
@@ -834,11 +870,22 @@ class _Lowerer:
             for sym, term in zip(symbols, terms, strict=True)
             if sym is not None
         )
-        self._created_evidence[node_id] = symbols
-        try:
+        with self._lowered_evidence(
+            node_id,
+            tuple(None if sym is None else IrLoad(location=loc, symbol=sym) for sym in symbols),
+        ):
             return build(binds, tuple(sym for sym in symbols if sym is not None))
+
+    @contextmanager
+    def _lowered_evidence(
+        self, node_id: int, evidence: tuple[IrExpr | None, ...]
+    ) -> Iterator[None]:
+        """Lower code reading occurrence *node_id*'s *evidence* as already lowered."""
+        self._lowered_evidence_irs[node_id] = evidence
+        try:
+            yield
         finally:
-            del self._created_evidence[node_id]
+            del self._lowered_evidence_irs[node_id]
 
     def _expr_reads(self, expr: Expr, entries: frozenset[int]) -> bool:
         """Whether evaluating *expr* reads one of the constraint-block *entries*."""
@@ -875,43 +922,29 @@ class _Lowerer:
             deferred,
         )
 
-    def _evidence_can_fail(self, node_id: int) -> bool:
-        """Whether building occurrence *node_id*'s evidence can raise or have effects.
+    def _is_observable(self, operand: Expr | EvidenceTerm) -> bool:
+        """Whether evaluating *operand* can raise or have effects, or depends on any.
 
-        A composed descriptor can fail to build, and an explicit entry is an arbitrary
-        expression.
+        Its position in time among a call's operands then matters. Unobservable are a literal,
+        a load of an immutable binding (``let``, parameter, loop variable, pattern binding or
+        catch binder), a given, and an instance without observable context evidence. A ``var``
+        or field read depends on assignments made by other operands; an explicit entry is as
+        observable as its expression, and a composed descriptor can fail to build.
         """
-        return any(
-            self._term_is_observable(term) for term in self._checked.evidence.get(node_id, ())
-        )
-
-    def _term_is_observable(self, term: EvidenceTerm) -> bool:
-        """Whether building *term* can raise or have effects, so its position in time matters.
-
-        True of an explicit entry (any expression) and of a composed descriptor, which can fail
-        to build; false of a given and of a plain instance or descriptor.
-        """
-        if isinstance(term, ExplicitEv):
-            return True
-        if isinstance(term, GivenEv):
+        if isinstance(operand, GivenEv):
             return False
-        return (isinstance(term, DecodableEv) and bool(term.args)) or any(
-            self._term_is_observable(arg) for arg in term.args
-        )
-
-    def _is_pure(self, expr: Expr) -> bool:
-        """Whether *expr* evaluates without effects to the same value at any point of a call.
-
-        A literal or a load of an immutable binding (``let``, parameter, loop variable,
-        pattern binding or catch binder). A ``var`` or field read depends on assignments
-        made by other operands.
-        """
-        if isinstance(expr, _LITERALS):
-            return True
-        if not isinstance(expr, VarRef):
+        if isinstance(operand, ExplicitEv):
+            return self._is_observable(self._explicit_entries[operand.entry])
+        if isinstance(operand, DecodableEv):
+            return bool(operand.args)
+        if isinstance(operand, InstanceEv):
+            return any(self._is_observable(arg) for arg in operand.args)
+        if isinstance(operand, _LITERALS):
             return False
-        ref = self._checked.binding_for(expr.node_id)
-        return ref is not None and ref.kind in _IMMUTABLE_BINDER_KINDS
+        if not isinstance(operand, VarRef):
+            return True
+        ref = self._checked.binding_for(operand.node_id)
+        return ref is None or ref.kind not in _IMMUTABLE_BINDER_KINDS
 
     def _note_explicit_entries(self, entries: tuple[Expr | None, ...]) -> None:
         """Index the explicit ``::{…}`` *entries* of an occurrence about to be lowered."""
@@ -955,12 +988,10 @@ class _Lowerer:
         """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""
         location = self._loc(span)
         terms = self._checked.evidence.get(node_id, ())
-        created = self._created_evidence.get(node_id, (None,) * len(terms))
+        created = self._lowered_evidence_irs.get(node_id, (None,) * len(terms))
         return tuple(
-            self._evidence_operand(term, location)
-            if sym is None
-            else IrLoad(location=location, symbol=sym)
-            for term, sym in zip(terms, created, strict=True)
+            self._evidence_operand(term, location) if lowered is None else lowered
+            for term, lowered in zip(terms, created, strict=True)
         )
 
     @contextmanager
@@ -1961,15 +1992,14 @@ class _Lowerer:
         from that type to *expected* is compiled and, if non-``None``, wraps the
         result in ``IrCoerce``.
         """
-        ir = self.lower_expr(node)
-        own_type = self._node_type(node.node_id)
-        return self._coerce_ir(ir, own_type, expected, self._loc(node.span))
+        return self._coerce_lowered(node, self.lower_expr(node), expected)
+
+    def _coerce_lowered(self, node: Expr, ir: IrExpr, expected: Type) -> IrExpr:
+        """Wrap *node*'s lowered *ir* in ``IrCoerce`` if its checked type needs *expected*."""
+        return self._coerce_ir(ir, self._node_type(node.node_id), expected, self._loc(node.span))
 
     def lower_expr(self, node: Expr) -> IrExpr:
         """Lower an AST expression node to its own-typed IR (no outer coercion)."""
-        prebound = self._prebound.get(node.node_id)
-        if prebound is not None:
-            return prebound
         match node:
             # ----------------------------------------------------------
             # Literals
@@ -2866,7 +2896,7 @@ class _Lowerer:
 
     def _lower_nullary_constructor(self, ref_node_id: int, span: "SourceSpan") -> IrExpr:
         """Lower a nullary constructor reference (value position) to an IrMake* node."""
-        return self._lower_constructor_from_type(
+        return self._lower_constructor_from_slots(
             self._constructor_result_type(ref_node_id), {}, span, ref_node_id
         )
 
@@ -2933,7 +2963,7 @@ class _Lowerer:
                 operands = self._method_operands(op, loads[1:])
                 operands = operands.with_receiver(op, loads[0], is_session=is_session)
             else:
-                operands = _BuiltinOperands(value=loads[0] if loads else None)
+                operands = _BuiltinOperands[IrExpr](value=loads[0] if loads else None)
             return self._lower_builtin_operands(op, operands, node_id=node_id, span=span)
 
         return self._eta_expand(node_id, span, call, own=own, captures=captures)
@@ -3042,7 +3072,7 @@ class _Lowerer:
         return IrResource(location=self._loc(span), path=str(resolved))
 
     @staticmethod
-    def _method_operands(op: _BuiltinOp, rest: tuple[IrExpr, ...]) -> _BuiltinOperands:
+    def _method_operands(op: _BuiltinOp, rest: tuple[IrExpr, ...]) -> _BuiltinOperands[IrExpr]:
         """Place a built-in method's operands other than its receiver.
 
         A session operation takes at most one argument; an ``ask`` takes its
@@ -3050,11 +3080,11 @@ class _Lowerer:
         their caller places with :meth:`_BuiltinOperands.with_receiver`.
         """
         if isinstance(op, IrSessionOpKind):
-            return _BuiltinOperands(argument=rest[0] if rest else None)
-        return _BuiltinOperands(value=rest[0] if rest else None)
+            return _BuiltinOperands[IrExpr](argument=rest[0] if rest else None)
+        return _BuiltinOperands[IrExpr](value=rest[0] if rest else None)
 
-    def _call_subject(self, op: _BuiltinOp, call_node: CompleteCall) -> IrExpr:
-        """Lower a built-in call's leading argument under its explicit target.
+    def _call_subject(self, op: _BuiltinOp, call_node: CompleteCall, ir: IrExpr) -> IrExpr:
+        """Coerce a built-in call's lowered leading argument *ir* to its explicit target.
 
         ``copy``/``shallow-copy`` carry that target in the call's own checked
         result type, and ``print``/``render`` read it from the checker's side
@@ -3068,18 +3098,13 @@ class _Lowerer:
             target = self._node_type(call_node.node_id)
         elif op is BuiltinKind.PRINT or op is BuiltinKind.RENDER:
             target = self._explicit_builtin_target_type(call_node)
-        argument = call_node.args[0]
-        return self.lower_expr(argument) if target is None else self.lower_coerced(argument, target)
+        return ir if target is None else self._coerce_lowered(call_node.args[0], ir, target)
 
+    @staticmethod
     def _call_operands(
-        self,
-        op: _BuiltinOp,
-        call_node: CompleteCall,
-        *,
-        receiver: Expr | None,
-        is_session: bool,
-    ) -> _BuiltinOperands:
-        """Collect one built-in call's arguments into its operation's operands.
+        op: _BuiltinOp, call_node: CompleteCall, *, receiver: Expr | None, is_session: bool
+    ) -> _BuiltinOperands[Expr]:
+        """Place one built-in call's argument expressions into its operation's operands.
 
         Each family resolves its own positional and named spellings: a session
         operation takes a single argument, ``Session::open`` three slots, a
@@ -3087,6 +3112,7 @@ class _Lowerer:
         plus options addressed by name.
         """
         named = {argument.name: argument.value for argument in call_node.named_args}
+        operands: _BuiltinOperands[Expr]
         if isinstance(op, IrSessionOpKind):
             spelling = _SESSION_OP_ARGUMENTS.get(op)
             argument = (
@@ -3096,46 +3122,36 @@ class _Lowerer:
                 if spelling is None
                 else named.get(spelling)
             )
-            operands = _BuiltinOperands(
-                argument=None if argument is None else self.lower_expr(argument)
-            )
+            operands = _BuiltinOperands(argument=argument)
         elif op is BuiltinStaticKind.SESSION_OPEN:
-            transport = call_node.args[1] if len(call_node.args) > 1 else named.get("transport")
-            session_name = call_node.args[2] if len(call_node.args) > 2 else named.get("name")
-            sandbox = call_node.args[3] if len(call_node.args) > 3 else named.get("sandbox")
-            env = call_node.args[4] if len(call_node.args) > 4 else named.get("env")
             operands = _BuiltinOperands(
-                value=self.lower_expr(call_node.args[0] if call_node.args else named["agent"]),
-                transport=None if transport is None else self.lower_expr(transport),
-                name=None if session_name is None else self.lower_expr(session_name),
-                sandbox=self._lower_optional(sandbox),
-                env=self._lower_optional(env),
+                value=call_node.args[0] if call_node.args else named["agent"],
+                transport=call_node.args[1] if len(call_node.args) > 1 else named.get("transport"),
+                name=call_node.args[2] if len(call_node.args) > 2 else named.get("name"),
+                sandbox=call_node.args[3] if len(call_node.args) > 3 else named.get("sandbox"),
+                env=call_node.args[4] if len(call_node.args) > 4 else named.get("env"),
             )
         elif op is BuiltinKind.RESOURCE or op is BuiltinKind.RESOURCE_DIR:
             operands = _BuiltinOperands(
                 path=resource_path(call_node, is_directory=op is BuiltinKind.RESOURCE_DIR)
             )
         else:
-            agent = named.get("agent")
             operands = _BuiltinOperands(
-                value=self._call_subject(op, call_node) if call_node.args else None,
-                agent=None if agent is None else self.lower_expr(agent),
-                pretty=self._lower_optional(named.get("pretty")),
-                quote_strings=self._lower_optional(named.get("quote-strings")),
-                env=self._lower_optional(named.get("env")),
-                cwd=self._lower_optional(named.get("cwd")),
-                timeout=self._lower_optional(named.get("timeout")),
-                sandbox=self._lower_optional(named.get("sandbox")),
-                parse_error_retries=self._lower_optional(named.get("parse-error-retries")),
-                format=self._lower_optional(named.get("format")),
-                strict_json=self._lower_optional(named.get("strict-json")),
+                value=call_node.args[0] if call_node.args else None,
+                agent=named.get("agent"),
+                pretty=named.get("pretty"),
+                quote_strings=named.get("quote-strings"),
+                env=named.get("env"),
+                cwd=named.get("cwd"),
+                timeout=named.get("timeout"),
+                sandbox=named.get("sandbox"),
+                parse_error_retries=named.get("parse-error-retries"),
+                format=named.get("format"),
+                strict_json=named.get("strict-json"),
             )
         if receiver is None:
             return operands
-        return operands.with_receiver(op, self.lower_expr(receiver), is_session=is_session)
-
-    def _lower_optional(self, node: "Expr | None") -> IrExpr | None:
-        return None if node is None else self.lower_expr(node)
+        return operands.with_receiver(op, receiver, is_session=is_session)
 
     def _lower_builtin_call(
         self,
@@ -3149,24 +3165,28 @@ class _Lowerer:
     ) -> IrExpr:
         """Lower a built-in call by collecting its arguments as host operands.
 
-        The host operation reads its operands in an order of its own, so they are evaluated
-        in written order first unless at most one is not pure. A *dotted* call's
+        The host operation reads its operands in an order of its own. A *dotted* call's
         *receiver* evaluates ahead of the evidence; a qualified call's is an argument.
         """
         written = self._written_arguments(call_node)
-        operands = written if receiver is None else (receiver, *written)
-        return self._lower_in_written_order(
+        placed = self._call_operands(op, call_node, receiver=receiver, is_session=is_session)
+
+        def build(lowered: Mapping[int, IrExpr]) -> IrExpr:
+            operands = placed.map(lambda expr: lowered[expr.node_id])
+            if placed.value is not None and call_node.args and placed.value is call_node.args[0]:
+                operands = replace(
+                    operands,
+                    value=self._call_subject(op, call_node, lowered[placed.value.node_id]),
+                )
+            return self._lower_builtin_operands(op, operands, node_id=call_node.node_id, span=span)
+
+        return self._lower_call_in_written_order(
+            span,
             evidence_node=call_node.node_id,
-            span=span,
             receiver=receiver if dotted else None,
-            arguments=written if dotted else operands,
-            in_order=sum(not self._is_pure(e) for e in operands) < 2,
-            build=lambda: self._lower_builtin_operands(
-                op,
-                self._call_operands(op, call_node, receiver=receiver, is_session=is_session),
-                node_id=call_node.node_id,
-                span=span,
-            ),
+            arguments=written if receiver is None or dotted else (receiver, *written),
+            omitted=(None,) if self._reads_ambient_default(op, placed) else (),
+            build=build,
         )
 
     @staticmethod
@@ -3174,84 +3194,116 @@ class _Lowerer:
         """The argument expressions of *call_node* in written order."""
         return (*call_node.args, *(named.value for named in call_node.named_args))
 
-    def _lower_in_written_order(
+    def _lower_operand(self, expr: Expr) -> _CallOperand:
+        """Lower the operand *expr*, ahead of the node that evaluates it."""
+        return _CallOperand(self.lower_expr(expr), self._is_observable(expr))
+
+    def _in_written_order(
         self,
+        operands: Sequence[_CallOperand],
+        build: Callable[[tuple[IrExpr, ...]], IrExpr],
+        location: Location,
+        *,
+        omitted: Sequence[int | None] = (),
+    ) -> IrExpr:
+        """Build a node that evaluates *operands*, listed in written order, in that order.
+
+        The node evaluates each operand at its ``position``, and each omitted argument's
+        default, evaluated by the callee after every written operand, at the *omitted*
+        positions. The shortest written-order prefix of the observable operands after which the
+        rest are read in written order is evaluated into temporaries ahead of the node, so a
+        node that is already ordered, or has no observable operands, gets none. *build*
+        receives every operand's IR, those as loads of their temporaries. Omitted defaults come
+        last in written order; *omitted* holds the positions at which the node evaluates them
+        (``None``: unspecified).
+        """
+        observable = [i for i, operand in enumerate(operands) if operand.observable]
+        positions = [operands[i].position for i in observable] + list(omitted)
+        start = max(len(positions) - 1, 0)
+        while start > 0 and self._is_read_before(positions[start - 1], positions[start]):
+            start -= 1
+        bound = set(observable[:start])
+        binds: list[IrExpr] = []
+        irs: list[IrExpr] = []
+        for index, operand in enumerate(operands):
+            if index in bound:
+                symbol = self._alloc_synthetic_sym(mutable=False)
+                binds.append(IrBind(location=location, symbol=symbol, value=operand.ir))
+                irs.append(IrLoad(location=location, symbol=symbol))
+            else:
+                irs.append(operand.ir)
+        node = build(tuple(irs))
+        return IrBlock(location=location, items=(*binds, node)) if binds else node
+
+    @staticmethod
+    def _is_read_before(first: int | None, second: int | None) -> bool:
+        """Whether a node reads the operand at position *first* before the one at *second*."""
+        return first is not None and second is not None and first < second
+
+    def _lower_call_in_written_order(
+        self,
+        span: SourceSpan,
         *,
         evidence_node: int,
-        span: SourceSpan,
         receiver: Expr | None,
         arguments: Sequence[Expr],
-        in_order: bool,
-        build: Callable[[], IrExpr],
-        lower_operand: Callable[[Expr], IrExpr] | None = None,
+        build: Callable[[Mapping[int, IrExpr]], IrExpr],
+        evidence_position: int | None = None,
+        positions: Mapping[int, int] | None = None,
+        omitted: Sequence[int | None] = (),
+        lower_operand: Callable[[Expr], _CallOperand] | None = None,
     ) -> IrExpr:
-        """Lower a call so that it evaluates its operands as written, left to right.
+        """Lower a call or make that evaluates its operands as written, left to right.
 
-        The receiver of a dot call evaluates first, then the evidence of *evidence_node*,
-        then the *arguments* in the order given, whatever order the call node reads its
-        operands in. *build* lowers the call node, which reads each of them through
-        ``lower_expr``. Unless the node already reads *arguments* in written order
-        (*in_order*), each impure one (``_is_pure``) is evaluated into a temporary ahead of it, so
-        that omitted defaults, which the node evaluates itself, follow them all. An operand is
-        lowered by *lower_operand*, ``lower_expr`` by default.
+        Written order is the *receiver* of a dot call, the evidence recorded at
+        *evidence_node*, then the *arguments*, whatever order the node reads them in. The
+        evidence and each operand are lowered first, by *lower_operand* (``_lower_operand``
+        by default), then ordered by ``_in_written_order``; *build* receives the lowered
+        receiver and arguments by node id, with the evidence lowered for the node's evidence
+        operands. *evidence_position* and *positions* (by node id) are where the node reads
+        the evidence and each operand, and *omitted* the positions of its omitted arguments;
+        ``None`` or absent, an unspecified order.
         """
-        loc = self._loc(span)
-        fails = self._evidence_can_fail(evidence_node)
-        if in_order and not fails:
-            return build()
-        items: list[IrExpr] = []
+        location = self._loc(span)
+        lower_operand = lower_operand or self._lower_operand
+        # Evidence is lowered here, not through ``_evidence_operands``: no caller nests a
+        # call that has already lowered evidence for the same node.
+        exprs = tuple(expr for expr in (receiver, *arguments) if expr is not None)
+        positions = positions or {}
+        lowered = [
+            replace(lower_operand(expr), position=positions.get(expr.node_id)) for expr in exprs
+        ]
+        evidence = [
+            _CallOperand(
+                self._evidence_operand(term, location),
+                self._is_observable(term),
+                None if evidence_position is None else evidence_position + index,
+            )
+            for index, term in enumerate(self._checked.evidence.get(evidence_node, ()))
+        ]
+        leading = 0 if receiver is None else 1
+        end = leading + len(evidence)
 
-        def bind(expr: Expr) -> None:
-            if self._is_pure(expr):
-                return
-            symbol = self._alloc_synthetic_sym(mutable=False)
-            value = self.lower_expr(expr) if lower_operand is None else lower_operand(expr)
-            items.append(IrBind(location=loc, symbol=symbol, value=value))
-            self._prebound[expr.node_id] = IrLoad(location=loc, symbol=symbol)
+        def assemble(irs: tuple[IrExpr, ...]) -> IrExpr:
+            with self._lowered_evidence(evidence_node, irs[leading:end]):
+                return build(
+                    {
+                        expr.node_id: ir
+                        for expr, ir in zip(exprs, (*irs[:leading], *irs[end:]), strict=True)
+                    }
+                )
 
-        def assemble(evidence_binds: tuple[IrExpr, ...], _symbols: tuple[SymbolId, ...]) -> IrExpr:
-            items.extend(evidence_binds)
-            if not in_order:
-                for argument in arguments:
-                    bind(argument)
-            items.append(build())
-            return IrBlock(location=loc, items=tuple(items))
-
-        if receiver is not None:
-            bind(receiver)
-        try:
-            if fails:
-                return self._with_evidence_bound(evidence_node, span, assemble)
-            return assemble((), ())
-        finally:
-            for expr in (receiver, *arguments):
-                if expr is not None:
-                    self._prebound.pop(expr.node_id, None)
-
-    def _reads_in_written_order(
-        self, slots: Sequence[Expr | None], written: Sequence[Expr]
-    ) -> bool:
-        """Whether a node reading *slots* in order evaluates the *written* arguments as written.
-
-        A ``None`` slot is an omitted argument, whose default the node evaluates in its place:
-        no argument that is not pure may follow one.
-        """
-        rank = {expr.node_id: index for index, expr in enumerate(written)}
-        last = -1
-        omitted = False
-        for slot in slots:
-            if slot is None:
-                omitted = True
-            elif not self._is_pure(slot):
-                if omitted or rank[slot.node_id] < last:
-                    return False
-                last = rank[slot.node_id]
-        return True
+        return self._in_written_order(
+            (*lowered[:leading], *evidence, *lowered[leading:]),
+            assemble,
+            location,
+            omitted=omitted,
+        )
 
     def _lower_builtin_operands(
         self,
         op: _BuiltinOp,
-        operands: _BuiltinOperands,
+        operands: _BuiltinOperands[IrExpr],
         *,
         node_id: int,
         span: "SourceSpan",
@@ -3649,11 +3701,10 @@ class _Lowerer:
             binding,
             span,
             evidence_node=call_node.node_id,
-            receiver=None,
-            build=lambda: self._lower_direct_call_with_args(
+            build=lambda lowered: self._lower_direct_call_with_args(
                 function_id=fn_id,
                 span=span,
-                arguments=self._bound_arguments(call_node, binding),
+                arguments=self._bound_arguments(call_node, binding, lowered),
                 evidence_node=call_node.node_id,
             ),
         )
@@ -3664,51 +3715,65 @@ class _Lowerer:
         return 0 if method.is_trait_member else 1
 
     def _bound_arguments(
-        self, call_node: CompleteCall, binding: Sequence[Expr | None], *, shift: int = 0
+        self,
+        call_node: CompleteCall,
+        binding: Sequence[Expr | None],
+        lowered: Mapping[int, IrExpr],
+        *,
+        shift: int = 0,
     ) -> tuple[IrExpr | UseDefault, ...]:
-        """Lower the checker's *binding* of *call_node*'s arguments to its callee's parameters.
+        """Place the *lowered* arguments of *call_node* in the checker's *binding*.
 
-        The checker bound the call; this never re-binds. An omitted argument is a
-        ``UseDefault`` indexing the callee declaration's parameters, offset by *shift*.
+        The checker bound the call; this never re-binds. Each argument is coerced to its
+        parameter's type; an omitted one is a ``UseDefault`` indexing the callee declaration's
+        parameters, offset by *shift*.
         """
         param_types = self._checked.argument_bindings.function_param_types[call_node.node_id]
         return tuple(
             UseDefault(param_index=index + shift)
             if bound_expr is None
-            else self.lower_coerced(bound_expr, param_type)
+            else self._coerce_lowered(bound_expr, lowered[bound_expr.node_id], param_type)
             for index, (param_type, bound_expr) in enumerate(zip(param_types, binding))
         )
 
     def _lower_bound_call(
         self,
         call_node: CompleteCall,
-        binding: Sequence[Expr | None],
+        slots: Sequence[Expr | None],
         span: SourceSpan,
         *,
         evidence_node: int,
-        receiver: Expr | None,
-        build: Callable[[], IrExpr],
-        written: Sequence[Expr] | None = None,
-        lower_operand: Callable[[Expr], IrExpr] | None = None,
+        build: Callable[[Mapping[int, IrExpr]], IrExpr],
+        receiver: Expr | None = None,
+        receiver_leads: bool = False,
+        lower_operand: Callable[[Expr], _CallOperand] | None = None,
     ) -> IrExpr:
-        """Lower a call whose arguments the checker *bound* to its parameters in written order.
+        """Lower a call whose arguments the checker bound to the parameter *slots*.
 
-        The call node reads the bound arguments in parameter order, so they are evaluated
-        into temporaries first unless that is the written order too. Written arguments
-        absent from *binding* are left to *build*. *written* are the operands to evaluate
-        in written order when they are not the call's arguments themselves; *lower_operand*
-        lowers one into its temporary.
+        The node reads the evidence and then the slots in order, after the *receiver* of a
+        trait member call (*receiver_leads*) or after the evidence for any other method. A
+        ``None`` slot is an omitted argument, whose default the callee evaluates last.
+        Written arguments absent from *slots* are left to *build*; see
+        ``_lower_call_in_written_order``.
         """
-        if written is None:
-            written = self._written_arguments(call_node)
-        bound = {expr.node_id for expr in binding if expr is not None}
-        return self._lower_in_written_order(
+        evidence_count = len(self._checked.evidence.get(evidence_node, ()))
+        first = evidence_count + (0 if receiver is None else 1)
+        positions = {
+            slot.node_id: first + index for index, slot in enumerate(slots) if slot is not None
+        }
+        if receiver is not None:
+            positions[receiver.node_id] = 0 if receiver_leads else evidence_count
+        return self._lower_call_in_written_order(
+            span,
             evidence_node=evidence_node,
-            span=span,
             receiver=receiver,
-            arguments=tuple(expr for expr in written if expr.node_id in bound),
-            in_order=self._reads_in_written_order(binding, written),
+            arguments=tuple(
+                expr for expr in self._written_arguments(call_node) if expr.node_id in positions
+            ),
             build=build,
+            evidence_position=1 if receiver_leads else 0,
+            positions=positions,
+            omitted=tuple(first + index for index, slot in enumerate(slots) if slot is None),
             lower_operand=lower_operand,
         )
 
@@ -3725,11 +3790,13 @@ class _Lowerer:
         receiver = cast(FieldAccess, call_node.callee).obj
         binding = self._checked.argument_bindings.function_calls[call_node.node_id]
 
-        def build() -> IrExpr:
+        def build(lowered: Mapping[int, IrExpr]) -> IrExpr:
             return self._lower_method_call_node(
                 method,
-                self.lower_expr(receiver),
-                self._bound_arguments(call_node, binding, shift=self._receiver_shift(method)),
+                lowered[receiver.node_id],
+                self._bound_arguments(
+                    call_node, binding, lowered, shift=self._receiver_shift(method)
+                ),
                 evidence_node=call_node.callee.node_id,
                 span=span,
             )
@@ -3740,6 +3807,7 @@ class _Lowerer:
             span,
             evidence_node=call_node.callee.node_id,
             receiver=receiver,
+            receiver_leads=method.is_trait_member,
             build=build,
         )
 
@@ -3793,60 +3861,67 @@ class _Lowerer:
         """Lower a constructor call to an IrMake* node.
 
         Reuses the field→expr binding the checker already computed (never re-binds),
-        then builds the Ir node via ``_lower_constructor_from_type``. The node reads the
-        fields in declaration order; an omitted field's default is a constant. The operands
-        evaluated in written order are those of ``_evaluates_with_value``.
+        then builds the Ir node via ``_lower_constructor_from_slots``. The node reads the
+        fields in declaration order; an omitted field's default is a constant.
         """
         node_id = call_node.node_id
         typ = cast("RecordType | ExceptionType | TraitType", self._node_type(node_id))
         arg_exprs = self._checked.argument_bindings.constructor_calls[node_id]
         fields = self._constructor_fields(typ)
-        members = {
-            arg_exprs[name].node_id: (field_type, scheme)
-            for name, (field_type, scheme) in fields.items()
-            if name in arg_exprs
-            and scheme is not None
-            and evidence_entries(scheme.constraints, self._type_table)
+        member_of = {
+            arg_exprs[name].node_id: scheme
+            for name, (_field_type, scheme) in fields.items()
+            if name in arg_exprs and scheme is not None and self._takes_own_evidence(scheme)
         }
-        operands = [
-            arg_exprs[name]
-            for name, (_type, scheme) in fields.items()
-            if name in arg_exprs and self._evaluates_with_value(arg_exprs[name], scheme)
-        ]
-        bound = {expr.node_id for expr in operands}
 
-        def lower_operand(expr: Expr) -> IrExpr:
-            if expr.node_id in members:
-                return self._lower_polymorphic_member(expr, *members[expr.node_id])
-            return self.lower_expr(expr)
+        def lower_operand(expr: Expr) -> _CallOperand:
+            if expr.node_id not in member_of:
+                return self._lower_operand(expr)
+            scheme = member_of[expr.node_id]
+            return _CallOperand(
+                self._lower_polymorphic_member(expr, scheme),
+                self._member_value_is_observable(expr, scheme),
+            )
+
+        def build(lowered: Mapping[int, IrExpr]) -> IrExpr:
+            arg_slots = {}
+            for name, (field_type, _scheme) in fields.items():
+                if name in arg_exprs:
+                    arg = arg_exprs[name]
+                    ir = lowered[arg.node_id]
+                    arg_slots[name] = (
+                        ir
+                        if arg.node_id in member_of
+                        else self._coerce_lowered(arg, ir, field_type)
+                    )
+            return self._lower_constructor_from_slots(typ, arg_slots, span, node_id)
 
         return self._lower_bound_call(
             call_node,
-            operands,
+            [arg_exprs[name] for name in fields if name in arg_exprs],
             span,
             evidence_node=node_id,
-            receiver=None,
-            build=lambda: self._lower_constructor_from_type(typ, arg_exprs, span, node_id),
-            written=[arg for arg in self._written_arguments(call_node) if arg.node_id in bound],
+            build=build,
             lower_operand=lower_operand,
         )
 
-    def _evaluates_with_value(self, arg: Expr, scheme: MemberScheme | None) -> bool:
-        """Whether a constructor field's *arg* can have effects when the value is built.
+    def _takes_own_evidence(self, scheme: MemberScheme) -> bool:
+        """Whether a trait member of *scheme* takes evidence of its own."""
+        return bool(evidence_entries(scheme.constraints, self._type_table))
 
-        True of any argument but one for a trait member that takes evidence of its own: a
-        lambda is created without effects, and a function reference builds its observable
-        evidence once, with the value. Evidence reading the member's own evidence is built at
+    def _member_value_is_observable(self, arg: Expr, scheme: MemberScheme) -> bool:
+        """Whether creating the value of a member's *arg* is observable (see ``_is_observable``).
+
+        A lambda is created without effects, and a function reference builds its evidence once,
+        with the value, except the evidence reading the member's own evidence, which is built at
         each call instead.
         """
-        if scheme is None or not evidence_entries(scheme.constraints, self._type_table):
-            return True
         core = self._strip_applications(arg)
         if isinstance(core, Lambda):
             return False
         deferred = frozenset(self._member_own_evidence(arg, scheme).entries)
         return any(
-            self._term_is_observable(term) and not self._term_reads(term, deferred)
+            self._is_observable(term) and not self._term_reads(term, deferred)
             for term in self._checked.evidence.get(core.node_id, ())
         )
 
@@ -3858,25 +3933,6 @@ class _Lowerer:
                 scheme.constraints, self._checked.member_evidence_bases[arg.node_id]
             ),
         )
-
-    def _lower_constructor_from_type(
-        self,
-        typ: RecordType | ExceptionType | TraitType,
-        arg_exprs: "dict[str, Expr]",
-        span: "SourceSpan",
-        evidence_node: int | None = None,
-    ) -> IrExpr:
-        """Build the IrMake* node for a constructor given its resolved checker type."""
-        arg_slots = {
-            fname: (
-                self.lower_coerced(arg_exprs[fname], field_type)
-                if scheme is None
-                else self._lower_polymorphic_member(arg_exprs[fname], field_type, scheme)
-            )
-            for fname, (field_type, scheme) in self._constructor_fields(typ).items()
-            if fname in arg_exprs
-        }
-        return self._lower_constructor_from_slots(typ, arg_slots, span, evidence_node)
 
     def _lower_default_member(
         self, member: TraitMember, cell: SymbolId, span: SourceSpan
@@ -3907,10 +3963,8 @@ class _Lowerer:
             evidence_count=len(evidence_entries(sig.constraints, self._type_table)) - 1,
         )
 
-    def _lower_polymorphic_member(
-        self, arg: Expr, field_type: Type, scheme: MemberScheme
-    ) -> IrExpr:
-        """Lower the argument of a trait member with type parameters or constraints of its own.
+    def _lower_polymorphic_member(self, arg: Expr, scheme: MemberScheme) -> IrExpr:
+        """Lower the argument of a trait member that takes evidence of its own.
 
         A member that takes evidence is a function with its own evidence ahead of the declared
         parameters, numbered from the entry the checker recorded for the argument. A lambda
@@ -3918,11 +3972,6 @@ class _Lowerer:
         evidence of the reference that does not read the member's own evidence is evaluated
         once, with the value, as for any function value.
         """
-        if not evidence_entries(scheme.constraints, self._type_table):
-            return self.lower_coerced(arg, field_type)
-        prebound = self._prebound.get(arg.node_id)
-        if prebound is not None:
-            return prebound
         own = self._member_own_evidence(arg, scheme)
         core = self._strip_applications(arg)
         if isinstance(core, Lambda):
@@ -4665,6 +4714,44 @@ class _Lowerer:
     # ------------------------------------------------------------------
     # Ask/ask-request lowering
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _reads_ambient_default(op: _BuiltinOp, operands: _BuiltinOperands[Expr]) -> bool:
+        """Whether *op* reads an ambient default for an operand left unwritten.
+
+        Such a default is an omitted parameter's, evaluated after every written argument. The
+        defaults, by the slot they stand in for:
+
+        - ``env``: ``std/env::environ`` (:meth:`_default_environ_operand`), also read by the
+          ``IrSessionDefault`` of an ask naming neither agent nor session;
+        - ``parse_error_retries``: ``std/config::parse-error-retries``
+          (:meth:`_default_parse_error_retries_operand`);
+        - ``agent``: ``std/config::agent``, read by ``ask-request`` and, through that
+          ``IrSessionDefault``, by an agent-less ask;
+        - ``timeout``: ``std/config::timeout`` (:meth:`_default_exec_operands`);
+        - ``sandbox``: the evaluator's fallback (``_sandbox_operand`` in ``eval/effects.py``).
+
+        An ``ask`` on a session reads only the retries: the session fixes its environment and
+        sandbox when it opens.
+        """
+        match op:
+            case BuiltinKind.EXEC:
+                return operands.env is None or operands.timeout is None
+            case BuiltinKind.ASK if operands.session is not None:
+                return operands.parse_error_retries is None
+            case BuiltinKind.ASK:
+                return None in (
+                    operands.agent,
+                    operands.env,
+                    operands.sandbox,
+                    operands.parse_error_retries,
+                )
+            case BuiltinKind.ASK_REQUEST:
+                return None in (operands.agent, operands.sandbox, operands.parse_error_retries)
+            case BuiltinStaticKind.SESSION_OPEN:
+                return operands.env is None or operands.sandbox is None
+            case _:
+                return False
 
     def _default_parse_error_retries_operand(self, loc: Location) -> IrExpr:
         """Read ``std/config::parse-error-retries`` per call."""

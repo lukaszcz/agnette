@@ -49,6 +49,7 @@ from agnette.agl.ir.nodes import (
     IrConvert,
     IrDirectCall,
     IrExec,
+    IrExpr,
     IrField,
     IrIf,
     IrIndex,
@@ -2163,8 +2164,97 @@ let result: text = agents[0].ask("Summarize")
         program = _lower(source)
         result = _let_root_capture(program.modules[program.entry_module].initializers[-2])
 
-        assert isinstance(result.value, IrAsk)
-        assert isinstance(result.value.agent, IrIndex)
+        ask = call_node(result.value)
+        assert isinstance(ask, IrAsk)
+        assert isinstance(call_operand(result.value, ask.agent), IrIndex)
+
+
+class TestWrittenOrderTemporaries:
+    """A call binds temporaries only for operands its node would evaluate out of written order."""
+
+    _PRELUDE = """\
+def g() -> int = 1
+def h() -> int = 2
+def t() -> text = "p"
+def f(a: int, b: int) -> int = a + b
+"""
+
+    def _call_value(self, statements: str) -> IrExpr:
+        """The lowered value of the last ``let`` of *statements*, after the shared prelude."""
+        program = _lower(f"{self._PRELUDE}{statements}\n()")
+        inits = program.modules[program.entry_module].initializers
+        return _let_root_capture(inits[-2]).value
+
+    @staticmethod
+    def _temporaries(value: IrExpr) -> list[IrBind]:
+        return (
+            [i for i in value.items[:-1] if isinstance(i, IrBind)]
+            if isinstance(value, IrBlock)
+            else []
+        )
+
+    @pytest.mark.parametrize(
+        "statements",
+        [
+            "let k = 3\nlet r = f(1, b = k)",
+            "let r = f(b = 2, a = 1)",
+            "let r = f(g(), h())",
+            "let r = f(a = g(), b = h())",
+            "let r = f(g(), b = 2)",
+        ],
+        ids=["pure-operands", "pure-reordered", "impure-positional", "impure-named", "one-impure"],
+    )
+    def test_pure_and_ordered_calls_have_no_temporaries(self, statements: str) -> None:
+        value = self._call_value(statements)
+        assert isinstance(value, IrDirectCall)
+
+    def test_reordered_impure_arguments_bind_only_the_first_written(self) -> None:
+        value = self._call_value("let r = f(b = g(), a = h())")
+        (temporary,) = self._temporaries(value)
+        assert isinstance(temporary.value, IrDirectCall)
+        call = call_node(value)
+        assert isinstance(call, IrDirectCall)
+        assert call_operand(value, call.arguments[1]) == temporary.value
+        assert isinstance(call.arguments[0], IrDirectCall)
+
+    def test_builtin_without_ambient_default_binds_all_but_the_last_operand(self) -> None:
+        """``render`` reads its operands in an order of its own, and no ambient default."""
+        value = self._call_value("let r = render(g(), pretty = h() == 2)")
+        assert len(self._temporaries(value)) == 1
+
+    @pytest.mark.parametrize(
+        ("statements", "temporaries"),
+        [
+            ("let r = ask-request::[int](t())", 1),
+            ("let r = ask-request::[int](t(), parse-error-retries = g())", 2),
+        ],
+        ids=["one-impure", "two-impure"],
+    )
+    def test_builtin_with_ambient_default_binds_every_observable_operand(
+        self, statements: str, temporaries: int
+    ) -> None:
+        """An omitted agent or sandbox is read by the node after every written operand."""
+        value = self._call_value(statements)
+        assert len(self._temporaries(value)) == temporaries
+
+    @pytest.mark.parametrize(
+        ("statements", "temporaries"),
+        [
+            ("let s = Session::default()\nlet r = s.ask::[int](t(), parse-error-retries = 1)", 0),
+            (
+                'let a = AgentCommand("w")\n'
+                "let r = ask::[int](t(), agent = a, parse-error-retries = 1)",
+                1,
+            ),
+        ],
+        ids=["session-receiver", "agent"],
+    )
+    def test_ask_binds_for_the_ambient_defaults_its_form_reads(
+        self, statements: str, temporaries: int
+    ) -> None:
+        """A session fixes its environment and sandbox, so a session ask reads neither."""
+        value = self._call_value(statements)
+        assert len(self._temporaries(value)) == temporaries
 
 
 class TestIndirectCallLowering:
@@ -2857,12 +2947,13 @@ class TestHostOpLowering:
             _let_root_capture(n)
             for n in inits
             if isinstance(n, (IrSequence, IrBind))
-            and isinstance(_let_root_capture(n).value, IrAskRequest)
+            and isinstance(call_node(_let_root_capture(n).value), IrAskRequest)
         ]
-        req = req_bind.value
+        req = call_node(req_bind.value)
         assert isinstance(req, IrAskRequest)
-        assert not isinstance(req.sandbox, IrBuiltinLoad)
-        assert isinstance(req.sandbox, IrMakeRecord)
+        sandbox = call_operand(req_bind.value, req.sandbox)
+        assert not isinstance(sandbox, IrBuiltinLoad)
+        assert isinstance(sandbox, IrMakeRecord)
 
     def test_ask_request_without_sandbox_lowers_no_sandbox_operand(self) -> None:
         """An ask-request() without 'sandbox' defers the agent default, like ask()."""

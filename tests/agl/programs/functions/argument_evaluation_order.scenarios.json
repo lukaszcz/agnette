@@ -186,6 +186,154 @@
       "expect": {
         "stdout": "bump\ndefault b\n1\n"
       }
+    },
+    {
+      "name": "composed_descriptor_failure_with_reordered_arguments",
+      "params": {
+        "mode": "composed-descriptor-reordered"
+      },
+      "expect": {
+        "stdout": "type error\n"
+      }
+    },
+    {
+      "name": "method_partial_with_reordered_arguments",
+      "params": {
+        "mode": "method-partial-reordered"
+      },
+      "expect": {
+        "stdout": "receiver\nc\nb\nmade\na\n7\n"
+      }
+    },
+    {
+      "name": "two_explicit_evidence_entries_with_reordered_arguments",
+      "params": {
+        "mode": "two-evidence-reordered"
+      },
+      "expect": {
+        "stdout": "evidence\nevidence\ny\nx\ndefault n\nll\n"
+      }
+    },
+    {
+      "name": "method_receiver_evaluates_before_its_evidence",
+      "params": {
+        "mode": "method-receiver-before-evidence"
+      },
+      "expect": {
+        "stdout": "receiver\nevidence\nn\nx\nl\n"
+      }
+    },
+    {
+      "name": "trait_constructor_supertrait_evidence_before_members",
+      "params": {
+        "mode": "supertrait-evidence-constructor"
+      },
+      "expect": {
+        "stdout": "supertrait evidence\ngreet\ndone\n"
+      }
+    },
+    {
+      "name": "defaults_read_earlier_parameters_after_written_arguments",
+      "params": {
+        "mode": "defaults-read-earlier-parameters"
+      },
+      "expect": {
+        "stdout": "c\na\ndefault b\n125\n"
+      }
+    },
+    {
+      "name": "builtin_composed_descriptor_failure_before_arguments",
+      "params": {
+        "mode": "builtin-composed-evidence"
+      },
+      "expect": {
+        "stdout": "type error\n"
+      }
+    },
+    {
+      "name": "exec_ambient_environment_follows_a_single_operand",
+      "params": {
+        "mode": "exec-ambient-env-one-operand"
+      },
+      "expect": {
+        "stdout": "timeout\nafter\n"
+      },
+      "shell": [
+        {
+          "command": "printenv FOO",
+          "stdout": "after\n",
+          "env": {
+            "FOO": "after"
+          }
+        }
+      ]
+    },
+    {
+      "name": "exec_ambient_environment_follows_two_operands",
+      "params": {
+        "mode": "exec-ambient-env-two-operands"
+      },
+      "expect": {
+        "stdout": "command\ntimeout\nafter\n"
+      },
+      "shell": [
+        {
+          "command": "printenv FOO",
+          "stdout": "after\n",
+          "env": {
+            "FOO": "after"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ask_request_ambient_agent_follows_the_arguments",
+      "params": {
+        "mode": "ask-request-ambient-agent"
+      },
+      "expect": {
+        "stdout": "prompt\nretries\nAgent::AgentCommand(command = \"swapped\")\n"
+      }
+    },
+    {
+      "name": "ask_ambient_retries_follow_the_arguments",
+      "params": {
+        "mode": "ask-ambient-retries"
+      },
+      "agents": {
+        "worker": {
+          "responses": [
+            "nope"
+          ],
+          "repeat_last": true
+        }
+      },
+      "expect": {
+        "stdout": "env\nfailed\n",
+        "calls": {
+          "worker": 2
+        }
+      }
+    },
+    {
+      "name": "session_open_ambient_sandbox_follows_the_arguments",
+      "params": {
+        "mode": "session-open-ambient-sandbox"
+      },
+      "agents": {
+        "worker": {
+          "responses": [
+            "ok"
+          ],
+          "repeat_last": true
+        }
+      },
+      "expect": {
+        "stdout": "env\nAgentSandbox::Disabled\n",
+        "calls": {
+          "worker": 0
+        }
+      }
     }
   ]
 }

@@ -3,6 +3,9 @@
 # omitted parameters and fields run afterwards, in parameter order. Each line printed names the argument
 # or default being evaluated.
 
+import std/config
+import std/env::{environ, Environ}
+
 record Cell
   v: int
 
@@ -62,9 +65,56 @@ def dec-with[W, U]{Decodable[U], Decodable[W]}(owner: W, s: text) -> U = parse(s
 def build-decoder[T]{Decodable[T]}() -> Decoder[array[T]] =
   Decoder(dec = dec-with, tag = tagger-any("tag"))
 
+def generic-call[T]{Decodable[T]}(a: int, b: int, c: int = mark("default c", 0)) -> int = a + b + c
+
+def wrap-generic-call[T]{Decodable[T]}() -> int =
+  generic-call::[array[T]](b = mark("b", 2), a = mark("a", 1))
+
+trait Named[A]
+  def name(x: A) -> text
+
+trait Greeter[A] extends Named[A]
+  def greet(x: A) -> text
+
+def named-int() -> Named[int] =
+  print("supertrait evidence")
+  Named(name = fn(x: int) => "n")
+
+def two[T, B]{Label[T], Label[B]}(x: T, y: B, n: int = mark("default n", 0)) -> text = label(x) ++ label(y)
+
+def dep(a: int, b: int = a + mark("default b", 1), c: int = b + mark("default c", 1)) -> int = a * 100 + b * 10 + c
+
+def Cell::lab[T]{Label[T]}(self, x: T, n: int) -> text = label(x)
+
+def parse-wrap[T]{Decodable[T]}(n: int) -> array[T] = parse::[array[T]](render(mark("s", n)))
+
 def labelled[T]{Label[T]}(x: T, n: int, m: int = mark("default m", 0)) -> text = label(x)
 
 var level = 0
+
+def shell-text(label: text) -> text =
+  print(label)
+  "printenv FOO"
+
+def set-env(label: text) -> Option[text] =
+  print(label)
+  environ.set("FOO", "after")
+  None
+
+def swap-agent(label: text) -> int =
+  print(label)
+  std/config::agent := AgentCommand("swapped")
+  0
+
+def tighten-retries() -> Environ =
+  print("env")
+  std/config::parse-error-retries := 1
+  environ
+
+def disable-sandbox() -> Environ =
+  print("env")
+  std/config::sandbox := AgentSandbox::Disabled
+  environ
 
 def bump() -> int =
   print("bump")
@@ -156,6 +206,47 @@ program def main(mode: text) -> unit =
         catch TypeError as e => print("type error")
     | mode == "evidence-reordered" =>
         print(labelled::{labeler()}(n = mark("n", 1), x = mark("x", 2)))
+    | mode == "composed-descriptor-reordered" =>
+        try
+          print(wrap-generic-call::[unit]())
+        catch TypeError as e => print("type error")
+    | mode == "method-partial-reordered" =>
+        let add: (int) -> int = pick-cell().add(c = mark("c", 3), a = ?, b = mark("b", 2))
+        print("made")
+        print(add(mark("a", 1)))
+    | mode == "two-evidence-reordered" =>
+        print(two::{labeler(), labeler()}(y = mark("y", 1), x = mark("x", 2)))
+    | mode == "method-receiver-before-evidence" =>
+        print(pick-cell().lab::{labeler()}(n = mark("n", 1), x = mark("x", 2)))
+    | mode == "supertrait-evidence-constructor" =>
+        let g: Greeter[int] = Greeter::{named-int()}(greet = tagger("greet"))
+        print("done")
+    | mode == "defaults-read-earlier-parameters" =>
+        print(dep(c = mark("c", 5), a = mark("a", 1)))
+    | mode == "builtin-composed-evidence" =>
+        try
+          print(parse-wrap::[unit](1))
+        catch TypeError as e => print("type error")
+    | mode == "exec-ambient-env-one-operand" =>
+        environ.set("FOO", "before")
+        let out: text = exec("printenv FOO", timeout = set-env("timeout"))
+        print(out)
+    | mode == "exec-ambient-env-two-operands" =>
+        environ.set("FOO", "before")
+        let out: text = exec(shell-text("command"), timeout = set-env("timeout"))
+        print(out)
+    | mode == "ask-request-ambient-agent" =>
+        let request = ask-request::[int](shell-text("prompt"), parse-error-retries = swap-agent("retries"))
+        print(request.agent)
+    | mode == "ask-ambient-retries" =>
+        let a = AgentCommand("worker")
+        try
+          print(ask::[int]("prompt", agent = a, env = tighten-retries()))
+        catch Exception as e => print("failed")
+    | mode == "session-open-ambient-sandbox" =>
+        let a = AgentCommand("worker")
+        let s = Session::open(a, env = disable-sandbox())
+        print(s.sandbox)
     | mode == "variable-argument" =>
         print(plain(c = level, a = bump()))
     | mode == "early-exception" =>
