@@ -303,7 +303,6 @@ from agnette.agl.typecheck.inference import (
     ConstraintRole,
     InferenceEngine,
     InferenceError,
-    unresolved_parts,
 )
 from agnette.agl.typecheck.instance_members import instance_member_signatures
 from agnette.agl.typecheck.instances import prepare_module_instances
@@ -342,6 +341,23 @@ class _BuiltinMethodChecker(Protocol):
         receiver_type: Type,
         signature: FunctionSignature,
     ) -> Type: ...
+
+
+def _family_admissible(*allowed: type[Type]) -> Callable[[tuple[Type, ...]], bool]:
+    """Admit operands that are in *allowed*, bottom, or still partly unresolved."""
+
+    def admissible(operands: tuple[Type, ...]) -> bool:
+        return all(
+            contains_inference_var(typ) or isinstance(typ, (*allowed, BottomType))
+            for typ in operands
+        )
+
+    return admissible
+
+
+_BOOL_OPERANDS = _family_admissible(BoolType)
+_ORDERED_OPERANDS = _family_admissible(IntType, DecimalType, TextType)
+_NUMERIC_OPERANDS = _family_admissible(IntType, DecimalType)
 
 
 def _builtin_method_receiver_key(receiver_type: RecordType | EnumType) -> _BuiltinMethodReceiver:
@@ -2377,12 +2393,15 @@ class _Checker:
         ``Box[?a]``, needs nothing: its parts stay open for later constraints. Candidate
         passes keep the variable flexible.
         """
-        engine = self._active_inference_engine()
-        typ = engine.zonk(typ)
-        if self._candidate is None and isinstance(typ, InferenceVarType):
-            self._apply_builtin_defaults(self._active_region(), frozenset({typ}))
-            return engine.zonk(typ)
-        return typ
+        typ = self._active_inference_engine().zonk(typ)
+        return self._active_inference_engine().when_solved((typ,), self._settle_head, lambda: typ)
+
+    def _settle_head(self, head: Type) -> Type:
+        """Apply the builtin default of *head* when it is a bare unsolved variable."""
+        if isinstance(head, InferenceVarType):
+            self._apply_builtin_defaults(self._active_region(), frozenset({head}))
+            return self._active_inference_engine().zonk(head)
+        return head
 
     def _check_operand(self, expr: Expr) -> Type:
         """Check an operand whose shape the operation needs (see :meth:`_known_operand_type`)."""
@@ -2394,15 +2413,26 @@ class _Checker:
         An unknown shape takes its builtin default; one still unknown reports its pending
         requirement.
         """
-        typ = self._settle_defaults_within(typ)
-        if self._candidate is None and isinstance(typ, InferenceVarType):
-            self._active_inference_engine().check_requirements(typ)
-        return typ
+        typ = self._active_inference_engine().zonk(typ)
+        return self._active_inference_engine().when_solved(
+            (typ,), self._settle_and_report, lambda: typ
+        )
+
+    def _settle_and_report(self, head: Type) -> Type:
+        """Settle a bare unsolved *head*; one still unknown reports its pending requirement."""
+        head = self._settle_head(head)
+        if isinstance(head, InferenceVarType):
+            self._active_inference_engine().check_requirements(head)
+        return head
 
     def _describe_failed_operand(self, typ: Type) -> str:
         """Spell an operand a check rejected; one with an unsolved part reports its requirement."""
-        if self._candidate is None and contains_inference_var(typ):
-            self._active_inference_engine().check_requirements(typ)
+
+        def report(*_: Type) -> None:
+            if contains_inference_var(typ):
+                self._active_inference_engine().check_requirements(typ)
+
+        self._when_solved((typ,), report, lambda: None)
         return repr(typ)
 
     def _defer_builtin_default(
@@ -2851,17 +2881,12 @@ class _Checker:
             return self._check_operator_ref(expr, expected=expected)
         if isinstance(expr, UnaryNot):
             operand_type = self._check_operand(expr.operand)
-            if self._candidate_operation_can_defer((operand_type,), (BoolType,)):
-                return BoolType()
-            if not isinstance(operand_type, BoolType):
-                raise self._frame_inferred_return_error(
-                    AglTypeError(
-                        f"'not' requires a bool operand; got '{operand_type!r}'.",
-                        span=expr.operand.span,
-                    ),
-                    exprs=(expr.operand,),
-                )
-            return BoolType()
+            return self._when_operands_solved(
+                (operand_type,),
+                _BOOL_OPERANDS,
+                lambda: self._judge_not(expr, operand_type),
+                lambda _: BoolType(),
+            )
         if isinstance(expr, UnaryNeg):
             return self._check_unary_neg(expr)
         if isinstance(expr, IsTest):
@@ -3155,9 +3180,11 @@ class _Checker:
         if self._inference_region is None:
             return judge(*types)
         engine = self._inference_region.engine
-        zonked = tuple(engine.zonk(typ) for typ in types)
-        parts = [part for typ in zonked for part in unresolved_parts(typ)]
-        return engine.when_solved(parts, lambda *_: judge(*zonked), otherwise)
+
+        def judge_resolved(*given: Type) -> R:
+            return judge(*(engine.zonk(typ) for typ in given))
+
+        return engine.when_solved(types, judge_resolved, otherwise)
 
     def _fresh_variable(self) -> InferenceVarType:
         """Allocate a variable in the active region's solver."""
@@ -5261,27 +5288,56 @@ class _Checker:
         """
         return isinstance(t, allowed) or isinstance(t, BottomType)
 
-    def _candidate_same_family_result(
+    def _judge_not(self, node: UnaryNot, operand_type: Type) -> Type:
+        if not isinstance(operand_type, BoolType):
+            raise self._frame_inferred_return_error(
+                AglTypeError(
+                    f"'not' requires a bool operand; got '{operand_type!r}'.",
+                    span=node.operand.span,
+                ),
+                exprs=(node.operand,),
+            )
+        return BoolType()
+
+    def _when_operands_solved[R](
         self,
-        left: Type,
-        right: Type,
-    ) -> Type | None:
-        """Propagate a candidate provisional result through a same-family operation."""
-        if self._candidate is None:
-            return None
+        types: Sequence[Type],
+        admissible: Callable[[tuple[Type, ...]], bool],
+        judge: Callable[[], R],
+        placeholder: Callable[[tuple[Type, ...]], R],
+    ) -> R:
+        """Judge operand *types*; a candidate pass with an unresolved part defers.
+
+        The deferral yields the placeholder result ``placeholder(resolved)`` while
+        *admissible* holds: the operands may still form a valid operation, and the
+        operation gives return evidence without choosing an operand type. Otherwise
+        it judges now, so the error surfaces at the operation.
+        """
         engine = self._active_inference_engine()
-        left = engine.zonk(left)
-        right = engine.zonk(right)
-        if not (contains_inference_var(left) or contains_inference_var(right)):
-            return None
-        concrete = tuple(
-            typ for typ in (left, right) if not isinstance(typ, (InferenceVarType, BottomType))
+
+        def judged(*_: Type) -> R:
+            return judge()
+
+        def defer() -> R:
+            resolved = tuple(engine.zonk(typ) for typ in types)
+            return placeholder(resolved) if admissible(resolved) else judge()
+
+        return engine.when_solved(types, judged, defer)
+
+    @staticmethod
+    def _same_family_admissible(operands: tuple[Type, ...]) -> bool:
+        """Whether every known operand of an arithmetic operation is ``int`` or ``decimal``."""
+        return all(
+            isinstance(typ, (InferenceVarType, BottomType, IntType, DecimalType))
+            for typ in operands
         )
-        if not all(isinstance(typ, (IntType, DecimalType)) for typ in concrete):
-            return None
+
+    def _same_family_placeholder(self, operands: tuple[Type, ...]) -> Type:
+        """Provisional result of an arithmetic operation over partly unresolved operands."""
+        concrete = [typ for typ in operands if isinstance(typ, (IntType, DecimalType))]
+        if any(isinstance(typ, DecimalType) for typ in concrete):
+            return DecimalType()
         if concrete:
-            if any(isinstance(typ, DecimalType) for typ in concrete):
-                return DecimalType()
             return IntType()
         # Both operands are still unresolved provisional results. Their families
         # need not agree (``int + decimal`` is legal and widens to ``decimal``),
@@ -5289,37 +5345,9 @@ class _Checker:
         # recursion. Yield a fresh provisional result and leave the operation's
         # type for later concrete evidence; an unsolved result requires an
         # annotation like any other underconstrained group.
-        return engine.fresh()
+        return self._fresh_variable()
 
-    def _candidate_operation_can_defer(
-        self,
-        types: Sequence[Type],
-        allowed: tuple[type[Type], ...],
-        *,
-        can_defer: Callable[[tuple[Type, ...]], bool] | None = None,
-    ) -> bool:
-        """Whether candidate mode can defer an operation's unresolved operand validity.
-
-        Concrete operands must still belong to the operation's accepted family.
-        ``can_defer`` supplies that compatibility check for operations with
-        asymmetric operand roles. Flexible operands are intentionally not
-        constrained here: a fixed-result operation can provide return evidence
-        without choosing an operand type before all branch evidence is known.
-        """
-        if self._candidate is None:
-            return False
-        engine = self._active_inference_engine()
-        resolved = tuple(engine.zonk(typ) for typ in types)
-        if not any(contains_inference_var(typ) for typ in resolved):
-            return False
-        if can_defer is not None:
-            return can_defer(resolved)
-        return all(
-            contains_inference_var(typ) or isinstance(typ, (*allowed, BottomType))
-            for typ in resolved
-        )
-
-    def _candidate_in_operation_can_defer(self, operands: tuple[Type, ...]) -> bool:
+    def _in_operands_admissible(self, operands: tuple[Type, ...]) -> bool:
         """Whether partially known membership operands could form a valid operation."""
         left, right = operands
         if isinstance(right, InferenceVarType):
@@ -5351,16 +5379,12 @@ class _Checker:
             self._current_givens,
         )
 
-    def _candidate_equality_can_defer(self, left: Type, right: Type) -> bool:
-        """Return whether unresolved candidate equality operands may be deferred."""
-
-        def can_defer(resolved: tuple[Type, ...]) -> bool:
-            return all(
-                isinstance(typ, BottomType) or self._goal_may_hold(BuiltinTrait.EQ, typ)
-                for typ in resolved
-            )
-
-        return self._candidate_operation_can_defer((left, right), (), can_defer=can_defer)
+    def _equality_admissible(self, operands: tuple[Type, ...]) -> bool:
+        """Whether every equality operand is bottom or may satisfy ``Eq``."""
+        return all(
+            isinstance(typ, BottomType) or self._goal_may_hold(BuiltinTrait.EQ, typ)
+            for typ in operands
+        )
 
     def _check_binary_op(self, node: BinaryOp) -> Type:
         left_type = self._check_operand(node.left)
@@ -5471,162 +5495,176 @@ class _Checker:
 
         *provenance* names the inferred-return functions behind the operands.
         """
+        operands = (left_type, right_type)
         if op in (BinOp.AND, BinOp.OR):
-            if self._candidate_operation_can_defer((left_type, right_type), (BoolType,)):
-                return BoolType()
-            if not self._is_type_or_bottom(left_type, BoolType):
-                raise AglTypeError(
-                    f"'{op.symbol}' requires bool operands; left operand has type '{left_type!r}'.",
-                    span=left_span,
-                )
-            if not self._is_type_or_bottom(right_type, BoolType):
-                raise AglTypeError(
-                    f"'{op.symbol}' requires bool operands; "
-                    f"right operand has type '{right_type!r}'.",
-                    span=right_span,
-                )
-            return BoolType()
-
+            return self._when_operands_solved(
+                operands,
+                _BOOL_OPERANDS,
+                lambda: self._judge_and_or(op, operands, left_span, right_span),
+                lambda _: BoolType(),
+            )
         if op in (BinOp.EQ, BinOp.NEQ):
-            if self._candidate_equality_can_defer(left_type, right_type):
-                return BoolType()
-            if isinstance(left_type, BottomType) or isinstance(right_type, BottomType):
-                return BoolType()
-            if not comparable_shape(left_type, right_type, self._env.type_table):
-                raise AglTypeError(
-                    f"Equality operands must have the same type; "
-                    f"got '{left_type!r}' and '{right_type!r}'.",
-                    span=span,
-                )
-            self._require_builtin_trait(
-                BuiltinTrait.EQ,
-                (left_type, right_type),
-                node_id=node_id,
-                span=span,
-                subject=f"'{op.symbol}'",
-                provenance=provenance,
+            return self._when_operands_solved(
+                operands,
+                self._equality_admissible,
+                lambda: self._judge_equality(op, operands, node_id, span, provenance),
+                lambda _: BoolType(),
             )
-            return BoolType()
-
         if op in (BinOp.LT, BinOp.LE, BinOp.GT, BinOp.GE):
-            if self._candidate_operation_can_defer(
-                (left_type, right_type), (IntType, DecimalType, TextType)
-            ):
-                return BoolType()
-            # reject operations on bare type variables.
-            if isinstance(left_type, TypeVarType):
-                raise AglTypeError(
-                    f"ordering operator is not permitted on a value of abstract type "
-                    f"variable '{left_type.name}'.",
-                    span=span,
-                )
-            if isinstance(right_type, TypeVarType):
-                raise AglTypeError(
-                    f"ordering operator is not permitted on a value of abstract type "
-                    f"variable '{right_type.name}'.",
-                    span=span,
-                )
-            numeric_pair = self._is_type_or_bottom(
-                left_type, IntType, DecimalType
-            ) and self._is_type_or_bottom(right_type, IntType, DecimalType)
-            text_pair = self._is_type_or_bottom(left_type, TextType) and self._is_type_or_bottom(
-                right_type, TextType
+            return self._when_operands_solved(
+                operands,
+                _ORDERED_OPERANDS,
+                lambda: self._judge_ordering(operands, span),
+                lambda _: BoolType(),
             )
-            if not (numeric_pair or text_pair):
-                raise AglTypeError(
-                    f"Ordering operators require both operands to be numeric "
-                    f"(int or decimal) or both to be text; "
-                    f"got '{left_type!r}' and '{right_type!r}'.",
-                    span=span,
-                )
-            return BoolType()
-
         if op == BinOp.IN:
-            return self._check_in_op(left_type, right_type, node_id, span, provenance)
-
+            return self._when_operands_solved(
+                operands,
+                self._in_operands_admissible,
+                lambda: self._judge_in_op(operands, node_id, span, provenance),
+                lambda _: BoolType(),
+            )
         if op in (BinOp.ADD, BinOp.SUB, BinOp.MUL):
-            return self._check_numeric_binop(left_type, right_type, span, op.symbol)
-
+            return self._when_operands_solved(
+                operands,
+                self._same_family_admissible,
+                lambda: self._judge_arithmetic(operands, span, op.symbol),
+                self._same_family_placeholder,
+            )
         if op == BinOp.DIV:
-            if self._candidate_operation_can_defer((left_type, right_type), (IntType, DecimalType)):
-                return DecimalType()
-            # reject operations on bare type variables.
-            if isinstance(left_type, TypeVarType):
-                raise AglTypeError(
-                    f"operation '/' is not permitted on a value of abstract type variable "
-                    f"'{left_type.name}'.",
-                    span=span,
-                )
-            if isinstance(right_type, TypeVarType):
-                raise AglTypeError(
-                    f"operation '/' is not permitted on a value of abstract type variable "
-                    f"'{right_type.name}'.",
-                    span=span,
-                )
-            if not (
-                self._is_type_or_bottom(left_type, IntType, DecimalType)
-                and self._is_type_or_bottom(right_type, IntType, DecimalType)
-            ):
-                raise AglTypeError(
-                    f"'/' requires numeric operands; got '{left_type!r}' and '{right_type!r}'.",
-                    span=span,
-                )
-            return DecimalType()
-
+            return self._when_operands_solved(
+                operands,
+                _NUMERIC_OPERANDS,
+                lambda: self._judge_division(operands, span),
+                lambda _: DecimalType(),
+            )
         raise AglTypeError(  # pragma: no cover
             f"Unknown binary operator: {op!r}",
             span=span,
         )
 
-    def _check_numeric_binop(
-        self, left_type: Type, right_type: Type, span: SourceSpan, op_str: str
-    ) -> Type:
-        candidate = self._candidate_same_family_result(left_type, right_type)
-        if candidate is not None:
-            return candidate
-        # reject operations on bare type variables.
-        if isinstance(left_type, TypeVarType):
-            raise AglTypeError(
-                f"operation '{op_str}' is not permitted on a value of abstract type variable "
-                f"'{left_type.name}'.",
-                span=span,
-            )
-        if isinstance(right_type, TypeVarType):
-            raise AglTypeError(
-                f"operation '{op_str}' is not permitted on a value of abstract type variable "
-                f"'{right_type.name}'.",
-                span=span,
-            )
-        if not (
-            self._is_type_or_bottom(left_type, IntType, DecimalType)
-            and self._is_type_or_bottom(right_type, IntType, DecimalType)
-        ):
-            text_hint = (
-                " Use '++' to concatenate text."
-                if isinstance(left_type, TextType) and isinstance(right_type, TextType)
-                else ""
-            )
-            raise AglTypeError(
-                f"'{op_str}' requires numeric operands; got '{left_type!r}' and "
-                f"'{right_type!r}'.{text_hint}",
-                span=span,
-            )
-        if isinstance(left_type, DecimalType) or isinstance(right_type, DecimalType):
-            return DecimalType()
-        return IntType()
-
-    def _check_in_op(
+    def _judge_and_or(
         self,
-        left_type: Type,
-        right_type: Type,
+        op: BinOp,
+        operands: tuple[Type, Type],
+        left_span: SourceSpan,
+        right_span: SourceSpan,
+    ) -> Type:
+        left_type, right_type = operands
+        if not self._is_type_or_bottom(left_type, BoolType):
+            raise AglTypeError(
+                f"'{op.symbol}' requires bool operands; left operand has type '{left_type!r}'.",
+                span=left_span,
+            )
+        if not self._is_type_or_bottom(right_type, BoolType):
+            raise AglTypeError(
+                f"'{op.symbol}' requires bool operands; right operand has type '{right_type!r}'.",
+                span=right_span,
+            )
+        return BoolType()
+
+    def _judge_equality(
+        self,
+        op: BinOp,
+        operands: tuple[Type, Type],
         node_id: int,
         span: SourceSpan,
         provenance: frozenset[int],
     ) -> Type:
-        if self._candidate_operation_can_defer(
-            (left_type, right_type), (), can_defer=self._candidate_in_operation_can_defer
-        ):
+        left_type, right_type = operands
+        if isinstance(left_type, BottomType) or isinstance(right_type, BottomType):
             return BoolType()
+        if not comparable_shape(left_type, right_type, self._env.type_table):
+            raise AglTypeError(
+                f"Equality operands must have the same type; "
+                f"got '{left_type!r}' and '{right_type!r}'.",
+                span=span,
+            )
+        self._require_builtin_trait(
+            BuiltinTrait.EQ,
+            operands,
+            node_id=node_id,
+            span=span,
+            subject=f"'{op.symbol}'",
+            provenance=provenance,
+        )
+        return BoolType()
+
+    def _judge_ordering(self, operands: tuple[Type, Type], span: SourceSpan) -> Type:
+        left_type, right_type = operands
+        self._reject_abstract_operands(operands, span, "ordering operator")
+        numeric_pair = self._is_type_or_bottom(
+            left_type, IntType, DecimalType
+        ) and self._is_type_or_bottom(right_type, IntType, DecimalType)
+        text_pair = self._is_type_or_bottom(left_type, TextType) and self._is_type_or_bottom(
+            right_type, TextType
+        )
+        if not (numeric_pair or text_pair):
+            raise AglTypeError(
+                f"Ordering operators require both operands to be numeric "
+                f"(int or decimal) or both to be text; "
+                f"got '{left_type!r}' and '{right_type!r}'.",
+                span=span,
+            )
+        return BoolType()
+
+    def _judge_division(self, operands: tuple[Type, Type], span: SourceSpan) -> Type:
+        self._require_numeric_operands(operands, span, "/")
+        return DecimalType()
+
+    def _judge_arithmetic(self, operands: tuple[Type, Type], span: SourceSpan, symbol: str) -> Type:
+        self._require_numeric_operands(operands, span, symbol, text_hint=True)
+        if any(isinstance(typ, DecimalType) for typ in operands):
+            return DecimalType()
+        return IntType()
+
+    def _reject_abstract_operands(
+        self, operands: tuple[Type, Type], span: SourceSpan, what: str
+    ) -> None:
+        """Reject an operand that is a bare abstract type variable."""
+        for typ in operands:
+            if isinstance(typ, TypeVarType):
+                raise AglTypeError(
+                    f"{what} is not permitted on a value of abstract type variable '{typ.name}'.",
+                    span=span,
+                )
+
+    def _require_numeric_operands(
+        self,
+        operands: tuple[Type, Type],
+        span: SourceSpan,
+        symbol: str,
+        *,
+        text_hint: bool = False,
+    ) -> None:
+        """Require ``int``/``decimal`` (or bottom) operands; *text_hint* may suggest ``++``."""
+        self._reject_abstract_operands(operands, span, f"operation '{symbol}'")
+        left_type, right_type = operands
+        if not (
+            self._is_type_or_bottom(left_type, IntType, DecimalType)
+            and self._is_type_or_bottom(right_type, IntType, DecimalType)
+        ):
+            hint = (
+                " Use '++' to concatenate text."
+                if text_hint
+                and isinstance(left_type, TextType)
+                and isinstance(right_type, TextType)
+                else ""
+            )
+            raise AglTypeError(
+                f"'{symbol}' requires numeric operands; got '{left_type!r}' and "
+                f"'{right_type!r}'.{hint}",
+                span=span,
+            )
+
+    def _judge_in_op(
+        self,
+        operands: tuple[Type, Type],
+        node_id: int,
+        span: SourceSpan,
+        provenance: frozenset[int],
+    ) -> Type:
+        left_type, right_type = operands
         if self._is_type_or_bottom(left_type, TextType) and self._is_type_or_bottom(
             right_type, TextType
         ):
@@ -7755,11 +7793,17 @@ class _Checker:
     # ------------------------------------------------------------------
 
     def _require_bool_condition(self, cond_type: Type, span: SourceSpan, kw: str) -> None:
-        if self._candidate_operation_can_defer((cond_type,), (BoolType,)):
-            return
-        cond_type = self._known_operand_type(cond_type)
-        if not self._is_type_or_bottom(cond_type, BoolType):
-            got = self._describe_failed_operand(cond_type)
+        self._when_operands_solved(
+            (cond_type,),
+            _BOOL_OPERANDS,
+            lambda: self._judge_bool_condition(cond_type, span, kw),
+            lambda _: None,
+        )
+
+    def _judge_bool_condition(self, cond_type: Type, span: SourceSpan, kw: str) -> None:
+        known = self._known_operand_type(cond_type)
+        if not self._is_type_or_bottom(known, BoolType):
+            got = self._describe_failed_operand(known)
             raise AglTypeError(
                 f"'{kw}' condition must be bool; got '{got}'.",
                 span=span,

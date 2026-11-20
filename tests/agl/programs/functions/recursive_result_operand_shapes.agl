@@ -1,0 +1,51 @@
+# A recursive call's result inside a container or record flows into an
+# operator: the operation waits for the result, and operands of any shape that
+# may still become valid stay open until it is known.
+record Box[T]
+  v: T
+
+def eq-array(n: int) =
+  if n <= 0 => true
+  else => [eq-array(n - 1)] == [true]
+
+def eq-box(n: int) =
+  if n <= 0 => true
+  else => Box(eq-box(n - 1)) == Box(true)
+
+def eq-both(n: int) =
+  if n <= 0 => true
+  else => eq-both(n - 1) != eq-both(n - 1)
+
+def or-both(n: int) =
+  if n <= 0 => true
+  else => or-both(n - 1) or or-both(n - 1)
+
+def divide-both(n: int) =
+  if n <= 0 => 8
+  else => divide-both(n - 1) / divide-both(n - 1)
+
+def add-both(n: int) =
+  if n <= 0 => 1
+  else => add-both(n - 1) + add-both(n - 1)
+
+def add-bottom(n: int) =
+  if n <= 0 => 1
+  else => add-bottom(n - 1) + (return 2)
+
+def add-decimal(n: int) =
+  if n <= 0 => 1
+  else => add-decimal(n - 1) + 1.5
+
+def in-dict(n: int) =
+  if n <= 0 => true
+  else => 1 in {1: in-dict(n - 1)}
+
+def in-box-array(n: int) =
+  if n <= 0 => true
+  else => in-box-array(n - 1) in [true]
+
+program def main(n: int) =
+  print(
+    "%{eq-array(n)} %{eq-box(n)} %{eq-both(n)} %{or-both(n)} %{divide-both(n)}"
+    ++ " %{add-both(n)} %{add-bottom(n)} %{add-decimal(n)} %{in-dict(n)} %{in-box-array(n)}"
+  )

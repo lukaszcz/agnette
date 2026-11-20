@@ -116,13 +116,6 @@ class InferenceError(AglError):
         self.origins = origins
 
 
-def unresolved_parts(typ: Type) -> tuple[InferenceVarType, ...]:
-    """Return the inference variables left in the already-zonked *typ*."""
-    if not contains_inference_var(typ):
-        return ()
-    return tuple(node for node in iter_type(typ) if isinstance(node, InferenceVarType))
-
-
 class InferenceEngine:
     """A provenance-aware, first-order unifier for one inference region.
 
@@ -235,15 +228,17 @@ class InferenceEngine:
         judge: Callable[..., R],
         otherwise: Callable[[], R],
     ) -> R:
-        """Run ``judge`` on the resolved *types*, unless a candidate pass cannot yet.
+        """Run ``judge`` on *types*, unless a candidate pass cannot yet.
 
-        A candidate engine (recursive-result inference) drops ``judge`` and returns
-        ``otherwise()`` while some type is still a bare unresolved variable; the
-        authoritative pass rechecks. Any other engine always runs ``judge``, which
-        settles or reports an unsolved variable itself.
+        A candidate engine (recursive-result inference) resolves *types*, drops
+        ``judge`` and returns ``otherwise()`` while a variable is left in any of them;
+        otherwise it judges the resolved types. Any other engine runs ``judge`` on
+        *types* as given: it settles or reports an unsolved variable itself.
         """
+        if not self.candidate:
+            return judge(*types)
         resolved = tuple(self.zonk(typ) for typ in types)
-        if self.candidate and any(isinstance(typ, InferenceVarType) for typ in resolved):
+        if any(contains_inference_var(typ) for typ in resolved):
             return otherwise()
         return judge(*resolved)
 

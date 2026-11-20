@@ -2338,5 +2338,15 @@
   "tests/agl/rejections/type/recursive_result_partial_field_missing.agl": "284e771200d62af1260de5ac92cf4365fd0ed006cfab5a71165b81de07f2d0d2",
   "tests/agl/rejections/type/recursive_result_partial_is_arr.agl": "dcda116a9f3cde2919d29395ff264810e9feabd526c3c0d5b9b47ccb2e72d3eb",
   "tests/agl/rejections/type/recursive_result_partial_neg_arr.agl": "f3b8c69442cd1371547809c7a8277883f04eef15d1bb75961d67be04a719ce65",
-  "tests/agl/rejections/type/recursive_result_partial_update_bad.agl": "8750f9b615696a2df41f69467e364566cc8439035e648bbd90b9ebb7a85f78ad"
+  "tests/agl/rejections/type/recursive_result_partial_update_bad.agl": "8750f9b615696a2df41f69467e364566cc8439035e648bbd90b9ebb7a85f78ad",
+  "tests/agl/programs/functions/recursive_result_operand_shapes.agl": "cd03c69fa5089a6f691f7156e23507d641283c1f6e836ff94b2cbf604fc2db7e",
+  "tests/agl/rejections/type/recursive_result_partial_and_arr.agl": "f93225ff6344115716e6a73b7a6ff274552e71ae191d7d39b6e54745a974af0f",
+  "tests/agl/rejections/type/recursive_result_partial_cond_arr.agl": "0e36f8d80033ed867677e53b333b93c09b50ddf8efdb7661f58b787b40d92f44",
+  "tests/agl/rejections/type/recursive_result_partial_div_arr.agl": "a258d8b14479520ef88f64ec316175054f008ba9a92e3720b514ae6323fedaa9",
+  "tests/agl/rejections/type/recursive_result_partial_eq_mismatch.agl": "1051ae8904d77009d49a39f78292d168b422dce19353f06a97b019c92154012a",
+  "tests/agl/rejections/type/recursive_result_partial_in_arr_bad.agl": "92a46260c92cd4e4c62adc73c7778a7057b4270962a5ab6485656b9fd447e2a0",
+  "tests/agl/rejections/type/recursive_result_partial_in_dict_key.agl": "44c08feb2c442dc029400fae616223297259c24d256c6623653e01a38af18591",
+  "tests/agl/rejections/type/recursive_result_partial_in_nested_arr.agl": "e8bc27b07e4320d36f50512568f1769308a3fad801a1f477058a2e4b3d0f7d09",
+  "tests/agl/rejections/type/recursive_result_partial_not_arr.agl": "381189bb6cc98bb4be841d3082ac01fdcb15a13d9fc5281aefd8b057d69cbea3",
+  "tests/agl/rejections/type/recursive_result_partial_ord_arr.agl": "cc4da6d6ad4fb84d01e17cc032e76cd561d9255169058669459e16a9d351ae78"
 }

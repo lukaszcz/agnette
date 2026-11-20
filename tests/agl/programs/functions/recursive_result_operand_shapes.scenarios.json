@@ -1,0 +1,22 @@
+{
+  "scenarios": [
+    {
+      "name": "base_case_only",
+      "params": {
+        "n": 0
+      },
+      "expect": {
+        "stdout": "true true true true 8 1 1 1 true true\n"
+      }
+    },
+    {
+      "name": "recursion_depth_four",
+      "params": {
+        "n": 4
+      },
+      "expect": {
+        "stdout": "true true false true 1 16 2 7 true true\n"
+      }
+    }
+  ]
+}
