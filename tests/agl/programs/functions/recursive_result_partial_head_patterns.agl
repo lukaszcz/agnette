@@ -1,0 +1,39 @@
+# Patterns on a known head over partly inferred scrutinees still check and run:
+# field binders, literals and bare constructor names at open field types.
+record Box[T]
+  v: T
+
+enum Color =
+  | Red
+  | Blue
+
+def mk(c: Color) -> Color = c
+
+def via-binder(n: int) =
+  if n <= 0 => 1
+  else =>
+    case Box(via-binder(n - 1)) of
+      | Box(v) => v + 1
+
+def via-literal(n: int) =
+  if n <= 0 => 1
+  else =>
+    case Some(via-literal(n - 1)) of
+      | Some(0) => 5
+      | Some(value) => value + 1
+
+def via-nullary(n: int) =
+  if n <= 0 => mk(Red)
+  else =>
+    case Box(via-nullary(n - 1)) of
+      | Box(Red) => mk(Blue)
+      | Box(v) => mk(Red)
+
+def via-nested(n: int) =
+  if n <= 0 => 1
+  else =>
+    case Some(Some(via-nested(n - 1))) of
+      | Some(Some(value)) => value + 1
+
+program def main(n: int) =
+  print("%{via-binder(n)} %{via-literal(n)} %{via-nullary(n)} %{via-nested(n)}")

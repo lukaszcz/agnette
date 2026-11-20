@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {
+      "name": "base_case_only",
+      "params": {"n": 0},
+      "expect": {"stdout": "1 1 Color::Red 1\n"}
+    },
+    {
+      "name": "recursion_depth_two",
+      "params": {"n": 2},
+      "expect": {"stdout": "3 3 Color::Red 3\n"}
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+record Box[T]
+  v: T
+
+def f(n: int) =
+  if n <= 0 => 1
+  else =>
+    case Box(f(n - 1)) of
+      | 0 => 1
+      | _ => 2
+
+program def main() = print(f(3))

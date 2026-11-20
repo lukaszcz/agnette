@@ -1,0 +1,1 @@
+{"diagnostic": {"line": 4, "message_contains": ["inferred return type"], "message_excludes": ["\u2026"]}}

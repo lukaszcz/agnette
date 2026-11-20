@@ -2348,5 +2348,16 @@
   "tests/agl/rejections/type/recursive_result_partial_in_dict_key.agl": "44c08feb2c442dc029400fae616223297259c24d256c6623653e01a38af18591",
   "tests/agl/rejections/type/recursive_result_partial_in_nested_arr.agl": "e8bc27b07e4320d36f50512568f1769308a3fad801a1f477058a2e4b3d0f7d09",
   "tests/agl/rejections/type/recursive_result_partial_not_arr.agl": "381189bb6cc98bb4be841d3082ac01fdcb15a13d9fc5281aefd8b057d69cbea3",
-  "tests/agl/rejections/type/recursive_result_partial_ord_arr.agl": "cc4da6d6ad4fb84d01e17cc032e76cd561d9255169058669459e16a9d351ae78"
+  "tests/agl/rejections/type/recursive_result_partial_ord_arr.agl": "cc4da6d6ad4fb84d01e17cc032e76cd561d9255169058669459e16a9d351ae78",
+  "tests/agl/rejections/type/recursive_result_bare_call.agl": "6804038c51cb581839112d14880f151b7b33782e1f5641eda19ec3e616587921",
+  "tests/agl/rejections/type/recursive_result_bare_pattern_bare.agl": "3834fa09a47988495a1568c986a358433337eec38723c8cda80ffe187f28e450",
+  "tests/agl/rejections/type/recursive_result_bare_pattern_ctor.agl": "258a083bc50652383bc337532065fffdcefaf8b7121ca0da3154f05d8612d221",
+  "tests/agl/rejections/type/recursive_result_bare_pattern_field_bare.agl": "859eb972bf4b2640b8e547d5ffcfe0ae89026158c29f3cc1063388743f073ddd",
+  "tests/agl/rejections/type/recursive_result_bare_pattern_lit.agl": "4a9d2f9f0e92204b7e6ac40d1f8d9d7348422c03d1b885ee15906980de6fc5d0",
+  "tests/agl/rejections/type/recursive_result_partial_call_arr.agl": "bbc50e4a8a150c18ee24131592e7e407c08499e53204f718ccdd68a678ca86a8",
+  "tests/agl/rejections/type/recursive_result_partial_pattern_bare_arr.agl": "a0253e86e9cdbf48d7662da6d786936ef1fd50c9dd05d9586aadace9db5bff85",
+  "tests/agl/rejections/type/recursive_result_partial_pattern_ctor_arr.agl": "8bfdd623f327a616ed48d7fa7bc8d501ac12d6f57cd9c25716aea7399b77e10c",
+  "tests/agl/rejections/type/recursive_result_partial_pattern_field_bare.agl": "b792c7c62c270323a060b1d21324dc8a24060de82175040615c4321391f52e8a",
+  "tests/agl/rejections/type/recursive_result_partial_pattern_lit_box.agl": "398c461da301e24d82fd060321f5b8606f30639017d8678bd3a96efda3f51032",
+  "tests/agl/programs/functions/recursive_result_partial_head_patterns.agl": "c9e267d3c48ad5f6dbad842ca4e9dcd9801ae0c226e21b3c9d92b9fa3ec4efdb"
 }

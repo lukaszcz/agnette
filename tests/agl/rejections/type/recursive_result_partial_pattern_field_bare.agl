@@ -1,0 +1,15 @@
+record Box[T]
+  v: T
+
+enum Color
+  | Red
+  | Blue
+
+def f(n: int) =
+  if n <= 0 => 1
+  else =>
+    case Box(Box(f(n - 1))) of
+      | Box(Red) => 1
+      | _ => 2
+
+program def main() = print(f(3))

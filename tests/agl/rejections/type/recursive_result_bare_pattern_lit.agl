@@ -1,0 +1,8 @@
+def f(n: int) =
+  if n <= 0 => "a"
+  else =>
+    case f(n - 1) of
+      | 0 => "b"
+      | _ => "c"
+
+program def main() = print(f(3))
