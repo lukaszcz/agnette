@@ -312,7 +312,9 @@ def _declaration_dependencies(
             _nominal_dependencies(signature.result, nominal_dependency_ids, checked.module_id)
         )
     if isinstance(item, TraitDef):
-        for supertrait in checked.type_env.type_table.traits_by_id()[item.node_id].supertraits:
+        trait = checked.type_env.type_table.trait_declared_at(item.node_id)
+        assert trait is not None
+        for supertrait in trait.supertraits:
             dependencies.update(
                 _nominal_dependencies(supertrait, nominal_dependency_ids, checked.module_id)
             )

@@ -6015,9 +6015,9 @@ class _Checker:
     ) -> MethodDef | None:
         """Select the member *name* of the trait *obj_type* applies or of a supertrait, if any."""
         table = self._env.type_table
-        trait = table.traits_by_id().get(obj_type.decl_id)
-        found = None if trait is None else find_trait_member(trait, name, table)
-        if trait is None or found is None:
+        trait = table.traits_by_id()[obj_type.decl_id]
+        found = find_trait_member(trait, name, table)
+        if found is None:
             return None
         if isinstance(found, GoalFailure):
             raise AglTypeError(

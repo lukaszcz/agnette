@@ -37,6 +37,16 @@ class BuiltinTrait(enum.Enum):
         """Whether the trait is derived from a type's structure (``Eq``, ``Hashable``)."""
         return self is not BuiltinTrait.DECODABLE
 
+    @property
+    def arity(self) -> int:
+        """The number of type parameters a ``builtin trait`` declaration of it must have."""
+        return 1
+
+    @property
+    def supertraits(self) -> tuple[BuiltinTrait, ...]:
+        """The builtin traits a declaration of it must extend (each at its own parameter)."""
+        return (BuiltinTrait.EQ,) if self is BuiltinTrait.HASHABLE else ()
+
 
 class _TraitDeclaration(Protocol):
     """What :func:`builtin_trait_of` reads of a ``TraitDef``."""

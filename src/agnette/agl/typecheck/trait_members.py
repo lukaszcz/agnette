@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.semantics.traits import ConstraintSpec, inherited_members
 from agnette.agl.semantics.type_table import (
@@ -74,9 +75,12 @@ def register_trait_members(
 ) -> None:
     """Resolve *trait*'s member signatures into *records* and its registered members.
 
+    A ``builtin trait`` declaration registers nothing: its seeded def has no members.
     A member that does not lead with `self` cannot be named after a built-in type, as for
     a function; a method may be.
     """
+    if builtin_trait_of(trait) is not None:
+        return
     shell = env.type_table.trait_named((mid, scope_names(trait.scope_path), trait.name))
     assert shell is not None
     members: list[TraitMember] = []

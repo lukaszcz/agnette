@@ -173,16 +173,19 @@ def _add_exception_field_encodes(
 
 def _defaulted_members_constructed(cm: CheckedModule, type_table: TypeTable) -> set[int]:
     """Return the node ids of the default-body members of the traits *cm* constructs."""
-    traits = type_table.traits_by_id()
-    return {
-        member.decl_node_id
+    owners = (
+        type_table.trait_declared_at(ref.owner_decl_node_id)
         for ref in (
             *cm.resolved.constructor_refs.values(),
             *cm.slot_constructor_refs.values(),
             *cm.selected_constructor_refs.values(),
         )
-        if ref.owner_decl_node_id in traits
-        for member in traits[ref.owner_decl_node_id].members
+    )
+    return {
+        member.decl_node_id
+        for owner in owners
+        if owner is not None
+        for member in owner.members
         if member.has_default_body
     }
 

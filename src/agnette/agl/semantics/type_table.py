@@ -72,6 +72,7 @@ diagnostic (agent output target, decoding target, parameter type).
 from __future__ import annotations
 
 import enum
+import string
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -235,8 +236,8 @@ class TraitDef:
     declaration's ``extends`` entries, resolved in the builder's second phase
     (the shell registered in the first carries none). ``members`` are the
     trait's own members, resolved by the function-signature pre-pass.
-    ``builtin`` is the host trait a ``builtin trait`` declaration is
-    (:func:`~agnette.agl.builtin_traits.builtin_trait_of`).
+    ``builtin`` is set on the seeded def of each :class:`BuiltinTrait`; a
+    ``builtin trait`` declaration binds to it (:class:`TraitBinding`).
     """
 
     name: str
@@ -265,6 +266,15 @@ class TraitDef:
             scope_path=self.scope_path,
             decl_id=self.decl_node_id,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class TraitBinding:
+    """A ``builtin trait`` declaration (*decl_id*, at name path *key*) bound to its seeded def."""
+
+    decl_id: DeclId
+    key: DeclKey
+    kind: BuiltinTrait
 
 
 @dataclass(frozen=True, slots=True)
@@ -736,8 +746,9 @@ class TypeTable:
         # (types and traits apart): a superseded declaration's position numbers its label.
         self._type_generations: dict[DeclKey, list[DeclId]] = {}
         self._trait_generations: dict[DeclKey, list[DeclId]] = {}
-        # The declaration of each builtin trait, by host trait.
-        self._builtin_trait_ids: dict[BuiltinTrait, DeclId] = {}
+        # Node id of a ``builtin trait`` declaration -> its name path and the host trait whose
+        # seeded def it is (:meth:`bind_builtin_trait`).
+        self._trait_bindings: dict[DeclId, TraitBinding] = {}
         # Instances by the identity of the trait they provide, then by their own.
         self._instances: dict[DeclId, dict[DeclId, InstanceDef]] = {}
         self._instances_by_decl: dict[DeclId, InstanceDef] = {}
@@ -837,7 +848,7 @@ class TypeTable:
         result._trait_generations = {
             key: ids.copy() for key, ids in self._trait_generations.items()
         }
-        result._builtin_trait_ids = self._builtin_trait_ids.copy()
+        result._trait_bindings = self._trait_bindings.copy()
         result._instances = {trait: found.copy() for trait, found in self._instances.items()}
         result._instances_by_decl = self._instances_by_decl.copy()
         result._replaced_instances = self._replaced_instances.copy()
@@ -1040,8 +1051,28 @@ class TypeTable:
             self._trait_generations.setdefault(trait.declaration_key, []).append(trait.decl_node_id)
         self._traits[trait.decl_node_id] = trait
         self._trait_name_index[trait.declaration_key] = trait.decl_node_id
-        if trait.builtin is not None:
-            self._builtin_trait_ids[trait.builtin] = trait.decl_node_id
+
+    def bind_builtin_trait(self, binding: TraitBinding) -> None:
+        """Make the ``builtin trait`` declaration of *binding* the seeded def of its host trait.
+
+        No second def is registered: the name path and the declaration id both resolve to the
+        reserved one (:meth:`trait_named`, :meth:`trait_declared_at`).
+        """
+        self._trait_bindings[binding.decl_id] = binding
+        self._trait_name_index[binding.key] = RESERVED_TRAIT_IDS[binding.kind]
+
+    def trait_declared_at(self, decl_id: DeclId) -> TraitDef | None:
+        """Return the trait a scope-resolved declaration id names, if it names one.
+
+        The one reader of declaration ids scope resolves; a handle's own ``decl_id`` is
+        already the trait's identity and indexes :meth:`traits_by_id`.
+        """
+        binding = self._trait_bindings.get(decl_id)
+        return self._traits.get(decl_id if binding is None else RESERVED_TRAIT_IDS[binding.kind])
+
+    def trait_bindings(self) -> tuple[TraitBinding, ...]:
+        """Return every bound ``builtin trait`` declaration."""
+        return tuple(self._trait_bindings.values())
 
     def rewind_trait_from(self, previous: TypeTable, key: DeclKey) -> None:
         """Undo the declaration of the trait *key*, giving its name path back to *previous*'s.
@@ -1106,27 +1137,12 @@ class TypeTable:
         return None if decl_id is None else self._traits[decl_id]
 
     def builtin_trait(self, kind: BuiltinTrait, type_args: tuple[Type, ...] = ()) -> TraitType:
-        """Return the builtin trait *kind* applied to *type_args*.
-
-        Resolves to the standard library's ``builtin trait`` declaration;
-        where none is loaded, to the trait's reserved identity.
-        """
-        decl_id = self._builtin_trait_ids.get(kind)
-        if decl_id is None:
-            return TraitType(
-                kind.value, type_args, RESERVED_ID, decl_id=RESERVED_TRAIT_IDS[kind.value]
-            )
-        return self._traits[decl_id].handle(type_args)
+        """Return the builtin trait *kind* applied to *type_args*."""
+        return self._traits[RESERVED_TRAIT_IDS[kind]].handle(type_args)
 
     def builtin_trait_kind(self, trait: TraitType) -> BuiltinTrait | None:
         """Return the builtin trait *trait* applies, ``None`` for a user trait."""
-        definition = self._traits.get(trait.decl_id)
-        if definition is None:
-            return next(
-                (kind for kind in BuiltinTrait if RESERVED_TRAIT_IDS[kind.value] == trait.decl_id),
-                None,
-            )
-        return definition.builtin
+        return self._traits[trait.decl_id].builtin
 
     def traits_by_id(self) -> Mapping[DeclId, TraitDef]:
         """Return every registered trait by identity, as a read-only view."""
@@ -1172,7 +1188,7 @@ class TypeTable:
 
     def member_owner_def(self, decl_id: DeclId) -> TypeDef | TraitDef:
         """Return the declaration of the member owner *decl_id*: a trait or a nominal type."""
-        trait = self._traits.get(decl_id)
+        trait = self.trait_declared_at(decl_id)
         return self._defs[decl_id] if trait is None else trait
 
     def declaration_by_id(self, decl_id: DeclId) -> TypeDef | TraitDef | None:
@@ -2841,7 +2857,7 @@ class TypeTable:
                 self._trait_generations.setdefault(trait.declaration_key, []).append(trait_id)
         self._traits.update(other._traits)
         self._trait_name_index.update(other._trait_name_index)
-        self._builtin_trait_ids.update(other._builtin_trait_ids)
+        self._trait_bindings.update(other._trait_bindings)
         for trait_id, found in other._instances.items():
             self._instances.setdefault(trait_id, {}).update(found)
         self._instances_by_decl.update(other._instances_by_decl)
@@ -3997,6 +4013,28 @@ class DeclarationNames:
     field_external_names: tuple[tuple[str, ExternalName], ...] = ()
 
 
+def _builtin_trait_def(kind: BuiltinTrait) -> TraitDef:
+    """Return the one definition of the builtin trait *kind*, at its reserved identity."""
+    params = tuple(string.ascii_uppercase[: kind.arity])
+    return TraitDef(
+        name=kind.value,
+        module_id=RESERVED_ID,
+        scope_path=(),
+        decl_node_id=RESERVED_TRAIT_IDS[kind],
+        type_params=params,
+        supertraits=tuple(
+            TraitType(
+                supertrait.value,
+                tuple(TypeVarType(param) for param in params),
+                RESERVED_ID,
+                decl_id=RESERVED_TRAIT_IDS[supertrait],
+            )
+            for supertrait in kind.supertraits
+        ),
+        builtin=kind,
+    )
+
+
 def create_seeded_type_table(
     names: Mapping[DeclId, DeclarationNames] = MappingProxyType({}),
 ) -> TypeTable:
@@ -4006,7 +4044,8 @@ def create_seeded_type_table(
     ``Agent``, ``OutputContract``, ``OutputContractOption``, ``AgentRequest``), the
     generic ``OPTION_TYPE_DEF`` and ``OPTIONAL_TYPE_DEF``, and
     ``BUILTIN_EXCEPTION_TYPE_DEFS`` (every
-    entry of ``semantics.types.BUILTIN_EXCEPTIONS``). A def whose reserved identity is in
+    entry of ``semantics.types.BUILTIN_EXCEPTIONS``), and one trait def per
+    :class:`BuiltinTrait`. A def whose reserved identity is in
     *names* carries those spellings: the loaded source declaration's, which is authoritative.
     """
 
@@ -4029,4 +4068,6 @@ def create_seeded_type_table(
     table.register(named(OPTIONAL_TYPE_DEF))
     for typedef in BUILTIN_EXCEPTION_TYPE_DEFS.values():
         table.register(typedef)
+    for kind in BuiltinTrait:
+        table.register_trait(_builtin_trait_def(kind))
     return table

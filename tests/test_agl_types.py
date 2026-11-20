@@ -24,7 +24,13 @@ import pytest
 
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId, NominalLabels
 from agnette.agl.semantics import types as types_module
-from agnette.agl.semantics.type_table import TraitDef, TypeDef, TypeTable, is_assignable_in
+from agnette.agl.semantics.type_table import (
+    TraitDef,
+    TypeDef,
+    TypeTable,
+    create_seeded_type_table,
+    is_assignable_in,
+)
 from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
@@ -62,7 +68,7 @@ from tests.agl.module_graph import resolve_and_check_inline_entry
 # Comparability tests below only exercise scalar/agent/unit/function/typevar
 # operands, whose eq_comparable arms never consult the TypeTable; an empty
 # table is a valid (unused) argument for those calls.
-_EMPTY_TABLE = TypeTable()
+_EMPTY_TABLE = create_seeded_type_table()
 
 
 @pytest.fixture
@@ -126,7 +132,7 @@ def test_inference_variable_scan_retention_is_bounded(inference_scans: list[Type
 
 
 def _member_assignability_table() -> tuple[TypeTable, RecordType, RecordType, RecordType, EnumType]:
-    table = TypeTable()
+    table = create_seeded_type_table()
     node = RecordType("Node", (TypeVarType("T"),), scope_path=("Tree",), decl_id=1)
     leaf = RecordType("Leaf", scope_path=("Tree",), decl_id=2)
     other = RecordType("Other", decl_id=3)
@@ -219,7 +225,7 @@ class TestMembershipAssignable:
         assert not is_assignable_in(table, tree_text, wide_int)
 
     def test_accepts_an_exception_subtype_as_its_base(self) -> None:
-        table = TypeTable()
+        table = create_seeded_type_table()
         base = ExceptionType("Base", decl_id=10)
         derived = ExceptionType("Derived", decl_id=11)
         table.register(TypeDef(kind="exception", name="Base", module_id=ENTRY_ID, decl_node_id=10))
@@ -282,7 +288,7 @@ class TestNominalWideningComparable:
         assert not eq_comparable(tree_int, wide_text, table)
 
     def test_exception_compares_with_an_ancestor_either_way(self) -> None:
-        table = TypeTable()
+        table = create_seeded_type_table()
         base = ExceptionType("Base", decl_id=10)
         derived = ExceptionType("Derived", decl_id=11)
         sibling = ExceptionType("Sibling", decl_id=12)
@@ -944,7 +950,7 @@ class TestInferenceVarType:
         from agnette.agl.semantics.analyses import compute_finite_closure, compute_uninhabited
         from agnette.agl.semantics.type_table import TypeDef
 
-        table = TypeTable()
+        table = create_seeded_type_table()
         table.register(
             TypeDef(
                 kind="record",
@@ -956,7 +962,7 @@ class TestInferenceVarType:
         )
         assert compute_uninhabited(table) == frozenset()
 
-        finite_table = TypeTable()
+        finite_table = create_seeded_type_table()
         finite_table.register(
             TypeDef(
                 kind="record",

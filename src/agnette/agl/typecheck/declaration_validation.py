@@ -348,7 +348,7 @@ class _Relatives:
     def _mates_of(self, owner_id: DeclId) -> tuple[DeclId, ...]:
         """The record or enum *owner_id*'s mates, indexed on first use; a trait has none."""
         mates = self._mates.get(owner_id)
-        if mates is None and owner_id in self._type_table.traits_by_id():
+        if mates is None and self._type_table.trait_declared_at(owner_id) is not None:
             return ()
         if mates is None:
             type_table = self._type_table

@@ -3957,6 +3957,22 @@ class TestBuiltinIdentityAcrossEntries:
         assert isinstance(result.value_type, RecordType)
         assert result.value_type.scope_path == ("B",)
 
+    def test_builtin_trait_redeclared_at_the_same_scoped_path_still_solves_constraints(
+        self,
+    ) -> None:
+        """A later entry's ``builtin trait`` at the same scoped path binds to the one
+        reserved ``Decodable`` def, so constraints naming it keep solving."""
+        s = open_session(default_stdlib=False)
+        trait = "scope A\n  builtin trait Decodable[A]\nend A\n"
+        assert s.eval_entry(trait).ok
+        assert s.eval_entry("def f[T]{A::Decodable[T]}(x: T) -> T = x").ok
+        assert s.eval_entry(trait).ok
+
+        result = s.eval_entry("f(1)")
+
+        assert result.ok, result.diagnostics
+        assert result.value == IntValue(1)
+
     def test_unpromoted_builtin_exception_declaration_does_not_type_a_later_catch_clause(
         self,
     ) -> None:

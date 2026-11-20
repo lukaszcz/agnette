@@ -11,8 +11,8 @@ carry.
 
 It also fixes :data:`NO_DECL_ID`, the value a handle carries when no
 declaration identity is attached to it at all, and the identities of the
-builtin traits (``Eq``, ``Hashable``, ``Decodable``) a session without the
-standard library declares nowhere. The ranges are disjoint by construction: an
+builtin traits (``Eq``, ``Hashable``, ``Decodable``), which every table seeds
+with one definition each. The ranges are disjoint by construction: an
 AST node id is non-negative, ``NO_DECL_ID`` is ``-1``, every reserved nominal
 identity is ``-2`` or below, and the reserved trait identities sit below both
 nominal ranges (including :data:`RESERVED_ENUM_MEMBER_IDS`).
@@ -40,6 +40,8 @@ from __future__ import annotations
 
 import types
 from collections.abc import Mapping
+
+from agnette.agl.builtin_traits import BuiltinTrait
 
 __all__ = [
     "AGENT_SANDBOX_MEMBERS",
@@ -159,12 +161,10 @@ RESERVED_ENUM_MEMBER_IDS: Mapping[tuple[str, str], int] = types.MappingProxyType
     }
 )
 
-#: Declaration identities of the builtin traits where the standard library
-#: declares none, keyed by bare trait name (mirrors
-#: ``builtin_traits.BuiltinTrait``). Below every nominal and enum-member
-#: identity above.
-RESERVED_TRAIT_IDS: Mapping[str, int] = types.MappingProxyType(
-    {name: -3000 - index for index, name in enumerate(("Eq", "Hashable", "Decodable"))}
+#: Declaration identity of each builtin trait's one ``TraitDef``, in enum order.
+#: Below every nominal and enum-member identity above.
+RESERVED_TRAIT_IDS: Mapping[BuiltinTrait, int] = types.MappingProxyType(
+    {kind: -3000 - index for index, kind in enumerate(BuiltinTrait)}
 )
 
 

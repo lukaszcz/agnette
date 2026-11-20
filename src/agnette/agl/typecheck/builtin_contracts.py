@@ -21,7 +21,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import cast
 
-from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import (
     require_reserved_enum_member_id,
     require_reserved_nominal_id,
@@ -64,21 +63,6 @@ class BuiltinMemberContract:
     mutable_fields: frozenset[str]
     field_kinds: tuple[ParamZone, ...]
     field_has_default: tuple[bool, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class BuiltinTraitContract:
-    """The shape a ``builtin trait`` declaration must have: arity and supertraits."""
-
-    arity: int
-    supertraits: frozenset[BuiltinTrait]
-
-
-BUILTIN_TRAIT_CONTRACTS: Mapping[BuiltinTrait, BuiltinTraitContract] = {
-    BuiltinTrait.EQ: BuiltinTraitContract(1, frozenset()),
-    BuiltinTrait.HASHABLE: BuiltinTraitContract(1, frozenset({BuiltinTrait.EQ})),
-    BuiltinTrait.DECODABLE: BuiltinTraitContract(1, frozenset()),
-}
 
 
 @dataclass(frozen=True, slots=True)

@@ -77,7 +77,7 @@ class TestReservedNominalCatalog:
     def test_trait_ids_cover_each_builtin_trait_and_are_disjoint_from_every_other_identity(
         self,
     ) -> None:
-        assert set(RESERVED_TRAIT_IDS) == {kind.value for kind in BuiltinTrait}
+        assert list(RESERVED_TRAIT_IDS) == list(BuiltinTrait)
         trait_ids = list(RESERVED_TRAIT_IDS.values())
         taken = {
             NO_DECL_ID,

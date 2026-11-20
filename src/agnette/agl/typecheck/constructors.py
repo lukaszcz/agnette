@@ -101,7 +101,7 @@ def constructed_template(env: TypeEnvironment, ctor_ref: ConstructorRef) -> Type
     """
     declaration = env.type_table.get_by_id(
         ctor_ref.owner_decl_node_id
-    ) or env.type_table.traits_by_id().get(ctor_ref.owner_decl_node_id)
+    ) or env.type_table.trait_declared_at(ctor_ref.owner_decl_node_id)
     if declaration is not None:
         return TypeTemplate(
             declaration.generic_handle(),

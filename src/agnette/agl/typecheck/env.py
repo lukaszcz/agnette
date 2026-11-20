@@ -62,6 +62,7 @@ from agnette.agl.semantics.type_table import (
     InstanceDef,
     MethodDef,
     NominalOwner,
+    TraitBinding,
     TraitDef,
     TraitMember,
     TypeDef,
@@ -507,10 +508,11 @@ class ModuleTypeInterface(_Record):
     aliases: Mapping[DeclKey, GenericAliasDef]
     definitions: tuple[TypeDef, ...]
     traits: tuple[TraitDef, ...]
+    trait_bindings: tuple[TraitBinding, ...]
     instances: tuple[InstanceDef, ...]
 
 
-_UNMATERIALIZED_INTERFACE = ModuleTypeInterface(Map(), Map(), Map(), (), (), ())
+_UNMATERIALIZED_INTERFACE = ModuleTypeInterface(Map(), Map(), Map(), (), (), (), ())
 
 
 # ---------------------------------------------------------------------------
@@ -982,6 +984,16 @@ class TraitFact(EnvironmentFact):
 
 @_pickles_by_name
 @dataclass(frozen=True, slots=True)
+class TraitBindingFact(EnvironmentFact):
+    """Journaled :meth:`TypeEnvironment.bind_builtin_trait` call."""
+
+    _MUTATOR = "bind_builtin_trait"
+
+    binding: TraitBinding
+
+
+@_pickles_by_name
+@dataclass(frozen=True, slots=True)
 class InstanceFact(EnvironmentFact):
     """Journaled :meth:`TypeEnvironment.register_instance` call."""
 
@@ -1251,6 +1263,11 @@ class TypeEnvironment:
                 trait for trait in self._type_table.traits() if trait.module_id == self._module_id
             ),
             tuple(
+                binding
+                for binding in self._type_table.trait_bindings()
+                if binding.key[0] == self._module_id
+            ),
+            tuple(
                 instance
                 for instance in self._type_table.instances()
                 if instance.module_id == self._module_id
@@ -1277,6 +1294,12 @@ class TypeEnvironment:
             self._type_table.register_method(receiver, method)
         if self._journaling:
             self._journal.append(MethodHeaderFact(receiver=receiver, method=method))
+
+    def bind_builtin_trait(self, binding: TraitBinding) -> None:
+        """Publish a ``builtin trait`` declaration as its host trait's seeded def, journaled."""
+        self._type_table.bind_builtin_trait(binding)
+        if self._journaling:
+            self._journal.append(TraitBindingFact(binding=binding))
 
     def register_trait(self, trait: TraitDef) -> None:
         """Publish a trait declaration in the shared table, journaled.

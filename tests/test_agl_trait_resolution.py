@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.artifact_cache import retained_module_headers, retained_module_sources
 from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.ir.reserved_nominals import RESERVED_TRAIT_IDS
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.semantics.traits import (
@@ -27,9 +29,11 @@ from agnette.agl.semantics.traits import (
     supertrait_cycle,
 )
 from agnette.agl.semantics.type_table import (
+    TraitBinding,
     TraitDef,
     TypeTable,
     cast_classification,
+    create_seeded_type_table,
     is_json_convertible,
     no_type_var_satisfies,
     satisfies,
@@ -45,8 +49,10 @@ from agnette.agl.semantics.types import (
     replace_type_children,
     type_children,
 )
+from agnette.agl.syntax.nodes import static_trait_items
+from agnette.agl.typecheck.env import TraitFact
 from agnette.agl.typecheck.program import check_program
-from tests.agl.ir_harness import make_graph_from_files
+from tests.agl.ir_harness import make_file_graph_from_files, make_graph_from_files
 
 T = TypeVarType("T")
 _NEXT_ID = iter(range(5000, 6000))
@@ -56,7 +62,6 @@ def _declare(
     table: TypeTable,
     name: str,
     *supertraits: tuple[str, ...],
-    builtin: BuiltinTrait | None = None,
 ) -> TraitDef:
     """Register ``trait name[A] extends s[A]...`` (each supertrait named by its name)."""
     definition = TraitDef(
@@ -68,7 +73,6 @@ def _declare(
         supertraits=tuple(
             _by_name(table, parent).handle((TypeVarType("A"),)) for (parent,) in supertraits
         ),
-        builtin=builtin,
     )
     table.register_trait(definition)
     return definition
@@ -93,7 +97,7 @@ def _spec(table: TypeTable, name: str, argument: TypeVarType = T) -> ConstraintS
 @pytest.fixture
 def table() -> TypeTable:
     """``Base``; ``Left``/``Right`` extend it; ``Top`` extends both; ``Chain`` extends ``Left``."""
-    table = TypeTable()
+    table = create_seeded_type_table()
     _declare(table, "Base")
     _declare(table, "Left", ("Base",))
     _declare(table, "Right", ("Base",))
@@ -144,16 +148,6 @@ class TestGivens:
         (_, base) = givens_of([_spec(table, "Mid", TypeVarType("K"))], table).entries
 
         assert base.trait.type_args == (TypeVarType("K"),)
-
-    def test_a_builtin_trait_resolves_to_its_declaration_once_declared(self) -> None:
-        table = TypeTable()
-        fallback = table.builtin_trait(BuiltinTrait.EQ, (T,))
-        declared = _declare(table, "Eq", builtin=BuiltinTrait.EQ)
-
-        assert table.builtin_trait(BuiltinTrait.EQ, (T,)) == declared.handle((T,))
-        assert table.builtin_trait_kind(declared.handle((T,))) is BuiltinTrait.EQ
-        assert table.builtin_trait_kind(fallback) is BuiltinTrait.EQ
-        assert fallback.decl_id != declared.decl_node_id
 
 
 class TestEntailment:
@@ -217,7 +211,7 @@ class TestGoalResolution:
         )
 
     def test_a_structural_trait_is_derived_from_the_type(self) -> None:
-        table = TypeTable()
+        table = create_seeded_type_table()
         eq_of_ints = table.builtin_trait(BuiltinTrait.EQ, (ArrayType(IntType()),))
         eq_of_vars = table.builtin_trait(BuiltinTrait.EQ, (ArrayType(T),))
 
@@ -226,7 +220,7 @@ class TestGoalResolution:
 
     def test_a_structural_goal_over_an_unsolved_element_is_unknown(self) -> None:
         """Unknown arguments are reported before any derivation."""
-        table = TypeTable()
+        table = create_seeded_type_table()
         goal = table.builtin_trait(BuiltinTrait.EQ, (ArrayType(InferenceVarType()),))
 
         assert _failure(solve_goal(goal, table, NO_GIVENS)) is GoalFailure.UNKNOWN
@@ -243,20 +237,20 @@ class TestGoalResolution:
         assert not goal_may_hold(_by_name(table, "Base").handle((T,)), table, diamond)
 
     def test_hashable_given_solves_eq_through_its_supertrait(self) -> None:
-        table = TypeTable()
-        _declare(table, "Eq", builtin=BuiltinTrait.EQ)
-        _declare(table, "Hashable", ("Eq",), builtin=BuiltinTrait.HASHABLE)
-        givens = givens_of([_spec(table, "Hashable")], table)
+        table = create_seeded_type_table()
+        givens = givens_of(
+            [ConstraintSpec(table.builtin_trait(BuiltinTrait.HASHABLE, (T,)))], table
+        )
         eq_goal = table.builtin_trait(BuiltinTrait.EQ, (T,))
 
         assert isinstance(solve_goal(eq_goal, table, givens), Solved)
         assert _failure(solve_goal(eq_goal, table, NO_GIVENS)) is GoalFailure.UNSATISFIED
 
     def test_a_given_grants_a_nested_type_variable_by_the_rule_of_a_bare_one(self) -> None:
-        table = TypeTable()
-        _declare(table, "Eq", builtin=BuiltinTrait.EQ)
-        _declare(table, "Hashable", ("Eq",), builtin=BuiltinTrait.HASHABLE)
-        givens = givens_of([_spec(table, "Hashable")], table)
+        table = create_seeded_type_table()
+        givens = givens_of(
+            [ConstraintSpec(table.builtin_trait(BuiltinTrait.HASHABLE, (T,)))], table
+        )
 
         for argument in (T, ArrayType(T), ArrayType(ArrayType(T))):
             goal = table.builtin_trait(BuiltinTrait.EQ, (argument,))
@@ -268,10 +262,12 @@ class TestGoalResolution:
         self,
     ) -> None:
         """Builtin evidence is determined by the type, so a diamond is no ambiguity."""
-        table = TypeTable()
-        _declare(table, "Eq", builtin=BuiltinTrait.EQ)
-        _declare(table, "L", ("Eq",))
-        _declare(table, "R", ("Eq",))
+        table = create_seeded_type_table()
+        eq = table.builtin_trait(BuiltinTrait.EQ, (TypeVarType("A"),))
+        for name in ("L", "R"):
+            table.register_trait(
+                TraitDef(name, ENTRY_ID, (), next(_NEXT_ID), ("A",), supertraits=(eq,))
+            )
         givens = givens_of([_spec(table, "L"), _spec(table, "R")], table)
 
         for argument in (T, ArrayType(T)):
@@ -290,10 +286,11 @@ class TestGoalResolution:
             is GoalFailure.AMBIGUOUS
         )
 
-    def test_a_builtin_given_in_a_declared_table_solves_a_host_goal(self) -> None:
-        table = TypeTable()
-        _declare(table, "Decodable", builtin=BuiltinTrait.DECODABLE)
-        givens = givens_of([_spec(table, "Decodable")], table)
+    def test_a_builtin_given_solves_a_host_goal(self) -> None:
+        table = create_seeded_type_table()
+        givens = givens_of(
+            [ConstraintSpec(table.builtin_trait(BuiltinTrait.DECODABLE, (T,)))], table
+        )
 
         assert isinstance(
             solve_goal(table.builtin_trait(BuiltinTrait.DECODABLE, (T,)), table, givens), Solved
@@ -328,34 +325,110 @@ class TestFixingTypeVars:
 
 
 class TestBuiltinIdentity:
-    def test_a_builtin_trait_is_the_declaration_the_table_indexes(self) -> None:
-        table = TypeTable()
-        eq = _declare(table, "Eq", builtin=BuiltinTrait.EQ)
+    @pytest.mark.parametrize("kind", list(BuiltinTrait))
+    def test_a_seeded_table_has_one_def_per_builtin_trait_at_its_reserved_id(
+        self, kind: BuiltinTrait
+    ) -> None:
+        table = create_seeded_type_table()
+        reserved = RESERVED_TRAIT_IDS[kind]
+        goal = table.builtin_trait(kind, (T,))
 
-        assert table.builtin_trait(BuiltinTrait.EQ, (T,)) == eq.handle((T,))
-        assert table.builtin_trait_kind(eq.handle((IntType(),))) is BuiltinTrait.EQ
+        assert goal.decl_id == reserved
+        assert table.traits_by_id()[reserved].builtin is kind
+        assert table.builtin_trait_kind(goal) is kind
+        assert sum(trait.builtin is kind for trait in table.traits()) == 1
+        assert table.traits_by_id()[reserved] in table.current_traits()
 
-    def test_a_table_without_the_declaration_falls_back_to_a_reserved_identity(self) -> None:
-        table = TypeTable()
-        goals = {kind: table.builtin_trait(kind, (T,)) for kind in BuiltinTrait}
+    def test_the_reserved_defs_carry_the_contract_supertraits_without_std(self) -> None:
+        table = create_seeded_type_table()
+        hashable = table.builtin_trait(BuiltinTrait.HASHABLE, (T,))
+        eq = table.builtin_trait(BuiltinTrait.EQ, (T,))
 
-        assert len({goal.decl_id for goal in goals.values()}) == len(BuiltinTrait)
-        for kind, goal in goals.items():
-            assert table.builtin_trait_kind(goal) is kind
+        (supertrait,) = table.traits_by_id()[hashable.decl_id].supertraits
+        assert supertrait.decl_id == eq.decl_id
+        assert [given.trait for given in givens_of([ConstraintSpec(hashable)], table).entries] == [
+            hashable,
+            eq,
+        ]
 
     def test_a_user_trait_is_no_builtin_trait(self, table: TypeTable) -> None:
         assert table.builtin_trait_kind(_by_name(table, "Left").handle((T,))) is None
 
-    def test_the_index_survives_forks_and_merges(self) -> None:
-        table = TypeTable()
+    def test_the_defs_survive_forks_and_merges(self) -> None:
+        table = create_seeded_type_table()
         fork = table.fork()
-        eq = _declare(fork, "Eq", builtin=BuiltinTrait.EQ)
-        assert table.builtin_trait(BuiltinTrait.EQ).decl_id != eq.decl_node_id
+        eq = table.builtin_trait(BuiltinTrait.EQ)
 
-        table.merge_from(fork)
+        assert fork.builtin_trait(BuiltinTrait.EQ) == eq
+        merged = create_seeded_type_table()
+        merged.merge_from(fork)
+        assert merged.builtin_trait_kind(eq) is BuiltinTrait.EQ
 
-        assert table.builtin_trait(BuiltinTrait.EQ) == eq.handle()
-        assert table.fork().builtin_trait(BuiltinTrait.EQ) == eq.handle()
+    def test_a_declaration_binds_to_the_reserved_def_and_the_binding_travels(self) -> None:
+        table = create_seeded_type_table()
+        key = (ENTRY_ID, ("Kit",), "Eq")
+        table.bind_builtin_trait(TraitBinding(7001, key, BuiltinTrait.EQ))
+        reserved = RESERVED_TRAIT_IDS[BuiltinTrait.EQ]
+
+        assert table.trait_declared_at(7001) is table.traits_by_id()[reserved]
+        assert table.trait_named(key) is table.traits_by_id()[reserved]
+        for copy in (table.fork(), _merged(table)):
+            assert copy.trait_declared_at(7001) is copy.traits_by_id()[reserved]
+            assert copy.trait_named(key) is copy.traits_by_id()[reserved]
+
+    def test_a_rewound_binding_gives_the_name_path_back(self) -> None:
+        previous = create_seeded_type_table()
+        table = previous.fork()
+        key = (ENTRY_ID, ("Kit",), "Eq")
+        table.bind_builtin_trait(TraitBinding(7001, key, BuiltinTrait.EQ))
+
+        table.rewind_trait_from(previous, key)
+
+        assert table.trait_named(key) is None
+
+
+def _merged(source: TypeTable) -> TypeTable:
+    merged = create_seeded_type_table()
+    merged.merge_from(source)
+    return merged
+
+
+class TestStdlibBuiltinIdentity:
+    @pytest.mark.parametrize("kind", list(BuiltinTrait))
+    def test_the_stdlib_declaration_is_the_reserved_def(
+        self, tmp_path: Path, kind: BuiltinTrait
+    ) -> None:
+        checked = check_program(resolve_program(make_graph_from_files(tmp_path, {"entry": "()"})))
+        table = checked.modules[checked.entry_id].type_env.type_table
+
+        reserved = RESERVED_TRAIT_IDS[kind]
+        declarations = [
+            trait
+            for module_id, module in checked.modules.items()
+            if module_id.is_standard_library
+            for trait in static_trait_items(module.resolved.program.body.items)
+            if trait.is_builtin and trait.name == kind.value
+        ]
+
+        assert len(declarations) == 1
+        resolved = table.trait_declared_at(declarations[0].node_id)
+        assert resolved is not None
+        assert resolved.decl_node_id == reserved
+        assert sum(trait.builtin is kind for trait in table.traits()) == 1
+
+    def test_no_declaration_journals_a_registration_of_a_reserved_def(self, tmp_path: Path) -> None:
+        graph = make_file_graph_from_files(tmp_path, {"entry": "program def main() -> unit = ()\n"})
+        check_program(resolve_program(graph))
+
+        headers = retained_module_headers(retained_module_sources(graph))
+
+        journaled = [
+            fact.trait.decl_node_id
+            for facts in headers.values()
+            for fact in facts.entries
+            if isinstance(fact, TraitFact)
+        ]
+        assert not set(journaled) & set(RESERVED_TRAIT_IDS.values())
 
 
 class TestCrossModuleTraitShells:

@@ -29,7 +29,7 @@ from agnette.agl.semantics.traits import (
     givens_of,
     solve_goal,
 )
-from agnette.agl.semantics.type_table import TraitDef, TypeTable
+from agnette.agl.semantics.type_table import TypeTable, create_seeded_type_table
 from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
@@ -53,26 +53,7 @@ U = TypeVarType("U")
 
 def _table() -> TypeTable:
     """A table declaring the three builtin traits."""
-    table = TypeTable()
-    for index, (name, kind) in enumerate(
-        (
-            ("Eq", BuiltinTrait.EQ),
-            ("Hashable", BuiltinTrait.HASHABLE),
-            ("Decodable", BuiltinTrait.DECODABLE),
-        )
-    ):
-        table.register_trait(
-            TraitDef(
-                name=name,
-                module_id=ENTRY_ID,
-                scope_path=(),
-                decl_node_id=9000 + index,
-                type_params=("A",),
-                supertraits=(),
-                builtin=kind,
-            )
-        )
-    return table
+    return create_seeded_type_table()
 
 
 def _bound(table: TypeTable, *variables: TypeVarType) -> list[ConstraintSpec]:

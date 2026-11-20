@@ -115,8 +115,8 @@ NO_GIVENS = Givens(())
 
 def _supertraits(trait: TraitType, table: TypeTable) -> tuple[TraitType, ...]:
     """Return the direct supertraits of *trait*, instantiated at its arguments."""
-    definition = table.traits_by_id().get(trait.decl_id)
-    if definition is None or not definition.supertraits:
+    definition = table.traits_by_id()[trait.decl_id]
+    if not definition.supertraits:
         return ()
     subst: Mapping[str, Type] = dict(zip(definition.type_params, trait.type_args, strict=True))
     return tuple(substitute(super_trait, subst) for super_trait in definition.supertraits)

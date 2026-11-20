@@ -85,7 +85,6 @@ from agnette.agl.typecheck.program import check_program
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import (
     builtin_traits_table,
-    declare_builtin_traits,
     enum_typedef,
     eq_comparable,
     register_typedef,
@@ -2870,7 +2869,7 @@ class TestReplSeeding:
 
 class TestComparableTypesTableAware:
     def test_record_with_only_scalar_fields_comparable(self) -> None:
-        table = TypeTable()
+        table = create_seeded_type_table()
         table.register(
             TypeDef(
                 kind="record",
@@ -2884,7 +2883,7 @@ class TestComparableTypesTableAware:
         assert eq_comparable(handle, handle, table) is True
 
     def test_generic_enum_function_variant_via_instantiation_not_comparable(self) -> None:
-        table = TypeTable()
+        table = create_seeded_type_table()
         register_typedef(
             table,
             enum_typedef(
@@ -2909,7 +2908,7 @@ class TestComparableTypesTableAware:
         # Nested depth: the record field itself is an array, whose element type
         # is the type parameter — instantiating with unit makes the array of
         # unit values transitively non-comparable.
-        table = TypeTable()
+        table = create_seeded_type_table()
         table.register(
             TypeDef(
                 kind="record",
@@ -2926,7 +2925,7 @@ class TestComparableTypesTableAware:
         assert eq_comparable(handle, handle, table) is False
 
     def test_exception_with_function_field_not_comparable(self) -> None:
-        table = TypeTable()
+        table = create_seeded_type_table()
         handler_type = FunctionType(params=(), result=IntType())
         table.register(
             TypeDef(
@@ -2941,7 +2940,7 @@ class TestComparableTypesTableAware:
         assert eq_comparable(exc, exc, table) is False
 
     def test_exception_with_only_scalar_fields_comparable(self) -> None:
-        table = TypeTable()
+        table = create_seeded_type_table()
         table.register(
             TypeDef(
                 kind="exception",
@@ -2957,7 +2956,7 @@ class TestComparableTypesTableAware:
     def test_record_containing_exception_with_function_field_not_comparable(self) -> None:
         # A record field of exception type walks that exception's flattened
         # fields via the table, even though the record itself is table-resolved.
-        table = TypeTable()
+        table = create_seeded_type_table()
         handler_type = FunctionType(params=(), result=IntType())
         table.register(
             TypeDef(
@@ -2986,7 +2985,7 @@ class TestComparableTypesTableAware:
         # field is a bare reference to X (not through an exception, unlike
         # the test above) — Y must inherit X's flag via the already-computed
         # fixpoint fact, not by re-walking X's own fields.
-        table = TypeTable()
+        table = create_seeded_type_table()
         fn_type = FunctionType(params=(), result=IntType())
         table.register(
             TypeDef(
@@ -3014,7 +3013,7 @@ class TestComparableTypesTableAware:
         # equality — only for inhabitation): the non-data-reachability fixpoint
         # must terminate on a cycle instead of recursing through the same
         # declaration's fields forever.
-        table = TypeTable()
+        table = create_seeded_type_table()
         register_typedef(
             table,
             enum_typedef(
@@ -3037,7 +3036,7 @@ class TestComparableTypesTableAware:
         # Same recursive shape as above, but one variant carries a function
         # field: the whole recursive type is non-comparable, exactly as a
         # non-recursive type containing a function field would be.
-        table = TypeTable()
+        table = create_seeded_type_table()
         handler_type = FunctionType(params=(), result=IntType())
         register_typedef(
             table,
@@ -3061,7 +3060,7 @@ class TestComparableTypesTableAware:
         # A/B are mutually recursive through an array guard (inhabited) and
         # contain only scalar fields otherwise: both must be comparable, and
         # the fixpoint must not infinite-loop walking A -> B -> A -> ...
-        table = TypeTable()
+        table = create_seeded_type_table()
         table.register(
             TypeDef(
                 kind="record",
@@ -3879,7 +3878,7 @@ class TestHashableImpliesEq:
 
     @staticmethod
     def _table() -> TypeTable:
-        table = TypeTable()
+        table = create_seeded_type_table()
         table.register(
             TypeDef(
                 kind="record",
@@ -3959,7 +3958,7 @@ class TestHashableImpliesEq:
         ],
     )
     def test_hashable_implies_eq(self, typ: Type, held: dict[str, BuiltinTrait]) -> None:
-        table = declare_builtin_traits(self._table())
+        table = self._table()
         givens = type_var_givens(table, held)
 
         def holds(kind: BuiltinTrait) -> bool:

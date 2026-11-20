@@ -21,8 +21,9 @@ from unittest.mock import patch
 import pytest
 
 from agnette.agl import artifact_serialization
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ENTRY_ID
-from agnette.agl.semantics.type_table import InstanceDef, MethodDef, TraitDef
+from agnette.agl.semantics.type_table import InstanceDef, MethodDef, TraitBinding, TraitDef
 from agnette.agl.semantics.types import (
     EnumType,
     FunctionType,
@@ -279,6 +280,17 @@ def _query_register_trait(env: TypeEnvironment) -> object:
     return env.type_table.traits_by_id().get(912)
 
 
+_EQ_BINDING = TraitBinding(913, (ENTRY_ID, ("Kit",), "Eq"), BuiltinTrait.EQ)
+
+
+def _record_bind_builtin_trait(env: TypeEnvironment) -> None:
+    env.bind_builtin_trait(_EQ_BINDING)
+
+
+def _query_bind_builtin_trait(env: TypeEnvironment) -> object:
+    return env.type_table.trait_declared_at(913), env.type_table.trait_named(_EQ_BINDING.key)
+
+
 def _record_register_instance(env: TypeEnvironment) -> None:
     env.register_instance(_SHOW_INT_INSTANCE)
 
@@ -330,6 +342,7 @@ _SCENARIOS: tuple[_Scenario, ...] = (
     _Scenario("freeze_alias", _record_freeze_alias, _query_freeze_alias, setup=_setup_freeze_alias),
     _Scenario("register_method_def", _record_register_method_def, _query_register_method_def),
     _Scenario("register_trait", _record_register_trait, _query_register_trait),
+    _Scenario("bind_builtin_trait", _record_bind_builtin_trait, _query_bind_builtin_trait),
     _Scenario("register_instance", _record_register_instance, _query_register_instance),
     _Scenario(
         "register_method_def_builtin",

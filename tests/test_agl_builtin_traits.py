@@ -75,6 +75,14 @@ class TestBuiltinTraitShape:
         with pytest.raises(AglTypeError):
             _check("builtin trait Hashable[A]\n()\n")
 
+    def test_extra_type_parameter_is_rejected(self) -> None:
+        with pytest.raises(AglTypeError):
+            _check("builtin trait Eq[A, B]\n()\n")
+
+    def test_extra_supertrait_is_rejected(self) -> None:
+        with pytest.raises(AglTypeError):
+            _check("builtin trait Eq[A]\nbuiltin trait Decodable[A] extends Eq[A]\n()\n")
+
     def test_builtin_trait_named_like_no_host_trait_is_rejected(self) -> None:
         with pytest.raises(AglTypeError):
             _check("builtin trait Mystery[A]\n()\n")

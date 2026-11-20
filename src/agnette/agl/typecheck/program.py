@@ -530,6 +530,8 @@ def _build_program_type_table(
             type_table.register(definition)
         for trait in interface.traits:
             type_table.register_trait(trait)
+        for binding in interface.trait_bindings:
+            type_table.bind_builtin_trait(binding)
         for instance in interface.instances:
             type_table.register_instance(instance)
 

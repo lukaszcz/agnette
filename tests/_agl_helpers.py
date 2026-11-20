@@ -117,7 +117,6 @@ from agnette.agl.semantics.traits import (
 )
 from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_MEMBER_TYPE_DEFS,
-    TraitDef,
     TypeDef,
     TypeTable,
     TypeVarSatisfies,
@@ -190,26 +189,9 @@ def type_var_bounds(bounds: Mapping[str, frozenset[BuiltinTrait]]) -> TypeVarSat
     return lambda name, kind: kind in bounds.get(name, frozenset())
 
 
-def declare_builtin_traits(table: TypeTable) -> TypeTable:
-    """Declare the builtin ``Eq`` and ``Hashable`` (extending ``Eq``) in *table*; return it."""
-    eq = TraitDef("Eq", ENTRY_ID, (), next(_decl_ids), ("A",), builtin=BuiltinTrait.EQ)
-    hashable = TraitDef(
-        "Hashable",
-        ENTRY_ID,
-        (),
-        next(_decl_ids),
-        ("A",),
-        supertraits=(eq.handle((TypeVarType("A"),)),),
-        builtin=BuiltinTrait.HASHABLE,
-    )
-    table.register_trait(eq)
-    table.register_trait(hashable)
-    return table
-
-
 def builtin_traits_table(*typedefs: TypeDef) -> TypeTable:
-    """A table declaring the builtin traits (see :func:`declare_builtin_traits`) and *typedefs*."""
-    table = declare_builtin_traits(TypeTable())
+    """A seeded table (its builtin traits included) with *typedefs* registered."""
+    table = create_seeded_type_table()
     for typedef in typedefs:
         register_typedef(table, typedef)
     return table

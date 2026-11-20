@@ -62,6 +62,7 @@ from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
 from agnette.agl.semantics.traits import supertrait_cycle
 from agnette.agl.semantics.type_table import (
     DeclId,
+    TraitBinding,
     TraitDef,
     TypeDef,
     TypeTable,
@@ -106,7 +107,6 @@ from agnette.agl.typecheck.builtin_contracts import (
     BUILTIN_ENUM_CONTRACTS,
     BUILTIN_EXCEPTION_CONTRACTS,
     BUILTIN_RECORD_CONTRACTS,
-    BUILTIN_TRAIT_CONTRACTS,
     BuiltinTypeContract,
     contract_for_typedef,
 )
@@ -370,9 +370,15 @@ class _TypeBuilder:
         self._validate_builtin_traits(program)
         for trait in static_trait_items(program.body.items):
             scope_path = scope_names(trait.scope_path)
-            registered = self._env.type_table.trait_named((self._module_id, scope_path, trait.name))
-            if registered is not None and registered.decl_node_id == trait.node_id:
+            key = (self._module_id, scope_path, trait.name)
+            table = self._env.type_table
+            registered = table.trait_named(key)
+            declared = table.trait_declared_at(trait.node_id)
+            if registered is not None and registered is declared:
                 # Collecting again keeps the supertraits and members already resolved.
+                continue
+            if (kind := builtin_trait_of(trait)) is not None:
+                self._env.bind_builtin_trait(TraitBinding(trait.node_id, key, kind))
                 continue
             self._env.register_trait(
                 TraitDef(
@@ -381,7 +387,6 @@ class _TypeBuilder:
                     scope_path=scope_path,
                     decl_node_id=trait.node_id,
                     type_params=trait.type_params,
-                    builtin=builtin_trait_of(trait),
                 )
             )
         for item in self._static_type_items(program.body.items):
@@ -451,8 +456,12 @@ class _TypeBuilder:
         """Resolve *item*'s ``extends`` entries into its registered trait's supertraits.
 
         Every trait shell is registered in phase 1, so an entry resolves to
-        its trait whatever module declares it and in whatever order.
+        its trait whatever module declares it and in whatever order. A
+        ``builtin trait`` is its host trait's seeded def, whose supertraits are
+        already set.
         """
+        if builtin_trait_of(item) is not None:
+            return
         shell = self._env.type_table.trait_named(
             (self._module_id, scope_names(item.scope_path), item.name)
         )
@@ -471,9 +480,9 @@ class _TypeBuilder:
     def _validate_builtin_traits(self, program: Program) -> None:
         """Reject a ``builtin trait`` that is no host trait, or whose shape differs.
 
-        The shape is the host contract (``BUILTIN_TRAIT_CONTRACTS``): its
-        arity, and ``extends`` entries that *resolve* to exactly its
-        supertraits, however they are spelled.
+        The shape is the host trait's, which its seeded def is built from: its
+        arity, and ``extends`` entries that *resolve* to exactly its supertraits,
+        however they are spelled.
         """
         for item in static_trait_items(program.body.items):
             if not item.is_builtin:
@@ -481,12 +490,13 @@ class _TypeBuilder:
             known = builtin_trait_of(item)
             if known is None:
                 raise AglTypeError(f"Unknown builtin trait '{item.name}'.", span=item.span)
-            contract = BUILTIN_TRAIT_CONTRACTS[known]
+            expected = set(known.supertraits)
             supertraits = [self._env.selected_builtin_trait(entry) for entry in item.extends]
-            if len(item.type_params) != contract.arity or set(supertraits) != contract.supertraits:
+            if len(item.type_params) != known.arity or set(supertraits) != expected:
                 raise AglTypeError(
-                    f"Builtin trait '{item.name}' must have {contract.arity} type parameter(s) "
-                    f"and extend {sorted(t.value for t in contract.supertraits) or 'nothing'}.",
+                    f"Builtin trait '{item.name}' must have {known.arity} "
+                    f"type parameter(s) and extend "
+                    f"{sorted(kind.value for kind in expected) or 'nothing'}.",
                     span=item.span,
                 )
 

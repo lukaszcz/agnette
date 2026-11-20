@@ -47,6 +47,7 @@ from agnette.agl.semantics.type_table import (
     MethodDef,
     TypeDef,
     TypeTable,
+    create_seeded_type_table,
 )
 from agnette.agl.semantics.types import (
     BUILTIN_EXCEPTION_NAMES,
@@ -362,13 +363,13 @@ def _table_for(*typedefs: TypeDef) -> TypeTable:
     for ad hoc types constructed directly in these tests, rather than through
     a real program's type builder — handles carry no shape data of their own.
     """
-    table = TypeTable()
+    table = create_seeded_type_table()
     for typedef in typedefs:
         register_typedef(table, typedef)
     return table
 
 
-_EMPTY_TABLE = TypeTable()
+_EMPTY_TABLE = create_seeded_type_table()
 
 
 class TestComparableTypes:
@@ -2227,8 +2228,6 @@ class TestBuiltinPreludeTypes:
     """
 
     def test_exception_base_is_abstract(self) -> None:
-        from agnette.agl.semantics.type_table import create_seeded_type_table
-
         assert create_seeded_type_table().exception_def(EXCEPTION_BASE).abstract is True
         assert EXCEPTION_BASE.name == "Exception"
 

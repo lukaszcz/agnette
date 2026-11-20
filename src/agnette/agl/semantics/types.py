@@ -60,7 +60,6 @@ from itertools import count
 from threading import Lock
 from typing import TypeGuard, assert_never, overload
 
-from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, reserved_nominal_id
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
 from agnette.agl.modules.ids import (
@@ -319,10 +318,9 @@ class TraitType:
     declaration it names (``decl_id``) plus ``type_args``, and the trait's
     parameters and supertraits live in the shared ``TypeTable`` (``TraitDef``).
     ``name``/``module_id``/``scope_path`` are consistent with ``decl_id`` and
-    serve resolution and display. A builtin trait is the declaration
-    ``builtin_traits.builtin_trait_of`` identifies by name; where the standard
-    library declares none, the handle carries a reserved identity
-    (``ir.reserved_nominals.RESERVED_TRAIT_IDS``).
+    serve resolution and display. A builtin trait's handle always carries its
+    reserved identity (``ir.reserved_nominals.RESERVED_TRAIT_IDS``), whether or
+    not a ``builtin trait`` declaration is loaded.
     """
 
     name: str
@@ -1223,11 +1221,7 @@ def is_builtin_type_name(name: str) -> bool:
 # record/enum — used by ``spells_bare`` to recognize a standard-library
 # declaration of one of them, as opposed to an ordinary, non-builtin
 # declaration in the same module.
-_BUILTIN_HOST_NAMES: frozenset[str] = (
-    BUILTIN_EXCEPTION_NAMES
-    | BUILTIN_PRELUDE_TYPE_NAMES
-    | frozenset(trait.value for trait in BuiltinTrait)
-)
+_BUILTIN_HOST_NAMES: frozenset[str] = BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES
 
 
 def terminal_name(display_name: str) -> str:
@@ -1275,9 +1269,9 @@ def spells_bare(module_id: ModuleId, name: str) -> bool:
     True for a module with no path identity, whose declarations there is no
     qualifier to write; for the host's own reserved identities, which name no
     module a reader could write; and for a standard-library module's
-    declaration of one of the built-in host names (exceptions, prelude types
-    and the builtin trait names), so a built-in exception, prelude record/enum
-    or builtin trait reads the same in diagnostics wherever it is declared.
+    declaration of one of the built-in host names (exceptions and prelude types),
+    so a built-in exception or prelude record/enum reads the same in diagnostics wherever
+    it is declared.
     Any named module — including an ordinary, non-builtin standard-library
     declaration, and a named module the host happened to select as the entry —
     still qualifies, matching how a reader would write it.
