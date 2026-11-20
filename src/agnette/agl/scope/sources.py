@@ -500,8 +500,7 @@ class ModuleSources(SourcesHost):
         """Index every enum and trait this module reads by the names of its members.
 
         An inline member wins its name over an injected one; a current
-        declaration supersedes a retained type at its path. A trait member named
-        like a built-in call is not injected: the bare name stays the built-in.
+        declaration supersedes a retained type at its path.
         """
         owners: dict[QName, TypeOwner] = {
             (self._module_id, _bare_atom(path)): retained
@@ -526,11 +525,7 @@ class ModuleSources(SourcesHost):
                     for injected in owner.injected
                     if is_current(self._module_id, self._owner_at, injected)
                 ),
-                *(
-                    (name, TraitMemberRef(qname, name))
-                    for name in owner.member_names
-                    if name not in BUILTIN_CALL_NAMES and name not in RESERVED_BUILTIN_TYPE_NAMES
-                ),
+                *((name, TraitMemberRef(qname, name)) for name in owner.member_names),
             )
             for member_name, member in members:
                 index.setdefault(member_name, {}).setdefault(qname, member)
@@ -776,13 +771,19 @@ class ModuleSources(SourcesHost):
         rename included, an alias applying it as the type itself. The member is
         its own declaration -- an applied alias's arguments are inferred --
         reached the ways the type was, and in the layer of the module declaring
-        it. Through a module qualifier (*via*) only the members of types
+        it. A trait member named like a built-in call or type is never
+        injected: the built-in outranks it, and it is reached as ``Trait::name``.
+        Through a module qualifier (*via*) only the members of types
         declared at a module's root inject, and ``::`` falls back on a
         built-in enum's when none does.
         """
         found: list[Candidate] = []
         for owner, member in self.injected_members_named(name).items():
             if via is not None and not injects_through_module(member):
+                continue
+            if isinstance(member, TraitMemberRef) and (
+                name in BUILTIN_CALL_NAMES or name in RESERVED_BUILTIN_TYPE_NAMES
+            ):
                 continue
             for spelling in self._spellings_of(owner):
                 for reaching in reached((*step, spelling), LookupKind.TYPE).candidates:

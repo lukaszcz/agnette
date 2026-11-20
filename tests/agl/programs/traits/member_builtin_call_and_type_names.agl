@@ -1,0 +1,20 @@
+# Trait members named after a built-in call and after a built-in exception, in one module: each
+# bare name keeps its built-in meaning, and each member is reached as `Trait::name` or by dot
+# notation.
+trait Shout[A]
+  def print(self) -> text
+  def Abort(self) -> int
+
+instance Shout[int]
+  def print(self) = "p%{self}"
+  def Abort(self) = self + 1
+
+program def main() -> unit =
+  print(Shout::print(1))
+  print(Shout::Abort(2))
+  print(3.print())
+  print(4.Abort())
+  try
+    raise Abort(message = "boom")
+  catch Abort as e =>
+    print(e.message)

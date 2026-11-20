@@ -1,0 +1,9 @@
+trait Shout[A]
+  def print(self) -> text
+  def Abort(self) -> int
+
+instance Shout[int]
+  def print(self) = "p"
+  def Abort(self) = 1
+
+def f() = ::Abort(1)

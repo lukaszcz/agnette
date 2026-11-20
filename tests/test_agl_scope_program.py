@@ -4489,3 +4489,15 @@ class TestAppliedBuiltinReceiverScopes:
             (ModuleId.from_path("lib"), ("array", "first")),
             (ModuleId.from_path("other"), ("array", "first")),
         ]
+
+
+def test_trait_members_named_like_builtins_are_injected(tmp_path: Path) -> None:
+    graph = _make_graph_from_files(
+        tmp_path,
+        {"entry": "trait T[A]\n  def print(self) -> text\n  def Abort(self) -> int\n"},
+        default_stdlib=False,
+    )
+    sources = resolve_program(graph).sources(graph.entry_id)
+
+    for name in ("print", "Abort"):
+        assert [m.name for m in sources.injected_members_named(name).values()] == [name]

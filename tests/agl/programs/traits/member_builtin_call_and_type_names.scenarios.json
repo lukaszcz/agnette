@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "builtin_call_and_type_keep_their_meaning_beside_members",
+     "expect": {"stdout": "p1\n3\np3\n5\nboom\n"}}
+  ]
+}
