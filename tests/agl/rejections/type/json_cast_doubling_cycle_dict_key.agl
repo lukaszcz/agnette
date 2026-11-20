@@ -1,0 +1,40 @@
+record Pair[A, B]
+  a: A
+  b: B
+
+record D1[T]
+  n: array[D2[Pair[T, T]]]
+
+record D2[T]
+  n: array[D3[Pair[T, T]]]
+
+record D3[T]
+  n: array[D4[Pair[T, T]]]
+
+record D4[T]
+  n: array[D5[Pair[T, T]]]
+
+record D5[T]
+  n: array[D6[Pair[T, T]]]
+
+record D6[T]
+  n: array[D7[Pair[T, T]]]
+
+record D7[T]
+  n: array[D8[Pair[T, T]]]
+
+record D8[T]
+  n: array[D9[Pair[T, T]]]
+
+record D9[T]
+  n: array[D10[Pair[T, T]]]
+
+record D10[T]
+  n: array[D1[Pair[T, T]]]
+  m: dict[array[T], int]
+
+def c(x: D1[int]) -> json =
+  x as json
+
+program def main() -> unit =
+  ()

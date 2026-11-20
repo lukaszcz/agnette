@@ -127,7 +127,9 @@ from agnette.agl.semantics.type_table import (
     is_assignable_in,
     is_extern_keyable,
     json_cast_hint,
+    no_type_var_satisfies,
     qualified_decl_name,
+    satisfies,
 )
 from agnette.agl.semantics.types import (
     BUILTIN_EXCEPTIONS,
@@ -164,7 +166,6 @@ from agnette.agl.semantics.types import (
     substitute,
     transform_type,
 )
-from agnette.agl.semantics.wire import wire_serializable
 from agnette.agl.syntax.module_constants import constant_key
 from agnette.agl.syntax.nodes import (
     ArrayLit,
@@ -2021,22 +2022,18 @@ class _Checker:
         """Raise unless *typ* can cross the host/JSON boundary.
 
         Parameters round-trip through JSON decoding, so this rejects a
-        non-finite schema and a non-wire-serializable type. Text is taken
+        non-finite schema and a type with no wire form. Text is taken
         verbatim and is always exempt.
         """
         if isinstance(typ, TextType):
             return
         self._reject_unbounded_extern_type(typ, span=span, use="a parameter type")
-        if not self._type_is_wire_serializable(typ):
+        if not satisfies(typ, BuiltinTrait.DECODABLE, self._env.type_table, no_type_var_satisfies):
             raise AglTypeError(
                 f"Parameter type '{typ!r}' cannot be decoded from JSON; "
                 "use text or a JSON-serializable data type.",
                 span=span,
             )
-
-    def _type_is_wire_serializable(self, typ: Type) -> bool:
-        """Return whether *typ* can be decoded from a JSON/schema boundary."""
-        return wire_serializable(typ, self._env.type_table)
 
     def _check_builtin_var(self, node: BuiltinVarDecl) -> None:
         """Check a host-backed binding and preserve ``std/config`` engine rules."""

@@ -1,0 +1,16 @@
+trait Show[A]
+  def show(x: A) -> text
+
+record Pair[A, B]
+  a: A
+  b: B
+
+record Q[T]
+  t: T
+  next: array[Q[Pair[T, T]]]
+
+def show-q(x: Q[Show[int]]) -> json =
+  x as json
+
+program def main() -> unit =
+  ()

@@ -1,0 +1,1 @@
+{"diagnostic": {"line": 37, "message_contains": ["field 'm' of 'D10' has a dict key of type 'array[T]'"]}}

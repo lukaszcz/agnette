@@ -13672,22 +13672,21 @@ class TestNoFiniteSchemaUseSites:
         assert "perfect[int]" in msg
         assert "parameter type" in msg
 
-    def test_program_parameter_not_wire_serializable_rejected(self) -> None:
+    def test_program_parameter_without_wire_form_rejected(self) -> None:
         err = reject_type("program def main(p: unit) -> unit = ()")
-        assert "json-serializable" in str(err).lower()
+        assert isinstance(err, AglTypeError)
+        assert err.span.start_line == 1
 
-    def test_wire_serializable_recurses_into_dict_key(self) -> None:
-        # dict[text, int] is decodable through both its key and value; a
-        # dict whose key cannot itself cross the JSON boundary is not
-        # wire-serializable even though its value is fine. The parser only
-        # ever builds a text key, so this is checked at the type level
-        # directly rather than through a program parameter.
-        from agnette.agl.typecheck.checker import _Checker
-
-        checker = _Checker(TypeEnvironment(), resolve_inline_entry("()"))
-        fn_type = FunctionType(params=(), result=IntType())
-        assert checker._type_is_wire_serializable(DictType(key=TextType(), value=IntType()))
-        assert not checker._type_is_wire_serializable(DictType(key=fn_type, value=IntType()))
+    def test_a_decodable_target_with_an_unhashable_record_key_is_rejected(self) -> None:
+        # `Keyed[U]` is not Hashable whatever `U` is: the rejection stands at the cast.
+        err = reject_type(
+            "record Keyed[K]\n"
+            "  table: dict[K, int]\n"
+            "\n"
+            "def d[U]{Decodable[U]}(j: json) -> dict[Keyed[U], int] = j as dict[Keyed[U], int]"
+        )
+        assert isinstance(err, AglTypeError)
+        assert err.span.start_line == 4
 
     def test_ask_growing_type_reachable_through_field_rejected(self) -> None:
         # The root type (`Holder`) is not itself infinite; the culprit

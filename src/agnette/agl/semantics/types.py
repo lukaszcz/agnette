@@ -659,6 +659,21 @@ def iter_type(t: Type) -> Iterator[Type]:
         yield from iter_type(child)
 
 
+def iter_distinct_types(t: Type) -> Iterator[Type]:
+    """Yield *t* and every nested structural type, each distinct object once.
+
+    Linear in the shared-subterm graph where :func:`iter_type` is linear in the tree it unfolds to.
+    """
+    seen: set[int] = set()
+    pending = [t]
+    while pending:
+        node = pending.pop()
+        if id(node) not in seen:
+            seen.add(id(node))
+            yield node
+            pending.extend(type_children(node))
+
+
 def iter_nominal_types(t: Type) -> Iterator[RecordType | EnumType | ExceptionType]:
     """Yield every nominal handle reachable from *t*, including *t* itself."""
     for part in iter_type(t):
@@ -879,7 +894,7 @@ def is_assignable(value_type: Type, target_type: Type) -> bool:
 
 def free_type_vars(t: Type) -> frozenset[str]:
     """Collect free rigid source type-variable names in *t*."""
-    return frozenset(node.name for node in iter_type(t) if isinstance(node, TypeVarType))
+    return frozenset(node.name for node in iter_distinct_types(t) if isinstance(node, TypeVarType))
 
 
 def fresh_type_var(name: str, taken: Collection[str]) -> str:
@@ -922,7 +937,7 @@ def substitute(t: Type, subst: Mapping[str, Type]) -> Type:
 
 def contains_type_var(t: Type) -> bool:
     """Return whether *t* contains a rigid source declaration variable."""
-    return any(isinstance(node, TypeVarType) for node in iter_type(t))
+    return any(isinstance(node, TypeVarType) for node in iter_distinct_types(t))
 
 
 _INFERENCE_VARIABLE_LEAVES = frozenset(
@@ -1261,6 +1276,31 @@ def runtime_label(typ: Type) -> str:
     """Spell *typ* for a name a running program carries; never marks a superseded declaration."""
     with plain_spelling():
         return repr(typ)
+
+
+#: Nodes a diagnostic spells before eliding the rest; no ordinary type reaches it.
+SPELLING_BUDGET = 200
+
+
+def spell_bounded(t: Type, budget: int = SPELLING_BUDGET) -> str:
+    """Spell *t*, eliding every subterm past the first *budget* nodes (depth-first) as ``…``.
+
+    A type shared along a doubling chain spells exponentially large; this bounds the text.
+    """
+    left = budget
+
+    def cut(node: Type) -> Type:
+        nonlocal left
+        if left <= 0:
+            return TypeVarType("…")
+        left -= 1
+        children = type_children(node)
+        cut_children = tuple(cut(child) for child in children)
+        if all(new is old for new, old in zip(cut_children, children, strict=True)):
+            return node
+        return replace_type_children(node, cut_children)
+
+    return repr(cut(t))
 
 
 def spells_bare(module_id: ModuleId, name: str) -> bool:

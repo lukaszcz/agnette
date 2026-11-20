@@ -165,7 +165,7 @@ def test_analysis_results_are_reused_then_invalidated_independently(
     assert source.nominal_satisfies(root.exception_handle(), BuiltinTrait.HASHABLE, {})
     assert source.nominal_is_json_convertible(box.record_handle())
     assert source.nominal_is_extern_keyable(box.record_handle())
-    assert not source.nominal_reaches_non_data(box.record_handle())
+    assert source.nominal_satisfies(box.record_handle(), BuiltinTrait.EQ, None)
     assert source.has_finite_schema(box.record_handle())
     source.exception_children(1)
     source.exception_nesting()
@@ -183,7 +183,7 @@ def test_analysis_results_are_reused_then_invalidated_independently(
         assert fork.nominal_satisfies(root.exception_handle(), BuiltinTrait.HASHABLE, {})
         assert fork.nominal_is_json_convertible(box.record_handle())
         assert fork.nominal_is_extern_keyable(box.record_handle())
-        assert not fork.nominal_reaches_non_data(box.record_handle())
+        assert fork.nominal_satisfies(box.record_handle(), BuiltinTrait.EQ, None)
         assert fork.has_finite_schema(box.record_handle())
     bad_child = replace(
         _exception("Bad", 3, 1), fields=(("bad", UnitType()),), field_has_default=None

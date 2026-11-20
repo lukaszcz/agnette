@@ -35,7 +35,8 @@ from agnette.agl.semantics.type_table import (
     BadDictKey,
     BadDictKeyField,
     BadKeyArgument,
-    FreeTypeVar,
+    DataProperty,
+    JsonRepresentationCulprit,
     MethodDef,
     NonDataField,
     NonDataLeaf,
@@ -67,6 +68,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     TextType,
+    TraitType,
     Type,
     TypeVarType,
     UnitType,
@@ -87,6 +89,8 @@ from tests._agl_helpers import (
     builtin_traits_table,
     enum_typedef,
     eq_comparable,
+    next_decl_id,
+    record_type,
     register_typedef,
     strip_decl_ids,
     type_var_bounds,
@@ -2435,7 +2439,7 @@ class TestSupersession:
         table.register(old_def)
         old_handle = RecordType(name="Box", module_id=ENTRY_ID, decl_id=700310)
         # Populate the cached non-data fixpoint before the redeclaration.
-        assert not table.nominal_reaches_non_data(old_handle)
+        assert table.nominal_satisfies(old_handle, BuiltinTrait.EQ, None)
 
         new_def = TypeDef(
             kind="record",
@@ -2450,8 +2454,8 @@ class TestSupersession:
         # The registration invalidated the cached fixpoint, which now covers
         # both declarations: each identity answers from its OWN body, rather
         # than both collapsing onto whichever one the shared name resolves to.
-        assert table.nominal_reaches_non_data(new_handle)
-        assert not table.nominal_reaches_non_data(old_handle)
+        assert not table.nominal_satisfies(new_handle, BuiltinTrait.EQ, None)
+        assert table.nominal_satisfies(old_handle, BuiltinTrait.EQ, None)
 
 
 # ---------------------------------------------------------------------------
@@ -3972,7 +3976,7 @@ class TestHashableImpliesEq:
 # ---------------------------------------------------------------------------
 
 
-class TestNominalReachesNonData:
+class TestNominalEqSatisfaction:
     def test_record_of_scalars_has_equality(self) -> None:
         table = TypeTable()
         table.register(
@@ -3985,7 +3989,7 @@ class TestNominalReachesNonData:
             )
         )
         handle = RecordType(name="Point", module_id=ENTRY_ID, decl_id=700000)
-        assert table.nominal_reaches_non_data(handle) is False
+        assert table.nominal_satisfies(handle, BuiltinTrait.EQ, None)
 
 
 class TestNominalIsJsonConvertible:
@@ -4438,15 +4442,49 @@ class TestJsonCastHint:
             assert json_cast_hint(JsonType(), target, table) == ""
 
 
+def _unpathed(culprit: JsonRepresentationCulprit | None) -> JsonRepresentationCulprit | None:
+    """*culprit* without the declaration path that reaches it."""
+    if isinstance(culprit, (NonDataLeaf, BadDictKey)) or culprit is None:
+        return culprit
+    return replace(culprit, through=())
+
+
+class TestCanonicalSchemaType:
+    def test_phantom_arguments_are_erased_through_containers_and_arguments(self) -> None:
+        table = TypeTable()
+        register_typedef(
+            table,
+            TypeDef(
+                kind="record",
+                name="Tagged",
+                module_id=ENTRY_ID,
+                type_params=("P", "V"),
+                fields=(("v", TypeVarType("V")),),
+                decl_node_id=700052,
+            ),
+        )
+
+        def tagged(phantom: Type, value: Type) -> RecordType:
+            return RecordType(
+                name="Tagged", module_id=ENTRY_ID, decl_id=700052, type_args=(phantom, value)
+            )
+
+        def nest(phantom: Type) -> Type:
+            inner = tagged(phantom, IntType())
+            return tagged(phantom, ArrayType(elem=DictType(key=TextType(), value=inner)))
+
+        assert table.canonical_schema_type(nest(TextType())) == nest(UnitType())
+
+
 class TestJsonRepresentationObstacle:
     def test_convertible_type_has_no_obstacle(self) -> None:
         table = _bad_record_table()
         good = ArrayType(elem=RecordType(name="Good", module_id=ENTRY_ID, decl_id=700030))
-        assert table.json_representation_culprit(good) is None
+        assert table.representation_culprit(good) is None
 
     def test_structural_non_data_leaf_through_a_dict_is_named(self) -> None:
         table = TypeTable()
-        culprit = table.json_representation_culprit(
+        culprit = table.representation_culprit(
             DictType(key=TextType(), value=ArrayType(elem=UnitType()))
         )
         assert culprit == NonDataLeaf(UnitType())
@@ -4469,15 +4507,19 @@ class TestJsonRepresentationObstacle:
             )
         )
         outer = RecordType(name="Outer", module_id=ENTRY_ID, decl_id=700033)
-        culprit = table.json_representation_culprit(outer)
-        assert culprit == NonDataField(
-            table.typedef_of(700029), "a", FunctionType(params=(), result=UnitType())
+        culprit = table.representation_culprit(outer)
+        assert _unpathed(culprit) == NonDataField(
+            table.typedef_of(700029),
+            "a",
+            FunctionType(params=(), result=UnitType()),
+            FunctionType(params=(), result=UnitType()),
+            (),
         )
 
     def test_culprit_search_visits_a_shared_declaration_once(self) -> None:
-        # Two independent paths reach Mid, whose own fields are all clean
+        # Two independent fields name Mid, whose own fields are all clean
         # (a scalar and a convertible nominal) — the blame lies one hop
-        # further on. The search must converge rather than re-expand Mid.
+        # further on. A declaration a field names is expanded once, however it is reached.
         table = _bad_record_table()
         bad = RecordType(name="Bad", module_id=ENTRY_ID, decl_id=700029)
         good = RecordType(name="Good", module_id=ENTRY_ID, decl_id=700030)
@@ -4514,11 +4556,15 @@ class TestJsonRepresentationObstacle:
                 decl_node_id=700034,
             )
         )
-        culprit = table.json_representation_culprit(
+        culprit = table.representation_culprit(
             RecordType(name="Top", module_id=ENTRY_ID, decl_id=700034)
         )
-        assert culprit == NonDataField(
-            table.typedef_of(700029), "a", FunctionType(params=(), result=UnitType())
+        assert _unpathed(culprit) == NonDataField(
+            table.typedef_of(700029),
+            "a",
+            FunctionType(params=(), result=UnitType()),
+            FunctionType(params=(), result=UnitType()),
+            (),
         )
 
     def test_enum_variant_field_is_named(self) -> None:
@@ -4532,12 +4578,55 @@ class TestJsonRepresentationObstacle:
             ),
         )
         holder = EnumType(name="Holder", module_id=ENTRY_ID, decl_id=700023)
-        culprit = table.json_representation_culprit(holder)
+        culprit = table.representation_culprit(holder)
         assert culprit is not None
         assert isinstance(culprit, NonDataField)
         assert culprit.field_name == "run"
         assert culprit.field_type == FunctionType(params=(), result=IntType())
         assert culprit.typedef.name == "Holder"
+
+    def test_a_leaf_supplied_by_a_type_argument_is_named_at_the_field_carrying_it(self) -> None:
+        table = TypeTable()
+        register_typedef(
+            table,
+            TypeDef(
+                kind="record",
+                name="Box",
+                module_id=ENTRY_ID,
+                type_params=("T",),
+                fields=(("v", TypeVarType("T")),),
+                decl_node_id=700050,
+            ),
+        )
+        fn = FunctionType(params=(), result=IntType())
+        box = RecordType(name="Box", module_id=ENTRY_ID, decl_id=700050, type_args=(fn,))
+        culprit = table.representation_culprit(ArrayType(elem=box))
+        assert culprit == NonDataField(table.typedef_of(700050), "v", fn, fn, (("v", box),))
+
+    def test_a_generic_convertible_type_has_no_obstacle(self) -> None:
+        table = TypeTable()
+        box, box_def = record_type("Box", {"v": TypeVarType("T")}, type_params=("T",))
+        register_typedef(table, box_def)
+        handle = table.typedef_of(box.decl_id).handle((IntType(),))
+        assert table.json_representation_obstacle(handle) is None
+
+    def test_an_opaque_record_is_a_bad_leaf(self) -> None:
+        table = TypeTable()
+        register_typedef(
+            table,
+            replace(
+                TypeDef(
+                    kind="record",
+                    name="Handle",
+                    module_id=ENTRY_ID,
+                    fields=(("id", IntType()),),
+                    decl_node_id=700051,
+                ),
+                opaque=True,
+            ),
+        )
+        handle = RecordType(name="Handle", module_id=ENTRY_ID, decl_id=700051)
+        assert table.representation_culprit(ArrayType(elem=handle)) == NonDataLeaf(handle)
 
     def test_exception_descendant_poisons_its_ancestor(self) -> None:
         table = TypeTable()
@@ -4562,25 +4651,216 @@ class TestJsonRepresentationObstacle:
         )
         base = ExceptionType(name="Base", module_id=ENTRY_ID, decl_id=700013)
         assert is_json_convertible(base, table) is False
-        culprit = table.json_representation_culprit(base)
-        assert culprit == NonDataField(
-            table.typedef_of(700012),
-            "handler",
-            FunctionType(params=(IntType(),), result=IntType()),
+        culprit = table.representation_culprit(base)
+        handler = FunctionType(params=(IntType(),), result=IntType())
+        assert _unpathed(culprit) == NonDataField(
+            table.typedef_of(700012), "handler", handler, handler, ()
+        )
+
+    @pytest.mark.parametrize("prop", [DataProperty.JSON_CONVERTIBLE, DataProperty.DECODABLE])
+    def test_the_search_terminates_on_a_growing_recursion(self, prop: DataProperty) -> None:
+        """``Q[T]`` refers to ``Q[Pair[T, T]]``: every reference is new, but each reaches the
+        same declaration, so the search ends."""
+        t = TypeVarType("T")
+        table = TypeTable()
+        pair, pair_def = record_type(
+            "Pair", {"a": t, "b": TypeVarType("U")}, type_params=("T", "U"), type_args=(t, t)
+        )
+        q_id = next_decl_id()
+        grown = RecordType(name="Q", module_id=ENTRY_ID, decl_id=q_id, type_args=(pair,))
+        _, q_def = record_type(
+            "Q",
+            {"t": t, "next": ArrayType(elem=grown)},
+            type_params=("T",),
+            type_args=(t,),
+            decl_id=q_id,
+        )
+        for definition in (pair_def, q_def):
+            register_typedef(table, definition)
+        trait = TraitType(name="Show", module_id=ENTRY_ID, decl_id=next_decl_id())
+        q = RecordType(name="Q", module_id=ENTRY_ID, decl_id=q_id, type_args=(trait,))
+        # Terminating is the assertion; the unresolved trait leaf is named only by Decodable.
+        table.representation_culprit(q, prop)
+
+    @pytest.mark.parametrize("prop", [DataProperty.JSON_CONVERTIBLE, DataProperty.DECODABLE])
+    def test_a_doubling_cycle_of_declarations_is_searched_in_polynomial_time(
+        self, prop: DataProperty
+    ) -> None:
+        """``D_i[T]`` has ``array[D_(i+1)[Pair[T, T]]]`` and the last refers back to ``D_0``:
+        each reference's argument is twice the previous one's, yet shares its subterms. Only the
+        last declaration has a bad field, so the search must go round the whole cycle."""
+        count = 40
+        t = TypeVarType("T")
+        table = TypeTable()
+        pair, pair_def = record_type(
+            "Pair", {"a": t, "b": TypeVarType("U")}, type_params=("T", "U"), type_args=(t, t)
+        )
+        register_typedef(table, pair_def)
+        ids = [next_decl_id() for _ in range(count)]
+        for index, decl_id in enumerate(ids):
+            successor = RecordType(
+                name=f"D{(index + 1) % count}",
+                module_id=ENTRY_ID,
+                decl_id=ids[(index + 1) % count],
+                type_args=(pair,),
+            )
+            bad_fields: dict[str, Type] = (
+                {"bad": FunctionType(params=(), result=IntType())} if index == count - 1 else {}
+            )
+            _, definition = record_type(
+                f"D{index}",
+                {"n": ArrayType(elem=successor), "v": t, **bad_fields},
+                type_params=("T",),
+                type_args=(t,),
+                decl_id=decl_id,
+            )
+            register_typedef(table, definition)
+        first = RecordType(name="D0", module_id=ENTRY_ID, decl_id=ids[0], type_args=(IntType(),))
+        culprit = table.representation_culprit(first, prop)
+        assert isinstance(culprit, NonDataField)
+        assert (culprit.typedef.decl_node_id, culprit.field_name) == (ids[-1], "bad")
+
+    @pytest.mark.parametrize("key_shape", [True, False])
+    def test_a_doubling_cycle_keeps_the_rendered_obstacle_small(self, key_shape: bool) -> None:
+        """The last declaration's bad dict key (``array[T]``) or bad leaf (``v: T`` with ``T``
+        a function type that doubles along the cycle) must not make the text grow with N: the
+        key is named as declared, an instantiated culprit is elided past a budget."""
+        count = 40
+        t = TypeVarType("T")
+        table = TypeTable()
+        pair, pair_def = record_type(
+            "Pair", {"a": t, "b": TypeVarType("U")}, type_params=("T", "U"), type_args=(t, t)
+        )
+        register_typedef(table, pair_def)
+        doubled = pair if key_shape else FunctionType(params=(t, t), result=IntType())
+        ids = [next_decl_id() for _ in range(count)]
+        for index, decl_id in enumerate(ids):
+            successor = RecordType(
+                name=f"D{(index + 1) % count}",
+                module_id=ENTRY_ID,
+                decl_id=ids[(index + 1) % count],
+                type_args=(doubled,),
+            )
+            last: dict[str, Type] = {}
+            if index == count - 1:
+                last = (
+                    {"m": DictType(key=ArrayType(elem=t), value=IntType())}
+                    if key_shape
+                    else {"v": t}
+                )
+            _, definition = record_type(
+                f"D{index}",
+                {"n": ArrayType(elem=successor), **last},
+                type_params=("T",),
+                type_args=(t,),
+                decl_id=decl_id,
+            )
+            register_typedef(table, definition)
+        first = RecordType(name="D0", module_id=ENTRY_ID, decl_id=ids[0], type_args=(IntType(),))
+        obstacle = table.json_representation_obstacle(first)
+        assert obstacle is not None
+        assert len(obstacle) < 2_000
+        if key_shape:
+            assert "dict key of type 'array[T]'" in obstacle
+
+    def test_a_key_argument_is_credited_to_the_field_naming_it(self) -> None:
+        """The field whose declared type spells the supplied reference gets the credit, however
+        deep the reference sits in it and whichever instantiation reads it."""
+        bad = ArrayType(elem=IntType())
+        table = TypeTable()
+        param_t = TypeVarType("T")
+        idx_id = next_decl_id()
+        idx = RecordType(name="Idx", module_id=ENTRY_ID, decl_id=idx_id, type_args=(bad,))
+        _, idx_def = record_type(
+            "Idx",
+            {"m": DictType(key=TypeVarType("K"), value=IntType())},
+            type_params=("K",),
+            decl_id=idx_id,
+        )
+        two_id = next_decl_id()
+        _, two_def = record_type(
+            "Two",
+            {"a": TypeVarType("A"), "b": TypeVarType("B")},
+            type_params=("A", "B"),
+            decl_id=two_id,
+        )
+        box_id = next_decl_id()
+        _, box_def = record_type("Box", {"v": param_t}, type_params=("T",), decl_id=box_id)
+        for definition in (idx_def, two_def, box_def):
+            register_typedef(table, definition)
+
+        def two(a: Type, b: Type) -> RecordType:
+            return RecordType(name="Two", module_id=ENTRY_ID, decl_id=two_id, type_args=(a, b))
+
+        def box(v: Type) -> RecordType:
+            return RecordType(name="Box", module_id=ENTRY_ID, decl_id=box_id, type_args=(v,))
+
+        generic_idx = RecordType(
+            name="Idx", module_id=ENTRY_ID, decl_id=idx_id, type_args=(ArrayType(elem=param_t),)
+        )
+        holders = {
+            "Direct": two(IntType(), idx),
+            "Nested": box(box(idx)),
+            "Generic": box(generic_idx),
+        }
+        for name, field_type in holders.items():
+            holder, holder_def = record_type(
+                name,
+                {"i": field_type},
+                type_params=("T",) if name == "Generic" else (),
+                type_args=(IntType(),) if name == "Generic" else (),
+            )
+            register_typedef(table, holder_def)
+            culprit = table.representation_culprit(holder)
+            assert isinstance(culprit, BadKeyArgument), name
+            assert (culprit.source, culprit.field_name) == (
+                table.typedef_of(holder.decl_id),
+                "i",
+            ), name
+            assert (culprit.param_name, culprit.argument) == ("K", bad), name
+
+    def test_exception_search_follows_its_base_and_skips_clean_siblings(self) -> None:
+        table = TypeTable()
+        handler = FunctionType(params=(IntType(),), result=IntType())
+        for name, decl_id, base, fields in (
+            ("Base", 700060, None, (("code", IntType()),)),
+            ("Clean", 700061, 700060, ()),
+            ("Bad", 700062, 700060, (("handler", handler),)),
+            ("Grandchild", 700063, 700062, ()),
+        ):
+            table.register(
+                TypeDef(
+                    kind="exception",
+                    name=name,
+                    module_id=ENTRY_ID,
+                    base=base,
+                    fields=fields,
+                    decl_node_id=decl_id,
+                )
+            )
+        base = ExceptionType(name="Base", module_id=ENTRY_ID, decl_id=700060)
+        culprit = table.representation_culprit(base)
+        assert _unpathed(culprit) == NonDataField(
+            table.typedef_of(700062), "handler", handler, handler, ()
+        )
+        grandchild = ExceptionType(name="Grandchild", module_id=ENTRY_ID, decl_id=700063)
+        culprit = table.representation_culprit(grandchild)
+        assert _unpathed(culprit) == NonDataField(
+            table.typedef_of(700062), "handler", handler, handler, ()
         )
 
     def test_type_variable_is_named_when_nothing_else_is_to_blame(self) -> None:
         table = TypeTable()
-        culprit = table.json_representation_culprit(ArrayType(elem=TypeVarType("T")))
-        assert culprit == FreeTypeVar("T")
+        culprit = table.representation_culprit(ArrayType(elem=TypeVarType("T")))
+        assert culprit == NonDataLeaf(TypeVarType("T"))
 
     def test_unresolved_inference_variable_has_no_specific_obstacle(self) -> None:
         table = TypeTable()
-        assert table.json_representation_culprit(ArrayType(elem=InferenceVarType())) is None
+        assert table.representation_culprit(ArrayType(elem=InferenceVarType())) is None
 
     def test_non_hashable_dict_key_is_named(self) -> None:
         table = TypeTable()
-        culprit = table.json_representation_culprit(
+        culprit = table.representation_culprit(
             DictType(key=ArrayType(elem=IntType()), value=TextType())
         )
         assert culprit == BadDictKey(ArrayType(elem=IntType()))
@@ -4604,9 +4884,9 @@ class TestJsonRepresentationObstacle:
             decl_id=700035,
             type_args=(ArrayType(elem=IntType()),),
         )
-        culprit = table.json_representation_culprit(holder)
-        assert culprit == BadKeyArgument(
-            None, None, table.typedef_of(700035), "K", ArrayType(elem=IntType())
+        culprit = table.representation_culprit(holder)
+        assert _unpathed(culprit) == BadKeyArgument(
+            None, None, table.typedef_of(700035), "K", ArrayType(elem=IntType()), ()
         )
 
     def test_non_hashable_dict_key_through_a_field_argument_is_named(self) -> None:
@@ -4645,22 +4925,27 @@ class TestJsonRepresentationObstacle:
             ),
         )
         outer = RecordType(name="Outer", module_id=ENTRY_ID, decl_id=700036)
-        culprit = table.json_representation_culprit(outer)
-        assert culprit == BadKeyArgument(
-            table.typedef_of(700036), "b", table.typedef_of(700035), "K", ArrayType(elem=IntType())
+        culprit = table.representation_culprit(outer)
+        assert _unpathed(culprit) == BadKeyArgument(
+            table.typedef_of(700036),
+            "b",
+            table.typedef_of(700035),
+            "K",
+            ArrayType(elem=IntType()),
+            (),
         )
 
     def test_non_hashable_dict_key_nested_inside_a_dict_value_is_named(self) -> None:
         """A dict whose own key is fine still recurses into its value to find a bad key."""
         table = TypeTable()
         inner = DictType(key=ArrayType(elem=IntType()), value=TextType())
-        culprit = table.json_representation_culprit(DictType(key=IntType(), value=inner))
+        culprit = table.representation_culprit(DictType(key=IntType(), value=inner))
         assert culprit == BadDictKey(ArrayType(elem=IntType()))
 
     def test_non_hashable_dict_key_nested_inside_an_array_is_named(self) -> None:
         """A structural container other than a dict still recurses to find a bad dict key."""
         table = TypeTable()
-        culprit = table.json_representation_culprit(
+        culprit = table.representation_culprit(
             ArrayType(elem=DictType(key=ArrayType(elem=IntType()), value=TextType()))
         )
         assert culprit == BadDictKey(ArrayType(elem=IntType()))
@@ -4680,8 +4965,10 @@ class TestJsonRepresentationObstacle:
             ),
         )
         holder = RecordType(name="Holder", module_id=ENTRY_ID, decl_id=700037)
-        culprit = table.json_representation_culprit(holder)
-        assert culprit == BadDictKeyField(table.typedef_of(700037), "d", ArrayType(elem=IntType()))
+        culprit = table.representation_culprit(holder)
+        assert _unpathed(culprit) == BadDictKeyField(
+            table.typedef_of(700037), "d", ArrayType(elem=IntType()), ()
+        )
 
     def test_bad_dict_key_field_skips_the_declarations_own_deferred_key_parameter(self) -> None:
         """A generic ``Holder[K]``'s own key parameter ``K`` is assumed ``Hashable``
@@ -4705,8 +4992,10 @@ class TestJsonRepresentationObstacle:
         holder = RecordType(
             name="Holder", type_args=(TextType(),), module_id=ENTRY_ID, decl_id=800001
         )
-        culprit = table.json_representation_culprit(holder)
-        assert culprit == BadDictKeyField(table.typedef_of(800001), "e", ArrayType(elem=IntType()))
+        culprit = table.representation_culprit(holder)
+        assert _unpathed(culprit) == BadDictKeyField(
+            table.typedef_of(800001), "e", ArrayType(elem=IntType()), ()
+        )
 
     def test_bad_key_argument_nested_inside_an_array_is_named(self) -> None:
         """A bad key argument reached only through a nested handle (not *t* itself)
@@ -4727,9 +5016,9 @@ class TestJsonRepresentationObstacle:
         box = RecordType(
             name="Box", module_id=ENTRY_ID, decl_id=800010, type_args=(ArrayType(elem=IntType()),)
         )
-        culprit = table.json_representation_culprit(ArrayType(elem=box))
-        assert culprit == BadKeyArgument(
-            None, None, table.typedef_of(800010), "K", ArrayType(elem=IntType())
+        culprit = table.representation_culprit(ArrayType(elem=box))
+        assert _unpathed(culprit) == BadKeyArgument(
+            None, None, table.typedef_of(800010), "K", ArrayType(elem=IntType()), ()
         )
 
     def test_bad_key_argument_nested_inside_an_enum_wrapper_is_named(self) -> None:
@@ -4757,15 +5046,14 @@ class TestJsonRepresentationObstacle:
             ),
         )
         wrap = EnumType(name="Wrap", module_id=ENTRY_ID, decl_id=800012, type_args=(box,))
-        culprit = table.json_representation_culprit(wrap)
-        assert culprit == BadKeyArgument(
-            None, None, table.typedef_of(800011), "K", ArrayType(elem=IntType())
+        culprit = table.representation_culprit(wrap)
+        assert _unpathed(culprit) == BadKeyArgument(
+            None, None, table.typedef_of(800011), "K", ArrayType(elem=IntType()), ()
         )
 
     def test_free_type_variable_key_argument_is_named_not_a_bad_argument(self) -> None:
-        """A bare free type variable filling another declaration's key parameter is
-        FreeTypeVar -- its real Hashable-ness is unresolved, not wrongly blamed as a
-        concrete bad argument."""
+        """A bare free type variable filling another declaration's key parameter is named as
+        the type variable: its Hashable-ness is unresolved, not a concrete bad argument."""
         table = TypeTable()
         register_typedef(
             table,
@@ -4781,12 +5069,13 @@ class TestJsonRepresentationObstacle:
         box = RecordType(
             name="Box", module_id=ENTRY_ID, decl_id=800013, type_args=(TypeVarType("T"),)
         )
-        culprit = table.json_representation_culprit(ArrayType(elem=box))
-        assert culprit == FreeTypeVar("T")
+        culprit = table.representation_culprit(ArrayType(elem=box))
+        assert isinstance(culprit, NonDataField)
+        assert culprit.leaf == TypeVarType("T")
 
     def test_free_type_variable_key_argument_is_named_directly_not_a_bad_argument(self) -> None:
-        """The same free-type-variable key argument, examined directly (``Box[T]``
-        itself is *t*, not reached one hop inside a wrapper) is still FreeTypeVar."""
+        """The same type variable, examined directly (``Box[T]`` itself is *t*, not reached
+        one hop inside a wrapper), is named as the type variable."""
         table = TypeTable()
         register_typedef(
             table,
@@ -4802,15 +5091,16 @@ class TestJsonRepresentationObstacle:
         box = RecordType(
             name="Box", module_id=ENTRY_ID, decl_id=800014, type_args=(TypeVarType("T"),)
         )
-        culprit = table.json_representation_culprit(box)
-        assert culprit == FreeTypeVar("T")
+        culprit = table.representation_culprit(box)
+        assert isinstance(culprit, NonDataField)
+        assert culprit.leaf == TypeVarType("T")
 
     def test_free_type_variable_direct_dict_key_is_named_not_a_bad_key(self) -> None:
-        """A bare free type variable as a dict's own direct key is FreeTypeVar, not
-        wrongly blamed as a concrete non-Hashable BadDictKey."""
+        """A bare free type variable as a dict's own direct key is named as the type variable,
+        not blamed as a concrete non-Hashable BadDictKey."""
         table = TypeTable()
-        culprit = table.json_representation_culprit(DictType(key=TypeVarType("T"), value=IntType()))
-        assert culprit == FreeTypeVar("T")
+        culprit = table.representation_culprit(DictType(key=TypeVarType("T"), value=IntType()))
+        assert culprit == NonDataLeaf(TypeVarType("T"))
 
 
 # ---------------------------------------------------------------------------
@@ -5815,28 +6105,6 @@ class TestFiniteClosure:
             table.has_finite_schema(ExceptionType("Derived", module_id=ENTRY_ID, decl_id=700045))
             is True
         )
-
-    def test_schema_canonical_type_collapses_phantom_argument_in_dict_key(self) -> None:
-        # A dict KEY position is canonicalized too: a nominal reference
-        # sitting there has its own phantom argument collapsed to unit,
-        # exactly as one sitting in value position would.
-        table = TypeTable()
-        table.register(
-            TypeDef(
-                kind="record",
-                name="Phantom",
-                module_id=ENTRY_ID,
-                type_params=("T",),
-                fields=(),
-                decl_node_id=700703,
-            )
-        )
-        phantom = RecordType("Phantom", type_args=(IntType(),), module_id=ENTRY_ID, decl_id=700703)
-        canonical_phantom = RecordType(
-            "Phantom", type_args=(UnitType(),), module_id=ENTRY_ID, decl_id=700703
-        )
-        dict_type = DictType(phantom, TextType())
-        assert table.canonical_schema_type(dict_type) == DictType(canonical_phantom, TextType())
 
     def test_argument_template_type_var_foreign_to_source_is_ignored(self) -> None:
         # Defensive: an argument template's type variable that is not among

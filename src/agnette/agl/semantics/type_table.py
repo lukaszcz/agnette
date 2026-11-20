@@ -38,16 +38,15 @@ import this module without a circular import. Those flags are one fixpoint per
 construction), cached on :class:`TypeTable` and invalidated whenever the
 table's declarations change. ``EQ`` backs ``=``/``!=``;
 ``JSON_CONVERTIBLE`` backs :meth:`TypeTable.nominal_is_json_convertible`;
-``HASHABLE`` backs the ``Hashable`` trait; ``EXTERN_KEYABLE`` backs
+``HASHABLE``/``DECODABLE`` back their traits; ``EXTERN_KEYABLE`` backs
 :func:`is_extern_keyable`. :meth:`TypeTable.nominal_satisfies` takes the
-structural ``BuiltinTrait`` (``Eq``/``Hashable``) and maps it onto its
+structural ``BuiltinTrait`` (``Eq``/``Hashable``/``Decodable``) and maps it onto its
 ``DataProperty``; the JSON/extern properties have no builtin-trait spelling,
 so their table methods use the fixpoint directly.
 
-:func:`satisfies` checks a structural constraint (``Eq``/``Hashable``, see
+:func:`satisfies` checks a structural constraint (``Eq``/``Hashable``/``Decodable``, see
 ``agnette.agl.builtin_traits``) with a type-variable oracle answering for every
-type-variable leaf, or in open-world mode (no oracle, what
-:meth:`TypeTable.nominal_reaches_non_data` uses) where a type variable, the
+type-variable leaf, or in open-world mode (no oracle) where a type variable, the
 bottom type, and an unresolved inference variable all count as satisfied. Its
 nominal case consults the same declaration-flags fixpoint via
 :meth:`TypeTable.nominal_satisfies`. The checker reaches it only through
@@ -74,6 +73,7 @@ from __future__ import annotations
 import enum
 import string
 from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, assert_never, cast
@@ -123,6 +123,8 @@ from agnette.agl.semantics.types import (
     iter_type,
     match_nominal_owner_template,
     match_type_template,
+    replace_type_children,
+    spell_bounded,
     spell_nominal,
     standard_option_type,
     standard_optional_type,
@@ -369,6 +371,14 @@ class LeafPolicy:
     whatever concrete argument a later reference supplies for them; empty at
     a closed, concrete reference site.
     ``exceptions_bad`` — whether every exception type is itself bad.
+
+    The remaining fields drive the culprit search (:meth:`TypeTable.representation_culprit`),
+    set only for the properties it serves. ``decide`` — whether a type has the property,
+    under a type-variable oracle. ``var_trait`` — the builtin trait the oracle judges a
+    type variable by; ``None`` when a type variable never has the property, in which case
+    every one is also deferred, at a dict key, to the leaf search. ``names_open_leaves`` —
+    whether a trait, bottom or inference-variable leaf is named as a culprit (``False``: not
+    named).
     """
 
     recurse_containers: bool
@@ -376,6 +386,20 @@ class LeafPolicy:
     non_data_bad: bool
     dict_key_ok: Callable[[Type, "TypeTable", frozenset[str]], bool] | None
     exceptions_bad: bool = False
+    decide: Callable[[Type, "TypeTable", "TypeVarSatisfies"], bool] | None = None
+    var_trait: BuiltinTrait | None = None
+    names_open_leaves: bool = False
+
+
+def _json_convertible(t: Type, table: "TypeTable", _oracle: "TypeVarSatisfies") -> bool:
+    return is_json_convertible(t, table)
+
+
+def _decodable(t: Type, table: "TypeTable", oracle: "TypeVarSatisfies") -> bool:
+    """``Decodable`` of *t*, which also demands every type variable it mentions be."""
+    return satisfies(t, BuiltinTrait.DECODABLE, table, oracle) and all(
+        oracle(name, BuiltinTrait.DECODABLE) for name in free_type_vars(t)
+    )
 
 
 def dict_key_is_hashable(
@@ -437,12 +461,16 @@ LEAF_POLICIES: Mapping[DataProperty, LeafPolicy] = MappingProxyType(
             non_data_bad=True,
             dict_key_ok=dict_key_is_hashable,
             exceptions_bad=True,
+            decide=_decodable,
+            var_trait=BuiltinTrait.DECODABLE,
+            names_open_leaves=True,
         ),
         DataProperty.JSON_CONVERTIBLE: LeafPolicy(
             recurse_containers=True,
             var_fields_bad=False,
             non_data_bad=True,
             dict_key_ok=dict_key_is_hashable,
+            decide=_json_convertible,
         ),
         DataProperty.EXTERN_KEYABLE: LeafPolicy(
             recurse_containers=True,
@@ -650,20 +678,43 @@ class TypeDef:
         )
 
 
+#: Whether the type variable of a given name satisfies a structural trait: what
+#: :func:`satisfies` asks of every type-variable leaf. ``None`` in its place
+#: means open-world mode, where a type variable anywhere (along with the bottom
+#: and inference-variable types) counts as satisfied.
+TypeVarSatisfies = Callable[[str, BuiltinTrait], bool]
+
+
+def no_type_var_satisfies(name: str, kind: BuiltinTrait) -> bool:
+    """The oracle of a closed world with no givens: no type variable satisfies anything."""
+    return False
+
+
+#: The declaration fields that reach a culprit as ``(field name, owner type)``, innermost first,
+#: each owner as instantiated by the references leading to it.
+Through = tuple[tuple[str, Type], ...]
+
+
 @dataclass(frozen=True, slots=True)
 class NonDataLeaf:
-    """A non-data type (``unit`` or function) reached directly in a type's own structure."""
+    """A bad leaf (``unit``, a function, an unsatisfied type variable, ...) in a type's own
+    structure."""
 
     leaf: Type
 
 
 @dataclass(frozen=True, slots=True)
 class NonDataField:
-    """A declaration field whose own type structurally reaches a non-data leaf."""
+    """A declaration field whose type reaches the bad *leaf*.
+
+    *field_type* is the declared type, unless the leaf only arrives through a type argument.
+    """
 
     typedef: TypeDef
     field_name: str
     field_type: Type
+    leaf: Type
+    through: Through
 
 
 @dataclass(frozen=True, slots=True)
@@ -675,22 +726,22 @@ class BadDictKey:
 
 @dataclass(frozen=True, slots=True)
 class BadDictKeyField:
-    """A declaration field whose own dict key type is directly not ``Hashable``."""
+    """A declaration field whose own dict key type is not ``Hashable``."""
 
     typedef: TypeDef
     field_name: str
     key_type: Type
+    through: Through
 
 
 @dataclass(frozen=True, slots=True)
 class BadKeyArgument:
     """A reference supplies *argument* for *target*'s own dict-key parameter *param_name*, and
-    *argument* fails the key rule.
+    *argument* is not ``Hashable``; *through* reaches the dict key it ends up as.
 
     *source*/*field_name* name the field of *source* whose type carries the
     offending reference, or are both ``None`` when the reference is the
-    examined type's own handle (a generic reference filling its own
-    declaration's key parameter directly, with no enclosing field).
+    examined type's own, or an argument of it.
     """
 
     source: TypeDef | None
@@ -698,19 +749,13 @@ class BadKeyArgument:
     target: TypeDef
     param_name: str
     argument: Type
+    through: Through
 
 
-@dataclass(frozen=True, slots=True)
-class FreeTypeVar:
-    """A free type variable that may stand for a type with no JSON representation."""
-
-    name: str
-
-
-#: Why a type has no JSON representation, as one tagged structural culprit — see
-#: :meth:`TypeTable.json_representation_culprit`.
+#: Why a type lacks a representation, as one tagged structural culprit — see
+#: :meth:`TypeTable.representation_culprit`.
 JsonRepresentationCulprit = (
-    NonDataLeaf | NonDataField | BadDictKey | BadDictKeyField | BadKeyArgument | FreeTypeVar
+    NonDataLeaf | NonDataField | BadDictKey | BadDictKeyField | BadKeyArgument
 )
 
 
@@ -819,6 +864,7 @@ class TypeTable:
         # Concrete nominal types whose successful Hashable checks may be used
         # by retained REPL code. Merged with declaration state across entries.
         self._hashable_proofs: set[RecordType | EnumType | ExceptionType] = set()
+        self._verdicts: dict[tuple[object, int], tuple[Type, bool]] | None = None
         # Member declaration id -> the enums declaring or referencing it, in
         # registration order. A referenced member belongs to several enums, so
         # this is multi-valued. Whole-table, rebuilt on any registration change.
@@ -2277,6 +2323,18 @@ class TypeTable:
         (:func:`_trait_data_property`); see
         :meth:`_nominal_satisfies_property` for the shared declaration-flag walk.
         """
+        return self._verdict(
+            (kind, type_var_satisfies),
+            handle,
+            lambda: self._satisfies(handle, kind, type_var_satisfies),
+        )
+
+    def _satisfies(
+        self,
+        handle: RecordType | EnumType | ExceptionType,
+        kind: BuiltinTrait,
+        type_var_satisfies: TypeVarSatisfies | None,
+    ) -> bool:
         prop = _trait_data_property(kind)
         result = self._nominal_satisfies_property(
             handle,
@@ -2303,16 +2361,6 @@ class TypeTable:
         """Concrete nominal Hashable checks already relied on by checked code."""
         return frozenset(self._hashable_proofs)
 
-    def nominal_reaches_non_data(self, handle: RecordType | EnumType | ExceptionType) -> bool:
-        """Return ``True`` if a non-data type is reachable from *handle* (cycle-safe).
-
-        The non-data types are ``unit`` and function types. Exactly
-        :meth:`nominal_satisfies` for ``Eq``, in open-world mode, negated —
-        every type variable *handle* mentions is assumed to satisfy ``Eq``
-        since none is in scope here.
-        """
-        return not self.nominal_satisfies(handle, BuiltinTrait.EQ, None)
-
     def nominal_is_json_convertible(self, handle: RecordType | EnumType | ExceptionType) -> bool:
         """Return ``True`` if *handle* has a JSON representation.
 
@@ -2322,10 +2370,14 @@ class TypeTable:
         (:attr:`DataProperty.JSON_CONVERTIBLE`), checked structurally via
         :func:`is_json_convertible` rather than through :func:`satisfies`.
         """
-        return self._nominal_satisfies_property(
-            handle,
+        return self._verdict(
             DataProperty.JSON_CONVERTIBLE,
-            lambda arg: is_json_convertible(arg, self),
+            handle,
+            lambda: self._nominal_satisfies_property(
+                handle,
+                DataProperty.JSON_CONVERTIBLE,
+                lambda arg: is_json_convertible(arg, self),
+            ),
         )
 
     def nominal_is_extern_keyable(self, handle: RecordType | EnumType | ExceptionType) -> bool:
@@ -2334,11 +2386,47 @@ class TypeTable:
         Used by :func:`is_extern_keyable` for its nominal case; see
         :attr:`DataProperty.EXTERN_KEYABLE`.
         """
-        return self._nominal_satisfies_property(
-            handle,
+        return self._verdict(
             DataProperty.EXTERN_KEYABLE,
-            lambda arg: is_extern_keyable(arg, self),
+            handle,
+            lambda: self._nominal_satisfies_property(
+                handle,
+                DataProperty.EXTERN_KEYABLE,
+                lambda arg: is_extern_keyable(arg, self),
+            ),
         )
+
+    @contextmanager
+    def shared_nominal_verdicts(self) -> Iterator[None]:
+        """Within the block, a nominal handle's verdict is computed once per object.
+
+        A handle's type arguments may share subterms so widely that walking them as a tree
+        is exponential; the verdicts, keyed by the handle's identity, make each walk linear.
+        The table must not change within the block.
+        """
+        outer = self._verdicts
+        self._verdicts = {} if outer is None else outer
+        try:
+            yield
+        finally:
+            self._verdicts = outer
+
+    def _verdict(
+        self,
+        variant: object,
+        handle: RecordType | EnumType | ExceptionType,
+        compute: Callable[[], bool],
+    ) -> bool:
+        """*compute*'s result, shared per *variant* and handle (:meth:`shared_nominal_verdicts`)."""
+        memo = self._verdicts
+        if memo is None:
+            return compute()
+        key = (variant, id(handle))
+        hit = memo.get(key)
+        if hit is None:
+            # Retaining the handle keeps its ``id`` unique while the entry lives.
+            hit = memo[key] = (handle, compute())
+        return hit[1]
 
     def _nominal_satisfies_property(
         self,
@@ -2448,7 +2536,7 @@ class TypeTable:
         positions as the same node. Relevant arguments are canonicalized
         recursively so phantom differences nested inside them are erased too.
         """
-        return self._canonical_schema_type(t, self.relevant_params_by_decl())
+        return self._canonical_schema_type(t, self.relevant_params_by_decl(), {})
 
     def schema_relevant_params(self, decl_id: DeclId) -> frozenset[str]:
         """Return the subset of *decl_id*'s own type parameters that affect its schema.
@@ -2462,13 +2550,21 @@ class TypeTable:
         return self.relevant_params_by_decl()[decl_id]
 
     def _canonical_schema_type(
-        self, t: Type, relevant_params: Mapping[DeclId, frozenset[str]]
+        self, t: Type, relevant_params: Mapping[DeclId, frozenset[str]], memo: dict[int, Type]
+    ) -> Type:
+        result = memo.get(id(t))
+        if result is None:
+            result = memo[id(t)] = self._canonicalize(t, relevant_params, memo)
+        return result
+
+    def _canonicalize(
+        self, t: Type, relevant_params: Mapping[DeclId, frozenset[str]], memo: dict[int, Type]
     ) -> Type:
         match t:
             case RecordType():
                 return RecordType(
                     name=t.name,
-                    type_args=self._canonical_schema_args(t, relevant_params),
+                    type_args=self._canonical_schema_args(t, relevant_params, memo),
                     module_id=t.module_id,
                     scope_path=t.scope_path,
                     decl_id=t.decl_id,
@@ -2476,22 +2572,24 @@ class TypeTable:
             case EnumType():
                 return EnumType(
                     name=t.name,
-                    type_args=self._canonical_schema_args(t, relevant_params),
+                    type_args=self._canonical_schema_args(t, relevant_params, memo),
                     module_id=t.module_id,
                     scope_path=t.scope_path,
                     decl_id=t.decl_id,
                 )
             case ArrayType(elem=elem):
-                return ArrayType(self._canonical_schema_type(elem, relevant_params))
+                return ArrayType(self._canonical_schema_type(elem, relevant_params, memo))
             case DictType(key=key, value=value):
                 return DictType(
-                    self._canonical_schema_type(key, relevant_params),
-                    self._canonical_schema_type(value, relevant_params),
+                    self._canonical_schema_type(key, relevant_params, memo),
+                    self._canonical_schema_type(value, relevant_params, memo),
                 )
             case FunctionType(params=params, result=result):
                 return FunctionType(
-                    params=tuple(self._canonical_schema_type(p, relevant_params) for p in params),
-                    result=self._canonical_schema_type(result, relevant_params),
+                    params=tuple(
+                        self._canonical_schema_type(p, relevant_params, memo) for p in params
+                    ),
+                    result=self._canonical_schema_type(result, relevant_params, memo),
                 )
             case (
                 ExceptionType()
@@ -2514,11 +2612,14 @@ class TypeTable:
         self,
         t: RecordType | EnumType,
         relevant_params: Mapping[DeclId, frozenset[str]],
+        memo: dict[int, Type],
     ) -> tuple[Type, ...]:
         typedef = self._defs[t.decl_id]
         relevant = relevant_params[t.decl_id]
         return tuple(
-            self._canonical_schema_type(arg, relevant_params) if pname in relevant else UnitType()
+            self._canonical_schema_type(arg, relevant_params, memo)
+            if pname in relevant
+            else UnitType()
             for pname, arg in zip(typedef.type_params, t.type_args)
         )
 
@@ -2556,28 +2657,33 @@ class TypeTable:
     def json_representation_obstacle(self, t: Type) -> str | None:
         """Return why *t* has no JSON representation, as a diagnostic clause.
 
-        Thin formatter over :meth:`json_representation_culprit`: ``None``
+        Thin formatter over :meth:`representation_culprit`: ``None``
         when *t* converts, otherwise its structural culprit rendered into a
-        clause for a caller to splice into its own sentence. Shaped like
-        :meth:`no_finite_schema_message`, whose culprit search this mirrors.
+        clause for a caller to splice into its own sentence. Names the innermost
+        declaration field only; the rest of the culprit's path is for
+        :class:`~agnette.agl.semantics.wire.WireObstacle`.
         """
-        culprit = self.json_representation_culprit(t)
+        culprit = self.representation_culprit(t)
         if culprit is None:
             return None
         match culprit:
+            case (
+                NonDataLeaf(leaf=TypeVarType(name=name)) | NonDataField(leaf=TypeVarType(name=name))
+            ):
+                return f"type variable '{name}' may stand for a type with no JSON representation"
             case NonDataLeaf(leaf=leaf):
-                return f"'{leaf!r}' has no JSON representation"
+                return f"'{spell_bounded(leaf)}' has no JSON representation"
             case NonDataField(typedef=typedef, field_name=field_name, field_type=field_type):
                 return (
                     f"field '{field_name}' of '{qualified_decl_name(typedef)}' has type "
-                    f"'{field_type!r}', which has no JSON representation"
+                    f"'{spell_bounded(field_type)}', which has no JSON representation"
                 )
             case BadDictKey(key_type=key_type):
-                return f"'{key_type!r}' is not Hashable, so it cannot be a dict key"
+                return f"'{spell_bounded(key_type)}' is not Hashable, so it cannot be a dict key"
             case BadDictKeyField(typedef=typedef, field_name=field_name, key_type=key_type):
                 return (
                     f"field '{field_name}' of '{qualified_decl_name(typedef)}' has a dict key "
-                    f"of type '{key_type!r}', which is not Hashable"
+                    f"of type '{spell_bounded(key_type)}', which is not Hashable"
                 )
             case BadKeyArgument(
                 source=source,
@@ -2592,227 +2698,39 @@ class TypeTable:
                     else "the type"
                 )
                 return (
-                    f"{supplier} supplies '{argument!r}' for '{qualified_decl_name(target)}'s "
-                    f"key parameter '{param_name}', which is not Hashable"
+                    f"{supplier} supplies '{spell_bounded(argument)}' for "
+                    f"'{qualified_decl_name(target)}'s key parameter "
+                    f"'{param_name}', which is not Hashable"
                 )
-            case FreeTypeVar(name=name):
-                return f"type variable '{name}' may stand for a type with no JSON representation"
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
 
-    def first_non_data_field(self, t: Type) -> NonDataField | None:
-        """Return the declaration field that costs *t* its JSON representation.
-
-        Breadth-first from *t*'s own nominal references, so the shallowest
-        declaration carrying a non-data field is reported — the most useful
-        culprit for a use-site diagnostic — before one reachable only through
-        further hops. Follows a declaration's affected field references, an
-        exception's ``extends`` base (whose fields are inherited) and its
-        affected descendants (a value statically typed as the ancestor may
-        hold one at runtime). Never expands an instantiation, so it
-        terminates however the declarations recurse. ``None`` when no
-        reachable declaration is to blame.
-        """
-
-        def own_culprit(typedef: TypeDef) -> NonDataField | None:
-            direct = self._own_non_data_field(typedef)
-            return None if direct is None else NonDataField(typedef, *direct)
-
-        return self._field_culprit(t, DataProperty.EQ, self.nominal_reaches_non_data, own_culprit)
-
-    def _own_non_data_field(self, typedef: TypeDef) -> tuple[str, Type] | None:
-        """Return *typedef*'s first own field whose type structurally reaches non-data."""
-        from agnette.agl.semantics.analyses import field_templates
-
-        for field_name, template in field_templates(typedef, self._defs):
-            if _first_non_data_leaf(template) is not None:
-                return field_name, template
-        return None
-
-    def _own_dict_key_culprit(self, typedef: TypeDef) -> BadDictKeyField | BadKeyArgument | None:
-        """Return *typedef*'s first own field costing it its JSON representation via a bad key.
-
-        Two shapes, tried per field in declaration order: a nominal reference
-        in the field supplying a bad argument for ANOTHER declaration's own
-        key parameter (:meth:`_key_argument_culprit`) — the more specific,
-        pinpointed cause when one applies — or, failing that, the field's own
-        type directly holding a non-``Hashable`` dict key
-        (:func:`_first_bad_dict_key`), with *typedef*'s own type parameters
-        assumed ``Hashable`` (deferred, like any bare type variable, to
-        whatever concrete argument a later reference supplies for them) so a
-        phantom or deferred parameter is never wrongly named the culprit.
-        """
-        from agnette.agl.semantics.analyses import field_templates, nominal_references
-
-        own_params = frozenset(typedef.type_params)
-        for field_name, template in field_templates(typedef, self._defs):
-            for ref in nominal_references(template):
-                argument_culprit = self._key_argument_culprit(ref, typedef, field_name, own_params)
-                if argument_culprit is not None:
-                    return argument_culprit
-            bad_key = _first_bad_dict_key(template, self, own_params)
-            if bad_key is not None:
-                return BadDictKeyField(typedef, field_name, bad_key)
-        return None
-
-    def _key_argument_culprit(
-        self,
-        ref: Type,
-        source: TypeDef | None,
-        field_name: str | None,
-        deferred: frozenset[str],
-    ) -> BadKeyArgument | None:
-        """Return the bad argument *ref* supplies for its own declaration's key parameter, if any.
-
-        *source*/*field_name* name the field of *source* whose type carries
-        *ref* (``None``/``None`` when *ref* is itself the type under
-        examination, filling its own declaration's key parameter directly) —
-        provenance only, no bearing on which arguments are deferred. *ref*'s own
-        type parameters are irrelevant here — only *deferred* (normally
-        *source*'s own declaration parameters, or, at a top-level search with no
-        enclosing field, the examined type's own free type variables) is
-        assumed to satisfy the key rule, exactly as :func:`_key_position_ok`
-        does for any other key position.
-        """
-        if not isinstance(ref, (RecordType, EnumType)):
-            return None
-        target = self._defs[ref.decl_id]
-        key_params = self._declaration_flags(DataProperty.JSON_CONVERTIBLE).key_params[ref.decl_id]
-        for pname, arg in zip(target.type_params, ref.type_args):
-            if pname in key_params and not dict_key_is_hashable(arg, self, deferred):
-                return BadKeyArgument(source, field_name, target, pname, arg)
-        return None
-
-    def _bad_dict_key_field_culprit(self, t: Type) -> BadDictKeyField | BadKeyArgument | None:
-        """Return the declaration field costing *t* its JSON representation via a bad dict key.
-
-        Mirrors :meth:`first_non_data_field`, hunting a bad dict key
-        (:meth:`_own_dict_key_culprit`) instead of a non-data leaf.
-        """
-
-        def reaches_bad(ref: RecordType | EnumType | ExceptionType) -> bool:
-            return not self.nominal_is_json_convertible(ref)
-
-        return self._field_culprit(
-            t, DataProperty.JSON_CONVERTIBLE, reaches_bad, self._own_dict_key_culprit
-        )
-
-    def json_representation_culprit(self, t: Type) -> JsonRepresentationCulprit | None:
-        """Return why *t* has no JSON representation, as a structural culprit.
-
-        ``None`` when *t* converts (:func:`is_json_convertible` is true) or when
-        nothing more specific than "this type does not convert" can be said — an
-        unresolved inference variable, say, whose real problem is inference
-        rather than representation. Otherwise one tagged culprit, tried in this
-        order: (1) a non-data leaf reached structurally; (2) a bad argument
-        supplied for a dict-key parameter by *t* itself or by any nominal
-        handle nested inside it; (3) the declaration field that carries a
-        non-data leaf; (4) a non-``Hashable`` dict key reached directly in
-        *t*'s own structure; (5) the declaration field that carries a bad
-        dict key, or a bad argument it supplies for a nested declaration's key
-        parameter; (6) the free type variable that may stand for one. Shaped
-        like :meth:`no_finite_schema_message`, whose culprit search this
-        mirrors; :meth:`json_representation_obstacle` formats the result.
-        """
-        from agnette.agl.semantics.analyses import nominal_references
-
-        if is_json_convertible(t, self):
-            return None
-        leaf = _first_non_data_leaf(t)
-        if leaf is not None:
-            return NonDataLeaf(leaf)
-        # A free type variable at a key-argument or direct-key position is
-        # deferred here too: its real Hashable-ness depends on whatever concrete
-        # type a later reference supplies, so it must fall through to the
-        # FreeTypeVar culprit below rather than being wrongly named a bad
-        # argument or a bad key outright.
-        deferred = free_type_vars(t)
-        for ref in nominal_references(t):
-            own_argument = self._key_argument_culprit(ref, None, None, deferred)
-            if own_argument is not None:
-                return own_argument
-        field_culprit = self.first_non_data_field(t)
-        if field_culprit is not None:
-            return field_culprit
-        bad_key = _first_bad_dict_key(t, self, deferred)
-        if bad_key is not None:
-            return BadDictKey(bad_key)
-        bad_key_field = self._bad_dict_key_field_culprit(t)
-        if bad_key_field is not None:
-            return bad_key_field
-        type_vars = sorted(deferred)
-        if type_vars:
-            return FreeTypeVar(type_vars[0])
-        return None
-
-    def _field_culprit[R](
+    def representation_culprit(
         self,
         t: Type,
-        prop: DataProperty,
-        reaches_bad: Callable[[RecordType | EnumType | ExceptionType], bool],
-        own_culprit: Callable[[TypeDef], R],
-    ) -> R | None:
-        """Breadth-first search from *t*'s own nominal references for the first declaration
-        *own_culprit* names.
+        prop: DataProperty = DataProperty.JSON_CONVERTIBLE,
+        type_var_satisfies: TypeVarSatisfies = no_type_var_satisfies,
+    ) -> JsonRepresentationCulprit | None:
+        """Return why *t* lacks *prop*, as a structural culprit.
 
-        Shared by :meth:`first_non_data_field` and :meth:`_bad_dict_key_field_culprit`:
-        *prop* selects which declaration-level fixpoint successors follow
-        (:meth:`_affected_successors`), *reaches_bad* which references seed
-        and expand the search, and *own_culprit* what a visited declaration's
-        own fields are checked for (already optional in *R* itself). Breadth-
-        first so the shallowest declaration is reported — the most useful
-        culprit for a use-site diagnostic — before one reachable only through
-        further hops.
+        *prop* is ``JSON_CONVERTIBLE`` (:func:`is_json_convertible`) or ``DECODABLE``
+        (:func:`satisfies` under *type_var_satisfies*, which also demands every type variable
+        *t* mentions be ``Decodable``); the search follows *prop*'s :class:`LeafPolicy`.
+        ``None`` when *t* has it, or when nothing more specific than "this type does not
+        convert" can be said — an unresolved inference variable under JSON, say, whose real
+        problem is inference rather than representation.
+
+        Otherwise one tagged culprit, tried in this order: (1) a bad leaf, or a dict key that
+        is not ``Hashable``, reached through *t*'s own structure; (2) the same inside a
+        declaration, found breadth-first from *t*'s nominal references through the fields
+        that carry failing references, so the shallowest declaration is named, each field
+        read as instantiated by the references leading to it; (3) a type variable *t* mentions
+        that lacks *prop*. A culprit inside a declaration carries the ``(field, owner)`` path
+        that reaches it. :meth:`json_representation_obstacle` formats the result.
         """
-        from agnette.agl.semantics.analyses import nominal_references
-
-        def culprit(decl_id: DeclId) -> R:
-            return own_culprit(self._defs[decl_id])
-
-        def successors(decl_id: DeclId) -> set[DeclId]:
-            return self._affected_successors(decl_id, self._defs[decl_id], prop, reaches_bad)
-
-        return bfs_first(
-            (ref.decl_id for ref in nominal_references(t) if reaches_bad(ref)),
-            successors,
-            culprit,
-            key=self._decl_id_sort_key,
-        )
-
-    def _affected_successors(
-        self,
-        decl_id: DeclId,
-        typedef: TypeDef,
-        prop: DataProperty,
-        reaches_bad: Callable[[RecordType | EnumType | ExceptionType], bool],
-    ) -> set[DeclId]:
-        """Return the declarations *typedef* reaches a *prop*-bad declaration through.
-
-        A field reference is a HANDLE, so it is tested with *reaches_bad*,
-        which also consults the concrete type arguments — ``Box[agent]`` is
-        affected while ``Box`` itself is not. An exception's ``extends`` base
-        and its descendants are bare declaration identities carrying no
-        arguments, so for them the declaration-level *prop* ``flagged`` set is
-        the whole answer. The two idioms below are therefore not
-        interchangeable.
-        """
-        from agnette.agl.semantics.analyses import field_templates, nominal_references
-
-        flags = self._declaration_flags(prop).flagged
-        result: set[DeclId] = set()
-        for _field_name, template in field_templates(typedef, self._defs):
-            for ref in nominal_references(template):
-                if reaches_bad(ref):
-                    result.add(ref.decl_id)
-        if typedef.kind == "exception":
-            if typedef.base is not None and typedef.base in flags:
-                result.add(typedef.base)
-            result.update(
-                child_id
-                for child_id, child in self._defs.items()
-                if child.kind == "exception" and child.base == decl_id and child_id in flags
-            )
-        return result
+        with self.shared_nominal_verdicts():
+            search = _CulpritSearch(self, prop, type_var_satisfies, t)
+            return None if search.holds(t) else search.culprit(t)
 
     def _decl_id_sort_key(self, decl_id: DeclId) -> tuple[tuple[str, ...], tuple[str, ...], str]:
         """Resolve *decl_id* against this table for :func:`decl_id_sort_key`."""
@@ -2932,62 +2850,314 @@ def qualified_decl_name(typedef: TypeDef | TraitDef) -> str:
     return spell_nominal(typedef.module_id, typedef.scope_path, typedef.name, typedef.decl_node_id)
 
 
-def _first_non_data_leaf(t: Type) -> Type | None:
-    """Return the first non-data type reachable through *t*'s own structure.
+type _Nominal = RecordType | EnumType | ExceptionType
 
-    Structural only: recurses through ``array``/``dict`` but stops at a nominal
-    handle, whose own fields are a declaration-level question answered by
-    :meth:`TypeTable.first_non_data_field` instead.
+
+def _type_args(ref: _Nominal) -> tuple[Type, ...]:
+    """The type arguments of *ref*; an exception has none."""
+    return () if isinstance(ref, ExceptionType) else ref.type_args
+
+
+@dataclass(frozen=True, slots=True)
+class _Found:
+    """What a structural walk names: a bad leaf, or a dict key that is not ``Hashable``."""
+
+    typ: Type
+    is_key: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Interned:
+    """The identity of a type interned by a :class:`_TypePool`."""
+
+    token: int
+
+
+class _TypePool:
+    """Hash-conses types: structurally equal types intern to one object.
+
+    Equality and identity then coincide however widely a type's subterms are shared, where
+    hashing or comparing the types themselves walks every path through the sharing.
     """
-    if isinstance(t, (UnitType, FunctionType)):
-        return t
-    if isinstance(t, (RecordType, EnumType, ExceptionType)):
-        return None
-    for child in type_children(t):
-        leaf = _first_non_data_leaf(child)
-        if leaf is not None:
-            return leaf
-    return None
+
+    def __init__(self) -> None:
+        self._by_shape: dict[tuple[Type, tuple[int, ...]], Type] = {}
+        # Retains each key's type, so an ``id`` is never reused while it is in the pool.
+        self._by_id: dict[int, tuple[Type, Type]] = {}
+
+    def intern(self, t: Type) -> Type:
+        known = self._by_id.get(id(t))
+        if known is not None:
+            return known[1]
+        children = tuple(self.intern(child) for child in type_children(t))
+        # The node with its children blanked out is its own shallow shape.
+        blank = replace_type_children(t, tuple(UnitType() for _ in children))
+        shape = (blank, tuple(id(child) for child in children))
+        interned = self._by_shape.get(shape)
+        if interned is None:
+            interned = self._by_shape[shape] = replace_type_children(t, children)
+            self._by_id[id(interned)] = (interned, interned)
+        self._by_id[id(t)] = (t, interned)
+        return interned
+
+    def identity(self, interned: Type) -> _Interned:
+        return _Interned(id(interned))
 
 
-def _first_bad_dict_key(t: Type, table: TypeTable, assume_ok: frozenset[str]) -> Type | None:
-    """Return the first non-``Hashable`` dict key type reachable through *t*'s own structure.
+@dataclass(frozen=True, slots=True)
+class _Visit:
+    """A declaration reference the culprit search reached.
 
-    Structural only, like :func:`_first_non_data_leaf`: recurses through
-    ``array``/``dict`` but stops at a nominal handle, whose own fields are a
-    declaration-level question answered by
-    :meth:`TypeTable._bad_dict_key_field_culprit` instead. A dict's own
-    (already ``Hashable``) key can never itself embed another dict
-    (``Hashable`` excludes ``array``/``dict`` outright), so only the value
-    recurses further. *assume_ok* — see :attr:`LeafPolicy.dict_key_ok`;
-    passed by a search over one declaration's OWN templates, which assumes
-    the declaration's own type parameters satisfy Hashable (deferred to
-    whatever concrete argument a later reference supplies for them), so a
-    phantom or deferred parameter is never wrongly named the culprit.
+    *identity* is what the search deduplicates on: the declaration for a reference its
+    parent's field names literally (revisiting a declaration's own recursion adds nothing,
+    however its arguments grow), else the reference itself. *ref* is the owner,
+    schema-canonical and interned. *via* is the field of *parent*'s owner that carries it
+    (``None`` for a seed or an exception's base or descendant).
     """
-    if isinstance(t, DictType):
-        if not dict_key_is_hashable(t.key, table, assume_ok):
-            return t.key
-        return _first_bad_dict_key(t.value, table, assume_ok)
-    if isinstance(t, (RecordType, EnumType, ExceptionType)):
-        return None
-    for child in type_children(t):
-        found = _first_bad_dict_key(child, table, assume_ok)
+
+    identity: _Interned | DeclId
+    ref: _Nominal = field(compare=False)
+    parent: _Visit | None = field(default=None, compare=False)
+    via: str | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class _OwnerField:
+    """A field of a reference: its declared type, that type as the reference instantiates it,
+    and the references the declared type names literally, as instantiated."""
+
+    name: str
+    declared: Type
+    instance: Type
+    literals: frozenset[_Interned]
+
+
+class _CulpritSearch:
+    """One culprit search over *table* for *prop* (see :meth:`TypeTable.representation_culprit`).
+
+    The decision, the deferral rule and the leaves that count as bad all derive from *prop*'s
+    :class:`LeafPolicy` and the oracle.
+    """
+
+    def __init__(
+        self, table: TypeTable, prop: DataProperty, oracle: TypeVarSatisfies, t: Type
+    ) -> None:
+        self.table = table
+        self.prop = prop
+        self.policy = LEAF_POLICIES[prop]
+        assert self.policy.decide is not None
+        self.decide = self.policy.decide
+        self.oracle = oracle
+        self.free = free_type_vars(t)
+        # A type variable at a key position is judged by what it may stand for, so it is
+        # deferred to the leaf search below rather than named a bad key.
+        self.deferred = frozenset(
+            name
+            for name in self.free
+            if self.policy.var_trait is None or oracle(name, BuiltinTrait.HASHABLE)
+        )
+        # Every reference is interned: the search hashes and compares only their identities.
+        self.pool = _TypePool()
+        self._fields: dict[_Interned, dict[str, _OwnerField]] = {}
+
+    def var_ok(self, name: str) -> bool:
+        trait = self.policy.var_trait
+        return trait is not None and self.oracle(name, trait)
+
+    def holds(self, t: Type) -> bool:
+        return self.decide(t, self.table, self.oracle)
+
+    def leaf_is_bad(self, t: Type) -> bool:
+        match t:
+            case UnitType() | FunctionType():
+                return self.policy.non_data_bad
+            case TypeVarType(name=name):
+                return not self.var_ok(name)
+            case TraitType() | BottomType() | InferenceVarType():
+                return self.policy.names_open_leaves
+            case ExceptionType():
+                return self.policy.exceptions_bad
+            case RecordType():
+                return self.policy.non_data_bad and t.decl_id in self.table.opaque_declaration_ids()
+            case _:
+                return False
+
+    def key_ok(self, key: Type, deferred: frozenset[str] | None = None) -> bool:
+        """Whether *key* is acceptable at a dict key position, type variables deferred."""
+        check = self.policy.dict_key_ok
+        return check is None or check(
+            key, self.table, self.deferred if deferred is None else deferred
+        )
+
+    def structural(self, t: Type, deferred: frozenset[str] | None = None) -> _Found | None:
+        """The first bad leaf or bad dict key in *t*'s own structure; a dict key is named
+        before anything inside it. Stops at a nominal, whose fields the declaration search reads.
+        *deferred* overrides the type variables a key may stand for.
+        """
+        match t:
+            case ArrayType(elem=elem):
+                return self.structural(elem, deferred)
+            case DictType(key=key, value=value):
+                if not self.key_ok(key, deferred):
+                    return _Found(key, True)
+                return self.structural(key, deferred) or self.structural(value, deferred)
+            case _:
+                return _Found(t, False) if self.leaf_is_bad(t) else None
+
+    def culprit(self, t: Type) -> JsonRepresentationCulprit | None:
+        found = self.structural(t)
         if found is not None:
-            return found
-    return None
+            return BadDictKey(found.typ) if found.is_key else NonDataLeaf(found.typ)
+        seeds = [self.visit(self.owner(ref)) for ref in self.failing_references(t)]
+        # mypy joins the culprit union's members to ``object`` when solving ``bfs_first``.
+        blamed = cast(
+            JsonRepresentationCulprit | None,
+            bfs_first(seeds, self.successors, self.blame, key=self.order),
+        )
+        return blamed or next(
+            (NonDataLeaf(TypeVarType(name)) for name in sorted(self.free) if not self.var_ok(name)),
+            None,
+        )
 
+    def visit(
+        self,
+        ref: _Nominal,
+        parent: _Visit | None = None,
+        via: str | None = None,
+        literal: bool = False,
+    ) -> _Visit:
+        interned = cast(_Nominal, self.pool.intern(ref))
+        return _Visit(
+            interned.decl_id if literal else self.pool.identity(interned), interned, parent, via
+        )
 
-#: Whether the type variable of a given name satisfies a structural trait: what
-#: :func:`satisfies` asks of every type-variable leaf. ``None`` in its place
-#: means open-world mode, where a type variable anywhere (along with the bottom
-#: and inference-variable types) counts as satisfied.
-TypeVarSatisfies = Callable[[str, BuiltinTrait], bool]
+    def blame(self, visit: _Visit) -> JsonRepresentationCulprit | None:
+        """The culprit in the fields of *visit*, if its own structure holds one."""
+        for owned in self.fields(visit.ref).values():
+            found = self.structural(owned.instance)
+            if found is not None:
+                return self.at_field(visit, owned, found)
+        return None
 
+    def order(self, visit: _Visit) -> tuple[tuple[str, ...], tuple[str, ...], str]:
+        return self.table._decl_id_sort_key(visit.ref.decl_id)
 
-def no_type_var_satisfies(name: str, kind: BuiltinTrait) -> bool:
-    """The oracle of a closed world with no givens: no type variable satisfies anything."""
-    return False
+    def failing_references(self, t: Type) -> Iterator[_Nominal]:
+        """The nominal references of *t* outside any other's arguments that lack *prop*."""
+        if isinstance(t, (RecordType, EnumType, ExceptionType)):
+            if not self.holds(t):
+                yield t
+            return
+        for child in type_children(t):
+            yield from self.failing_references(child)
+
+    def owner(self, ref: _Nominal) -> _Nominal:
+        """*ref* without the arguments a wire form never carries, interned."""
+        canonical = self.table.canonical_schema_type(self.pool.intern(ref))
+        # Canonicalizing keeps a nominal reference nominal.
+        return cast(_Nominal, self.pool.intern(canonical))
+
+    def fields(self, ref: _Nominal) -> dict[str, _OwnerField]:
+        """The fields of *ref* by name, each read as *ref* instantiates it."""
+        cached = self._fields.get(self.pool.identity(ref))
+        if cached is not None:
+            return cached
+        from agnette.agl.semantics.analyses import field_templates, nominal_references
+
+        typedef = self.table.typedef_of(ref.decl_id)
+        arguments = dict(zip(typedef.type_params, _type_args(ref)))
+        owned = {
+            name: _OwnerField(
+                name,
+                declared,
+                substitute(declared, arguments),
+                frozenset(
+                    self.pool.identity(self.owner(cast(_Nominal, substitute(named, arguments))))
+                    for named in nominal_references(declared)
+                ),
+            )
+            for name, declared in field_templates(typedef, self.table.defs)
+        }
+        self._fields[self.pool.identity(ref)] = owned
+        return owned
+
+    def successors(self, visit: _Visit) -> Iterator[_Visit]:
+        """The failing references in the fields of *visit*, then an exception's flagged kin."""
+        for owned in self.fields(visit.ref).values():
+            for ref in self.failing_references(owned.instance):
+                owner = self.owner(ref)
+                literal = self.pool.identity(owner) in owned.literals
+                yield self.visit(owner, visit, owned.name, literal)
+        typedef = self.table.typedef_of(visit.ref.decl_id)
+        if typedef.kind == "exception":
+            flagged = self.table._declaration_flags(self.prop).flagged
+            related = list(self.table.exception_children(visit.ref.decl_id))
+            if typedef.base is not None:
+                related.insert(0, typedef.base)
+            for decl_id in related:
+                if decl_id in flagged:
+                    yield self.visit(self.table.typedef_of(decl_id).handle(), visit)
+
+    def at_field(
+        self, visit: _Visit, owned: _OwnerField, found: _Found
+    ) -> JsonRepresentationCulprit:
+        """The culprit *found* in field *owned* of *visit*."""
+        typedef = self.table.typedef_of(visit.ref.decl_id)
+        through: Through = ((owned.name, visit.ref),)
+        for link in self.chain(visit):
+            if link.parent is not None and link.via is not None:
+                through = (*through, (link.via, link.parent.ref))
+        if found.is_key:
+            # A key bad whatever the declaration's parameters stand for is shown as declared,
+            # so the text does not grow with the instantiation.
+            declared = self.structural(
+                owned.declared, self.deferred | frozenset(typedef.type_params)
+            )
+            key = declared.typ if declared is not None and declared.is_key else found.typ
+            return self.key_argument(visit, through) or BadDictKeyField(
+                typedef, owned.name, key, through
+            )
+        # A template bad whatever its parameters stand for (probed with a good type) is
+        # shown as declared; otherwise as the reference instantiates it.
+        closed = substitute(owned.declared, {param: IntType() for param in typedef.type_params})
+        field_type = owned.declared if self.structural(closed) is not None else owned.instance
+        return NonDataField(typedef, owned.name, field_type, found.typ, through)
+
+    def chain(self, visit: _Visit) -> list[_Visit]:
+        """*visit* and its ancestors, innermost first."""
+        links = [visit]
+        while links[-1].parent is not None:
+            links.append(links[-1].parent)
+        return links
+
+    def key_argument(self, visit: _Visit, through: Through) -> BadKeyArgument | None:
+        """The outermost reference on the way to *visit* that supplies a bad dict-key argument.
+
+        A key argument's dict key lives inside the declaration it is supplied to, so the
+        culprit keeps that field path in *through*.
+        """
+        for link in reversed(self.chain(visit)):
+            target = self.table.typedef_of(link.ref.decl_id)
+            key_params = self.table._declaration_flags(self.prop).key_params[link.ref.decl_id]
+            for param, argument in zip(target.type_params, _type_args(link.ref)):
+                if param in key_params and not self.key_ok(argument):
+                    source, field_name = self.naming_field(link)
+                    return BadKeyArgument(source, field_name, target, param, argument, through)
+        return None
+
+    def naming_field(self, link: _Visit) -> tuple[TypeDef | None, str | None]:
+        """The nearest ancestor of *link* with a field whose declared type names its reference,
+        and that field; ``(None, None)`` when no field does (the type argument supplies it)."""
+        child = link
+        while child.parent is not None:
+            parent, name = child.parent, child.via
+            if (
+                name is not None
+                and self.pool.identity(link.ref) in self.fields(parent.ref)[name].literals
+            ):
+                return self.table.typedef_of(parent.ref.decl_id), name
+            child = parent
+        return None, None
 
 
 def satisfies(

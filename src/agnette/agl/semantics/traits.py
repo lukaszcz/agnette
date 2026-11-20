@@ -43,6 +43,7 @@ from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.instances import head_covers_receiver, match_head
 from agnette.agl.semantics.type_table import (
     ConstraintSpec,
+    DataProperty,
     DeclId,
     DeclKey,
     InstanceDef,
@@ -64,7 +65,7 @@ from agnette.agl.semantics.types import (
     free_type_vars,
     substitute,
 )
-from agnette.agl.semantics.wire import ObstacleKind, WireObstacle, wire_obstacle
+from agnette.agl.semantics.wire import WireObstacle
 from agnette.util.graph import is_cycle, sccs
 
 __all__ = [
@@ -226,10 +227,11 @@ class DecodingObstacle:
 def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingObstacle | None:
     """Return what keeps *typ* from being ``Decodable`` under *givens*; ``None`` if it is.
 
-    ``unit`` is, as the whole type. Otherwise *typ* needs a wire form
-    (:func:`~agnette.agl.semantics.wire.wire_obstacle`) and a finite JSON schema
-    (:meth:`~agnette.agl.semantics.type_table.TypeTable.no_finite_schema_message`), and every
-    type variable it mentions, a phantom argument's included, must be ``Decodable`` by a given.
+    ``unit`` is, as the whole type. Otherwise *typ* needs a finite JSON schema
+    (:meth:`~agnette.agl.semantics.type_table.TypeTable.no_finite_schema_message`) and a wire
+    form, whose absence the culprit search under the ``Decodable`` policy
+    (:meth:`~agnette.agl.semantics.type_table.TypeTable.representation_culprit`) explains. Every
+    type variable *typ* mentions, a phantom argument's included, must be ``Decodable`` by a given.
     """
     if isinstance(typ, UnitType):
         return None
@@ -237,18 +239,10 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingOb
     message = table.no_finite_schema_message(typ, use="a decoding target")
     if message is not None:
         return DecodingObstacle(message.removesuffix("."))
-    wire = wire_obstacle(typ, table, oracle)
-    if wire is None:
-        wire = next(
-            (
-                WireObstacle(TypeVarType(name), ObstacleKind.NO_WIRE_FORM)
-                for name in sorted(free_type_vars(typ))
-                if not oracle(name, BuiltinTrait.DECODABLE)
-            ),
-            None,
-        )
-    if wire is None:
+    culprit = table.representation_culprit(typ, DataProperty.DECODABLE, oracle)
+    if culprit is None:
         return None
+    wire = WireObstacle.of(culprit)
     trait = wire.missing_trait
     if trait is None:
         return DecodingObstacle(wire.describe())

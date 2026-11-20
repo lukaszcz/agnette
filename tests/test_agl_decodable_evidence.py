@@ -6,8 +6,10 @@ programs; here the semantic layer is exercised directly on types and a checked m
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import assert_never
 from unittest import mock
 
 import pytest
@@ -32,10 +34,25 @@ from agnette.agl.semantics.traits import (
     givens_of,
     solve_goal,
 )
-from agnette.agl.semantics.type_table import TypeDef, TypeTable, create_seeded_type_table
+from agnette.agl.semantics.type_table import (
+    BadDictKey,
+    BadDictKeyField,
+    BadKeyArgument,
+    DataProperty,
+    JsonRepresentationCulprit,
+    NonDataField,
+    NonDataLeaf,
+    TypeDef,
+    TypeTable,
+    TypeVarSatisfies,
+    create_seeded_type_table,
+    no_type_var_satisfies,
+    satisfies,
+)
 from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
+    BottomType,
     DecimalType,
     DictType,
     FunctionType,
@@ -47,7 +64,7 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     UnitType,
 )
-from agnette.agl.semantics.wire import wire_serializable
+from agnette.agl.semantics.wire import ObstacleKind, WireObstacle
 from tests._agl_helpers import (
     check_agl_program,
     enum_type,
@@ -55,6 +72,7 @@ from tests._agl_helpers import (
     record_type,
     register_typedef,
 )
+from tests._obstacle_pins import DECODABLE_OBSTACLES, JSON_CHANGES, JSON_OBSTACLES
 
 EvidenceKey = DecodableEv | GivenEv
 T = TypeVarType("T")
@@ -73,7 +91,25 @@ def _bound(table: TypeTable, *variables: TypeVarType) -> list[ConstraintSpec]:
     ]
 
 
-class TestWireSerializable:
+def _holds_decodable(*names: str) -> TypeVarSatisfies:
+    """An oracle under which exactly the named type variables are ``Decodable``."""
+    return lambda name, kind: kind is BuiltinTrait.DECODABLE and name in names
+
+
+def _wire_obstacle_of(
+    table: TypeTable, typ: Type, oracle: TypeVarSatisfies = no_type_var_satisfies
+) -> WireObstacle | None:
+    culprit = table.representation_culprit(typ, DataProperty.DECODABLE, oracle)
+    return None if culprit is None else WireObstacle.of(culprit)
+
+
+def _decodable_by_structure(
+    typ: Type, table: TypeTable, oracle: TypeVarSatisfies = no_type_var_satisfies
+) -> bool:
+    return satisfies(typ, BuiltinTrait.DECODABLE, table, oracle)
+
+
+class TestDecodableSatisfaction:
     @pytest.mark.parametrize(
         "typ",
         [
@@ -87,7 +123,7 @@ class TestWireSerializable:
         ],
     )
     def test_data_types_have_a_wire_form(self, typ: Type) -> None:
-        assert wire_serializable(typ, TypeTable())
+        assert _decodable_by_structure(typ, TypeTable())
 
     @pytest.mark.parametrize(
         "typ",
@@ -99,20 +135,34 @@ class TestWireSerializable:
         ],
     )
     def test_other_types_have_none(self, typ: Type) -> None:
-        assert not wire_serializable(typ, TypeTable())
+        assert not _decodable_by_structure(typ, TypeTable())
 
     def test_a_type_variable_leaf_is_asked_of_the_oracle(self) -> None:
         table = TypeTable()
-        assert not wire_serializable(ArrayType(T), table)
-        assert wire_serializable(ArrayType(T), table, lambda name, kind: True)
+        assert not _decodable_by_structure(ArrayType(T), table)
+        assert _decodable_by_structure(ArrayType(T), table, lambda name, kind: True)
         asked: list[tuple[str, BuiltinTrait]] = []
 
         def oracle(name: str, kind: BuiltinTrait) -> bool:
             asked.append((name, kind))
             return True
 
-        wire_serializable(DictType(TextType(), ArrayType(U)), table, oracle)
+        _decodable_by_structure(DictType(TextType(), ArrayType(U)), table, oracle)
         assert asked == [("U", BuiltinTrait.DECODABLE)]
+
+    def test_exceptions_and_opaque_records_have_none(self) -> None:
+        zoo = _zoo()
+        for name in ("exception", "opaque", "holder", "shape"):
+            assert not _decodable_by_structure(zoo.types[name], zoo.table)
+        assert _decodable_by_structure(zoo.types["point"], zoo.table)
+
+    def test_dict_keys_ask_the_oracle_for_hashable(self) -> None:
+        table = TypeTable()
+        keyed = DictType(T, IntType())
+        assert not _decodable_by_structure(
+            keyed, table, lambda name, kind: kind is BuiltinTrait.DECODABLE
+        )
+        assert _decodable_by_structure(keyed, table, lambda name, kind: True)
 
 
 def _decodable(table: TypeTable, typ: Type, givens: Givens = NO_GIVENS) -> bool:
@@ -162,6 +212,19 @@ def _zoo() -> _Zoo:
         "Keyed", {"table": DictType(T, IntType())}, type_params=("T",), type_args=(U,)
     )
     shape, shape_def = enum_type("Shape", {"Dot": {"at": point}, "Gone": {"by": boom}})
+    option, option_def = enum_type(
+        "Option", {"Some": {"value": T}, "Nothing": {}}, type_params=("T",), type_args=(T,)
+    )
+    wrap, wrap_def = record_type(
+        "Wrap",
+        {
+            "w": RecordType(
+                "Keyed", type_args=(T,), module_id=point.module_id, decl_id=keyed_def.decl_node_id
+            )
+        },
+        type_params=("T",),
+        type_args=(U,),
+    )
     definitions = (
         point_def,
         opaque_def,
@@ -174,6 +237,8 @@ def _zoo() -> _Zoo:
         phantom_def,
         keyed_def,
         shape_def,
+        option_def,
+        wrap_def,
     )
     for definition in definitions:
         register_typedef(table, definition)
@@ -189,6 +254,8 @@ def _zoo() -> _Zoo:
         "open_phantom": open_phantom,
         "keyed": keyed,
         "shape": shape,
+        "option": option,
+        "wrap": wrap,
     }
     return _Zoo(table, types)
 
@@ -272,6 +339,73 @@ class TestDecodableTable:
         )
 
 
+_FN = FunctionType((), IntType())
+
+
+def _matrix(zoo: _Zoo) -> dict[str, tuple[str, Type]]:
+    """The type zoo and a few more leaves under each wrapper, as ``key -> (givens, type)``.
+
+    A key reads ``givens/wrapper/leaf``; ``dec_t`` holds ``Decodable[T]``. Wrappers put a leaf
+    in a dict key, a generic record, a record whose field is another generic, and a generic
+    in a generic, which reaches it through fields and type arguments.
+    """
+    table = zoo.table
+
+    def generic(name: str, argument: Type) -> Type:
+        return table.typedef_of(zoo.types[name].decl_id).handle((argument,))
+
+    # A type with no finite schema is rejected before its wire form is explained.
+    leaves: dict[str, Type] = {
+        **{name: typ for name, typ in zoo.types.items() if name != "perfect"},
+        "unit": UnitType(),
+        "fn": _FN,
+        "t": T,
+        "u": U,
+        "ints": ArrayType(IntType()),
+    }
+    wrappers: dict[str, Callable[[Type], Type]] = {
+        "id": lambda leaf: leaf,
+        "dict_key": lambda leaf: DictType(leaf, IntType()),
+        "box": lambda leaf: generic("box", leaf),
+        "wrap": lambda leaf: generic("wrap", leaf),
+        "box_box": lambda leaf: generic("box", generic("box", leaf)),
+    }
+    return {
+        f"{givens}/{wrapper}/{leaf_name}": (givens, wrap(leaf))
+        for givens in ("none", "dec_t")
+        for wrapper, wrap in wrappers.items()
+        for leaf_name, leaf in leaves.items()
+    }
+
+
+def _summary(obstacle: WireObstacle | None) -> tuple[str, str, tuple[str, ...]] | None:
+    """The leaf, kind and ``field@owner`` path of *obstacle*."""
+    if obstacle is None:
+        return None
+    path = tuple(f"{field}@{owner!r}" for field, owner in obstacle.through)
+    return (repr(obstacle.leaf), obstacle.kind.value, path)
+
+
+def _json_summary(culprit: JsonRepresentationCulprit | None) -> tuple[str, ...] | None:
+    """The culprit's class and what it names: declaration fields as ``Owner.field``."""
+    match culprit:
+        case None:
+            return None
+        case NonDataLeaf(leaf=leaf):
+            return ("leaf", repr(leaf))
+        case NonDataField(typedef=typedef, field_name=name, field_type=field_type):
+            return ("field", f"{typedef.name}.{name}", repr(field_type))
+        case BadDictKey(key_type=key):
+            return ("key", repr(key))
+        case BadDictKeyField(typedef=typedef, field_name=name, key_type=key):
+            return ("key_field", f"{typedef.name}.{name}", repr(key))
+        case BadKeyArgument(source=source, field_name=name, target=target, param_name=param):
+            where = "-" if source is None else f"{source.name}.{name}"
+            return ("key_argument", where, f"{target.name}.{param}", repr(culprit.argument))
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
 class TestDecodingObstacleIsLazy:
     @pytest.mark.parametrize(("name", "solved"), [("point", True), ("opaque", False)])
     def test_solving_never_builds_the_obstacle(self, name: str, solved: bool) -> None:
@@ -313,6 +447,180 @@ class TestDecodingObstacle:
         obstacle = decoding_obstacle(zoo.types["open_phantom"], zoo.table, NO_GIVENS)
         assert obstacle is not None
         assert obstacle.missing == ((BuiltinTrait.DECODABLE, "T"),)
+
+
+class TestWireObstacle:
+    """The culprit search under the ``Decodable`` policy names the failing leaf and its kind."""
+
+    @staticmethod
+    def _obstacle(
+        table: TypeTable, typ: Type, oracle: TypeVarSatisfies = no_type_var_satisfies
+    ) -> WireObstacle:
+        obstacle = _wire_obstacle_of(table, typ, oracle)
+        assert obstacle is not None
+        return obstacle
+
+    @pytest.mark.parametrize(
+        ("typ", "leaf"),
+        [
+            (ArrayType(UnitType()), UnitType()),
+            (DictType(TextType(), FunctionType((), IntType())), FunctionType((), IntType())),
+        ],
+    )
+    def test_structural_leaf(self, typ: Type, leaf: Type) -> None:
+        obstacle = self._obstacle(_table(), typ)
+        assert (obstacle.leaf, obstacle.kind, obstacle.through) == (
+            leaf,
+            ObstacleKind.NO_WIRE_FORM,
+            (),
+        )
+
+    @pytest.mark.parametrize("name", ["exception", "opaque"])
+    def test_exceptions_and_opaque_records_are_leaves(self, name: str) -> None:
+        zoo = _zoo()
+        for typ in (zoo.types[name], ArrayType(zoo.types[name])):
+            obstacle = self._obstacle(zoo.table, typ)
+            assert obstacle.leaf == zoo.types[name]
+            assert obstacle.kind is ObstacleKind.NO_WIRE_FORM
+
+    def test_a_field_carries_the_leaf(self) -> None:
+        zoo = _zoo()
+        obstacle = self._obstacle(zoo.table, zoo.types["holder"])
+        assert obstacle.leaf == zoo.types["exception"]
+        assert obstacle.through == (("cause", zoo.types["holder"]),)
+
+    def test_enum_member_field(self) -> None:
+        zoo = _zoo()
+        obstacle = self._obstacle(zoo.table, zoo.types["shape"])
+        assert obstacle.kind is ObstacleKind.NO_WIRE_FORM
+        assert obstacle.through == (("by", zoo.types["shape"]),)
+
+    def test_a_nominal_argument_leaf(self) -> None:
+        zoo = _zoo()
+        unit_box = RecordType(
+            "Box", type_args=(UnitType(),), module_id=ENTRY_ID, decl_id=zoo.types["box"].decl_id
+        )
+        assert self._obstacle(zoo.table, unit_box).leaf == UnitType()
+
+    def test_unhashable_dict_key(self) -> None:
+        obstacle = self._obstacle(_table(), DictType(ArrayType(IntType()), IntType()))
+        assert obstacle.kind is ObstacleKind.NOT_HASHABLE
+        assert obstacle.leaf == ArrayType(IntType())
+
+    def test_unbounded_variables_name_the_missing_trait(self) -> None:
+        zoo = _zoo()
+        table = zoo.table
+        bound = _holds_decodable("T")
+        plain = self._obstacle(table, ArrayType(T))
+        assert (plain.leaf, plain.kind) == (T, ObstacleKind.NO_WIRE_FORM)
+        assert plain.missing_trait is BuiltinTrait.DECODABLE
+        key = self._obstacle(table, DictType(T, IntType()), bound)
+        assert (key.leaf, key.kind) == (T, ObstacleKind.NOT_HASHABLE)
+        assert key.missing_trait is BuiltinTrait.HASHABLE
+        keyed = self._obstacle(table, zoo.types["keyed"], bound)
+        assert keyed.kind is ObstacleKind.NOT_HASHABLE
+
+    def test_a_declaration_field_with_an_unhashable_key(self) -> None:
+        table = _table()
+        keyed, keyed_def = record_type("Table", {"rows": DictType(ArrayType(IntType()), IntType())})
+        register_typedef(table, keyed_def)
+        obstacle = self._obstacle(table, keyed)
+        assert (obstacle.leaf, obstacle.kind) == (ArrayType(IntType()), ObstacleKind.NOT_HASHABLE)
+        assert obstacle.through == (("rows", keyed),)
+
+    def test_a_phantom_variable_is_named(self) -> None:
+        zoo = _zoo()
+        obstacle = self._obstacle(zoo.table, zoo.types["open_phantom"])
+        assert obstacle.leaf == T
+
+    def test_the_search_is_parameterized_by_policy(self) -> None:
+        zoo = _zoo()
+        boom = zoo.types["exception"]
+        decodable = DataProperty.DECODABLE
+        assert zoo.table.representation_culprit(boom) is None
+        assert zoo.table.representation_culprit(boom, decodable) == NonDataLeaf(boom)
+        assert zoo.table.representation_culprit(ArrayType(BottomType()), decodable) == NonDataLeaf(
+            BottomType()
+        )
+        assert zoo.table.representation_culprit(ArrayType(BottomType())) is None
+        assert zoo.table.representation_culprit(DictType(T, IntType()), decodable) == BadDictKey(T)
+        assert zoo.table.representation_culprit(ArrayType(T), decodable) == NonDataLeaf(T)
+
+
+class TestObstaclesOverTheTypeMatrix:
+    """Each explanation names the leaf, the kind and the full path of instantiated owners."""
+
+    def test_decodable(self) -> None:
+        zoo = _zoo()
+        oracles = {"none": no_type_var_satisfies, "dec_t": _holds_decodable("T")}
+        actual = {
+            key: _summary(_wire_obstacle_of(zoo.table, typ, oracles[givens]))
+            for key, (givens, typ) in _matrix(zoo).items()
+        }
+        assert {key: text for key, text in actual.items() if text is not None} == (
+            DECODABLE_OBSTACLES
+        )
+
+    def test_json(self) -> None:
+        zoo = _zoo()
+        actual = {
+            key: _json_summary(zoo.table.representation_culprit(typ))
+            for key, (givens, typ) in _matrix(zoo).items()
+            if givens == "none"
+        }
+        assert {key: text for key, text in actual.items() if text is not None} == {
+            **JSON_OBSTACLES,
+            **JSON_CHANGES,
+        }
+
+    def test_json_changes_are_new_clauses_key_first_or_type_variables(self) -> None:
+        for key, changed in JSON_CHANGES.items():
+            before = JSON_OBSTACLES.get(key)
+            assert before is None or before[0] == "leaf", key
+            if before is not None:
+                assert changed[0] in {"key", "field"}, key
+
+
+class TestCulpritOrder:
+    """One order serves every property: a dict key that is not ``Hashable`` is named at its
+    dict, and a shallower declaration is named before a deeper one."""
+
+    @staticmethod
+    def _summary_of(table: TypeTable, typ: Type) -> tuple[str, str, tuple[str, ...]] | None:
+        return _summary(_wire_obstacle_of(table, typ))
+
+    @pytest.mark.parametrize(
+        "key", [UnitType(), FunctionType((), IntType()), ArrayType(UnitType())]
+    )
+    def test_a_bad_key_is_named_before_anything_inside_it(self, key: Type) -> None:
+        summary = self._summary_of(_table(), DictType(key, IntType()))
+        assert summary == (repr(key), "not_hashable", ())
+
+    def test_the_key_of_a_record_is_named_before_the_variable_inside_it(self) -> None:
+        zoo = _zoo()
+        table = zoo.table
+        keyed = table.typedef_of(zoo.types["keyed"].decl_id).handle((U,))
+        given = givens_of(_bound(table, U), table)
+        obstacle = _wire_obstacle_of(table, DictType(keyed, IntType()), _holds_decodable("U"))
+        assert obstacle is not None
+        assert (obstacle.leaf, obstacle.kind, obstacle.missing_trait) == (
+            keyed,
+            ObstacleKind.NOT_HASHABLE,
+            None,
+        )
+        explained = decoding_obstacle(DictType(keyed, IntType()), table, given)
+        assert explained is not None
+        assert explained.missing == ()
+
+    def test_a_shallower_declaration_is_named_before_a_deeper_one(self) -> None:
+        table = _table()
+        inner, inner_def = record_type("Inner", {"f": FunctionType((), IntType())})
+        outer, outer_def = record_type(
+            "Outer", {"a": inner, "b": DictType(ArrayType(IntType()), IntType())}
+        )
+        for definition in (inner_def, outer_def):
+            register_typedef(table, definition)
+        assert self._summary_of(table, outer) == ("array[int]", "not_hashable", ("b@Outer",))
 
 
 class TestEvidenceTerms:
