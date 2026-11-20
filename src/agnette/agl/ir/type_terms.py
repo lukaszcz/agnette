@@ -263,7 +263,11 @@ class DescriptorTemplate:
     """
 
     term: TypeTerm
-    arity: int
+
+    @property
+    def arity(self) -> int:
+        """The number of distinct parameters of ``term``."""
+        return len(set(param_indices(self.term)))
 
 
 # ---------------------------------------------------------------------------

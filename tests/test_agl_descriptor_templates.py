@@ -579,10 +579,9 @@ def test_validation_rejects_malformed_templates() -> None:
     compose, tables = _array_template()
     leaf = ParamTerm(0)
     for template in (
-        DescriptorTemplate(ArrayTerm(ParamTerm(1)), 1),
-        DescriptorTemplate(ArrayTerm(leaf), 2),
-        DescriptorTemplate(ArrayTerm(ScalarTerm(ScalarKind.INT)), 1),
-        DescriptorTemplate(leaf, 1),
+        DescriptorTemplate(ArrayTerm(ParamTerm(1))),
+        DescriptorTemplate(ArrayTerm(ScalarTerm(ScalarKind.INT))),
+        DescriptorTemplate(leaf),
     ):
         tables.templates[compose.template_id] = template
         with pytest.raises(InvalidIrError):
@@ -603,7 +602,7 @@ def test_validation_rejects_terms_without_shapes_or_with_wrong_arity() -> None:
     with pytest.raises(InvalidIrError):
         _validates(compose, without)
     wrong = dict(tables.templates)
-    wrong[compose.template_id] = DescriptorTemplate(NominalTerm(nominal, (ParamTerm(0),) * 2), 1)
+    wrong[compose.template_id] = DescriptorTemplate(NominalTerm(nominal, (ParamTerm(0),) * 2))
     with pytest.raises(InvalidIrError):
         _validates(compose, replace(tables, templates=wrong))
 

@@ -116,7 +116,7 @@ class DescriptorRegistry:
         cached = self._templates.get(target)
         if cached is None:
             term, names = self.term(target)
-            template = DescriptorTemplate(term, len(names))
+            template = DescriptorTemplate(term)
             entries = DescriptorTables()
             key = descriptor_id(template)
             entries.templates[key] = template

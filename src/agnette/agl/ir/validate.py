@@ -1946,11 +1946,11 @@ def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:
 def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> None:
     """Deep tier: templates are well formed and every shape's terms and members are shaped."""
     for template in program.descriptor_templates.values():
-        used = set(param_indices(template.term))
-        if used != set(range(template.arity)) or isinstance(template.term, ParamTerm):
+        if set(param_indices(template.term)) != set(range(template.arity)) or isinstance(
+            template.term, ParamTerm
+        ):
             raise InvalidIrError(
-                f"a template does not use exactly its {template.arity} parameters,"
-                " or is a bare parameter"
+                "a template does not number its parameters from 0, or is a bare parameter"
             )
         _check_term(template.term, template.arity, ctx)
     for shape in program.nominal_shapes.values():
