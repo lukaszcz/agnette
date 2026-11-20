@@ -246,10 +246,13 @@ class _Context:
 
     __slots__ = (
         "active_exprs",
+        "captured_symbols",
         "check_payload_dominance",
+        "current_function",
         "deep",
         "dominating_payload_symbols",
         "dominators",
+        "foreign_uses",
         "payload_symbols",
         "program",
         "payload_requirements",
@@ -289,6 +292,13 @@ class _Context:
         # on every path that reaches it — the symbols it may rely on.
         self.dominators: dict[int, frozenset[SymbolId]] = {}
         self.requirement_collectors: list[set[SymbolId]] = []
+        # The function whose descriptor is being validated (``None`` at module level).
+        self.current_function: FunctionId | None = None
+        # Uses, by load, bind, assignment or closure capture, of a symbol owned by another
+        # function, and the symbols each function's closures capture;
+        # :func:`_check_foreign_uses` pairs them.
+        self.foreign_uses: set[tuple[FunctionId | None, SymbolId]] = set()
+        self.captured_symbols: dict[FunctionId, set[SymbolId]] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -1034,6 +1044,28 @@ def _validate_expr(
     return requirements
 
 
+def _note_use(symbol: SymbolId, ctx: _Context) -> None:
+    """Record a use of *symbol* from the current function when another function owns it."""
+    owner = ctx.program.symbols[symbol].owner
+    if isinstance(owner, FunctionId) and owner != ctx.current_function:
+        ctx.foreign_uses.add((ctx.current_function, symbol))
+
+
+def _check_foreign_uses(ctx: _Context) -> None:
+    """Every use of another function's symbol is by a closure that captures it.
+
+    A use is a load, bind, assignment or capture. A parameter or local of a function is used
+    only in its own body, or in a closure nested at any depth that captures it from each
+    enclosing function in between.
+    """
+    for function, symbol in ctx.foreign_uses:
+        if function is None or symbol not in ctx.captured_symbols.get(function, ()):
+            raise InvalidIrError(
+                f"symbol_id={symbol.value!r} is used outside its function"
+                f" (in function_id={function!r}) without being captured"
+            )
+
+
 def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
     """Dispatch validation over the closed ``IrExpr`` union.
 
@@ -1055,6 +1087,7 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                         " a function taking implicit leading arguments"
                         " (descriptor evidence)"
                     )
+                _note_use(node.symbol, ctx)
                 if ctx.check_payload_dominance and _is_payload_candidate(node.symbol, ctx):
                     ctx.requirement_collectors[-1].add(node.symbol)
 
@@ -1066,6 +1099,7 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                         f"IrBind references symbol_id={node.symbol.value!r}"
                         " which is not in program.symbols"
                     )
+                _note_use(node.symbol, ctx)
             _validate_expr(node.value, ctx)
 
         case IrMakeClosure(function_id=fn_id, captures=captures):
@@ -1082,6 +1116,8 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                             f"IrMakeClosure capture references symbol_id={cap.symbol!r}"
                             " which is not in program.symbols"
                         )
+                    _note_use(cap.symbol, ctx)
+                    ctx.captured_symbols.setdefault(fn_id, set()).add(cap.symbol)
                     if ctx.check_payload_dominance and _is_payload_candidate(cap.symbol, ctx):
                         ctx.requirement_collectors[-1].add(cap.symbol)
 
@@ -1127,6 +1163,7 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                         f"IrAssign references symbol_id={node.symbol.value!r}"
                         " which is not in program.symbols"
                     )
+                _note_use(node.symbol, ctx)
                 desc = ctx.program.symbols[node.symbol]
                 if not desc.mutable:
                     raise InvalidIrError(
@@ -1657,6 +1694,7 @@ def _validate_program_tables(ctx: _Context) -> None:
                 f"FunctionDescriptor for {fn_key!r} has module_id={fn_desc.module_id!r}"
                 " which is not in program.modules"
             )
+        ctx.current_function = fn_key
         for param in fn_desc.params:
             if param.symbol not in program.symbols:
                 raise InvalidIrError(
@@ -1672,6 +1710,7 @@ def _validate_program_tables(ctx: _Context) -> None:
                 _validate_extern_result(extern, ctx)
             case other:  # pragma: no cover
                 assert_never(other)
+        ctx.current_function = None
 
     # 5. program-entry maps — each source declaration maps to a registered
     #    symbol and its matching public function. Together the maps are a
@@ -2096,3 +2135,4 @@ def validate_ir(program: ExecutableProgram, *, deep: bool = True) -> None:
     if deep:
         _validate_exception_field_encodes(program, ctx)
         _check_payload_dominance(ctx)
+        _check_foreign_uses(ctx)

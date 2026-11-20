@@ -472,13 +472,14 @@ def test_capture_scan_captures_enclosing_field_assignment_receiver() -> None:
     receiver_binding = checked.binding_for(assignment.target.obj.node_id)
     assert receiver_binding is not None
     assert receiver_binding.name == "box"
-    with lowerer._function_body(lowerer._alloc_fn()):
+    with lowerer._function_scope(), lowerer._function_body(lowerer._alloc_fn()):
         box_symbol = lowerer._alloc_sym(
             receiver_binding.decl_node_id, name="box", mutable=False, public=False
         )
-    assert lowerer._compute_captures_for(
-        update.value.body, update.value.params, update.value.node_id
-    ) == (IrCapture(box_symbol, by_cell=False),)
+        captures = lowerer._compute_captures_for(
+            update.value.body, update.value.params, update.value.node_id
+        )
+    assert captures == (IrCapture(box_symbol, by_cell=False),)
 
 
 def test_constructor_descriptor_carries_lowered_field_defaults() -> None:

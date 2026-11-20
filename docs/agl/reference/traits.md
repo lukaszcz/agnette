@@ -70,7 +70,9 @@ in the scope, imported (`import k::Show`, `import k::*`), brought by `use`, or
 renamed. Injection follows the same rules as
 [enum members](scopes.md#injected-enum-members): an own declaration of the
 name wins, hiding the trait removes its members, and a trait inside a scope
-region injects only where the trait itself is bare. The member is a function
+region injects only where the trait itself is bare. A built-in call or type of
+the same bare name (`print`, `Abort`) outranks an injected member, so the
+member is reached as `Trait::name` or by dot notation. The member is a function
 whose first constraint is its trait, so a bare call `show(1)` needs a `Show[int]`
 that a [given](generics.md#constraint-blocks) of the enclosing declaration, a visible
 instance ([instance resolution](#instance-resolution)) or

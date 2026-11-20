@@ -1,0 +1,8 @@
+{
+  "scenarios": [
+    {"name": "lambda_reads_parameter", "params": {"mode": "join"},
+     "expect": {"stdout": "1,2,3,\n"}},
+    {"name": "nested_lambdas_read_parameters", "params": {"mode": "nested"},
+     "expect": {"stdout": "[\"*4*\", \"*5*\"]\n"}}
+  ]
+}

@@ -748,6 +748,7 @@ class _Lowerer:
         # there is owned by that function: it lives in a per-invocation call
         # frame, not in the module frame.
         self._current_function: FunctionId | None = None
+        self._local_scopes: list[dict[int, SymbolId]] = []
         self._references: ModuleBindingReferences | None = None
         self._substituting_constants = False
         # ``_free_bindings`` by function node id: each enclosing function rescans nested lambdas.
@@ -988,6 +989,22 @@ class _Lowerer:
         finally:
             self._current_function = previous
 
+    @contextmanager
+    def _function_scope(self) -> Iterator[None]:
+        """Scope the function-owned declaration symbols allocated inside to one lowered function.
+
+        Parameters and local bindings belong to the lowering of their function: one declaration
+        may be lowered as several functions (a trait member's dispatcher and default body, a
+        function lowered again on retry), each with its own symbols. Lookups see the enclosing
+        functions' scopes, so a nested function reads its enclosing function's declarations.
+        ``decl_to_sym`` holds only module-owned symbols.
+        """
+        self._local_scopes.append({})
+        try:
+            yield
+        finally:
+            self._local_scopes.pop()
+
     # ------------------------------------------------------------------
     # SymbolId allocation
     # ------------------------------------------------------------------
@@ -1004,6 +1021,9 @@ class _Lowerer:
     ) -> SymbolId:
         """Allocate a fresh ``SymbolId`` for a declaration and register it.
 
+        A function-owned symbol is registered in the innermost function scope
+        (:meth:`_function_scope`), any other in ``decl_to_sym``.
+
         When ``public`` is ``False`` the ``SymbolDescriptor.public_name`` is set
         to ``None`` so the symbol is not exposed in ``_collect_results``; this is
         used for catch-clause binders that live in the flat module frame but are
@@ -1015,12 +1035,16 @@ class _Lowerer:
         """
         sym = SymbolId(self._allocation.next_sym)
         self._allocation.next_sym += 1
-        self._link.decl_to_sym[decl_node_id] = sym
+        resolved_owner = self._default_owner(owner)
+        if isinstance(resolved_owner, FunctionId):
+            self._local_scopes[-1][decl_node_id] = sym
+        else:
+            self._link.decl_to_sym[decl_node_id] = sym
         self._link.symbols[sym] = SymbolDescriptor(
             symbol_id=sym,
             mutable=mutable,
             public_name=name if public else None,
-            owner=self._default_owner(owner),
+            owner=resolved_owner,
             synthetic=synthetic,
         )
         return sym
@@ -1042,7 +1066,7 @@ class _Lowerer:
         public: bool,
     ) -> SymbolId:
         """Return a pre-allocated declaration symbol or allocate a nested one."""
-        sym = self._link.decl_to_sym.get(decl_node_id)
+        sym = self._lookup_decl(decl_node_id)
         if sym is not None:
             return sym
         return self._alloc_sym(
@@ -1076,8 +1100,31 @@ class _Lowerer:
         )
         return sym
 
+    def _lookup_decl(self, decl_node_id: int) -> SymbolId | None:
+        """The symbol of a declaration: one of an enclosing function, else a module-owned one."""
+        for scope in reversed(self._local_scopes):
+            sym = scope.get(decl_node_id)
+            if sym is not None:
+                return sym
+        return self._link.decl_to_sym.get(decl_node_id)
+
     def _sym_for_decl(self, decl_node_id: int) -> SymbolId:
-        return self._link.decl_to_sym[decl_node_id]
+        sym = self._lookup_decl(decl_node_id)
+        assert sym is not None, f"compiler bug: no symbol for declaration {decl_node_id!r}"
+        return sym
+
+    def _alloc_param_syms(self, params: "tuple[Param, ...]", fn_id: FunctionId) -> list[SymbolId]:
+        """Allocate *fn_id*'s parameter symbols."""
+        return [
+            self._alloc_sym(
+                param.node_id,
+                name=param.name,
+                mutable=False,
+                public=False,
+                owner=fn_id,
+            )
+            for param in params
+        ]
 
     def _alloc_fn(self) -> FunctionId:
         fn_id = FunctionId(self._allocation.next_fn)
@@ -1367,7 +1414,7 @@ class _Lowerer:
         captures: list[IrCapture] = []
         uses = self._free_bindings(body, params, self_node_id)
         for decl_id, ref in uses.bindings.items():
-            sym = self._link.decl_to_sym[decl_id]
+            sym = self._sym_for_decl(decl_id)
             # A static module binding lives in frames[0] for the whole run and is
             # resolved dynamically there. Capturing it would snapshot module lets
             # and require module vars to exist before a top-level function closure
@@ -1400,16 +1447,7 @@ class _Lowerer:
         Returns ``(ir_params, sig, param_labels, result_label)``, where ``param_labels`` /
         ``result_label`` are the descriptor's display-label fields derived from *sig*.
         """
-        param_syms: list[SymbolId] = []
-        for param in funcdef.params:
-            psym = self._alloc_sym(
-                param.node_id,
-                name=param.name,
-                mutable=False,
-                public=False,
-                owner=fn_id,
-            )
-            param_syms.append(psym)
+        param_syms = self._alloc_param_syms(funcdef.params, fn_id)
 
         ir_params: list[IrFunctionParam] = []
         for param, psym in zip(funcdef.params, param_syms):
@@ -1441,24 +1479,25 @@ class _Lowerer:
         self._note_named_entries(funcdef.constraints, constraints)
         captures = self._compute_captures_for(body, funcdef.params, funcdef.node_id)
         evidence_env = self._allocate_evidence_params(constraints, fn_id)
-        with (
-            self._evidence_scope(evidence_env),
-            self._function_body(fn_id),
-        ):
-            declared_params, sig, param_labels, result_label = self._lower_declared_params(
-                funcdef, fn_id
-            )
-        with (
-            self._evidence_scope(evidence_env),
-            self._return_context(sig.result),
-            self._function_body(fn_id),
-        ):
-            body_ir: IrExpr
-            if funcdef.is_synthetic:
-                block = cast(Block, body)
-                body_ir = self._lower_block(block.items, block.span, synthetic_main=True)
-            else:
-                body_ir = self.lower_coerced(body, sig.result)
+        with self._function_scope():
+            with (
+                self._evidence_scope(evidence_env),
+                self._function_body(fn_id),
+            ):
+                declared_params, sig, param_labels, result_label = self._lower_declared_params(
+                    funcdef, fn_id
+                )
+            with (
+                self._evidence_scope(evidence_env),
+                self._return_context(sig.result),
+                self._function_body(fn_id),
+            ):
+                body_ir: IrExpr
+                if funcdef.is_synthetic:
+                    block = cast(Block, body)
+                    body_ir = self._lower_block(block.items, block.span, synthetic_main=True)
+                else:
+                    body_ir = self.lower_coerced(body, sig.result)
 
         self._register_evidence_function(
             funcdef.node_id,
@@ -1534,7 +1573,11 @@ class _Lowerer:
                 self._lower_default_body(member)
             fn_id = self._link.fn_node_to_id[member.node_id]
             evidence_env = self._allocate_evidence_params(constraints, fn_id)
-            with self._evidence_scope(evidence_env), self._function_body(fn_id):
+            with (
+                self._function_scope(),
+                self._evidence_scope(evidence_env),
+                self._function_body(fn_id),
+            ):
                 declared_params, _sig, param_labels, result_label = self._lower_declared_params(
                     member, fn_id
                 )
@@ -1587,19 +1630,14 @@ class _Lowerer:
         sig = self._function_signature(member.node_id)
         evidence_env = self._allocate_evidence_params(sig.constraints, fn_id)
         with (
-            self._parameters_scoped_to(member.params),
+            self._function_scope(),
             self._evidence_scope(evidence_env),
             self._return_context(sig.result),
             self._function_body(fn_id),
         ):
             params = tuple(
-                IrFunctionParam(
-                    symbol=self._alloc_sym(
-                        param.node_id, name=param.name, mutable=False, public=False, owner=fn_id
-                    ),
-                    default=None,
-                )
-                for param in member.params
+                IrFunctionParam(symbol=symbol, default=None)
+                for symbol in self._alloc_param_syms(member.params, fn_id)
             )
             body_ir = self.lower_coerced(body, sig.result)
         param_labels, result_label = _signature_labels(sig)
@@ -1653,7 +1691,11 @@ class _Lowerer:
         fn_id = self._link.fn_node_to_id[item.node_id]
         evidence_env = self._allocate_evidence_params(instance.context, fn_id)
         self._note_named_entries(item.constraints, instance.context)
-        with self._evidence_scope(evidence_env), self._function_body(fn_id):
+        with (
+            self._function_scope(),
+            self._evidence_scope(evidence_env),
+            self._function_body(fn_id),
+        ):
             body = self._lower_instance_value(item)
         self._register_evidence_function(
             item.node_id,
@@ -1710,23 +1752,6 @@ class _Lowerer:
         entries = evidence_entries(constraints, self._type_table)
         return _OwnEvidence(tuple(base + entry for entry in entries)) if entries else None
 
-    @contextmanager
-    def _parameters_scoped_to(self, params: "tuple[Param, ...]") -> Iterator[None]:
-        """Let *params*' symbols, allocated inside, shadow the declarations' own only meanwhile.
-
-        A trait member's parameters are allocated for its dispatcher and again for its default
-        body; each lowering reads the symbols of its own function, in either order.
-        """
-        saved = {param.node_id: self._link.decl_to_sym.get(param.node_id) for param in params}
-        try:
-            yield
-        finally:
-            for node_id, sym in saved.items():
-                if sym is None:
-                    del self._link.decl_to_sym[node_id]
-                else:
-                    self._link.decl_to_sym[node_id] = sym
-
     def _lower_extern_funcdef(self, funcdef: "FuncDef") -> IrExpr:
         """Lower an ``extern def`` to a descriptor + closure binding.
 
@@ -1740,9 +1765,10 @@ class _Lowerer:
         fn_id = self._link.fn_node_to_id[funcdef.node_id]
         fn_sym = self._link.fn_node_to_sym[funcdef.node_id]
 
-        ir_params, signature, param_labels, result_label = self._lower_declared_params(
-            funcdef, fn_id
-        )
+        with self._function_scope():
+            ir_params, signature, param_labels, result_label = self._lower_declared_params(
+                funcdef, fn_id
+            )
 
         evidence = evidence_entries(signature.constraints, self._type_table)
         result, leaf_names = self._descriptors.term(signature.result)
@@ -1793,48 +1819,38 @@ class _Lowerer:
         """
         fn_id = self._alloc_fn()
 
-        # Allocate a private symbol for the lambda's function_symbol entry.
-        # This symbol is never loaded by name; it exists only to satisfy the
-        # FunctionDescriptor.function_symbol field and the validator.
-        fn_sym_node_id = node_id  # use the lambda node_id as the key
-        fn_sym = self._alloc_sym(
-            fn_sym_node_id,
-            name=f"<lambda@{node_id}>",
-            mutable=False,
-            public=False,
-            owner=fn_id,
-        )
-
-        param_syms: list[SymbolId] = []
-        for param in params:
-            psym = self._alloc_sym(
-                param.node_id,
-                name=param.name,
+        with self._function_scope():
+            # A private symbol for the lambda's function_symbol entry. It is never loaded by
+            # name; it exists only to satisfy the FunctionDescriptor.function_symbol field and
+            # the validator.
+            fn_sym = self._alloc_sym(
+                node_id,  # the lambda node_id is the key
+                name=f"<lambda@{node_id}>",
                 mutable=False,
                 public=False,
                 owner=fn_id,
             )
-            param_syms.append(psym)
+            param_syms = self._alloc_param_syms(params, fn_id)
 
-        captures = self._compute_captures_for(body_expr, params, node_id)
+            captures = self._compute_captures_for(body_expr, params, node_id)
 
-        fn_type = cast(FunctionType, self._node_type(node_id))
+            fn_type = cast(FunctionType, self._node_type(node_id))
 
-        evidence = tuple(
-            self._alloc_synthetic_sym(mutable=False, owner=fn_id)
-            for _entry in (() if own is None else own.entries)
-        )
-        ir_params = [
-            IrFunctionParam(symbol=psym, default=None) for psym in (*evidence, *param_syms)
-        ]
+            evidence = tuple(
+                self._alloc_synthetic_sym(mutable=False, owner=fn_id)
+                for _entry in (() if own is None else own.entries)
+            )
+            ir_params = [
+                IrFunctionParam(symbol=psym, default=None) for psym in (*evidence, *param_syms)
+            ]
 
-        # Result coercion is baked into the lowered body; the evaluator applies none.
-        with (
-            self._own_evidence_scope(own, evidence),
-            self._return_context(fn_type.result),
-            self._function_body(fn_id),
-        ):
-            body_ir = self.lower_coerced(body_expr, fn_type.result)
+            # Result coercion is baked into the lowered body; the evaluator applies none.
+            with (
+                self._own_evidence_scope(own, evidence),
+                self._return_context(fn_type.result),
+                self._function_body(fn_id),
+            ):
+                body_ir = self.lower_coerced(body_expr, fn_type.result)
 
         desc = FunctionDescriptor(
             function_id=fn_id,
@@ -4158,7 +4174,8 @@ class _Lowerer:
         """Create a synthetic closure for partial applications and operator values.
 
         Its first *evidence_count* parameters are evidence, ahead of *partial_type*'s; *build_body*
-        receives every parameter's symbol, evidence first.
+        receives every parameter's symbol, evidence first, and builds the body in the closure's
+        own function, which owns any symbol it binds.
         """
         fn_id = self._alloc_fn()
         fn_sym = self._alloc_synthetic_sym(mutable=False, owner=fn_id)
@@ -4169,7 +4186,8 @@ class _Lowerer:
             )
             for _param in range(evidence_count + len(partial_type.params))
         )
-        body = build_body(tuple(param.symbol for param in params))
+        with self._function_body(fn_id):
+            body = build_body(tuple(param.symbol for param in params))
         self._link.functions[fn_id] = FunctionDescriptor(
             function_id=fn_id,
             function_symbol=fn_sym,

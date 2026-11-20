@@ -1,0 +1,16 @@
+# A member's default body is lowered alongside the member's dispatcher, both from the same
+# parameters. Lambdas in the default body, nested to any depth, read those parameters.
+trait Joiner[A]
+  def render(x: A) -> text
+  def join(xs: array[A], sep: text) -> text =
+    xs.map(fn(x) => render(x) ++ sep).foldl("", fn(acc, piece) => acc ++ piece)
+  def nested(xs: array[A], mark: text) -> array[text] =
+    xs.map(fn(x) => [mark].map(fn(m) => m ++ render(x) ++ mark).foldl("", fn(a, s) => a ++ s))
+
+def plain() -> Joiner[int] = Joiner(render = fn(x: int) => "%{x}")
+
+program def main(mode: text) -> unit =
+  let j = plain()
+  if
+    | mode == "join" => print(j.join([1, 2, 3], ","))
+    | else => print(j.nested([4, 5], "*"))

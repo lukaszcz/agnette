@@ -2276,6 +2276,7 @@ class TestEvidenceOperands:
         symbols = {
             SYM0: _sym_desc_imm(),
             SYM1: _fn_sym_desc(),
+            SYM_MUT: _sym_desc_mut(),
             _VALUE_SYM: SymbolDescriptor(
                 symbol_id=_VALUE_SYM, mutable=False, public_name=None, owner=FN0
             ),
@@ -2294,7 +2295,7 @@ class TestEvidenceOperands:
     @pytest.mark.parametrize("deep", [True, False])
     def test_leading_evidence_then_default_passes(self, deep: bool) -> None:
         self._validate(self._evidence(), UseDefault(param_index=0), deep=deep)
-        self._validate(IrLoad(location=LOC, symbol=SYM1), IrConstText(location=LOC, value="v"))
+        self._validate(IrLoad(location=LOC, symbol=SYM_MUT), IrConstText(location=LOC, value="v"))
 
     @pytest.mark.parametrize("deep", [True, False])
     def test_evidence_beyond_the_arguments_raises(self, deep: bool) -> None:
@@ -2870,3 +2871,96 @@ class TestExternResult:
     def test_a_result_nominal_without_a_shape_raises(self) -> None:
         with pytest.raises(InvalidIrError, match="shape"):
             self._validate(NominalTerm(NominalId(987654)), ())
+
+
+class TestFunctionOwnedSymbols:
+    """A function's symbol is used within that function or in a closure capturing it."""
+
+    FN1 = FunctionId(1)
+    FN2 = FunctionId(2)
+    PARAM = SymbolId(value=3)
+    LOCAL = SymbolId(value=4)
+
+    def _program(
+        self, bodies: "dict[FunctionId, IrExpr]", initializers: "tuple[IrExpr, ...]" = ()
+    ) -> ExecutableProgram:
+        symbols = {
+            **_default_symbols(),
+            self.PARAM: SymbolDescriptor(
+                symbol_id=self.PARAM, mutable=False, public_name=None, owner=FN0
+            ),
+            self.LOCAL: SymbolDescriptor(
+                symbol_id=self.LOCAL, mutable=True, public_name=None, owner=FN0
+            ),
+        }
+        functions = {
+            fn_id: FunctionDescriptor(
+                function_id=fn_id,
+                function_symbol=SYM0,
+                module_id=MOD_A,
+                params=(IrFunctionParam(symbol=self.PARAM, default=None),) if fn_id == FN0 else (),
+                impl=IrFunctionBody(body=body),
+            )
+            for fn_id, body in bodies.items()
+        }
+        return _make_program(symbols=symbols, functions=functions, initializers=initializers)
+
+    def _capture(self, fn_id: FunctionId) -> IrMakeClosure:
+        return _make_closure(fn_id, (IrCapture(symbol=self.PARAM, by_cell=False),))
+
+    def _load(self) -> IrLoad:
+        return IrLoad(location=LOC, symbol=self.PARAM)
+
+    def test_a_load_of_another_functions_parameter_without_capture_raises(self) -> None:
+        prog = self._program({FN0: _int(), self.FN1: self._load()})
+
+        with pytest.raises(InvalidIrError, match="outside its function"):
+            validate_ir(prog)
+
+    def test_a_captured_parameter_may_be_loaded_by_the_closure(self) -> None:
+        prog = self._program({FN0: self._capture(self.FN1), self.FN1: self._load()})
+
+        validate_ir(prog)
+
+    def test_a_closure_nested_in_a_non_capturing_closure_raises(self) -> None:
+        prog = self._program(
+            {
+                FN0: _make_closure(self.FN1),
+                self.FN1: self._capture(self.FN2),
+                self.FN2: self._load(),
+            }
+        )
+
+        with pytest.raises(InvalidIrError, match="outside its function"):
+            validate_ir(prog)
+
+    def test_a_closure_nested_in_a_capturing_closure_passes(self) -> None:
+        prog = self._program(
+            {
+                FN0: self._capture(self.FN1),
+                self.FN1: self._capture(self.FN2),
+                self.FN2: self._load(),
+            }
+        )
+
+        validate_ir(prog)
+
+    def test_a_bind_of_another_functions_local_raises(self) -> None:
+        bind = IrBind(location=LOC, symbol=self.LOCAL, value=_int())
+        prog = self._program({FN0: _int(), self.FN1: bind})
+
+        with pytest.raises(InvalidIrError, match="outside its function"):
+            validate_ir(prog)
+
+    def test_an_assignment_to_another_functions_local_raises(self) -> None:
+        assign = IrAssign(location=LOC, symbol=self.LOCAL, value=_int())
+        prog = self._program({FN0: _int(), self.FN1: assign})
+
+        with pytest.raises(InvalidIrError, match="outside its function"):
+            validate_ir(prog)
+
+    def test_a_module_initializer_loading_a_functions_symbol_raises(self) -> None:
+        prog = self._program({FN0: _int()}, initializers=(self._load(),))
+
+        with pytest.raises(InvalidIrError, match="outside its function"):
+            validate_ir(prog)

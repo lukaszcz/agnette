@@ -255,7 +255,8 @@ wherever its enum is reached:
   module declares its enum. A member reached through the module's own alias of
   an imported enum competes as an imported declaration.
 - **Precedence.** The module's own declaration at that path claims the
-  spelling over an injected member, and a member of an own enum claims it over
+  spelling over an injected member, a built-in call or type outranks an injected
+  trait member, and a member of an own enum claims it over
   an imported declaration. In value position, a member of an imported enum
   yields to a record or exception constructor of that name an import or `use`
   reaches at the same step ([Overload sets, shadowing, and
