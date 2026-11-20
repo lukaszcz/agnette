@@ -325,7 +325,11 @@ def method_receiver_match(method: MethodDef, owner: Type) -> TypeTemplateMatch |
     """
     receiver_type_params = method.type_params[: method.receiver_type_param_arity]
     return match_type_template(
-        method.signature.params[0], owner, receiver_type_params, wildcard_inference_vars=True
+        method.signature.params[0],
+        owner,
+        receiver_type_params,
+        require_all_bound=False,
+        wildcard_inference_vars=True,
     )
 
 

@@ -515,84 +515,79 @@ class TypeTemplateMatch:
     bindings: tuple[tuple[str, Type], ...]
 
 
+_NOMINAL_HANDLES = (RecordType, EnumType, TraitType)
+
+
+def _nominal_identity(t: RecordType | EnumType | TraitType) -> tuple[object, ...]:
+    return (t.name, t.module_id, t.scope_path, t.decl_id)
+
+
+def child_pairs(left: Type, right: Type) -> list[tuple[Type, Type]] | None:
+    """Pair the children of *left* and *right* when both share one constructor, else ``None``.
+
+    The constructor includes nominal identity (module, scope, name, ``decl_id``).
+    """
+    if type(left) is not type(right):
+        return None
+    left_children, right_children = type_children(left), type_children(right)
+    if not left_children and not right_children:
+        return [] if left == right else None
+    if len(left_children) != len(right_children):
+        return None
+    if (
+        isinstance(left, _NOMINAL_HANDLES)
+        and isinstance(right, _NOMINAL_HANDLES)
+        and _nominal_identity(left) != _nominal_identity(right)
+    ):
+        return None
+    return list(zip(left_children, right_children, strict=True))
+
+
+def _could_agree(left: Type, right: Type) -> bool:
+    """Whether *left* and *right* are equal, or could be once inference variables are fixed."""
+    if left == right or isinstance(left, InferenceVarType) or isinstance(right, InferenceVarType):
+        return True
+    pairs = child_pairs(left, right)
+    return pairs is not None and all(_could_agree(a, b) for a, b in pairs)
+
+
 def match_type_template(
-    template: Type,
-    concrete: Type,
-    type_params: tuple[str, ...],
+    pattern: Type,
+    actual: Type,
+    params: Collection[str],
     *,
+    require_all_bound: bool = True,
     wildcard_inference_vars: bool = False,
 ) -> TypeTemplateMatch | None:
-    """Match ``template`` exactly against ``concrete`` from one side.
+    """Match *pattern* one-way against *actual*, binding the type variables named in *params*.
 
-    Only ``TypeVarType`` names declared in ``type_params`` are inference
-    variables. Repeated occurrences must agree, nominal identity is exact,
-    and every declared parameter must be inferred. The result is immutable
-    and ordered like ``type_params`` so alias argument reordering and fixed
-    subterms require no caller-specific logic.
+    The walk is the shared child walk, so every constructor (traits included) is
+    covered; heads are equal only with identical nominal identity. Other type
+    variables are constants. A repeated parameter must meet equal types. The
+    result is ordered like *params*; with *require_all_bound* every one must be
+    bound, otherwise unbound ones are omitted.
 
-    ``wildcard_inference_vars`` is for SELECTION only (e.g.
-    ``TypeTable.method_candidates``): a still-uninferred position anywhere in
-    ``concrete`` (an ``InferenceVarType``, as an empty ``{}``/``[]`` literal
-    has before its element/key/value types are solved) is then compatible
-    with any template position, so a candidate is not spuriously ruled out
-    before inference has run. The returned bindings are then only a
-    compatibility witness, not final — the caller that goes on to specialize
-    the match must re-derive real bindings through unification instead of
-    trusting them.
+    With *wildcard_inference_vars* (selection only), an inference variable in
+    *actual* is compatible with anything, and a repeated parameter need only
+    "could agree" with its first binding, which is kept. The bindings are then a
+    compatibility witness only: callers re-derive real ones through unification.
     """
-    parameters = frozenset(type_params)
     inferred: dict[str, Type] = {}
 
-    def visit_nominal(pattern: RecordType | EnumType, actual: RecordType | EnumType) -> bool:
-        return (
-            pattern.module_id == actual.module_id
-            and pattern.scope_path == actual.scope_path
-            and pattern.name == actual.name
-            and len(pattern.type_args) == len(actual.type_args)
-            and all(
-                visit(pattern_arg, actual_arg)
-                for pattern_arg, actual_arg in zip(pattern.type_args, actual.type_args, strict=True)
-            )
-        )
-
-    def visit(pattern: Type, actual: Type) -> bool:
-        if isinstance(pattern, TypeVarType) and pattern.name in parameters:
-            previous = inferred.get(pattern.name)
-            if previous is None:
-                inferred[pattern.name] = actual
-                return True
-            return previous == actual
-        if wildcard_inference_vars and isinstance(actual, InferenceVarType):
+    def visit(left: Type, right: Type) -> bool:
+        if wildcard_inference_vars and isinstance(right, InferenceVarType):
             return True
-        if isinstance(pattern, ArrayType):
-            return isinstance(actual, ArrayType) and visit(pattern.elem, actual.elem)
-        if isinstance(pattern, DictType):
-            return (
-                isinstance(actual, DictType)
-                and visit(pattern.key, actual.key)
-                and visit(pattern.value, actual.value)
-            )
-        if isinstance(pattern, FunctionType):
-            return (
-                isinstance(actual, FunctionType)
-                and len(pattern.params) == len(actual.params)
-                and all(
-                    visit(pattern_param, actual_param)
-                    for pattern_param, actual_param in zip(
-                        pattern.params, actual.params, strict=True
-                    )
-                )
-                and visit(pattern.result, actual.result)
-            )
-        if isinstance(pattern, RecordType):
-            return isinstance(actual, RecordType) and visit_nominal(pattern, actual)
-        if isinstance(pattern, EnumType):
-            return isinstance(actual, EnumType) and visit_nominal(pattern, actual)
-        return pattern == actual
+        if isinstance(left, TypeVarType) and left.name in params:
+            previous = inferred.setdefault(left.name, right)
+            return _could_agree(previous, right) if wildcard_inference_vars else previous == right
+        pairs = child_pairs(left, right)
+        return pairs is not None and all(visit(a, b) for a, b in pairs)
 
-    if not visit(template, concrete) or any(parameter not in inferred for parameter in type_params):
+    if not visit(pattern, actual):
         return None
-    return TypeTemplateMatch(tuple((parameter, inferred[parameter]) for parameter in type_params))
+    if require_all_bound and any(name not in inferred for name in params):
+        return None
+    return TypeTemplateMatch(tuple((name, inferred[name]) for name in params if name in inferred))
 
 
 def match_nominal_owner_template(
@@ -610,8 +605,6 @@ def match_nominal_owner_template(
     """
     occurring = free_type_vars(template.template)
     parameters = tuple(parameter for parameter in template.type_params if parameter in occurring)
-    if not parameters:
-        return TypeTemplateMatch(()) if template.template == concrete else None
     return match_type_template(template.template, concrete, parameters)
 
 

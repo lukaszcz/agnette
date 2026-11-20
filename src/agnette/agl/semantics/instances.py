@@ -14,13 +14,12 @@ from dataclasses import dataclass
 
 from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import (
-    InferenceVarType,
     TraitType,
     Type,
     TypeVarType,
-    UnitType,
+    child_pairs,
     iter_type,
-    replace_type_children,
+    match_type_template,
     substitute,
     type_children,
 )
@@ -79,21 +78,6 @@ def first_paterson_violation(
     return None
 
 
-def _shell(part: Type, children: tuple[Type, ...]) -> Type:
-    """Return *part* with every child replaced by ``unit``: its constructor alone."""
-    return replace_type_children(part, tuple(UnitType() for _ in children))
-
-
-def _child_pairs(left: Type, right: Type) -> list[tuple[Type, Type]] | None:
-    """Pair the children of *left* and *right* when both share one constructor, else ``None``."""
-    left_children, right_children = type_children(left), type_children(right)
-    if len(left_children) != len(right_children) or _shell(left, left_children) != _shell(
-        right, right_children
-    ):
-        return None
-    return list(zip(left_children, right_children, strict=True))
-
-
 def _resolve(part: Type, bindings: dict[str, Type]) -> Type:
     """Follow *part*, a bound variable, to what it stands for."""
     while isinstance(part, TypeVarType) and part.name in bindings:
@@ -118,7 +102,7 @@ def _unify(left: Type, right: Type, bindings: dict[str, Type]) -> bool:
                 return False
             bindings[variable.name] = other
             return True
-    pairs = _child_pairs(left, right)
+    pairs = child_pairs(left, right)
     return pairs is not None and all(_unify(a, b, bindings) for a, b in pairs)
 
 
@@ -137,29 +121,6 @@ def heads_overlap(left: TraitType, right: TraitType) -> bool:
     return _unify(_renamed(left, "#1"), _renamed(right, "#2"), {})
 
 
-def _match(
-    pattern: Type,
-    target: Type,
-    parameters: Collection[str],
-    bindings: dict[str, Type],
-    *,
-    unknowns: bool = False,
-) -> bool:
-    """Match *pattern* against *target*, binding *parameters*.
-
-    With *unknowns*, an inference variable of *target* is a wildcard.
-    """
-    if unknowns and isinstance(target, InferenceVarType):
-        return True
-    if isinstance(pattern, TypeVarType) and pattern.name in parameters:
-        bound = bindings.setdefault(pattern.name, target)
-        return _agree(bound, target, unknowns)
-    pairs = _child_pairs(pattern, target)
-    return pairs is not None and all(
-        _match(a, b, parameters, bindings, unknowns=unknowns) for a, b in pairs
-    )
-
-
 def heads_equivalent(
     left: TraitType,
     left_parameters: Collection[str],
@@ -173,18 +134,6 @@ def heads_equivalent(
     )
 
 
-def _agree(left: Type, right: Type, unknowns: bool) -> bool:
-    """Whether *left* and *right* are equal, or with *unknowns* could be once those are fixed."""
-    if left == right:
-        return True
-    if not unknowns:
-        return False
-    if isinstance(left, InferenceVarType) or isinstance(right, InferenceVarType):
-        return True
-    pairs = _child_pairs(left, right)
-    return pairs is not None and all(_agree(a, b, unknowns) for a, b in pairs)
-
-
 def match_head(
     head: TraitType, parameters: Collection[str], goal: TraitType
 ) -> dict[str, Type] | None:
@@ -193,8 +142,8 @@ def match_head(
     One-way matching: a variable of *goal* is a constant, equal only to itself, so
     ``Show[A]`` for a rigid ``A`` matches ``instance[B] Show[B]`` but not ``Show[int]``.
     """
-    bindings: dict[str, Type] = {}
-    return bindings if _match(head, goal, parameters, bindings) else None
+    match = match_type_template(head, goal, parameters, require_all_bound=False)
+    return None if match is None else dict(match.bindings)
 
 
 def head_covers_receiver(
@@ -207,4 +156,13 @@ def head_covers_receiver(
     an inference variable in *receiver* stands for any type: the match then says *receiver*
     could be covered once those are fixed.
     """
-    return _match(head.type_args[0], receiver, parameters, {}, unknowns=unknowns)
+    return (
+        match_type_template(
+            head.type_args[0],
+            receiver,
+            parameters,
+            require_all_bound=False,
+            wildcard_inference_vars=unknowns,
+        )
+        is not None
+    )

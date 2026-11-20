@@ -45,6 +45,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     TextType,
+    TraitType,
     Type,
     TypeTemplate,
     TypeTemplateMatch,
@@ -1117,6 +1118,68 @@ class TestTypeTemplateMatch:
 
     def test_unresolved_phantom_parameter_does_not_match(self) -> None:
         assert match_type_template(IntType(), IntType(), ("T",)) is None
+
+    def test_a_trait_argument_binds_its_parameter(self) -> None:
+        show = TraitType("Show", type_args=(TypeVarType("T"),), module_id=ModuleId.from_path("lib"))
+        goal = TraitType("Show", type_args=(IntType(),), module_id=ModuleId.from_path("lib"))
+
+        assert match_type_template(show, goal, ("T",)) == TypeTemplateMatch((("T", IntType()),))
+        other = TraitType("Cmp", type_args=(IntType(),), module_id=ModuleId.from_path("lib"))
+        assert match_type_template(show, other, ("T",)) is None
+
+    def test_same_named_nominals_with_different_declarations_do_not_match(self) -> None:
+        module = ModuleId.from_path("library/remote")
+        old = RecordType("Box", type_args=(TypeVarType("T"),), module_id=module, decl_id=1)
+        new = RecordType("Box", type_args=(IntType(),), module_id=module, decl_id=2)
+        same = RecordType("Box", type_args=(IntType(),), module_id=module, decl_id=1)
+
+        assert match_type_template(old, new, ("T",)) is None
+        assert match_type_template(old, same, ("T",)) == TypeTemplateMatch((("T", IntType()),))
+
+    def test_a_partly_bound_pattern_matches_only_without_requiring_all_bound(self) -> None:
+        template = DictType(TypeVarType("K"), IntType())
+        concrete = DictType(TextType(), IntType())
+
+        assert match_type_template(template, concrete, ("K", "V")) is None
+        assert match_type_template(
+            template, concrete, ("K", "V"), require_all_bound=False
+        ) == TypeTemplateMatch((("K", TextType()),))
+
+    def test_an_inference_variable_is_a_wildcard_only_when_asked(self) -> None:
+        template = DictType(TypeVarType("T"), TypeVarType("T"))
+        concrete = DictType(InferenceVarType(), IntType())
+
+        assert match_type_template(
+            template, concrete, ("T",), wildcard_inference_vars=True
+        ) == TypeTemplateMatch((("T", IntType()),))
+        assert match_type_template(template, concrete, ("T",)) is None
+
+    def test_a_repeated_parameter_need_only_could_agree_under_wildcards(self) -> None:
+        template = DictType(TypeVarType("T"), TypeVarType("T"))
+        unknown = ArrayType(InferenceVarType())
+
+        assert (
+            match_type_template(
+                template,
+                DictType(unknown, ArrayType(IntType())),
+                ("T",),
+                wildcard_inference_vars=True,
+            )
+            is not None
+        )
+        assert (
+            match_type_template(
+                template,
+                DictType(ArrayType(IntType()), ArrayType(TextType())),
+                ("T",),
+                wildcard_inference_vars=True,
+            )
+            is None
+        )
+        assert (
+            match_type_template(ArrayType(IntType()), unknown, (), wildcard_inference_vars=True)
+            is not None
+        )
 
 
 class TestMatchNominalOwnerTemplate:

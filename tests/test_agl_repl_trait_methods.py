@@ -149,3 +149,35 @@ def test_a_member_named_after_a_builtin_exception_does_not_shadow_its_constructo
     assert s.eval_entry('try\n  raise Abort(message = "boom")\ncatch Abort as e => e.message').ok
     assert s.eval_entry("Cast::Abort(3)").value == IntValue(3)
     assert s.eval_entry("4.Abort()").value == IntValue(4)
+
+
+_TAG = "record Tag\n  n: int"
+_PAIR = "record Pair[A, B]\n  first: A\n  second: B"
+
+
+def test_an_enum_method_is_not_selected_for_a_member_over_a_redeclared_nested_record() -> None:
+    s = open_session()
+    for entry in (_TAG, _PAIR, "enum S[U] = ::Pair[Tag, U]", "def S::m[U](self) -> int = 1"):
+        assert s.eval_entry(entry).ok
+    assert s.eval_entry("Pair(Tag(1), 2).m()").value == IntValue(1)
+    assert s.eval_entry(_TAG).ok
+
+    rejected = s.eval_entry("Pair(Tag(1), 2).m()")
+
+    assert not rejected.ok
+    diagnostic = rejected.diagnostics[0]
+    assert (diagnostic.line, diagnostic.column) == (1, 1)
+
+
+def test_a_constructor_pattern_through_an_alias_rejects_a_redeclared_nested_record() -> None:
+    s = open_session()
+    for entry in (_TAG, _PAIR, "type TP[U] = Pair[Tag, U]"):
+        assert s.eval_entry(entry).ok
+    case = "case Pair(Tag(5), 2) of\n  | TP(first, second) => first.n + second"
+    assert s.eval_entry(case).value == IntValue(7)
+    assert s.eval_entry(_TAG).ok
+
+    rejected = s.eval_entry(case)
+
+    assert not rejected.ok
+    assert rejected.diagnostics[0].line == 2
