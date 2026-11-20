@@ -1556,6 +1556,12 @@ class ScopeRegion:
 
 ScopedDeclaration = FuncDef | TypeNamespaceDeclaration | InstanceDef | InstanceValueDef
 
+NamedDeclaration = ScopedDeclaration | BuiltinVarDecl | LetDecl | VarDecl
+"""A declaration item claiming a path.
+
+Unlike ``Declaration``, it includes ``let``/``var`` and excludes infix, import, export and use.
+"""
+
 
 def is_scoped_declaration(node: object) -> TypeGuard[ScopedDeclaration]:
     """Whether *node* is a declaration owned by a non-root named scope."""
@@ -1621,7 +1627,7 @@ def declared_items(items: tuple[Item, ...]) -> Iterator[tuple[Item, tuple[str, .
     item that declares no name has the empty path.
     """
     for item in static_items(items):
-        if isinstance(item, (ScopedDeclaration, BuiltinVarDecl, LetDecl, VarDecl)):
+        if isinstance(item, NamedDeclaration):
             yield item, scope_names(item.scope_path)
         else:
             yield item, ()

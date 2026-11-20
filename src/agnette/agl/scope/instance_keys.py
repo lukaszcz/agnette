@@ -9,19 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Collection
 
-from agnette.agl.syntax.nodes import (
-    BuiltinVarDecl,
-    InstanceDeclaration,
-    LetDecl,
-    ScopedDeclaration,
-    VarDecl,
-)
+from agnette.agl.syntax.nodes import InstanceDeclaration, NamedDeclaration
 from agnette.agl.syntax.types import AppliedT, NameT, render_type_expr
 
 __all__ = ["declaration_name", "display_name", "instance_spelling"]
 
 
-def declaration_name(item: ScopedDeclaration | BuiltinVarDecl | LetDecl | VarDecl) -> str:
+def declaration_name(item: NamedDeclaration) -> str:
     """The name *item* is declared under: its own, else its instance spelling."""
     if item.name is not None:
         return item.name
@@ -29,7 +23,7 @@ def declaration_name(item: ScopedDeclaration | BuiltinVarDecl | LetDecl | VarDec
     return instance_spelling(item.head, item.type_params)
 
 
-def display_name(item: ScopedDeclaration | BuiltinVarDecl | LetDecl | VarDecl) -> str:
+def display_name(item: NamedDeclaration) -> str:
     """What diagnostics and echoes call *item*: its own name, else its instance as written.
 
     The ``#n`` spelling of :func:`declaration_name` is a key and never shown.

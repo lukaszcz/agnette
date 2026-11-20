@@ -222,6 +222,7 @@ from agnette.agl.syntax.nodes import (
     Lambda,
     LetDecl,
     Loop,
+    NamedDeclaration,
     NameTarget,
     NullLit,
     OperatorRef,
@@ -279,20 +280,7 @@ from agnette.agl.syntax.types import (
 )
 from agnette.agl.syntax.visitor import SyntaxNode, plain_type_names, walk
 
-_RootDeclItem = TypeVar(
-    "_RootDeclItem",
-    FuncDef,
-    RecordDef,
-    EnumDef,
-    ExceptionDef,
-    TypeAlias,
-    TraitDef,
-    LetDecl,
-    VarDecl,
-    BuiltinVarDecl,
-    InstanceDef,
-    InstanceValueDef,
-)
+_RootDeclItem = TypeVar("_RootDeclItem", bound=NamedDeclaration)
 
 
 # ---------------------------------------------------------------------------
@@ -308,21 +296,7 @@ _BUILTIN_CALL_NAMES = BUILTIN_CALL_NAMES
 _RESERVED_NAMES: frozenset[str] = frozenset(_BUILTIN_CALL_NAMES)
 
 # The items a static module root or scope region may hold besides its headers.
-_ROOT_DECLARATION_ITEMS = (
-    ScopeRegion,
-    FuncDef,
-    BuiltinVarDecl,
-    RecordDef,
-    EnumDef,
-    ExceptionDef,
-    TypeAlias,
-    TraitDef,
-    InstanceDef,
-    InstanceValueDef,
-    LetDecl,
-    VarDecl,
-    InfixDecl,
-)
+_ROOT_DECLARATION_ITEMS = NamedDeclaration | ScopeRegion | InfixDecl
 
 
 def _start_offset(item: Item) -> int:
@@ -421,10 +395,6 @@ def _item_order(named: ItemDeclaration) -> PathAtom:
     return named.item
 
 
-_Declaration = ScopedDeclaration | BuiltinVarDecl | LetDecl | VarDecl
-"""A declaration claiming a path."""
-
-
 def _mentions(type_expr: TypeExpr, params: frozenset[str]) -> bool:
     """Whether *type_expr* names, unqualified, one of the type parameters *params*."""
     return any(
@@ -432,14 +402,14 @@ def _mentions(type_expr: TypeExpr, params: frozenset[str]) -> bool:
     )
 
 
-def _written_scope(item: _Declaration) -> ScopePath:
+def _written_scope(item: NamedDeclaration) -> ScopePath:
     """The scope path *item* is written at, its enclosing regions' included."""
     return scope_names(item.scope_path)
 
 
 def _declaring_items(
     items: Iterable[Item], scope: ScopePath = ()
-) -> Iterator[tuple[ScopeRegion | _Declaration, ScopePath]]:
+) -> Iterator[tuple[ScopeRegion | NamedDeclaration, ScopePath]]:
     """Yield every region and declaration among *items*, nested ones too.
 
     Each with the path it declares beneath: a region's own, a declaration's
@@ -450,22 +420,7 @@ def _declaring_items(
             path = (*scope, item.segment.name)
             yield item, path
             yield from _declaring_items(item.items, path)
-        elif isinstance(
-            item,
-            (
-                FuncDef,
-                RecordDef,
-                EnumDef,
-                ExceptionDef,
-                TypeAlias,
-                TraitDef,
-                InstanceDef,
-                InstanceValueDef,
-                BuiltinVarDecl,
-                LetDecl,
-                VarDecl,
-            ),
-        ):
+        elif isinstance(item, NamedDeclaration):
             yield item, _written_scope(item)
 
 
@@ -773,20 +728,7 @@ class _Resolver(ModuleSources):
         # Every registered declaration's item, keyed like its binding, so
         # root-only tables can be derived from the same collection
         # without admitting scoped members.
-        self._declaration_items: dict[
-            DeclarationKey,
-            FuncDef
-            | RecordDef
-            | EnumDef
-            | ExceptionDef
-            | TypeAlias
-            | TraitDef
-            | InstanceDef
-            | InstanceValueDef
-            | LetDecl
-            | VarDecl
-            | BuiltinVarDecl,
-        ] = {}
+        self._declaration_items: dict[DeclarationKey, NamedDeclaration] = {}
         # Seeded with every retained scope path so a fresh entry's collision
         # check (``_ensure_scope_path``, ``_register_declaration``, ``_define``)
         # sees a session-retained named scope the same way it sees one
@@ -1268,20 +1210,7 @@ class _Resolver(ModuleSources):
             self._register_declaration(member, path, type_param_slots=trait.type_param_slots)
             self._trait_member_paths[member.node_id] = path
 
-    def _declaration_scope(
-        self,
-        item: FuncDef
-        | RecordDef
-        | EnumDef
-        | ExceptionDef
-        | TypeAlias
-        | TraitDef
-        | InstanceDef
-        | InstanceValueDef
-        | BuiltinVarDecl
-        | LetDecl
-        | VarDecl,
-    ) -> ScopePath:
+    def _declaration_scope(self, item: NamedDeclaration) -> ScopePath:
         """Create the scope path *item* is written at and return it."""
         written = _written_scope(item)
         self._ensure_scope_path(written, item.node_id, item.span)
