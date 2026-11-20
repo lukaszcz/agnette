@@ -465,7 +465,8 @@ def compute_declaration_flags(table: TypeTable, policy: LeafPolicy) -> Declarati
     — an opaque declaration is a non-data leaf, so it is bad
     exactly where a function/``unit`` leaf is bad, and fine otherwise
     (e.g. ``EXTERN_KEYABLE``, which recurses into a function's own
-    parameter/result types instead of flagging it outright).
+    parameter/result types instead of flagging it outright). An exception
+    reference is bad outright when ``policy.exceptions_bad``.
     A bare type variable is never itself bad — deferred to the concrete
     instantiation — which is what lets a self-referential declaration (a
     reference to its own, still-unflagged, identity) go unflagged by the
@@ -631,7 +632,7 @@ def _template_is_flagged(
                 return True
             return walk(t.key) or walk(t.value)
         case ExceptionType():
-            return t.decl_id in flagged
+            return policy.exceptions_bad or t.decl_id in flagged
         case RecordType() | EnumType():
             decl_id = t.decl_id
             if decl_id in flagged:

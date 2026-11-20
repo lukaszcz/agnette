@@ -4,7 +4,7 @@ A builtin trait is a ``builtin trait`` declaration, wherever it is declared
 (like every builtin contract), whose bare name is one :class:`BuiltinTrait`
 spells (see :func:`builtin_trait_of`). Like
 ``zones``/``keywords``, this is a dependency-free leaf so ``scope`` (classifying
-a constraint entry's trait) and ``semantics`` (interpreting the structural
+a constraint entry's trait) and ``semantics`` (interpreting the
 derivation, see ``semantics.type_table.satisfies``) can import it without importing
 each other.
 """
@@ -33,8 +33,8 @@ class BuiltinTrait(enum.Enum):
         return next((trait for trait in cls if trait.value == name), None)
 
     @property
-    def structural(self) -> bool:
-        """Whether the trait is derived from a type's structure (``Eq``, ``Hashable``)."""
+    def erased(self) -> bool:
+        """Whether a constraint on the trait carries no run-time evidence (``Eq``, ``Hashable``)."""
         return self is not BuiltinTrait.DECODABLE
 
     @property

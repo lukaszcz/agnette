@@ -330,8 +330,8 @@ def method_receiver_match(method: MethodDef, owner: Type) -> TypeTemplateMatch |
 class DataProperty(enum.Enum):
     """One declaration-level structural property computed by the shared fixpoint.
 
-    ``EQ``/``HASHABLE`` back the builtin ``Eq``/``Hashable`` traits
-    (``agnette.agl.builtin_traits.BuiltinTrait``); ``JSON_CONVERTIBLE``
+    ``EQ``/``HASHABLE``/``DECODABLE`` back the builtin ``Eq``/``Hashable``/
+    ``Decodable`` traits (``agnette.agl.builtin_traits.BuiltinTrait``); ``JSON_CONVERTIBLE``
     backs ``as json``/``as text`` and every wire boundary; ``EXTERN_KEYABLE``
     backs extern signatures. Each has its own :class:`LeafPolicy` in
     :data:`LEAF_POLICIES`. The shared fixpoint itself
@@ -342,6 +342,7 @@ class DataProperty(enum.Enum):
 
     EQ = "eq"
     HASHABLE = "hashable"
+    DECODABLE = "decodable"
     JSON_CONVERTIBLE = "json_convertible"
     EXTERN_KEYABLE = "extern_keyable"
 
@@ -367,18 +368,20 @@ class LeafPolicy:
     to assume satisfy the rule — deferred, like any bare type variable, to
     whatever concrete argument a later reference supplies for them; empty at
     a closed, concrete reference site.
+    ``exceptions_bad`` — whether every exception type is itself bad.
     """
 
     recurse_containers: bool
     var_fields_bad: bool
     non_data_bad: bool
     dict_key_ok: Callable[[Type, "TypeTable", frozenset[str]], bool] | None
+    exceptions_bad: bool = False
 
 
 def dict_key_is_hashable(
     key: Type, table: "TypeTable", assume_ok: frozenset[str] = frozenset()
 ) -> bool:
-    """``JSON_CONVERTIBLE``'s dict-key rule: the key must be ``Hashable``.
+    """``JSON_CONVERTIBLE``'s and ``DECODABLE``'s dict-key rule: the key must be ``Hashable``.
 
     *assume_ok* — see :attr:`LeafPolicy.dict_key_ok`.
     """
@@ -408,7 +411,8 @@ def dict_key_is_hashable_assuming_type_vars(
 #: recursing into ``array``/``dict``; HASHABLE flags one that is not deeply
 #: immutable data — a function/unit/``var`` field, or an ``array``/``dict``
 #: outright (never recursed into); JSON_CONVERTIBLE additionally flags a dict
-#: keyed by a non-``Hashable`` type; EXTERN_KEYABLE instead requires a key
+#: keyed by a non-``Hashable`` type; DECODABLE is JSON_CONVERTIBLE that also
+#: flags every exception; EXTERN_KEYABLE instead requires a key
 #: that is ``Hashable`` assuming its type variables are and, unlike
 #: JSON_CONVERTIBLE, a function leaf is not bad (a callback's parameters are
 #: built by the companion), so it recurses into function types instead of
@@ -427,6 +431,13 @@ LEAF_POLICIES: Mapping[DataProperty, LeafPolicy] = MappingProxyType(
             non_data_bad=True,
             dict_key_ok=None,
         ),
+        DataProperty.DECODABLE: LeafPolicy(
+            recurse_containers=True,
+            var_fields_bad=False,
+            non_data_bad=True,
+            dict_key_ok=dict_key_is_hashable,
+            exceptions_bad=True,
+        ),
         DataProperty.JSON_CONVERTIBLE: LeafPolicy(
             recurse_containers=True,
             var_fields_bad=False,
@@ -444,16 +455,19 @@ LEAF_POLICIES: Mapping[DataProperty, LeafPolicy] = MappingProxyType(
 
 
 _KIND_PROPERTIES: Mapping[BuiltinTrait, DataProperty] = MappingProxyType(
-    {BuiltinTrait.EQ: DataProperty.EQ, BuiltinTrait.HASHABLE: DataProperty.HASHABLE}
+    {
+        BuiltinTrait.EQ: DataProperty.EQ,
+        BuiltinTrait.HASHABLE: DataProperty.HASHABLE,
+        BuiltinTrait.DECODABLE: DataProperty.DECODABLE,
+    }
 )
 
 
 def _trait_data_property(kind: BuiltinTrait) -> DataProperty:
-    """Map a structural builtin trait onto its declaration-flags property.
+    """Map a builtin trait onto its declaration-flags property.
 
-    The single place ``BuiltinTrait`` (``Eq``/``Hashable``) is translated to
-    a :class:`DataProperty`; ``JSON_CONVERTIBLE`` and ``EXTERN_KEYABLE``
-    have no builtin-trait spelling.
+    The single place ``BuiltinTrait`` is translated to a :class:`DataProperty`;
+    ``JSON_CONVERTIBLE`` and ``EXTERN_KEYABLE`` have no builtin-trait spelling.
     """
     return _KIND_PROPERTIES[kind]
 
@@ -2263,10 +2277,14 @@ class TypeTable:
         (:func:`_trait_data_property`); see
         :meth:`_nominal_satisfies_property` for the shared declaration-flag walk.
         """
+        prop = _trait_data_property(kind)
         result = self._nominal_satisfies_property(
             handle,
-            _trait_data_property(kind),
+            prop,
             lambda arg: satisfies(arg, kind, self, type_var_satisfies),
+            (lambda arg: satisfies(arg, BuiltinTrait.HASHABLE, self, type_var_satisfies))
+            if LEAF_POLICIES[prop].dict_key_ok is not None
+            else None,
         )
         # Only registered declarations can acquire later exception descendants.
         if (
@@ -2327,6 +2345,7 @@ class TypeTable:
         handle: RecordType | EnumType | ExceptionType,
         prop: DataProperty,
         structural: Callable[[Type], bool],
+        key_ok: Callable[[Type], bool] | None = None,
     ) -> bool:
         """Shared declaration-flag + relevant-type-argument walk for one *prop*.
 
@@ -2339,15 +2358,18 @@ class TypeTable:
         exception carries no ``type_args``, so only its declaration flag
         applies.
 
-        For a policy with ``dict_key_ok`` set (``JSON_CONVERTIBLE``/
-        ``EXTERN_KEYABLE``), the argument at a KEY parameter position
+        For a policy with ``dict_key_ok`` set, the argument at a KEY parameter position
         (``DeclarationFlags.key_params`` — e.g. ``Box[K]`` with field
         ``d: dict[K, int]``) must ADDITIONALLY satisfy that policy's own
-        ``dict_key_ok`` check directly: a key parameter's own occurrence in
-        the declaration's template never flags it by itself (deferred, like
-        any bare type variable), so this is the only place that check
-        actually happens, at the concrete reference.
+        ``dict_key_ok`` check directly (by *key_ok* when given, so a caller
+        with type-variable givens can answer for them): a key parameter's own
+        occurrence in the declaration's template never flags it by itself
+        (deferred, like any bare type variable), so this is the only place
+        that check actually happens, at the concrete reference.
         """
+        policy = LEAF_POLICIES[prop]
+        if isinstance(handle, ExceptionType) and policy.exceptions_bad:
+            return False
         flags = self._declaration_flags(prop)
         if handle.decl_id in flags.flagged:
             return False
@@ -2361,12 +2383,12 @@ class TypeTable:
             if pname in relevant
         ):
             return False
-        dict_key_ok = LEAF_POLICIES[prop].dict_key_ok
+        dict_key_ok = policy.dict_key_ok
         if dict_key_ok is None:
             return True
         key_params = flags.key_params[handle.decl_id]
         return all(
-            dict_key_ok(arg, self, frozenset())
+            key_ok(arg) if key_ok is not None else dict_key_ok(arg, self, frozenset())
             for pname, arg in zip(typedef.type_params, handle.type_args)
             if pname in key_params
         )
@@ -2973,12 +2995,15 @@ def satisfies(
 ) -> bool:
     """Return ``True`` if a value of type ``t`` satisfies *kind*.
 
-    Structural: every scalar satisfies both kinds; a function or ``unit`` type satisfies
-    neither, transitively (a container/record/enum/exception that reaches one
+    Structural: every scalar satisfies every kind; a function, ``unit`` or trait type
+    satisfies none, transitively (a container/record/enum/exception that reaches one
     at any depth is itself disqualified — the nominal case defers to
-    :meth:`TypeTable.nominal_satisfies`); ``array`` satisfies only ``Eq``,
-    recursing into the element type; ``dict`` satisfies only ``Eq``, and only
-    when both its key and value do (never ``Hashable``, regardless of content).
+    :meth:`TypeTable.nominal_satisfies`). The kind's :class:`LeafPolicy` decides the
+    rest: ``array`` and ``dict`` recurse into their parts for ``Eq`` and ``Decodable``
+    and fail ``Hashable`` outright; a ``dict`` key must also be ``Hashable`` for
+    ``Decodable``; every exception and every opaque record fails ``Decodable``
+    (an opaque record fails ``Eq`` and ``Hashable`` too).
+    ``unit`` is accepted as a whole ``Decodable`` type only by the goal solver.
 
     A bare type variable, the bottom type, and an unresolved inference
     variable — anywhere, including nested inside an array/dict/nominal
@@ -2997,10 +3022,18 @@ def satisfies(
         case FunctionType() | UnitType() | TraitType():
             return False
         case ArrayType():
-            return kind is BuiltinTrait.EQ and satisfies(t.elem, kind, table, type_var_satisfies)
+            return LEAF_POLICIES[_trait_data_property(kind)].recurse_containers and satisfies(
+                t.elem, kind, table, type_var_satisfies
+            )
         case DictType():
+            policy = LEAF_POLICIES[_trait_data_property(kind)]
             return (
-                kind is BuiltinTrait.EQ
+                policy.recurse_containers
+                # Every builtin key rule is ``dict_key_is_hashable``; judged here under the givens.
+                and (
+                    policy.dict_key_ok is None
+                    or satisfies(t.key, BuiltinTrait.HASHABLE, table, type_var_satisfies)
+                )
                 and satisfies(t.key, kind, table, type_var_satisfies)
                 and satisfies(t.value, kind, table, type_var_satisfies)
             )

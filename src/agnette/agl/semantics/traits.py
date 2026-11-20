@@ -9,10 +9,13 @@ needs, and :func:`solve_goal` resolves it in the order below:
    goal an ambiguity (:attr:`GoalFailure.UNKNOWN`). The checker therefore
    solves a goal free of inference variables at its site and only the rest at
    the close of their inference region;
-2. a builtin trait is derived from the argument's structure: ``Eq``/``Hashable``
-   by :func:`~agnette.agl.semantics.type_table.satisfies`, reading only the
-   positions that matter to the trait, and ``Decodable`` by :func:`decodable`.
-   Every type-variable leaf, bare or nested, is solved by the givens;
+2. a builtin trait is derived from the argument's structure by
+   :func:`~agnette.agl.semantics.type_table.satisfies`, reading only the positions that
+   matter to the trait. Every type-variable leaf, bare or nested, is solved by the givens.
+   ``Decodable`` adds three predicates (:func:`_derives`) around it: a whole
+   ``unit`` is accepted, every free type variable must be ``Decodable``, and the schema must
+   be finite. A failed ``Decodable`` goal is explained by the checker through
+   :func:`decoding_obstacle`;
 3. the givens, by exact match on the arguments. A builtin trait's evidence is
    erased or determined by the type, so any path to it solves the goal; two
    distinct paths to a user trait (a supertrait diamond) are an ambiguity;
@@ -75,7 +78,6 @@ __all__ = [
     "Solved",
     "SuperStep",
     "Unsolved",
-    "decodable",
     "entailed_entries",
     "fixing_type_vars",
     "find_trait_member",
@@ -258,9 +260,26 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingOb
     return DecodingObstacle(wire.describe(), missing)
 
 
-def decodable(typ: Type, table: TypeTable, givens: Givens) -> bool:
-    """Return whether *typ* is ``Decodable`` under *givens* (see :func:`decoding_obstacle`)."""
-    return decoding_obstacle(typ, table, givens) is None
+def _derives(
+    argument: Type, kind: BuiltinTrait, table: TypeTable, oracle: TypeVarSatisfies
+) -> bool:
+    """Whether *kind* holds of *argument* by its structure alone.
+
+    ``Decodable`` is :func:`~agnette.agl.semantics.type_table.satisfies` plus the rules that
+    are not per-leaf. A bare type variable is never derived: a given must solve it so its
+    ``GivenEv`` evidence is recorded. The schema condition is a whole-closure fact
+    (:meth:`TypeTable.has_finite_schema`); a phantom argument never reaches the wire but its
+    variables must still be ``Decodable``.
+    """
+    if kind is not BuiltinTrait.DECODABLE:
+        return satisfies(argument, kind, table, oracle)
+    if isinstance(argument, TypeVarType):
+        return False
+    return (
+        (isinstance(argument, UnitType) or satisfies(argument, kind, table, oracle))
+        and all(oracle(name, kind) for name in free_type_vars(argument))
+        and table.has_finite_schema(argument)
+    )
 
 
 def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:
@@ -287,19 +306,13 @@ def solve_goal(
     """Resolve *goal* against the builtin derivation, *givens* and the *visible* instances.
 
     *visible* are the declaration keys of the instances that are candidates (see the module
-    docstring). A bare type variable is never derived: it is ``Decodable`` exactly by a given.
+    docstring).
     """
     if any(contains_inference_var(arg) for arg in goal.type_args):
         return Unsolved(GoalFailure.UNKNOWN, goal)
     kind = table.builtin_trait_kind(goal)
     if kind is not None:
-        argument = goal.type_args[0]
-        derived = (
-            satisfies(argument, kind, table, _type_var_oracle(givens, table))
-            if kind.structural
-            else not isinstance(argument, TypeVarType) and decodable(argument, table, givens)
-        )
-        if derived:
+        if _derives(goal.type_args[0], kind, table, _type_var_oracle(givens, table)):
             return DERIVED
     matches = _providing(goal, givens.entries)
     if matches:

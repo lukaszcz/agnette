@@ -116,7 +116,7 @@ def instance_reads(evidence: Mapping[int, tuple[EvidenceTerm, ...]]) -> dict[int
 def takes_evidence(trait: TraitType, table: TypeTable) -> bool:
     """Whether a constraint on *trait* takes evidence: every non-erased trait does."""
     kind = table.builtin_trait_kind(trait)
-    return kind is None or not kind.structural
+    return kind is None or not kind.erased
 
 
 def evidence_entries(constraints: Sequence[ConstraintSpec], table: TypeTable) -> tuple[int, ...]:
