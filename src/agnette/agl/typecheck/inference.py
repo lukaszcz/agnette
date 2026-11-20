@@ -74,7 +74,8 @@ class ConstraintOrigin:
     subject: str
     type_param: str | None = None
     evidence_entries: bool = False
-    """The subject's constraint block has a user-trait entry mentioning ``type_param``."""
+    """The subject's constraint block has an entry mentioning ``type_param`` whose evidence
+    source may name, so the diagnostic offers explicit evidence."""
 
 
 # Constraint origins that touched a variable, mapped to whether each one was
@@ -115,12 +116,6 @@ class InferenceError(AglError):
         self.origins = origins
 
 
-@dataclass(frozen=True, slots=True)
-class _SolveRequirement:
-    variable: InferenceVarType
-    origin: ConstraintOrigin
-
-
 class InferenceEngine:
     """A provenance-aware, first-order unifier for one inference region.
 
@@ -141,7 +136,7 @@ class InferenceEngine:
         self._order: dict[InferenceVarType, int] = {}
         self._next_variable = 0
         self._next_origin = 0
-        self._requirements: list[_SolveRequirement] = []
+        self._requirements: dict[InferenceVarType, ConstraintOrigin] = {}
 
     def origin(
         self,
@@ -227,18 +222,14 @@ class InferenceEngine:
         return not self._contains_unresolved_variable(variable)
 
     def require_solved(self, variable: InferenceVarType, origin: ConstraintOrigin) -> None:
-        """Register an ordered requirement that this quantified variable resolves.
+        """Register a requirement that this quantified variable resolves.
 
-        A variable already required keeps its place when *origin* offers evidence, taking
-        that origin: its diagnostic then also suggests explicit evidence.
+        Requirements are ordered by first registration. The reported origin is the latest
+        one offering evidence, else the first: its diagnostic then suggests explicit evidence.
         """
         self._find(variable)
-        if origin.evidence_entries:
-            for index, requirement in enumerate(self._requirements):
-                if requirement.variable == variable:
-                    self._requirements[index] = _SolveRequirement(variable, origin)
-                    return
-        self._requirements.append(_SolveRequirement(variable, origin))
+        if origin.evidence_entries or variable not in self._requirements:
+            self._requirements[variable] = origin
 
     def check_requirements(self, within: Type | None = None) -> None:
         """Reject the first registered quantified variable that remains unresolved.
@@ -246,11 +237,10 @@ class InferenceEngine:
         With *within*, only requirements sharing an unresolved variable with that type apply.
         """
         scope = None if within is None else self._unresolved_variables(within)
-        for requirement in self._requirements:
-            if not self.is_solved(requirement.variable) and (
-                scope is None or scope & self._unresolved_variables(requirement.variable)
+        for variable, origin in self._requirements.items():
+            if not self.is_solved(variable) and (
+                scope is None or scope & self._unresolved_variables(variable)
             ):
-                origin = requirement.origin
                 # Rendered as the user wrote it: a ``_`` slot has a private rigid name.
                 parameter = origin.type_param and repr(TypeVarType(origin.type_param))
                 if origin.role is ConstraintRole.RECEIVER_WIDENING:

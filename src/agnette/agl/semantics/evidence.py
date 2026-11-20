@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.traits import (
     ConstraintSpec,
     Givens,
@@ -42,6 +43,7 @@ __all__ = [
     "given_entries",
     "instance_decls",
     "instance_reads",
+    "source_names_evidence",
     "takes_evidence",
     "type_var_leaves",
 ]
@@ -117,6 +119,11 @@ def takes_evidence(trait: TraitType, table: TypeTable) -> bool:
     """Whether a constraint on *trait* takes evidence: every non-erased trait does."""
     kind = table.builtin_trait_kind(trait)
     return kind is None or not kind.erased
+
+
+def source_names_evidence(kind: BuiltinTrait | None) -> bool:
+    """Whether source may name or supply the evidence of a trait: user traits only."""
+    return kind is None
 
 
 def evidence_entries(constraints: Sequence[ConstraintSpec], table: TypeTable) -> tuple[int, ...]:

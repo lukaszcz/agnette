@@ -164,6 +164,7 @@ from agnette.agl.scope.type_owners import (
     root_type_names,
 )
 from agnette.agl.scope.uses import UseReader
+from agnette.agl.semantics.evidence import source_names_evidence
 from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_MEMBER_TYPE_DEFS,
     BUILTIN_PRELUDE_TYPE_DEFS,
@@ -1852,7 +1853,7 @@ class _Resolver(ModuleSources):
             constrains=not restates,
         )
         for constraint, (spelling, name, owner) in zip(decl.constraints, entries, strict=True):
-            if owner.builtin_trait is not None:
+            if not source_names_evidence(owner.builtin_trait):
                 if constraint.name is not None:
                     raise AglScopeError(
                         f"The evidence of builtin trait '{name}' cannot be named on {where}.",

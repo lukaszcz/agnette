@@ -660,6 +660,33 @@ class TestFinalizationAndProvenance:
         engine.check_requirements()
         engine.assert_no_inference_vars((FunctionType((variable,), IntType()),))
 
+    @pytest.mark.parametrize("flagged", [False, True])
+    def test_requirement_order_is_first_registration_whatever_the_evidence_flag(
+        self, flagged: bool
+    ) -> None:
+        engine = InferenceEngine()
+        first, second = engine.fresh(), engine.fresh()
+        engine.require_solved(first, _origin(engine, 1))
+        engine.require_solved(second, _origin(engine, 2))
+        again = engine.origin(
+            _span(3),
+            role=ConstraintRole.FUNCTION_ARGUMENT,
+            subject="id",
+            type_param="T",
+            evidence_entries=flagged,
+        )
+        engine.require_solved(first, again)
+
+        with pytest.raises(InferenceError) as raised:
+            engine.check_requirements()
+
+        # Still the first variable reported; the flag only picks the origin shown.
+        assert raised.value.span == _span(3 if flagged else 1)
+        engine.unify(first, IntType(), _origin(engine, 4))
+        with pytest.raises(InferenceError) as raised:
+            engine.check_requirements()
+        assert raised.value.span == _span(2)
+
     def test_requirement_rejects_a_solution_with_nested_unresolved_variables(self) -> None:
         engine = InferenceEngine()
         outer = engine.fresh()

@@ -1,0 +1,4 @@
+def read[T]{Decodable[T]}(source: text) -> unit = print(source)
+
+program def main() -> unit =
+  read("1")

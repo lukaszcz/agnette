@@ -2329,5 +2329,8 @@
   "docs/commands/pkg.md:34": "188100b8c2b82188e68cc67259cb7895f861b8017775e9aa648ce1b672c6083a",
   "docs/commands/pkg.md:194": "5071bb423c8ec85b49fcc50642a69ea22df8ef179f4cf86afde541e99c973e19",
   "tests/agl/rejections/type/json_cast_unbounded_growing_recursion.agl": "304e759e46644a347834d4462fcbdacbfe39581cde2f1be045dbafac357e28c5",
-  "tests/agl/rejections/type/json_cast_doubling_cycle_dict_key.agl": "182b886b6b77ca6ce7dfe93e6824b319f5074a476200c91c7778bb797ea06aed"
+  "tests/agl/rejections/type/json_cast_doubling_cycle_dict_key.agl": "182b886b6b77ca6ce7dfe93e6824b319f5074a476200c91c7778bb797ea06aed",
+  "tests/agl/rejections/type/decodable_method_on_unresolved_receiver.agl": "c39b44efd87038e9b036ec91e53e0dc0f39a9ee265c48025a42c5fa35cc60957",
+  "tests/agl/rejections/type/decodable_unresolved_argument_offers_no_evidence_hint.agl": "75a3c650a152529d8c60ce7fc8a66a66a3186674d29c3a7a697a051b87b3d6f4",
+  "tests/agl/rejections/type/eq_unresolved_argument_offers_no_evidence_hint.agl": "378e1c82990d38ef86547eba763725f4b88529a59c01f4fa157d301ac8af856d"
 }

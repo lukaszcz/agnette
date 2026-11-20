@@ -95,6 +95,7 @@ from agnette.agl.semantics.evidence import (
     ExplicitEv,
     evidence_term,
     instance_reads,
+    source_names_evidence,
     takes_evidence,
 )
 from agnette.agl.semantics.traits import (
@@ -2555,7 +2556,7 @@ class _Checker:
             *(
                 free_type_vars(spec.trait)
                 for spec in constraints
-                if self._env.type_table.builtin_trait_kind(spec.trait) is None
+                if source_names_evidence(self._env.type_table.builtin_trait_kind(spec.trait))
             )
         )
         for name in sorted(mentioned & type_args.keys()):

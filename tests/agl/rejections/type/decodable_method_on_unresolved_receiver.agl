@@ -1,0 +1,7 @@
+record Box[T]
+  items: array[T]
+
+def Box::read[T]{Decodable[T]}(self) -> unit = print("x")
+
+program def main() -> unit =
+  Box(items = []).read()

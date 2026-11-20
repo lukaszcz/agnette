@@ -1,0 +1,4 @@
+def same[T]{Eq[T]}(source: text) -> unit = print(source)
+
+program def main() -> unit =
+  same("1")
