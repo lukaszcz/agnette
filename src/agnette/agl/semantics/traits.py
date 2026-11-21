@@ -128,10 +128,21 @@ def _supertraits(trait: TraitType, table: TypeTable) -> tuple[TraitType, ...]:
 def _closure(
     trait: TraitType, entry: int, path: tuple[SuperStep, ...], table: TypeTable
 ) -> tuple[Given, ...]:
-    """Return the given for *trait* and, transitively, for each of its supertraits."""
-    found = [Given(trait, entry, path)]
-    for index, super_trait in enumerate(_supertraits(trait, table)):
-        found.extend(_closure(super_trait, entry, (*path, SuperStep(trait.decl_id, index)), table))
+    """Return up to two paths to each application in the supertrait closure."""
+    found: list[Given] = []
+    counts: dict[tuple[DeclId, tuple[Type, ...]], int] = {}
+
+    def visit(application: TraitType, projection: tuple[SuperStep, ...]) -> None:
+        key = application.decl_id, application.type_args
+        count = counts.get(key, 0)
+        if count == 2:
+            return
+        counts[key] = count + 1
+        found.append(Given(application, entry, projection))
+        for index, super_trait in enumerate(_supertraits(application, table)):
+            visit(super_trait, (*projection, SuperStep(application.decl_id, index)))
+
+    visit(trait, path)
     return tuple(found)
 
 

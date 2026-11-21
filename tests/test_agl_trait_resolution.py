@@ -123,6 +123,24 @@ class TestTraitRegistry:
 
 
 class TestGivens:
+    def test_nested_diamonds_keep_only_paths_needed_for_ambiguity(self) -> None:
+        table = TypeTable()
+        _declare(table, "Base")
+        parent = "Base"
+        for index in range(8):
+            left, right, top = (f"{side}{index}" for side in ("Left", "Right", "Top"))
+            _declare(table, left, (parent,))
+            _declare(table, right, (parent,))
+            _declare(table, top, (left,), (right,))
+            parent = top
+
+        givens = givens_of([_spec(table, parent)], table)
+
+        assert len(givens.entries) <= 2 * (1 + 3 * 8)
+        assert _failure(solve_goal(_by_name(table, "Base").handle((T,)), table, givens)) is (
+            GoalFailure.AMBIGUOUS
+        )
+
     def test_an_entry_is_given_with_every_supertrait_and_its_path(self, table: TypeTable) -> None:
         givens = givens_of([_spec(table, "Top")], table)
 
