@@ -72,7 +72,7 @@ from agnette.agl.runtime.sessions import AgentDispatcherSessionHost, SessionHost
 from agnette.core.process import kill_group
 from agnette.core.signals import SignalWakeup
 from tests._agl_helpers import unavailable_sandbox_context
-from tests._proc_helpers import open_fd_count, read_until_signalled
+from tests._proc_helpers import open_fd_count, read_until_signalled, sleep_until_signalled
 from tests._signal_helpers import before_each_poll, monitoring, trip_signal_off_thread
 from tests.agl.ir_harness import write_companion_file
 from tests.agl.isolated_runner import run_callable
@@ -2112,7 +2112,7 @@ def _duplicate_termination(workdir: Path) -> bool:
     def child() -> bytes:
         try:
             ready.open()
-            signal.pause()
+            sleep_until_signalled()
         finally:
             cleanup.open()
             release.pass_through()
