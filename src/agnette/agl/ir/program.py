@@ -291,12 +291,11 @@ class ExternFunctionBody:
                           never loaded or called indirectly (the deep validator rejects
                           such an ``IrLoad``).
     ``result``          — the declared return type, with its type-variable leaves numbered in
-                          order of first occurrence; the boundary checks the companion's
-                          return value against it.
+                          order of first occurrence; the self-validation return check reads it.
     ``result_leaves``   — per leaf of ``result``, the index of the evidence operand whose
                           descriptor resolves it, or ``None`` when no evidence names the
                           variable (the leaf then accepts any value).
-    Arguments cross by their runtime value class; only the return is checked.
+    Arguments cross by their runtime value class; arguments and returns are trusted.
     """
 
     name: str

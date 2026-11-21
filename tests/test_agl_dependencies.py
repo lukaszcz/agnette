@@ -181,6 +181,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
                 "agnette.agl.ir",
                 "agnette.agl.modules.ids",
                 "agnette.agl.runtime",
+                "agnette.agl.self_validation",
                 "agnette.agl.semantics",
             ),
         ),

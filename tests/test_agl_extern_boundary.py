@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.eval.effects import EffectHandlers
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.program import (
@@ -1485,3 +1486,42 @@ def test_registry_wraps_unexpected_decode_errors_as_extern_errors() -> None:
         )
 
     assert excinfo.value.exc.fields["python-type"] == TextValue("KeyError")
+
+
+@pytest.mark.usefixtures("self_validation_disabled")
+class TestTrustedReturns:
+    """A companion is trusted to return the declared type; only representability is checked."""
+
+    def test_wrong_typed_representable_return_is_not_rejected(self, tmp_path: Path) -> None:
+        result, _ = evaluate_ir_with_externs(
+            "extern def f() -> text\nlet r = f()\n()\n", "def f(): return 5\n", tmp_path
+        )
+        assert result == {"r": IntValue(5)}
+
+    def test_no_expected_return_is_built(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def forbidden(*_args: object) -> object:
+            raise AssertionError("expected return built")
+
+        monkeypatch.setattr(EffectHandlers, "_expected_return", forbidden)
+        result, _ = evaluate_ir_with_externs(
+            "extern def f() -> text\nlet r = f()\n()\n", "def f(): return 'x'\n", tmp_path
+        )
+        assert result == {"r": TextValue("x")}
+
+    @pytest.mark.parametrize(
+        ("declared", "companion"),
+        [
+            ("decimal", "import decimal\ndef f(): return decimal.Decimal('1e1000000')\n"),
+            ("array[int]", "def f(): return [1]\n"),
+        ],
+    )
+    def test_unrepresentable_return_is_still_rejected(
+        self, declared: str, companion: str, tmp_path: Path
+    ) -> None:
+        exc = evaluate_ir_raises_with_externs(
+            f"extern def f() -> {declared}\nlet _ = f()\n()\n", companion, tmp_path
+        )
+        assert exc.type_name == "ExternError"
+        assert exc.fields["python-type"] == ""

@@ -1,8 +1,8 @@
-# An extern's return value is checked against its declared type: scalars, `unit`, records,
-# enum members and their type arguments, arrays, dicts, functions, trait values, exceptions
-# (a descendant of the declared one is accepted), cyclic values, and a type parameter a
-# `Decodable` entry names. A mismatch raises `ExternError` naming the extern. A parameter no
-# entry names accepts any representable value.
+# A companion is trusted to return the declared type: scalars, `unit`, records, enum members and
+# their type arguments, arrays, dicts, functions, trait values, exceptions (a descendant of the
+# declared one is accepted), cyclic values, and a type parameter a `Decodable` entry names.
+# A parameter no entry names accepts any representable value. The other modes return
+# wrong-typed values, for `tests/test_agl_extern_return_self_check.py`.
 record Point
   x: int
   y: int
@@ -150,8 +150,33 @@ def traits() -> unit =
   print(check(fn() => as_b(a)))
   print(check(fn() => non_trait(a)))
 
+def accepted() -> unit =
+  print(check(text_ok))
+  print(check(decimal_ok))
+  print(check(json_ok))
+  print(check(unit_ok))
+  print(check(point_ok))
+  print(check(slot_ok))
+  print(check(slot_empty))
+  print(check(slot_nested))
+  print(check(node_cycle))
+  print(check(base_ok))
+  print(check(derived_ok))
+  print(check(coded_ok))
+  print(check(ints_ok))
+  print(check(table_ok))
+  print(check(fn() => function_ok(fn(x: int) => x)))
+  print(check(make_array::[int]))
+  print(check(make_slot::[int]))
+  print(check(make_one::[Point]))
+  print(check(make_pair::[int, text]))
+  print(wild::[int](1).size())
+  let a: ShowA[int] = ShowA(show-a = fn(x: int) => "a%{x}")
+  print(keep_a(a).show-a(1))
+
 program def main(mode: text) -> unit =
   if
+    | mode == "accepted" => accepted()
     | mode == "scalars" => scalars()
     | mode == "nominals" => nominals()
     | mode == "containers" => containers()

@@ -1,4 +1,4 @@
-"""Checks an extern's decoded return value against its declared type.
+"""Checks an extern's decoded return value against its declared type, only under self-validation.
 
 The declared type is a ``TypeTerm`` whose type-variable leaves the call has resolved to the
 terms of the descriptors it carries; a leaf nothing resolves is ``UnknownTerm`` and accepts

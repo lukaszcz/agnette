@@ -864,7 +864,7 @@ class ExternRegistry:
         *,
         nominals: BuiltinNominals,
         descriptors: ValueDescriptors,
-        returns: ExpectedReturn,
+        returns: ExpectedReturn | None,
         shapes: Mapping[NominalId, NominalShape],
         function_encoder: Callable[[FunctionValue], object] | None = None,
         active_call: ActiveCall | None = None,
@@ -873,10 +873,10 @@ class ExternRegistry:
         """Cross the boundary for one extern call: encode, call, and decode.
 
         Encodes *args* by their runtime value class, calls *fn*, and decodes
-        its result by Python type, then checks it against *returns*, the
-        declared return type. An argument or return
-        value with no boundary representation, a return value of the wrong
-        type, and an ordinary exception raised by *fn*,
+        its result by Python type. The companion is trusted to return the declared
+        type; only a self-validating run passes *returns* (that type) to check it.
+        An argument or return value with no boundary representation, a checked
+        return value of the wrong type, and an ordinary exception raised by *fn*,
         all become catchable ``ExternError`` values; ``python_type`` is empty
         for an unsupported representation and otherwise names the Python
         exception class. A companion repr'ing a cyclic view -- while *fn*
@@ -961,7 +961,8 @@ class ExternRegistry:
 
             try:
                 value = decode_boundary_value(result)
-                check_return(value, returns)
+                if returns is not None:
+                    check_return(value, returns)
                 return value
             except ReturnMismatch as exc:
                 raise _extern_error(

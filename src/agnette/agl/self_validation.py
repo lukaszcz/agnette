@@ -10,9 +10,10 @@ conflicting-registration check; the match compiler's matrix operation-boundary
 consistency, occurrence-ledger integrity, decision-DAG shape, semantic replay
 and artifact provenance; the structural validation of the lowered execution
 IR; plus the extern registry's check that an already-synthesized nominal
-identity is never re-registered under a different shape. None of these checks
-change a result — they only assert that a
-correct compiler stayed correct — so they are disabled during normal execution.
+identity is never re-registered under a different shape; and the check of each
+extern companion return against its declared type. None of these checks
+change a result — they only assert that a correct compiler stayed correct, or
+that a companion honored its declared types — so they are disabled during normal execution.
 Artifact serialization reads it to raise on a rejected class or a pickling failure
 instead of treating it as a cache miss. Shell completion reads the same toggle to
 re-raise, rather than degrade, a failure other than ``SystemExit``.

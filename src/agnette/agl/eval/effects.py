@@ -89,6 +89,7 @@ from agnette.agl.runtime.sessions import (
     with_ephemeral_session,
 )
 from agnette.agl.runtime.trace import TraceStore
+from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
 from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.exceptions import make_builtin_exception as _make_exc_value
@@ -303,7 +304,7 @@ class EffectHandlers:
                     resolve_span=self._ctx._user_site,
                 ),
                 accepts_descriptors=extern.evidence_count > 0,
-                returns=self._expected_return(extern, args),
+                returns=self._expected_return(extern, args) if self_validation_enabled() else None,
                 shapes=self._ctx._program.nominal_shapes,
             )
 

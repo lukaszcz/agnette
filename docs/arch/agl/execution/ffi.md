@@ -1,6 +1,6 @@
 # AgL Python FFI
 
-An `extern def` declares a function implemented in a Python *companion* beside its module with a `.py` suffix. `runtime/externs.py` owns companion loading, the registry, dispatch, host-session-scoped state, the call window, and callable proxies; `runtime/boundary.py` owns value conversion, nominal class synthesis, and live views; `runtime/return_check.py` checks return values. The evaluator hands each extern call to the registry.
+An `extern def` declares a function implemented in a Python *companion* beside its module with a `.py` suffix. `runtime/externs.py` owns companion loading, the registry, dispatch, host-session-scoped state, the call window, and callable proxies; `runtime/boundary.py` owns value conversion, nominal class synthesis, and live views; `runtime/return_check.py` is the self-validation return check. The evaluator hands each extern call to the registry.
 
 ## Loading
 
@@ -23,7 +23,7 @@ Companion globals are registry-scoped; `runtime.state` reaches a per-host-sessio
 
 - AgL function values cross as callable proxies valid only on the owning interpreter thread during the extern call.
 - AgL raises cross companion frames in the `AglException` carrier, keeping their span; a `SessionHostError` (a `fork` that cannot snapshot a listed session) becomes `SessionError` (`runtime.sessions.session_error_value`, shared with the evaluator); other Python `Exception`s become catchable `ExternError`; `BaseException`s propagate.
-- Return values are checked against the extern's declared result (`runtime/return_check.py`, by runtime class and the program's nominal shapes, exception fields included); a mismatch is `ExternError`. Lowering stores the result term and the `Decodable` evidence operand resolving each type-variable leaf in `ExternFunctionBody`; a leaf no evidence names accepts any value. Arguments, writes through views, valid Unicode text, and `json` payload shape remain companion obligations.
+- Companion returns are trusted to have the declared type; only a value with no boundary representation or an out-of-range `Decimal` is `ExternError`. Under self-validation only ([../../testing.md](../../testing.md)), `runtime/return_check.py` checks each return against the declared result (by runtime class and the program's nominal shapes, exception fields included; mismatch is `ExternError`); normal runs build no expected return. Lowering stores the result term and the `Decodable` evidence operand resolving each type-variable leaf in `ExternFunctionBody` for that check; a leaf no evidence names accepts any value. Arguments, writes through views, valid Unicode text, and `json` payload shape remain companion obligations.
 
 ## Value Transfer
 
@@ -33,7 +33,7 @@ Companion globals are registry-scoped; `runtime.state` reaches a per-host-sessio
 
 - `src/agnette/agl/runtime/externs.py` — registry, loading, dispatch, state activation, callable proxies.
 - `src/agnette/agl/runtime/boundary.py` — conversion, class synthesis, views, the exception carrier.
-- `src/agnette/agl/runtime/return_check.py` — return-value check against the declared type.
+- `src/agnette/agl/runtime/return_check.py` — self-validation check of return values against the declared type.
 - `src/agnette/agl/runtime/transfer.py` — `agl.transfer`, `agl.TransferError`.
 - `src/agnette/agl/runtime/type_contracts.py` — `agl.TypeContract`.
 - `packages/stdlib/src/*.py` — the standard library's companions.
