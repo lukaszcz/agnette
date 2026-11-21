@@ -32,6 +32,7 @@ from agnette.agl.ir.builtin_nominals import BuiltinNominals
 from agnette.agl.ir.contracts import ExceptionFieldEncode, TypeDescriptor
 from agnette.agl.ir.ids import FunctionId, NominalId
 from agnette.agl.ir.program import FunctionDescriptor, NominalDescriptor, ValueDescriptors
+from agnette.agl.ir.type_terms import NominalShape
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.boundary import (
     AglArrayView,
@@ -65,6 +66,7 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
+from agnette.agl.type_derivation import derive_type_tree
 from agnette.core import fs
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 from agnette.util.scoping import ScopedVar
@@ -863,6 +865,7 @@ class ExternRegistry:
         nominals: BuiltinNominals,
         descriptors: ValueDescriptors,
         returns: ExpectedReturn,
+        shapes: Mapping[NominalId, NominalShape],
         function_encoder: Callable[[FunctionValue], object] | None = None,
         active_call: ActiveCall | None = None,
         accepts_descriptors: bool = False,
@@ -909,6 +912,8 @@ class ExternRegistry:
         encodes through the interpreter it is running under. Like
         *active_call*, it is scoped to this call's context: a thread the
         companion spawns sees it only if it runs in a copy of that context.
+        *shapes* is the program's ``nominal_shapes``, from which a descriptor's
+        ``TypeTree`` is derived.
         *accepts_descriptors* lets the leading evidence descriptors of an
         extern call cross as their cached :class:`TypeContract`,
         likewise scoped; ``False`` (any other call) shadows an enclosing call's resolver.
@@ -916,7 +921,9 @@ class ExternRegistry:
         with (
             active_function_encoder(function_encoder),
             active_descriptors(descriptors),
-            active_contract_encoder(self._type_contract if accepts_descriptors else None),
+            active_contract_encoder(
+                (lambda value: self._type_contract(value, shapes)) if accepts_descriptors else None
+            ),
         ):
             try:
                 encoded_args = [encode_boundary_value(arg, descriptors) for arg in args]
@@ -978,13 +985,23 @@ class ExternRegistry:
                     nominals=nominals,
                 ) from exc
 
-    def _type_contract(self, value: DescriptorValue) -> TypeContract:
-        """Return *value*'s ``TypeContract``, built once per descriptor alongside the classes."""
+    def _type_contract(
+        self, value: DescriptorValue, shapes: Mapping[NominalId, NominalShape]
+    ) -> TypeContract:
+        """Return *value*'s ``TypeContract``, built once per descriptor alongside the classes.
+
+        The tree derives from the descriptor's ``term`` and *shapes*. The memo key (the
+        descriptor, whose term is closed) determines the tree: ``NominalId``s are
+        program-global, so equal terms have equal shapes in every program, REPL
+        redefinitions included (they mint new ids).
+        """
         descriptor = value.descriptor
         contract = self._type_contracts.get(descriptor)
         if contract is None:
             contract = build_type_contract(
-                descriptor.target, descriptor.label, self._nominal_classes
+                derive_type_tree(descriptor.term, shapes),
+                descriptor.label,
+                self._nominal_classes,
             )
             self._type_contracts[descriptor] = contract
         return contract

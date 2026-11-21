@@ -79,6 +79,7 @@ from agnette.agl.type_derivation import (
     derive_finite_encode_plan,
     derive_schema_and_decode,
     derive_template_encode_plan,
+    derive_type_tree,
 )
 from agnette.agl.type_schema import ShapeBuilder, build_type_descriptor
 from tests._agl_helpers import enum_typedef, next_decl_id, record_type, type_table_for
@@ -292,7 +293,7 @@ def test_unit_is_the_descriptor_of_a_bare_unit_leaf_only() -> None:
     unit = build_type_descriptor(UnitType(), _TABLE)
     assert unit.term == UnitTerm()
     assert unit.decode is None
-    assert unit.target.type_tree.root.kind is TypeNodeKind.UNIT
+    assert derive_type_tree(unit.term, {}).root.kind is TypeNodeKind.UNIT
 
 
 # ---------------------------------------------------------------------------

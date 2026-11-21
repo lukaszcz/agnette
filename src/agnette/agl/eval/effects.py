@@ -304,6 +304,7 @@ class EffectHandlers:
                 ),
                 accepts_descriptors=extern.evidence_count > 0,
                 returns=self._expected_return(extern, args),
+                shapes=self._ctx._program.nominal_shapes,
             )
 
     def _expected_return(self, extern: ExternFunctionBody, args: Sequence[Value]) -> ExpectedReturn:

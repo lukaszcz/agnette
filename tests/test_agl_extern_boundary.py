@@ -1409,6 +1409,7 @@ def test_redeclaring_a_nominal_keeps_default_argument_captured_classes_on_the_ol
         nominals=NO_BUILTIN_DECLARATIONS,
         descriptors=_NO_DESCRIPTORS,
         returns=ANY_RETURN,
+        shapes={},
     ) == RecordValue(old_nominal, {"old": IntValue(2)})
 
     agl = registry._agl_module()
@@ -1447,6 +1448,7 @@ def test_stashed_view_with_nominal_elements_decodes_outside_any_call(tmp_path: P
         nominals=NO_BUILTIN_DECLARATIONS,
         descriptors=_NO_DESCRIPTORS,
         returns=ANY_RETURN,
+        shapes={},
     )
 
     # Read the stashed view's nominal element completely outside any `invoke`
@@ -1479,6 +1481,7 @@ def test_registry_wraps_unexpected_decode_errors_as_extern_errors() -> None:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         )
 
     assert excinfo.value.exc.fields["python-type"] == TextValue("KeyError")

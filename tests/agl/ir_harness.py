@@ -20,9 +20,6 @@ from agnette.agl.ir.contracts import (
     TargetContractRequest,
     TextContractRequest,
     TypeDescriptor,
-    TypeNode,
-    TypeNodeKind,
-    TypeTree,
     UnitContractRequest,
 )
 from agnette.agl.ir.ids import DescriptorId, Location, NominalId
@@ -732,25 +729,20 @@ def contract_descriptor(contract: ContractRequest) -> TypeDescriptor:
             label=label,
             codec="none",
             decode=None,
-            target=TargetContractRequest(
-                json_schema=schema,
-                type_tree=TypeTree(root=TypeNode(TypeNodeKind.UNIT, label, schema)),
-            ),
+            target=TargetContractRequest(json_schema=schema),
             term=UnitTerm(),
         )
     if isinstance(contract, TextContractRequest):
         schema = '{"type": "string"}'
         recipe = DecodeRecipe(schema, ScalarDecode(ScalarKind.TEXT))
-        node = TypeNode(TypeNodeKind.TEXT, label, schema)
     else:
         schema = contract.json_schema
         recipe = DecodeRecipe(schema, contract.decode, contract.defs)
-        node = TypeNode(TypeNodeKind.JSON, label, schema)
     return TypeDescriptor(
         label=label,
         codec=contract.codec_name,
         decode=recipe,
-        target=TargetContractRequest(json_schema=schema, type_tree=TypeTree(root=node)),
+        target=TargetContractRequest(json_schema=schema),
         term=ScalarTerm(
             ScalarKind.TEXT if isinstance(contract, TextContractRequest) else ScalarKind.JSON
         ),
@@ -758,17 +750,14 @@ def contract_descriptor(contract: ContractRequest) -> TypeDescriptor:
     )
 
 
-def int_descriptor(type_tree: TypeTree | None = None) -> TypeDescriptor:
-    """The descriptor of ``int``, optionally with a custom extern target *type_tree*."""
+def int_descriptor() -> TypeDescriptor:
+    """The descriptor of ``int``."""
     schema = '{"type": "integer"}'
     return TypeDescriptor(
         label="int",
         codec="json",
         decode=DecodeRecipe(schema, ScalarDecode(ScalarKind.INT)),
-        target=TargetContractRequest(
-            json_schema=schema,
-            type_tree=type_tree or TypeTree(root=TypeNode(TypeNodeKind.INT, "int", schema)),
-        ),
+        target=TargetContractRequest(json_schema=schema),
         term=ScalarTerm(ScalarKind.INT),
     )
 

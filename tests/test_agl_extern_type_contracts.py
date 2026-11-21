@@ -32,6 +32,7 @@ from agnette.agl.semantics.values import (
     Value,
     values_equal,
 )
+from agnette.agl.type_derivation import derive_type_tree
 from tests._agl_helpers import ANY_RETURN, repl_session_with_root
 from tests.agl.ir_harness import (
     evaluate_ir_raises_with_externs,
@@ -195,6 +196,23 @@ class TestDeliveredContents:
         assert (notes.kind, notes.label, notes.items.kind) == ("array", "array[text]", "text")
         assert list(contract.schema["properties"]) == ["urgent", "owner", "notes"]
 
+    def test_generic_record_is_delivered_instantiated(
+        self, probe: ModuleType, tmp_path: Path
+    ) -> None:
+        contract = _only(
+            probe,
+            _TREE + "record Choice[C]\n  choice: C\n  confidence: decimal\n"
+            'let c: Choice[Tree] = capture("q")\n0',
+            tmp_path,
+        )
+        assert (contract.kind, contract.label) == ("record", "Choice[Tree]")
+        assert list(contract.fields) == ["choice", "confidence"]
+        tree = contract.fields["choice"].contract
+        assert (tree.kind, tree.label) == ("enum", "Tree")
+        assert tree.members["Node"].fields["left"].contract is tree
+        assert contract.fields["confidence"].contract.kind == "decimal"
+        assert contract.schema["$defs"]["Tree"]["oneOf"] == tree.schema["oneOf"]
+
     def test_dict_values(self, probe: ModuleType, tmp_path: Path) -> None:
         contract = _only(probe, 'let d: dict[text, int] = capture("q")\n0', tmp_path)
         assert (contract.kind, contract.keys.kind, contract.values.kind, contract.items) == (
@@ -251,10 +269,12 @@ class TestDeliveredContents:
             _DECLS + _TREE + 'let tree: Tree = capture("q")\n0', _COMPANION, tmp_path
         )
         (descriptor,) = program.type_descriptors.values()
-        request = descriptor.target
-        assert request is not None
         classes = defaultdict(lambda: object)
-        contract = build_type_contract(request, "Forest", classes)
+        contract = build_type_contract(
+            derive_type_tree(descriptor.term, program.nominal_shapes),
+            "Forest",
+            classes,
+        )
         assert (contract.kind, contract.label) == ("enum", "Forest")
         recursive = contract.members["Node"].fields["left"].contract
         assert recursive is not contract
@@ -387,6 +407,18 @@ class TestRepl:
         assert [contract.label for contract in probe.seen] == ["Team", "int"]
         assert probe.seen[0].nominal.Billing is probe.seen[0].members["billing"].nominal
 
+    def test_redefined_type_delivers_its_new_shape(self, probe: ModuleType, tmp_path: Path) -> None:
+        """The per-descriptor memo cannot serve a redefinition the old type's tree."""
+        (tmp_path / "lib.agl").write_text(_DECLS)
+        (tmp_path / "lib.py").write_text(_COMPANION)
+        session = repl_session_with_root(tmp_path)
+        assert session.eval_entry("import lib::*").ok
+        for field in ("old: int", "new: text"):
+            assert session.eval_entry(f"record Box\n  {field}").ok
+            result = session.eval_entry('let box: Box = capture("q")')
+            assert result.ok, result.diagnostics
+        assert [list(contract.fields) for contract in probe.seen] == [["old"], ["new"]]
+
 
 _DESCRIPTOR = int_descriptor()
 
@@ -446,6 +478,7 @@ def test_nested_ordinary_extern_call_resolves_no_outer_contract(tmp_path: Path) 
             nominals=program.builtin_nominals,
             descriptors=descriptors,
             returns=ANY_RETURN,
+            shapes=program.nominal_shapes,
             accepts_descriptors=accepts_descriptors,
         )
 
@@ -463,6 +496,6 @@ def test_nested_ordinary_extern_call_resolves_no_outer_contract(tmp_path: Path) 
 def test_equal_descriptors_share_one_contract() -> None:
     """The contract cache is keyed by descriptor value, so it stays bounded by distinct types."""
     registry = ExternRegistry()
-    first = registry._type_contract(DescriptorValue(int_descriptor()))
-    second = registry._type_contract(DescriptorValue(int_descriptor()))
+    first = registry._type_contract(DescriptorValue(int_descriptor()), {})
+    second = registry._type_contract(DescriptorValue(int_descriptor()), {})
     assert first is second

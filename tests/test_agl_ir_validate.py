@@ -24,11 +24,6 @@ from agnette.agl.ir.contracts import (
     ScalarDecode,
     ScalarKind,
     TypeDescriptor,
-    TypeNode,
-    TypeNodeField,
-    TypeNodeKind,
-    TypeNodeRef,
-    TypeTree,
 )
 from agnette.agl.ir.ids import (
     HOST_SOURCE_ID,
@@ -2327,7 +2322,6 @@ class TestExternEvidenceOperands:
         *initializers: IrExpr,
         evidence_count: int = 1,
         default: IrExpr | None = None,
-        type_tree: TypeTree | None = None,
     ) -> ExecutableProgram:
         extern = FunctionDescriptor(
             function_id=FN0,
@@ -2341,7 +2335,7 @@ class TestExternEvidenceOperands:
             initializers=initializers,
             functions={FN0: extern},
         )
-        return replace(prog, type_descriptors={self._CID: int_descriptor(type_tree)})
+        return replace(prog, type_descriptors={self._CID: int_descriptor()})
 
     def _validate(
         self,
@@ -2426,46 +2420,6 @@ class TestExternEvidenceOperands:
 
     def test_loading_an_ordinary_extern_closure_passes(self) -> None:
         validate_ir(self._program(IrLoad(location=LOC, symbol=SYM0), evidence_count=0))
-
-    @staticmethod
-    def _tree(root: TypeNode | TypeNodeRef, nominal: NominalId | None = None) -> TypeTree:
-        """A recursive record tree: *root* over a def whose field refers back to it."""
-        body = TypeNode(
-            TypeNodeKind.RECORD,
-            "Node",
-            "{}",
-            nominal=nominal,
-            fields=(TypeNodeField("next", "next", None, TypeNodeRef("Node")),),
-        )
-        return TypeTree(root=root, defs=(("Node", body),))
-
-    def _validate_tree(self, tree: TypeTree) -> None:
-        validate_ir(self._program(type_tree=tree))
-
-    def test_type_tree_passes(self) -> None:
-        items = TypeNode(TypeNodeKind.ARRAY, "array[Node]", "{}", items=TypeNodeRef("Node"))
-        self._validate_tree(self._tree(TypeNode(TypeNodeKind.DICT, "d", "{}", values=items)))
-
-    def test_type_tree_unknown_reference_raises(self) -> None:
-        with pytest.raises(InvalidIrError):
-            self._validate_tree(self._tree(TypeNodeRef("Missing")))
-
-    def test_type_tree_dict_key_unknown_reference_raises(self) -> None:
-        """A dict node's ``keys`` sub-entry is walked too, not only ``values``."""
-        dict_node = TypeNode(
-            TypeNodeKind.DICT, "d", "{}", keys=TypeNodeRef("Missing"), values=TypeNodeRef("Node")
-        )
-        with pytest.raises(InvalidIrError):
-            self._validate_tree(self._tree(dict_node))
-
-    def test_type_tree_duplicate_definition_raises(self) -> None:
-        tree = self._tree(TypeNodeRef("Node"))
-        with pytest.raises(InvalidIrError, match="Node"):
-            self._validate_tree(replace(tree, defs=tree.defs * 2))
-
-    def test_type_tree_unregistered_nominal_raises(self) -> None:
-        with pytest.raises(InvalidIrError, match="nominal"):
-            self._validate_tree(self._tree(TypeNodeRef("Node"), NominalId(value=9999)))
 
 
 # ===========================================================================

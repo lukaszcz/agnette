@@ -8,9 +8,9 @@ from types import MappingProxyType
 from typing import NamedTuple, cast
 
 from agnette.agl.ir.contracts import (
-    TargetContractRequest,
     TypeNode,
     TypeNodeRef,
+    TypeTree,
     TypeTreeEntry,
 )
 from agnette.agl.ir.ids import NominalId
@@ -83,20 +83,21 @@ class TypeContract:
 
 
 def build_type_contract(
-    request: TargetContractRequest, label: str, classes: Mapping[NominalId, type[object]]
+    tree: TypeTree,
+    label: str,
+    classes: Mapping[NominalId, type[object]],
 ) -> TypeContract:
     """Build the ``TypeContract`` graph of the type *label* names, one object per ``$defs`` key.
 
-    *request* is the type's target contract and *classes* supplies each nominal's
-    synthesized class. Every schema carries the request's root ``$defs`` its
-    ``$ref``s resolve against. A root naming a ``$defs`` key is that key's
-    shared object when their labels agree, and otherwise a distinct object
+    *tree* is the type's ``TypeTree`` (``derive_type_tree``) and *classes* supplies each
+    nominal's synthesized class. Every schema carries the tree's ``$defs`` (its definitions'
+    schemas) its ``$ref``s resolve against. A root naming a ``$defs`` key is
+    that key's shared object when their labels agree, and otherwise a distinct object
     carrying *label*.
     """
-    tree = request.type_tree
-    root_defs = _load_object(request.json_schema).get("$defs")
-    defs = None if root_defs is None else json.dumps(root_defs)
     bodies = dict(tree.defs)
+    schemas = {key: _load_object(node.schema) for key, node in tree.defs}
+    defs = json.dumps(schemas) if schemas else None
     by_key: dict[str, TypeContract] = {}
 
     def resolve(entry: TypeTreeEntry) -> TypeContract:

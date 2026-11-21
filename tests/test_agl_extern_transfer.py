@@ -142,6 +142,7 @@ class _World:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
             function_encoder=_proxy,
         )
 

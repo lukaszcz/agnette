@@ -12,11 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl import lower
 from agnette.agl.artifact_cache import clear_retained_artifacts
-from agnette.agl.ir.contracts import TypeNode, TypeTree
-from agnette.agl.ir.program import ExecutableProgram
-from agnette.agl.matchcompile import MatchCompiledProgram
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver, RunResult
@@ -334,6 +330,32 @@ def test_precompiled_externs_use_current_companion_code(
         assert capsys.readouterr().out == f"{value}\n"
 
 
+def _run_twice_precompiled(
+    tmp_path: Path,
+    compile_again: Callable[[str], RunResult],
+    capsys: pytest.CaptureFixture[str],
+    source: str,
+) -> str:
+    """Compile and run *source* twice, the second time from the precompiled artifacts.
+
+    Asserts that both runs print the same output, which is returned, and that the
+    second left the first's artifacts untouched.
+    """
+    outputs: list[str] = []
+    artifacts: dict[Path, int] = {}
+    for _ in range(2):
+        result = compile_again(source)
+        assert result.ok, result.diagnostics
+        outputs.append(capsys.readouterr().out)
+        if not artifacts:
+            artifacts = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*.ir")}
+    assert artifacts
+    assert {path: path.stat().st_mtime_ns for path in artifacts} == artifacts
+    first, second = outputs
+    assert first == second
+    return first
+
+
 def test_precompiled_extern_target_contracts_round_trip(
     tmp_path: Path,
     compile_again: Callable[[str], RunResult],
@@ -364,18 +386,7 @@ def test_precompiled_extern_target_contracts_round_trip(
         'import library::*\nprint(direct("q"))\nprint(by-reference()("r", "c"))\n'
         'print(by-partial()("c"))\nprint(paired())'
     )
-    outputs: list[str] = []
-    artifacts: dict[Path, int] = {}
-    for _ in range(2):
-        result = compile_again(source)
-        assert result.ok, result.diagnostics
-        outputs.append(capsys.readouterr().out)
-        if not artifacts:
-            artifacts = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*.ir")}
-    assert artifacts
-    assert {path: path.stat().st_mtime_ns for path in artifacts} == artifacts
-    first, second = outputs
-    assert first == second
+    first = _run_twice_precompiled(tmp_path, compile_again, capsys, source)
     assert first.splitlines() == [
         "text q d",
         "text r c",
@@ -384,55 +395,58 @@ def test_precompiled_extern_target_contracts_round_trip(
     ]
 
 
-def test_precompiled_extern_type_trees_round_trip(
+def test_precompiled_extern_contracts_deliver_the_same_type_trees(
     tmp_path: Path,
     compile_again: Callable[[str], RunResult],
-    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A reloaded library keeps its extern contracts' type trees and its types' field docs."""
-    executables: list[ExecutableProgram] = []
-    lower_program = lower.lower_program
+    """A reloaded library's extern receives the contracts a fresh compile delivers.
 
-    def capture(compiled: MatchCompiledProgram) -> ExecutableProgram:
-        executables.append(lower_program(compiled))
-        return executables[-1]
-
-    monkeypatch.setattr(lower, "lower_program", capture)
+    The companion prints each received contract in full: kind, label, docs, field and member
+    names, and recursive identity.
+    """
     (tmp_path / "library.agl").write_text(
         '@doc("A team.")\nenum Team\n  | @doc("Money.") @json-name("billing") Billing\n'
         "  | Technical\n"
         "enum Tree\n  | Leaf(team: Team)\n  | Node(children: array[Tree])\n"
         'record Ticket\n  @doc("Who owns it.") team: Team\n  title: text\n'
+        "builtin def print[T](value: T) -> unit\n"
         "builtin trait Decodable[A]\n"
         "extern def query[T]{Decodable[T]}(question: text) -> T\n"
         'def tree() -> Tree = query("q")\n'
     )
-    (tmp_path / "library.py").write_text("def query(*args):\n    return args[0]\n")
-    trees: list[list[TypeTree]] = []
-    artifacts: dict[Path, int] = {}
-    for _ in range(2):
-        result = compile_again('import library::*\ndef ticket() -> Ticket = query("t")\n0')
-        assert result.ok, result.diagnostics
-        trees.append(
-            [
-                descriptor.target.type_tree
-                for descriptor in executables[-1].type_descriptors.values()
-            ]
-        )
-        if not artifacts:
-            artifacts = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*.ir")}
-    assert artifacts
-    assert {path: path.stat().st_mtime_ns for path in artifacts} == artifacts
-    first, second = trees
-    assert first == second
-    by_defs = {tuple(key for key, _node in tree.defs): tree for tree in first}
-    assert len(first) == 2 and set(by_defs) == {("Tree",), ()}
-    ticket = by_defs[()].root
-    assert isinstance(ticket, TypeNode)
-    assert [(field.name, field.doc) for field in ticket.fields] == [
-        ("team", "Who owns it."),
-        ("title", None),
-    ]
+    (tmp_path / "library.py").write_text(
+        "import agl\n"
+        "def dump(c, seen):\n"
+        "    if id(c) in seen:\n"
+        "        return f'<ref {seen[id(c)]}>'\n"
+        "    seen[id(c)] = len(seen)\n"
+        "    parts = [c.kind, c.label, repr(c.doc)]\n"
+        "    parts += [f'{k}:{f.name}:{f.doc!r}:{dump(f.contract, seen)}'"
+        " for k, f in c.fields.items()]\n"
+        "    parts += [f'{t}={dump(m, seen)}' for t, m in c.members.items()]\n"
+        "    parts += [dump(s, seen) for s in (c.items, c.keys, c.values) if s is not None]\n"
+        "    return '(' + ' '.join(parts) + ')'\n"
+        "def build(c):\n"
+        "    if c.kind == 'enum':\n"
+        "        return build(next(iter(c.members.values())))\n"
+        "    if c.kind == 'array':\n"
+        "        return agl.array([])\n"
+        "    if c.kind == 'text':\n"
+        "        return ''\n"
+        "    return c.nominal(**{f.name: build(f.contract) for f in c.fields.values()})\n"
+        "def query(contract, question):\n"
+        "    print('CONTRACT', dump(contract, {}))\n"
+        "    return build(contract)\n"
+    )
+    source = (
+        'import library::*\ndef ticket() -> Ticket = query("t")\nprint(tree())\nprint(ticket())'
+    )
+    output = _run_twice_precompiled(tmp_path, compile_again, capsys, source)
+    contracts = [line for line in output.splitlines() if line.startswith("CONTRACT")]
+    assert len(contracts) == 2
+    assert "<ref 0>" in contracts[0]
+    assert "'Who owns it.'" in contracts[1] and "'Money.'" in contracts[0]
 
 
 def test_cached_ir_tracks_resource_symlink_targets(

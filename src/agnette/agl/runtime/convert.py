@@ -255,9 +255,9 @@ def decode_value(
     docstring).
 
     *defs* resolves ``RefDecode`` nodes for a recursive target type — the
-    ``$defs`` table built alongside *schema* by ``type_schema.derive_schema_and_decode``
-    (see ``DecodePlan``); empty for a non-recursive *schema*, which then never
-    contains a ``RefDecode`` node. Ref resolution follows chains until a
+    ``$defs`` table built alongside *schema* by ``type_derivation.derive_schema_and_decode``
+    (via ``derive_descriptor``; see ``DecodePlan``); empty for a non-recursive *schema*,
+    which then never contains a ``RefDecode`` node. Ref resolution follows chains until a
     non-ref body is reached, then decodes that body: a well-formed plan's keys
     always match its own ``RefDecode`` occurrences one-to-one and always name
     real, eventually non-ref bodies.

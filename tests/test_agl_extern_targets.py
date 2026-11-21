@@ -54,6 +54,7 @@ from agnette.agl.syntax.nodes import (
     VarRef,
 )
 from agnette.agl.syntax.visitor import walk
+from agnette.agl.type_derivation import derive_type_tree
 from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
@@ -915,9 +916,8 @@ def _tree(program: ExecutableProgram, name: str = "query") -> TypeTree:
     (call,) = _extern_calls(program, name)
     operand = call.arguments[0]
     assert isinstance(operand, IrTypeDescriptor)
-    target = program.type_descriptors[operand.descriptor_id].target
-    assert target is not None
-    return target.type_tree
+    descriptor = program.type_descriptors[operand.descriptor_id]
+    return derive_type_tree(descriptor.term, program.nominal_shapes)
 
 
 def _body(tree: TypeTree, entry: TypeTreeEntry) -> TypeNode:

@@ -97,10 +97,7 @@ from agnette.agl.ir.contracts import (
     ScalarDecode,
     ScalarEncode,
     TypeDescriptor,
-    TypeNodeRef,
     TypeParameterEncode,
-    TypeTree,
-    TypeTreeEntry,
     forwarded_encode_key,
 )
 from agnette.agl.ir.ids import (
@@ -1931,13 +1928,12 @@ def _validate_output_operands(
 def _validate_type_descriptor(descriptor: TypeDescriptor, ctx: _Context) -> None:
     """Validate a ``TypeDescriptor`` entry (deep tier).
 
-    The decode walk and type tree reference only registered nominals.
+    The decode walk and term reference only registered nominals.
     """
     if (descriptor.codec == "none") != (descriptor.decode is None):
         raise InvalidIrError(f"TypeDescriptor {descriptor.label!r} codec disagrees with its decode")
     if descriptor.decode is not None:
         _check_decode_nominals(descriptor.decode.decode, descriptor.decode.defs, ctx)
-    _check_type_tree(descriptor.target.type_tree, ctx)
     _check_term(descriptor.term, None, ctx)
 
 
@@ -2008,25 +2004,6 @@ def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> No
                         f"enum {shape.display.name} applies a member to"
                         f" {len(member.args)} arguments"
                     )
-
-
-def _check_type_tree(tree: TypeTree, ctx: _Context) -> None:
-    """Deep tier: definition keys are unique, references name one, and nominals are registered."""
-    defs = _unique_defs(tree.defs, "TypeTree")
-    pending: list[TypeTreeEntry] = [tree.root, *defs.values()]
-    while pending:
-        entry = pending.pop()
-        if isinstance(entry, TypeNodeRef):
-            if entry.key not in defs:
-                raise InvalidIrError(f"TypeTree TypeNodeRef references unknown key {entry.key!r}")
-            continue
-        if entry.nominal is not None:
-            _check_nominal_in_table(entry.nominal, ctx)
-        pending.extend(field.node for field in entry.fields)
-        pending.extend(member for _tag, member in entry.members)
-        pending.extend(
-            child for child in (entry.items, entry.keys, entry.values) if child is not None
-        )
 
 
 # ---------------------------------------------------------------------------

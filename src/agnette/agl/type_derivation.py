@@ -14,9 +14,10 @@ output.  The derived schema is used:
 
 The decode plan (a :class:`~agnette.agl.ir.contracts.DecodeSchema` root plus its ``$defs``
 table) lets the evaluator rebuild typed values from validated JSON, and
-:func:`derive_schema_decode_and_tree` describes a type as an extern companion sees it, as a
+:func:`derive_type_tree` describes a type as an extern companion sees it, as a
 :class:`~agnette.agl.ir.contracts.TypeTree` from the same recursion plan, keyed and
-ordered like the decode plan's ``$defs``.
+ordered like the decode plan's ``$defs``. Descriptors do not carry it; the extern host
+derives it on demand.
 
 Derivation rules:
 - ``text``    -> ``{"type": "string"}``
@@ -125,8 +126,8 @@ __all__ = [
     "derive_descriptor",
     "derive_finite_encode_plan",
     "derive_schema_and_decode",
-    "derive_schema_decode_and_tree",
     "derive_template_encode_plan",
+    "derive_type_tree",
     "sanitize_defs_key",
     "schema_ref",
 ]
@@ -157,10 +158,7 @@ _SCALAR_NODE_KINDS: dict[ScalarKind, TypeNodeKind] = {
 }
 
 _UNIT_SCHEMA = '{"type": "null"}'
-_UNIT_TARGET = TargetContractRequest(
-    json_schema=_UNIT_SCHEMA,
-    type_tree=TypeTree(root=TypeNode(kind=TypeNodeKind.UNIT, label="unit", schema=_UNIT_SCHEMA)),
-)
+_UNIT_TARGET = TargetContractRequest(json_schema=_UNIT_SCHEMA)
 
 
 def schema_ref(key: str) -> dict[str, object]:
@@ -294,17 +292,15 @@ def derive_schema_and_decode(
     return _emit_schema_with_plan(term, world, plan), _build_decode_plan(term, world, plan)
 
 
-def derive_schema_decode_and_tree(
-    term: TypeTerm, shapes: Mapping[NominalId, NominalShape]
-) -> tuple[dict[str, object], DecodePlan, TypeTree]:
-    """Derive *term*'s JSON Schema, decode plan and ``TypeTree`` from one shared plan."""
+def derive_type_tree(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> TypeTree:
+    """Derive *term*'s ``TypeTree`` (the type as an extern companion sees it).
+
+    ``unit`` is one ``TypeNodeKind.UNIT`` node whose schema admits only ``null``.
+    """
+    if isinstance(term, UnitTerm):
+        return TypeTree(root=TypeNode(kind=TypeNodeKind.UNIT, label="unit", schema=_UNIT_SCHEMA))
     world = _World(shapes)
-    plan = _plan_types((term,), world)
-    return (
-        _emit_schema_with_plan(term, world, plan),
-        _build_decode_plan(term, world, plan),
-        _build_type_tree(term, world, plan),
-    )
+    return _build_type_tree(term, world, _plan_types((term,), world))
 
 
 def derive_descriptor(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> TypeDescriptor:
@@ -319,7 +315,7 @@ def derive_descriptor(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) 
             label=label, codec="none", decode=None, target=_UNIT_TARGET, term=term
         )
     try:
-        schema, decode_plan, tree = derive_schema_decode_and_tree(term, shapes)
+        schema, decode_plan = derive_schema_and_decode(term, shapes)
     except NoWireFormError as error:
         raise NoWireFormError(f"type {label} has no JSON form: {error}") from None
     codec = select_codec(_kind(term, shapes))
@@ -329,7 +325,7 @@ def derive_descriptor(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) 
         codec=codec,
         # Key-sorted: decode errors list in a canonical order.
         decode=DecodeRecipe(json.dumps(schema, sort_keys=True), decode_plan.root, decode_plan.defs),
-        target=TargetContractRequest(json_schema=json.dumps(schema), type_tree=tree),
+        target=TargetContractRequest(json_schema=json.dumps(schema)),
         term=term,
         structured_exec=_is_exec_result(term, shapes),
     )

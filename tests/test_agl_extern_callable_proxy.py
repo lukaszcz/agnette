@@ -54,6 +54,7 @@ def test_proxy_converts_arguments_and_result_on_the_owner_thread_during_an_exter
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         ) == IntValue(3)
 
 
@@ -86,6 +87,7 @@ def test_proxy_rejects_worker_registry_window_bypass() -> None:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         )
 
     with window.active():
@@ -131,6 +133,7 @@ def test_proxy_remains_valid_for_nested_and_later_owner_extern_calls() -> None:
                 nominals=NO_BUILTIN_DECLARATIONS,
                 descriptors=_NO_DESCRIPTORS,
                 returns=ANY_RETURN,
+                shapes={},
             )
         assert isinstance(nested, IntValue)
         return nested.value
@@ -143,6 +146,7 @@ def test_proxy_remains_valid_for_nested_and_later_owner_extern_calls() -> None:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         ) == IntValue(3)
     with window.active():
         assert registry.invoke(
@@ -152,6 +156,7 @@ def test_proxy_remains_valid_for_nested_and_later_owner_extern_calls() -> None:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         ) == IntValue(3)
 
 
@@ -179,6 +184,7 @@ def test_shared_registry_keeps_interpreter_callback_windows_independent() -> Non
                     nominals=NO_BUILTIN_DECLARATIONS,
                     descriptors=_NO_DESCRIPTORS,
                     returns=ANY_RETURN,
+                    shapes={},
                 )
             )
         )
@@ -196,6 +202,7 @@ def test_shared_registry_keeps_interpreter_callback_windows_independent() -> Non
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         ) == IntValue(3)
     assert second_results == [IntValue(3)]
 
@@ -220,6 +227,7 @@ def test_proxy_rejects_keyword_arguments() -> None:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         ) == IntValue(1)
 
 
@@ -243,6 +251,7 @@ def test_proxy_rejects_the_wrong_number_of_positional_arguments() -> None:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         ) == IntValue(1)
 
 
@@ -266,6 +275,7 @@ def test_proxy_rejects_unsupported_python_arguments() -> None:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         ) == IntValue(1)
 
 
@@ -287,6 +297,7 @@ def test_python_callable_return_remains_a_boundary_error() -> None:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         )
 
 
@@ -301,6 +312,7 @@ def test_unencodable_argument_remains_an_extern_error() -> None:
             nominals=NO_BUILTIN_DECLARATIONS,
             descriptors=_NO_DESCRIPTORS,
             returns=ANY_RETURN,
+            shapes={},
         )
 
 

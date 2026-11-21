@@ -37,6 +37,7 @@ from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFi
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
 from agnette.agl.lower.descriptors import merge_table
 from agnette.agl.modules.ids import ENTRY_ID
+from agnette.agl.type_derivation import derive_type_tree
 from tests.agl.ir_harness import lower_inline_ir, lower_modules, program_nodes
 
 _LOC = Location(source_id=SourceId(0), start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -129,7 +130,7 @@ def test_exec_of_exec_result_is_structured_and_ask_is_not() -> None:
 def test_unit_and_value_descriptors_hold_each_piece_once() -> None:
     program = _AGENT + 'ask("fire", agent = impl)\nlet a: int = ask("p", agent = impl)\n()'
     unit = _lowered_descriptor(program, "unit")
-    assert unit.decode is None and unit.target.type_tree.root.kind is TypeNodeKind.UNIT
+    assert unit.decode is None and derive_type_tree(unit.term, {}).root.kind is TypeNodeKind.UNIT
     value = _lowered_descriptor(program, "int")
     assert value.decode is not None
     assert value.decode.json_schema == json.dumps(

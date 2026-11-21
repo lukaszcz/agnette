@@ -46,10 +46,7 @@ from agnette.agl.ir.contracts import (
     ScalarKind,
     TargetContractRequest,
     TypeDescriptor,
-    TypeNode,
-    TypeNodeKind,
     TypeParameterEncode,
-    TypeTree,
     VariantDecode,
     VariantEncode,
 )
@@ -166,10 +163,7 @@ def _decode_cast(
             label=target_label,
             codec="json",
             decode=DecodeRecipe(json_schema, decode, defs),
-            target=TargetContractRequest(
-                json_schema=json_schema,
-                type_tree=TypeTree(root=TypeNode(TypeNodeKind.JSON, target_label, json_schema)),
-            ),
+            target=TargetContractRequest(json_schema=json_schema),
             term=ScalarTerm(ScalarKind.INT),
         ),
     )

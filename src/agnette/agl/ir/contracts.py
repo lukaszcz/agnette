@@ -571,7 +571,7 @@ class TypeNode:
 
     ``label`` is the type's schema-canonical spelling (shared by every
     occurrence of a hoisted definition); the root's own label is
-    ``TargetContractRequest.target_type_label``. ``schema`` is the node's JSON Schema
+    the descriptor's ``label``. ``schema`` is the node's JSON Schema
     fragment as a JSON string, whose ``$ref``s resolve against the tree's ``defs``.
     ``doc`` is the declaration's ``@doc``. ``nominal`` identifies a record,
     enum, or member declaration. ``fields`` (records, members) and
@@ -687,13 +687,12 @@ def build_format_instructions(schema: dict[str, object]) -> str:
 class TargetContractRequest:
     """A type's description for an extern companion.
 
-    ``json_schema`` is the type's JSON Schema string and ``type_tree`` its ``TypeTree``.
-    ``unit`` has no JSON form: its schema admits only ``null`` and its tree is one
-    ``TypeNodeKind.UNIT`` node.
+    ``json_schema`` is the type's JSON Schema string. ``unit`` has no JSON form: its schema
+    admits only ``null``. The type's ``TypeTree`` is not stored: the extern host derives it
+    from the descriptor's ``term`` (``derive_type_tree``).
     """
 
     json_schema: str
-    type_tree: TypeTree
 
 
 @dataclass(frozen=True, slots=True)
@@ -722,7 +721,7 @@ class TypeDescriptor:
     composition (see ``DescriptorTemplate``).
 
     The content hash is computed once at construction, so a descriptor used as a dict key
-    costs O(1) to hash however deep its tree. It is process-local and never pickled.
+    costs O(1) to hash however deep its decode plan. It is process-local and never pickled.
     """
 
     label: str
