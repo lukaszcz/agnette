@@ -288,7 +288,8 @@ class InstanceDef:
     false) is declared under its spelling as ``name``. ``decl_node_id`` is the identity
     of the declaration whose value (a named instance's binding, or the evidence an
     unnamed one provides) the instance denotes. ``display_name`` is what diagnostics call it
-    (``name`` is its key).
+    (``name`` is its key). ``is_block`` tells a block instance (a record of member closures)
+    from an ``instance def`` (an arbitrary constant expression).
     """
 
     name: str
@@ -300,6 +301,7 @@ class InstanceDef:
     head: TraitType
     is_named: bool
     display_name: str
+    is_block: bool
 
     @property
     def declaration_key(self) -> tuple[ModuleId, tuple[str, ...], str]:

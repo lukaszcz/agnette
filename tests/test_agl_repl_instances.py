@@ -512,3 +512,68 @@ def test_an_unnamed_instance_of_a_redeclared_trait_keeps_the_old_traits_instance
     assert declared.ok, declared.diagnostics
     assert s.eval_entry("g(1)").value == TextValue("old")
     assert s.eval_entry("show(1)").value == TextValue("new")
+
+
+_SHOW_INT_UNNAMED = 'instance Show[int]\n  def show(x) = "i%{x}"'
+_SHOW_ARRAY_UNNAMED = (
+    'instance[A]{c: Show[A]} Show[array[A]]\n  def show(x) = "[" ++ c.show(x[0]) ++ "]"'
+)
+
+
+def _session_with_unnamed_instances() -> ReplSession:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_INT_UNNAMED).ok
+    assert s.eval_entry(_SHOW_ARRAY_UNNAMED).ok
+    return s
+
+
+def test_evidence_shared_by_one_entry_is_used_again_by_a_later_entry() -> None:
+    s = _session_with_unnamed_instances()
+
+    declared = s.eval_entry("def f() -> text = show([1]) ++ show([2])")
+    first = s.eval_entry("f() ++ show([3])")
+    later = s.eval_entry("f() ++ show([[4]])")
+
+    assert declared.ok, declared.diagnostics
+    assert first.value == TextValue("[i1][i2][i3]")
+    assert later.value == TextValue("[i1][i2][[i4]]")
+
+
+def test_evidence_shared_with_an_instance_of_the_same_entry_follows_its_initialisation() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_ARRAY_UNNAMED).ok
+
+    declared = s.eval_entry(
+        'def f() -> text = show([1]) ++ show([2])\ninstance Show[int]\n  def show(x) = "n%{x}"'
+    )
+
+    assert declared.ok, declared.diagnostics
+    assert s.eval_entry("f()").value == TextValue("[n1][n2]")
+
+
+def test_a_function_sharing_evidence_survives_a_later_runtime_failure_of_its_entry() -> None:
+    s = _session_with_unnamed_instances()
+
+    failed = s.eval_entry("def f() -> text = show([1])\nlet boom = [1][9]")
+
+    assert not failed.ok
+    assert s.eval_entry("f()").value == TextValue("[i1]")
+
+
+def test_a_binding_failing_before_shared_evidence_is_not_kept() -> None:
+    s = _session_with_unnamed_instances()
+
+    failed = s.eval_entry("let boom = [1][9]\ndef f() -> text = show([1])")
+
+    assert not failed.ok
+    assert not s.eval_entry("boom").ok
+
+
+def test_shared_evidence_follows_a_redeclared_instance_of_its_term() -> None:
+    s = _session_with_unnamed_instances()
+    assert s.eval_entry("def f() -> text = show([1])").ok
+
+    assert s.eval_entry('instance Show[int]\n  def show(x) = "new%{x}"').ok
+
+    assert s.eval_entry("f()").value == TextValue("[i1]")
+    assert s.eval_entry("show([1])").value == TextValue("[new1]")

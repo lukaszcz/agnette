@@ -1,0 +1,15 @@
+import cb::*
+
+trait Show[A]
+  def show(x: A) -> text
+
+trait Conv[A, B] extends Show[B]
+  def conv(x: A) -> B
+
+instance Show[int]
+  def show(x) = "i%{x}"
+
+instance[A]{Show[A]} Conv[A, Foo]
+  def conv(x) = Foo(n = 7)
+
+def use-a() -> text = show(conv::[int, Foo](1))

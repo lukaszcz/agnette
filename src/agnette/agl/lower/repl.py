@@ -103,14 +103,14 @@ class LinkImage:
 class ReplPromotionPlan:
     """Relate source declarations to the entry initializers that complete them.
 
-    Function closures execute in a leading initializer group even when their
-    declarations appear later in source. Non-function source declarations become
-    eligible when execution reaches their source-order initializer frontier.
-    This makes partial REPL promotion depend on completed IR initializers rather
-    than diagnostic source locations. A trait, member-bearing or not, is hoisted
-    like a function: it is eligible wherever it is declared. Runtime references into
-    imported modules are retained separately so promotion can require the owning
-    modules to be available.
+    Function closures execute in a leading initializer group even when their declarations
+    appear later in source. Non-function source declarations become eligible when execution
+    reaches their source-order initializer frontier. This makes partial REPL promotion depend
+    on completed IR initializers rather than diagnostic source locations. A source item with
+    several initializers (one that a shared-instance static takes the origin of) completes with
+    the last of them. A trait, member-bearing or not, is hoisted like a function: it is
+    eligible wherever it is declared. Runtime references into imported modules are retained
+    separately so promotion can require the owning modules to be available.
     """
 
     source_declaration_ids: tuple[frozenset[int], ...]
@@ -166,8 +166,15 @@ class ReplPromotionPlan:
         """
         completed_indices = set(completed_initializer_indices)
         completed: set[int] = set(self.hoisted_declaration_ids)
+        unfinished = {
+            origin.source_index
+            for index, origin in enumerate(self.initializers)
+            if index not in completed_indices
+        }
         for index in sorted(completed_indices):
-            completed.update(self.source_declaration_ids[self.initializers[index].source_index])
+            source_index = self.initializers[index].source_index
+            if source_index not in unfinished:
+                completed.update(self.source_declaration_ids[source_index])
         source_frontier = self._source_frontier(completed_indices)
         for declaration_ids in self.source_declaration_ids[:source_frontier]:
             completed.update(declaration_ids)

@@ -42,7 +42,9 @@ __all__ = [
     "evidence_term",
     "given_entries",
     "instance_decls",
+    "instance_terms",
     "instance_reads",
+    "is_closed",
     "source_names_evidence",
     "takes_evidence",
     "type_var_leaves",
@@ -97,13 +99,26 @@ def given_entries(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
             yield from given_entries(term.args)
 
 
-def instance_decls(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
-    """Yield the declarations of the instances that *terms* use, context evidence included."""
+def is_closed(term: EvidenceTerm) -> bool:
+    """Whether *term* reads no given and no explicit entry: it denotes one value everywhere."""
+    if isinstance(term, (GivenEv, ExplicitEv)):
+        return False
+    return all(is_closed(arg) for arg in term.args)
+
+
+def instance_terms(terms: Iterable[EvidenceTerm]) -> Iterator[InstanceEv]:
+    """Yield the instance terms in *terms*, outermost first, context evidence included."""
     for term in terms:
         if isinstance(term, InstanceEv):
-            yield term.decl
+            yield term
         if isinstance(term, (DecodableEv, InstanceEv)):
-            yield from instance_decls(term.args)
+            yield from instance_terms(term.args)
+
+
+def instance_decls(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
+    """Yield the declarations of the instances that *terms* use, context evidence included."""
+    for term in instance_terms(terms):
+        yield term.decl
 
 
 def instance_reads(evidence: Mapping[int, tuple[EvidenceTerm, ...]]) -> dict[int, frozenset[int]]:

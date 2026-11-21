@@ -1,0 +1,7 @@
+import ca::*
+
+record Foo
+  n: int
+
+instance Show[Foo]
+  def show(x) = "F%{x.n}"

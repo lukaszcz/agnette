@@ -1,0 +1,7 @@
+# A term is not shared when building it reads an instance of its import cycle through an
+# explicit evidence entry of an `instance def`.
+import ca::*
+import cb::*
+
+program def main() -> unit =
+  print(use-a())

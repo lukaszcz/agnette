@@ -182,7 +182,10 @@ from agnette.agl.semantics.evidence import (
     InstanceEv,
     evidence_entries,
     given_entries,
+    instance_decls,
     instance_reads,
+    instance_terms,
+    is_closed,
     type_var_leaves,
 )
 from agnette.agl.semantics.traits import ConstraintSpec, SuperStep
@@ -193,6 +196,9 @@ from agnette.agl.semantics.type_table import (
     TraitMember,
     TypeDef,
     TypeTable,
+)
+from agnette.agl.semantics.type_table import (
+    InstanceDef as InstanceSignature,
 )
 from agnette.agl.semantics.types import (
     BUILTIN_EXCEPTIONS,
@@ -456,6 +462,18 @@ class InitializerOrigin:
 
     source_index: int
     is_function: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _SharedInstance:
+    """A module-level static holding the trait value of a closed block-instance term.
+
+    ``build`` is the instance function's call that constructs it, bound to ``symbol``.
+    """
+
+    term: InstanceEv
+    symbol: SymbolId
+    build: IrDirectCall
 
 
 @dataclass
@@ -748,8 +766,11 @@ class _Lowerer:
         *,
         has_std_env: bool = False,
         stable_ids: bool = False,
+        import_peers: frozenset[ModuleId] = frozenset(),
     ) -> None:
         self._checked = checked
+        # The other modules of this module's import cycle.
+        self._import_peers = import_peers
         self._member_slot_table: dict[int, tuple[NominalId, str]] | None = None
         self._link = link
         seed = checked.resolved.program.node_id << 32
@@ -788,6 +809,7 @@ class _Lowerer:
         self._current_function: FunctionId | None = None
         self._local_scopes: list[dict[int, SymbolId]] = []
         self._references: ModuleBindingReferences | None = None
+        self._implicit: dict[int, frozenset[int]] | None = None
         self._substituting_constants = False
         # ``_free_bindings`` by function node id: each enclosing function rescans nested lambdas.
         self._free_bindings_by_node: dict[int, _FreeUses] = {}
@@ -798,6 +820,14 @@ class _Lowerer:
         # (a load of what a closure captured at creation, or an operand lowered ahead of the
         # call) instead of lowering the evidence again. ``None`` marks an entry still to lower.
         self._lowered_evidence_irs: dict[int, tuple[IrExpr | None, ...]] = {}
+        # The static of each closed block-instance term met so far, in creation order
+        # (``_lower_instance_evidence``), and, by function, the terms whose statics its body
+        # loads outside nested closures: building a term runs the instance functions of its
+        # construction closure, which load those.
+        self._shared_instances: dict[InstanceEv, _SharedInstance] = {}
+        self._static_loads: dict[FunctionId, set[InstanceEv]] = {}
+        self._closures: dict[InstanceEv, frozenset[int]] = {}
+        self._frozen_statics = False
         # The explicit ``::{…}`` entry expressions met so far, by node id (``ExplicitEv``).
         self._explicit_entries: dict[int, Expr] = {}
         # The constraint-block entry each named constraint entry binds, by its node id.
@@ -1681,10 +1711,15 @@ class _Lowerer:
             result_label=result_label,
         )
 
-    def _instance_takes_evidence(self, decl_node_id: int) -> bool:
-        """Whether an instance is a function of its context's evidence, not a static value."""
+    def _instance_def(self, decl_node_id: int) -> InstanceSignature:
+        """Return the instance declared at *decl_node_id*."""
         instance = self._type_table.instance_declared_at(decl_node_id)
         assert instance is not None
+        return instance
+
+    def _instance_takes_evidence(self, decl_node_id: int) -> bool:
+        """Whether an instance is a function of its context's evidence, not a static value."""
+        instance = self._instance_def(decl_node_id)
         return bool(evidence_entries(instance.context, self._type_table))
 
     def _prealloc_instance(self, item: InstanceDeclaration) -> None:
@@ -1711,8 +1746,7 @@ class _Lowerer:
         The value is the trait's construction (:meth:`_lower_instance_value`), reading the
         context's evidence as the givens. A static instance is initialised in place.
         """
-        instance = self._type_table.instance_declared_at(item.node_id)
-        assert instance is not None
+        instance = self._instance_def(item.node_id)
         loc = self._loc(item.span)
         sym = self._sym_for_decl(item.node_id)
         if not self._instance_takes_evidence(item.node_id):
@@ -1749,8 +1783,7 @@ class _Lowerer:
         member defs, each lowered as the argument of that member (:meth:`_lower_instance_member`),
         with the supertrait evidence recorded at the instance.
         """
-        instance = self._type_table.instance_declared_at(item.node_id)
-        assert instance is not None
+        instance = self._instance_def(item.node_id)
         if isinstance(item, InstanceValueDef):
             return self.lower_coerced(item.value, instance.head)
         slots = {member.name: self._lower_instance_member(member) for member in item.members}
@@ -2973,13 +3006,59 @@ class _Lowerer:
         return self._evidence_operand(term, self._loc(span))
 
     def _lower_instance_evidence(self, term: InstanceEv, location: Location) -> IrExpr:
-        """Lower an instance's trait value: its static binding, or its function of evidence."""
+        """Lower an instance's trait value: its static binding, or its function of evidence.
+
+        The trait value of a closed term over block instances with a context is built once per
+        module, in a static, since building one only reads instances and no effect can tell.
+        """
         if not self._instance_takes_evidence(term.decl):
             return IrLoad(location=location, symbol=self._sym_for_decl(term.decl))
-        return IrDirectCall(
-            location=location,
-            function_id=self._link.fn_node_to_id[term.decl],
-            arguments=tuple(self._evidence_operand(arg, location) for arg in term.args),
+        shared = self._shared_instances.get(term)
+        if shared is None:
+            build = IrDirectCall(
+                location=location,
+                function_id=self._link.fn_node_to_id[term.decl],
+                arguments=tuple(self._evidence_operand(arg, location) for arg in term.args),
+            )
+            if not self._is_shareable(term):
+                return build
+            assert not self._frozen_statics
+            shared = _SharedInstance(
+                term,
+                self._alloc_synthetic_sym(mutable=False, owner=self._module_id),
+                build,
+            )
+            self._shared_instances[term] = shared
+        if self._current_function is not None:
+            self._static_loads.setdefault(self._current_function, set()).add(term)
+        return IrLoad(location=location, symbol=shared.symbol)
+
+    def _construction_closure(self, term: InstanceEv) -> frozenset[int]:
+        """The declarations that building *term* reads, transitively (``construction_closure``)."""
+        closure = self._closures.get(term)
+        if closure is None:
+            closure = self._binding_references.construction_closure(
+                instance_decls((term,)), self._implicit_reads
+            )
+            self._closures[term] = closure
+        return closure
+
+    def _is_shareable(self, term: InstanceEv) -> bool:
+        """Whether *term* may be built once, in a static initialized with this module.
+
+        It must be closed, contain no ``instance def`` with a context (evaluated at each
+        reference, so possibly different), and its construction closure must name no instance
+        of another module of this module's import cycle, which may not be initialized yet.
+        """
+        if not is_closed(term) or any(
+            not self._instance_def(decl).is_block and self._instance_takes_evidence(decl)
+            for decl in instance_decls((term,))
+        ):
+            return False
+        return not any(
+            (instance := self._type_table.instance_declared_at(decl)) is not None
+            and instance.module_id in self._import_peers
+            for decl in self._construction_closure(term)
         )
 
     def _lower_occurrence_value(
@@ -5241,13 +5320,69 @@ class _Lowerer:
                 other_items.append(member)
 
         order = self._initializer_order(other_items)
-        initializers = tuple(
-            (*function_initializers, *(other_initializers[index] for index in order))
+        initializers, origins = self._with_shared_instances(
+            [other_items[index] for index in order],
+            [other_initializers[index] for index in order],
+            [other_origins[index] for index in order],
+            function_origins,
         )
-        self._link.initializer_origins[self._module_id] = tuple(
-            (*function_origins, *(other_origins[index] for index in order))
-        )
-        return initializers
+        self._link.initializer_origins[self._module_id] = tuple((*function_origins, *origins))
+        return (*function_initializers, *initializers)
+
+    def _with_shared_instances(
+        self,
+        items: list[Item],
+        initializers: list[IrExpr],
+        origins: list[InitializerOrigin],
+        function_origins: list[InitializerOrigin],
+    ) -> tuple[list[IrExpr], list[InitializerOrigin]]:
+        """Add the statics of the shared instance terms to the ordered non-function initializers.
+
+        Building a term reads its construction closure (:meth:`_construction_closure`: the
+        instances it names, transitively the instances their supertrait evidence and called
+        instance functions use, and the ``let`` s read), so the static goes after the last of
+        those declared in this module, or first if there is none. It also goes after every
+        static it loads: those of its sub-terms, and those the instance functions in the closure
+        load when they build (``_static_loads``). Such loads are of strictly lower traits, so
+        they never cycle.
+        A static takes the origin of the initializer before it (the first one, or, with no
+        non-function initializer, of the first function), so it promotes and rolls back with
+        that item. No static may be created after this runs.
+        """
+        self._frozen_statics = True
+        if not self._shared_instances:
+            return initializers, origins
+        slots = {item.node_id: slot for slot, item in enumerate(items)}
+        terms = list(self._shared_instances)
+        order = {term: index for index, term in enumerate(terms)}
+        deps: dict[InstanceEv, set[InstanceEv]] = {}
+        anchors: dict[InstanceEv, int] = {}
+        for term in terms:
+            closure = self._construction_closure(term)
+            loads = {sub for sub in instance_terms(term.args) if sub in self._shared_instances}
+            for decl in closure:
+                if (fn_id := self._link.fn_node_to_id.get(decl)) is not None:
+                    loads.update(self._static_loads.get(fn_id, ()))
+            deps[term] = loads - {term}
+            anchors[term] = max((slots[read] for read in closure if read in slots), default=-1)
+        statics: dict[int, list[_SharedInstance]] = {}
+        placed: dict[InstanceEv, int] = {}
+        for term in toposort(terms, deps, key=order.__getitem__):
+            placed[term] = max([anchors[term], *(placed[dep] for dep in deps[term])])
+            statics.setdefault(placed[term], []).append(self._shared_instances[term])
+        merged: list[IrExpr] = []
+        merged_origins: list[InitializerOrigin] = []
+        for anchor in range(-1, len(items)):
+            if anchor >= 0:
+                merged.append(initializers[anchor])
+                merged_origins.append(origins[anchor])
+            for shared in statics.get(anchor, ()):
+                merged.append(
+                    IrBind(location=shared.build.location, symbol=shared.symbol, value=shared.build)
+                )
+                after = origins[anchor] if anchor >= 0 else (origins or function_origins)[0]
+                merged_origins.append(replace(after, is_function=False))
+        return merged, merged_origins
 
     def _initializer_order(self, items: Sequence[Item]) -> list[int]:
         """Order non-function initializers so a binding precedes every reader of it.
@@ -5272,7 +5407,7 @@ class _Lowerer:
             for index, item in enumerate(items)
             if isinstance(item, (LetDecl, VarDecl, InstanceDeclaration))
         }
-        implicit = instance_reads(self._checked.evidence)
+        implicit = self._implicit_reads
         deps: dict[int, set[int]] = {}
         previous_statement: int | None = None
         for index, item in enumerate(items):
@@ -5291,6 +5426,13 @@ class _Lowerer:
             )
             deps[index] = depends
         return toposort(range(len(items)), deps, key=lambda index: index)
+
+    @property
+    def _implicit_reads(self) -> dict[int, frozenset[int]]:
+        """The instances each occurrence's (or instance declaration's) evidence evaluates."""
+        if self._implicit is None:
+            self._implicit = instance_reads(self._checked.evidence)
+        return self._implicit
 
     @property
     def _binding_references(self) -> ModuleBindingReferences:

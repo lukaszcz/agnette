@@ -1,0 +1,7 @@
+import ca::*
+
+record Foo
+  n: int
+
+instance cb-show-foo: Show[Foo]
+  def show(x) = "F%{x.n}"

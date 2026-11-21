@@ -26,7 +26,7 @@ from agnette.agl.ir.contracts import (
     RecordEncode,
     TypeDescriptor,
 )
-from agnette.agl.ir.ids import NominalId
+from agnette.agl.ir.ids import FunctionId, NominalId
 from agnette.agl.ir.nodes import (
     IrArith,
     IrAsk,
@@ -141,6 +141,8 @@ from tests.agl.ir_harness import (
     compile_checked_module,
     ir_nodes,
     lower_compiled_module,
+    lower_ir,
+    program_nodes,
 )
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
@@ -2212,6 +2214,108 @@ program def main() -> unit =
         self, generic: str, main: str
     ) -> None:
         assert len(self._dispatcher_calls(generic, main)) == 1
+
+
+class TestInstanceEvidenceLowering:
+    """Closed evidence of a block instance with a context is built once per module."""
+
+    _SHOW = """\
+trait Show[A]
+  def show(x: A) -> text
+
+instance Show[int]
+  def show(x) = "%{x}"
+
+BLOCK
+"""
+    _BLOCK = """\
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = "[" ++ show(x[0]) ++ "]"
+"""
+    _DEF = """\
+instance def arr[A]{s: Show[A]}: Show[array[A]] = Show(show = fn(x: array[A]) => s.show(x[0]))
+"""
+
+    @classmethod
+    def _lower_with(cls, instance: str, body: str) -> tuple[ExecutableProgram, FunctionId]:
+        source = cls._SHOW.replace("BLOCK", instance) + body
+        program = lower_ir(source)
+        (instance_fn,) = [
+            fid
+            for fid, function in program.functions.items()
+            if function.result_label == "Show[array[A]]"
+        ]
+        return program, instance_fn
+
+    @staticmethod
+    def _builds(program: ExecutableProgram, instance_fn: FunctionId) -> list[IrDirectCall]:
+        return [
+            node for node in program_nodes(program, IrDirectCall) if node.function_id == instance_fn
+        ]
+
+    _USES = """
+def twice() -> text = show([1]) ++ show([2])
+
+program def main() -> unit =
+  print(twice())
+  for i in 1 to 3 do
+    print(show([i]))
+"""
+
+    def test_closed_block_evidence_is_one_module_static_loaded_at_every_use(self) -> None:
+        program, instance_fn = self._lower_with(self._BLOCK, self._USES)
+        (build,) = self._builds(program, instance_fn)
+        initializers = program.modules[program.entry_module].initializers
+        (bind,) = [
+            init
+            for init in initializers
+            if isinstance(init, IrBind) and isinstance(init.value, IrDirectCall)
+        ]
+        assert bind.value is build
+        assert program.symbols[bind.symbol].owner == program.entry_module
+        assert [n for n in program_nodes(program, IrLoad) if n.symbol == bind.symbol]
+
+    def test_the_static_follows_the_instances_its_term_names(self) -> None:
+        program, _ = self._lower_with(self._BLOCK, self._USES)
+        initializers = program.modules[program.entry_module].initializers
+        binds = [init for init in initializers if isinstance(init, IrBind)]
+        kinds = [type(bind.value) for bind in binds if not isinstance(bind.value, IrMakeClosure)]
+        assert kinds == [IrMakeRecord, IrDirectCall]
+
+    def test_evidence_that_reads_a_given_is_built_at_each_use(self) -> None:
+        body = "\ndef twice[T]{Show[T]}(x: T) -> text = show([x]) ++ show([x])\n"
+        program, instance_fn = self._lower_with(self._BLOCK, body)
+        assert len(self._builds(program, instance_fn)) == 2
+        initializers = program.modules[program.entry_module].initializers
+        assert not [
+            init
+            for init in initializers
+            if isinstance(init, IrBind) and isinstance(init.value, IrDirectCall)
+        ]
+
+    def test_instance_def_evidence_is_built_at_each_use(self) -> None:
+        program, instance_fn = self._lower_with(self._DEF, self._USES)
+        assert len(self._builds(program, instance_fn)) == 3
+
+    def test_block_evidence_over_an_instance_def_with_a_context_is_built_at_each_use(self) -> None:
+        box = "instance[A]{Show[A]} Show[Box[A]]\n  def show(x) = show(x.value)\n"
+        body = (
+            "\nrecord Box[T]\n  value: T\n"
+            "\ndef twice() -> text = show(Box(value = [1])) ++ show(Box(value = [2]))\n"
+        )
+        program, instance_fn = self._lower_with(self._DEF + box, body)
+        assert len(self._builds(program, instance_fn)) == 2
+        initializers = program.modules[program.entry_module].initializers
+        assert not [
+            init
+            for init in initializers
+            if isinstance(init, IrBind) and isinstance(init.value, IrDirectCall)
+        ]
+
+    def test_block_evidence_nested_in_a_block_term_is_shared_too(self) -> None:
+        body = "\nprogram def main() -> unit =\n  print(show([[1]]))\n  print(show([[2]]))\n"
+        program, instance_fn = self._lower_with(self._BLOCK, body)
+        assert len(self._builds(program, instance_fn)) == 2
 
 
 class TestHostMethodLowering:

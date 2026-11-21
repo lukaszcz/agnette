@@ -148,6 +148,7 @@ def test_a_cached_interface_republishes_its_instances(tmp_path: Path) -> None:
         show.handle((FunctionType((), IntType()),)),
         False,
         "instance Show[thunk]",
+        True,
     )
     cached = checked.modules[_LIB_ID]
     cached = replace(cached, interface=replace(cached.interface, instances=(instance,)))

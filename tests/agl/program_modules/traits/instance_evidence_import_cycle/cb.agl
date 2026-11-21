@@ -1,0 +1,9 @@
+import ca::*
+
+record Foo
+  n: int
+
+instance Show[Foo]
+  def show(x) = "Foo%{x.n}"
+
+def show-foos-b() -> text = show([Foo(n = 2)])

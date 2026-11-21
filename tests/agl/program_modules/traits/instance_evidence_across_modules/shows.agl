@@ -1,0 +1,11 @@
+trait Show[A]
+  def show(x: A) -> text
+
+record Box[T]
+  value: T
+
+instance Show[int]
+  def show(x) = "%{x}"
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = "[" ++ x.map(fn(e) => show(e)).foldl("", fn(acc, s) => acc ++ s ++ ";") ++ "]"

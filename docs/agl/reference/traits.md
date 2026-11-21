@@ -246,13 +246,14 @@ type arguments `show-box::[int]::{show-int}`. A reference without a providable
 context is an error.
 
 A context-free instance is built when its module initialises, after the instances and
-constants its value reads. One with a context is built at each reference. The value of an
-`instance def` is a [constant expression](bindings-and-scope.md#constant-expressions)
-extended with lambdas, function references and instance references: calls and effects are
-rejected, and an instance value that reads itself is a static error. A lambda it holds,
-and the member bodies of a block instance, are not evaluated until called, so they may
-name any instance or binding of the module, itself and later ones included. An unnamed
-instance has no name to refer to it by.
+constants its value reads. A block instance with a context may be built once and shared by
+references that give it the same context, since building one has no effects; an
+`instance def` with a context is evaluated at each reference. The value of an `instance def`
+is a [constant expression](bindings-and-scope.md#constant-expressions) extended with lambdas,
+function references and instance references: calls and effects are rejected, and an instance
+value that reads itself is a static error. A lambda it holds, and the member bodies of a block
+instance, are not evaluated until called, so they may name any instance or binding of the
+module, itself and later ones included. An unnamed instance has no name to refer to it by.
 
 An instance is exported with its module; [instance visibility](modules.md#instance-visibility)
 follows the import route.

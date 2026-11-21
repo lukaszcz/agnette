@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "static_set_before_its_reader",
+      "expect": {
+        "stdout": "i3[i4]\n"
+      }
+    }
+  ]
+}

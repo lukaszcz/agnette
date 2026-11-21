@@ -1,0 +1,77 @@
+# Evidence from a block instance with a context may be built once and shared; an `instance def`
+# with a context is evaluated at each reference, so it observes a root `var` assigned between uses.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Label[A]
+  def label(x: A) -> text
+
+trait Conv[A, B]
+  def conv(x: B) -> text
+
+trait Tag[A]
+  def tag(x: A) -> text
+
+record Box[T]
+  value: T
+
+var prefix = "first"
+
+instance Show[int]
+  def show(x) = "%{x}"
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = "[" ++ x.map(fn(e) => show(e)).foldl("", fn(acc, s) => acc ++ s ++ ";") ++ "]"
+
+instance[A]{Show[A]} Show[Box[A]]
+  def show(x) = "Box(" ++ show(x.value) ++ ")"
+
+instance Label[int]
+  def label(x) = "%{x}"
+
+instance Label[text]
+  def label(x) = x
+
+# Its context takes `Decodable` evidence as well, which a shared term carries.
+instance[A]{Label[A], Decodable[A]} Label[array[A]]
+  def label(x) = "arr" ++ x.map(fn(e) => label(e)).foldl("", fn(acc, s) => acc ++ s)
+
+# Its lambda reads the root `var`.
+instance def conv-int[A]{Label[A]}: Conv[A, int] = Conv(conv = fn(n: int) => prefix ++ "%{n}")
+
+# A block instance whose context is the `instance def` above: its term is evaluated per use.
+instance[A]{Conv[A, int]} Tag[Box[Box[A]]]
+  def tag(x) = "tag:" ++ conv::[A, int](1)
+
+def show-twice[T]{Show[T]}(x: T) -> text = show(x) ++ show(x)
+
+def show-all(n: int) -> text =
+  var out = ""
+  for i in 0 to n - 1 do
+    out := out ++ show([i, i + 1])
+  out
+
+def show-via-lambda() -> text =
+  let f = fn(xs: array[int]) => show(xs)
+  f([7]) ++ f([8])
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "block" =>
+        print(show([1, 2]))
+        print(show([3]))
+        print(show-all(3))
+        print(show-via-lambda())
+    | mode == "nested" =>
+        print(show([[1], [2, 3]]))
+        print(show([Box(value = [4])]))
+        print(show-twice(Box(value = [5])))
+        print(show-twice([[6]]))
+    | mode == "decodable" =>
+        print(label([1, 2]))
+        print(label([3]))
+    | else =>
+        print(tag(Box(value = Box(value = "x"))))
+        prefix := "second"
+        print(tag(Box(value = Box(value = "x"))))
+        print(tag(Box(value = Box(value = "y"))))

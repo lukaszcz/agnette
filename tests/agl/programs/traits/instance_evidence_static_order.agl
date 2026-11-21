@@ -1,0 +1,21 @@
+# Shared statics are ordered by what they load: a supertrait slot of an instance function reads
+# the static of a term declared after the instance, and a use declared first still finds it set.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Conv[A, B] extends Show[array[B]]
+  def conv(x: A) -> B
+
+instance Show[int]
+  def show(x) = "i%{x}"
+
+def f() -> text = show(conv::[int, int](1))
+
+instance[A]{Show[A]} Conv[A, int]
+  def conv(x) = 7
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = "[" ++ x.map(fn(e) => show(e)).foldl("", fn(acc, s) => acc ++ s) ++ "]"
+
+program def main() -> unit =
+  print(f())

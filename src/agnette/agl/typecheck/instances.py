@@ -17,6 +17,7 @@ from agnette.agl.semantics.types import TraitType, free_type_vars
 from agnette.agl.syntax.nodes import (
     FuncDef,
     InstanceDeclaration,
+    InstanceValueDef,
     Item,
     LetDecl,
     VarDecl,
@@ -82,6 +83,7 @@ def instance_header(env: TypeEnvironment, mid: ModuleId, item: InstanceDeclarati
         head=head,
         is_named=item.is_named,
         display_name=name,
+        is_block=not isinstance(item, InstanceValueDef),
     )
 
 

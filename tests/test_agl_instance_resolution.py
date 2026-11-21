@@ -69,6 +69,7 @@ def _instance(
         head=trait.handle((argument,)),
         is_named=False,
         display_name=f"instance {trait.name}#{node_id}",
+        is_block=True,
     )
     table.register_instance(instance)
     return instance

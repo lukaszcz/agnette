@@ -1,0 +1,9 @@
+import shows::*
+
+instance[A]{Show[A]} Show[Box[A]]
+  def show(x) = "Box(" ++ show(x.value) ++ ")"
+
+instance Show[text]
+  def show(x) = "'" ++ x ++ "'"
+
+def show-boxes(xs: array[Box[array[int]]]) -> text = show(xs)

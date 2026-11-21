@@ -328,6 +328,9 @@ def lower_program(
     link.builtin_nominals = builtin_nominals_from_declarations(type_table)
 
     module_source_ids: dict[ModuleId, SourceId] = {}
+    import_peers = {
+        mid: frozenset(component) - {mid} for component in checked.import_sccs for mid in component
+    }
     for mid, cm in checked.modules.items():
         if mid in _already_linked:
             continue
@@ -398,6 +401,7 @@ def lower_program(
             checked.resource_roots[mid],
             has_std_env=STD_ENV_ID in checked.modules,
             stable_ids=_link is None or mid != checked.entry_id,
+            import_peers=import_peers.get(mid, frozenset()),
         )
         module_lowerers[mid] = lowerer
         lowerer.prealloc_static_symbols(cm.resolved.program.body)

@@ -1,0 +1,8 @@
+# Closed instance evidence is not shared across an import cycle: a use in one module of the cycle
+# builds a term over an instance of another without reading a static the other has yet to set.
+import ca::*
+import cb::*
+
+program def main() -> unit =
+  print(show-foos())
+  print(show-foos-b())

@@ -9,7 +9,7 @@ they cannot disagree about which binding a name names.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import BindingRef, ModuleResolution
@@ -60,6 +60,11 @@ class ModuleBindingReferences:
         """Return what the reference *node_id* resolves to, in any module."""
         return self._resolved.resolution.get(node_id)
 
+    def _declaration_id(self, node_id: int) -> int | None:
+        """Return the declaration, of any module, that the reference *node_id* names."""
+        reference = self.reference(node_id)
+        return None if reference is None else reference.decl_node_id
+
     def _own_declaration_id(self, node_id: int) -> int | None:
         """Return the declaration of this module that the reference *node_id* names."""
         reference = self.reference(node_id)
@@ -75,7 +80,13 @@ class ModuleBindingReferences:
     def dependencies(
         self, expr: Expr, implicit: Mapping[int, frozenset[int]] = _NO_READS
     ) -> frozenset[int]:
-        """Return the bindings and instances of this module that evaluating *expr* reads.
+        """Return the bindings and instances of this module that evaluating *expr* reads."""
+        return self._raw_dependencies(expr, implicit) & self._initialized.keys()
+
+    def _raw_dependencies(
+        self, expr: Expr, implicit: Mapping[int, frozenset[int]]
+    ) -> frozenset[int]:
+        """Return the declarations, of any module, that evaluating *expr* reads.
 
         A reference reads the declaration it names, and an occurrence the instances its
         evidence uses (*implicit*, by node id). A lambda's body is not evaluated with it, so
@@ -100,9 +111,9 @@ class ModuleBindingReferences:
             if node_id in deferred:
                 continue
             reads.update(implicit.get(node_id, ()))
-            if (decl_node_id := self._own_declaration_id(node_id)) is not None:
+            if (decl_node_id := self._declaration_id(node_id)) is not None:
                 reads.add(decl_node_id)
-        return frozenset(reads & self._initialized.keys())
+        return frozenset(reads)
 
     def initialization_reads(
         self, expr: Expr, implicit: Mapping[int, frozenset[int]] = _NO_READS
@@ -144,11 +155,38 @@ class ModuleBindingReferences:
     def _instance_dependencies(
         self, decl_node_id: int, implicit: Mapping[int, frozenset[int]]
     ) -> frozenset[int]:
-        """Return what building the instance *decl_node_id* reads directly."""
+        """Return what building the instance *decl_node_id* reads directly, in this module."""
+        return self._raw_instance_dependencies(decl_node_id, implicit) & self._initialized.keys()
+
+    def _raw_instance_dependencies(
+        self, decl_node_id: int, implicit: Mapping[int, frozenset[int]]
+    ) -> frozenset[int]:
+        """Return what building the instance *decl_node_id* reads directly, in any module."""
         instance = self.instances[decl_node_id]
         if isinstance(instance, InstanceValueDef):
-            return self.dependencies(instance.value, implicit)
-        return frozenset(implicit.get(decl_node_id, ())) & self._initialized.keys()
+            return self._raw_dependencies(instance.value, implicit)
+        return frozenset(implicit.get(decl_node_id, ()))
+
+    def construction_closure(
+        self, decl_node_ids: Iterable[int], implicit: Mapping[int, frozenset[int]]
+    ) -> frozenset[int]:
+        """Return the declarations that building the instances *decl_node_ids* reads, transitively.
+
+        It holds the instances themselves, their supertrait evidence and directly called
+        instance functions, the bindings and explicit evidence entries their values name, and
+        any of those of other modules (not followed further). The evidence terms need not
+        descend into explicit entries: the entry is an expression of the walked value.
+        """
+        return frozenset(
+            reachable_from(
+                decl_node_ids,
+                lambda decl_node_id: (
+                    self._raw_instance_dependencies(decl_node_id, implicit)
+                    if decl_node_id in self.instances
+                    else ()
+                ),
+            )
+        )
 
     def initialization_cycle(
         self, implicit: Mapping[int, frozenset[int]] = _NO_READS

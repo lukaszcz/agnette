@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {"name": "block_evidence_is_shared_across_uses", "params": {"mode": "block"},
+     "expect": {"stdout": "[1;2;]\n[3;]\n[0;1;][1;2;][2;3;]\n[7;][8;]\n"}},
+    {"name": "block_evidence_nests_and_flows_through_givens", "params": {"mode": "nested"},
+     "expect": {"stdout": "[[1;];[2;3;];]\n[Box([4;]);]\nBox([5;])Box([5;])\n[[6;];][[6;];]\n"}},
+    {"name": "block_evidence_carries_decodable_evidence", "params": {"mode": "decodable"},
+     "expect": {"stdout": "arr12\narr3\n"}},
+    {"name": "instance_def_evidence_observes_root_var_assignments", "params": {"mode": "instance-def"},
+     "expect": {"stdout": "tag:first1\ntag:second1\ntag:second1\n"}}
+  ]
+}

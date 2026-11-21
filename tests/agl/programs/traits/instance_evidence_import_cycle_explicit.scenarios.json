@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {
+      "name": "explicit_entry_of_an_instance_def_over_an_import_cycle",
+      "module_roots": [
+        "program_modules/traits/instance_evidence_import_cycle_explicit"
+      ],
+      "expect": {
+        "stdout": "F5\n"
+      }
+    }
+  ]
+}

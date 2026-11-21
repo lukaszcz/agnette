@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {
+      "name": "terms_combine_instances_of_several_modules",
+      "module_roots": [
+        "program_modules/traits/instance_evidence_across_modules"
+      ],
+      "expect": {
+        "stdout": "Pair(Box([1;]),Box([2;3;]))\n[Box([4;]);]\n[Pair(Box(['t';]),Box(['u1';]));]\n[Pair(Box(['t';]),Box(['u2';]));]\n[\"Box([7;])\", \"Box([8;])\"]\nBox([9;])[Box([9;]);]\n"
+      }
+    }
+  ]
+}

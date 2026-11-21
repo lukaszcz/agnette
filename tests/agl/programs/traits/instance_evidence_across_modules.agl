@@ -1,0 +1,21 @@
+# Instances declared in two modules combine in one evidence term at a use in a third; the term is
+# resolved from both modules' instances, including inside loops, lambdas and generic functions.
+import shows::*
+import boxes::*
+
+record Pair[T]
+  left: T
+  right: T
+
+instance[A]{Show[A]} Show[Pair[A]]
+  def show(x) = "Pair(" ++ show(x.left) ++ "," ++ show(x.right) ++ ")"
+
+def show-generic[T]{Show[T]}(x: T) -> text = show(x) ++ show([x])
+
+program def main() -> unit =
+  print(show(Pair(left = Box(value = [1]), right = Box(value = [2, 3]))))
+  print(show-boxes([Box(value = [4])]))
+  for i in 1 to 2 do
+    print(show([Pair(left = Box(value = ["t"]), right = Box(value = ["u%{i}"]))]))
+  print([[7], [8]].map(fn(xs) => show(Box(value = xs))))
+  print(show-generic(Box(value = [9])))

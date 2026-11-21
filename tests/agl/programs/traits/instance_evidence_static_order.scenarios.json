@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "supertrait_static_set_before_its_reader",
+      "expect": {
+        "stdout": "i7\n"
+      }
+    }
+  ]
+}

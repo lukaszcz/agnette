@@ -1,0 +1,25 @@
+# As the chain of block instances, with an `instance def` with a context for Mid.
+trait Show[A]
+  def show(x: A) -> text
+
+trait Mid[A, B] extends Show[array[B]]
+  def mid(x: A) -> B
+
+trait Top[A, B] extends Mid[A, B]
+  def top(x: A) -> B
+
+instance Show[int]
+  def show(x) = "i%{x}"
+
+def f() -> text = show(top::[int, int](1)) ++ show([mid::[int, int](2)])
+
+instance[A]{Show[A]} Top[A, int]
+  def top(x) = 3
+
+instance def md[A]{Show[A]}: Mid[A, int] = Mid(mid = fn(x: A) => 4)
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = "[" ++ x.map(fn(e) => show(e)).foldl("", fn(acc, s) => acc ++ s) ++ "]"
+
+program def main() -> unit =
+  print(f())
