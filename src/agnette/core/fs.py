@@ -104,11 +104,14 @@ def identity_stamp(path: Path) -> IdentityStamp:
     return (info.st_mtime_ns, info.st_size, info.st_ino)
 
 
-def identity_stamp_is_settled(stamp: IdentityStamp, observed_ns: int) -> bool:
-    """Return whether *stamp*'s mtime predates *observed_ns* by at least the settle window."""
+def is_settled(timestamp_ns: int, observed_ns: int) -> bool:
+    """Return whether *timestamp_ns* predates *observed_ns* by at least the settle window.
 
-    mtime_ns, _size, _inode = stamp
-    return mtime_ns <= observed_ns - _SETTLE_WINDOW_NS
+    Git's racy-entry rule: a stamp this recent could still collide with an edit
+    made within the filesystem's timestamp granularity after it was taken.
+    """
+
+    return timestamp_ns <= observed_ns - _SETTLE_WINDOW_NS
 
 
 def iterdir(path: Path) -> list[Path]:

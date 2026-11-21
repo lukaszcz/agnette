@@ -398,7 +398,7 @@ class _CompanionBytecodeLoader(importlib.machinery.SourceFileLoader):
     canonical path, optimization level, and the file identity stamp the
     registry already validated before choosing to import, so a stamp-changing
     edit never serves bytecode compiled from the earlier version. An entry is
-    written only once that stamp is settled (:func:`agnette.core.fs.identity_stamp_is_settled`).
+    written only once that stamp is settled (:func:`agnette.core.fs.is_settled`).
     """
 
     def __init__(self, fullname: str, path: str, stamp: fs.IdentityStamp) -> None:
@@ -437,9 +437,7 @@ class _CompanionBytecodeLoader(importlib.machinery.SourceFileLoader):
             current_stamp = fs.identity_stamp(path)
         except OSError:
             return code
-        if current_stamp == self._stamp and fs.identity_stamp_is_settled(
-            current_stamp, observed_ns
-        ):
+        if current_stamp == self._stamp and fs.is_settled(current_stamp[0], observed_ns):
             write_payload(entry, identity, marshal.dumps(code))
         return code
 

@@ -11,14 +11,16 @@ the configuration layer. ``agnette.config.module_roots`` handles only the
 
 from __future__ import annotations
 
+import json
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import semver
 
 from agnette import stdlib_locator
-from agnette.core import fs
+from agnette.core import dry_run, fs
 from agnette.packages.activation import PackageActivationError, load_activation_index
 from agnette.packages.development import containing_development_package
 from agnette.packages.manifest import ManifestError, load_manifest
@@ -59,47 +61,84 @@ class StdlibSelection:
     installed: bool
 
 
+# ``(size, mtime_ns, ctime_ns, inode)``. ``ctime`` cannot be set from user space, so
+# unlike size and mtime alone it also catches an edit under a restored mtime, a
+# ``cp -p`` replacement and a permission change; the inode, a replaced file.
+Stamp = tuple[int, int, int, int]
+# A tree's files as ``(relative path, own stamp, target stamp)``; see :func:`_tree_signature`.
+TreeSignature = tuple[tuple[str, Stamp, Stamp], ...]
+
 # File digests of the shipped distribution per root, with the tree signature they were
 # computed under; a long-lived process re-hashes only after the shipped tree changes.
-_shipped_digests: dict[Path, tuple[tuple[tuple[str, int, int], ...], dict[str, str]]] = {}
+_shipped_digests: dict[Path, tuple[TreeSignature, dict[str, str]]] = {}
 
 
-def _tree_signature(root: Path) -> tuple[tuple[str, int, int], ...]:
-    """Sorted ``(relative path, size, mtime_ns)`` of the files a distribution walk can see.
+def _stamp(status: os.stat_result) -> Stamp:
+    return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
+
+
+def _directory_stamp(status: os.stat_result) -> Stamp:
+    """A directory's identity: only its inode, as its size and times change with ``__pycache__``."""
+    return (0, 0, 0, status.st_ino)
+
+
+def _tree_signature(root: Path) -> TreeSignature:
+    """Sorted ``(relative path, stamp, target stamp)`` of the entries a distribution walk can see.
 
     Dot entries (but for ``.gitignore``, which selects files) and ``__pycache__``
-    never reach a distribution, so they are skipped.
+    never reach a distribution, so they are skipped. A symlink carries its own
+    stamp and its target's, since a distribution carries the target's content
+    (a dangling or looping one repeats its own). A directory, the root included,
+    appears under its path with a trailing ``/`` and only its inode, so a
+    directory swapped for another at the same path changes the signature even when
+    the files inside carry equal stamps; a created, removed or renamed file
+    changes the path set. Raises :class:`OSError` for an unreadable tree.
     """
-    files: list[tuple[str, int, int]] = []
+    files: list[tuple[str, Stamp, Stamp]] = []
     pending = [root]
-    try:
-        while pending:
-            with os.scandir(pending.pop()) as entries:
-                for entry in entries:
-                    if entry.name == "__pycache__" or (
-                        entry.name.startswith(".") and entry.name != ".gitignore"
-                    ):
-                        continue
-                    if entry.is_dir(follow_symlinks=False):
-                        pending.append(Path(entry.path))
-                    else:
-                        status = entry.stat(follow_symlinks=False)
-                        relative = Path(entry.path).relative_to(root).as_posix()
-                        files.append((relative, status.st_size, status.st_mtime_ns))
-    except OSError as exc:
-        raise StdlibResolutionError(f"cannot read the shipped standard library: {exc}") from exc
+    root_stamp = _directory_stamp(root.stat())
+    files.append(("/", root_stamp, root_stamp))
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.name == "__pycache__" or (
+                    entry.name.startswith(".") and entry.name != ".gitignore"
+                ):
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(Path(entry.path))
+                    directory = _directory_stamp(entry.stat(follow_symlinks=False))
+                    relative = Path(entry.path).relative_to(root).as_posix()
+                    files.append((f"{relative}/", directory, directory))
+                    continue
+                own = entry.stat(follow_symlinks=False)
+                target = own
+                if entry.is_symlink():
+                    try:
+                        target = entry.stat()
+                    except OSError:
+                        pass
+                relative = Path(entry.path).relative_to(root).as_posix()
+                files.append((relative, _stamp(own), _stamp(target)))
     return tuple(sorted(files))
 
 
-def _shipped_file_digests(root: Path) -> dict[str, str]:
+def _shipped_tree_signature(root: Path) -> TreeSignature:
+    try:
+        return _tree_signature(root)
+    except OSError as exc:
+        raise StdlibResolutionError(f"cannot read the shipped standard library: {exc}") from exc
+
+
+def _shipped_file_digests(root: Path, signature: TreeSignature) -> dict[str, str]:
     """Relative path to digest of the shipped distribution's files and its source manifest.
 
     Digests are those ``RECORD`` records; the source ``package.toml`` is listed
-    too, though the installed tree's own manifest is rendered from it.
+    too, though the installed tree's own manifest is rendered from it. *signature*
+    is *root*'s tree signature, taken before hashing, and keys the per-process memo.
     """
     from agnette.packages.distribution import MANIFEST_NAME, DistributionError, distribution_files
 
-    signature = _tree_signature(root)
     cached = _shipped_digests.get(root)
     if cached is not None and cached[0] == signature:
         return cached[1]
@@ -112,29 +151,77 @@ def _shipped_file_digests(root: Path) -> dict[str, str]:
     return digests
 
 
+def _signature_text(
+    store: PackageStore, version: semver.Version, shipped: Path, tree: TreeSignature
+) -> tuple[str, int]:
+    """The shipped-signature sidecar content for a store ``std``, and its newest timestamp.
+
+    It ties the shipped root's path and *tree* signature to the stamps of the
+    store copy's ``RECORD`` and of the source-manifest digest sidecar, the only
+    store files the full check reads. Raises :class:`OSError` or
+    :class:`ValueError` when those cannot be stat-ed.
+    """
+    record = _stamp((store.canonical_package_path(STD_PACKAGE_NAME, version) / RECORD_NAME).stat())
+    manifest = _stamp(store.source_manifest_digest_path(STD_PACKAGE_NAME, version).stat())
+    payload: dict[str, object] = {
+        "root": str(shipped.resolve()),
+        "shipped": tree,
+        "record": record,
+        "source_manifest": manifest,
+    }
+    stamps = [record, manifest, *(stamp for _, own, target in tree for stamp in (own, target))]
+    newest_ns = max(max(stamp[1], stamp[2]) for stamp in stamps)
+    return json.dumps(payload), newest_ns
+
+
 def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path) -> bool:
     """Whether the store's ``std`` copy was installed from exactly the shipped source.
 
-    Its ``RECORD`` must list the shipped distribution's files with the same
-    digests and nothing else besides the rendered manifest, and the digest the
-    installer recorded for the source manifest must equal the shipped
-    ``package.toml``'s (the rendered manifest cannot be compared directly). A
-    missing or malformed ``RECORD`` or digest counts as a mismatch. The shipped
-    files are hashed at most once per change of their tree; failing to hash them
-    raises :class:`StdlibResolutionError`.
+    Fast path: the shipped tree's signature and the stamps of ``RECORD`` and of
+    the source-manifest sidecar equal those recorded by an earlier passing full
+    check for this shipped root, so no hashing or parsing happens. The clock is
+    read and the stamps are taken before anything is read, so a recorded
+    signature never describes content newer than what was checked.
+
+    Otherwise the full check: the ``RECORD`` must list the shipped
+    distribution's files with the same digests and nothing else besides the
+    rendered manifest, and the digest the installer recorded for the source
+    manifest must equal the shipped ``package.toml``'s (the rendered manifest
+    cannot be compared directly). A missing or malformed ``RECORD``, digest or
+    signature counts as a mismatch. The shipped files are hashed at most once per
+    change of their tree; failing to hash them raises :class:`StdlibResolutionError`.
+    A passing full check records the signature, best-effort, only when every
+    stamp is settled (:func:`agnette.core.fs.is_settled`), so an edit made within
+    timestamp granularity of a stamp can never be vouched for.
     """
     from agnette.packages.distribution import MANIFEST_NAME
 
+    observed_ns = time.time_ns()
+    tree = _shipped_tree_signature(shipped)
     try:
         package_path = store.canonical_package_path(STD_PACKAGE_NAME, version)
+        current, newest_ns = _signature_text(store, version, shipped, tree)
+        signature_path = store.shipped_signature_path(STD_PACKAGE_NAME, version)
+        try:
+            if fs.read_text(signature_path) == current:
+                return True
+        except (OSError, UnicodeDecodeError):
+            pass
         entries = parse_record(fs.read_text(package_path / RECORD_NAME))
         recorded = fs.read_text(store.source_manifest_digest_path(STD_PACKAGE_NAME, version))
     except (OSError, UnicodeDecodeError, RecordError, ValueError):
         return False
-    expected = _shipped_file_digests(shipped)
+    expected = _shipped_file_digests(shipped, tree)
     installed = {entry.path: entry.digest for entry in entries if entry.path != MANIFEST_NAME}
     installed[MANIFEST_NAME] = recorded
-    return installed == expected
+    if installed != expected:
+        return False
+    if fs.is_settled(newest_ns, observed_ns) and not dry_run.enabled():
+        try:
+            fs.write_text_atomic(signature_path, current)
+        except OSError:
+            pass
+    return True
 
 
 def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> StdlibSelection:

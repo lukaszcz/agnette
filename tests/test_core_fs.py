@@ -251,35 +251,35 @@ def test_copy_primitives_log_and_do_not_write_when_dry_run_is_enabled(
     assert capsys.readouterr().out == f"dry-run: agm {operation} {source} {destination}\n"
 
 
-def test_identity_stamp_is_settled_for_an_mtime_well_before_the_observed_instant() -> None:
+def test_timestamp_is_settled_for_an_mtime_well_before_the_observed_instant() -> None:
     observed = time.time_ns()
     stamp = (observed - 3_600_000_000_000, 0, 0)
 
-    assert fs.identity_stamp_is_settled(stamp, observed)
+    assert fs.is_settled(stamp[0], observed)
 
 
-def test_identity_stamp_is_settled_false_for_an_mtime_at_the_observed_instant() -> None:
+def test_timestamp_is_settled_false_for_an_mtime_at_the_observed_instant() -> None:
     observed = time.time_ns()
     stamp = (observed, 0, 0)
 
-    assert not fs.identity_stamp_is_settled(stamp, observed)
+    assert not fs.is_settled(stamp[0], observed)
 
 
-def test_identity_stamp_is_settled_false_for_an_mtime_after_the_observed_instant() -> None:
+def test_timestamp_is_settled_false_for_an_mtime_after_the_observed_instant() -> None:
     observed = time.time_ns()
     stamp = (observed + 3_600_000_000_000, 0, 0)
 
-    assert not fs.identity_stamp_is_settled(stamp, observed)
+    assert not fs.is_settled(stamp[0], observed)
 
 
 @pytest.mark.parametrize(
     ("age_ns", "expected"),
     [(2_000_000_001, True), (2_000_000_000, True), (1_999_999_999, False), (1_500_000_000, False)],
 )
-def test_identity_stamp_settle_window_boundary(age_ns: int, expected: bool) -> None:
+def test_settle_window_boundary(age_ns: int, expected: bool) -> None:
     observed = 10_000_000_000
 
-    assert fs.identity_stamp_is_settled((observed - age_ns, 0, 0), observed) is expected
+    assert fs.is_settled(observed - age_ns, observed) is expected
 
 
 def test_identity_stamp_detects_replacement_with_preserved_size_and_mtime(tmp_path: Path) -> None:

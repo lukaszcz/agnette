@@ -99,6 +99,18 @@ class PackageStore:
             package_path.parent / ".provenance" / f"{package_path.name}.source-manifest"
         )
 
+    def shipped_signature_path(self, name: str, version: semver.Version) -> Path:
+        """Return the canonical sidecar holding the stat signature of a verified ``std`` install.
+
+        Beside the other sidecars, outside the ``RECORD``-covered payload; see
+        :func:`agnette.packages.stdlib._matches_shipped`.
+        """
+
+        package_path = self.package_path(name, version)
+        return self._canonical_managed_path(
+            package_path.parent / ".provenance" / f"{package_path.name}.shipped-signature"
+        )
+
     def canonical_provenance_path(self, name: str, version: semver.Version) -> Path:
         """Return the canonical, unlinked provenance sidecar path."""
 

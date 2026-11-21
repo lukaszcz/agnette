@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 import semver
@@ -24,6 +26,7 @@ from agnette.config.module_roots import (
     resolve_lib_root,
     select_stdlib_root,
 )
+from agnette.core import dry_run
 from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
 from agnette.packages.distribution import DistributionError
 from agnette.packages.install import refresh_managed_stdlib
@@ -33,6 +36,7 @@ from agnette.version import AGM_VERSION
 from tests._package_helpers import write_installed_package
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
+_STD = semver.Version.parse(AGM_VERSION)
 
 
 class TestModuleRootsConfigConstruction:
@@ -385,7 +389,7 @@ class TestResolveStdlibRoot:
         shipped = stdlib_locator.shipped_stdlib_root()
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
 
-        (shipped / "src" / "probe.agl").write_text("def p() -> int = 2\n", encoding="utf-8")
+        (shipped / "src" / "probe.agl").write_text("def p() -> int = 22\n", encoding="utf-8")
 
         assert select_stdlib_root(home=home, env={}).root == shipped
 
@@ -409,6 +413,8 @@ class TestResolveStdlibRoot:
         install_store_stdlib(
             global_store(home=home, env={}), files={"src/e.agl": "def e() -> int = 1\n"}
         )
+        shipped = stdlib_locator.shipped_stdlib_root()
+        (shipped / "src" / "e.agl").write_text("def e() -> int = 11\n", encoding="utf-8")
 
         def fail(*_: object) -> None:
             raise error("unreadable")
@@ -651,6 +657,430 @@ class TestResolveStdlibRoot:
         monkeypatch.setattr(stdlib_locator, "__file__", str(locator))
 
         assert select_stdlib_root(home=tmp_path / "home", env={}).root == bundled_stdlib
+
+
+def _forbid_full_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any hashing of the shipped tree or parsing of the store ``RECORD`` fail."""
+
+    def fail(*_: object) -> None:
+        raise AssertionError("the full check ran")
+
+    monkeypatch.setattr(stdlib_module, "_shipped_file_digests", fail)
+    monkeypatch.setattr(stdlib_module, "parse_record", fail)
+
+
+def _count_full_checks(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Record every shipped-tree hashing request, still performing it."""
+    calls: list[Path] = []
+    real = stdlib_module._shipped_file_digests
+
+    def counting(root: Path, signature: stdlib_module.TreeSignature) -> dict[str, str]:
+        calls.append(root)
+        return real(root, signature)
+
+    monkeypatch.setattr(stdlib_module, "_shipped_file_digests", counting)
+    return calls
+
+
+def _clock_at(monkeypatch: pytest.MonkeyPatch, offset_ns: int) -> None:
+    """Make selection observe the time *offset_ns* from now."""
+    monkeypatch.setattr(
+        stdlib_module, "time", SimpleNamespace(time_ns=lambda: time.time_ns() + offset_ns)
+    )
+
+
+_SETTLED = 10**10  # past every stamp of a just-written tree
+_UNSETTLED = -(10**10)  # before every stamp of a just-written tree
+
+
+def _prime(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Run the full check once at a settled time, so it records the signature."""
+    _clock_at(monkeypatch, _SETTLED)
+    return select_stdlib_root(home=home, env={}).root
+
+
+def _change_ctime(path: Path, step: Callable[[], object]) -> None:
+    """Run *step* until it has moved *path*'s ctime, which a coarse clock may not at first."""
+    before = path.lstat().st_ctime_ns
+    deadline = time.monotonic() + 5
+    while True:
+        step()
+        if path.lstat().st_ctime_ns != before:
+            return
+        if time.monotonic() > deadline:
+            pytest.fail(f"the ctime of {path} did not move")
+        time.sleep(0.001)
+
+
+class TestShippedSignatureFastPath:
+    """An install verified once against an unchanged shipped tree is accepted on stamps alone."""
+
+    def test_an_untouched_shipped_tree_selects_the_store_copy_without_hashing(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
+        assert _prime(home, monkeypatch) == store_stdlib.resolve()
+        _forbid_full_check(monkeypatch)
+
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+    def test_a_refresh_from_a_custom_tree_is_served_without_hashing(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        assert _prime(home, monkeypatch) == store_stdlib.resolve()
+        _forbid_full_check(monkeypatch)
+
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+    def test_stamps_not_yet_settled_record_no_signature(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        store_stdlib = install_store_stdlib(store)
+        _clock_at(monkeypatch, _UNSETTLED)
+
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+        assert not store.shipped_signature_path("std", _STD).exists()
+
+    def test_a_modified_shipped_file_falls_back_to_hashing_and_bypasses_the_copy(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        shipped = stdlib_locator.shipped_stdlib_root()
+        _prime(home, monkeypatch)
+        calls = _count_full_checks(monkeypatch)
+
+        (shipped / "src" / "probe.agl").write_text("def p() -> int = 22\n", encoding="utf-8")
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+        assert calls == [shipped]
+
+    def test_a_same_size_shipped_edit_under_a_restored_mtime_is_caught(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        shipped = stdlib_locator.shipped_stdlib_root()
+        _prime(home, monkeypatch)
+        probe = shipped / "src" / "probe.agl"
+        before = probe.lstat()
+
+        def edit() -> None:
+            probe.write_text("def p() -> int = 2\n", encoding="utf-8")
+            os.utime(probe, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        _change_ctime(probe, edit)
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+    def test_a_shipped_file_overwritten_by_a_timestamp_preserving_copy_is_caught(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        shipped = stdlib_locator.shipped_stdlib_root()
+        _prime(home, monkeypatch)
+        probe = shipped / "src" / "probe.agl"
+        before = probe.lstat()
+        other = tmp_path / "other.agl"
+        other.write_text("def p() -> int = 3\n", encoding="utf-8")
+        os.utime(other, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        _change_ctime(probe, lambda: shutil.copy2(other, probe))
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+    def test_a_shipped_file_made_unreadable_is_a_resolution_error(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        probe = stdlib_locator.shipped_stdlib_root() / "src" / "probe.agl"
+        _prime(home, monkeypatch)
+
+        probe.chmod(0)
+        try:
+            with pytest.raises(StdlibResolutionError):
+                select_stdlib_root(home=home, env={})
+        finally:
+            probe.chmod(0o644)
+
+    def test_a_store_file_forged_with_a_same_size_record_under_a_restored_mtime_is_caught(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        _prime(home, monkeypatch)
+        record = store_stdlib / RECORD_NAME
+        before = record.lstat()
+        (store_stdlib / "src" / "probe.agl").write_text("def p() -> int = 9\n", encoding="utf-8")
+
+        def forge() -> None:
+            write_record(store_stdlib)
+            os.utime(record, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        _change_ctime(record, forge)
+        assert record.stat().st_size == before.st_size
+
+        assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
+
+    def test_retargeting_a_shipped_symlink_to_an_identical_stamp_is_caught(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = tmp_path / "shipped"
+        shutil.copytree(_REPO_ROOT / "packages" / "stdlib", source)
+        first, second = source / "src" / "one.txt", source / "src" / "two.txt"
+        first.write_text("one\n", encoding="utf-8")
+        second.write_text("two\n", encoding="utf-8")
+        stamp = first.stat()
+        os.utime(second, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        link = source / "src" / "link.txt"
+        link.symlink_to("one.txt")
+        monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: source)
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        refresh_managed_stdlib(store, source)
+        installed = store.canonical_package_path("std", _STD).resolve()
+        assert _prime(home, monkeypatch) == installed
+        before = link.lstat()
+        scratch = source / "src" / "scratch.lnk"
+
+        def relink() -> None:
+            scratch.unlink(missing_ok=True)
+            scratch.symlink_to("two.txt")
+            os.utime(scratch, ns=(before.st_atime_ns, before.st_mtime_ns), follow_symlinks=False)
+
+        _change_ctime(link, lambda: (relink(), scratch.replace(link)))
+
+        assert select_stdlib_root(home=home, env={}).root == source
+
+    def test_editing_the_target_of_a_shipped_symlink_is_caught(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A symlinked shipped file is distributed by content, so its target is stamped too."""
+        source = tmp_path / "shipped"
+        shutil.copytree(_REPO_ROOT / "packages" / "stdlib", source)
+        target = source / "src" / "target.txt"
+        target.write_text("one\n", encoding="utf-8")
+        (source / "src" / "link.txt").symlink_to("target.txt")
+        monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: source)
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        refresh_managed_stdlib(store, source)
+        installed = store.canonical_package_path("std", _STD).resolve()
+        assert _prime(home, monkeypatch) == installed
+
+        target.write_text("two!\n", encoding="utf-8")
+
+        assert select_stdlib_root(home=home, env={}).root == source
+
+    def test_a_directory_swapped_for_another_changes_the_tree_signature(
+        self, tmp_path: Path
+    ) -> None:
+        """An empty directory replaced by a distinct one: only directory identity differs."""
+        root = tmp_path / "tree"
+        (root / "sub").mkdir(parents=True)
+        before = stdlib_module._tree_signature(root)
+        (tmp_path / "decoy").mkdir()
+
+        (tmp_path / "decoy").rename(root / "sub")
+
+        assert stdlib_module._tree_signature(root) != before
+
+    def test_a_root_swapped_for_another_changes_the_tree_signature(self, tmp_path: Path) -> None:
+        root = tmp_path / "tree"
+        root.mkdir()
+        before = stdlib_module._tree_signature(root)
+        (tmp_path / "decoy").mkdir()
+
+        (tmp_path / "decoy").rename(root)
+
+        assert stdlib_module._tree_signature(root) != before
+
+    def test_a_dangling_symlink_in_the_shipped_tree_is_only_a_changed_path_set(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        (stdlib_locator.shipped_stdlib_root() / "src" / "dangling.txt").symlink_to("absent")
+
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+    def test_an_install_for_another_shipped_root_never_matches_on_stamps(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        """Two agnette installs sharing one store: identical trees at other paths are rechecked."""
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        _prime(home, monkeypatch)
+        twin = tmp_path / "twin"
+        shutil.copytree(stdlib_locator.shipped_stdlib_root(), twin)
+        monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: twin)
+        calls = _count_full_checks(monkeypatch)
+
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+        assert calls == [twin]
+
+    @pytest.mark.parametrize("damage", ["removed", "unreadable", "rewritten"])
+    def test_a_damaged_record_is_never_vouched_for_by_the_signature(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+        damage: str,
+    ) -> None:
+        if damage == "unreadable" and os.geteuid() == 0:
+            pytest.skip("root reads any file")
+        home = tmp_path / "home"
+        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
+        _prime(home, monkeypatch)
+        record = store_stdlib / RECORD_NAME
+        calls = _count_full_checks(monkeypatch)
+        text = record.read_text(encoding="utf-8")
+        if damage == "removed":
+            record.unlink()
+        elif damage == "unreadable":
+            _change_ctime(record, lambda: record.chmod(0))
+        else:
+            _change_ctime(record, lambda: record.write_text(text, encoding="utf-8"))
+
+        selection = select_stdlib_root(home=home, env={})
+
+        assert (selection.root == store_stdlib.resolve()) == (damage == "rewritten")
+        assert bool(calls) == (damage == "rewritten")
+
+    @pytest.mark.parametrize("sidecar", ["missing", "garbage", "other-root"])
+    def test_a_successful_full_check_rewrites_an_unusable_signature(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+        sidecar: str,
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        store_stdlib = install_store_stdlib(store)
+        assert _prime(home, monkeypatch) == store_stdlib.resolve()
+        path = store.shipped_signature_path("std", _STD)
+        if sidecar == "missing":
+            path.unlink()
+        elif sidecar == "garbage":
+            path.write_text("{not json", encoding="utf-8")
+        else:
+            recorded = json.loads(path.read_text(encoding="utf-8"))
+            recorded["root"] = "/elsewhere"
+            path.write_text(json.dumps(recorded), encoding="utf-8")
+        calls = _count_full_checks(monkeypatch)
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+        assert len(calls) == 1
+        _forbid_full_check(monkeypatch)
+
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+    def test_a_failed_full_check_writes_no_signature(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        store_stdlib = install_store_stdlib(store)
+        (store_stdlib / "stale_only.txt").write_text("old", encoding="utf-8")
+        write_record(store_stdlib)
+
+        assert _prime(home, monkeypatch) != store_stdlib.resolve()
+        assert not store.shipped_signature_path("std", _STD).exists()
+
+    def test_a_full_check_under_dry_run_writes_no_signature(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        store_stdlib = install_store_stdlib(store)
+        dry_run.set_enabled(True)
+
+        assert _prime(home, monkeypatch) == store_stdlib.resolve()
+        assert not store.shipped_signature_path("std", _STD).exists()
+
+    def test_an_unwritable_signature_location_does_not_fail_selection(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        store_stdlib = install_store_stdlib(store)
+        store.shipped_signature_path("std", _STD).mkdir()
+
+        assert _prime(home, monkeypatch) == store_stdlib.resolve()
+
+    def test_the_managed_refresh_records_no_signature_and_drops_a_stale_one(
+        self, tmp_path: Path
+    ) -> None:
+        store = global_store(home=tmp_path / "home", env={})
+        shipped = _REPO_ROOT / "packages" / "stdlib"
+        refresh_managed_stdlib(store, shipped)
+        sidecar = store.shipped_signature_path("std", _STD)
+        assert not sidecar.exists()
+        sidecar.write_text("stale", encoding="utf-8")
+
+        refresh_managed_stdlib(store, shipped)
+
+        assert not sidecar.exists()
 
 
 def _write_std_checkout(root: Path, version: str) -> Path:

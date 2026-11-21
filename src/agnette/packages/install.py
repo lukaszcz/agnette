@@ -368,6 +368,11 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
         staging: Path | None = None
         published: tuple[Path, Path | None] | None = None
         try:
+            # A stale signature must not outlive the tree it vouched for.
+            fs.unlink(
+                store.shipped_signature_path(package.manifest.name, package.manifest.version),
+                missing_ok=True,
+            )
             staging = _stage_directory_package(
                 package.root, package, destination, resolution=resolution
             )
@@ -1421,11 +1426,12 @@ def _finish_uninstall(
 
 
 def _remove_package_provenance(store: PackageStore, name: str, version: semver.Version) -> None:
-    """Remove one immutable package's activation and source-manifest sidecars."""
+    """Remove one immutable package's activation, source-manifest and signature sidecars."""
 
     try:
         fs.unlink(checked_provenance_path(store, name, version), missing_ok=True)
         fs.unlink(store.source_manifest_digest_path(name, version), missing_ok=True)
+        fs.unlink(store.shipped_signature_path(name, version), missing_ok=True)
     except (OSError, PackageActivationError, ValueError) as exc:
         raise PackageInstallError(f"cannot remove package provenance for {name!r}: {exc}") from exc
 
