@@ -255,6 +255,14 @@ class TraitDef:
     def declaration_key(self) -> DeclKey:
         return self.module_id, self.scope_path, self.name
 
+    def self_members(self, name: str | None = None) -> tuple[TraitMember, ...]:
+        """Return the members with ``self``, only those called *name* when given."""
+        return tuple(
+            member
+            for member in self.members
+            if member.has_self and (name is None or member.name == name)
+        )
+
     def generic_handle(self) -> TraitType:
         """Return this trait applied to its own type parameters."""
         return self.handle(tuple(TypeVarType(param) for param in self.type_params))
@@ -807,6 +815,13 @@ class TypeTable:
         # path like ``_name_index``.
         self._traits: dict[DeclId, TraitDef] = {}
         self._trait_name_index: dict[DeclKey, DeclId] = {}
+        # Registration position of each trait in ``_traits``, ordering index reads like it.
+        self._trait_positions: dict[DeclId, int] = {}
+        # Method name -> traits with a self-member or a derived method of that name, current or
+        # superseded (reads filter by ownership): selection reads it instead of scanning traits.
+        # Derived-method names are pruned on method rewind, so a read names only traits that
+        # still have the method; superseded or rewound traits stay and are filtered at read time.
+        self._trait_methods_by_name: dict[str, set[DeclId]] = {}
         # Name path -> the identities of every declaration registered under it, oldest first
         # (types and traits apart): a superseded declaration's position numbers its label.
         self._type_generations: dict[DeclKey, list[DeclId]] = {}
@@ -910,6 +925,10 @@ class TypeTable:
         result._orphaned = self._orphaned.copy()
         result._traits = self._traits.copy()
         result._trait_name_index = self._trait_name_index.copy()
+        result._trait_positions = self._trait_positions.copy()
+        result._trait_methods_by_name = {
+            name: ids.copy() for name, ids in self._trait_methods_by_name.items()
+        }
         result._type_generations = {key: ids.copy() for key, ids in self._type_generations.items()}
         result._trait_generations = {
             key: ids.copy() for key, ids in self._trait_generations.items()
@@ -1115,7 +1134,10 @@ class TypeTable:
         """
         if trait.decl_node_id not in self._traits:
             self._trait_generations.setdefault(trait.declaration_key, []).append(trait.decl_node_id)
+            self._trait_positions[trait.decl_node_id] = len(self._trait_positions)
         self._traits[trait.decl_node_id] = trait
+        for member in trait.self_members():
+            self._trait_methods_by_name.setdefault(member.name, set()).add(trait.decl_node_id)
         self._trait_name_index[trait.declaration_key] = trait.decl_node_id
 
     def bind_builtin_trait(self, binding: TraitBinding) -> None:
@@ -1218,13 +1240,22 @@ class TypeTable:
         """Return every registered trait in registration order."""
         return tuple(self._traits.values())
 
-    def current_traits(self) -> tuple[TraitDef, ...]:
-        """Return the registered traits no later declaration of the same name path supersedes."""
-        return tuple(
-            trait
-            for trait in self._traits.values()
-            if self._trait_name_index.get(trait.declaration_key) == trait.decl_node_id
+    def _is_current_trait(self, trait: TraitDef) -> bool:
+        """Whether no later declaration of the trait's name path supersedes it."""
+        return self._trait_name_index.get(trait.declaration_key) == trait.decl_node_id
+
+    def trait_methods_named(self, name: str) -> tuple[DeclId, ...]:
+        """Return the identities of the current traits with a method *name*, in registration order.
+
+        A trait has one when it declares a self-member of that name or a derived method
+        (:meth:`register_method`) is registered for it.
+        """
+        current = (
+            trait_id
+            for trait_id in self._trait_methods_by_name.get(name, ())
+            if self._is_current_trait(self._traits[trait_id])
         )
+        return tuple(sorted(current, key=self._trait_positions.__getitem__))
 
     def get(
         self, module_id: ModuleId, name: str, scope_path: tuple[str, ...] = ()
@@ -1397,6 +1428,8 @@ class TypeTable:
         self._method_sites[key] = candidates
 
     def _put_method(self, decl_id: DeclId, method: MethodDef) -> None:
+        if decl_id in self._traits:
+            self._trait_methods_by_name.setdefault(method.name, set()).add(decl_id)
         self._file_method(self._methods.setdefault(decl_id, {}).setdefault(method.name, {}), method)
 
     def register_method(self, owner: NominalOwner | TraitType, method: MethodDef) -> None:
@@ -1422,19 +1455,15 @@ class TypeTable:
         the declarations an entry did not promote name their own
         registrations directly.
         """
-        declaration_keys = {
-            method.declaration_key
-            for methods in self._methods.values()
-            for candidates in methods.values()
+        removed = [
+            (decl_id, name, method)
+            for table in (self._methods, self._builtin_methods)
+            for decl_id, methods in table.items()
+            for name, candidates in methods.items()
             for method in candidates.values()
             if method.decl_node_id in declaration_ids
-        } | {
-            method.declaration_key
-            for methods in self._builtin_methods.values()
-            for candidates in methods.values()
-            for method in candidates.values()
-            if method.decl_node_id in declaration_ids
-        }
+        ]
+        declaration_keys = {method.declaration_key for _, _, method in removed}
         if not declaration_keys:
             return
         for key in declaration_keys:
@@ -1449,6 +1478,17 @@ class TypeTable:
                 for key, method in candidates.items():
                     if key in declaration_keys:
                         self.register_builtin_method(constructor, method)
+        for trait_id, name in {(d, n) for d, n, _ in removed if d in self._traits}:
+            self._unindex_absent_trait_method(trait_id, name)
+
+    def _unindex_absent_trait_method(self, trait_id: DeclId, name: str) -> None:
+        """Drop *trait_id* from the index of *name* unless it still has a method of that name."""
+        if self._methods.get(trait_id, {}).get(name) or self._traits[trait_id].self_members(name):
+            return
+        ids = self._trait_methods_by_name[name]
+        ids.discard(trait_id)
+        if not ids:
+            del self._trait_methods_by_name[name]
 
     @staticmethod
     def _builtin_constructor(owner: Type) -> str | None:
@@ -2801,8 +2841,11 @@ class TypeTable:
         for trait_id, trait in other._traits.items():
             if trait_id not in self._traits:
                 self._trait_generations.setdefault(trait.declaration_key, []).append(trait_id)
+                self._trait_positions[trait_id] = len(self._trait_positions)
         self._traits.update(other._traits)
         self._trait_name_index.update(other._trait_name_index)
+        for name, trait_ids in other._trait_methods_by_name.items():
+            self._trait_methods_by_name.setdefault(name, set()).update(trait_ids)
         self._trait_bindings.update(other._trait_bindings)
         for trait_id, found in other._instances.items():
             self._instances.setdefault(trait_id, {}).update(found)

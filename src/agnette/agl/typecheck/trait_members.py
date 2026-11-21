@@ -227,18 +227,20 @@ def trait_receiver_method(env: TypeEnvironment, trait: TraitDef, member: TraitMe
 
     Like a derived method, its scheme leads with the receiver (``self`` has the trait's first
     type parameter, the only one the receiver binds) and the trait applied to the scheme's
-    parameters, which is the evidence the call takes.
+    parameters, which is the evidence the call takes. Built once per member signature.
     """
-    signature = env.member_signature(member)
-    return MethodDef(
-        module_id=trait.module_id,
-        scope_path=(*trait.scope_path, trait.name),
-        name=member.name,
-        decl_node_id=member.decl_node_id,
-        signature=signature.value_type,
-        receiver_type_param_arity=1,
-        type_params=signature.type_params,
-        trait_owner=trait.decl_node_id,
+    return env.receiver_method(
+        member,
+        lambda signature: MethodDef(
+            module_id=trait.module_id,
+            scope_path=(*trait.scope_path, trait.name),
+            name=member.name,
+            decl_node_id=member.decl_node_id,
+            signature=signature.value_type,
+            receiver_type_param_arity=1,
+            type_params=signature.type_params,
+            trait_owner=trait.decl_node_id,
+        ),
     )
 
 

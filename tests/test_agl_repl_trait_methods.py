@@ -181,3 +181,24 @@ def test_a_constructor_pattern_through_an_alias_rejects_a_redeclared_nested_reco
 
     assert not rejected.ok
     assert rejected.diagnostics[0].line == 2
+
+
+def test_a_failed_entry_declaring_a_trait_leaves_its_methods_unselectable() -> None:
+    s = open_session()
+
+    failed = s.eval_entry(f'{_SHOW}\n  def extra(self) -> text\nlet n: int = "x"')
+    called = s.eval_entry("4.extra()")
+
+    assert not failed.ok
+    assert not called.ok
+
+
+def test_a_method_of_a_redeclared_trait_is_selected_only_from_the_new_one() -> None:
+    s = open_session()
+    assert s.eval_entry(_SHOW).ok
+    assert s.eval_entry(_SHOW_INT).ok
+    assert s.eval_entry("trait Show[A]\n  def other(self) -> text").ok
+
+    old = s.eval_entry("4.show()")
+
+    assert not old.ok

@@ -1245,6 +1245,9 @@ class TypeEnvironment:
         self._function_signatures_by_node_id: dict[int, FunctionSignature] = (
             {} if declared_seed is None else dict(declared_seed.signatures_by_node_id)
         )
+        # Receiver methods of trait self-members by member node id, each with the signature it
+        # was built from: a re-registered signature makes the entry stale.
+        self._receiver_methods: dict[int, tuple[FunctionSignature, MethodDef]] = {}
         # Cross-module nominal types; empty outside a module graph.
         self._program_type_table: Mapping[DeclKey, Type] = (
             {} if program_type_table is None else program_type_table
@@ -1951,6 +1954,18 @@ class TypeEnvironment:
     def member_signature(self, member: TraitMember) -> FunctionSignature:
         """Return the signature of a trait member: its scheme over the trait's parameters."""
         return self._function_signatures_by_node_id[member.decl_node_id]
+
+    def receiver_method(
+        self, member: TraitMember, build: Callable[[FunctionSignature], MethodDef]
+    ) -> MethodDef:
+        """Return the method *build* derives from *member*'s signature, built once per signature."""
+        signature = self.member_signature(member)
+        cached = self._receiver_methods.get(member.decl_node_id)
+        if cached is not None and cached[0] is signature:
+            return cached[1]
+        method = build(signature)
+        self._receiver_methods[member.decl_node_id] = (signature, method)
+        return method
 
     # --- Binding type table ---
 

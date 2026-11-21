@@ -6230,13 +6230,14 @@ class _Checker:
     def _trait_methods_named(self, name: str) -> tuple[MethodDef, ...]:
         """Return every method named *name* of a current trait: derived and self-members alike."""
         table = self._env.type_table
+        traits = table.traits_by_id()
         methods: list[MethodDef] = []
-        for trait in table.current_traits():
-            methods.extend(table.derived_methods(trait.decl_node_id, name))
+        for trait_id in table.trait_methods_named(name):
+            trait = traits[trait_id]
+            methods.extend(table.derived_methods(trait_id, name))
             methods.extend(
                 trait_receiver_method(self._env, trait, member)
-                for member in trait.members
-                if member.has_self and member.name == name
+                for member in trait.self_members(name)
             )
         return tuple(methods)
 

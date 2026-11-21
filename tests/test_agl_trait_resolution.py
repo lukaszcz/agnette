@@ -337,7 +337,10 @@ class TestBuiltinIdentity:
         assert table.traits_by_id()[reserved].builtin is kind
         assert table.builtin_trait_kind(goal) is kind
         assert sum(trait.builtin is kind for trait in table.traits()) == 1
-        assert table.traits_by_id()[reserved] in table.current_traits()
+        assert (
+            table.trait_named(table.traits_by_id()[reserved].declaration_key)
+            is table.traits_by_id()[reserved]
+        )
 
     def test_the_reserved_defs_carry_the_contract_supertraits_without_std(self) -> None:
         table = create_seeded_type_table()
