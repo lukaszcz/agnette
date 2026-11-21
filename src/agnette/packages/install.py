@@ -391,10 +391,7 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
             _commit_activation(store, state.index)
             published = None
             # Last, so a recorded digest never describes a tree not yet published.
-            fs.write_text_atomic(
-                store.source_manifest_digest_path(package.manifest.name, package.manifest.version),
-                hashlib.sha256(manifest_bytes).hexdigest(),
-            )
+            _write_source_manifest_digest(store, package.manifest, manifest_bytes)
             _cleanup_previous_refreshes(destination.parent)
             return installed
         except (
@@ -559,6 +556,14 @@ def _uninstall_inactive_version(store: PackageStore, name: str, version: semver.
     except OSError as exc:
         raise PackageInstallError(f"cannot remove package {name!r}: {exc}") from exc
     _finish_uninstall(store, name, tombstone, version=version)
+
+
+def _write_source_manifest_digest(
+    store: PackageStore, manifest: PackageManifest, manifest_bytes: bytes
+) -> None:
+    path = store.source_manifest_digest_path(manifest.name, manifest.version)
+    fs.mkdir(path.parent)
+    fs.write_text_atomic(path, hashlib.sha256(manifest_bytes).hexdigest())
 
 
 def _validated_directory_package(source: Path, *, manifest_text: str | None = None) -> PackageInfo:
@@ -790,6 +795,14 @@ def _install_directory(
                 ) from exc
             fs.mkdir(destination.parent)
             fs.copy_tree(root, destination)
+
+    if package.manifest.name == "std" and not dry_run.enabled():
+        try:
+            _write_source_manifest_digest(
+                state.store, package.manifest, (root / MANIFEST_NAME).read_bytes()
+            )
+        except (OSError, ValueError) as exc:
+            raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
 
     # Dependents see what a package actually ships: the published store tree,
     # which carries only its distribution. An editable package is its own live

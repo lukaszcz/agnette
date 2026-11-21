@@ -25,6 +25,7 @@ import agnette.packages.model as package_model
 import agnette.stdlib_locator as stdlib_locator
 from agnette.agm.cli_support.args import PkgInstallArgs
 from agnette.config.context import ConfigContext
+from agnette.config.module_roots import select_stdlib_root
 from agnette.core import dry_run
 from agnette.packages.activation import (
     ActivationIndex,
@@ -750,6 +751,27 @@ def test_uninstall_refuses_the_managed_standard_library(tmp_path: Path) -> None:
 
     assert installed.root.is_dir()
     assert "std" in load_activation_index(global_store(home=home, env={})).packages
+
+
+def test_install_shipped_standard_library_selects_store_copy(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+
+    installed = install_directory(_stdlib_source(), home=home, env={})
+
+    assert select_stdlib_root(home=home, env={}).root == installed.root
+
+
+def test_install_shipped_standard_library_rolls_back_if_digest_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object) -> None:
+        raise OSError("write failed")
+
+    monkeypatch.setattr(package_install, "_write_source_manifest_digest", fail)
+    home = tmp_path / "home"
+    with pytest.raises(PackageInstallError):
+        install_directory(_stdlib_source(), home=home, env={})
+    assert not _store_root(home, "std", AGM_VERSION).exists()
 
 
 def test_install_refuses_an_unmanaged_standard_library_source(tmp_path: Path) -> None:
