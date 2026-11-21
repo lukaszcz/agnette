@@ -71,6 +71,42 @@ class TestGuardIsAuthoritative:
         assert result.error.fields["limit"] == 300
 
 
+_MEMBER_PRELUDE = """
+trait Walk[A]
+  def walk(self, n: int) -> int
+  def walk-by-default(self, n: int, extra: int = 0) -> int
+
+instance Walk[int]
+  def walk(self, n) = if n == 0 => 0 else => n + self.walk(n - 1)
+  def walk-by-default(self, n, extra) =
+    if n == 0 => 0 else => n + self.walk-by-default(n - 1)
+"""
+
+
+class TestTraitMemberCallDepth:
+    """A trait-member call is one activation, however it reaches the member's slot."""
+
+    @pytest.mark.parametrize("member", ["walk", "walk-by-default"])
+    def test_recursion_through_a_member_counts_one_activation_per_call(self, member: str) -> None:
+        source = f"{_MEMBER_PRELUDE}let out: int = 0.{member}(200)\nprint(out)\n"
+        driver = PipelineDriver(
+            resolve_agent_spec=None, default_call_depth_limit=300, get_sandbox_context=None
+        )
+        result = run_inline_code(driver, source)
+        assert result.ok, [d.message for d in result.diagnostics]
+        assert result.bindings["out"] == IntValue(20100)
+
+    @pytest.mark.parametrize("member", ["walk", "walk-by-default"])
+    def test_recursion_through_a_member_is_bounded(self, member: str) -> None:
+        source = f"{_MEMBER_PRELUDE}let out: int = 0.{member}(100000)\nprint(out)\n"
+        driver = PipelineDriver(
+            resolve_agent_spec=None, default_call_depth_limit=300, get_sandbox_context=None
+        )
+        result = run_inline_code(driver, source)
+        assert result.error is not None
+        assert result.error.type_name == "RecursionError"
+
+
 class TestPythonRecursionErrorBackstop:
     """When Python's (capped) limit is hit before the guard, it is still catchable.
 

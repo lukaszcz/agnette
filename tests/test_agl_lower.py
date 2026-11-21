@@ -139,6 +139,7 @@ from tests.agl.ir_harness import (
     call_node,
     call_operand,
     compile_checked_module,
+    ir_nodes,
     lower_compiled_module,
 )
 from tests.agl.module_graph import resolve_and_check_inline_entry
@@ -2150,6 +2151,67 @@ let add = make(10).add
         receiver = descriptor.impl.body.arguments[0]
         assert isinstance(receiver, IrLoad)
         assert receiver.symbol == receiver_bind.symbol
+
+
+class TestTraitMemberCallLowering:
+    """A trait-member call reaches its dispatcher only when the call needs a default."""
+
+    _SOURCE = """\
+trait Pad[A]
+  def pad(self, width: int = 4) -> text
+
+instance Pad[int]
+  def pad(self, width) = "%{self}:%{width}"
+
+def generic[A]{Pad[A]}(x: A) -> text = USE
+
+program def main() -> unit =
+  let t = Pad::[int](pad = fn(x: int, width: int) => "%{x}:%{width}")
+  MAIN
+"""
+
+    @staticmethod
+    def _dispatcher_calls(generic: str, main: str) -> list[IrDirectCall]:
+        source = TestTraitMemberCallLowering._SOURCE.replace("USE", generic).replace("MAIN", main)
+        program = _lower(source)
+        entry = program.entry_module
+        roots: list[object] = [program.modules[entry].initializers]
+        roots += [f.impl for f in program.functions.values() if f.module_id == entry]
+        return [
+            node
+            for root in roots
+            for node in ir_nodes(root)
+            if isinstance(node, IrDirectCall) and program.functions[node.function_id].is_dispatcher
+        ]
+
+    @pytest.mark.parametrize(
+        ("generic", "main"),
+        [
+            ("x.pad(8)", "print(t.pad(2, 8))"),
+            ("x.pad(8)", "print(2.pad(8))"),
+            ("x.pad(8)", "print(pad(2, 8))"),
+            ("x.pad(8)", "print(t.pad(?, 8)(2))"),
+            ("x.pad(8)", "print(t.pad(2, ?)(8))"),
+            ("x.pad(8)", "let b = t.pad\n  print(b(2, 8))"),
+            ("x.pad(8)", "let f = pad::[int]\n  print(f(2, 8))"),
+        ],
+    )
+    def test_full_argument_call_has_no_dispatcher_hop(self, generic: str, main: str) -> None:
+        assert self._dispatcher_calls(generic, main) == []
+
+    @pytest.mark.parametrize(
+        ("generic", "main"),
+        [
+            ("x.pad()", "print(t.pad(2, 8))"),
+            ("x.pad(8)", "print(t.pad(2))"),
+            ("x.pad(8)", "print(2.pad())"),
+            ("x.pad(8)", "print(pad(2))"),
+        ],
+    )
+    def test_call_needing_a_default_goes_through_the_dispatcher(
+        self, generic: str, main: str
+    ) -> None:
+        assert len(self._dispatcher_calls(generic, main)) == 1
 
 
 class TestHostMethodLowering:

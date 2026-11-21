@@ -311,7 +311,11 @@ FunctionImpl = IrFunctionBody | ExternFunctionBody
 
 @dataclass(frozen=True, slots=True)
 class FunctionDescriptor:
-    """Descriptor for any callable — ordinary function or extern def."""
+    """Descriptor for any callable — ordinary function or extern def.
+
+    ``is_dispatcher`` marks a trait member's dispatcher, whose frame is never a reported
+    error or trace location and does not count toward the call depth.
+    """
 
     function_id: FunctionId
     function_symbol: SymbolId
@@ -321,6 +325,7 @@ class FunctionDescriptor:
     param_labels: tuple[str, ...] = ()
     result_label: str = "?"
     is_synthetic_main: bool = False
+    is_dispatcher: bool = False
 
 
 # ---------------------------------------------------------------------------

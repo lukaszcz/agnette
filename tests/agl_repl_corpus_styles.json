@@ -2359,6 +2359,7 @@
   "docs/agl/reference/functions.md:815": "eca17476d8a1ffe6a48c829628c35142d24e88caeecbffd2226d8ca4af9fbe65",
   "docs/agl/reference/functions.md:837": "e57aecbdf5277823bd2751009940a25f8440e6f6f1e43eb892841a54d9b611e3",
   "docs/agl/reference/functions.md:878": "40432c2d0d14a54fbdfebaddaf8ca895e4f947611505270d8c5d904cdfe57cf7",
-  "docs/agl/reference/functions.md:919": "02e62600685d2d644a661ec807235f3ae0a0835f1f7df469af40ac5a7fe89245",
-  "docs/agl/reference/functions.md:933": "f87562db9483e3bcab59a6456173991e956f43e3cf7e5dbe4994bbe3493f6c2e"
+  "docs/agl/reference/functions.md:920": "02e62600685d2d644a661ec807235f3ae0a0835f1f7df469af40ac5a7fe89245",
+  "docs/agl/reference/functions.md:934": "f87562db9483e3bcab59a6456173991e956f43e3cf7e5dbe4994bbe3493f6c2e",
+  "tests/agl/programs/errors/trait_member_call_sites.agl": "befd7cdd05b76ab6c5a543f385e825118e8001e9cd18630c919d890cd1046839"
 }

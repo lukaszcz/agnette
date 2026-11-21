@@ -913,7 +913,8 @@ Functions may call themselves and each other without restriction at the
 language level. The host enforces a **call-depth limit** on active function
 calls, mutual recursion included, with a portable default of 256; the host
 may select a different limit before execution, and the program cannot change
-it. Exceeding it raises the catchable `RecursionError`
+it. A trait-member call is an activation only of the member's
+implementation. Exceeding it raises the catchable `RecursionError`
 ([Exceptions](exceptions.md#recursionerror)):
 
 ```agl

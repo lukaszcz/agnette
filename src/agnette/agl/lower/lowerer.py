@@ -750,6 +750,7 @@ class _Lowerer:
         stable_ids: bool = False,
     ) -> None:
         self._checked = checked
+        self._member_slot_table: dict[int, tuple[NominalId, str]] | None = None
         self._link = link
         seed = checked.resolved.program.node_id << 32
         self._allocation = (
@@ -1569,6 +1570,7 @@ class _Lowerer:
         param_labels: tuple[str, ...],
         result_label: str,
         is_synthetic_main: bool = False,
+        is_dispatcher: bool = False,
     ) -> None:
         """Publish *fn_id*'s descriptor for declaration *declaration_id*, evidence first."""
         self._link.functions[fn_id] = FunctionDescriptor(
@@ -1583,6 +1585,7 @@ class _Lowerer:
             param_labels=param_labels,
             result_label=result_label,
             is_synthetic_main=is_synthetic_main,
+            is_dispatcher=is_dispatcher,
         )
 
     def _lower_trait_dispatchers(self, trait: TraitDef) -> IrExpr | None:
@@ -1612,16 +1615,12 @@ class _Lowerer:
                     member, fn_id
                 )
             loc = self._loc(member.span)
-            implementation = IrField(
-                location=loc,
-                value=IrLoad(location=loc, symbol=evidence_env[0]),
-                nominal=nominal,
-                field=member.name,
-            )
-            body = IrIndirectCall(
-                location=loc,
-                callee=implementation,
-                arguments=tuple(
+            body = self._lower_slot_call(
+                loc,
+                IrLoad(location=loc, symbol=evidence_env[0]),
+                nominal,
+                member.name,
+                tuple(
                     IrLoad(location=loc, symbol=symbol)
                     for symbol in (
                         *(sym for entry, sym in evidence_env.items() if entry != 0),
@@ -1637,6 +1636,7 @@ class _Lowerer:
                 body,
                 param_labels=param_labels,
                 result_label=result_label,
+                is_dispatcher=True,
             )
             binds.append(
                 IrBind(
@@ -2996,7 +2996,7 @@ class _Lowerer:
             node_id,
             span,
             lambda loads: self._lower_direct_call_with_args(
-                function_id=self._link.fn_node_to_id[ref.decl_node_id],
+                declaration=ref.decl_node_id,
                 span=span,
                 arguments=loads,
                 evidence_node=node_id,
@@ -3639,22 +3639,62 @@ class _Lowerer:
     def _lower_direct_call_with_args(
         self,
         *,
-        function_id: FunctionId,
+        declaration: int,
         span: SourceSpan,
         arguments: tuple[IrExpr | UseDefault, ...],
         evidence_node: int,
         trait_value: IrExpr | None = None,
-    ) -> IrDirectCall:
-        """Build a direct call led by the evidence recorded at *evidence_node*.
+    ) -> IrExpr:
+        """Build a call of the function *declaration*, led by the evidence at *evidence_node*.
 
-        A trait member's dispatcher takes its *trait_value* as the evidence ahead of those.
+        A trait member's dispatcher takes its *trait_value* as the evidence ahead of those, if
+        the recorded evidence does not lead with it. A call of a member that supplies every
+        argument calls the member's slot of that trait value directly; one that omits an
+        argument calls the dispatcher, which resolves the defaults.
         """
-        leading = () if trait_value is None else (trait_value,)
-        return IrDirectCall(
-            location=self._loc(span),
-            function_id=function_id,
-            arguments=(*leading, *self._evidence_operands(evidence_node, span), *arguments),
+        location = self._loc(span)
+        leading: tuple[IrExpr, ...] = () if trait_value is None else (trait_value,)
+        evidence = (*leading, *self._evidence_operands(evidence_node, span))
+        slot = self._member_slots().get(declaration)
+        if slot is None or any(isinstance(argument, UseDefault) for argument in arguments):
+            return IrDirectCall(
+                location=location,
+                function_id=self._link.fn_node_to_id[declaration],
+                arguments=(*evidence, *arguments),
+            )
+        supplied = tuple(argument for argument in arguments if not isinstance(argument, UseDefault))
+        nominal, name = slot
+        return self._lower_slot_call(
+            location, evidence[0], nominal, name, (*evidence[1:], *supplied)
         )
+
+    @staticmethod
+    def _lower_slot_call(
+        location: Location,
+        trait_value: IrExpr,
+        nominal: NominalId,
+        member: str,
+        arguments: tuple[IrExpr, ...],
+    ) -> IrIndirectCall:
+        """Build the call of *member*'s implementation slot of *trait_value*.
+
+        *arguments* are the member's own evidence, then its arguments.
+        """
+        return IrIndirectCall(
+            location=location,
+            callee=IrField(location=location, value=trait_value, nominal=nominal, field=member),
+            arguments=arguments,
+        )
+
+    def _member_slots(self) -> Mapping[int, tuple[NominalId, str]]:
+        """Each trait member's declaration id mapped to its trait and name."""
+        if self._member_slot_table is None:
+            self._member_slot_table = {
+                member.decl_node_id: (NominalId(trait.decl_node_id), member.name)
+                for trait in self._checked.type_env.type_table.traits()
+                for member in trait.members
+            }
+        return self._member_slot_table
 
     def _lower_method_call_node(
         self,
@@ -3664,15 +3704,14 @@ class _Lowerer:
         *,
         evidence_node: int,
         span: SourceSpan,
-    ) -> IrDirectCall:
-        """Build the direct call of a user *method* or trait member on *receiver*.
+    ) -> IrExpr:
+        """Build the call of a user *method* or trait member on *receiver*.
 
-        A method takes its receiver as the first argument. A trait member's dispatcher takes
-        the trait value, projected from *receiver* to the member's trait, as leading evidence
-        instead.
+        A method takes its receiver as the first argument. A trait member takes the trait
+        value, projected from *receiver* to the member's trait, as leading evidence instead.
         """
         return self._lower_direct_call_with_args(
-            function_id=self._link.fn_node_to_id[method.decl_node_id],
+            declaration=method.decl_node_id,
             span=span,
             arguments=arguments if method.is_trait_member else (receiver, *arguments),
             evidence_node=evidence_node,
@@ -3690,7 +3729,6 @@ class _Lowerer:
         span: "SourceSpan",
     ) -> IrExpr:
         """Lower a direct call to a named user function."""
-        fn_id = self._link.fn_node_to_id[callee_ref.decl_node_id]
         binding = self._checked.argument_bindings.function_calls[call_node.node_id]
         return self._lower_bound_call(
             call_node,
@@ -3698,7 +3736,7 @@ class _Lowerer:
             span,
             evidence_node=call_node.node_id,
             build=lambda lowered: self._lower_direct_call_with_args(
-                function_id=fn_id,
+                declaration=callee_ref.decl_node_id,
                 span=span,
                 arguments=self._bound_arguments(call_node, binding, lowered),
                 evidence_node=call_node.node_id,
@@ -4161,7 +4199,7 @@ class _Lowerer:
             )
         callee_ref = cast(BindingRef, self._checked.binding_for(call_node.callee.node_id))
         return self._lower_direct_call_with_args(
-            function_id=self._link.fn_node_to_id[callee_ref.decl_node_id],
+            declaration=callee_ref.decl_node_id,
             span=span,
             arguments=arguments,
             evidence_node=call_node.node_id,

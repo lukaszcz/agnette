@@ -1,0 +1,193 @@
+{
+  "scenarios": [
+    {
+      "name": "std_member_on_a_trait_value_called_with_every_argument_reports_the_call",
+      "params": {
+        "mode": "std-full"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 27,
+          "source_contains": "<code>"
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 27
+          }
+        ]
+      }
+    },
+    {
+      "name": "std_member_on_a_trait_value_needing_a_default_reports_the_call",
+      "params": {
+        "mode": "std-default"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 28,
+          "source_contains": "<code>"
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 28
+          }
+        ]
+      }
+    },
+    {
+      "name": "std_self_member_called_with_every_argument_reports_the_call",
+      "params": {
+        "mode": "std-self-full"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 29,
+          "source_contains": "<code>"
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 29
+          }
+        ]
+      }
+    },
+    {
+      "name": "std_self_member_needing_a_default_reports_the_call",
+      "params": {
+        "mode": "std-self-default"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 30,
+          "source_contains": "<code>"
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 30
+          }
+        ]
+      }
+    },
+    {
+      "name": "std_member_reached_as_a_value_reports_the_occurrence",
+      "params": {
+        "mode": "std-value"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 20,
+          "source_contains": "<code>"
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 20
+          }
+        ]
+      }
+    },
+    {
+      "name": "user_member_on_a_trait_value_reports_its_body_with_every_argument",
+      "params": {
+        "mode": "user-full"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 25,
+          "source_contains": "<code>"
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 25
+          }
+        ]
+      }
+    },
+    {
+      "name": "user_member_on_a_trait_value_reports_its_body_needing_a_default",
+      "params": {
+        "mode": "user-default"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 25,
+          "source_contains": "<code>"
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 25
+          }
+        ]
+      }
+    },
+    {
+      "name": "user_self_member_reports_its_body_with_every_argument",
+      "params": {
+        "mode": "user-self-full"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 17,
+          "source_contains": "<code>"
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 17
+          }
+        ]
+      }
+    },
+    {
+      "name": "user_self_member_reports_its_body_needing_a_default",
+      "params": {
+        "mode": "user-self-default"
+      },
+      "expect": {
+        "raises": {
+          "type": "RangeError",
+          "line": 17,
+          "source_contains": "<code>"
+        },
+        "trace": [
+          {
+            "pid": "${root}",
+            "kind": "exception",
+            "line": 17
+          }
+        ]
+      }
+    },
+    {
+      "name": "unused",
+      "params": {
+        "mode": "x"
+      },
+      "expect": {
+        "stdout": "done\n"
+      }
+    }
+  ]
+}

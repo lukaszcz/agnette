@@ -1,0 +1,36 @@
+# An error raised by a trait member's implementation is reported at the innermost user-code frame:
+# inside a user implementation's body, and at the user's call for a standard-library implementation
+# -- whether the call supplies every argument, needs a default, or reaches the member as a value.
+trait Pow[A]
+  def power(self, n: int = -1) -> int
+
+instance def pow-std: Pow[int] = Pow(power = int::pow)
+
+record Boxed
+  n: int
+
+trait Check[A]
+  def check(self, n: int = -1) -> int
+
+instance Check[Boxed]
+  def check(self, n) =
+    raise RangeError(message = "negative")
+
+def through-value[A]{Pow[A]}(x: A) -> int =
+  let f = power::[A]
+  f(x, -1)
+
+program def main(mode: text) -> unit =
+  let std = Pow::[int](power = int::pow)
+  let user = Check::[Boxed](check = fn(b: Boxed, n: int) => raise RangeError(message = "negative"))
+  if
+    | mode == "std-full" => print(std.power(2, -1))
+    | mode == "std-default" => print(std.power(2))
+    | mode == "std-self-full" => print(2.power(-1))
+    | mode == "std-self-default" => print(2.power())
+    | mode == "std-value" => print(through-value(2))
+    | mode == "user-full" => print(user.check(Boxed(n = 1), -1))
+    | mode == "user-default" => print(user.check(Boxed(n = 1)))
+    | mode == "user-self-full" => print(Boxed(n = 1).check(-1))
+    | mode == "user-self-default" => print(Boxed(n = 1).check())
+    | else => print("done")

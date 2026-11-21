@@ -453,7 +453,7 @@ class IrInterpreter:
         self._synthetic_main_frame: Frame | None = None
         self._call_depth: int = 0
         self._current_module: ModuleId = program.entry_module
-        self._call_sites: list[tuple[ModuleId, Location | None]] = []
+        self._call_sites: list[tuple[ModuleId, Location | None, bool]] = []
         self._trace: TraceStore = trace if trace is not None else noop_trace()
         self._echo_agent_output = echo_agent_output
         self._max_call_depth: int = max_call_depth
@@ -896,7 +896,9 @@ class IrInterpreter:
         val = slot.value if isinstance(slot, Cell) else slot
         return cast(IrClosureValue, val)
 
-    def _enter_call(self, module_id: ModuleId, location: Location | None) -> ModuleId:
+    def _enter_call(
+        self, module_id: ModuleId, location: Location | None, *, dispatcher: bool = False
+    ) -> ModuleId:
         """Push *location* as this call's site and switch to *module_id*.
 
         Pairs with :meth:`_exit_call`, which callers invoke with this
@@ -906,12 +908,19 @@ class IrInterpreter:
         the same ``_current_module``/``_call_sites`` state its callee's body
         would (:meth:`_user_site`). *location* is this call's own
         site (in the caller's module, or ``None`` for a companion callback
-        with no AgL call site of its own).
+        with no AgL call site of its own). A call made from inside a trait member's
+        dispatcher has no site of its own: it stands for the call that entered the
+        dispatcher. *dispatcher* marks the callee as such a dispatcher.
         """
-        self._call_sites.append((self._current_module, location))
+        site = None if self._in_dispatcher() else location
+        self._call_sites.append((self._current_module, site, dispatcher))
         previous_module = self._current_module
         self._current_module = module_id
         return previous_module
+
+    def _in_dispatcher(self) -> bool:
+        """Whether the innermost active call is a trait member's dispatcher."""
+        return bool(self._call_sites) and self._call_sites[-1][2]
 
     def _exit_call(self, previous_module: ModuleId) -> None:
         """Undo the matching :meth:`_enter_call`: restore its module, pop its call site."""
@@ -941,14 +950,15 @@ class IrInterpreter:
             call_frame[param.symbol] = val
 
         self._frames.append(call_frame)
-        self._call_depth += 1
+        counted = not desc.is_dispatcher
+        self._call_depth += counted
         try:
             try:
                 result = self._eval(body)
             except _ReturnSignal as signal:
                 result = signal.value
         finally:
-            self._call_depth -= 1
+            self._call_depth -= counted
             if retain_frame:
                 self._synthetic_main_frame = call_frame
             self._frames.pop()
@@ -1011,8 +1021,12 @@ class IrInterpreter:
                 return handler
         return None
 
-    def _check_call_depth(self) -> None:
-        if self._call_depth >= self._max_call_depth:
+    def _check_call_depth(self, desc: "FunctionDescriptor") -> None:
+        """Raise ``RecursionError`` if entering *desc* would exceed the call depth.
+
+        A dispatcher is not an activation: ``max_call_depth`` counts user functions.
+        """
+        if not desc.is_dispatcher and self._call_depth >= self._max_call_depth:
             raise self._recursion_error()
 
     def _eval_expr_in_frame(self, expr: IrExpr, frame: Frame) -> Value:
@@ -1140,8 +1154,10 @@ class IrInterpreter:
                     desc.module_id, extern, args, location=active_call_location()
                 )
             case IrFunctionBody(body=body):
-                self._check_call_depth()
-                previous_module = self._enter_call(desc.module_id, active_call_location())
+                self._check_call_depth(desc)
+                previous_module = self._enter_call(
+                    desc.module_id, active_call_location(), dispatcher=desc.is_dispatcher
+                )
                 try:
                     return self._bind_and_invoke(desc, body, function, list(args))
                 finally:
@@ -1160,17 +1176,23 @@ class IrInterpreter:
         location, a trace record's span -- is the innermost frame that is not
         standard-library code: *location* itself (in the current module) when
         it is user code, else the nearest enclosing call site outside ``std``
-        (other modules and packages are user code). When the whole active
-        chain is standard-library code, *location* is returned unchanged. The
-        module is ``None`` exactly when the span is ``None``.
+        (other modules and packages are user code). A trait member's dispatcher
+        is never that frame: code in it, and a call it makes, stand for the call
+        that entered it. When the whole active chain is standard-library code,
+        *location* is returned unchanged. The module is ``None`` exactly when
+        the span is ``None``.
         """
-        if location is not None and not self._in_standard_library(location):
+        if (
+            location is not None
+            and not self._in_standard_library(location)
+            and not self._in_dispatcher()
+        ):
             return location, self._current_module
         unchanged = (location, self._current_module if location is not None else None)
         return next(
             (
                 (site, owner_module)
-                for owner_module, site in reversed(self._call_sites)
+                for owner_module, site, _ in reversed(self._call_sites)
                 if site is not None and not self._in_standard_library(site)
             ),
             unchanged,
@@ -1232,7 +1254,7 @@ class IrInterpreter:
         bound_values = self._resolve_call_arguments(
             desc, arguments, eval_arg, dict(closure_val.captures), location
         )
-        previous_module = self._enter_call(desc.module_id, location)
+        previous_module = self._enter_call(desc.module_id, location, dispatcher=desc.is_dispatcher)
         try:
             return self._bind_and_invoke(
                 desc, body, closure_val, bound_values, retain_frame=retain_frame
@@ -1271,7 +1293,7 @@ class IrInterpreter:
                     desc.module_id, extern, extern_bound_values, location=location
                 )
             case IrFunctionBody(body=body):
-                self._check_call_depth()
+                self._check_call_depth(desc)
                 closure_val = self._get_closure_for(fn_id)
                 return self._resolve_defaults_and_invoke(
                     desc,
@@ -1319,7 +1341,7 @@ class IrInterpreter:
                     desc.module_id, extern, extern_bound_values, location=location
                 )
             case IrFunctionBody(body=body):
-                self._check_call_depth()
+                self._check_call_depth(desc)
                 return self._resolve_defaults_and_invoke(
                     desc,
                     body,
@@ -1362,7 +1384,7 @@ class IrInterpreter:
         desc, impl = self._program_entry(symbol)
         location = impl.body.location
         try:
-            self._check_call_depth()
+            self._check_call_depth(desc)
             closure_val = self._get_closure_for(desc.function_id)
             return self._resolve_defaults_and_invoke(
                 desc,
@@ -2014,8 +2036,12 @@ class IrInterpreter:
                 case _ as unreachable:  # pragma: no cover
                     assert_never(unreachable)
         except AglRaise as exc:
-            if exc.span is None or (
-                self._in_standard_library(exc.span) and not self._in_standard_library(node.location)
+            if not self._in_dispatcher() and (
+                exc.span is None
+                or (
+                    self._in_standard_library(exc.span)
+                    and not self._in_standard_library(node.location)
+                )
             ):
                 exc.span = node.location
             raise
