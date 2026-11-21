@@ -686,6 +686,62 @@ def test_an_interrupt_as_pi_starts_releases_its_child_and_pipes_at_once(
     assert_exited(pids[0])
 
 
+def test_interrupted_start_does_not_wait_for_inherited_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = RpcStub(tmp_path, monkeypatch)
+    ready = tmp_path / "ready"
+    release = tmp_path / "release"
+    pi = stub.root / "pi"
+    descendant = (
+        "import pathlib, time; "
+        f"ready = pathlib.Path({str(ready)!r}); release = pathlib.Path({str(release)!r}); "
+        "ready.touch(); "
+        "exec('while not release.exists():\\n time.sleep(0.01)')"
+    )
+    pi.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {descendant!r}], start_new_session=True)\n"
+        "time.sleep(30)\n"
+    )
+    done = threading.Event()
+    timed_out: list[bool] = []
+
+    def release_descendant() -> None:
+        if not done.wait(10):
+            timed_out.append(True)
+        release.touch()
+
+    thread = threading.Thread(target=release_descendant)
+    thread.start()
+    sent: list[bool] = []
+
+    def started(code: object, offset: int, result: object) -> None:
+        if not sent:
+            sent.append(True)
+            deadline = monotonic() + 5
+            while not ready.exists() and monotonic() < deadline:
+                sleep(0.01)
+            assert ready.exists()
+            signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+
+    try:
+        with (
+            signal_handler(signal.SIGINT, _interrupt),
+            monitoring(
+                subprocess.Popen.__init__.__code__, {sys.monitoring.events.PY_RETURN: started}
+            ),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            open_backend()
+    finally:
+        done.set()
+        thread.join()
+
+    assert not timed_out
+
+
 def test_an_interrupt_as_a_session_closes_still_closes_every_pipe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -847,6 +847,9 @@ def _release(child: _RpcChild) -> None:
     try:
         if child.prepared is not None:
             child.prepared.close()
+        if child.stderr_stream is not None:
+            # Startup may have been interrupted before configuring the pipes.
+            os.set_blocking(child.stderr_stream.fileno(), False)
         _drain_stderr(child)
     finally:
         _close_pipes(child)
