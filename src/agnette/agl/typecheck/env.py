@@ -372,6 +372,12 @@ class ConstructorSignature(_Record):
     ``type_params``     — type-parameter names for instantiation.
     ``constraints``     — obligations the constructed value carries over
                           ``type_params`` (a trait's supertraits).
+
+    A signature recorded for an occurrence (``CheckedModule.constructor_signatures``) is
+    what the occurrence was checked against: ``field_templates``, ``result_template`` and
+    ``constraints`` are over the occurrence's type arguments, and a polymorphic member's
+    template and scheme are over the type parameters its argument was checked with, renamed
+    apart from those in scope.
     """
 
     field_names: tuple[str, ...]
@@ -391,6 +397,27 @@ class ConstructorSignature(_Record):
     def scheme_of(self, name: str) -> MemberScheme | None:
         """The scheme of field *name*, ``None`` for a monomorphic one."""
         return self.field_schemes[self.field_names.index(name)]
+
+    def types(self) -> Iterator[Type]:
+        """The types :meth:`mapped` rewrites: fields, result and constraint traits."""
+        yield from self.field_templates
+        yield self.result_template
+        for spec in self.constraints:
+            yield spec.trait
+
+    def mapped(self, rewrite: Callable[[Type], Type]) -> ConstructorSignature:
+        """This signature with *rewrite*, a type-preserving map, applied to :meth:`types`."""
+        return replace(
+            self,
+            field_templates=tuple(rewrite(typ) for typ in self.field_templates),
+            result_template=cast(
+                RecordType | ExceptionType | TraitType, rewrite(self.result_template)
+            ),
+            constraints=tuple(
+                ConstraintSpec(cast(TraitType, rewrite(spec.trait)), spec.name)
+                for spec in self.constraints
+            ),
+        )
 
 
 class OwnerMember(NamedTuple):
@@ -593,6 +620,12 @@ class CheckedModule(_Record):
         (``unit``/``text``); ``copy``/``shallow_copy`` publish the same type
         here as their checked result in ``node_types``, so either source works
         for them.
+    ``constructor_signatures``
+        Maps each constructor occurrence's node id → the ``ConstructorSignature`` the checker
+        checked it against, instantiated at the occurrence: a named or partial constructor
+        call (the call's id), a constructor used as a function value (the reference's id) and
+        a record update (its id). Lowering reads field names, types and member schemes here
+        instead of re-deriving them.
     ``published_binding_types``
         This module's exported static ``let``/``var`` binding types, keyed by
         declaration node id (see ``syntax.nodes.static_binding_node_id``). Lets
@@ -634,6 +667,7 @@ class CheckedModule(_Record):
     pattern_constructor_owners: dict[int, NominalId] = field(default_factory=dict)
     method_selections: dict[int, MethodDef] = field(default_factory=dict)
     explicit_builtin_targets: dict[int, Type] = field(default_factory=dict)
+    constructor_signatures: dict[int, ConstructorSignature] = field(default_factory=dict)
     program_config_targets: dict[int, HostParamKey] = field(default_factory=dict)
     evidence: dict[int, tuple[EvidenceTerm, ...]] = field(default_factory=dict)
     member_evidence_bases: dict[int, int] = field(default_factory=dict)
@@ -717,6 +751,7 @@ def assert_checked_output_closed(
     cast_specs: Mapping[int, CastSpec],
     argument_bindings: ArgumentBindings,
     explicit_builtin_targets: Mapping[int, Type],
+    constructor_signatures: Mapping[int, ConstructorSignature],
     owner: str,
 ) -> None:
     """Assert that all type-bearing checked metadata is concrete or rigid.
@@ -751,6 +786,7 @@ def assert_checked_output_closed(
                 for param_type in param_types
             ),
             *explicit_builtin_targets.values(),
+            *(typ for signature in constructor_signatures.values() for typ in signature.types()),
         ),
         owner=owner,
     )
@@ -765,6 +801,7 @@ def _assert_checked_module_annotations_closed(checked: CheckedModule) -> None:
         cast_specs=checked.cast_specs,
         argument_bindings=checked.argument_bindings,
         explicit_builtin_targets=checked.explicit_builtin_targets,
+        constructor_signatures=checked.constructor_signatures,
         owner=f"checked module {checked.module_id.path_str()}",
     )
 
@@ -1060,6 +1097,7 @@ class CheckedModuleImage(_Record):
     pattern_constructor_owners: dict[int, NominalId]
     method_selections: dict[int, MethodDef]
     explicit_builtin_targets: dict[int, Type]
+    constructor_signatures: dict[int, ConstructorSignature]
     program_config_targets: dict[int, HostParamKey]
     evidence: dict[int, tuple[EvidenceTerm, ...]]
     member_evidence_bases: dict[int, int]

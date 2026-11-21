@@ -64,6 +64,7 @@ def label[A]{Namer[A]}(x: A) -> text = name(x)
 def labels() -> text = label([1]) ++ label::{named-text}("q") ++ tag(5) ++ pick(5, "z")
 def decode[T]{Decodable[T]}(s: text) -> T = s as T
 def decoded() -> array[int] = decode::[array[int]]("[1]")
+def made() -> Namer[int] = Namer(name = fn(x) => "n")
 """
 
 _KIT_ID = ModuleId.from_path("kit")
@@ -112,6 +113,7 @@ def test_the_fixture_exercises_every_trait_table(compiled: _Compiled) -> None:
     assert {type(term) for term in terms} == {GivenEv, ExplicitEv, InstanceEv, DecodableEv}
     assert any(isinstance(term, GivenEv) and term.path for term in terms)
     assert module.member_evidence_bases
+    assert module.constructor_signatures
 
 
 def test_the_checked_image_carries_the_trait_tables_through_the_disk_cache(
@@ -125,6 +127,7 @@ def test_the_checked_image_carries_the_trait_tables_through_the_disk_cache(
     assert restored.interface.instances == compiled.module.interface.instances
     assert restored.evidence == compiled.module.evidence
     assert restored.member_evidence_bases == compiled.module.member_evidence_bases
+    assert restored.constructor_signatures == compiled.module.constructor_signatures
     assert all(
         isinstance(term, EvidenceTerm) for terms in restored.evidence.values() for term in terms
     )
@@ -141,6 +144,7 @@ def test_a_rehydrated_module_answers_instance_and_trait_queries_as_the_original(
         assert module.image() == compiled.module.image()
         assert module.evidence == compiled.module.evidence
         assert module.member_evidence_bases == compiled.module.member_evidence_bases
+        assert module.constructor_signatures == compiled.module.constructor_signatures
         assert module.interface.traits == compiled.module.interface.traits
         assert table.instances() == original.instances()
         for trait in compiled.module.interface.traits:

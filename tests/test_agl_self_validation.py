@@ -468,6 +468,19 @@ def test_enabled_validation_rejects_a_re_registration_that_loses_a_field_default
         )
 
 
+def test_closed_output_covers_constructor_signatures() -> None:
+    """A leaked inference variable in a recorded constructor signature is caught."""
+    checked = resolve_and_check_inline_entry("record Box[T]\n  value: T\nBox(value = 1)\n")
+    (node_id, signature), *_ = checked.constructor_signatures.items()
+    leaked = replace(
+        checked,
+        constructor_signatures={node_id: replace(signature, field_templates=(InferenceVarType(),))},
+    )
+
+    with pytest.raises(AssertionError, match="inference variable leaked"):
+        assert_checked_module_closed(leaked)
+
+
 def test_closed_output_covers_explicit_builtin_targets() -> None:
     """A leaked inference variable in ``explicit_builtin_targets`` is caught like any sibling.
 

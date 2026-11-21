@@ -299,7 +299,6 @@ from agnette.agl.typecheck.env import (
     MemberScheme,
     PartialCallSpec,
 )
-from agnette.agl.typecheck.trait_members import constructor_fields
 from agnette.util.graph import toposort
 from agnette.util.text import normalize_newlines
 
@@ -2118,10 +2117,7 @@ class _Lowerer:
             # Record update → IrUpdateRecord
             # ----------------------------------------------------------
             case RecordUpdate(target=target_expr, updates=updates, span=span):
-                target_type = cast(
-                    "RecordType | ExceptionType", self._node_type(target_expr.node_id)
-                )
-                field_types = self._constructor_field_types(target_type)
+                field_types = self._constructor_field_types(node.node_id)
                 ir_updates = tuple(
                     (u.name, self.lower_coerced(u.value, field_types[u.name])) for u in updates
                 )
@@ -2911,7 +2907,7 @@ class _Lowerer:
             return IrMakeConstructor(
                 location=self._loc(span), nominal=NominalId(result_type.decl_id)
             )
-        member_names = tuple(self._constructor_field_types(result_type))
+        member_names = tuple(self._constructor_field_types(ref_node_id))
         return self._eta_expand(
             ref_node_id,
             span,
@@ -3867,7 +3863,7 @@ class _Lowerer:
         node_id = call_node.node_id
         typ = cast("RecordType | ExceptionType | TraitType", self._node_type(node_id))
         arg_exprs = self._checked.argument_bindings.constructor_calls[node_id]
-        fields = self._constructor_fields(typ)
+        fields = self._constructor_fields(node_id)
         member_of = {
             arg_exprs[name].node_id: scheme
             for name, (_field_type, scheme) in fields.items()
@@ -3996,18 +3992,27 @@ class _Lowerer:
             expr = expr.expr
         return expr
 
-    def _constructor_fields(
-        self, typ: RecordType | ExceptionType | TraitType
-    ) -> dict[str, tuple[Type, MemberScheme | None]]:
-        """Each field of *typ* by name: its type, and the scheme of a polymorphic trait member."""
-        return constructor_fields(self._checked.type_env, typ)
+    def _constructor_fields(self, node_id: int) -> dict[str, tuple[Type, MemberScheme | None]]:
+        """Each field of the constructor occurrence *node_id* by name, as the checker recorded it.
 
-    def _constructor_field_types(
-        self, typ: RecordType | ExceptionType | TraitType
-    ) -> dict[str, Type]:
+        A field is its type at the occurrence, and the scheme of a polymorphic trait member.
+        """
+        signature = self._checked.constructor_signatures[node_id]
+        return {
+            name: (field_type, scheme)
+            for name, field_type, scheme in zip(
+                signature.field_names,
+                signature.field_templates,
+                signature.field_schemes,
+                strict=True,
+            )
+        }
+
+    def _constructor_field_types(self, node_id: int) -> dict[str, Type]:
+        """The field types of the constructor occurrence *node_id* by name."""
         return {
             name: field_type
-            for name, (field_type, _scheme) in self._constructor_fields(typ).items()
+            for name, (field_type, _scheme) in self._constructor_fields(node_id).items()
         }
 
     def _lower_constructor_from_slots(
@@ -4196,7 +4201,7 @@ class _Lowerer:
     ) -> IrExpr:
         partial_type = cast(FunctionType, self._node_type(call_node.node_id))
         result_type = self._constructed_nominal(partial_type.result, call_node.callee.node_id)
-        field_types = self._constructor_field_types(result_type)
+        field_types = self._constructor_field_types(call_node.node_id)
         slots = self._partial_slot_loads(
             arguments=spec.arguments,
             target_types=tuple(field_types.values()),

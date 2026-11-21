@@ -269,6 +269,7 @@ from agnette.agl.typecheck.constructors import (
     applies_owner,
     constructed_template,
     constructor_signature_of,
+    constructor_signature_of_nominal,
     selected_constructor_signature,
 )
 from agnette.agl.typecheck.env import (
@@ -1360,6 +1361,9 @@ class _Checker:
         # Absent when the call has none. Populated by BuiltinCallChecker via
         # ``_record_explicit_builtin_target``.
         self._explicit_builtin_targets: dict[int, Type] = {}
+        # The signature each constructor occurrence was checked against, keyed by the
+        # occurrence's node id. Populated by ``_record_constructor_signature``.
+        self._constructor_signatures: dict[int, ConstructorSignature] = {}
         # Resolved '@config' targets, keyed by each entry's key expression
         # node id. Populated by ``_check_program_config``.
         self._program_config_targets: dict[int, HostParamKey] = {}
@@ -2527,6 +2531,10 @@ class _Checker:
                 }
                 for node_id, binding_type in final_binding_types.items():
                     self._env.set_binding_type(node_id, binding_type)
+                for node_id in region.added_side_table_keys.get("constructor_signatures", ()):
+                    self._constructor_signatures[node_id] = self._constructor_signatures[
+                        node_id
+                    ].mapped(region.engine.zonk)
                 if self_validation_enabled():
                     region.engine.assert_no_inference_vars(
                         (
@@ -3288,7 +3296,7 @@ class _Checker:
         *,
         subject: str,
         error_subject: str,
-    ) -> None:
+    ) -> tuple[Type, MemberScheme]:
         """Check the argument of a trait member with type parameters or constraints of its own.
 
         The argument must be a lambda or a declared-function reference, possibly applied to
@@ -3297,7 +3305,8 @@ class _Checker:
         in scope and from the free variables of the trait's arguments, and its constraints added
         to the givens; they must not leak into the trait's own arguments. *template* is the
         member's type over the trait's parameters, which *variables* instantiates in the same
-        substitution that renames the member's own parameters, so none is captured.
+        substitution that renames the member's own parameters, so none is captured. Returns the
+        type the argument was checked against and the scheme over the renamed parameters.
         """
         if not self._is_function_literal_or_reference(arg_expr):
             raise AglTypeError(
@@ -3315,11 +3324,12 @@ class _Checker:
         own = tuple(spec.substituted(instance) for spec in scheme.constraints)
         rigid = {skolem.name for skolem in skolems.values()}
         self._record_member_evidence_base(arg_expr.node_id, len(self._current_constraints))
+        checked = substitute(template, instance)
         with self._declaration_scope(
             (*self._current_type_vars, *rigid), (*self._current_constraints, *own)
         ):
             self._constrain_argument(
-                substitute(template, instance),
+                checked,
                 arg_expr,
                 role=ConstraintRole.CONSTRUCTOR_FIELD,
                 subject=subject,
@@ -3331,6 +3341,7 @@ class _Checker:
                 f"{error_subject}.",
                 span=arg_expr.span,
             )
+        return checked, MemberScheme(tuple(skolem.name for skolem in skolems.values()), own)
 
     def _is_function_literal_or_reference(self, expr: Expr) -> bool:
         """Whether *expr* is a lambda or a reference to a declared function, applied or not."""
@@ -3360,7 +3371,7 @@ class _Checker:
         expected: Type | None,
         subject: str,
         all_defaulted: bool = False,
-    ) -> Type:
+    ) -> tuple[Type, Mapping[str, Type]]:
         """Freshen a generic constructor value in the active expression region.
 
         *constraints* (a trait's supertraits) are queued as obligations at *node_id*.
@@ -3368,6 +3379,8 @@ class _Checker:
         *all_defaulted* extends the nullary-constructor rule: a
         field-bearing constructor whose fields all have declared defaults
         stays bare (constructs immediately) exactly like a fieldless one.
+
+        Returns the value's type and the variables that instantiate *type_params*.
         """
         engine = self._active_inference_engine()
         instantiation = engine.instantiate(type_params, (*field_templates, result_template))
@@ -3396,7 +3409,7 @@ class _Checker:
                 expected,
                 engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject=subject),
             )
-        return concrete
+        return concrete, instantiation.variables
 
     def _zonk_constructor_owner[N: RecordType | EnumType | ExceptionType | TraitType](
         self, owner: N
@@ -3418,7 +3431,7 @@ class _Checker:
         """
         instance = self._env.type_table.instance_declared_at(ref.decl_node_id)
         assert instance is not None
-        return self._instantiate_generic_constructor_value(
+        value_type, _variables = self._instantiate_generic_constructor_value(
             type_params=instance.type_params,
             field_templates=(),
             result_template=instance.head,
@@ -3428,6 +3441,7 @@ class _Checker:
             expected=expected,
             subject=ref.name,
         )
+        return value_type
 
     def _apply_explicit_type_args(
         self,
@@ -3749,6 +3763,7 @@ class _Checker:
             ("member_evidence_bases", self._member_evidence_bases),
             ("cast_specs", self._cast_specs),
             ("explicit_builtin_targets", self._explicit_builtin_targets),
+            ("constructor_signatures", self._constructor_signatures),
         ):
             for node_id in region.added_side_table_keys.get(table_name, set()):
                 table.pop(node_id, None)
@@ -3763,6 +3778,18 @@ class _Checker:
             "explicit_builtin_targets", self._explicit_builtin_targets, node_id
         )
         self._explicit_builtin_targets[node_id] = target_type
+
+    def _record_constructor_signature(self, node_id: int, signature: ConstructorSignature) -> None:
+        """Publish the instantiated *signature* the constructor occurrence *node_id* checks against.
+
+        Its types may mention the region's solver variables, which the region zonks when it
+        closes. The region owns the entry even where it replaces an earlier region's, so it
+        zonks or rolls back every entry it wrote.
+        """
+        self._active_region().added_side_table_keys.setdefault("constructor_signatures", set()).add(
+            node_id
+        )
+        self._constructor_signatures[node_id] = signature
 
     def _record_function_call_binding(self, node_id: int, binding: tuple[Expr | None, ...]) -> None:
         self._record_side_table_addition(
@@ -6490,9 +6517,7 @@ class _Checker:
         try:
             if isinstance(obj_type, TypeVarType):
                 raise _no_type_var_members(obj_type, "fields", node.span)
-            fields: Mapping[str, Type]
             if isinstance(obj_type, ExceptionType):
-                fields = self._env.type_table.exception_fields(obj_type)
                 kind_label = "Exception type"
             elif isinstance(obj_type, RecordType):
                 if obj_type.decl_id in self._env.type_table.opaque_declaration_ids():
@@ -6500,13 +6525,15 @@ class _Checker:
                         f"'{obj_type!r}' is an opaque record and cannot be updated with `with`.",
                         span=node.span,
                     )
-                fields = self._env.type_table.record_fields(obj_type)
                 kind_label = "Record"
             else:
                 raise AglTypeError(
                     f"'with' requires a record or exception value; got '{obj_type!r}'.",
                     span=node.span,
                 )
+            signature = constructor_signature_of_nominal(self._env, obj_type, ())
+            self._record_constructor_signature(node.node_id, signature)
+            fields = dict(zip(signature.field_names, signature.field_templates, strict=True))
             seen: set[str] = set()
             for update in node.updates:
                 if update.name in seen:
@@ -8006,6 +8033,7 @@ class _Checker:
             pattern_constructor_owners=self._pattern_constructor_owners,
             method_selections=self._method_selections,
             explicit_builtin_targets=self._explicit_builtin_targets,
+            constructor_signatures=self._constructor_signatures,
             program_config_targets=self._program_config_targets,
             declaration_references=summaries.declarations,
             binding_references=summaries.bindings,

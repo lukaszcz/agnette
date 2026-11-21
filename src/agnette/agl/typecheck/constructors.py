@@ -47,11 +47,21 @@ from agnette.agl.typecheck.env import (
     TypeEnvironment,
 )
 from agnette.agl.typecheck.inference import ConstraintRole, InferenceEngine
-from agnette.agl.typecheck.trait_members import constructor_fields, trait_constructor_signature
+from agnette.agl.typecheck.trait_members import trait_constructor_signature
 from agnette.agl.zones import ParamZone
 
 
-def _constructor_signature_of_nominal(
+def _nominal_fields(env: TypeEnvironment, owner: RecordType | ExceptionType) -> Mapping[str, Type]:
+    """Each field of *owner*'s constructor by name; an exception's include its bases'."""
+    table = env.type_table
+    return (
+        table.record_fields(owner)
+        if isinstance(owner, RecordType)
+        else table.exception_fields(owner)
+    )
+
+
+def constructor_signature_of_nominal(
     env: TypeEnvironment,
     owner: RecordType | ExceptionType | TraitType,
     type_params: tuple[str, ...],
@@ -66,15 +76,39 @@ def _constructor_signature_of_nominal(
     if isinstance(owner, TraitType):
         return trait_constructor_signature(env, owner, type_params)
     table = env.type_table
-    fields = constructor_fields(env, owner)
+    fields = _nominal_fields(env, owner)
     return ConstructorSignature(
         field_names=tuple(fields),
-        field_templates=tuple(field_type for field_type, _scheme in fields.values()),
+        field_templates=tuple(fields.values()),
         field_zones=tuple(zone for _name, zone in table.field_kinds(owner)),
         field_has_default=tuple(flag for _name, flag in table.field_has_default(owner)),
         field_schemes=(None,) * len(fields),
         result_template=owner,
         type_params=type_params,
+    )
+
+
+def instantiated_signature(
+    sig: ConstructorSignature, variables: Mapping[str, Type]
+) -> ConstructorSignature:
+    """*sig* at the occurrence that instantiates its type parameters as *variables*."""
+    return sig.mapped(lambda typ: substitute(typ, variables))
+
+
+def with_checked_members(
+    sig: ConstructorSignature, members: Mapping[str, tuple[Type, MemberScheme]]
+) -> ConstructorSignature:
+    """*sig* with each field in *members* given the type and scheme its argument was checked at."""
+    return replace(
+        sig,
+        field_templates=tuple(
+            members[name][0] if name in members else typ
+            for name, typ in zip(sig.field_names, sig.field_templates, strict=True)
+        ),
+        field_schemes=tuple(
+            members[name][1] if name in members else scheme
+            for name, scheme in zip(sig.field_names, sig.field_schemes, strict=True)
+        ),
     )
 
 
@@ -135,7 +169,7 @@ def constructor_signature_of(
     """
     template = constructed_template(env, ctor_ref)
     owner = _constructible_nominal(template.template, spelling, span)
-    return replace(ctor_ref, type_params=template.type_params), _constructor_signature_of_nominal(
+    return replace(ctor_ref, type_params=template.type_params), constructor_signature_of_nominal(
         env, owner, template.type_params
     )
 
@@ -194,7 +228,7 @@ def selected_constructor_signature(
             span,
             spelling=render_qualified_name(ref.qualifier, ref.name),
         )
-    return replace(ctor_ref, type_params=()), _constructor_signature_of_nominal(env, member, ())
+    return replace(ctor_ref, type_params=()), constructor_signature_of_nominal(env, member, ())
 
 
 # ---------------------------------------------------------------------------
@@ -209,6 +243,10 @@ class ConstructorCheckCtx(Protocol):
     _current_type_vars: frozenset[str]
 
     def _record_constructor_call_binding(self, node_id: int, binding: dict[str, Expr]) -> None: ...
+
+    def _record_constructor_signature(
+        self, node_id: int, signature: ConstructorSignature
+    ) -> None: ...
 
     def _register_trait_obligation(
         self,
@@ -254,7 +292,7 @@ class ConstructorCheckCtx(Protocol):
         *,
         subject: str,
         error_subject: str,
-    ) -> None: ...
+    ) -> tuple[Type, MemberScheme]: ...
 
     def _instantiate_generic_constructor_value(
         self,
@@ -268,7 +306,7 @@ class ConstructorCheckCtx(Protocol):
         expected: Type | None,
         subject: str,
         all_defaulted: bool = False,
-    ) -> Type: ...
+    ) -> tuple[Type, Mapping[str, Type]]: ...
 
     def _zonk_constructor_owner[N: RecordType | EnumType | ExceptionType | TraitType](
         self, owner: N
@@ -326,7 +364,7 @@ class ConstructorChecker:
         a FunctionType from expected FunctionType.
         """
         self._reject_polymorphic_function_value(sig, span)
-        result = self._ctx._instantiate_generic_constructor_value(
+        result, variables = self._ctx._instantiate_generic_constructor_value(
             type_params=ctor_ref.type_params,
             field_templates=sig.field_templates,
             result_template=sig.result_template,
@@ -337,6 +375,7 @@ class ConstructorChecker:
             subject=ctor_ref.owner_name,
             all_defaulted=all(sig.field_has_default),
         )
+        self._ctx._record_constructor_signature(node_id, instantiated_signature(sig, variables))
         return self._contextualize_member_result(result, expected, span, ctor_ref.owner_name)
 
     def _contextualize_member_result(
@@ -418,8 +457,10 @@ class ConstructorChecker:
             )
             for p, ta in zip(type_params, type_args)
         }
-        concrete_params = tuple(substitute(ft, subst) for ft in sig.field_templates)
-        concrete_result = substitute(sig.result_template, subst)
+        instantiated = instantiated_signature(sig, subst)
+        self._ctx._record_constructor_signature(node_id, instantiated)
+        concrete_params = instantiated.field_templates
+        concrete_result = instantiated.result_template
         self._ctx._register_trait_obligation(
             sig.constraints, subst, node_id=node_id, span=span, subject=sig.result_template.name
         )
@@ -539,17 +580,14 @@ class ConstructorChecker:
                 )
                 for type_param, type_arg in zip(type_params, node_type_args, strict=True)
             }
-            field_types = tuple(substitute(template, subst) for template in sig.field_templates)
-            result = substitute(sig.result_template, subst)
             variables: Mapping[str, Type] = subst
+            instantiated = instantiated_signature(sig, variables)
+            result = instantiated.result_template
         else:
             engine = self._inference_engine()
-            instantiation = engine.instantiate(
-                type_params, (*sig.field_templates, sig.result_template)
-            )
-            field_types = instantiation.templates[:-1]
-            result = instantiation.templates[-1]
-            variables = instantiation.variables
+            variables = engine.fresh_variables(type_params)
+            instantiated = instantiated_signature(sig, variables)
+            result = instantiated.result_template
             self._unify_member_with_expected(result, expected, span, owner_name)
             # The expected type fixes the parameters before the arguments are checked, so a
             # lambda without annotations takes its parameter types from it.
@@ -561,7 +599,7 @@ class ConstructorChecker:
                 )
             for type_param in type_params:
                 engine.require_solved(
-                    instantiation.variables[type_param],
+                    variables[type_param],
                     engine.origin(
                         span,
                         role=ConstraintRole.EXPECTED_RESULT,
@@ -573,7 +611,11 @@ class ConstructorChecker:
         self._ctx._register_trait_obligation(
             sig.constraints, variables, node_id=node.node_id, span=span, subject=owner_name
         )
+        field_types = instantiated.field_templates
         fields_by_name = dict(zip(sig.field_names, field_types, strict=True))
+        # What each polymorphic member's argument was checked against, in place of the
+        # declaration's own parameters.
+        checked_members: dict[str, tuple[Type, MemberScheme]] = {}
         participants = tuple(
             expr for expr in bound_exprs.values() if not isinstance(expr, Placeholder)
         )
@@ -605,7 +647,7 @@ class ConstructorChecker:
                         span=bound_expr.span,
                     )
                 else:
-                    self._ctx._constrain_polymorphic_argument(
+                    checked_members[field_name] = self._ctx._constrain_polymorphic_argument(
                         sig.field_templates[sig.field_names.index(field_name)],
                         scheme,
                         variables,
@@ -618,6 +660,9 @@ class ConstructorChecker:
             if framed is exc:
                 raise
             raise framed from exc
+        self._ctx._record_constructor_signature(
+            node.node_id, with_checked_members(instantiated, checked_members)
+        )
 
         produced = self._constructor_call_result_type(
             field_kinds, fields_by_name, result, bound_exprs, hole_indices
@@ -672,9 +717,12 @@ class ConstructorChecker:
         self, owner: RecordType | ExceptionType
     ) -> tuple[Mapping[str, Type], str]:
         owner = self._ctx._zonk_constructor_owner(owner)
-        if isinstance(owner, RecordType):
-            return self._ctx._env.type_table.record_fields(owner), f"constructor '{owner!r}'"
-        return self._ctx._env.type_table.exception_fields(owner), f"exception '{owner!r}'"
+        context = (
+            f"constructor '{owner!r}'"
+            if isinstance(owner, RecordType)
+            else f"exception '{owner!r}'"
+        )
+        return _nominal_fields(self._ctx._env, owner), context
 
     @staticmethod
     def _constructor_call_result_type(
@@ -768,7 +816,7 @@ class ConstructorChecker:
                 "construct the exception directly (e.g. `Abort(message: ...)`).",
                 span=span,
             )
-        sig = _constructor_signature_of_nominal(self._ctx._env, owner, ())
+        sig = constructor_signature_of_nominal(self._ctx._env, owner, ())
         if sig.field_names and not all(sig.field_has_default):
             return self._contextualize_member_result(
                 FunctionType(params=sig.field_templates, result=owner), expected, span, owner.name
@@ -866,7 +914,9 @@ class ConstructorChecker:
         owner = self._ctx._zonk_constructor_owner(owner)
         fields, context_desc = self._constructor_fields_and_context(owner)
 
-        sig = _constructor_signature_of_nominal(self._ctx._env, owner, ())
+        sig = constructor_signature_of_nominal(self._ctx._env, owner, ())
+        if node is not None:
+            self._ctx._record_constructor_signature(node.node_id, sig)
         field_kinds = sig.field_kinds
 
         # Bind positional and named args to field names via the shared helper.

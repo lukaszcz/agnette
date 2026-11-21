@@ -30,6 +30,7 @@ from agnette.agl.syntax.nodes import Block, FuncDef
 from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
+    ConstructorSignature,
     FunctionSignature,
     PartialCallSpec,
 )
@@ -488,8 +489,10 @@ class TestExternEvidenceFinalization:
             parse_program(
                 _ASK_BUILTIN_SOURCE + "extern def id[T](value: T) -> T\n"
                 "extern def same[T](left: T, right: T) -> T\n"
-                "def choose[T, U](first: T, second: T, third: U) -> T = first\n"
+                "record Tag\n  n: int\n"
+                "def choose[T, U](tag: Tag, first: T, second: T, third: U) -> T = first\n"
                 "choose(\n"
+                "  Tag(n = 1),\n"
                 "  id(same(?, fn(value: int) -> int => value)),\n"
                 '  ask::[int]("known"),\n'
                 '  ask("ambiguous"),\n'
@@ -519,6 +522,7 @@ class TestExternEvidenceFinalization:
         checker._partial_calls[-4] = cast(PartialCallSpec, object())
         checker._evidence[-5] = ()
         checker._cast_specs[-6] = cast(CastSpec, object())
+        checker._constructor_signatures[-7] = cast(ConstructorSignature, object())
         checker._warnings.append(cast(Diagnostic, object()))
         before = (
             checker._function_call_bindings.copy(),
@@ -527,6 +531,7 @@ class TestExternEvidenceFinalization:
             checker._partial_calls.copy(),
             checker._evidence.copy(),
             checker._cast_specs.copy(),
+            checker._constructor_signatures.copy(),
             checker._warnings.copy(),
         )
         with pytest.raises(AglTypeError):
@@ -538,10 +543,11 @@ class TestExternEvidenceFinalization:
             checker._partial_calls,
             checker._evidence,
             checker._cast_specs,
+            checker._constructor_signatures,
             checker._warnings,
         ) == before
         checker._warnings.clear()
 
-        successful_call = failed_call.args[0]
+        successful_call = failed_call.args[1]
         assert isinstance(successful_call, Call)
         assert isinstance(checker._check_expr(successful_call, expected=None), FunctionType)

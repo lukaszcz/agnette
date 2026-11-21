@@ -165,11 +165,15 @@ class InferenceEngine:
         self._register_variable(variable)
         return variable
 
+    def fresh_variables(self, type_params: Sequence[str]) -> dict[str, InferenceVarType]:
+        """One fresh flexible variable per type parameter name."""
+        return {name: self.fresh() for name in type_params}
+
     def instantiate(
         self, type_params: Sequence[str], templates: Sequence[Type]
     ) -> SchemeInstantiation:
         """Freshen ordered quantified templates without changing other rigids."""
-        variables = {name: self.fresh() for name in type_params}
+        variables = self.fresh_variables(type_params)
         return SchemeInstantiation(
             templates=tuple(substitute(template, variables) for template in templates),
             variables=variables,
