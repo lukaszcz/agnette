@@ -1918,9 +1918,10 @@ def _validate_output_operands(
         and (node.strict_json is None or isinstance(node.strict_json, IrConstBool))
     ):
         strict = None if node.strict_json is None else node.strict_json.value
-        conflict = referenced.option_conflict(
-            node.format.value, strict, is_exec=isinstance(node, IrExec)
+        exec_result = (
+            ctx.program.builtin_nominals.resolve("ExecResult") if isinstance(node, IrExec) else None
         )
+        conflict = referenced.option_conflict(node.format.value, strict, exec_result=exec_result)
         if conflict is not None:
             raise InvalidIrError(f"output operands conflict with the descriptor: {conflict}")
 

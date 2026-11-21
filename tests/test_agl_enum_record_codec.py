@@ -30,7 +30,12 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.agl.type_schema import build_encode_plan, build_param_decoder, derive_schema_and_decode
+from agnette.agl.type_schema import (
+    ShapeBuilder,
+    build_encode_plan,
+    build_param_decoder,
+    derive_schema_and_decode,
+)
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import (
     build_decode_schema,
@@ -195,7 +200,7 @@ def test_inline_enum_wire_corpus_preserves_schema_and_value_bytes() -> None:
 
     for typ, value, schema_bytes, value_bytes in cases:
         assert _compact_json(derive_schema(typ, table)) == schema_bytes
-        encoded = encode_value(build_encode_plan(typ, table), value, {})
+        encoded = encode_value(build_encode_plan(typ, ShapeBuilder(table)), value, {})
         assert dumps_exact(encoded, indent=None) == value_bytes
 
 
@@ -221,9 +226,9 @@ def test_record_and_enum_slots_keep_shared_members_distinct_on_the_wire() -> Non
     table = type_table_for(shared_def, rr_def, rr_prime_def)
     value = RecordValue(NominalId(shared.decl_id), {"value": IntValue(7)})
 
-    encoded_record = encode_value(build_encode_plan(shared, table), value, {})
-    encoded_rr = encode_value(build_encode_plan(rr, table), value, {})
-    encoded_rr_prime = encode_value(build_encode_plan(rr_prime, table), value, {})
+    encoded_record = encode_value(build_encode_plan(shared, ShapeBuilder(table)), value, {})
+    encoded_rr = encode_value(build_encode_plan(rr, ShapeBuilder(table)), value, {})
+    encoded_rr_prime = encode_value(build_encode_plan(rr_prime, ShapeBuilder(table)), value, {})
 
     assert encoded_record == {"value": 7}
     assert encoded_rr == {"$case": "Shared", "value": 7}
@@ -231,13 +236,20 @@ def test_record_and_enum_slots_keep_shared_members_distinct_on_the_wire() -> Non
     assert decode_value(build_decode_schema(shared, table).root, encoded_record) == value
     assert decode_value(build_decode_schema(rr, table).root, encoded_rr) == value
     assert decode_value(build_decode_schema(rr_prime, table).root, encoded_rr_prime) == value
-    assert decode_param_value(build_param_decoder(shared, table), '{"value": 7}') == value
     assert (
-        decode_param_value(build_param_decoder(rr, table), '{"$case": "Shared", "value": 7}')
+        decode_param_value(build_param_decoder(shared, ShapeBuilder(table)), '{"value": 7}')
         == value
     )
     assert (
-        decode_param_value(build_param_decoder(rr_prime, table), '{"$case": "Shared", "value": 7}')
+        decode_param_value(
+            build_param_decoder(rr, ShapeBuilder(table)), '{"$case": "Shared", "value": 7}'
+        )
+        == value
+    )
+    assert (
+        decode_param_value(
+            build_param_decoder(rr_prime, ShapeBuilder(table)), '{"$case": "Shared", "value": 7}'
+        )
         == value
     )
 

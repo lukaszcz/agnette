@@ -66,10 +66,10 @@ class FunctionId:
 
 @dataclass(frozen=True, slots=True)
 class DescriptorId:
-    """Content-addressed handle for a program-level type descriptor.
+    """Handle for a program-level type descriptor or template.
 
-    ``key`` digests the descriptor's content, so equal descriptors share one
-    handle across independently lowered modules.
+    ``key`` digests the entry's kind and type term, so one type shares one handle across
+    independently lowered modules.
     """
 
     key: str

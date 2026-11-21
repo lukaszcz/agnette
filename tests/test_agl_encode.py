@@ -132,7 +132,7 @@ def test_encode_plan_derives_enum_members_and_nested_records() -> None:
         {"One": {"item": item}, "Many": {"items": ArrayType(item)}},
     )
 
-    plan = build_encode_plan(choice, type_table_for(item_def, choice_def))
+    plan = build_encode_plan(choice, ShapeBuilder(type_table_for(item_def, choice_def)))
 
     assert isinstance(plan.root, EnumEncode)
     assert [(variant.name, variant.nominal) for variant in plan.root.variants] == [
@@ -169,7 +169,7 @@ def test_encode_plan_preserves_enum_tags_for_member_records() -> None:
         decl_node_id=problem_id,
     )
     table = type_table_for(item_def, choice_def, problem_def)
-    exceptions = {NominalId(problem_id): ExceptionFieldEncodes(table).of(problem)}
+    exceptions = {NominalId(problem_id): ExceptionFieldEncodes(ShapeBuilder(table)).of(problem)}
     item_value = RecordValue(NominalId(item.decl_id), {"value": IntValue(7)})
     choice_value = RecordValue(
         nominal=NominalId(choice_def.members[1].decl_id),
@@ -179,13 +179,15 @@ def test_encode_plan_preserves_enum_tags_for_member_records() -> None:
 
     tags = _walk_tags_from(table, item, choice_def.members[1])
     assert value_to_json_obj(choice_value, tags=tags) == {"items": [{"value": 7}]}
-    assert encode_value(build_encode_plan(choice, table), choice_value, _NO_EXCEPTIONS) == {
+    assert encode_value(
+        build_encode_plan(choice, ShapeBuilder(table)), choice_value, _NO_EXCEPTIONS
+    ) == {
         "$case": "Many",
         "items": [{"value": 7}],
     }
-    assert encode_value(build_encode_plan(problem, table), problem_value, exceptions) == {
-        "choice": {"$case": "Many", "items": [{"value": 7}]}
-    }
+    assert encode_value(
+        build_encode_plan(problem, ShapeBuilder(table)), problem_value, exceptions
+    ) == {"choice": {"$case": "Many", "items": [{"value": 7}]}}
     # The template builder is what a growing source gets; on a source both
     # builders accept it must agree, exception root and enum slot alike.
     assert encode_value(_template_encode_plan(problem, table), problem_value, exceptions) == {
@@ -418,7 +420,8 @@ def test_encode_plan_preserves_legacy_json_bytes_for_a_complete_corpus() -> None
     for typ, value, legacy_bytes in cases:
         assert (
             dumps_exact(
-                encode_value(build_encode_plan(typ, table), value, _NO_EXCEPTIONS), indent=None
+                encode_value(build_encode_plan(typ, ShapeBuilder(table)), value, _NO_EXCEPTIONS),
+                indent=None,
             )
             == legacy_bytes
         )
@@ -446,11 +449,12 @@ def test_encode_bytes_are_preserved_across_agent_request_and_parameter_boundarie
     choice, choice_def = enum_type("Choice", {"None": {}, "One": {"value": IntType()}})
     table = type_table_for(choice_def)
     decoded = decode_param_value(
-        build_param_decoder(choice, table),
+        build_param_decoder(choice, ShapeBuilder(table)),
         '{"$case": "One", "value": 2}',
     )
     assert dumps_exact(
-        encode_value(build_encode_plan(choice, table), decoded, _NO_EXCEPTIONS), indent=None
+        encode_value(build_encode_plan(choice, ShapeBuilder(table)), decoded, _NO_EXCEPTIONS),
+        indent=None,
     ) == ('{"$case": "One", "value": 2}')
 
 
@@ -760,7 +764,7 @@ class TestDictKeyFormJsonSchemaCrossCheck:
     def _cross_checked(self, typ: DictType, table: TypeTable, value: DictValue) -> object:
         schema = derive_schema(typ, table)
         Draft202012Validator.check_schema(schema)
-        encoded = encode_value(build_encode_plan(typ, table), value, _NO_EXCEPTIONS)
+        encoded = encode_value(build_encode_plan(typ, ShapeBuilder(table)), value, _NO_EXCEPTIONS)
         Draft202012Validator(schema).validate(encoded)
         return encoded
 
@@ -1147,7 +1151,7 @@ def test_encode_plan_handles_recursive_containers() -> None:
     )
 
     table = type_table_for(recursive_def)
-    plan = build_encode_plan(recursive, table)
+    plan = build_encode_plan(recursive, ShapeBuilder(table))
 
     assert isinstance(plan.root, RefEncode)
     tags = _walk_tags_from(table, recursive)
@@ -1170,7 +1174,7 @@ def test_encode_plan_and_untyped_walk_agree_on_effective_json_name() -> None:
     value = RecordValue(NominalId(decl_id), {"value": IntValue(3)})
 
     table = type_table_for(renamed_def)
-    plan = build_encode_plan(renamed, table)
+    plan = build_encode_plan(renamed, ShapeBuilder(table))
     tags = _walk_tags_from(table, renamed)
 
     assert encode_value(plan, value, _NO_EXCEPTIONS) == {"val": 3}
@@ -1197,7 +1201,7 @@ def test_encode_plan_uses_member_external_name_as_tag() -> None:
     table = type_table_for(member_def, choice_def)
     value = RecordValue(NominalId(member_id), {})
 
-    plan = build_encode_plan(choice, table)
+    plan = build_encode_plan(choice, ShapeBuilder(table))
 
     assert encode_value(plan, value, _NO_EXCEPTIONS) == "uno"
 
@@ -1217,7 +1221,7 @@ def test_encode_plan_json_name_overrides_name_for_field() -> None:
     )
     value = RecordValue(NominalId(decl_id), {"value": IntValue(3)})
 
-    plan = build_encode_plan(renamed, type_table_for(renamed_def))
+    plan = build_encode_plan(renamed, ShapeBuilder(type_table_for(renamed_def)))
 
     assert encode_value(plan, value, _NO_EXCEPTIONS) == {"val": 3}
 
@@ -1244,9 +1248,9 @@ def test_encode_plan_flattens_renamed_field_from_exception_base_chain() -> None:
     )
     table = type_table_for(base_def, derived_def)
     value = ExceptionValue(NominalId(derived_id), {"code": IntValue(4)})
-    exceptions = {NominalId(derived_id): ExceptionFieldEncodes(table).of(derived)}
+    exceptions = {NominalId(derived_id): ExceptionFieldEncodes(ShapeBuilder(table)).of(derived)}
 
-    plan = build_encode_plan(derived, table)
+    plan = build_encode_plan(derived, ShapeBuilder(table))
 
     assert encode_value(plan, value, exceptions) == {"error-code": 4}
 
@@ -1267,7 +1271,7 @@ def test_encode_plan_renames_field_in_generic_record() -> None:
     )
     value = RecordValue(NominalId(decl_id), {"value": IntValue(9)})
 
-    plan = build_encode_plan(box, type_table_for(box_def))
+    plan = build_encode_plan(box, ShapeBuilder(type_table_for(box_def)))
 
     assert encode_value(plan, value, _NO_EXCEPTIONS) == {"payload": 9}
 
@@ -1294,7 +1298,7 @@ def test_encode_plan_renames_field_in_recursive_hoisted_type() -> None:
         },
     )
 
-    plan = build_encode_plan(recursive, type_table_for(recursive_def))
+    plan = build_encode_plan(recursive, ShapeBuilder(type_table_for(recursive_def)))
 
     assert isinstance(plan.root, RefEncode)
     assert encode_value(plan, value, _NO_EXCEPTIONS) == {"kids": [{"kids": []}]}
@@ -1319,12 +1323,14 @@ def test_encode_definition_keys_match_the_schema_and_decode_defs_keys() -> None:
     schema = derive_schema(wrapper, table)
     schema_defs = schema["$defs"]
     assert isinstance(schema_defs, dict)
-    encode_keys = [definition.key for definition in build_encode_plan(wrapper, table).definitions]
+    encode_keys = [
+        definition.key for definition in build_encode_plan(wrapper, ShapeBuilder(table)).definitions
+    ]
     decode_keys = [key for key, _body in build_decode_schema(wrapper, table).defs]
 
     assert encode_keys == decode_keys == ["Tree"]
     assert set(encode_keys) == set(schema_defs)
     assert all(
         definition.parameter_count == 0
-        for definition in build_encode_plan(wrapper, table).definitions
+        for definition in build_encode_plan(wrapper, ShapeBuilder(table)).definitions
     )

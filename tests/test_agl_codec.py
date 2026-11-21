@@ -1078,7 +1078,6 @@ class TestRecursiveSchemaDerivation:
                 aliases=(),
                 json_tag=name,
                 doc=None,
-                exec_result=False,
             )
 
         x, a_b, a, b, x_a_b = (NominalId(i) for i in range(1, 6))

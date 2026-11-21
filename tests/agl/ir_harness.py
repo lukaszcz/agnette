@@ -746,7 +746,6 @@ def contract_descriptor(contract: ContractRequest) -> TypeDescriptor:
         term=ScalarTerm(
             ScalarKind.TEXT if isinstance(contract, TextContractRequest) else ScalarKind.JSON
         ),
-        structured_exec=contract.structured_exec,
     )
 
 

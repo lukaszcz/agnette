@@ -130,6 +130,7 @@ from agnette.agl.syntax.nodes import (
     LetDecl,
     VarRef,
 )
+from agnette.agl.type_schema import ShapeBuilder
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import check_program
 from agnette.agl.zones import ParamZone
@@ -431,7 +432,15 @@ def _make_lowerer(checked: CheckedModule, source: str) -> "_Lowerer":
     normalized = normalize_newlines(source)
     link.sources[source_id] = SourceFile(display_name="<test>", normalized_text=normalized)
     compiled = compile_checked_module(checked)
-    return _Lowerer(compiled.checked, link, ENTRY_ID, source_id, source, compiled.sites)
+    return _Lowerer(
+        compiled.checked,
+        link,
+        ENTRY_ID,
+        source_id,
+        source,
+        compiled.sites,
+        ShapeBuilder(compiled.checked.type_env.type_table),
+    )
 
 
 def test_private_lowerer_requires_complete_match_site_mapping_argument() -> None:
@@ -2996,7 +3005,7 @@ class TestHostOpLowering:
             for initializer in prog.modules[prog.entry_module].initializers
             if isinstance(initializer, IrExec)
         ]
-        contract = _descriptor_of(prog, node).output_contract("", is_exec=True)
+        contract = _descriptor_of(prog, node).output_contract("", exec_result=None)
 
         assert isinstance(contract, UnitContractRequest)
 

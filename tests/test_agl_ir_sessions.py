@@ -244,7 +244,7 @@ def test_session_ask_lowers_a_formatted_strict_json_contract_with_retries() -> N
     assert isinstance(retries, IrConstInt)
     assert retries.value == 2
     descriptor = program.type_descriptors[answer.descriptor.descriptor_id]
-    assert descriptor.output_contract("json", is_exec=False) == (
+    assert descriptor.output_contract("json", exec_result=None) == (
         JsonContractRequest(
             json_schema='{"type": "integer"}',
             decode=ScalarDecode(kind=ScalarKind.INT),

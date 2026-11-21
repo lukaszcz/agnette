@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.eval.ir_interpreter import Frame, IrInterpreter
+from agnette.agl.ir.contracts import TypeDescriptor
 from agnette.agl.ir.program import ExecutableProgram
+from agnette.agl.ir.type_terms import free_nominals
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.lower import LinkImage, lower_repl_program
 from agnette.agl.lower import module as module_cache
@@ -18,7 +20,7 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.repl import ReplSession
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import ScopeNode
-from agnette.agl.semantics.values import IntValue, TextValue
+from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
 from agnette.agl.syntax.resources import ResourceError
 from agnette.agl.typecheck.env import TypeEnvironment
 from agnette.agl.typecheck.program import check_program
@@ -393,3 +395,72 @@ def test_entry_builtin_declarations_separate_library_cache_contexts(
     finally:
         for session in sessions:
             session.close()
+
+
+def test_a_redeclared_type_gets_its_own_descriptor_and_keeps_the_old_one(
+    tmp_path: Path, programs: list[ExecutableProgram]
+) -> None:
+    session = ReplSession(cwd=tmp_path)
+    assert session.open() == ()
+    try:
+        assert session.eval_entry("record R\n  a: int").ok
+        assert session.eval_entry('let old = "{\\"a\\": 1}" as R').ok
+        (first,) = _descriptors_named(programs[-1], "R")
+        assert session.eval_entry("record R\n  a: int").ok
+        assert session.eval_entry('let new = "{\\"a\\": 2}" as R').ok
+        both = _descriptors_named(programs[-1], "R")
+        assert len(both) == 2 and first in both
+        assert all(set(free_nominals(d.term)) <= set(programs[-1].nominal_shapes) for d in both)
+    finally:
+        session.close()
+
+
+def _descriptors_named(program: ExecutableProgram, label: str) -> list[TypeDescriptor]:
+    return [d for d in program.type_descriptors.values() if d.label == label]
+
+
+_STD_EXEC_RESULT_JSON = (
+    '"{\\"stdout\\": \\"o\\", \\"exit-code\\": 0, \\"stderr\\": \\"\\", \\"timed-out\\": false}"'
+)
+_CUSTOM_EXEC_RESULT = (
+    "scope Custom\n  builtin record ExecResult\n    stdout: text\n    exit-code: int\n"
+    "    stderr: text\n    timed-out: bool\nend Custom\n"
+)
+
+
+@pytest.mark.parametrize("override_first", [False, True])
+def test_structured_exec_follows_the_current_contract_exec_result(
+    tmp_path: Path, override_first: bool
+) -> None:
+    """A descriptor of the standard ``ExecResult`` is reused across an override of the program's
+    contract ``ExecResult``; ``exec`` is structured only where its target is the contract type."""
+    session = ReplSession(cwd=tmp_path)
+    assert session.open() == ()
+    try:
+        entries = [f"let a = {_STD_EXEC_RESULT_JSON} as ExecResult", _CUSTOM_EXEC_RESULT]
+        for entry in reversed(entries) if override_first else entries:
+            assert session.eval_entry(entry).ok
+        assert session.eval_entry(f"let b = {_STD_EXEC_RESULT_JSON} as ExecResult").ok
+        structured = session.eval_entry('let c = exec("echo hi")')
+        assert structured.ok and isinstance(structured.value, RecordValue)
+        assert structured.value.fields["stdout"] == TextValue("hi\n")
+        parsed = session.eval_entry('let d: ExecResult = exec("echo hi")')
+        assert not parsed.ok and parsed.error is not None
+        assert parsed.error.type_name == "ExecError"
+    finally:
+        session.close()
+
+
+def test_a_function_compiled_before_an_exec_result_override_takes_the_parsed_form(
+    tmp_path: Path,
+) -> None:
+    session = ReplSession(cwd=tmp_path)
+    assert session.open() == ()
+    try:
+        assert session.eval_entry('def f() -> ExecResult = exec("echo hi")').ok
+        assert session.eval_entry(_CUSTOM_EXEC_RESULT).ok
+        result = session.eval_entry("let r = f()")
+        assert not result.ok and result.error is not None
+        assert result.error.type_name == "ExecError"
+    finally:
+        session.close()

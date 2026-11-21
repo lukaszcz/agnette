@@ -154,6 +154,7 @@ from agnette.agl.syntax import (
 )
 from agnette.agl.syntax.spans import UNKNOWN_SOURCE, SourceSpan
 from agnette.agl.type_schema import (
+    ShapeBuilder,
     build_param_decoder,
     derive_schema_and_decode,
     engine_setting_decoders,
@@ -781,7 +782,7 @@ def key_exception_descriptor(nominal: NominalId, name: str) -> NominalDescriptor
 
 def convert_host_value(name: str, raw: object, typ: Type, table: TypeTable) -> Value:
     """Decode a raw host value against *typ* as the host engine-setting path does."""
-    return decode_engine_raw(name, raw, build_param_decoder(typ, table))
+    return decode_engine_raw(name, raw, build_param_decoder(typ, ShapeBuilder(table)))
 
 
 def engine_config_values(raw: Mapping[str, object]) -> dict[str, Value]:

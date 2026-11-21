@@ -299,6 +299,7 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.resources import ResourceError, resolve_resource, resource_path
 from agnette.agl.syntax.spans import SourceSpan
+from agnette.agl.type_schema import ShapeBuilder
 from agnette.agl.typecheck.env import (
     CheckedModule,
     FunctionSignature,
@@ -762,6 +763,7 @@ class _Lowerer:
         source_id: SourceId,
         source_text: str,
         sites: Mapping[int, CompiledMatchSite],
+        shape_builder: ShapeBuilder,
         resource_root: Path | None = None,
         *,
         has_std_env: bool = False,
@@ -799,8 +801,11 @@ class _Lowerer:
         # and variant shapes for constructor lowering, nominal descriptors,
         # and contract/param schema derivation.
         self._type_table: TypeTable = checked.type_env.type_table
+        self._shape_builder = shape_builder
         self._descriptors = DescriptorRegistry(
-            self._type_table, self._link.descriptor_tables, self.descriptor_tables
+            shape_builder,
+            self._link.descriptor_tables,
+            self.descriptor_tables,
         )
         self._return_expected_stack: list[Type] = []
         # The function whose body is being lowered, if any. A binding declared
@@ -3535,7 +3540,7 @@ class _Lowerer:
         downcast never reaches here, nor does a checker-rejected cast.
         """
         plan = plan_conversion(
-            source_type, target_type, cast(ConversionCastKind, kind), self._type_table
+            source_type, target_type, cast(ConversionCastKind, kind), self._shape_builder
         )
         match plan:
             case TotalConversion():

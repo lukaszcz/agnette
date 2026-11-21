@@ -200,6 +200,10 @@ program def main() -> unit =
 A spawn failure or timeout raises `ExecError` in this form; a timeout never
 produces an `ExecResult`.
 
+The structured form applies when the target is the program's `ExecResult` at the time of
+the call (its own `builtin record ExecResult` when it declares one), so in the REPL a
+function compiled before such a declaration takes the parsed form afterwards.
+
 ### Parsed form — any other non-`unit` target
 
 `exec` parses stdout into the target type (honouring `format`,

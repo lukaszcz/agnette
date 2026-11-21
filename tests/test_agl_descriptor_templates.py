@@ -51,7 +51,6 @@ from agnette.agl.ir.type_terms import (
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
 from agnette.agl.lower.descriptors import (
     DescriptorRegistry,
-    descriptor_id,
     merge_tables,
 )
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
@@ -162,7 +161,7 @@ def _compose(
     only, as it does in a program.
     """
     tables = DescriptorTables()
-    registry = DescriptorRegistry(_TABLE, DescriptorTables(), tables)
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
     evidence = {leaf: registry.operand(arg, {}, _LOC) for leaf, arg in args.items()}
     operand = registry.operand(target, evidence, _LOC)
     assert isinstance(operand, IrComposeDescriptor)
@@ -179,10 +178,9 @@ def _table_descriptor(tables: DescriptorTables, operand: IrExpr) -> TypeDescript
 
 
 def _assert_composes(target: Type, args: Mapping[TypeVarType, Type]) -> TypeDescriptor:
-    """Assert composition equals the concrete descriptor, id included."""
+    """Assert composition equals the concrete descriptor."""
     composed, concrete = _compose(target, args)
     assert composed == concrete
-    assert descriptor_id(composed) == descriptor_id(concrete)
     return composed
 
 
@@ -290,7 +288,7 @@ def test_composition_of_composed_arguments() -> None:
 
 
 def test_unit_is_the_descriptor_of_a_bare_unit_leaf_only() -> None:
-    unit = build_type_descriptor(UnitType(), _TABLE)
+    unit = build_type_descriptor(UnitType(), ShapeBuilder(_TABLE))
     assert unit.term == UnitTerm()
     assert unit.decode is None
     assert derive_type_tree(unit.term, {}).root.kind is TypeNodeKind.UNIT
@@ -306,7 +304,7 @@ def test_unit_is_the_descriptor_of_a_bare_unit_leaf_only() -> None:
 )
 def test_composition_at_unit_has_no_wire_form(target: Type) -> None:
     tables = DescriptorTables()
-    registry = DescriptorRegistry(_TABLE, DescriptorTables(), tables)
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
     evidence = {_T: registry.operand(UnitType(), {}, _LOC)}
     operand = registry.operand(target, evidence, _LOC)
     assert isinstance(operand, IrComposeDescriptor)
@@ -322,7 +320,7 @@ def test_composition_at_unit_has_no_wire_form(target: Type) -> None:
 
 def test_registry_operand_kinds() -> None:
     link, module = DescriptorTables(), DescriptorTables()
-    registry = DescriptorRegistry(_TABLE, link, module)
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), link, module)
     closed = registry.operand(ArrayType(IntType()), {}, _LOC)
     assert isinstance(closed, IrTypeDescriptor)
     assert module.descriptors[closed.descriptor_id].label == "array[int]"
@@ -339,7 +337,7 @@ def test_registry_operand_kinds() -> None:
 
 def test_registry_registers_each_entry_once_and_templates_ignore_variable_names() -> None:
     link, module = DescriptorTables(), DescriptorTables()
-    registry = DescriptorRegistry(_TABLE, link, module)
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), link, module)
     arg = registry.operand(IntType(), {}, _LOC)
     first = registry.operand(DictType(_K, _V), {_K: arg, _V: arg}, _LOC)
     renamed = registry.operand(DictType(_A, _B), {_A: arg, _B: arg}, _LOC)
@@ -354,7 +352,7 @@ def test_registry_registers_each_entry_once_and_templates_ignore_variable_names(
 
 
 def test_registry_distinguishes_repeated_from_distinct_leaves() -> None:
-    registry = DescriptorRegistry(_TABLE, DescriptorTables(), DescriptorTables())
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), DescriptorTables())
     arg = registry.operand(IntType(), {}, _LOC)
     repeated = registry.operand(DictType(_K, _K), {_K: arg}, _LOC)
     distinct = registry.operand(DictType(_K, _V), {_K: arg, _V: arg}, _LOC)
@@ -366,15 +364,26 @@ def test_registry_distinguishes_repeated_from_distinct_leaves() -> None:
 
 def test_module_tables_carry_the_shapes_they_need_after_an_earlier_module() -> None:
     link = DescriptorTables()
-    DescriptorRegistry(_TABLE, link, DescriptorTables()).operand(_FOO, {}, _LOC)
+    DescriptorRegistry(ShapeBuilder(_TABLE), link, DescriptorTables()).operand(_FOO, {}, _LOC)
     later = DescriptorTables()
-    DescriptorRegistry(_TABLE, link, later).operand(ArrayType(_FOO), {}, _LOC)
+    DescriptorRegistry(ShapeBuilder(_TABLE), link, later).operand(ArrayType(_FOO), {}, _LOC)
     assert set(later.shapes) == set(link.shapes) != set()
+
+
+def test_self_validation_compares_a_linked_entry_with_its_derivation() -> None:
+    link = DescriptorTables()
+    DescriptorRegistry(ShapeBuilder(_TABLE), link, DescriptorTables()).operand(IntType(), {}, _LOC)
+    (key, entry) = next(iter(link.descriptors.items()))
+    link.descriptors[key] = replace(entry, label="other")
+    with pytest.raises(InvalidIrError):
+        DescriptorRegistry(ShapeBuilder(_TABLE), link, DescriptorTables()).operand(
+            IntType(), {}, _LOC
+        )
 
 
 def test_merge_keeps_the_first_entry_and_rejects_conflicts() -> None:
     first = DescriptorTables()
-    DescriptorRegistry(_TABLE, DescriptorTables(), first).operand(_FOO, {}, _LOC)
+    DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), first).operand(_FOO, {}, _LOC)
     copy = first.copy()
     merged = first.copy()
     merge_tables(merged, copy)
@@ -388,7 +397,7 @@ def test_merge_keeps_the_first_entry_and_rejects_conflicts() -> None:
 
 def test_tables_round_trip_through_artifact_serialization() -> None:
     tables = DescriptorTables()
-    registry = DescriptorRegistry(_TABLE, DescriptorTables(), tables)
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
     arg = registry.operand(_nominal(_TREE_DEF, IntType()), {}, _LOC)
     registry.operand(_nominal(_PAIR_DEF, _A, _B), {_A: arg, _B: arg}, _LOC)
     key = b"descriptor-tables-round-trip"
@@ -476,7 +485,7 @@ def _registered(
     target: Type, args: Mapping[TypeVarType, Type]
 ) -> tuple[IrComposeDescriptor, DescriptorTables]:
     tables = DescriptorTables()
-    registry = DescriptorRegistry(_TABLE, DescriptorTables(), tables)
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
     evidence = {leaf: registry.operand(arg, {}, _LOC) for leaf, arg in args.items()}
     operand = registry.operand(target, evidence, _LOC)
     assert isinstance(operand, IrComposeDescriptor)
@@ -499,7 +508,7 @@ def test_composed_descriptor_decodes_at_runtime() -> None:
 
 def test_a_composition_is_an_argument_of_another() -> None:
     inner, tables = _registered(ArrayType(_T), {_T: IntType()})
-    registry = DescriptorRegistry(_TABLE, DescriptorTables(), tables)
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
     outer = registry.operand(DictType(TextType(), _V), {_V: inner}, _LOC)
     result = _run((IrBind(_LOC, SymbolId(0), _decode(outer, '{"k": [1]}')),), tables)
     assert isinstance(result["result0"], DictValue)
@@ -516,10 +525,10 @@ def test_a_composition_is_derived_once_per_run() -> None:
 def test_composition_across_modules_equals_the_concrete_descriptor() -> None:
     template_module, argument_module = DescriptorTables(), DescriptorTables()
     template_registry = DescriptorRegistry(
-        type_table_for(_BOX_DEF), DescriptorTables(), template_module
+        ShapeBuilder(type_table_for(_BOX_DEF)), DescriptorTables(), template_module
     )
     argument_registry = DescriptorRegistry(
-        type_table_for(_FOO_DEF), DescriptorTables(), argument_module
+        ShapeBuilder(type_table_for(_FOO_DEF)), DescriptorTables(), argument_module
     )
     compose = template_registry.operand(
         _nominal(_BOX_DEF, _T), {_T: argument_registry.operand(_FOO, {}, _LOC)}, _LOC
@@ -532,12 +541,12 @@ def test_composition_across_modules_equals_the_concrete_descriptor() -> None:
     composed = composer.compose(
         compose.template_id, [_table_descriptor(argument_module, arg) for arg in compose.args]
     )
-    assert composed == build_type_descriptor(_nominal(_BOX_DEF, _FOO), _TABLE)
+    assert composed == build_type_descriptor(_nominal(_BOX_DEF, _FOO), ShapeBuilder(_TABLE))
 
 
 def test_a_composition_without_wire_form_raises_a_type_error() -> None:
     tables = DescriptorTables()
-    registry = DescriptorRegistry(_TABLE, DescriptorTables(), tables)
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
     unit = registry.operand(UnitType(), {}, _LOC)
     compose = registry.operand(ArrayType(_T), {_T: unit}, _LOC)
     program = _program((IrBind(_LOC, SymbolId(0), _decode(compose, "[]")),), tables)

@@ -327,15 +327,7 @@ def derive_descriptor(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) 
         decode=DecodeRecipe(json.dumps(schema, sort_keys=True), decode_plan.root, decode_plan.defs),
         target=TargetContractRequest(json_schema=json.dumps(schema)),
         term=term,
-        structured_exec=_is_exec_result(term, shapes),
     )
-
-
-def _is_exec_result(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> bool:
-    if not isinstance(term, NominalTerm):
-        return False
-    shape = shapes[term.nominal]
-    return isinstance(shape, RecordShape) and shape.exec_result
 
 
 def _kind(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> str:

@@ -17,6 +17,7 @@ from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
 from agnette.agl.semantics.types import FunctionType, IntType, RecordType, TextType
 from agnette.agl.syntax.nodes import FuncDef, LetDecl
+from agnette.agl.type_schema import ShapeBuilder
 from agnette.agl.typecheck.checker import _Checker
 from agnette.agl.typecheck.constant_bindings import ModuleConstantBindings
 from agnette.agl.typecheck.env import AglTypeError, TypeEnvironment
@@ -260,7 +261,15 @@ def test_retained_lower_callback_owns_usable_lowerer() -> None:
     binding = module.resolved.program.body.items[0]
     assert isinstance(binding, LetDecl)
     assert module.type_env.get_binding_type(binding.node_id) == IntType()
-    lowerer = _Lowerer(module, _LinkState(), ENTRY_ID, SourceId(0), "let value = 1", {})
+    lowerer = _Lowerer(
+        module,
+        _LinkState(),
+        ENTRY_ID,
+        SourceId(0),
+        "let value = 1",
+        {},
+        ShapeBuilder(module.type_env.type_table),
+    )
     owner = ref(lowerer)
     callback = lowerer.lower_expr
     del lowerer, module, checked

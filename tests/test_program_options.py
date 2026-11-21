@@ -36,7 +36,7 @@ from agnette.agl.semantics.types import (
 )
 from agnette.agl.semantics.values import ArrayValue, BoolValue, IntValue, TextValue, Value
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.type_schema import build_param_decoder
+from agnette.agl.type_schema import ShapeBuilder, build_param_decoder
 from agnette.agl.zones import ParamZone
 from agnette.agm.cli_support.engine_seeds import parse_engine_flags
 from agnette.agm.cli_support.program_options import (
@@ -1037,7 +1037,7 @@ class TestParseEnvironment:
 
 
 def _decode(typ: Type, raw: object) -> Value:
-    decoder = build_param_decoder(typ, _TABLE)
+    decoder = build_param_decoder(typ, ShapeBuilder(_TABLE))
     return decode_param_value(decoder, raw)
 
 

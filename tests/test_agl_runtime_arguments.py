@@ -61,7 +61,7 @@ from agnette.agl.semantics.values import (
     Value,
 )
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.type_schema import build_param_decoder
+from agnette.agl.type_schema import ShapeBuilder, build_param_decoder
 from agnette.agl.zones import ParamZone
 from tests.agl.module_graph import resolve_and_check_repl_entry
 
@@ -78,7 +78,7 @@ def _span(line: int) -> SourceSpan:
 
 
 def _decoder(typ: AglType) -> ParamDecoder:
-    return build_param_decoder(typ, _TABLE)
+    return build_param_decoder(typ, ShapeBuilder(_TABLE))
 
 
 def _option_type(inner: AglType) -> EnumType:
@@ -412,7 +412,7 @@ class TestDecodeParamValue:
 
     def test_option_some_of_a_record_value_syntax_string(self) -> None:
         typ, table = _record_point_type()
-        decoder = build_param_decoder(_option_type(typ), table)
+        decoder = build_param_decoder(_option_type(typ), ShapeBuilder(table))
 
         value = decode_param_value(decoder, OptionSome("Point(x = 1)"))
 
@@ -423,7 +423,7 @@ class TestDecodeParamValue:
 
     def test_value_syntax_decodes_a_record_string_directly(self) -> None:
         typ, table = _record_point_type()
-        decoder = build_param_decoder(typ, table)
+        decoder = build_param_decoder(typ, ShapeBuilder(table))
 
         value = decode_param_value(decoder, "Point(x = 1)")
 

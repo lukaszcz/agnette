@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal, TypeVar, cast
 
 from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.type_terms import ScalarKind, TypeTerm
+from agnette.agl.ir.type_terms import NominalTerm, ScalarKind, TypeTerm
 from agnette.agl.zones import ParamZone
 
 __all__ = [
@@ -707,15 +707,13 @@ class TypeDescriptor:
     targets. Ask and exec contracts are derived from the descriptor by
     ``output_contract``.
 
-    The table is content-addressed by the whole descriptor, so every field must
-    be a deterministic, repr-complete value.
+    The table is addressed by ``term``, so every other field must be a function of the term
+    and the nominal shapes.
 
     ``label`` is the type's display spelling. ``decode`` decodes a JSON document
     into the type and is ``None`` exactly for ``unit``, which has no JSON form.
     ``target`` is the type as an extern companion sees it. ``codec`` is the
-    codec the type defaults to (``none`` for ``unit``). ``structured_exec`` is
-    set for ``ExecResult``, whose ``exec`` returns the raw result record instead
-    of parsing output.
+    codec the type defaults to (``none`` for ``unit``).
 
     ``term`` is the type itself, which lets the descriptor be an argument of a template
     composition (see ``DescriptorTemplate``).
@@ -729,16 +727,13 @@ class TypeDescriptor:
     decode: DecodeRecipe | None
     target: TargetContractRequest
     term: TypeTerm
-    structured_exec: bool = False
     _hash: int = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
             "_hash",
-            hash(
-                (self.label, self.codec, self.decode, self.target, self.term, self.structured_exec)
-            ),
+            hash((self.label, self.codec, self.decode, self.target, self.term)),
         )
 
     def __hash__(self) -> int:
@@ -747,19 +742,26 @@ class TypeDescriptor:
     def __reduce__(self) -> tuple[type[TypeDescriptor], tuple[object, ...]]:
         return (
             TypeDescriptor,
-            (self.label, self.codec, self.decode, self.target, self.term, self.structured_exec),
+            (self.label, self.codec, self.decode, self.target, self.term),
         )
 
+    def is_structured_exec(self, exec_result: NominalId | None) -> bool:
+        """Whether an ``exec`` of this target returns the raw result record, not parsed output.
+
+        *exec_result* is the host's ``ExecResult`` nominal when the call is an ``exec``.
+        """
+        return exec_result is not None and self.term == NominalTerm(exec_result)
+
     def option_conflict(
-        self, format_name: str, strict_json: bool | None, *, is_exec: bool
+        self, format_name: str, strict_json: bool | None, *, exec_result: NominalId | None
     ) -> str | None:
         """Describe how a call's ``format``/``strict-json`` conflict with this type, else ``None``.
 
         A ``format`` must be ``""`` or the type's own codec, and ``strict-json = true`` needs
-        the ``json`` codec. ``unit`` and a structured ``exec`` (``ExecResult``) have no
-        user-selectable codec, so they accept neither a ``format`` nor ``strict-json = true``.
+        the ``json`` codec. ``unit`` and a structured ``exec`` (:meth:`is_structured_exec`) have
+        no user-selectable codec, so they accept neither a ``format`` nor ``strict-json = true``.
         """
-        if self.decode is None or (is_exec and self.structured_exec):
+        if self.decode is None or self.is_structured_exec(exec_result):
             if format_name:
                 return f"format {format_name!r} is not accepted by a {self.label} target"
             if strict_json:
@@ -771,14 +773,17 @@ class TypeDescriptor:
             return f"strict-json requires the 'json' codec, but {self.label} uses {self.codec!r}"
         return None
 
-    def output_contract(self, format_name: str, *, is_exec: bool) -> ContractRequest:
+    def output_contract(
+        self, format_name: str, *, exec_result: NominalId | None
+    ) -> ContractRequest:
         """Derive the output contract of an ``ask`` (or ``exec``) targeting this type.
 
-        *format_name* is the call's codec, where ``""`` selects the type's own.
+        *format_name* is the call's codec, where ``""`` selects the type's own;
+        *exec_result* is the host's ``ExecResult`` nominal for an ``exec``, ``None`` for an ``ask``.
         """
         if self.decode is None:
             return UnitContractRequest()
-        if is_exec and self.structured_exec:
+        if self.is_structured_exec(exec_result):
             return TextContractRequest(target_type_label=self.label, structured_exec=True)
         if (format_name or self.codec) == "text":
             return TextContractRequest(target_type_label=self.label, structured_exec=False)

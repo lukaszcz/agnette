@@ -55,6 +55,7 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.type_schema import (
     ExceptionFieldEncodes,
+    ShapeBuilder,
     build_param_decoder,
     engine_setting_decoders,
 )
@@ -155,7 +156,7 @@ def _add_missing_exception_base_descriptors(
 def _add_exception_field_encodes(
     encodes: dict[NominalId, tuple[ExceptionFieldEncode, ...]],
     nominals: Mapping[NominalId, NominalDescriptor],
-    type_table: TypeTable,
+    builder: ShapeBuilder,
 ) -> None:
     """Compile every registered exception's field encodes not yet in *encodes*.
 
@@ -163,7 +164,8 @@ def _add_exception_field_encodes(
     link state keeps earlier entries' encodes. Inherited fields share their
     base's compiled entries.
     """
-    compiler = ExceptionFieldEncodes(type_table)
+    type_table = builder.type_table
+    compiler = ExceptionFieldEncodes(builder)
     for nominal, descriptor in nominals.items():
         if descriptor.kind is not NominalKind.EXCEPTION or nominal in encodes:
             continue
@@ -190,14 +192,14 @@ def _defaulted_members_constructed(cm: CheckedModule, type_table: TypeTable) -> 
     }
 
 
-def _program_signature(sig: FunctionSignature, type_table: TypeTable) -> tuple[IrProgramParam, ...]:
+def _program_signature(sig: FunctionSignature, builder: ShapeBuilder) -> tuple[IrProgramParam, ...]:
     """Build one program's host-facing parameter signature from its checked type."""
     return tuple(
         IrProgramParam(
             name=param.name,
             kind=param.kind,
             required=not param.has_default,
-            external_decoder=build_param_decoder(param.type, type_table),
+            external_decoder=build_param_decoder(param.type, builder),
         )
         for param in sig.params
     )
@@ -206,13 +208,13 @@ def _program_signature(sig: FunctionSignature, type_table: TypeTable) -> tuple[I
 def _program_signatures(
     modules: Mapping[ModuleId, CheckedModule],
     fn_node_to_sym: Mapping[int, SymbolId],
-    type_table: TypeTable,
+    builder: ShapeBuilder,
 ) -> dict[SymbolId, tuple[IrProgramParam, ...]]:
     """Build every linked ``program def``'s host-facing parameter signature."""
     result: dict[SymbolId, tuple[IrProgramParam, ...]] = {}
     for _mid, cm, item in program_funcdefs(modules):
         sig = cm.type_env.function_signature_of(item.node_id)
-        result[fn_node_to_sym[item.node_id]] = _program_signature(sig, type_table)
+        result[fn_node_to_sym[item.node_id]] = _program_signature(sig, builder)
     return result
 
 
@@ -220,7 +222,7 @@ def _param_tables(
     modules: Mapping[ModuleId, CheckedModule],
     decl_to_sym: Mapping[int, SymbolId],
     fn_node_to_id: Mapping[int, FunctionId],
-    type_table: TypeTable,
+    builder: ShapeBuilder,
 ) -> tuple[
     dict[StaticBindingKey, SymbolId],
     dict[FunctionParamKey, tuple[FunctionId, int]],
@@ -241,7 +243,7 @@ def _param_tables(
             key = static_binding_key(module_id, binding.scope_path, name)
             bindings[key] = decl_to_sym[binding.node_id]
             binding_type = checked_module.type_env.binding_type_of(binding.node_id)
-            decoders[key] = build_param_decoder(binding_type, type_table)
+            decoders[key] = build_param_decoder(binding_type, builder)
             spans[key] = binding.item.span
         for function_binding in checked_module.resolved.function_param_bindings():
             param_key = FunctionParamKey(
@@ -254,7 +256,7 @@ def _param_tables(
             function_bindings[param_key] = (fn_node_to_id[decl_node_id], function_binding.index)
             signature = checked_module.type_env.function_signature_of(decl_node_id)
             decoders[param_key] = build_param_decoder(
-                signature.params[function_binding.index].type, type_table
+                signature.params[function_binding.index].type, builder
             )
             spans[param_key] = function_binding.param.span
     return bindings, function_bindings, decoders, spans
@@ -316,6 +318,8 @@ def lower_program(
     # Every per-module TypeEnvironment shares one TypeTable instance (built
     # during checking); pick the entry module's env to reach it.
     type_table = checked.modules[checked.entry_id].type_env.type_table
+    # The one builder of this lowering: shapes are built once per declaration across modules.
+    shape_builder = ShapeBuilder(type_table)
 
     # Rebuilt from scratch rather than folded into the link's prior table: the
     # shared ``TypeTable`` is itself what accumulates across REPL entries (a
@@ -398,6 +402,7 @@ def lower_program(
             if mid == checked.entry_id and _entry_source_text is not None
             else cm.source_text,
             compiled.sites_by_module[mid],
+            shape_builder,
             checked.resource_roots[mid],
             has_std_env=STD_ENV_ID in checked.modules,
             stable_ids=_link is None or mid != checked.entry_id,
@@ -596,14 +601,14 @@ def lower_program(
         if isinstance(item, BuiltinVarDecl)
     )
 
-    _add_exception_field_encodes(link.exception_field_encodes, link.nominals, type_table)
+    _add_exception_field_encodes(link.exception_field_encodes, link.nominals, shape_builder)
     live_functions, live_symbols = _live_functions_and_symbols(link, executable_modules)
     program_symbols = {
         item.node_id: link.fn_node_to_sym[item.node_id]
         for _mid, _cm, item in program_funcdefs(checked.modules)
     }
     param_bindings, function_param_bindings, param_decoders, param_spans = _param_tables(
-        checked.modules, link.decl_to_sym, link.fn_node_to_id, type_table
+        checked.modules, link.decl_to_sym, link.fn_node_to_id, shape_builder
     )
     program = ExecutableProgram(
         entry_module=checked.entry_id,
@@ -626,7 +631,7 @@ def lower_program(
             ),
             None,
         ),
-        program_signatures=_program_signatures(checked.modules, link.fn_node_to_sym, type_table),
+        program_signatures=_program_signatures(checked.modules, link.fn_node_to_sym, shape_builder),
         param_bindings=param_bindings,
         function_param_bindings=function_param_bindings,
         param_decoders=param_decoders,

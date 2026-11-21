@@ -174,11 +174,9 @@ def test_encode_plans_compiled_for_a_chain_of_fielded_exceptions_grow_linearly(
     def install(patch: pytest.MonkeyPatch, tick: Callable[..., None]) -> None:
         real = type_schema.build_encode_plan
 
-        def counting(
-            field_type: Type, type_table: TypeTable, builder: ShapeBuilder | None = None
-        ) -> EncodePlan:
+        def counting(field_type: Type, builder: ShapeBuilder) -> EncodePlan:
             tick()
-            return real(field_type, type_table, builder)
+            return real(field_type, builder)
 
         patch.setattr(type_schema, "build_encode_plan", counting)
 

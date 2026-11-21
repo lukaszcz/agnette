@@ -420,7 +420,7 @@ class IrProgramParam:
 class DescriptorTables:
     """The descriptor-related tables lowering accumulates, in the shape the program links them.
 
-    ``descriptors`` and ``templates`` are content-addressed; ``shapes`` is keyed by
+    ``descriptors`` and ``templates`` are addressed by term; ``shapes`` is keyed by
     declaration identity.  See ``ExecutableProgram`` for their meaning.
     """
 
@@ -481,7 +481,7 @@ class ExecutableProgram:
         ask, exec, decoding-cast or extern target, keyed by ``DescriptorId``; ``IrTypeDescriptor``
         operands name them.
       ``descriptor_templates`` — one ``DescriptorTemplate`` per type with parameter leaves
-        used as such a target, content-addressed like descriptors; ``IrComposeDescriptor``
+        used as such a target, addressed by term like descriptors; ``IrComposeDescriptor``
         operands name them.
       ``nominal_shapes`` — the ``NominalShape`` of every nominal reachable from a descriptor
         or template term, which composition derives from.

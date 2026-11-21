@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pickle
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -19,7 +20,7 @@ from agnette.agl.ir.contracts import (
     TypeNodeKind,
     UnitContractRequest,
 )
-from agnette.agl.ir.ids import DescriptorId, Location, SourceId
+from agnette.agl.ir.ids import DescriptorId, Location, NominalId, SourceId
 from agnette.agl.ir.nodes import (
     IrAsk,
     IrAskRequest,
@@ -34,13 +35,16 @@ from agnette.agl.ir.nodes import (
     IrTypeDescriptor,
 )
 from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
+from agnette.agl.ir.type_terms import ArrayTerm, NominalShape, ParamTerm, TypeTerm
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
-from agnette.agl.lower.descriptors import merge_table
+from agnette.agl.lower import descriptors
+from agnette.agl.lower.descriptors import DescriptorKind, descriptor_id, merge_table
 from agnette.agl.modules.ids import ENTRY_ID
-from agnette.agl.type_derivation import derive_type_tree
+from agnette.agl.type_derivation import derive_descriptor, derive_type_tree
 from tests.agl.ir_harness import lower_inline_ir, lower_modules, program_nodes
 
 _LOC = Location(source_id=SourceId(0), start_offset=0, end_offset=1, start_line=1, start_col=0)
+_OTHER = NominalId(-1)
 _AGENT = 'let impl = AgentCommand("impl")\n'
 
 
@@ -102,29 +106,34 @@ def test_unit_and_text_targets_have_descriptors() -> None:
     assert {"unit", "text"} <= labels
 
 
-def _lowered_descriptor(source: str, label: str) -> TypeDescriptor:
-    program = lower_inline_ir(source)
+def _lowered_descriptor_of(program: ExecutableProgram, label: str) -> TypeDescriptor:
     return next(d for d in program.type_descriptors.values() if d.label == label)
+
+
+def _lowered_descriptor(source: str, label: str) -> TypeDescriptor:
+    return _lowered_descriptor_of(lower_inline_ir(source), label)
 
 
 def test_output_contracts_follow_the_target_type() -> None:
     program = _AGENT + 'let a: int = ask("p", agent = impl)\nlet t: text = ask("t", agent = impl)\n'
     int_descriptor = _lowered_descriptor(program, "int")
-    assert isinstance(int_descriptor.output_contract("", is_exec=False), JsonContractRequest)
-    assert int_descriptor.output_contract("json", is_exec=True) == int_descriptor.output_contract(
-        "", is_exec=False
-    )
+    assert isinstance(int_descriptor.output_contract("", exec_result=None), JsonContractRequest)
+    assert int_descriptor.output_contract(
+        "json", exec_result=None
+    ) == int_descriptor.output_contract("", exec_result=None)
     text_descriptor = _lowered_descriptor(program, "text")
-    assert isinstance(text_descriptor.output_contract("", is_exec=False), TextContractRequest)
+    assert isinstance(text_descriptor.output_contract("", exec_result=None), TextContractRequest)
     unit_descriptor = _lowered_descriptor(_AGENT + 'ask("fire", agent = impl)\n()', "unit")
-    assert unit_descriptor.output_contract("", is_exec=True) == UnitContractRequest()
+    assert unit_descriptor.output_contract("", exec_result=_OTHER) == UnitContractRequest()
 
 
 def test_exec_of_exec_result_is_structured_and_ask_is_not() -> None:
-    descriptor = _lowered_descriptor('let r = exec("echo")\n()', "ExecResult")
-    structured = descriptor.output_contract("", is_exec=True)
+    program = lower_inline_ir('let r = exec("echo")\n()')
+    descriptor = _lowered_descriptor_of(program, "ExecResult")
+    exec_result = program.builtin_nominals.resolve("ExecResult")
+    structured = descriptor.output_contract("", exec_result=exec_result)
     assert isinstance(structured, TextContractRequest) and structured.structured_exec
-    assert isinstance(descriptor.output_contract("", is_exec=False), JsonContractRequest)
+    assert isinstance(descriptor.output_contract("", exec_result=None), JsonContractRequest)
 
 
 def test_unit_and_value_descriptors_hold_each_piece_once() -> None:
@@ -309,8 +318,8 @@ def test_validation_requires_a_registered_descriptor_on_decode() -> None:
         validate_ir(_program(decode(DescriptorId("missing")), {key: descriptor}), deep=True)
 
 
-@pytest.mark.parametrize("is_exec", [False, True])
-def test_descriptor_codec_is_the_types_default_codec(is_exec: bool) -> None:
+@pytest.mark.parametrize("exec_result", [None, _OTHER])
+def test_descriptor_codec_is_the_types_default_codec(exec_result: NominalId | None) -> None:
     program = _AGENT + (
         'let t: text = ask("t", agent = impl)\n'
         'let a: array[int] = ask("a", agent = impl)\n'
@@ -319,10 +328,12 @@ def test_descriptor_codec_is_the_types_default_codec(is_exec: bool) -> None:
     assert {
         label: _lowered_descriptor(program, label).codec for label in ("text", "array[int]", "unit")
     } == {"text": "text", "array[int]": "json", "unit": "none"}
-    text_contract = _lowered_descriptor(program, "text").output_contract("", is_exec=is_exec)
+    text_contract = _lowered_descriptor(program, "text").output_contract(
+        "", exec_result=exec_result
+    )
     assert isinstance(text_contract, TextContractRequest) and not text_contract.structured_exec
     assert isinstance(
-        _lowered_descriptor(program, "array[int]").output_contract("", is_exec=is_exec),
+        _lowered_descriptor(program, "array[int]").output_contract("", exec_result=exec_result),
         JsonContractRequest,
     )
 
@@ -401,11 +412,18 @@ def test_validation_rejects_a_constant_format_on_a_unit_descriptor() -> None:
 
 
 def test_validation_judges_a_structured_exec_format_by_the_descriptor() -> None:
-    key, int_descriptor = _real_descriptor()
-    descriptor = replace(int_descriptor, structured_exec=True)
+    real = lower_inline_ir('let r = exec("echo")\n()')
+    key, descriptor = next(
+        (key, value) for key, value in real.type_descriptors.items() if value.label == "ExecResult"
+    )
     operand = IrTypeDescriptor(location=_LOC, descriptor_id=key)
-    exec_node = _askprogram_nodes(operand, format=_text(""))[3]
-    validate_ir(_program(exec_node, {key: descriptor}), deep=True)
+
+    def program(node: IrExpr) -> ExecutableProgram:
+        module = ExecutableModule(module_id=real.entry_module, initializers=(node,))
+        sources = {**real.sources, SourceId(0): SourceFile("<test>", "test")}
+        return replace(real, modules={**real.modules, real.entry_module: module}, sources=sources)
+
+    validate_ir(program(_askprogram_nodes(operand, format=_text(""))[3]), deep=True)
     for node in (
         _askprogram_nodes(operand, format=_text("text"))[3],
         _askprogram_nodes(
@@ -413,10 +431,10 @@ def test_validation_judges_a_structured_exec_format_by_the_descriptor() -> None:
         )[3],
     ):
         with pytest.raises(InvalidIrError):
-            validate_ir(_program(node, {key: descriptor}), deep=True)
+            validate_ir(program(node), deep=True)
     ask = _askprogram_nodes(operand, format=_text("text"))[0]
     with pytest.raises(InvalidIrError):
-        validate_ir(_program(ask, {key: descriptor}), deep=True)
+        validate_ir(program(ask), deep=True)
 
 
 def test_validation_judges_a_constant_strict_json_by_the_descriptor() -> None:
@@ -474,25 +492,68 @@ def test_option_conflicts_follow_the_descriptors_codec() -> None:
     number = _lowered_descriptor(source, "int")
     text = _lowered_descriptor(source, "text")
     for fmt, strict in (("", None), ("json", None), ("", False), ("json", True)):
-        assert number.option_conflict(fmt, strict, is_exec=False) is None
-    assert number.option_conflict("text", None, is_exec=False) is not None
-    assert number.option_conflict("yaml", None, is_exec=False) is not None
-    assert text.option_conflict("text", False, is_exec=True) is None
-    assert text.option_conflict("json", None, is_exec=True) is not None
-    assert text.option_conflict("", True, is_exec=True) is not None
+        assert number.option_conflict(fmt, strict, exec_result=None) is None
+    assert number.option_conflict("text", None, exec_result=None) is not None
+    assert number.option_conflict("yaml", None, exec_result=None) is not None
+    assert text.option_conflict("text", False, exec_result=_OTHER) is None
+    assert text.option_conflict("json", None, exec_result=_OTHER) is not None
+    assert text.option_conflict("", True, exec_result=_OTHER) is not None
 
 
 def test_option_conflicts_of_unit_reject_any_option() -> None:
     unit = _lowered_descriptor(_AGENT + 'ask("fire", agent = impl)\n()', "unit")
-    assert unit.option_conflict("", None, is_exec=False) is None
-    assert unit.option_conflict("", False, is_exec=True) is None
-    assert unit.option_conflict("json", None, is_exec=False) is not None
-    assert unit.option_conflict("", True, is_exec=True) is not None
+    assert unit.option_conflict("", None, exec_result=None) is None
+    assert unit.option_conflict("", False, exec_result=_OTHER) is None
+    assert unit.option_conflict("json", None, exec_result=None) is not None
+    assert unit.option_conflict("", True, exec_result=_OTHER) is not None
 
 
 def test_option_conflicts_of_a_structured_exec_reject_any_option() -> None:
-    descriptor = _lowered_descriptor('let r = exec("echo")\n()', "ExecResult")
-    assert descriptor.option_conflict("", False, is_exec=True) is None
-    assert descriptor.option_conflict("text", None, is_exec=True) is not None
-    assert descriptor.option_conflict("", True, is_exec=True) is not None
-    assert descriptor.option_conflict("json", None, is_exec=False) is None
+    program = lower_inline_ir('let r = exec("echo")\n()')
+    descriptor = _lowered_descriptor_of(program, "ExecResult")
+    exec_result = program.builtin_nominals.resolve("ExecResult")
+    assert descriptor.option_conflict("", False, exec_result=exec_result) is None
+    assert descriptor.option_conflict("text", None, exec_result=exec_result) is not None
+    assert descriptor.option_conflict("", True, exec_result=exec_result) is not None
+    assert descriptor.option_conflict("json", None, exec_result=None) is None
+
+
+def _count_derivations(monkeypatch: pytest.MonkeyPatch) -> list[TypeTerm]:
+    """Record the term of every derivation lowering runs."""
+    derived: list[TypeTerm] = []
+
+    def record(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> TypeDescriptor:
+        derived.append(term)
+        return derive_descriptor(term, shapes)
+
+    monkeypatch.setattr(descriptors, "derive_descriptor", record)
+    return derived
+
+
+_POINT = "record Point\n  x: int\n"
+
+
+@pytest.mark.usefixtures("self_validation_disabled")
+def test_a_type_shared_by_two_modules_is_derived_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    derived = _count_derivations(monkeypatch)
+    library = _POINT + 'def from-lib() -> Point = ask("lib", agent = AgentCommand("impl"))\n'
+    entry = (
+        "import lib\n"
+        + _AGENT
+        + 'let mine: lib::Point = ask("entry", agent = impl)\nlib::from-lib()'
+    )
+    program = lower_modules(entry, {"lib": library}, tmp_path)
+    assert len(derived) == len(set(derived))
+    points = [d for d in program.type_descriptors.values() if d.label.endswith("Point")]
+    assert len(points) == 1
+    assert len({op.descriptor_id for op in _ask_descriptors(program)}) == 1
+
+
+def test_descriptor_ids_distinguish_closed_descriptors_from_templates() -> None:
+    term = ArrayTerm(ParamTerm(0))
+    assert descriptor_id(DescriptorKind.TEMPLATE, term) != descriptor_id(
+        DescriptorKind.CLOSED, term
+    )
+    assert descriptor_id(DescriptorKind.CLOSED, term) == descriptor_id(DescriptorKind.CLOSED, term)

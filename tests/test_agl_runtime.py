@@ -46,6 +46,7 @@ from agnette.agl.pipeline import RunResult
 from agnette.agl.runtime.request import AgentRequest
 from agnette.agl.runtime.serialize import WalkTags
 from agnette.agl.semantics.values import ExceptionValue
+from agnette.agl.type_schema import ShapeBuilder
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agm.commands import exec_program as exec_engine
 from tests._agl_helpers import (
@@ -2751,7 +2752,7 @@ class TestBuildParamDecoder:
         from agnette.agl.semantics.types import TextType
         from agnette.agl.type_schema import build_param_decoder
 
-        decoder = build_param_decoder(TextType(), type_table_for())
+        decoder = build_param_decoder(TextType(), ShapeBuilder(type_table_for()))
         assert decoder.decode == ScalarDecode(kind=ScalarKind.TEXT)
 
     def test_text_type_target_label(self) -> None:
@@ -2759,7 +2760,7 @@ class TestBuildParamDecoder:
         from agnette.agl.semantics.types import TextType
         from agnette.agl.type_schema import build_param_decoder
 
-        decoder = build_param_decoder(TextType(), type_table_for())
+        decoder = build_param_decoder(TextType(), ShapeBuilder(type_table_for()))
         assert decoder.target_type_label == repr(TextType())
 
     def test_int_type_not_verbatim(self) -> None:
@@ -2768,7 +2769,7 @@ class TestBuildParamDecoder:
         from agnette.agl.semantics.types import IntType
         from agnette.agl.type_schema import build_param_decoder
 
-        decoder = build_param_decoder(IntType(), type_table_for())
+        decoder = build_param_decoder(IntType(), ShapeBuilder(type_table_for()))
         assert decoder.decode != ScalarDecode(kind=ScalarKind.TEXT)
 
     def test_int_type_json_schema_matches_derive_schema(self) -> None:
@@ -2781,7 +2782,7 @@ class TestBuildParamDecoder:
 
         typ = IntType()
         table = type_table_for()
-        decoder = build_param_decoder(typ, table)
+        decoder = build_param_decoder(typ, ShapeBuilder(table))
         expected_schema = json.dumps(derive_schema(typ, table), sort_keys=True)
         assert decoder.json_schema == expected_schema
         # Parses as valid JSON
@@ -2798,7 +2799,7 @@ class TestBuildParamDecoder:
 
         typ, typedef = record_type("Point", {"x": TextType()})
         table = type_table_for(typedef)
-        decoder = build_param_decoder(typ, table)
+        decoder = build_param_decoder(typ, ShapeBuilder(table))
         expected_schema = json.dumps(derive_schema(typ, table), sort_keys=True)
         assert decoder.json_schema == expected_schema
         # Sanity: the schema is valid JSON with expected structure
@@ -2812,7 +2813,7 @@ class TestBuildParamDecoder:
         from agnette.agl.type_schema import build_param_decoder
 
         typ = IntType()
-        decoder = build_param_decoder(typ, type_table_for())
+        decoder = build_param_decoder(typ, ShapeBuilder(type_table_for()))
         assert decoder.target_type_label == repr(typ)
 
 

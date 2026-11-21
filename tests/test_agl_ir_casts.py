@@ -85,7 +85,7 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.agl.type_schema import build_type_descriptor
+from agnette.agl.type_schema import ShapeBuilder, build_type_descriptor
 from agnette.agl.zones import ParamZone
 from tests.agl.ir_harness import (
     evaluate_ir,
@@ -830,7 +830,7 @@ _NARROW_FAILURES = [Decimal("4.5"), Decimal("-0.1")]
 @pytest.mark.parametrize("narrowed", _NARROW_FAILURES + [Decimal("4"), Decimal("1E+400")])
 def test_decimal_narrowing_agrees_with_decoding_the_int_descriptor(narrowed: Decimal) -> None:
     """Narrowing succeeds or fails exactly as decoding the value into ``int`` would."""
-    int_descriptor = build_type_descriptor(IntType(), TypeTable())
+    int_descriptor = build_type_descriptor(IntType(), ShapeBuilder(TypeTable()))
     via_decode = _Cast(
         IrDecode(
             location=_LOC,

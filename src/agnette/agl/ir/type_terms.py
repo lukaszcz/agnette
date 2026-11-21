@@ -197,7 +197,7 @@ class RecordShape:
 
     ``relevant`` lists the declaration parameters (by position) that reach a field; the
     others are phantom.  ``json_tag`` is the member's ``$case`` tag when the record is an
-    enum member, ``exec_result`` marks the host's ``ExecResult`` record.
+    enum member.
     """
 
     display: NominalDisplay
@@ -208,7 +208,6 @@ class RecordShape:
     aliases: tuple[str, ...]
     json_tag: str
     doc: str | None
-    exec_result: bool
 
 
 @dataclass(frozen=True, slots=True)

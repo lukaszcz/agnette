@@ -108,6 +108,11 @@ class ShapeBuilder:
         self._table = type_table
         self._shapes: dict[NominalId, NominalShape] = {}
 
+    @property
+    def type_table(self) -> TypeTable:
+        """The table the shapes are read from."""
+        return self._table
+
     def term(self, typ: Type, leaves: dict[str, int] | None = None) -> TypeTerm:
         """Return *typ* as a term.
 
@@ -218,7 +223,6 @@ class ShapeBuilder:
             aliases=external.extra_names,
             json_tag=external.json(typedef.name),
             doc=table.declaration_doc(handle),
-            exec_result=typedef.decl_node_id == table.contract_type("ExecResult").decl_id,
         )
 
     def _enum_shape(self, typedef: TypeDef) -> EnumShape:
@@ -250,18 +254,15 @@ def derive_schema_and_decode(
     return _derive_schema_and_decode(term, builder.closure([term]))
 
 
-def build_encode_plan(
-    typ: Type, type_table: TypeTable, builder: ShapeBuilder | None = None
-) -> EncodePlan:
+def build_encode_plan(typ: Type, builder: ShapeBuilder) -> EncodePlan:
     """Compile a checker ``Type`` into the typeless JSON encode plan for it.
 
     A type with a finite instantiation closure gets a plan over its concrete
     instantiations, any other a plan over declaration templates.
     """
-    builder = builder or ShapeBuilder(type_table)
     term = builder.term(typ)
     shapes = builder.closure([term])
-    if type_table.has_finite_schema(typ):
+    if builder.type_table.has_finite_schema(typ):
         return derive_finite_encode_plan(term, shapes)
     return derive_template_encode_plan(term, shapes)
 
@@ -282,9 +283,8 @@ class ExceptionFieldEncodes:
     tuple copy per exception.
     """
 
-    def __init__(self, type_table: TypeTable) -> None:
-        self._type_table = type_table
-        self._builder = ShapeBuilder(type_table)
+    def __init__(self, builder: ShapeBuilder) -> None:
+        self._builder = builder
         self._entries: dict[tuple[str, str, Type], ExceptionFieldEncode] = {}
         self._by_decl: dict[DeclId, tuple[ExceptionFieldEncode, ...]] = {}
 
@@ -295,15 +295,15 @@ class ExceptionFieldEncodes:
             entry = self._entries[field] = ExceptionFieldEncode(
                 field_name,
                 json_name,
-                build_encode_plan(field_type, self._type_table, self._builder)
-                if is_json_convertible(field_type, self._type_table)
+                build_encode_plan(field_type, self._builder)
+                if is_json_convertible(field_type, self._builder.type_table)
                 else None,
             )
         return entry
 
     def of(self, handle: ExceptionType) -> tuple[ExceptionFieldEncode, ...]:
         """Return *handle*'s flattened field encodes."""
-        table = self._type_table
+        table = self._builder.type_table
 
         def extend(
             base: tuple[ExceptionFieldEncode, ...],
@@ -325,14 +325,13 @@ class ExceptionFieldEncodes:
         )
 
 
-def build_type_descriptor(target: Type, type_table: TypeTable) -> TypeDescriptor:
+def build_type_descriptor(target: Type, builder: ShapeBuilder) -> TypeDescriptor:
     """Build the descriptor of the closed type *target*."""
-    builder = ShapeBuilder(type_table)
     term = builder.term(target)
     return derive_descriptor(term, builder.closure([term]))
 
 
-def build_param_decoder(typ: Type, type_table: TypeTable) -> ParamDecoder:
+def build_param_decoder(typ: Type, builder: ShapeBuilder) -> ParamDecoder:
     """Compile a checker ``Type`` into the typeless ``ParamDecoder`` used to
     decode one host-supplied entry parameter.
 
@@ -346,9 +345,9 @@ def build_param_decoder(typ: Type, type_table: TypeTable) -> ParamDecoder:
     round-trips through the canonical JSON boundary
     (:func:`~agnette.agl.type_derivation.derive_descriptor`: schema validation, then the
     typeless decode walk).
-    *type_table* resolves record/enum shapes.
+    *builder* resolves record/enum shapes.
     """
-    descriptor = build_type_descriptor(typ, type_table)
+    descriptor = build_type_descriptor(typ, builder)
     recipe = descriptor.decode
     assert recipe is not None, f"compiler bug: parameter type {descriptor.label} has no decoder"
     return ParamDecoder(
@@ -366,8 +365,7 @@ def engine_setting_decoders(names: Mapping[DeclId, DeclarationNames]) -> dict[st
     (:func:`~agnette.agl.typecheck.builtin_contracts.loaded_builtin_names`); empty when no
     standard library is loaded.
     """
-    type_table = create_seeded_type_table(names)
+    builder = ShapeBuilder(create_seeded_type_table(names))
     return {
-        name: build_param_decoder(key_type, type_table)
-        for name, key_type in ENGINE_KEY_TYPES.items()
+        name: build_param_decoder(key_type, builder) for name, key_type in ENGINE_KEY_TYPES.items()
     }

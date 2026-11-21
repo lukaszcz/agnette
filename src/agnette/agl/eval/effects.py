@@ -31,7 +31,7 @@ from agnette.agl.ir.contracts import (
     TypeDescriptor,
     UnitContractRequest,
 )
-from agnette.agl.ir.ids import Location
+from agnette.agl.ir.ids import Location, NominalId
 from agnette.agl.ir.nodes import (
     IrAsk,
     IrAskRequest,
@@ -222,7 +222,7 @@ class EffectHandlers:
         self._output_lock = threading.Lock()
         # Derived output contracts, each pinning the descriptor its key's id names.
         self._output_contracts: dict[
-            tuple[int, str, bool], tuple[TypeDescriptor, ContractRequest]
+            tuple[int, str, NominalId | None], tuple[TypeDescriptor, ContractRequest]
         ] = {}
 
     def _descriptors(self) -> ValueDescriptors:
@@ -511,15 +511,18 @@ class EffectHandlers:
         descriptor = operands.descriptor
         format_name = operands.format_name
         requested = operands.strict_json
-        is_exec = isinstance(node, IrExec)
         nominals = self._ctx._program.builtin_nominals
-        conflict = descriptor.option_conflict(format_name, requested, is_exec=is_exec)
+        exec_result = nominals.resolve("ExecResult") if isinstance(node, IrExec) else None
+        conflict = descriptor.option_conflict(format_name, requested, exec_result=exec_result)
         if conflict is not None:
             raise AglRaise(_make_exc_value("RangeError", conflict, nominals=nominals))
-        cache_key = (id(descriptor), format_name, is_exec)
+        cache_key = (id(descriptor), format_name, exec_result)
         cached = self._output_contracts.get(cache_key)
         if cached is None:
-            cached = (descriptor, descriptor.output_contract(format_name, is_exec=is_exec))
+            cached = (
+                descriptor,
+                descriptor.output_contract(format_name, exec_result=exec_result),
+            )
             self._output_contracts[cache_key] = cached
         contract = cached[1]
         strict_json = requested if contract.codec_name == "json" else None

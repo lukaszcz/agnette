@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Literal, TypeAlias, assert_never
 
 from agnette.agl.ir.contracts import ConversionStrategy, DecodeSource, JsonEncoding
-from agnette.agl.semantics.type_table import TypeTable, decode_source_of
+from agnette.agl.semantics.type_table import decode_source_of
 from agnette.agl.semantics.types import (
     BottomType,
     CastKind,
@@ -31,7 +31,7 @@ from agnette.agl.semantics.types import (
     Type,
     runtime_label,
 )
-from agnette.agl.type_schema import build_encode_plan
+from agnette.agl.type_schema import ShapeBuilder, build_encode_plan
 
 __all__ = [
     "ConversionCastKind",
@@ -74,11 +74,11 @@ ConversionPlan: TypeAlias = TotalConversion | DecodingConversion
 
 
 def plan_conversion(
-    source: Type, target: Type, kind: ConversionCastKind, type_table: TypeTable
+    source: Type, target: Type, kind: ConversionCastKind, builder: ShapeBuilder
 ) -> ConversionPlan:
     """Plan a cast ``(source, target, kind)``.
 
-    *type_table* resolves the source's field/variant shapes for ``as json``.
+    *builder* resolves the source's field/variant shapes for ``as json``.
     """
     source_label = runtime_label(source)
     target_label = runtime_label(target)
@@ -105,7 +105,7 @@ def plan_conversion(
             # A growing polymorphic-recursive source is still known to have a
             # JSON representation even though no finite set of concrete
             # instantiations covers it; build_encode_plan picks the plan shape.
-            encode_plan = build_encode_plan(source, type_table)
+            encode_plan = build_encode_plan(source, builder)
             return total(JsonEncoding(encode_plan.root, encode_plan.definitions))
         case CastKind.FALLIBLE:
             decode_source = decode_source_of(source)

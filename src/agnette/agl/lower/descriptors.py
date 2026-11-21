@@ -3,23 +3,23 @@
 A checker ``Type`` becomes the typeless ``TypeDescriptor`` every ask, exec, cast and
 type-directed extern position reads by turning into a runtime-neutral term plus nominal
 shapes (``type_schema.ShapeBuilder``) and running the one derivation over them
-(``type_derivation``). ``descriptor_id`` content-addresses a descriptor or template, so
-modules lowered independently still agree on one table entry per type; ``merge_table``
-adds entries to a table and, under self-validation, checks that equal keys name equal
-entries.
+(``type_derivation``). ``descriptor_id`` addresses a descriptor or template by its term, so
+modules lowered independently, and cached artifacts, agree on one table entry per type;
+``merge_table`` adds entries to a table and, under self-validation, checks that equal keys
+name equal entries.
 
 A type with type-variable leaves has no concrete derivation. It becomes a
 ``DescriptorTemplate`` over the same term language, composed at run time from its
 leaves' descriptors (``runtime.descriptors``). ``DescriptorRegistry`` is the lowering-time
-table: it registers descriptors, templates and the shapes they need once, and builds the
-operands that read them.
+table: it registers descriptors, templates and the shapes they need once per program, and
+builds the operands that read them.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections import ChainMap
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
+from enum import Enum
 
 from agnette.agl.ir.contracts import TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, Location
@@ -28,12 +28,12 @@ from agnette.agl.ir.program import DescriptorTables
 from agnette.agl.ir.type_terms import DescriptorTemplate, TypeTerm
 from agnette.agl.ir.validate import InvalidIrError
 from agnette.agl.self_validation import self_validation_enabled
-from agnette.agl.semantics.type_table import TypeTable
 from agnette.agl.semantics.types import Type, TypeVarType, free_type_vars
 from agnette.agl.type_derivation import derive_descriptor
 from agnette.agl.type_schema import ShapeBuilder
 
 __all__ = [
+    "DescriptorKind",
     "DescriptorRegistry",
     "descriptor_id",
     "merge_table",
@@ -41,9 +41,21 @@ __all__ = [
 ]
 
 
-def descriptor_id(entry: TypeDescriptor | DescriptorTemplate) -> DescriptorId:
-    """Return the content-addressed handle of a descriptor or template."""
-    return DescriptorId(hashlib.sha256(repr(entry).encode()).hexdigest()[:24])
+class DescriptorKind(Enum):
+    """Which table an id addresses, so a closed descriptor and a template never collide."""
+
+    CLOSED = "closed"
+    TEMPLATE = "template"
+
+
+def descriptor_id(kind: DescriptorKind, term: TypeTerm) -> DescriptorId:
+    """Return the handle of the *kind* entry of *term*.
+
+    A descriptor or template is a function of its term and the nominal shapes, so the term
+    addresses it: independently lowered modules, and cached artifacts, agree on the id of
+    one type with no derivation. ``repr`` of a term is deterministic across processes.
+    """
+    return DescriptorId(hashlib.sha256(repr((kind, term)).encode()).hexdigest()[:24])
 
 
 def merge_table[K, V](table: MutableMapping[K, V], entries: Mapping[K, V]) -> None:
@@ -71,44 +83,64 @@ def merge_tables(table: DescriptorTables, entries: DescriptorTables) -> None:
 class DescriptorRegistry:
     """The descriptor tables one module's lowering fills, with the operands that read them.
 
-    Entries land in the module's tables and the program link's tables, content-addressed so
-    independently lowered modules share them. The module's tables carry the shapes of every
-    nominal its entries reach. A type is derived once per registry.
+    Entries land in the module's tables and the program link's tables under term-based ids.
+    An entry the link already holds is copied, not derived again, so a program derives each
+    distinct term once. The module's tables carry the shapes of every nominal their entries
+    reach, so a module artifact is self-contained. *builder* is shared by every module of
+    one lowering.
     """
 
-    def __init__(self, type_table: TypeTable, link: DescriptorTables, module: DescriptorTables):
-        self._builder = ShapeBuilder(type_table)
+    def __init__(self, builder: ShapeBuilder, link: DescriptorTables, module: DescriptorTables):
+        self._builder = builder
         self._link = link
         self._module = module
         self._closed: dict[Type, DescriptorId] = {}
         self._templates: dict[Type, tuple[DescriptorId, tuple[str, ...]]] = {}
 
-    def _publish(self, terms: list[TypeTerm]) -> DescriptorTables:
-        """Return a table holding the shapes of *terms* the module does not hold yet."""
-        shapes = self._builder.closure(terms, self._module.shapes.keys())
-        return DescriptorTables(shapes=shapes)
+    def _publish_shapes(self, term: TypeTerm) -> None:
+        """Add the shapes of *term*'s nominals the module does not hold yet."""
+        shapes = self._builder.closure([term], self._module.shapes.keys())
+        merge_table(self._link.shapes, shapes)
+        merge_table(self._module.shapes, shapes)
 
-    def _install(self, entries: DescriptorTables) -> None:
-        merge_tables(self._link, entries)
-        merge_tables(self._module, entries)
+    def _register[E: TypeDescriptor | DescriptorTemplate](
+        self,
+        key: DescriptorId,
+        term: TypeTerm,
+        entries: Callable[[DescriptorTables], dict[DescriptorId, E]],
+        derive: Callable[[], E],
+    ) -> None:
+        """Make *key*'s entry of *entries*' kind available in the module's tables.
+
+        The entry is the link's if it holds one, else *derive*d over the module's shapes.
+        """
+        if key in entries(self._module):
+            return
+        self._publish_shapes(term)
+        linked = entries(self._link).get(key)
+        # Self-validation re-derives a linked entry; the merge checks the two are equal.
+        entry = derive() if linked is None or self_validation_enabled() else linked
+        merge_table(entries(self._link), {key: entry})
+        merge_table(entries(self._module), {key: entries(self._link)[key]})
 
     def _closed_id(self, target: Type) -> DescriptorId:
         key = self._closed.get(target)
         if key is None:
             term = self._builder.term(target)
-            entries = self._publish([term])
-            descriptor = derive_descriptor(term, ChainMap(entries.shapes, self._module.shapes))
-            key = descriptor_id(descriptor)
-            entries.descriptors[key] = descriptor
-            self._install(entries)
-            self._closed[target] = key
+            key = self._closed[target] = descriptor_id(DescriptorKind.CLOSED, term)
+            self._register(
+                key,
+                term,
+                lambda tables: tables.descriptors,
+                lambda: derive_descriptor(term, self._module.shapes),
+            )
         return key
 
     def term(self, target: Type) -> tuple[TypeTerm, tuple[str, ...]]:
         """Return *target* as a term and its leaves' names in order, publishing its shapes."""
         leaves: dict[str, int] = {}
         term = self._builder.term(target, leaves)
-        self._install(self._publish([term]))
+        self._publish_shapes(term)
         return term, tuple(leaves)
 
     def _template_id(self, target: Type) -> tuple[DescriptorId, tuple[str, ...]]:
@@ -116,11 +148,10 @@ class DescriptorRegistry:
         cached = self._templates.get(target)
         if cached is None:
             term, names = self.term(target)
-            template = DescriptorTemplate(term)
-            entries = DescriptorTables()
-            key = descriptor_id(template)
-            entries.templates[key] = template
-            self._install(entries)
+            key = descriptor_id(DescriptorKind.TEMPLATE, term)
+            self._register(
+                key, term, lambda tables: tables.templates, lambda: DescriptorTemplate(term)
+            )
             cached = self._templates[target] = (key, names)
         return cached
 
