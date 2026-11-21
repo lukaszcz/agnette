@@ -16,6 +16,7 @@ import pytest
 import semver
 
 import agnette.packages.distribution as distribution_module
+import agnette.packages.install as install_module
 import agnette.packages.stdlib as stdlib_module
 import agnette.stdlib_locator as stdlib_locator
 from agnette.config.module_roots import (
@@ -436,6 +437,27 @@ class TestResolveStdlibRoot:
 
         manifest = shipped / "package.toml"
         manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+    def test_manifest_edit_during_refresh_bypasses_the_installed_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        shipped = tmp_path / "shipped"
+        shutil.copytree(_REPO_ROOT / "packages" / "stdlib", shipped)
+        monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: shipped)
+        original = install_module.materialize_distribution
+
+        def edit_after_staging(
+            source: Path, manifest: install_module.PackageManifest, target: Path
+        ) -> None:
+            original(source, manifest, target)
+            path = shipped / "package.toml"
+            path.write_text(path.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+
+        monkeypatch.setattr(install_module, "materialize_distribution", edit_after_staging)
+        home = tmp_path / "home"
+        refresh_managed_stdlib(global_store(home=home, env={}), shipped)
 
         assert select_stdlib_root(home=home, env={}).root == shipped
 

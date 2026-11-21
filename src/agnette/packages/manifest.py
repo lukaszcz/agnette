@@ -270,14 +270,14 @@ def _load_manifest(
     )
 
 
-def load_manifest_text(content: str) -> PackageManifest:
+def load_manifest_text(content: str, *, commands_complete: bool = True) -> PackageManifest:
     """Parse and validate package-manifest text without reading a filesystem path."""
 
     try:
         raw = toml_dict(toml_data(parse_toml_doc(content)))
     except TOMLKitError as exc:
         raise ManifestError(f"cannot parse package manifest: {exc}") from exc
-    return _parse_manifest(raw)
+    return _parse_manifest(raw, commands_complete=commands_complete)
 
 
 def _parse_manifest(

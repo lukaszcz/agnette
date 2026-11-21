@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
@@ -60,6 +61,7 @@ from agnette.packages.manifest import (
     distribution_manifest,
     load_installed_manifest,
     load_manifest,
+    load_manifest_text,
 )
 from agnette.packages.model import (
     STD_PACKAGE_NAME,
@@ -79,7 +81,6 @@ from agnette.packages.record import (
     RecordEntry,
     RecordError,
     content_hash,
-    file_digest,
     read_record,
     validate_record_paths,
     verify_record,
@@ -348,7 +349,12 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
     from agnette.packages.discipline import validate_package
 
     with _package_operation_lock(store):
-        package = _validated_directory_package(source)
+        try:
+            manifest_bytes = (source / MANIFEST_NAME).read_bytes()
+            manifest_text = manifest_bytes.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
+        package = _validated_directory_package(source, manifest_text=manifest_text)
         _validate_managed_stdlib_install(
             package.manifest, store=store, source=package.root, editable=False
         )
@@ -387,7 +393,7 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
             # Last, so a recorded digest never describes a tree not yet published.
             fs.write_text_atomic(
                 store.source_manifest_digest_path(package.manifest.name, package.manifest.version),
-                file_digest(package.root / MANIFEST_NAME),
+                hashlib.sha256(manifest_bytes).hexdigest(),
             )
             _cleanup_previous_refreshes(destination.parent)
             return installed
@@ -555,7 +561,7 @@ def _uninstall_inactive_version(store: PackageStore, name: str, version: semver.
     _finish_uninstall(store, name, tombstone, version=version)
 
 
-def _validated_directory_package(source: Path) -> PackageInfo:
+def _validated_directory_package(source: Path, *, manifest_text: str | None = None) -> PackageInfo:
     """Load and validate one package source directory.
 
     The returned manifest's commands already include the package's own
@@ -570,7 +576,15 @@ def _validated_directory_package(source: Path) -> PackageInfo:
         raise PackageInstallError(f"cannot install symbolic-link package root {source}")
     root = source.resolve()
     try:
-        package = PackageInfo.live_source(root)
+        package = (
+            PackageInfo.live_source(root)
+            if manifest_text is None
+            else PackageInfo(
+                root,
+                load_manifest_text(manifest_text, commands_complete=False),
+                commands_complete=False,
+            )
+        )
         validate_package_structure(package)
         package = package_with_source_commands(package)
     except (ManifestError, DisciplineError) as exc:

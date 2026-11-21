@@ -332,6 +332,17 @@ def test_refresh_registers_stdlib_package_under_an_isolated_agm_home(tmp_path: P
     assert index.packages["std"].version == installed.manifest.version
 
 
+@pytest.mark.parametrize("content", [None, b"\xff"])
+def test_managed_refresh_rejects_unreadable_manifest(tmp_path: Path, content: bytes | None) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    if content is not None:
+        (source / "package.toml").write_bytes(content)
+
+    with pytest.raises(PackageInstallError):
+        refresh_managed_stdlib(global_store(home=tmp_path / "home", env={}), source)
+
+
 def test_managed_stdlib_refresh_deactivates_packages_from_an_incompatible_release_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
