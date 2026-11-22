@@ -10,7 +10,7 @@ import select
 import subprocess
 import time
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -148,26 +148,31 @@ class PiRpcSessionBackend(SandboxFixture):
         name: str = "",
     ) -> Self:
         """Start Pi in RPC mode using *agent*'s settings."""
-        child = _spawn(
+        return cls._start(
             agent,
             agent.rpc_argv(name=name, permission_mode=settings.permission_mode),
             "open",
             settings,
         )
-        return cls(child, settings)
+
+    @classmethod
+    def _start(
+        cls, agent: AgentPi, command: list[str], operation: str, settings: BackendSettings
+    ) -> Self:
+        """Keep startup cleanup armed until the backend takes ownership of the child."""
+        startup = ExitStack()
+        with cleanup_on_failure(startup.close, label="Pi RPC start"):
+            return cls(_spawn(agent, command, operation, settings, startup), settings)
 
     @classmethod
     def _resume(
         cls, agent: AgentPi, settings: BackendSettings, session_id: str, operation: str
     ) -> Self:
         """Start Pi resuming *session_id* and verify that it did; a mismatch closes it."""
-        backend = cls(
-            _spawn(
-                agent,
-                agent.rpc_argv(session_id=session_id, permission_mode=settings.permission_mode),
-                operation,
-                settings,
-            ),
+        backend = cls._start(
+            agent,
+            agent.rpc_argv(session_id=session_id, permission_mode=settings.permission_mode),
+            operation,
             settings,
         )
         try:
@@ -742,12 +747,9 @@ def _spawn(
     command: list[str],
     operation: str,
     settings: BackendSettings,
+    startup: ExitStack,
 ) -> _RpcChild:
-    """Start Pi; a start cut short terminates the child and releases its pipes at once.
-
-    Termination handlers are deferred from ``Popen`` until a generator owns the child, so no
-    interrupt leaves it to garbage collection.
-    """
+    """Start Pi under the caller's startup cleanup guard."""
     env = settings.env
     sandbox_run = sandbox_run_for(settings.sandbox, settings.get_sandbox_context)
     prepared: PreparedSandboxCommand | None = None
@@ -760,38 +762,37 @@ def _spawn(
             raise SessionHostError(f"could not start Pi RPC session: {exc}", operation) from exc
         argv = prepared.argv
     started: list[_RpcChild] = []
-    with cleanup_on_failure(
-        functools.partial(_abandon_start, started, prepared), label="Pi RPC start"
-    ):
-        with deferred_interrupts():
-            try:
-                process: subprocess.Popen[bytes] = subprocess.Popen(
-                    argv,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=False,
-                    bufsize=0,
-                    start_new_session=True,
-                    env=prepared.env if prepared is not None else env,
-                    cwd=prepared.cwd if prepared is not None else None,
-                )
-            except (OSError, ValueError) as exc:
-                raise SessionHostError(f"could not start Pi RPC session: {exc}", operation) from exc
-            stdout = cast(IO[bytes], process.stdout)
-            stderr = cast(IO[bytes], process.stderr)
-            started.append(
-                _RpcChild(
-                    process,
-                    agent,
-                    argv,
-                    prepared=prepared,
-                    stdout_stream=stdout,
-                    stderr_stream=stderr,
-                )
+    startup.callback(_abandon_start, started, prepared)
+    # Deliver interrupts from Popen only after the startup guard can find the child.
+    with deferred_interrupts():
+        try:
+            process: subprocess.Popen[bytes] = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=False,
+                bufsize=0,
+                start_new_session=True,
+                env=prepared.env if prepared is not None else env,
+                cwd=prepared.cwd if prepared is not None else None,
             )
-        for pipe in (process.stdin, stdout, stderr):
-            os.set_blocking(cast(IO[bytes], pipe).fileno(), False)
+        except (OSError, ValueError) as exc:
+            raise SessionHostError(f"could not start Pi RPC session: {exc}", operation) from exc
+        stdout = cast(IO[bytes], process.stdout)
+        stderr = cast(IO[bytes], process.stderr)
+        started.append(
+            _RpcChild(
+                process,
+                agent,
+                argv,
+                prepared=prepared,
+                stdout_stream=stdout,
+                stderr_stream=stderr,
+            )
+        )
+    for pipe in (process.stdin, stdout, stderr):
+        os.set_blocking(cast(IO[bytes], pipe).fileno(), False)
     return started[0]
 
 

@@ -686,6 +686,44 @@ def test_an_interrupt_as_pi_starts_releases_its_child_and_pipes_at_once(
     assert_exited(pids[0])
 
 
+@pytest.mark.parametrize("resume", [False, True], ids=["open", "resume"])
+def test_an_interrupt_at_spawn_handoff_reaps_the_child_and_closes_its_pipes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool
+) -> None:
+    RpcStub(tmp_path, monkeypatch)
+    children: list[rpc._RpcChild] = []
+
+    def spawned(code: object, offset: int, result: rpc._RpcChild) -> None:
+        children.append(result)
+        signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+
+    fds = open_fd_count()
+    try:
+        with (
+            signal_handler(signal.SIGINT, _interrupt),
+            monitoring(rpc._spawn.__code__, {sys.monitoring.events.PY_RETURN: spawned}),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            if resume:
+                settings = BackendSettings(
+                    idle_timeout=5,
+                    get_sandbox_context=unavailable_sandbox_context,
+                    env=dict(os.environ),
+                )
+                rpc._PortablePiRpc(
+                    AgentPi("provider", "model", "high"), settings, "root"
+                ).materialize()
+            else:
+                open_backend()
+
+        assert_exited(children[0].process.pid)
+        assert open_fd_count() == fds
+    finally:
+        for child in children:
+            if child.process.returncode is None:
+                rpc._terminate(child)
+
+
 def test_interrupted_start_does_not_wait_for_inherited_stderr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
