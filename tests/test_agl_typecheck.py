@@ -3615,6 +3615,20 @@ class TestFuncDef:
 
         assert "pattern" in str(err).lower()
 
+    def test_exception_constructor_pattern_on_unresolved_recursive_result_is_rejected(self) -> None:
+        with pytest.raises(AglTypeError) as exc_info:
+            resolve_and_check_repl_entry(
+                "exception Boom\n"
+                "  @arg-pos x: int\n"
+                "def rec(n: int) =\n"
+                "  if n <= 0 => 0\n"
+                "  else => (case rec(n - 1) of | Boom(x) => 1 | _ => 2)\n"
+                "rec"
+            )
+
+        assert exc_info.value.span is not None
+        assert exc_info.value.span.start_line == 5
+
     def test_match_on_unresolved_non_recursive_type_asks_for_annotation(self) -> None:
         err = reject_type("case [][0] of | 1 => 1 | _ => 2")
 

@@ -7206,17 +7206,18 @@ class _Checker:
         """Bind the subpatterns of a constructor pattern whose owner type is unknown.
 
         Each subpattern matches a fresh unknown field type. A positional bare
-        name that names a field of any candidate constructor is that field's
-        binder; its slot is otherwise unknown (``""``), so the name is a visible
-        nullary constructor if there is one, else a binder.
+        name that names a field of any record candidate is that field's binder;
+        its slot is otherwise unknown (``""``), so the name is a visible nullary
+        constructor if there is one, else a binder.
         """
         engine = self._active_inference_engine()
         candidate_fields = {
             field
             for candidate in self._pattern_constructor_candidates(pattern)
-            for field in self._env.type_table.record_fields(
-                cast(RecordType, constructed_template(self._env, candidate).template)
+            if isinstance(
+                owner_type := constructed_template(self._env, candidate).template, RecordType
             )
+            for field in self._env.type_table.record_fields(owner_type)
         }
         subpatterns = [
             (sub.name if isinstance(sub, VarPattern) and sub.name in candidate_fields else "", sub)
