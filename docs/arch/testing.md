@@ -52,7 +52,7 @@ probe theme's per-category colors and normalizes newlines. Harnesses live in
 
 ## Editor Modes
 
-The Emacs (`config/emacs/`) and micro (`config/micro/`) modes have their own suites, `just test-emacs` and `just test-micro`, outside `just check`. Emacs uses a generated inventory in `build/emacs/`; micro still mirrors the canonical keyword/builtin inventories by hand.
+The Emacs mode (`config/emacs/`) has its own suite, `just test-emacs`, outside `just check`. Emacs uses a generated inventory in `build/emacs/`; micro (`config/micro/`) mirrors the canonical keyword/builtin inventories by hand.
 
 ## Code Entry Points
 
@@ -63,4 +63,4 @@ The Emacs (`config/emacs/`) and micro (`config/micro/`) modes have their own sui
 - `tests/_command_coverage.py`, `_durations.py`, `_zygote.py`, `_agm_zygote.py` — command coverage, CPU cost, shared preforking launcher, e2e launcher.
 - `tests/_coverage_metadata.py`, `_coverage_reports.py` — shared static measurement metadata and controller-summary source reuse; neither caches measured execution.
 - `tests/test_agl_highlight_*.py` — exact tiers, Markdown context rendering/isolation, portable conformance and target contracts.
-- `justfile` — standard gates; optional `test-kde`, `test-textmate`, `test-sublime`, `test-emacs`, `test-micro`.
+- `justfile` — standard gates; optional `test-kde`, `test-textmate`, `test-sublime`, `test-emacs`.
