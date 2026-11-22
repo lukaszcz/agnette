@@ -37,6 +37,7 @@ from agnette.agent.session.protocol import (
 from agnette.agent.spec import PermissionMode, SessionTransport
 from agnette.agent.transport import AgentOutputCallback
 from agnette.core.cleanup import preserve_primary_error
+from agnette.core.process import deferred_interrupts
 
 _T = TypeVar("_T")
 
@@ -677,23 +678,24 @@ class SessionService:
     def _close_every_entry(self, message: str, *, discard: bool) -> None:
         """Close every open entry, reporting all failures once the sweep finishes.
 
-        An interrupt also waits for the sweep, so that no other session's child is left
-        running; the first one then propagates instead of the failures.
+        Defer termination signals across the whole sweep, not just backend closes.
+        A backend-raised interrupt also propagates only after the other close attempts.
         """
         failures: list[Exception] = []
         interrupts: list[BaseException] = []
-        for handle, entry in tuple(self._entries.items()):
-            if not entry.closed and not entry.inherited:
-                try:
-                    self._close_entry(handle, entry)
-                except Exception as error:
-                    failures.append(error)
-                    continue
-                except BaseException as interrupt:
-                    interrupts.append(interrupt)
-                    continue
-            if discard:
-                self._entries.pop(handle, None)
+        with deferred_interrupts():
+            for handle, entry in tuple(self._entries.items()):
+                if not entry.closed and not entry.inherited:
+                    try:
+                        self._close_entry(handle, entry)
+                    except Exception as error:
+                        failures.append(error)
+                        continue
+                    except BaseException as interrupt:
+                        interrupts.append(interrupt)
+                        continue
+                if discard:
+                    self._entries.pop(handle, None)
         if interrupts:
             raise interrupts[0]
         if failures:

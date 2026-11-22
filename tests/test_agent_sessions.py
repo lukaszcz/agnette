@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import signal
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -420,6 +421,30 @@ def test_an_interrupt_of_close_all_propagates_once_every_session_is_closed() -> 
 
     assert [backend.close_calls for backend in factory.backends] == [1, 1, 1]
     _assert_error("ask", lambda: service.ask(handles[2], SessionAskRequest(prompt="closed")))
+
+
+@pytest.mark.parametrize("discard", [False, True])
+def test_session_sweep_defers_sigint_during_eligibility_check(
+    monkeypatch: pytest.MonkeyPatch, default_sigint: None, discard: bool
+) -> None:
+    service, factory = _service()
+    handles = [service.open(AgentCommand("worker"), SessionTransport.CLI, env={}) for _ in range(2)]
+    first_entry = service._entries[handles[0]]
+    getattribute = type(first_entry).__getattribute__
+
+    def interrupt_on_check(entry: object, name: str) -> object:
+        if entry is first_entry and name == "closed":
+            signal.raise_signal(signal.SIGINT)
+        return getattribute(entry, name)
+
+    monkeypatch.setattr(type(first_entry), "__getattribute__", interrupt_on_check)
+    sweep = service.reset_all if discard else service.close_all
+    with pytest.raises(KeyboardInterrupt):
+        sweep()
+
+    assert [backend.close_calls for backend in factory.backends] == [1, 1]
+    assert all(service.is_known(handle) != discard for handle in handles)
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
 
 
 def test_close_all_attempts_every_session_and_leaves_failures_retryable() -> None:

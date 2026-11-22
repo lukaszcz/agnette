@@ -28,7 +28,7 @@ Structured responses carry a per-ask schema through `AglSessionHost` and `Sessio
 - **CLI adapters** map the lifecycle to each agent CLI's create/continue/compact/fork flags, preparing a fresh sandboxed command per prompt. Codex always runs with `--json`; a failure it reports there replaces the stderr tail.
 - **Pi RPC** owns one persistent streaming JSONL child process (`agent/session/rpc.py`); one `poll`-driven pump on the calling thread multiplexes stdin writes with stdout/stderr reads, so the backend starts no Python thread; signals wake the pump and its stderr echo (`core.signals`), so Ctrl-C is prompt without an idle deadline, even on a stalled terminal; an interrupted start or close still terminates the child and closes its pipes at once.
 
-Sessions are owned by the process that opened them: in a forked child every inherited session is inert (its backend drops only its descriptor copies, never the shared process), the default session reopens fresh, and sweeps close only the child's own sessions.
+Sessions are owned by the process that opened them: in a forked child every inherited session is inert (its backend drops only its descriptor copies, never the shared process), the default session reopens fresh, and sweeps close only the child's own sessions. Close and reset sweeps defer termination signals until every eligible session has had a close attempt.
 
 **Portable sessions** let a fork carry chosen sessions into its child. `SessionBackend.portable()` snapshots a conversation as a `PortableSession` (`agent/session/protocol.py`): data only, holding no process or descriptor, so it crosses `os.fork` by memory inheritance and needs no release. `materialize()` opens the child's own backend, independent of its source, on first use:
 
