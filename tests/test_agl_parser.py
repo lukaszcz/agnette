@@ -5836,8 +5836,10 @@ class TestInstanceDeclarations:
         assert len(instance.constraints) == 1
         assert isinstance(instance.head, AppliedT)
 
-    def test_named_instance_with_parameters_and_no_context(self) -> None:
-        assert self.instance("instance pair[A, B]: Show[Pair[A, B]]").type_params == ("A", "B")
+    @pytest.mark.parametrize("name", ["pair", "int", "array", "dict"])
+    def test_named_instance_with_parameters_and_no_context(self, name: str) -> None:
+        instance = self.instance(f"instance {name}[A, B]: Show[Pair[A, B]]")
+        assert (instance.name, instance.type_params) == (name, ("A", "B"))
 
     def test_members_are_defs_with_optional_annotations(self) -> None:
         instance = self.instance(
@@ -5903,7 +5905,7 @@ class TestInstanceDeclarations:
             "instance kit::show-int: Show[int]",
             "instance kit::show[A]: Show[A]",
             "instance show-int: int",
-            "instance int: Show[int]",
+            "instance array[A]",
             "instance show-int: Show[int] = x",
             "instance def Show[int] = x",
             "instance def s: Show[int]",

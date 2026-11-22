@@ -17,12 +17,9 @@ from agnette.agl.syntax.spans import SourceSpan
 if TYPE_CHECKING:
     from agnette.agl.syntax.nodes import QualifierChain
 
-# The builtin type spellings that lex as a plain ``NAME`` in type position
-# (the parser maps them to primitive/container TypeExpr nodes — see the
-# ``prim_or_name``/``applied_type`` transformers). Consumers that classify
-# identifiers without a parse — notably the REPL syntax highlighter — use this
-# set to recognise the builtin types case-faithfully (identifier capitalization
-# carries no meaning).
+# These spellings lex as ``NAME``; in type position the parser maps them to
+# primitive/container nodes. The REPL highlighter also uses this set to
+# recognize builtin types without a parse.
 BUILTIN_TYPE_NAMES: frozenset[str] = frozenset(
     {"text", "json", "bool", "int", "decimal", "unit", "array", "dict"}
 )

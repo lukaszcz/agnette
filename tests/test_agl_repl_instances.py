@@ -36,6 +36,20 @@ def test_named_instances_persist_across_entries() -> None:
     assert composed.value == TextValue("[i4]")
 
 
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        'instance int: Show[int]\n  def show(x) = "i%{x}"',
+        'instance def int: Show[int] = Show(show = fn(x: int) => "i%{x}")',
+    ],
+)
+def test_an_instance_can_share_a_builtin_type_name(declaration: str) -> None:
+    s = _session_with_show()
+    declared = s.eval_entry(declaration)
+    assert declared.ok, declared.diagnostics
+    assert s.eval_entry("int.show(3)").value == TextValue("i3")
+
+
 def test_a_root_binding_reads_an_instance_declared_earlier() -> None:
     s = _session_with_show()
     assert s.eval_entry(_SHOW_INT).ok

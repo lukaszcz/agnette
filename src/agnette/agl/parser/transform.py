@@ -1289,11 +1289,22 @@ class AstBuilder(Transformer):
     # type_expr dispatch (grammar rule names)
     # ------------------------------------------------------------------
 
-    def prim_or_name(self, meta: Meta, args: _Args) -> TypeExpr:
-        """name in type position — map NAME to primitive or NameT."""
-        name = str(args[0])
+    def unqualified_type(self, meta: Meta, args: _Args) -> TypeExpr:
+        """Map an unqualified type head to a builtin or named type."""
+        name = str(_find_name_token(args))
+        type_args = _find_type_args(args)
         span = self._span_from_meta(meta)
         nid = self._next_id()
+        if type_args:
+            if name == "array":
+                if len(type_args) == 1:
+                    return ArrayT(elem=type_args[0], span=span, node_id=nid)
+                raise syntax_error_from_meta(meta, "array[] takes exactly one type argument")
+            if name == "dict":
+                if len(type_args) == 2:
+                    return DictT(key=type_args[0], value=type_args[1], span=span, node_id=nid)
+                raise syntax_error_from_meta(meta, "dict[] takes exactly two type arguments")
+            return AppliedT(name=name, args=type_args, span=span, node_id=nid)
         if name == "text":
             return TextT(span=span, node_id=nid)
         if name == "json":
@@ -1306,25 +1317,7 @@ class AstBuilder(Transformer):
             return DecimalT(span=span, node_id=nid)
         if name == "unit":
             return UnitT(span=span, node_id=nid)
-        # Anything else is a named type reference.
         return NameT(name=name, span=span, node_id=nid)
-
-    def applied_type(self, meta: Meta, args: _Args) -> TypeExpr:
-        """name type_lsqb type_arg_list RSQB — applied generic type."""
-        name_tok = next(a for a in args if _is_name_token(a))
-        name = str(name_tok)
-        type_args = _find_type_args(args)
-        span = self._span_from_meta(meta)
-        nid = self._next_id()
-        if name == "array":
-            if len(type_args) == 1:
-                return ArrayT(elem=type_args[0], span=span, node_id=nid)
-            raise syntax_error_from_meta(meta, "array[] takes exactly one type argument")
-        if name == "dict":
-            if len(type_args) == 2:
-                return DictT(key=type_args[0], value=type_args[1], span=span, node_id=nid)
-            raise syntax_error_from_meta(meta, "dict[] takes exactly two type arguments")
-        return AppliedT(name=name, args=type_args, span=span, node_id=nid)
 
     def qual_applied_type(self, meta: Meta, args: _Args) -> AppliedT:
         """qual_ref_chain type_lsqb type_arg_list RSQB — qualified application."""
@@ -1433,28 +1426,30 @@ class AstBuilder(Transformer):
         )
 
     def instance_head_named(self, meta: Meta, args: _Args) -> _InstanceHead:
-        """instance_head: type_expr constraint_block? COLON trait_app
-
-        The lead type expression is the instance's name and, applied, its type parameters.
-        """
-        lead = args[0]
-        if not isinstance(lead, (NameT, AppliedT)):
+        """instance_head: _unqualified_type_head constraint_block? COLON trait_app"""
+        name = _find_name_token(args)
+        type_args = _find_type_args(args)
+        if not _bare_names(type_args):
             raise AglSyntaxError(
-                "An instance name is a plain name, optionally with type parameters.",
-                span=cast(TypeExpr, lead).span,
+                "The type parameters of a named instance are bare names.",
+                span=token_span(name, self._source),
             )
-        if lead.qualifier is not None:
-            raise AglSyntaxError("An instance name cannot be qualified.", span=lead.span)
-        if isinstance(lead, AppliedT) and not _bare_names(lead.args):
-            raise AglSyntaxError(
-                "The type parameters of a named instance are bare names.", span=lead.span
-            )
-        type_params = (
-            tuple(cast(NameT, arg).name for arg in lead.args) if isinstance(lead, AppliedT) else ()
-        )
         return _InstanceHead(
-            lead.name, type_params, _find_constraints(args), cast(NameT | AppliedT, args[-1])
+            str(name),
+            tuple(cast(NameT, arg).name for arg in type_args),
+            _find_constraints(args),
+            cast(NameT | AppliedT, args[-1]),
         )
+
+    def instance_head_invalid_name(self, meta: Meta, args: _Args) -> None:
+        """Diagnose a qualified name or function type before the colon."""
+        lead = cast(NameT | AppliedT | FuncT, args[0])
+        message = (
+            "An instance name is a plain name, optionally with type parameters."
+            if isinstance(lead, FuncT)
+            else "An instance name cannot be qualified."
+        )
+        raise AglSyntaxError(message, span=lead.span)
 
     def instance_head_unnamed(self, meta: Meta, args: _Args) -> _InstanceHead:
         """instance_head: type_expr — the trait application itself."""
@@ -3409,15 +3404,18 @@ def _find_type_expr(args: _Args) -> TypeExpr:
 
 
 def _find_type_args(args: _Args) -> tuple[TypeExpr, ...]:
-    """Return the required nonempty type-argument group among *args*."""
+    """Return the type-argument group among *args*, or an empty tuple."""
     return cast(
         tuple[TypeExpr, ...],
         next(
-            arg
-            for arg in args
-            if isinstance(arg, tuple)
-            and len(arg) > 0
-            and all(isinstance(item, _ALL_TYPE_EXPRS) for item in arg)
+            (
+                arg
+                for arg in args
+                if isinstance(arg, tuple)
+                and len(arg) > 0
+                and all(isinstance(item, _ALL_TYPE_EXPRS) for item in arg)
+            ),
+            (),
         ),
     )
 
