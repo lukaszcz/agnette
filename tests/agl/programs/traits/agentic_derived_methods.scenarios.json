@@ -10,6 +10,9 @@
           "short"
         ]
       },
+      "runtime": {
+        "default_strict_json": true
+      },
       "expect": {
         "stdout": "short\n",
         "calls": {
@@ -73,7 +76,8 @@
         }
       },
       "runtime": {
-        "session_host": true
+        "session_host": true,
+        "default_strict_json": true
       }
     },
     {

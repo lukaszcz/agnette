@@ -90,6 +90,20 @@
       }
     },
     {
+      "name": "agent_inherits_strict_json_from_host",
+      "params": {"mode": "agent"},
+      "agents": {"writer": ["{\"verdict\": \"ship\"}", "```json\n3\n```"]},
+      "runtime": {"session_host": true, "default_strict_json": true, "parse_error_retries": 0},
+      "expect": {"stdout": "ship\n", "calls": {"writer": 2}, "raises": {"type": "AgentParseError"}}
+    },
+    {
+      "name": "session_inherits_strict_json_from_host",
+      "params": {"mode": "session"},
+      "agents": {"writer": ["{\"verdict\": \"hold\"}", "```json\n4\n```"]},
+      "runtime": {"session_host": true, "default_strict_json": true, "parse_error_retries": 0},
+      "expect": {"stdout": "hold\n", "calls": {"writer": 2}, "raises": {"type": "AgentParseError"}}
+    },
+    {
       "name": "generic_function_over_a_member_record_at_its_enum",
       "params": {
         "mode": "member-record"

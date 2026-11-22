@@ -5,7 +5,8 @@ record Polite
 
 instance Agentic[Polite]
   def ask[T]{Decodable[T]}(self, prompt, format, strict-json, parse-error-retries) =
-    self.agent.ask::[T](
+    Agentic::ask::[Agent, T](
+      self.agent,
       "Please: " ++ prompt,
       format = format,
       strict-json = strict-json,

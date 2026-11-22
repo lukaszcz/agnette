@@ -1,7 +1,7 @@
 {
   "scenarios": [
     {
-      "name": "lenient_parsing_recovers_a_fenced_answer",
+      "name": "explicit_lenient_parsing_overrides_strict_host_default_in_a_session",
       "params": {
         "mode": "session",
         "fmt": "",
@@ -14,7 +14,8 @@
         ]
       },
       "runtime": {
-        "session_host": true
+        "session_host": true,
+        "default_strict_json": true
       },
       "expect": {
         "stdout": "5\n",
@@ -213,11 +214,12 @@
       "agents": {
         "writer": [
           "many",
-          "7"
+          "```json\n7\n```"
         ]
       },
       "runtime": {
-        "session_host": true
+        "session_host": true,
+        "default_strict_json": true
       },
       "expect": {
         "stdout": "7\n",

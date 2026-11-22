@@ -111,18 +111,21 @@ trait Agentic[A]
     self,
     @arg-pos prompt: text,
     @arg-named format: text = "",
-    @arg-named strict-json: bool = false,
+    @arg-named strict-json: Option[bool] = None,
     @arg-named parse-error-retries: int = std/config::parse-error-retries,
   ) -> T
 
 instance Agentic[Agent]
   def ask[T]{Decodable[T]}(self, prompt, format, strict-json, parse-error-retries) =
-    self.ask::[T](
-      prompt,
-      format = format,
-      strict-json = strict-json,
-      parse-error-retries = parse-error-retries,
-    )
+    case strict-json of
+      | None => self.ask::[T](prompt, format = format, parse-error-retries = parse-error-retries)
+      | Some(value) =>
+          self.ask::[T](
+            prompt,
+            format = format,
+            strict-json = value,
+            parse-error-retries = parse-error-retries,
+          )
 
 @extern-name("default_sandbox")
 @doc("""

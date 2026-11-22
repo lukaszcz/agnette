@@ -96,11 +96,11 @@ contracts work as for `ask`; parse retries stay in the session's conversation.
 ### `Agentic`
 
 `Agentic[A]` is the [trait](traits.md) of values that can be asked, with instances for
-`Agent` and `Session`; its declaration is in the [standard library](../../../packages/stdlib/src/agent.agl).
+`Agent` and `Session`. On a concrete value, `.ask(...)` selects its own method. Calls through
+`Agentic` take `strict-json: Option[bool]`: omit it or pass `None` to inherit the host setting,
+or pass `Some(true)` or `Some(false)` to override it.
 
-`agent.ask(...)` and `session.ask(...)` on a concrete value select its own method. A function
-constrained by `Agentic` takes either, and its
-target may be a type built from `Decodable`-constrained parameters
+A function constrained by `Agentic` takes either, and its target may use `Decodable` parameters
 ([Decodable agent targets](generics.md#decodable-agent-targets)):
 
 ```agl

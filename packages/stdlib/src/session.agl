@@ -63,12 +63,15 @@ builtin def Session::ask[T]{Decodable[T]}(
 
 instance Agentic[Session]
   def ask[T]{Decodable[T]}(self, prompt, format, strict-json, parse-error-retries) =
-    self.ask::[T](
-      prompt,
-      format = format,
-      strict-json = strict-json,
-      parse-error-retries = parse-error-retries,
-    )
+    case strict-json of
+      | None => self.ask::[T](prompt, format = format, parse-error-retries = parse-error-retries)
+      | Some(value) =>
+          self.ask::[T](
+            prompt,
+            format = format,
+            strict-json = value,
+            parse-error-retries = parse-error-retries,
+          )
 
 @doc("""
   Compact the session's conversation using the optional instructions.

@@ -1,7 +1,7 @@
 # `format`, `strict-json` and `parse-error-retries` pass through the trait member to the
 # builtin `ask` of an agent or a session.
 def count[A]{Agentic[A]}(a: A, fmt: text, strict: bool, retries: int) -> int =
-  a.ask("count", format = fmt, strict-json = strict, parse-error-retries = retries)
+  a.ask("count", format = fmt, strict-json = Some(strict), parse-error-retries = retries)
 
 program def main(mode: text, fmt: text, strict: bool, retries: int) -> unit =
   if
