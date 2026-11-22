@@ -64,6 +64,18 @@ def make-counter(start: int) -> Counter =
     read = fn() => count,
   )
 
+def decode[T]{Decodable[T]}(source: text) -> T = parse(source)
+
+def decoder[T]{Decodable[T]}() -> (text) -> T = decode
+
+def array-decoder[T]{Decodable[T]}() -> (text) -> array[T] = decode::[array[T]]
+
+trait Reader[A] extends Decodable[A]
+
+def int-reader() -> Reader[int] = Reader()
+
+def reader-decoder[T]{Reader[T]}() -> (text) -> T = decode
+
 program def main(mode: text) -> unit =
   if mode == "plain" =>
     let shapes: array[Shape] = [Circle(radius = 2), Square(side = 3)]
@@ -111,3 +123,12 @@ program def main(mode: text) -> unit =
 
   if mode == "deep" =>
     print chain-sum(via-bytes(chain-of(5000)))
+
+  if mode == "evidence" =>
+    let decode-int = decoder::[int]()
+    print decode-int("42")
+    print via-bytes(decode-int)("42")
+    print via-bytes(array-decoder::[int]())("[1, 2]")
+    print via-bytes(decoder::[Point]())("Point(x = 3, y = 4)")
+    print via-bytes(decoder::[Chain]())("Link(value = 7, rest = End)")
+    print via-bytes(reader-decoder::[int]::{int-reader()}())("42")

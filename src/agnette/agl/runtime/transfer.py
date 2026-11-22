@@ -9,7 +9,7 @@ payload starts with a magic number and the sending registry's token, and
 its parent's token, because memory is copied; any other process has its own.
 
 The value graph is flattened iteratively into a *node table*, so neither walk is
-bounded by nesting depth, and only that table (builtins and ``Decimal``) is pickled.
+bounded by value nesting depth. Descriptor evidence is pickled with its immutable IR data.
 Each heap node -- array, dict, record, exception, constructor, closure, ``var`` cell,
 ``json`` value, and each list or dict inside a ``json`` payload -- gets one table entry
 on first visit, which preserves internal sharing and cycles. A body is
@@ -17,7 +17,7 @@ on first visit, which preserves internal sharing and cycles. A body is
 
 - ``("A", refs)`` array; ``("D", [(key, value)])`` dict, in insertion order;
 - ``("R" | "E" | "T", nominal, [(field, ref)])`` record, exception or trait value;
-- ``("K", nominal)`` constructor;
+- ``("K", nominal)`` constructor; ``("V", descriptor)`` descriptor evidence;
 - ``("F", function, [(symbol, ref)])`` closure; ``("C", ref)`` cell; ``("J", json_ref)`` json value;
 - ``("jl", json_refs)`` and ``("jd", [(key, json_ref)])`` json list and object.
 
@@ -44,6 +44,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import cast
 
+from agnette.agl.ir import contracts, type_terms
 from agnette.agl.ir.ids import FunctionId, Location, NominalId, SourceId, SymbolId
 from agnette.agl.runtime.boundary import (
     AglException,
@@ -60,6 +61,7 @@ from agnette.agl.semantics.values import (
     Cell,
     ConstructorValue,
     DecimalValue,
+    DescriptorValue,
     DictValue,
     ExceptionValue,
     IntValue,
@@ -71,6 +73,7 @@ from agnette.agl.semantics.values import (
     UnitValue,
     Value,
 )
+from agnette.agl.zones import ParamZone
 
 _MAGIC = b"AGLT"
 _TOKEN_SIZE = 16
@@ -83,13 +86,44 @@ class TransferError(Exception):
     """A value cannot be transferred, or a payload is not one of this image's."""
 
 
-class _Unpickler(pickle.Unpickler):
-    """Resolves only ``Decimal``; every other class a payload names is refused."""
+_TRANSFER_CLASSES = (
+    Decimal,
+    NominalId,
+    ParamZone,
+    contracts.TypeDescriptor,
+    contracts.TargetContractRequest,
+    contracts.DecodeRecipe,
+    contracts.ScalarDecode,
+    contracts.ArrayDecode,
+    contracts.DictDecode,
+    contracts.FieldDecode,
+    contracts.RecordDecode,
+    contracts.VariantDecode,
+    contracts.EnumDecode,
+    contracts.RefDecode,
+    contracts.DictKeyForm,
+    type_terms.ScalarKind,
+    type_terms.ScalarTerm,
+    type_terms.UnitTerm,
+    type_terms.ArrayTerm,
+    type_terms.DictTerm,
+    type_terms.NominalTerm,
+    type_terms.ParamTerm,
+    type_terms.OpaqueTerm,
+    type_terms.TraitTerm,
+    type_terms.UnknownTerm,
+)
+_TRANSFER_CLASS_BY_NAME = {(cls.__module__, cls.__qualname__): cls for cls in _TRANSFER_CLASSES}
 
-    def find_class(self, module: str, name: str) -> type[Decimal]:
-        if (module, name) != (Decimal.__module__, Decimal.__qualname__):
-            raise pickle.UnpicklingError(f"{module}.{name} is not transferable")
-        return Decimal
+
+class _Unpickler(pickle.Unpickler):
+    """Resolve only descriptor components and ``Decimal``."""
+
+    def find_class(self, module: str, name: str) -> type:
+        try:
+            return _TRANSFER_CLASS_BY_NAME[module, name]
+        except KeyError as exc:
+            raise pickle.UnpicklingError(f"{module}.{name} is not transferable") from exc
 
 
 class _Flattener:
@@ -144,6 +178,8 @@ class _Flattener:
             return "E", node.nominal.value, self._fields(node.fields)
         if isinstance(node, TraitValue):
             return "T", node.nominal.value, self._fields(node.fields)
+        if isinstance(node, DescriptorValue):
+            return "V", node.descriptor
         if isinstance(node, ConstructorValue):
             return "K", node.nominal.value
         if isinstance(node, IrClosureValue):
@@ -169,6 +205,7 @@ _SHELLS: dict[str, Callable[[tuple[object, ...]], object]] = {
     "R": lambda entry: RecordValue(NominalId(cast("int", entry[1])), {}),
     "E": lambda entry: ExceptionValue(NominalId(cast("int", entry[1])), {}),
     "T": lambda entry: TraitValue(NominalId(cast("int", entry[1])), {}),
+    "V": lambda entry: DescriptorValue(cast("contracts.TypeDescriptor", entry[1])),
     "K": lambda entry: ConstructorValue(NominalId(cast("int", entry[1]))),
     "C": lambda entry: Cell(UNIT_VALUE),
     "jl": lambda entry: [],

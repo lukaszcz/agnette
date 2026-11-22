@@ -702,8 +702,7 @@ class IteratorValue:
 class DescriptorValue:
     """A type's runtime descriptor, read by ask, exec and decode nodes and extern companions.
 
-    Opaque non-data: never rendered, compared, serialized, or crossed except
-    as a descriptor operand or a leading extern argument.
+    Opaque non-data: never rendered or compared; transferred only as captured evidence.
     """
 
     descriptor: TypeDescriptor

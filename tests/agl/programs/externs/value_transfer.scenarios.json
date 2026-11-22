@@ -65,6 +65,15 @@
           "line": 58
         }
       }
+    },
+    {
+      "name": "closures_capture_decodable_evidence",
+      "params": {
+        "mode": "evidence"
+      },
+      "expect": {
+        "stdout": "42\n42\n[1, 2]\nPoint(x = 3, y = 4)\nChain::Link(value = 7, rest = Chain::End)\n42\n"
+      }
     }
   ]
 }

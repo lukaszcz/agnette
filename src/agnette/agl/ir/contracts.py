@@ -719,7 +719,7 @@ class TypeDescriptor:
     composition (see ``DescriptorTemplate``).
 
     The content hash is computed once at construction, so a descriptor used as a dict key
-    costs O(1) to hash however deep its decode plan. It is process-local and never pickled.
+    costs O(1) to hash however deep its decode plan. It is recomputed on unpickling.
     """
 
     label: str
