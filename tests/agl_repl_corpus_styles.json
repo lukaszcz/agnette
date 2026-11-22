@@ -2366,6 +2366,7 @@
   "tests/agl/program_modules/traits/instance_evidence_across_modules/shows.agl": "20e44f3e145262f1ef62062a07ddc0bea9595402b5fd2f8d048bcf3e0ba0be7a",
   "tests/agl/programs/traits/instance_evidence_across_modules.agl": "b56d438cc01caa18be34bf420b5ee0da74ec077790aaf375077e313624f62727",
   "tests/agl/programs/traits/instance_evidence_sharing.agl": "260d7440ff83a6c08cc86cc3e641a67360461a9295be33028b41137dca8c5fea",
+  "tests/agl/programs/traits/instance_evidence_no_wire_form.agl": "7069306bcaace5a330597e3ba58437884c463cb13b9235d19a1c19c92c55b27d",
   "tests/agl/program_modules/traits/instance_evidence_import_cycle/ca.agl": "e349e02a5dd29eb0dc46648e143b67a893a7a5b34b9cc6e2072684a35a585ef1",
   "tests/agl/program_modules/traits/instance_evidence_import_cycle/cb.agl": "491b2456c948d3ff23c46ed84b9e505e16442652f3ee0800df8ce5bd4b484628",
   "tests/agl/programs/traits/instance_evidence_import_cycle.agl": "4cdfcc947f260e9ff21b30e6fb7b79d2109d9945288e2159ce2f47b281716bb3",

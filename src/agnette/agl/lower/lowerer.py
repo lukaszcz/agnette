@@ -186,6 +186,7 @@ from agnette.agl.semantics.evidence import (
     instance_reads,
     instance_terms,
     is_closed,
+    takes_evidence,
     type_var_leaves,
 )
 from agnette.agl.semantics.traits import ConstraintSpec, SuperStep
@@ -966,9 +967,9 @@ class _Lowerer:
 
         Its position in time among a call's operands then matters. Unobservable are a literal,
         a load of an immutable binding (``let``, parameter, loop variable, pattern binding or
-        catch binder), a given, and an instance without observable context evidence. A ``var``
-        or field read depends on assignments made by other operands; an explicit entry is as
-        observable as its expression, and a composed descriptor can fail to build.
+        catch binder), a given, and an instance with unobservable construction and context
+        evidence. A ``var`` or field read depends on assignments made by other operands; an
+        explicit entry is as observable as its expression, and a composed descriptor can fail.
         """
         if isinstance(operand, GivenEv):
             return False
@@ -977,7 +978,16 @@ class _Lowerer:
         if isinstance(operand, DecodableEv):
             return bool(operand.args)
         if isinstance(operand, InstanceEv):
-            return any(self._is_observable(arg) for arg in operand.args)
+            if not operand.args:
+                return False  # A context-free instance is already a static binding.
+            instance = self._instance_def(operand.decl)
+            trait = self._type_table.traits_by_id()[instance.head.decl_id]
+            # Building supertrait evidence can fail (e.g. composing Decodable[array[T]]).
+            return (
+                not instance.is_block
+                or any(takes_evidence(base, self._type_table) for base in trait.supertraits)
+                or any(self._is_observable(arg) for arg in operand.args)
+            )
         if isinstance(operand, _LITERALS):
             return False
         if not isinstance(operand, VarRef):
@@ -3017,8 +3027,7 @@ class _Lowerer:
     def _lower_instance_evidence(self, term: InstanceEv, location: Location) -> IrExpr:
         """Lower an instance's trait value: its static binding, or its function of evidence.
 
-        The trait value of a closed term over block instances with a context is built once per
-        module, in a static, since building one only reads instances and no effect can tell.
+        Closed, unobservable constructions are built once per module in a static.
         """
         if not self._instance_takes_evidence(term.decl):
             return IrLoad(location=location, symbol=self._sym_for_decl(term.decl))
@@ -3055,14 +3064,11 @@ class _Lowerer:
     def _is_shareable(self, term: InstanceEv) -> bool:
         """Whether *term* may be built once, in a static initialized with this module.
 
-        It must be closed, contain no ``instance def`` with a context (evaluated at each
-        reference, so possibly different), and its construction closure must name no instance
-        of another module of this module's import cycle, which may not be initialized yet.
+        It must be closed and unobservable, and its construction closure must name no
+        instance of another module of this module's import cycle, which may not be
+        initialized yet.
         """
-        if not is_closed(term) or any(
-            not self._instance_def(decl).is_block and self._instance_takes_evidence(decl)
-            for decl in instance_decls((term,))
-        ):
+        if not is_closed(term) or self._is_observable(term):
             return False
         return not any(
             (instance := self._type_table.instance_declared_at(decl)) is not None

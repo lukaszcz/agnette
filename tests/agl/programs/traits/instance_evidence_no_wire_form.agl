@@ -1,0 +1,29 @@
+trait X[A] extends Decodable[A]
+  def label(value: A) -> text
+
+instance x[T]{Decodable[T]}: X[array[T]]
+  def label(value) = "array"
+
+trait Y[A]
+  def describe(value: A) -> text
+
+instance[A]{X[A]} Y[array[A]]
+  def describe(value) = label(value[0])
+
+def unit-instance() -> X[array[unit]] = x
+
+program def main(mode: text) -> unit =
+  print("started")
+  if
+    | mode == "direct" =>
+        try
+          print(unit-instance().label([]))
+        catch TypeError =>
+          print("no wire form")
+    | mode == "nested" =>
+        try
+          let values: array[array[unit]] = [[]]
+          print(describe(values))
+        catch TypeError =>
+          print("no wire form")
+    | mode == "valid" => print(describe([[1]]))

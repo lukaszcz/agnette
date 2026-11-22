@@ -1,0 +1,24 @@
+{
+  "scenarios": [
+    {
+      "name": "unused_specialization_does_not_abort_startup",
+      "params": {"mode": "skip"},
+      "expect": {"stdout": "started\n"}
+    },
+    {
+      "name": "construction_error_is_caught_at_the_reference",
+      "params": {"mode": "direct"},
+      "expect": {"stdout": "started\nno wire form\n"}
+    },
+    {
+      "name": "nested_construction_error_is_caught_at_the_call",
+      "params": {"mode": "nested"},
+      "expect": {"stdout": "started\nno wire form\n"}
+    },
+    {
+      "name": "specialization_with_wire_form_succeeds",
+      "params": {"mode": "valid"},
+      "expect": {"stdout": "started\narray\n"}
+    }
+  ]
+}
