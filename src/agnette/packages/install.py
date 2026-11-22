@@ -5,7 +5,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import mkdtemp
@@ -372,11 +372,12 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
         published: tuple[Path, Path | None] | None = None
         digest_snapshot: dict[Path, bytes | None] | None = None
         try:
-            # A stale signature must not outlive the tree it vouched for.
-            fs.unlink(
-                store.shipped_signature_path(package.manifest.name, package.manifest.version),
-                missing_ok=True,
+            signature_path = store.shipped_signature_path(
+                package.manifest.name, package.manifest.version
             )
+            # Replacement invalidates the cached stamps even if unlink fails.
+            with suppress(OSError):
+                fs.unlink(signature_path, missing_ok=True)
             staging = _stage_directory_package(
                 package.root, package, destination, resolution=resolution
             )

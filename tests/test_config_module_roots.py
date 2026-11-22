@@ -1328,6 +1328,25 @@ class TestShippedSignatureFastPath:
 
         assert _prime(home, monkeypatch) == store_stdlib.resolve()
 
+    def test_the_managed_refresh_repairs_std_with_an_unusable_signature(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        installed = install_store_stdlib(store)
+        shipped = stdlib_locator.shipped_stdlib_root()
+        (installed / "src" / "prelude.agl").write_text("corrupt\n", encoding="utf-8")
+        sidecar = store.shipped_signature_path("std", _STD)
+        sidecar.mkdir()
+        unrelated = sidecar / "keep"
+        unrelated.touch()
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+        refresh_managed_stdlib(store, shipped)
+
+        assert select_stdlib_root(home=home, env={}).root == installed.resolve()
+        assert unrelated.is_file()
+
     def test_the_managed_refresh_records_no_signature_and_drops_a_stale_one(
         self, tmp_path: Path
     ) -> None:
