@@ -65,8 +65,8 @@ Semantics: [Named scopes](scopes.md).
 
 `builtin` is a **declaration modifier**: it sits on the same line as the
 declaration it adorns (`builtin enum …`) or on the line directly above it.
-It prefixes a `record`, `enum`, `exception`, or `type` alias; `builtin def`
-and `builtin var` are body-less declaration forms of their own. The `extern`
+It prefixes a `record`, `enum`, `exception`, `trait`, or `type` alias.
+`builtin def` and `builtin var` are body-less declarations. The `extern`
 of an `extern def` and the `program` of a `program def` place the same way.
 
 ## Import and export declarations
