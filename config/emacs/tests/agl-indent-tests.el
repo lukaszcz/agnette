@@ -520,6 +520,13 @@ level under a deeper body."
              8))
   (should (= (agl-ind--indent-of "enum Flag | On\n          | Off\nx: int\n" 3) 14)))
 
+(ert-deftest agl-ind-member-field-after-many-variants ()
+  (let* ((count 500)
+         (variants (mapconcat (lambda (i) (format "  | V%d\n" i))
+                              (number-sequence 1 count) ""))
+         (text (concat "enum E\n" variants "x: int\n")))
+    (should (= (agl-ind--indent-of text (+ count 2)) 6))))
+
 (ert-deftest agl-ind-member-bracketed-fields-indent-under-the-member ()
   ;; A payload whose parenthesis ends the member's line holds the same
   ;; fields the block form does, so they stand at the same column.

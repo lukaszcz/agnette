@@ -531,12 +531,14 @@ case the two align."
 The owner is the nearest line above that is no deeper than the marker and
 is neither a sibling `|\=' at its column nor the closer of a sibling\='s
 bracket.  Deeper lines are the siblings\=' own fields, and are jumped over
-through their parent."
+through their parent.  Siblings share the same owner, so reuse or cache
+that answer for each sibling visited."
   (agl--memoized
    'pipe-owner
    (lambda ()
      (let ((column (current-indentation))
            (owner nil)
+           (siblings nil)
            (more (agl--goto-previous-code-line)))
        (while (and more (null owner))
          (let ((indent (current-indentation)))
@@ -546,8 +548,14 @@ through their parent."
                  ((agl--closing-bracket-line-p)
                   (setq more (agl--goto-previous-code-line)))
                  ((and (= indent column) (agl--pipe-marker-line-p))
-                  (setq owner (agl--pipe-owner) more nil))
+                  (let ((hit (agl--cache-get 'pipe-owner (point))))
+                    (if hit
+                        (setq owner (cdr hit) more nil)
+                      (when agl--scan-cache (push (point) siblings))
+                      (setq more (agl--goto-previous-code-line)))))
                  (t (setq owner (if (agl--enum-declaration-line-p) 'enum 'other))))))
+       (dolist (pos siblings)
+         (agl--cache-put 'pipe-owner pos owner))
        owner))))
 
 (defun agl--enum-member-line-p ()
