@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping
+from itertools import chain
 
 from agnette.agl.ir.builtin_vars import BuiltinVarKey, builtin_var_key
 from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
@@ -44,6 +45,7 @@ from agnette.agl.lower.nominal_descriptors import nominal_descriptor, trait_desc
 from agnette.agl.matchcompile import MatchCompiledProgram
 from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
+from agnette.agl.semantics.evidence import instance_decls
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
 from agnette.agl.syntax.nodes import (
     BuiltinVarDecl,
@@ -449,12 +451,12 @@ def lower_program(
             key = hashlib.sha256(fingerprint + repr(context).encode()).digest()
         elif _link is not None and mid in fresh_libraries:
             # An incomplete dependency may have been reallocated on retry.
-            # Its actual runtime handles, not just its syntax identities, are
-            # inputs to direct calls and captured/imported binding loads.
+            # Calls and loads depend on its current handles, including those used only as evidence.
             references = {
                 ref.decl_node_id
                 for ref in (*cm.resolved.resolution.values(), *cm.slot_resolution.values())
             } | {method.decl_node_id for method in cm.method_selections.values()}
+            references.update(instance_decls(chain.from_iterable(cm.evidence.values())))
             handles = tuple(
                 (node, link.decl_to_sym.get(node), link.fn_node_to_id.get(node))
                 for node in sorted(references)

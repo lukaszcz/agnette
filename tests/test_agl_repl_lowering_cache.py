@@ -247,11 +247,29 @@ def test_resource_cache_hit_revalidates_and_tracks_the_resource_root(tmp_path: P
     assert third.functions != first.functions
 
 
-def test_dependency_retry_handles_are_part_of_the_cache_context(tmp_path: Path) -> None:
-    (tmp_path / "dependency.agl").write_text("def answer() -> int = 42\n")
-    (tmp_path / "worker.agl").write_text(
-        "import dependency\ndef answer() -> int = dependency::answer()\n"
-    )
+@pytest.mark.parametrize(
+    ("dependency_body", "worker_body"),
+    [
+        pytest.param(
+            "def answer() -> int = 42\n",
+            "def answer() -> int = dependency::answer()\n",
+            id="direct-call",
+        ),
+        pytest.param(
+            "trait Score[A]\n  def score(x: A) -> int\ninstance Score[int]\n  def score(x) = x\n",
+            "use dependency::Score\n"
+            "instance[A]{Score[A]} Score[array[A]]\n  def score(x) = 0\n"
+            "def checked-id[A]{Score[A]}(x: A) -> A = x\n"
+            "def answer() -> int = checked-id([42])[0]\n",
+            id="nested-implicit-evidence",
+        ),
+    ],
+)
+def test_dependency_retry_handles_are_part_of_the_cache_context(
+    tmp_path: Path, dependency_body: str, worker_body: str
+) -> None:
+    (tmp_path / "dependency.agl").write_text(dependency_body)
+    (tmp_path / "worker.agl").write_text("import dependency\n" + worker_body)
     source = "import worker\nworker::answer()"
     compiled = _compiled(tmp_path, source)
     cached = lower_repl_program(compiled, image=LinkImage(), source_text=source).program
@@ -265,11 +283,11 @@ def test_dependency_retry_handles_are_part_of_the_cache_context(tmp_path: Path) 
     IrInterpreter(retried, base_frame=frame).run()
     image.mark_linked(set(dependency.checked.modules) - {dependency.checked.entry_id})
     linked = lower_repl_program(compiled, image=image, source_text=source).program
-    worker = ModuleId(("worker",))
-    assert cached.modules[worker] is not linked.modules[worker]
     interp = IrInterpreter(linked, base_frame=frame)
     interp.run()
     assert interp.module_initializer_values[linked.entry_module][-1] == IntValue(42)
+    worker = ModuleId(("worker",))
+    assert cached.modules[worker] is not linked.modules[worker]
 
 
 def test_dependency_retry_default_body_handles_are_part_of_the_cache_context(
