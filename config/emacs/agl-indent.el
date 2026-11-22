@@ -423,17 +423,21 @@ line the bracket was opened on."
                  agl-indent-offset)
             (current-column))))))))
 
-(defun agl--logical-line-indentation ()
-  "Return the indentation of the line the current line\='s item began on.
+(defun agl--logical-line-start ()
+  "Return the start of the current logical line, following bracket continuations."
+  (save-excursion
+    (beginning-of-line)
+    (let (open)
+      (while (setq open (car (nth 9 (syntax-ppss))))
+        (goto-char open)
+        (beginning-of-line)))
+    (point)))
 
-A bracket continues one logical line across newlines, so a line written
-inside one has no level of its own: what places the item, and the block
-it may open, is the column its first line sits at."
-  (let* ((state (save-excursion (syntax-ppss (line-beginning-position))))
-         (open (car (nth 9 state))))
-    (if open
-        (save-excursion (goto-char open) (current-indentation))
-      (current-indentation))))
+(defun agl--logical-line-indentation ()
+  "Return the indentation of the line the current line\='s item began on."
+  (save-excursion
+    (goto-char (agl--logical-line-start))
+    (current-indentation)))
 
 (defun agl--branch-marker-line-p ()
   "Return non-nil if the current line begins with a branch marker."
@@ -709,11 +713,12 @@ at that region header\='s own column."
   "Return (COLUMN . TRAIT-P) for the member block this line heads or lies in.
 
 Nil when no trait or instance block encloses it.  The header is the
-nearest line, this one included, indented less than every line between it
-and here, so the walk follows the chain of enclosing lines."
+nearest enclosing line, this logical line included, so the walk follows
+the chain of enclosing lines."
   (agl--memoized
    'member-block
    (lambda ()
+     (goto-char (agl--logical-line-start))
      (cond ((agl--member-header-line-p)
             (cons (+ (current-indentation) agl-indent-offset) (agl--first-word-p "trait")))
            ((zerop (current-indentation)) nil)
@@ -1041,8 +1046,13 @@ rather than opening a body, so they stay subject to the levels above."
           (beginning-of-line)
           (and (agl--goto-previous-code-line)
                (not agl--crossed-verbatim-region)
-               (or (agl--opens-block-p) (agl--field-block-column))
-               (> column (current-indentation))))
+               (or (and (> column (current-indentation))
+                        (or (agl--opens-block-p) (agl--field-block-column)))
+                   (let ((start (agl--logical-line-start)))
+                     (unless (= start (line-beginning-position))
+                       (goto-char start)
+                       (and (> column (current-indentation))
+                            (agl--member-header-line-p)))))))
         (save-excursion
           (beginning-of-line)
           (and (agl--pipe-marker-line-p)

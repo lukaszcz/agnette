@@ -748,10 +748,18 @@ level under a deeper body."
 
 (ert-deftest agl-ind-trait-and-instance-headers-open-a-block ()
   (should (= (agl-ind--indent-of "trait Show[A]\ndef show(x: A) -> text\n" 2) 2))
+  (should (= (agl-ind--indent-of "trait Show[\n  A]\ndef show(x: A) -> text\n" 3) 2))
   (should (= (agl-ind--indent-of "trait Sorted[A] extends Eq[A]\ndef f(x: A) -> text\n" 2) 2))
   (should (= (agl-ind--indent-of "instance Show[int]\ndef show(x) = 1\n" 2) 2))
   (should (= (agl-ind--indent-of "instance[A]{Show[A]} Show[array[A]]\ndef show(x) = 1\n" 2) 2))
   (should (= (agl-ind--indent-of "instance box[B]{s: Show[B]}: Show[Box[B]]\ndef show(x) = 1\n" 2) 2)))
+
+(ert-deftest agl-ind-region-keeps-members-under-multiline-headers ()
+  (dolist (text '("trait Show[\n  A\n]\n  def show(x: A) -> text\n"
+                  "trait Show[\n  A\n]\n    def show(x: A) -> text\n    def pad(x: A) -> text\n"
+                  "scope S\n  trait Same[\n    A\n  ] extends Eq[\n    A\n  ]\n    def same(x: A, y: A) -> bool\nend S\n"
+                  "trait Show[A]\n  def show(x: A) -> text\n\ninstance Show[\n  int]\n  def show(x) = \"one\"\n"))
+    (should (equal (agl-ind--reindented text) text))))
 
 (ert-deftest agl-ind-builtin-trait-and-instance-value-own-no-block ()
   (should (= (agl-ind--indent-of "builtin trait Eq[A]\nlet x = 1\n" 2) 0))
