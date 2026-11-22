@@ -109,6 +109,24 @@ def test_check_program_importable() -> None:
     assert CheckedModule is not None
 
 
+@pytest.mark.parametrize("entry", ["a", "b"])
+def test_instance_initialization_cycle_across_modules_is_rejected(
+    tmp_path: Path, entry: str
+) -> None:
+    with pytest.raises(AglTypeError) as raised:
+        check_agl_program(
+            tmp_path,
+            {
+                "entry": f"import {entry}\n()",
+                "a": "import b\ntrait Show[A]\n  def show(x: A) -> text\n"
+                "instance def first: Show[text] = b::second",
+                "b": "import a\ninstance def second: a::Show[text] = a::first",
+            },
+        )
+    assert raised.value.span is not None
+    assert Path(raised.value.span.source.label).name in {"a.agl", "b.agl"}
+
+
 def test_opened_alias_resolves_while_its_type_body_is_being_built(tmp_path: Path) -> None:
     check_agl_program(
         tmp_path,

@@ -14,12 +14,12 @@ own diagnostic when the chain closes.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from agnette.agl.attributes import is_param_declaration
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope import ModuleResolution
-from agnette.agl.scope.bindings import ModuleBindingReferences
+from agnette.agl.scope.bindings import ModuleBindingReferences, initialization_cycle
 from agnette.agl.scope.instance_keys import display_name
 from agnette.agl.scope.symbols import BinderKind
 from agnette.agl.syntax.constants import is_constant_expression
@@ -97,12 +97,7 @@ class ModuleConstantBindings:
         spell and the instances the *implicit* evidence of their occurrences uses; one that
         reads itself through it can never be ordered.
         """
-        declaration = self._references.initialization_cycle(implicit)
-        if declaration is not None:
-            raise AglTypeError(
-                f"{display_name(declaration)!r} is defined in terms of itself.",
-                span=declaration.span,
-            )
+        require_acyclic_initialization((self._references,), implicit)
 
     def _is_constant(
         self,
@@ -178,3 +173,15 @@ class ModuleConstantBindings:
             self._folding.pop()
         self._constant[declaration_node_id] = constant
         return constant
+
+
+def require_acyclic_initialization(
+    modules: Iterable[ModuleBindingReferences], implicit: Mapping[int, frozenset[int]]
+) -> None:
+    """Reject initialization cycles among the supplied modules."""
+    declaration = initialization_cycle(modules, implicit)
+    if declaration is not None:
+        raise AglTypeError(
+            f"{display_name(declaration)!r} is defined in terms of itself.",
+            span=declaration.span,
+        )

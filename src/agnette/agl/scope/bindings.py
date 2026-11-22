@@ -188,24 +188,32 @@ class ModuleBindingReferences:
             )
         )
 
-    def initialization_cycle(
-        self, implicit: Mapping[int, frozenset[int]] = _NO_READS
-    ) -> LetDecl | VarDecl | InstanceDef | InstanceValueDef | None:
-        """Return the first declaration, in source order, on a cycle of initialization reads."""
-        reads = {
-            decl_node_id: (
-                self.instance_reads(decl_node_id, implicit)
-                if decl_node_id in self.instances
-                else self.initialization_reads(self.declarations[decl_node_id].value, implicit)
-            )
-            for decl_node_id in self._initialized
-        }
-        cyclic = [
-            decl_node_id
-            for component in sccs(reads, key=self._source_order.__getitem__)
-            if is_cycle(component, reads)
-            for decl_node_id in component
-        ]
-        return (
-            self._initialized[min(cyclic, key=self._source_order.__getitem__)] if cyclic else None
+
+def initialization_cycle(
+    modules: Iterable[ModuleBindingReferences], implicit: Mapping[int, frozenset[int]]
+) -> LetDecl | VarDecl | InstanceDef | InstanceValueDef | None:
+    """Find an initialization cycle across the supplied modules."""
+    modules = tuple(modules)
+    initialized = {key: value for module in modules for key, value in module._initialized.items()}
+    order = {
+        node_id: (index, module._source_order[node_id])
+        for index, module in enumerate(modules)
+        for node_id in module._initialized
+    }
+    reads = {
+        decl_node_id: (
+            module._raw_instance_dependencies(decl_node_id, implicit)
+            if decl_node_id in module.instances
+            else module._raw_dependencies(module.declarations[decl_node_id].value, implicit)
         )
+        & initialized.keys()
+        for module in modules
+        for decl_node_id in module._initialized
+    }
+    cyclic = [
+        decl_node_id
+        for component in sccs(reads, key=order.__getitem__)
+        if is_cycle(component, reads)
+        for decl_node_id in component
+    ]
+    return initialized[min(cyclic, key=order.__getitem__)] if cyclic else None
