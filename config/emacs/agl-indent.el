@@ -699,7 +699,7 @@ at that region header\='s own column."
   "Regexp matching the start of an `instance def' line, whose body is a value.")
 
 (defun agl--member-header-line-p ()
-  "Return non-nil if the current line opens the member block of a trait or instance."
+  "Return non-nil if this line opens a trait or instance member block."
   (let ((code (buffer-substring-no-properties (line-beginning-position) (agl--line-code-end))))
     (and (string-match-p agl--member-header-re code)
          (not (string-match-p agl--instance-value-re code))
@@ -734,7 +734,7 @@ its block, at any depth."
       (agl--member-block-of-line))))
 
 (defun agl--member-block-column-of-line ()
-  "Return the column of the trait or instance block the current line is a member of.
+  "Return the column of the trait or instance block this line belongs to.
 
 Nil unless the line is a `def\=' or an attribute written inside such a block.
 The line\='s own indentation is not consulted, so this is where it belongs."
@@ -742,7 +742,7 @@ The line\='s own indentation is not consulted, so this is where it belongs."
        (car (agl--member-block))))
 
 (defun agl--written-in-member-block-p (&optional trait-only)
-  "Return non-nil if the current `def\=' or attribute stands at its block\='s member column.
+  "Return non-nil if this `def\=' or attribute stands at its member column.
 
 A line indented elsewhere, such as a top-level declaration after the
 block, is not one of its members.  With TRAIT-ONLY, the block must be a
@@ -1012,8 +1012,9 @@ levels cannot be derived arithmetically from it."
 
 The computed target comes first, then the body level under a trait
 member signature, which may carry a suite body, then each enclosing
-level down to column zero: an indentation-sensitive language cannot know which level a
-line belongs to once a block has ended, so TAB offers them in turn."
+level down to column zero: an indentation-sensitive language cannot know
+which level a line belongs to once a block has ended, so TAB offers them
+in turn."
   (let ((levels (list (agl-calculate-indent))))
     (let ((body (agl--trait-signature-body-column)))
       (when body (setq levels (append levels (list body)))))
@@ -1157,8 +1158,9 @@ Typing `|\=' or `@\=' at the start of a line, finishing one of the words
 `else\=', `catch\=', `finally\=', `until\=', `done\=', or `end\=' there,
 or separating a declaration keyword such as `def\=' from the name after
 it all decide which construct the line belongs to, so the line is
-re-indented immediately.  A newline settles the lone modifier line it ends, which no
-keystroke of its own ever will, and the line it opens then follows."
+re-indented immediately.  A newline settles the lone modifier line it
+ends, which no keystroke of its own ever will, and the line it opens then
+follows."
   (when (and (eq major-mode 'agl-mode)
              (not (agl--opaque-line-p)))
     (cond ((eq last-command-event ?\n)
