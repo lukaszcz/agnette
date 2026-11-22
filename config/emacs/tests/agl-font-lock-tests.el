@@ -754,6 +754,9 @@
   (agl-flt--with-buffer "instance show-box[B]{s: Show[B]}: Show[Box[B]]\n"
     (should (eq (agl-flt--face-of "show-box") 'font-lock-function-name-face))
     (should (eq (agl-flt--face-of "Show[B]") 'font-lock-type-face)))
+  (agl-flt--with-buffer "instance named[T]{Eq[T]} : Show[array[T]]\n"
+    (should (eq (agl-flt--face-of "named") 'font-lock-function-name-face))
+    (should (eq (agl-flt--face-of "Show") 'font-lock-type-face)))
   (agl-flt--with-buffer "instance show-int: Show[int]\n"
     (should (eq (agl-flt--face-of "show-int") 'font-lock-function-name-face)))
   (agl-flt--with-buffer "instance def show-text: Show[text] = x\n"

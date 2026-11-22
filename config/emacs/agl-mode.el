@@ -1292,6 +1292,7 @@ parameters and context, by a lone `:'.  Sets `match-data' like
                           (skip-chars-forward " \t")
                           (when (eq (char-after) open)
                             (goto-char (or (ignore-errors (scan-sexps (point) 1)) (point-max)))))
+                        (skip-chars-forward " \t")
                         (looking-at ":[^:]")))
             (let ((full-start (nth 0 chain)) (seg-start (nth 1 chain)) (seg-end (nth 2 chain)))
               (set-match-data (list kw-start seg-end kw-start kw-end full-start seg-end

@@ -85,7 +85,7 @@
               "instance[A]{Show[A]} Show[array[A]]\n  def show(x) = 2\n"
               "instance show-box[B]{s: Show[B]}: Show[Box[B]]\n  def show(x) = 3\n"
               "instance def show-text: Show[text] = x\n"
-              "scope K\n  instance k-box[B]{s: Show[B]}: Show[Box[B]]\n    def show(x) = 4\nend K\n"
+              "scope K\n  instance k-box[B]{s: Show[B]} : Show[Box[B]]\n    def show(x) = 4\nend K\n"
               "def after() -> int = 1\n")
     (let ((functions (agl-nav--category-names (agl-imenu-create-index) "Functions")))
       (should (equal functions '("show-box" "show-text" "K::k-box" "after"))))))
