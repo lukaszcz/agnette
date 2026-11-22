@@ -34,7 +34,7 @@ from agnette.packages.install import refresh_managed_stdlib
 from agnette.packages.record import RECORD_NAME, RecordError, write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
-from tests._package_helpers import write_installed_package
+from tests._package_helpers import install_directory, write_installed_package
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _STD = semver.Version.parse(AGM_VERSION)
@@ -458,6 +458,27 @@ class TestResolveStdlibRoot:
         monkeypatch.setattr(install_module, "materialize_distribution", edit_after_staging)
         home = tmp_path / "home"
         refresh_managed_stdlib(global_store(home=home, env={}), shipped)
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+    def test_manifest_edit_during_directory_install_bypasses_the_installed_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        shipped = tmp_path / "shipped"
+        shutil.copytree(_REPO_ROOT / "packages" / "stdlib", shipped)
+        monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: shipped)
+        original = install_module.materialize_distribution
+
+        def edit_during_staging(
+            source: Path, manifest: install_module.PackageManifest, target: Path
+        ) -> None:
+            path = shipped / "package.toml"
+            path.write_text(path.read_text(encoding="utf-8") + '\ndescription = "changed"\n')
+            original(source, manifest, target)
+
+        monkeypatch.setattr(install_module, "materialize_distribution", edit_during_staging)
+        home = tmp_path / "home"
+        install_directory(shipped, home=home, env={})
 
         assert select_stdlib_root(home=home, env={}).root == shipped
 

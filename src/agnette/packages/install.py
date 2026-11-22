@@ -349,12 +349,7 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
     from agnette.packages.discipline import validate_package
 
     with _package_operation_lock(store):
-        try:
-            manifest_bytes = (source / MANIFEST_NAME).read_bytes()
-            manifest_text = manifest_bytes.decode("utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
-        package = _validated_directory_package(source, manifest_text=manifest_text)
+        package, manifest_bytes = _validated_directory_package(source)
         _validate_managed_stdlib_install(
             package.manifest, store=store, source=package.root, editable=False
         )
@@ -573,7 +568,7 @@ def _write_source_manifest_digest(
     fs.write_text_atomic(path, hashlib.sha256(manifest_bytes).hexdigest())
 
 
-def _validated_directory_package(source: Path, *, manifest_text: str | None = None) -> PackageInfo:
+def _validated_directory_package(source: Path) -> tuple[PackageInfo, bytes]:
     """Load and validate one package source directory.
 
     The returned manifest's commands already include the package's own
@@ -588,20 +583,17 @@ def _validated_directory_package(source: Path, *, manifest_text: str | None = No
         raise PackageInstallError(f"cannot install symbolic-link package root {source}")
     root = source.resolve()
     try:
-        package = (
-            PackageInfo.live_source(root)
-            if manifest_text is None
-            else PackageInfo(
-                root,
-                load_manifest_text(manifest_text, commands_complete=False),
-                commands_complete=False,
-            )
+        manifest_bytes = (root / MANIFEST_NAME).read_bytes()
+        package = PackageInfo(
+            root,
+            load_manifest_text(manifest_bytes.decode("utf-8"), commands_complete=False),
+            commands_complete=False,
         )
         validate_package_structure(package)
         package = package_with_source_commands(package)
-    except (ManifestError, DisciplineError) as exc:
+    except (ManifestError, DisciplineError, OSError, UnicodeDecodeError) as exc:
         raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
-    return package
+    return package, manifest_bytes
 
 
 def _stage_directory_package(
@@ -695,7 +687,7 @@ def _install_directory(
 ) -> PackageInfo:
     from agnette.packages.discipline import validate_package, validate_package_distribution
 
-    package = _validated_directory_package(source)
+    package, manifest_bytes = _validated_directory_package(source)
     root = package.root
 
     _validate_managed_stdlib_install(
@@ -805,9 +797,7 @@ def _install_directory(
 
     if package.manifest.name == "std" and not dry_run.enabled():
         try:
-            _write_source_manifest_digest(
-                state.store, package.manifest, (root / MANIFEST_NAME).read_bytes()
-            )
+            _write_source_manifest_digest(state.store, package.manifest, manifest_bytes)
         except (OSError, ValueError) as exc:
             raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
 
