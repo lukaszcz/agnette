@@ -978,8 +978,8 @@ class _Lowerer:
         if isinstance(operand, DecodableEv):
             return bool(operand.args)
         if isinstance(operand, InstanceEv):
-            if not operand.args:
-                return False  # A context-free instance is already a static binding.
+            if not operand.args and not self._instance_is_function(operand.decl):
+                return False  # Loading a static instance is unobservable.
             instance = self._instance_def(operand.decl)
             trait = self._type_table.traits_by_id()[instance.head.decl_id]
             # Building supertrait evidence can fail (e.g. composing Decodable[array[T]]).
@@ -1730,19 +1730,22 @@ class _Lowerer:
         assert instance is not None
         return instance
 
-    def _instance_takes_evidence(self, decl_node_id: int) -> bool:
-        """Whether an instance is a function of its context's evidence, not a static value."""
+    def _instance_is_function(self, decl_node_id: int) -> bool:
+        """Whether to call an instance instead of loading a prebuilt value."""
         instance = self._instance_def(decl_node_id)
-        return bool(evidence_entries(instance.context, self._type_table))
+        return bool(
+            (not instance.is_block and instance.context)
+            or evidence_entries(instance.context, self._type_table)
+        )
 
     def _prealloc_instance(self, item: InstanceDeclaration) -> None:
         """Pre-allocate the symbol (and function) an instance is bound to.
 
-        An instance of a context that takes evidence is a function of it, bound like a
-        ``def``. Any other is a static value. Only a named instance has a public name.
+        An instance taking runtime evidence or a contextual ``instance def`` is bound like
+        a ``def``. Any other is a static value. Only a named instance has a public name.
         """
         name = "" if item.name is None else scoped_public_name(item.scope_path, item.name)
-        if self._instance_takes_evidence(item.node_id):
+        if self._instance_is_function(item.node_id):
             self._prealloc_function_symbols(item.node_id, name, public=item.is_named)
         else:
             self._alloc_sym(
@@ -1762,7 +1765,7 @@ class _Lowerer:
         instance = self._instance_def(item.node_id)
         loc = self._loc(item.span)
         sym = self._sym_for_decl(item.node_id)
-        if not self._instance_takes_evidence(item.node_id):
+        if not self._instance_is_function(item.node_id):
             with self._evidence_scope({}):
                 return IrBind(location=loc, symbol=sym, value=self._lower_instance_value(item))
         fn_id = self._link.fn_node_to_id[item.node_id]
@@ -3029,7 +3032,7 @@ class _Lowerer:
 
         Closed, unobservable constructions are built once per module in a static.
         """
-        if not self._instance_takes_evidence(term.decl):
+        if not self._instance_is_function(term.decl):
             return IrLoad(location=location, symbol=self._sym_for_decl(term.decl))
         shared = self._shared_instances.get(term)
         if shared is None:
@@ -5320,7 +5323,7 @@ class _Lowerer:
                 continue
             is_function = (isinstance(member, FuncDef) and not member.is_builtin) or (
                 isinstance(member, InstanceDeclaration)
-                and self._instance_takes_evidence(member.node_id)
+                and self._instance_is_function(member.node_id)
             )
             ir = self.lower_item(member, top_level=True)
             if ir is None:

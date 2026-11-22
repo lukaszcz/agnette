@@ -68,6 +68,28 @@ def test_native_scalars_round_trip_without_a_declared_schema(tmp_path: Path) -> 
     assert result["e"] == UNIT_VALUE
 
 
+@pytest.mark.parametrize(("context", "same"), [("", True), ("{Eq[T]}", False)])
+def test_instance_def_handle_identity(tmp_path: Path, context: str, same: bool) -> None:
+    source = f"""\
+trait Show[T]
+  def show(value: T) -> text
+
+instance def subject[T]{context}: Show[array[T]] = Show(show = fn(value: array[T]) => "shown")
+
+extern def is_same(left: Show[array[int]], right: Show[array[int]]) -> bool
+
+def supplied[T]{{s: Show[T]}}() -> Show[T] = s
+
+let named = is_same(subject::[int], subject::[int])
+let inferred = is_same(supplied::[array[int]](), supplied::[array[int]]())
+()
+"""
+    companion = "def is_same(left, right): return left == right\n"
+    result, _ = evaluate_ir_with_externs(source, companion, tmp_path)
+
+    assert result["named"] == result["inferred"] == BoolValue(same)
+
+
 def test_user_nominals_named_like_process_outcomes_stay_importable(tmp_path: Path) -> None:
     source = (
         "record Failed\n  reason: text\n"
