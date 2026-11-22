@@ -1624,17 +1624,16 @@ class _Lowerer:
             is_dispatcher=is_dispatcher,
         )
 
-    def _lower_trait_dispatchers(self, trait: TraitDef) -> IrExpr | None:
+    def _lower_trait_dispatchers(self, trait: TraitDef) -> list[IrBind]:
         """Lower each member of *trait* to its dispatcher function, bound like a ``def``.
 
         The dispatcher takes the trait value as its first evidence operand (then the
         member's own evidence), carries the member's parameters and defaults, and calls the
         member implementation its value stores, passing it the own evidence ahead of the
         arguments. A member's default body is lowered to a function of its own beforehand.
-        ``None`` if the trait has no members.
         """
         nominal = NominalId(trait.node_id)
-        binds: list[IrExpr] = []
+        binds: list[IrBind] = []
         for member in trait.members:
             constraints = self._function_signature(member.node_id).constraints
             self._note_named_entries(member.constraints, constraints)
@@ -1681,9 +1680,7 @@ class _Lowerer:
                     value=IrMakeClosure(location=loc, function_id=fn_id, captures=()),
                 )
             )
-        if not binds:
-            return None
-        return IrSequence(location=self._loc(trait.span), items=tuple(binds))
+        return binds
 
     def _lower_default_body(self, member: "FuncDef") -> None:
         """Lower *member*'s default body to a function led by the trait value and own evidence.
@@ -5148,9 +5145,6 @@ class _Lowerer:
                         self._lower_field_defaults(member.node_id, member.fields)
                 return None
 
-            case TraitDef():
-                return self._lower_trait_dispatchers(item)
-
             case InstanceDef() | InstanceValueDef():
                 return self._lower_instance(item)
 
@@ -5162,9 +5156,9 @@ class _Lowerer:
                 | InfixDecl()
                 | BuiltinVarDecl()
                 | ScopeRegion()
+                | TraitDef()
             ):
-                # ``builtin var`` is declaration-only: it introduces no
-                # initializer (reads/writes go through IrBuiltinLoad/Store).
+                # Trait dispatchers are emitted separately by lower_initializers.
                 return None
 
             # ----------------------------------------------------------
@@ -5311,13 +5305,16 @@ class _Lowerer:
         other_origins: list[InitializerOrigin] = []
         other_items: list[Item] = []
         for source_index, member in enumerate(static_items(body.items)):
-            is_function = (
-                (isinstance(member, FuncDef) and not member.is_builtin)
-                or isinstance(member, TraitDef)
-                or (
-                    isinstance(member, InstanceDeclaration)
-                    and self._instance_takes_evidence(member.node_id)
-                )
+            if isinstance(member, TraitDef):
+                # Each dispatcher must be a root binding so the evaluator preinstalls it.
+                dispatchers = self._lower_trait_dispatchers(member)
+                origin = InitializerOrigin(source_index=source_index, is_function=True)
+                function_initializers.extend(dispatchers)
+                function_origins.extend([origin] * len(dispatchers))
+                continue
+            is_function = (isinstance(member, FuncDef) and not member.is_builtin) or (
+                isinstance(member, InstanceDeclaration)
+                and self._instance_takes_evidence(member.node_id)
             )
             ir = self.lower_item(member, top_level=True)
             if ir is None:

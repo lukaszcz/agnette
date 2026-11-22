@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import IntValue, TextValue
+from tests._agl_helpers import repl_session_with_root
 from tests.test_agl_repl_session import open_session
 
 _SHOW = "trait Show[A]\n  def show(self) -> text"
@@ -191,6 +194,34 @@ def test_a_failed_entry_declaring_a_trait_leaves_its_methods_unselectable() -> N
 
     assert not failed.ok
     assert not called.ok
+
+
+def test_trait_dispatchers_survive_an_import_initializer_failure(tmp_path: Path) -> None:
+    # Distinct resource calls resolve to the same key at runtime.
+    (tmp_path / "asset.txt").touch()
+    (tmp_path / "alias.txt").symlink_to("asset.txt")
+    (tmp_path / "broken.agl").write_text(
+        "import std/package::{resource}\n"
+        'let boom = {resource("asset.txt"): 1, resource("alias.txt"): 2}\n',
+        encoding="utf-8",
+    )
+    s = repl_session_with_root(tmp_path)
+
+    failed = s.eval_entry(
+        "import broken\n"
+        "trait Adjust[A]\n"
+        "  def add(x: A, n: int = 3) -> int\n"
+        "  def mul(x: A, n: int = 4) -> int"
+    )
+    assert failed.error is not None
+    assert failed.error.type_name == "DuplicateKeyError"
+    declared = s.eval_entry(
+        "instance adjust: Adjust[int]\n  def add(x, n) = x + n\n  def mul(x, n) = x * n"
+    )
+    assert declared.ok, declared.diagnostics
+
+    assert s.eval_entry("adjust.add(5, 2)").value == IntValue(7)
+    assert s.eval_entry("adjust.add(5) + adjust.mul(5)").value == IntValue(28)
 
 
 def test_a_method_of_a_redeclared_trait_is_selected_only_from_the_new_one() -> None:
