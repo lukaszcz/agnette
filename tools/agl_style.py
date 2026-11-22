@@ -148,7 +148,8 @@ class Structure:
     regions: tuple[Region, ...]
     bodies: tuple[Body, ...]
     token_lines: frozenset[int]  # 0-based lines where a token starts
-    inner_lines: frozenset[int]  # 0-based continuation lines inside a multi-line token
+    inner_lines: frozenset[int]  # 0-based literal continuation lines
+    verbatim_lines: frozenset[int]  # subset that moves with a `$` opener
     program_lines: frozenset[int]  # 0-based lines starting a `program def`
     attribute_lines: frozenset[int]  # 0-based lines belonging to an attribute
 
@@ -230,6 +231,7 @@ def structure_of(source: str) -> Structure | None:
     bodies: list[Body] = []
     token_lines: set[int] = set()
     inner_lines: set[int] = set()
+    verbatim_lines: set[int] = set()
     literal_starts: list[int] = []
     attribute_lines: set[int] = set()
     attribute_start: int | None = None
@@ -239,7 +241,10 @@ def structure_of(source: str) -> Structure | None:
         if line is None:  # pragma: no cover - only the synthetic layout tokens
             continue
         if tok.type in _LITERAL_CLOSERS and literal_starts:
-            inner_lines.update(range(literal_starts.pop(), line))  # the literal's later lines
+            continuation = range(literal_starts.pop(), line)
+            inner_lines.update(continuation)
+            if tok.type == "VERBATIM_END" and not literal_starts:
+                verbatim_lines.update(continuation)
         elif not literal_starts and tok.type not in _LAYOUT_TYPES:
             token_lines.add(line - 1)
         if tok.type in _LITERAL_OPENERS:
@@ -265,6 +270,7 @@ def structure_of(source: str) -> Structure | None:
         tuple(bodies),
         frozenset(token_lines),
         frozenset(inner_lines),
+        frozenset(verbatim_lines),
         frozenset(program_lines),
         frozenset(attribute_lines),
     )
@@ -295,10 +301,9 @@ def _is_attribute(line: str) -> bool:
 def _shift_block(lines: list[str], span: range, header_indent: int, structure: Structure) -> bool:
     """Indent the block *span* one level under a header at *header_indent*; whether it moved.
 
-    The block's own indentation is that of its first token-starting line that does not
-    continue a multi-line string (every item of a block shares it), so a string's contents
-    and the tokens after its closing quotes neither set it nor move. A comment never sits
-    left of the block.
+    The first token-starting line outside a literal sets the block's indentation.
+    Quoted continuations stay put; `$` payloads move with their opener because
+    its indentation delimits them. A code comment never sits left of the block.
     """
     first = next(
         (i for i in span if i in structure.token_lines and i not in structure.inner_lines), None
@@ -310,11 +315,13 @@ def _shift_block(lines: list[str], span: range, header_indent: int, structure: S
     moved = False
     for index in span:
         line = lines[index]
-        if _is_blank(line) or index in structure.inner_lines:
+        verbatim = index in structure.verbatim_lines
+        if _is_blank(line) or (index in structure.inner_lines and not verbatim):
             continue
-        indent = max(_indent_of(line) + amount, target if _is_comment(line) else 0)
-        if indent != _indent_of(line):
-            lines[index] = " " * indent + line.lstrip()
+        indent = _indent_of(line)
+        shifted = max(indent + amount, target if not verbatim and _is_comment(line) else 0)
+        if shifted != indent:
+            lines[index] = " " * shifted + line.lstrip()
             moved = True
     return moved
 
