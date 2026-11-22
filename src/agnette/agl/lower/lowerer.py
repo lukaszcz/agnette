@@ -734,6 +734,10 @@ def _int_against_decimal(operand: Type, expected: Type) -> bool:
     return isinstance(expected, DecimalType) and isinstance(operand, IntType)
 
 
+def _evidence_params(env: Mapping[int, SymbolId]) -> tuple[IrFunctionParam, ...]:
+    return tuple(IrFunctionParam(symbol=sym, default=None) for sym in env.values())
+
+
 def _decodable_operand(
     constraints: Sequence[ConstraintSpec], evidence: tuple[int, ...], name: str
 ) -> int | None:
@@ -1612,10 +1616,7 @@ class _Lowerer:
             function_id=fn_id,
             function_symbol=self._link.fn_node_to_sym[declaration_id],
             module_id=self._module_id,
-            params=(
-                *(IrFunctionParam(symbol=sym, default=None) for sym in evidence_env.values()),
-                *declared_params,
-            ),
+            params=(*_evidence_params(evidence_env), *declared_params),
             impl=IrFunctionBody(body=body, evidence_count=len(evidence_env)),
             param_labels=param_labels,
             result_label=result_label,
@@ -1833,18 +1834,24 @@ class _Lowerer:
         fn_id = self._link.fn_node_to_id[funcdef.node_id]
         fn_sym = self._link.fn_node_to_sym[funcdef.node_id]
 
-        with self._function_scope():
+        constraints = self._function_signature(funcdef.node_id).constraints
+        evidence_env = self._allocate_evidence_params(constraints, fn_id)
+        with (
+            self._function_scope(),
+            self._evidence_scope(evidence_env),
+            self._function_body(fn_id),
+        ):
             ir_params, signature, param_labels, result_label = self._lower_declared_params(
                 funcdef, fn_id
             )
 
-        evidence = evidence_entries(signature.constraints, self._type_table)
+        evidence = tuple(evidence_env)
         result, leaf_names = self._descriptors.term(signature.result)
         desc = FunctionDescriptor(
             function_id=fn_id,
             function_symbol=fn_sym,
             module_id=self._module_id,
-            params=ir_params,
+            params=(*_evidence_params(evidence_env), *ir_params),
             impl=ExternFunctionBody(
                 name=funcdef.name,
                 companion_name=self._checked.resolved.attributes.extern_names[funcdef.node_id],

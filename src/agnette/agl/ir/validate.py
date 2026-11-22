@@ -814,36 +814,28 @@ def _check_ref_chain(
 
 def _leading_operand_count(
     fn_id: FunctionId, arguments: tuple[IrExpr | UseDefault, ...], ctx: _Context
-) -> tuple[int, int]:
-    """Return how many leading operands of a direct call are not declared-parameter arguments.
+) -> int:
+    """Return the direct call's evidence count, which ``UseDefault.param_index`` excludes.
 
-    Those are the callee's evidence arguments (the leading parameters of an ordinary function,
-    none of an extern's), and ``UseDefault.param_index`` counts past them. The second result
-    is how many of the descriptor's parameters they occupy.
-
-    Both tiers take the count from the callee's ``evidence_count`` (cheap: a callee missing
-    from the table has none) and reject one beyond the arguments; deep also checks arity and
-    operand kinds.
+    Both tiers reject a count beyond the arguments. Deep also checks arity and operand kinds.
     """
     fn_desc = _resolve_callable(fn_id, ctx) if ctx.deep else ctx.program.functions.get(fn_id)
     if fn_desc is None:
-        return 0, 0
+        return 0
     impl = fn_desc.impl
     evidence = impl.evidence_count
-    occupied = 0 if isinstance(impl, ExternFunctionBody) else evidence
     if evidence > len(arguments):
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r} has {len(arguments)} arguments"
             f" but the function takes {evidence} leading operands"
         )
     if not ctx.deep:
-        return evidence, occupied
+        return evidence
     operands = (IrTypeDescriptor, IrComposeDescriptor, IrLoad, IrField)
-    if len(arguments) != evidence + len(fn_desc.params) - occupied:
-        descriptors = f"{evidence} leading operands and " if evidence else ""
+    if len(arguments) != len(fn_desc.params):
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r} has {len(arguments)}"
-            f" arguments but the function has {descriptors}{len(fn_desc.params)} parameters"
+            f" arguments but the function has {len(fn_desc.params)} parameters"
         )
     if isinstance(impl, ExternFunctionBody) and not all(
         isinstance(arg, operands) for arg in arguments[:evidence]
@@ -852,7 +844,7 @@ def _leading_operand_count(
             f"IrDirectCall to function_id={fn_id!r}: each of its {evidence}"
             " leading operands must be a descriptor operand or a load or projection of evidence"
         )
-    return evidence, occupied
+    return evidence
 
 
 def _resolve_callable(fn_id: FunctionId, ctx: _Context) -> FunctionDescriptor:
@@ -1363,10 +1355,10 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
 
         case IrDirectCall(function_id=fn_id, arguments=arguments):
             _validate_location(node.location, ctx)
-            evidence, occupied = _leading_operand_count(fn_id, arguments, ctx)
+            evidence = _leading_operand_count(fn_id, arguments, ctx)
             for descriptor_operand in cast("tuple[IrExpr, ...]", arguments[:evidence]):
                 _validate_expr(descriptor_operand, ctx)
-            params = ctx.program.functions[fn_id].params[occupied:] if ctx.deep else None
+            params = ctx.program.functions[fn_id].params[evidence:] if ctx.deep else None
             for index, arg in enumerate(arguments[evidence:]):
                 if isinstance(arg, UseDefault):
                     _validate_use_default_slot(

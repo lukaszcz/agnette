@@ -1228,7 +1228,7 @@ class IrInterpreter:
         type accepted by *eval_arg*, guaranteed by each caller's signature.
         """
         bound_values: list[Value] = []
-        evidence = desc.impl.evidence_count if isinstance(desc.impl, IrFunctionBody) else 0
+        evidence = desc.impl.evidence_count
         for index, (param, arg) in enumerate(zip(desc.params, arguments, strict=True)):
             if isinstance(arg, UseDefault):
                 seed = self._seeded_defaults.get((desc.function_id, index - evidence))
@@ -1288,13 +1288,8 @@ class IrInterpreter:
         desc = self._program.functions[fn_id]
         match desc.impl:
             case ExternFunctionBody() as extern:
-                # Leading evidence (type descriptors) precedes the declared parameters' arguments.
-                evidence = arguments[: extern.evidence_count]
-                extern_bound_values = [self._eval(cast(IrExpr, arg)) for arg in evidence]
-                extern_bound_values.extend(
-                    self._resolve_call_arguments(
-                        desc, arguments[extern.evidence_count :], self._eval, {}, location
-                    )
+                extern_bound_values = self._resolve_call_arguments(
+                    desc, arguments, self._eval, {}, location
                 )
                 return self._effects.eval_extern_call(
                     desc.module_id, extern, extern_bound_values, location=location

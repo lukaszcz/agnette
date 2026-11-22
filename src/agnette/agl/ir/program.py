@@ -285,11 +285,10 @@ class ExternFunctionBody:
     ``evidence_count``  — number of evidence operands, one per non-erased constraint entry;
                           every direct call leads with that many (descriptor operands or
                           loads of evidence) before the declared parameters' arguments, and
-                          the companion receives the descriptors first. They are not among
-                          the descriptor's parameters. Its value occurrences always
-                          eta-expand around a direct call, so its raw closure is bound but
-                          never loaded or called indirectly (the deep validator rejects
-                          such an ``IrLoad``).
+                          the companion receives the descriptors first. They bind to the
+                          leading parameters, so defaults can read them. Value occurrences
+                          with evidence eta-expand around a direct call, so the raw closure
+                          is never loaded or called indirectly.
     ``result``          — the declared return type, with its type-variable leaves numbered in
                           order of first occurrence; the self-validation return check reads it.
     ``result_leaves``   — per leaf of ``result``, the index of the evidence operand whose

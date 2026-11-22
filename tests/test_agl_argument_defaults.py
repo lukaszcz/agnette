@@ -69,6 +69,13 @@ def test_extern_defaults_read_parameters(tmp_path: Path, call: str) -> None:
     assert result["result"] == IntValue(8 if call == "f()" else 14)
 
 
+def test_extern_default_reads_decodable_evidence(tmp_path: Path) -> None:
+    source = 'extern def f[T]{Decodable[T]}(x: T = parse("42")) -> T\nlet result = f::[int]()\n()\n'
+    companion = "def f(contract, x):\n    assert contract.label == 'int'\n    return x\n"
+    result, _ = evaluate_ir_with_externs(source, companion, tmp_path)
+    assert result["result"] == IntValue(42)
+
+
 def test_default_closure_captures_the_earlier_argument() -> None:
     source = (
         "def f(x: int, get: () -> int = (fn() => x)) -> () -> int = get\n"

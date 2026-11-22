@@ -975,9 +975,7 @@ class UseDefault:
     """Sentinel for an omitted defaulted argument/field: use the owner's own default.
 
     In ``IrDirectCall.arguments``, ``param_index`` indexes the callee's declared (value)
-    parameters, past the implicit leading arguments: an extern's evidence descriptors are not
-    among ``FunctionDescriptor.params`` at all, while an ``IrFunctionBody``'s evidence
-    occupies its first ``evidence_count`` params, so the parameter is
+    parameters, past the leading evidence parameters, so the parameter is
     ``params[evidence_count + param_index]``.
     In ``IrMakeRecord.fields``/
     ``IrMakeException.fields``, it indexes the constructed nominal's own

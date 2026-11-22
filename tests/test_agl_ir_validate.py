@@ -1533,9 +1533,9 @@ class TestIrRenderTemplateValidation:
 # ===========================================================================
 
 
-def _fn_sym_desc() -> SymbolDescriptor:
+def _fn_sym_desc(sym: SymbolId = SYM1) -> SymbolDescriptor:
     """A symbol descriptor with FunctionId owner."""
-    return SymbolDescriptor(symbol_id=SYM1, mutable=False, public_name="f", owner=FN0)
+    return SymbolDescriptor(symbol_id=sym, mutable=False, public_name="f", owner=FN0)
 
 
 def _make_fn_param(sym: SymbolId = SYM1) -> IrFunctionParam:
@@ -2316,6 +2316,7 @@ class TestExternEvidenceOperands:
     """A Decodable-bounded extern call leads with one descriptor operand per evidence entry."""
 
     _CID = DescriptorId("0")
+    _EVIDENCE_PARAM = SymbolId(3)
 
     def _program(
         self,
@@ -2327,11 +2328,18 @@ class TestExternEvidenceOperands:
             function_id=FN0,
             function_symbol=SYM0,
             module_id=MOD_A,
-            params=(IrFunctionParam(symbol=SYM1, default=default),),
+            params=(
+                *((_make_fn_param(self._EVIDENCE_PARAM),) * evidence_count),
+                IrFunctionParam(symbol=SYM1, default=default),
+            ),
             impl=_extern_body("query", evidence_count=evidence_count),
         )
         prog = _make_program(
-            symbols={SYM0: _sym_desc_imm(), SYM1: _fn_sym_desc()},
+            symbols={
+                SYM0: _sym_desc_imm(),
+                SYM1: _fn_sym_desc(),
+                self._EVIDENCE_PARAM: _fn_sym_desc(self._EVIDENCE_PARAM),
+            },
             initializers=initializers,
             functions={FN0: extern},
         )
@@ -2792,22 +2800,19 @@ class TestExternResult:
     """An extern's declared result is a well-formed term over its evidence operands."""
 
     @staticmethod
-    def _validate(
-        result: TypeTerm, result_leaves: tuple[int | None, ...], evidence_count: int = 1
-    ) -> None:
+    def _validate(result: TypeTerm, result_leaves: tuple[int | None, ...]) -> None:
         extern = FunctionDescriptor(
             function_id=FN0,
             function_symbol=SYM0,
             module_id=MOD_A,
-            params=(),
-            impl=_extern_body(
-                "f",
-                evidence_count=evidence_count,
-                result=result,
-                result_leaves=result_leaves,
-            ),
+            params=(_make_fn_param(),),
+            impl=_extern_body("f", evidence_count=1, result=result, result_leaves=result_leaves),
         )
-        validate_ir(_make_program(symbols={SYM0: _sym_desc_imm()}, functions={FN0: extern}))
+        validate_ir(
+            _make_program(
+                symbols={SYM0: _sym_desc_imm(), SYM1: _fn_sym_desc()}, functions={FN0: extern}
+            )
+        )
 
     def test_a_result_over_its_leaves_passes(self) -> None:
         self._validate(ArrayTerm(ParamTerm(0)), (0,))
