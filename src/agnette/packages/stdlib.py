@@ -278,8 +278,9 @@ def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> St
     being edited rather than from a possibly stale installed copy. Otherwise an
     active immutable store ``std`` package wins, but only when its version
     exactly matches the running AgM binary and it was installed from exactly
-    the shipped files and manifest; a stale or unreadable copy falls back to the
-    shipped tree.
+    the shipped files and manifest; a missing tree or failed integrity check
+    falls back to the shipped tree. Invalid activation or installed manifest,
+    a non-directory tree, and a version mismatch raise a resolution error.
     Without an active store package, AgM uses the stdlib bundled in an installed
     wheel or the repository ``packages/stdlib/`` tree in a source checkout.
     ``std`` is global-only, so only the global *store* is consulted.
