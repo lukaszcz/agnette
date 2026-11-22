@@ -11,6 +11,7 @@ the configuration layer. ``agnette.config.module_roots`` handles only the
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -168,6 +169,7 @@ def _signature_text(
     record = _stamp((store.canonical_package_path(STD_PACKAGE_NAME, version) / RECORD_NAME).stat())
     manifest = _stamp(store.source_manifest_digest_path(STD_PACKAGE_NAME, version).stat())
     payload: dict[str, object] = {
+        "version": 2,
         "root": str(shipped.resolve()),
         "shipped": tree,
         "installed": installed_tree,
@@ -200,16 +202,19 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     Otherwise the full check: the ``RECORD`` must list the shipped
     distribution's files with the same digests and nothing else besides the
     rendered manifest, installed files must match their recorded digests, and
-    the digest the installer recorded for the source
-    manifest must equal the shipped ``package.toml``'s (the rendered manifest
-    cannot be compared directly). A missing or malformed ``RECORD``, digest or
+    both the source manifest digest and rendered manifest must match the shipped
+    source. A missing or malformed ``RECORD``, digest or
     signature counts as a mismatch. The shipped files are hashed at most once per
     change of their tree; failing to hash them raises :class:`StdlibResolutionError`.
     A passing full check records the signature, best-effort, only when every
     stamp is settled (:func:`agnette.core.fs.is_settled`), so an edit made within
     timestamp granularity of a stamp can never be vouched for.
     """
-    from agnette.packages.distribution import MANIFEST_NAME
+    from agnette.packages.discipline import DisciplineError
+    from agnette.packages.distribution import MANIFEST_NAME, normalized_manifest
+    from agnette.packages.manifest import distribution_manifest
+    from agnette.packages.model import PackageInfo
+    from agnette.packages.source_commands import package_with_source_commands
 
     observed_ns = time.time_ns()
     tree = _shipped_tree_signature(shipped)
@@ -231,6 +236,17 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     installed = {entry.path: entry.digest for entry in entries if entry.path != MANIFEST_NAME}
     installed[MANIFEST_NAME] = recorded
     if installed != expected:
+        return False
+    try:
+        source = package_with_source_commands(PackageInfo.live_source(shipped))
+        rendered = normalized_manifest(distribution_manifest(source.manifest))
+    except (ManifestError, DisciplineError) as exc:
+        raise StdlibResolutionError(
+            f"cannot render the shipped standard library manifest: {exc}"
+        ) from exc
+    if next((entry.digest for entry in entries if entry.path == MANIFEST_NAME), None) != (
+        hashlib.sha256(rendered).hexdigest()
+    ):
         return False
     paths = {path for path, _, _ in installed_tree if not path.endswith("/")}
     if paths != {entry.path for entry in entries} | {RECORD_NAME}:

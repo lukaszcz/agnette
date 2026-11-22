@@ -17,6 +17,7 @@ import semver
 
 import agnette.packages.distribution as distribution_module
 import agnette.packages.install as install_module
+import agnette.packages.source_commands as source_commands_module
 import agnette.packages.stdlib as stdlib_module
 import agnette.stdlib_locator as stdlib_locator
 from agnette.config.module_roots import (
@@ -30,6 +31,7 @@ from agnette.config.module_roots import (
 from agnette.core import dry_run
 from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
 from agnette.packages.distribution import DistributionError
+from agnette.packages.errors import DisciplineError
 from agnette.packages.install import refresh_managed_stdlib
 from agnette.packages.record import RECORD_NAME, RecordError, write_record
 from agnette.packages.store import global_store
@@ -439,6 +441,57 @@ class TestResolveStdlibRoot:
         manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
 
         assert select_stdlib_root(home=home, env={}).root == shipped
+
+    def test_store_manifest_changed_with_matching_record_is_bypassed(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        installed = install_store_stdlib(global_store(home=home, env={}))
+        assert select_stdlib_root(home=home, env={}).root == installed.resolve()
+        manifest = installed / "package.toml"
+        manifest.write_text(manifest.read_text() + 'description = "changed"\n')
+        write_record(installed)
+
+        assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
+
+    def test_old_signature_cannot_validate_a_changed_manifest(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        installed = install_store_stdlib(store)
+        shipped = stdlib_locator.shipped_stdlib_root()
+        manifest = installed / "package.toml"
+        manifest.write_text(manifest.read_text() + 'description = "changed"\n')
+        write_record(installed)
+        signature, _ = stdlib_module._signature_text(
+            store,
+            _STD,
+            shipped,
+            stdlib_module._tree_signature(shipped),
+            stdlib_module._tree_signature(installed),
+        )
+        legacy = json.loads(signature)
+        legacy.pop("version")
+        store.shipped_signature_path("std", _STD).write_text(json.dumps(legacy))
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+    def test_unrenderable_shipped_manifest_is_a_resolution_error(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        install_store_stdlib(global_store(home=home, env={}))
+
+        def fail(*_: object) -> None:
+            raise DisciplineError("cannot scan")
+
+        monkeypatch.setattr(source_commands_module, "package_with_source_commands", fail)
+        with pytest.raises(StdlibResolutionError):
+            select_stdlib_root(home=home, env={})
 
     def test_manifest_edit_during_refresh_bypasses_the_installed_copy(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
