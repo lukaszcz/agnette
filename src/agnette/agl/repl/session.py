@@ -999,8 +999,9 @@ class ReplSession:
     def spelling_superseded_apart(self) -> AbstractContextManager[None]:
         """Spell the session's superseded declarations apart in the diagnostics and displays inside.
 
-        Checking takes the labels from the declarations an entry sees, which its own
-        redeclarations supersede (``check_program``).
+        Each static pass or display installs the labels; lowering stays outside.
+        Checking rebinds them to the entry's table, where its own redeclarations
+        can supersede the session's (``check_program``).
         """
         return diagnostic_spelling(self._type_env.type_table.spelling_labels)
 
