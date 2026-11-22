@@ -179,8 +179,8 @@ A member body sees the instance's context entries as givens, and its own constra
 entries as givens of the member.
 
 Every supertrait entry of the head is resolved where the instance is declared, from the
-instance's context or by derivation of a builtin trait, and stored in the value;
-a supertrait that is not provided is an error at the declaration.
+instance's context, a visible instance ([instance resolution](#instance-resolution)), or by
+derivation of a builtin trait, and stored in the value; an unprovided supertrait is an error.
 
 An `instance def` value is checked against its head under the instance's context
 entries as givens.
