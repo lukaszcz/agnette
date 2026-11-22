@@ -14580,6 +14580,16 @@ class TestBuiltinCallInGenericSlot:
         r = resolve_and_check_repl_entry('let r = AgentCommand("worker")\nprint <| r.ask("hi")')
         assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
+    @pytest.mark.parametrize(("middle", "last"), (("1", "2.5"), ("2.5", "1")))
+    def test_if_branches_widen_before_solving_generic_slot(self, middle: str, last: str) -> None:
+        r = resolve_and_check_repl_entry(
+            "def id[A](x: A) -> A = x\n"
+            f'id(if true => exec "echo 3" | false => {middle} | else => {last})'
+        )
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == DecimalType()
+        call = r.resolved.program.body.items[-1]
+        assert r.node_types[call.node_id] == DecimalType()
+
     def test_if_branches_with_conflicting_defaults_in_generic_slot_is_a_type_error(self) -> None:
         """exec's and ask's defaults can't share the if-expression's single result slot."""
         err = reject_type(

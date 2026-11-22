@@ -6967,18 +6967,24 @@ class _Checker:
             return left
         return None
 
-    def _common_concrete_types(self, types: Sequence[Type], span: SourceSpan, subject: str) -> Type:
+    def _common_concrete_types(
+        self, types: Sequence[Type], span: SourceSpan, subject: str, *, branches: bool
+    ) -> Type:
         """Apply ordinary equality and numeric widening to concrete evidence."""
         result = types[0]
         for typ in types[1:]:
             widened = self._widen_pair(result, typ)
             if widened is None:
-                table = self._env.type_table
-                hint = json_cast_hint(result, typ, table) or json_cast_hint(typ, result, table)
-                enum_hint = self._enum_annotation_hint(result, typ)
+                if branches:
+                    mismatch = "incompatible"
+                    hint = self._enum_annotation_hint(result, typ, noun="expression")
+                else:
+                    mismatch = "inconsistent"
+                    table = self._env.type_table
+                    hint = json_cast_hint(result, typ, table) or json_cast_hint(typ, result, table)
+                    hint += self._enum_annotation_hint(result, typ)
                 raise AglTypeError(
-                    f"{subject} have inconsistent types: '{result!r}' and '{typ!r}'."
-                    f"{hint}{enum_hint}",
+                    f"{subject} have {mismatch} types: '{result!r}' and '{typ!r}'.{hint}",
                     span=span,
                 )
             result = widened
@@ -6992,23 +6998,24 @@ class _Checker:
         *,
         engine: InferenceEngine | None = None,
         node_id: int | None = None,
+        branches: bool = False,
     ) -> Type:
-        """Combine candidate common-type evidence, normalizing concretes first.
+        """Join concrete evidence before binding unresolved types.
 
         *node_id* names the expression whose values are combined (see
         :class:`_CandidateEvidenceError`).
-
-        At least one of *types* must not be bottom.
         """
         if engine is None:
             engine = self._active_inference_engine()
         try:
             resolved = [engine.zonk(typ) for typ in types]
             evidence = [typ for typ in resolved if not isinstance(typ, BottomType)]
+            if not evidence:
+                return BottomType()
             concrete = [typ for typ in evidence if not contains_inference_var(typ)]
             provisional = [typ for typ in evidence if contains_inference_var(typ)]
             if concrete:
-                result = self._common_concrete_types(concrete, span, subject)
+                result = self._common_concrete_types(concrete, span, subject, branches=branches)
                 pending = provisional
             else:
                 result, pending = provisional[0], provisional[1:]
@@ -7019,13 +7026,15 @@ class _Checker:
                 # Earlier unifications can leave both candidates concrete.
                 result = (
                     self._common_concrete_types(
-                        (engine.zonk(result), engine.zonk(typ)), span, subject
+                        (engine.zonk(result), engine.zonk(typ)), span, subject, branches=branches
                     )
                     if unified is None
                     else unified
                 )
             return result
         except AglTypeError as exc:
+            if self._candidate is None:
+                raise
             raise _CandidateEvidenceError(
                 str(exc), span=exc.span, related=exc.related, node_id=node_id
             ) from exc
@@ -7875,46 +7884,15 @@ class _Checker:
         engine: InferenceEngine | None = None,
         node_id: int | None = None,
     ) -> Type:
-        """Find a branch common type, normalizing candidate evidence before solving.
-
-        *node_id* is the branching expression (``None``: a function's own returns).
-        """
-        if engine is None:
-            engine = self._active_inference_engine()
-        non_bottom = [
-            resolved
-            for typ in branch_types
-            if not isinstance(resolved := engine.zonk(typ), BottomType)
-        ]
-        if not non_bottom:
-            return BottomType()
-        if self._candidate is not None:
-            return self._common_types(
-                non_bottom, span, f"{construct} branches", engine=engine, node_id=node_id
-            )
-
-        result_type: Type = non_bottom[0]
-        for branch_type in non_bottom[1:]:
-            provisional = self._unify_provisional_common_types(
-                result_type,
-                branch_type,
-                span=span,
-                subject=f"{construct} branches",
-                engine=engine,
-            )
-            if provisional is not None:
-                result_type = provisional
-                continue
-            widened = self._widen_pair(result_type, branch_type)
-            if widened is None:
-                hint = self._enum_annotation_hint(result_type, branch_type, noun="expression")
-                raise AglTypeError(
-                    f"{construct} branches have incompatible types: "
-                    f"'{result_type!r}' and '{branch_type!r}'.{hint}",
-                    span=span,
-                )
-            result_type = widened
-        return result_type
+        """Find a branch common type; *node_id* is absent for a function's own returns."""
+        return self._common_types(
+            branch_types,
+            span,
+            f"{construct} branches",
+            engine=engine,
+            node_id=node_id,
+            branches=True,
+        )
 
     # ------------------------------------------------------------------
     # Bool condition helper
