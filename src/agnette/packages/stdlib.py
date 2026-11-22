@@ -178,7 +178,7 @@ def _signature_text(
     record = _stamp((store.canonical_package_path(STD_PACKAGE_NAME, version) / RECORD_NAME).stat())
     manifest = _stamp(store.source_manifest_digest_path(STD_PACKAGE_NAME, version).stat())
     payload: dict[str, object] = {
-        "version": 3,
+        "version": 4,
         "root": str(shipped.resolve()),
         "shipped": tree,
         "installed": installed_tree,
@@ -203,10 +203,9 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     """Whether the store's ``std`` copy was installed from exactly the shipped source.
 
     Fast path: both tree signatures and the source-manifest sidecar's stamp
-    equal those recorded by an earlier passing full
-    check for this shipped root, so no hashing or parsing happens. The clock is
-    read and the stamps are taken before anything is read, so a recorded
-    signature never describes content newer than what was checked.
+    equal those recorded by an earlier passing full check for this shipped root,
+    so no hashing or parsing happens. The installed tree's parent stamp detects
+    publication by rename, even when a rollback restores the original tree.
 
     Otherwise the full check: the ``RECORD`` must list the shipped
     distribution's files with the same digests and nothing else besides the
@@ -229,12 +228,14 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     tree = _shipped_tree_signature(shipped)
     try:
         package_path = store.canonical_package_path(STD_PACKAGE_NAME, version)
+        parent = package_path.parent
+        parent_stamp = _stamp(parent.stat())
         installed_tree = _tree_signature(package_path, installed=True)
         current, newest_ns = _signature_text(store, version, shipped, tree, installed_tree)
         signature_path = store.shipped_signature_path(STD_PACKAGE_NAME, version)
         try:
             if fs.read_text(signature_path) == current:
-                return True
+                return _stamp(parent.stat()) == parent_stamp
         except (OSError, UnicodeDecodeError):
             pass
         entries = parse_record(fs.read_text(package_path / RECORD_NAME))
@@ -265,8 +266,11 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
             path = package_path / entry.path
             if not stat.S_ISREG(path.lstat().st_mode) or file_digest(path) != entry.digest:
                 return False
+        if _stamp(parent.stat()) != parent_stamp:
+            return False
     except (OSError, RecordError):
         return False
+    newest_ns = max(newest_ns, parent_stamp[1], parent_stamp[2])
     if fs.is_settled(newest_ns, observed_ns) and not dry_run.enabled():
         try:
             fs.write_text_atomic(signature_path, current)

@@ -33,7 +33,7 @@ from agnette.packages.activation import ActivationIndex, ActivePackage, write_ac
 from agnette.packages.distribution import DistributionError
 from agnette.packages.errors import DisciplineError
 from agnette.packages.install import refresh_managed_stdlib
-from agnette.packages.record import RECORD_NAME, RecordError, write_record
+from agnette.packages.record import RECORD_NAME, RecordError, read_record, write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
 from tests._package_helpers import install_directory, write_installed_package
@@ -472,7 +472,7 @@ class TestResolveStdlibRoot:
             stdlib_module._tree_signature(installed, installed=True),
         )
         legacy = json.loads(signature)
-        legacy.pop("version")
+        legacy["version"] = 3
         store.shipped_signature_path("std", _STD).write_text(json.dumps(legacy))
 
         assert select_stdlib_root(home=home, env={}).root == shipped
@@ -1212,6 +1212,46 @@ class TestShippedSignatureFastPath:
         _forbid_full_check(monkeypatch)
 
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+
+    def test_refresh_rollback_during_hashing_does_not_verify_the_restored_tree(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        installed = install_store_stdlib(store)
+        replacement = installed.parent / ".replacement"
+        previous = installed.parent / ".previous"
+        shutil.copytree(installed, replacement)
+        last = installed / read_record(replacement)[-1].path
+        probe = installed / "src" / "prelude.agl"
+        probe.write_text("corrupt\n")
+        # Ensure the rename changes the parent stamp even on a coarse filesystem clock.
+        os.utime(installed.parent, ns=(0, 0))
+        digest = stdlib_module.file_digest
+
+        def hash_during_refresh(path: Path) -> str:
+            if path.is_relative_to(installed) and not previous.exists():
+                installed.rename(previous)
+                replacement.rename(installed)
+            result = digest(path)
+            if path == last:
+                installed.rename(replacement)
+                previous.rename(installed)
+            return result
+
+        _clock_at(monkeypatch, _SETTLED)
+        with monkeypatch.context() as refresh:
+            refresh.setattr(stdlib_module, "file_digest", hash_during_refresh)
+            during_refresh = select_stdlib_root(home=home, env={}).root
+
+        shipped = stdlib_locator.shipped_stdlib_root()
+        assert probe.read_text() == "corrupt\n"
+        assert select_stdlib_root(home=home, env={}).root == shipped
+        assert during_refresh == shipped
+        assert not store.shipped_signature_path("std", _STD).exists()
 
     def test_a_failed_full_check_writes_no_signature(
         self,
