@@ -28,7 +28,7 @@ from agnette.config.module_roots import (
     resolve_lib_root,
     select_stdlib_root,
 )
-from agnette.core import dry_run
+from agnette.core import dry_run, fs
 from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
 from agnette.packages.distribution import DistributionError
 from agnette.packages.errors import DisciplineError
@@ -343,6 +343,25 @@ class TestResolveStdlibRoot:
         (store_stdlib / RECORD_NAME).unlink()
 
         assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
+
+    def test_store_stdlib_with_a_fifo_record_is_bypassed_without_reading_it(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        record = install_store_stdlib(global_store(home=home, env={})) / RECORD_NAME
+        record.unlink()
+        os.mkfifo(record)
+        read_text = fs.read_text
+
+        def read_without_blocking(path: Path, *, encoding: str = "utf-8") -> str:
+            assert path != record, "reading the FIFO would block"
+            return read_text(path, encoding=encoding)
+
+        monkeypatch.setattr(fs, "read_text", read_without_blocking)
+        assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
 
     def test_selecting_without_a_store_copy_loads_no_distribution_machinery(
         self, tmp_path: Path

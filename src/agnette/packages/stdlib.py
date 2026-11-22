@@ -173,9 +173,13 @@ def _signature_text(
 
     It ties the shipped root's path and *tree* signature to the stamps of the
     store tree and the source-manifest digest sidecar. Raises :class:`OSError` or
-    :class:`ValueError` when those cannot be stat-ed.
+    :class:`ValueError` if these cannot be stat-ed or ``RECORD`` is not regular.
     """
-    record = _stamp((store.canonical_package_path(STD_PACKAGE_NAME, version) / RECORD_NAME).stat())
+    record_path = store.canonical_package_path(STD_PACKAGE_NAME, version) / RECORD_NAME
+    record_status = record_path.lstat()
+    if not stat.S_ISREG(record_status.st_mode):
+        raise ValueError(f"not a regular file: {record_path}")
+    record = _stamp(record_status)
     manifest = _stamp(store.source_manifest_digest_path(STD_PACKAGE_NAME, version).stat())
     payload: dict[str, object] = {
         "version": 4,
