@@ -1,0 +1,4 @@
+import aa::*
+
+instance Base[int]
+  def base(x) = "%{x}"

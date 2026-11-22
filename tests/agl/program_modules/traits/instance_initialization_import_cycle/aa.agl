@@ -1,0 +1,10 @@
+import zz::*
+
+trait Base[A]
+  def base(x: A) -> text
+
+trait Sub[A] extends Base[A]
+  def sub(x: A) -> text
+
+instance Sub[int]
+  def sub(x) = base(x)
