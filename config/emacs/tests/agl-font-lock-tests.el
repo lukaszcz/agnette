@@ -779,6 +779,22 @@
   (agl-flt--with-buffer "instance Show[int]\n  def show(x) = {a: 1, b: 2}\n"
     (should-not (eq (agl-flt--face-of "a:") 'font-lock-type-face))))
 
+(ert-deftest agl-flt-spaced-constraint-blocks-are-type-faced ()
+  (agl-flt--with-buffer "def f[T] {Eq[T]}(x: T) -> T = x\n"
+    (should (eq (agl-flt--face-of "Eq") 'font-lock-type-face)))
+  (agl-flt--with-buffer "instance[T]\t{eq: Eq[T]} Eq[array[T]]\n"
+    (should (eq (agl-flt--face-of "Eq[T]") 'font-lock-type-face)))
+  (agl-flt--with-buffer "def array[T]::probe {Eq[T]}(self) -> bool = true\n"
+    (should (eq (agl-flt--face-of "Eq") 'font-lock-type-face)))
+  (agl-flt--with-buffer "def |>[T] {Eq[T]}(x: T) -> T = x\n"
+    (should (eq (agl-flt--face-of "Eq") 'font-lock-type-face))))
+
+(ert-deftest agl-flt-juxtaposed-dict-values-are-not-type-faced ()
+  (agl-flt--with-buffer "def f() = accept { key: value }\n"
+    (should-not (eq (agl-flt--face-of "value") 'font-lock-type-face)))
+  (agl-flt--with-buffer "def f() = functions[0] { key: value }\n"
+    (should-not (eq (agl-flt--face-of "value") 'font-lock-type-face))))
+
 (ert-deftest agl-flt-evidence-arguments-are-ordinary-calls ()
   (agl-flt--with-buffer "let x = show::{s}(1)\n"
     (should-not (eq (agl-flt--face-of "show") 'font-lock-type-face))

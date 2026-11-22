@@ -777,13 +777,33 @@ rejected: the scan resumes inside the pair after the first one fails."
 (defun agl--constraint-brace-p (open)
   "Return non-nil if the `{' at OPEN opens a constraint block.
 
-A constraint block follows a name or a type-parameter list directly
-(`def f[T]{Eq[T]}(...)', `instance[A]{Show[A]} ...'); a dict literal
-never abuts what precedes it, and evidence `::{...}' follows a `:'."
-  (let ((before (char-before open)))
-    (and before
-         (or (eq before ?\])
-             (string-match-p agl--ident-continue-char-re (string before))))))
+Walk back over the declaration head and its optional type parameters.
+Horizontal whitespace is legal before the brace, so adjacency cannot
+reliably distinguish constraints from a juxtaposed dict argument."
+  (save-excursion
+    (goto-char open)
+    (let (unnamed)
+      (while
+          (progn
+            (skip-chars-backward " \t")
+            (when (eq (char-before) ?\])
+              (goto-char (or (ignore-errors (scan-sexps (point) -1)) (point-min)))
+              (setq unnamed (agl--preceded-by-word-p (point) "instance"))
+              (skip-chars-backward " \t"))
+            (and (not unnamed)
+                 (let ((end (point)))
+                   (skip-chars-backward agl--ident-continue-skip)
+                   ;; Operator names can include identifier delimiters (`|>').
+                   (unless (looking-at-p agl--ident-start-re)
+                     (while (agl--operator-name-char-p (char-before))
+                       (backward-char)))
+                   (and (< (point) end)
+                        (eq (char-before) ?:)
+                        (eq (char-before (1- (point))) ?:)))))
+        (backward-char 2))
+      (or unnamed
+          (agl--preceded-by-word-p (point) "def")
+          (agl--preceded-by-word-p (point) "instance")))))
 
 (defun agl--dict-entry-colon-p (pos)
   "Return non-nil if the `:' at POS separates a dict-literal entry.
@@ -813,8 +833,8 @@ entry's head follows a `:' and is faced as a type annotation."
         (cond
          ((agl--preceded-by-word-p pos "extends"))
          (open (and (eq (char-after open) ?\{)
-                    (agl--constraint-brace-p open)
-                    (memq before '(?\{ ?,))))
+                    (memq before '(?\{ ?,))
+                    (agl--constraint-brace-p open)))
          ((eq before ?,)
           (save-excursion
             (goto-char line-start)
