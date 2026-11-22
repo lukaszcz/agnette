@@ -520,6 +520,24 @@ _SHOW_ARRAY_UNNAMED = (
 )
 
 
+@pytest.mark.parametrize("contextual", [False, True], ids=["direct", "nested"])
+def test_a_function_using_uninitialised_instance_evidence_is_not_kept(contextual: bool) -> None:
+    s = _session_with_show()
+    argument = "1"
+    if contextual:
+        assert s.eval_entry(_SHOW_ARRAY_UNNAMED).ok
+        argument = "[1]"
+
+    failed = s.eval_entry(
+        f"def f() -> text = show({argument})\nlet boom = [1][9]\n{_SHOW_INT_UNNAMED}"
+    )
+
+    assert failed.error is not None
+    missing = s.eval_entry("f()")
+    assert not missing.ok
+    assert missing.error is None
+
+
 def _session_with_unnamed_instances() -> ReplSession:
     s = _session_with_show()
     assert s.eval_entry(_SHOW_INT_UNNAMED).ok

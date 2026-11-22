@@ -12,6 +12,7 @@ from agnette.agl.ir.program import ExecutableProgram, ValueDescriptors
 from agnette.agl.lower.lowerer import InitializerOrigin, _LinkState
 from agnette.agl.matchcompile import MatchCompiledProgram
 from agnette.agl.modules.ids import ModuleId
+from agnette.agl.semantics.evidence import instance_decls
 from agnette.agl.semantics.types import iter_nominal_types
 from agnette.agl.syntax.nodes import (
     Binder,
@@ -262,7 +263,7 @@ def _declaration_dependencies(
     Called only on the flattened, region-transparent sequence ``static_items``
     produces, so *item* is never a ``ScopeRegion`` itself. Imported nominal
     types are metadata dependencies rather than module-initialization dependencies;
-    imported binding and method references require their module's runtime image.
+    imported bindings, methods and instance evidence require their module's runtime image.
     A type name depends on the entry alias or trait scope selected for it
     (*nonnominal_declaration_ids*, keyed by declaration).
     """
@@ -272,6 +273,12 @@ def _declaration_dependencies(
 
     dependencies: set[int] = set()
     imported_modules: set[ModuleId] = set()
+
+    def require_runtime(decl_node_id: int, module_id: ModuleId) -> None:
+        if decl_node_id in entry_declaration_ids:
+            dependencies.add(decl_node_id)
+        elif module_id in library_module_ids:
+            imported_modules.add(module_id)
 
     def collect(node: object) -> None:
         if isinstance(node, ElseSentinel):
@@ -284,16 +291,14 @@ def _declaration_dependencies(
                 dependencies.add(nonnominal_id)
         binding = checked.binding_for(node_id)
         if binding is not None:
-            if binding.decl_node_id in entry_declaration_ids:
-                dependencies.add(binding.decl_node_id)
-            elif binding.module_id in library_module_ids:
-                imported_modules.add(binding.module_id)
+            require_runtime(binding.decl_node_id, binding.module_id)
         method = checked.method_selection_for(node_id)
         if method is not None:
-            if method.decl_node_id in entry_declaration_ids:
-                dependencies.add(method.decl_node_id)
-            elif method.module_id in library_module_ids:
-                imported_modules.add(method.module_id)
+            require_runtime(method.decl_node_id, method.module_id)
+        for decl_node_id in instance_decls(checked.evidence.get(node_id, ())):
+            instance = checked.type_env.type_table.instance_declared_at(decl_node_id)
+            assert instance is not None
+            require_runtime(decl_node_id, instance.module_id)
         constructor = checked.constructor_ref_for(node_id)
         if constructor is not None and constructor.owner_decl_node_id in entry_declaration_ids:
             dependencies.add(constructor.owner_decl_node_id)
