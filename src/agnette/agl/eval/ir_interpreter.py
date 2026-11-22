@@ -1605,19 +1605,21 @@ class IrInterpreter:
                     return JsonValue(json_result)
 
                 case IrLoad(symbol=sym):
-                    # An import cycle may place a static dependency in a later module.
-                    if (
-                        not any(sym in frame for frame in self._frames)
-                        and (pending_binding := self._pending_bindings.get(sym)) is not None
-                    ):
-                        module_id, initializer = pending_binding
-                        previous_module, previous_frames = self._current_module, self._frames
-                        self._current_module, self._frames = module_id, [self._frames[0]]
-                        try:
-                            self._eval_and_record_initializer(module_id, initializer)
-                        finally:
-                            self._current_module, self._frames = previous_module, previous_frames
-                    slot = next(frame[sym] for frame in reversed(self._frames) if sym in frame)
+                    slot = next(
+                        (frame[sym] for frame in reversed(self._frames) if sym in frame), None
+                    )
+                    if slot is None:
+                        # An import cycle may place a static dependency in a later module.
+                        if (pending_binding := self._pending_bindings.get(sym)) is not None:
+                            module_id, initializer = pending_binding
+                            previous_module, previous_frames = self._current_module, self._frames
+                            self._current_module, self._frames = module_id, [self._frames[0]]
+                            try:
+                                self._eval_and_record_initializer(module_id, initializer)
+                            finally:
+                                self._current_module = previous_module
+                                self._frames = previous_frames
+                        slot = next(frame[sym] for frame in reversed(self._frames) if sym in frame)
                     if isinstance(slot, Cell):
                         return slot.value
                     return slot

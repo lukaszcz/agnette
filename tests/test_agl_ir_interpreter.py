@@ -179,6 +179,25 @@ def _run(
     return IrInterpreter(prog).run()
 
 
+def test_local_load_does_not_search_outer_frames() -> None:
+    class OuterFrame(dict[SymbolId, Value]):
+        def __contains__(self, key: object) -> bool:
+            raise AssertionError("local load searched the outer frame")
+
+    symbol = SymbolId(0)
+    interpreter = IrInterpreter(_make_program(()), base_frame=OuterFrame())
+    interpreter._frames.append({symbol: IntValue(42)})
+
+    assert interpreter._eval(IrLoad(_LOC, symbol)) == IntValue(42)
+
+
+def test_load_missing_symbol_without_initializer() -> None:
+    interpreter = IrInterpreter(_make_program(()))
+
+    with pytest.raises(StopIteration):
+        interpreter._eval(IrLoad(_LOC, SymbolId(0)))
+
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
