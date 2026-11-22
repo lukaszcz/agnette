@@ -396,14 +396,18 @@ program def implement-plan-main(
   agent: Agent = config::agent,
   plan-file: path = ".agent-files/PLAN.md",
   tasks-dir: path = default-tasks-dir,
+  @inherit("devel.implement-tasks.impl-model")
   @doc("Implementation model. Empty string means not specified.")
   impl-model: text = "",
+  @inherit("devel.implement-tasks.review-model")
   @doc("Review model. Empty string means not specified.")
   review-model: text = "",
   @opt-short("j")
+  @inherit("devel.implement-tasks.jobs")
   @doc("Number of parallel jobs.")
   jobs: int = 0,
   @opt-short("i")
+  @inherit("devel.implement-tasks.interactive")
   interactive: bool = false,
   @doc("Extra instructions for task creation.")
   instructions: text = ""
