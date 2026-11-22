@@ -373,6 +373,7 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
 
         staging: Path | None = None
         published: tuple[Path, Path | None] | None = None
+        digest_snapshot: dict[Path, bytes | None] | None = None
         try:
             # A stale signature must not outlive the tree it vouched for.
             fs.unlink(
@@ -388,10 +389,14 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
             _deactivate_release_incompatible_packages(state)
             _resolve_dependencies(package, state)
             _activate_package(installed, state, editable_root=None, shadow=False)
+            digest_path = store.source_manifest_digest_path(
+                package.manifest.name, package.manifest.version
+            )
+            previous_digest = digest_path.read_bytes() if digest_path.exists() else None
+            _write_source_manifest_digest(store, package.manifest, manifest_bytes)
+            digest_snapshot = {digest_path: previous_digest}
             _commit_activation(store, state.index)
             published = None
-            # Last, so a recorded digest never describes a tree not yet published.
-            _write_source_manifest_digest(store, package.manifest, manifest_bytes)
             _cleanup_previous_refreshes(destination.parent)
             return installed
         except (
@@ -406,7 +411,9 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
                 published_staging, previous = published
                 try:
                     _rollback_managed_refresh(destination, published_staging, previous)
-                except OSError as rollback_exc:
+                    if digest_snapshot is not None:
+                        _restore_package_provenance(digest_snapshot)
+                except (OSError, PackageActivationError) as rollback_exc:
                     raise PackageInstallError(
                         f"cannot refresh managed std package and restore its previous tree: "
                         f"{rollback_exc}"

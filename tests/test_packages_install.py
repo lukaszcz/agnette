@@ -460,8 +460,9 @@ def test_managed_stdlib_refresh_retries_post_commit_cleanup(
     assert not tuple(installed_root.parent.glob(".agm-previous-*"))
 
 
-def test_managed_stdlib_refresh_restores_the_complete_tree_when_activation_fails(
-    prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("failure", ["digest", "activation"])
+def test_managed_stdlib_refresh_restores_the_complete_tree_when_commit_fails(
+    prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     source = _stdlib_source()
     home = prebuilt_store(_SHIPPED_STDLIB)
@@ -469,16 +470,23 @@ def test_managed_stdlib_refresh_restores_the_complete_tree_when_activation_fails
     core = installed_root / MODULE_TREE_DIRNAME / "prelude.agl"
     core.write_text("old complete tree\n", encoding="utf-8")
     write_record(installed_root)
+    store = global_store(home=home, env={})
+    index = load_activation_index(store)
+    digest = store.source_manifest_digest_path("std", index.packages["std"].version)
+    digest.write_text("previous digest", encoding="utf-8")
 
-    def fail_activation(*_args: object, **_kwargs: object) -> None:
-        raise PackageInstallError("activation failed")
+    def fail_commit(*_args: object, **_kwargs: object) -> None:
+        raise OSError("commit failed")
 
-    monkeypatch.setattr(package_install, "_commit_activation", fail_activation)
+    target = "_write_source_manifest_digest" if failure == "digest" else "_commit_activation"
+    monkeypatch.setattr(package_install, target, fail_commit)
 
     with pytest.raises(PackageInstallError, match="refresh"):
         refresh_managed_stdlib(global_store(home=home, env={}), source)
 
     assert core.read_text(encoding="utf-8") == "old complete tree\n"
+    assert digest.read_text(encoding="utf-8") == "previous digest"
+    assert load_activation_index(store) == index
     assert verify_record(installed_root)
     assert not tuple(installed_root.parent.glob(".agm-package-*"))
     assert not tuple(installed_root.parent.glob(".agm-previous-*"))
@@ -499,6 +507,8 @@ def test_initial_managed_stdlib_refresh_removes_publication_when_activation_fail
         refresh_managed_stdlib(global_store(home=home, env={}), source)
 
     assert not (home / ".agm" / "packages" / "std" / AGM_VERSION).exists()
+    store = global_store(home=home, env={})
+    assert not store.source_manifest_digest_path("std", semver.Version.parse(AGM_VERSION)).exists()
 
 
 def test_managed_stdlib_refresh_reports_a_failed_activation_rollback(
