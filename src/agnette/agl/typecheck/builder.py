@@ -466,16 +466,10 @@ class _TypeBuilder:
             (self._module_id, scope_names(item.scope_path), item.name)
         )
         assert shell is not None
-        type_vars = frozenset(item.type_params)
-        self._env.register_trait(
-            replace(
-                shell,
-                supertraits=tuple(
-                    self._env.resolve_trait_application(entry, span=entry.span, type_vars=type_vars)
-                    for entry in item.extends
-                ),
-            )
+        supertraits = self._env.resolve_trait_applications(
+            item.extends, type_vars=frozenset(item.type_params)
         )
+        self._env.register_trait(replace(shell, supertraits=supertraits))
 
     def _validate_builtin_traits(self, program: Program) -> None:
         """Reject a ``builtin trait`` that is no host trait, or whose shape differs.

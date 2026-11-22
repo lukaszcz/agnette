@@ -1718,23 +1718,29 @@ class TypeEnvironment:
         selection = self._owner_declarations.get(selection_node_id(type_expr))
         return selection.key if isinstance(selection, DeclarationSelection) else None
 
-    def resolve_trait_application(
-        self, spelling: NameT | AppliedT, *, span: SourceSpan, type_vars: frozenset[str]
-    ) -> TraitType:
-        """Resolve the trait application *spelling* (a constraint or ``extends`` entry).
-
-        Scope has checked that the name selects a trait of matching arity, and
-        the program pre-pass has registered every trait shell, so this only
-        resolves the arguments.
-        """
-        key = self.type_name_declaration(spelling)
-        assert key is not None
-        trait = self._type_table.trait_named(key)
-        assert trait is not None
-        arguments = spelling.args if isinstance(spelling, AppliedT) else ()
-        return trait.handle(
-            tuple(self.resolve_type_expr(arg, span=span, type_vars=type_vars) for arg in arguments)
-        )
+    def resolve_trait_applications(
+        self, spellings: Iterable[NameT | AppliedT], *, type_vars: frozenset[str]
+    ) -> tuple[TraitType, ...]:
+        """Resolve trait entries and reject duplicates after alias expansion."""
+        resolved: dict[TraitType, None] = {}
+        for spelling in spellings:
+            key = self.type_name_declaration(spelling)
+            assert key is not None
+            trait = self._type_table.trait_named(key)
+            assert trait is not None
+            arguments = spelling.args if isinstance(spelling, AppliedT) else ()
+            application = trait.handle(
+                tuple(
+                    self.resolve_type_expr(arg, span=spelling.span, type_vars=type_vars)
+                    for arg in arguments
+                )
+            )
+            if application in resolved:
+                raise AglTypeError(
+                    f"Duplicate trait application '{spelling.name}'.", span=spelling.span
+                )
+            resolved[application] = None
+        return tuple(resolved)
 
     def selected_builtin_trait(self, type_expr: NameT | AppliedT) -> BuiltinTrait | None:
         """Return the builtin trait scope selected for *type_expr*'s name, if it selected one."""

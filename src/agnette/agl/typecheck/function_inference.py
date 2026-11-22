@@ -1014,19 +1014,15 @@ def resolve_constraints(
 ) -> tuple[ConstraintSpec, ...]:
     """Resolve the constraint block of declaration *owner*, led by the *implicit* entries.
 
-    Scope has validated each entry's trait, arity and arguments, and rejected
-    a duplicate; an entry equal to an implicit one, or that is a supertrait of another
-    entry's trait, an implicit one included (for instance ``Eq[K]`` beside
-    ``Hashable[K]``), adds nothing and is rejected here.
+    Reject duplicate resolved applications and entries entailed by another entry,
+    including implicit ones (for instance ``Eq[K]`` beside ``Hashable[K]``).
     """
+    applications = env.resolve_trait_applications(
+        (constraint.trait for constraint in constraints), type_vars=type_vars
+    )
     declared = tuple(
-        ConstraintSpec(
-            env.resolve_trait_application(
-                constraint.trait, span=constraint.span, type_vars=type_vars
-            ),
-            constraint.name,
-        )
-        for constraint in constraints
+        ConstraintSpec(application, constraint.name)
+        for application, constraint in zip(applications, constraints, strict=True)
     )
     implicit_traits = {spec.trait for spec in implicit}
     for constraint, spec in zip(constraints, declared, strict=True):

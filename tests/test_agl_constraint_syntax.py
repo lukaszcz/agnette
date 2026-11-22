@@ -346,6 +346,28 @@ class TestConstraintScopeValidation:
         assert (diagnostic.line, diagnostic.column, diagnostic.end_column) == (3, 5, 11)
 
 
+class TestResolvedTraitApplications:
+    @pytest.mark.parametrize(
+        "declaration",
+        [
+            "def f[A]{{Tag[array[A]], {second}}}(x: A) -> A = x",
+            "trait Child[A] extends Tag[array[A]], {second}",
+        ],
+    )
+    def test_alias_equivalent_entry_is_rejected(self, declaration: str) -> None:
+        prefix = "trait Tag[A]\ntype Wrapped[A] = array[A]\n"
+        duplicate = "Tag[Wrapped[A]]"
+        line = declaration.format(second=duplicate)
+        with pytest.raises(AglTypeError) as exc_info:
+            resolve_and_check_entry(prefix + line, default_stdlib=False)
+        span = exc_info.value.span
+        assert span is not None
+        assert (span.start_line, span.start_col) == (3, line.index(duplicate) + 1)
+
+        distinct = declaration.format(second="Tag[Wrapped[array[A]]]")
+        resolve_and_check_entry(prefix + distinct, default_stdlib=False)
+
+
 class TestConstraintEntryRejections:
     """A malformed constraint entry is a static error."""
 
