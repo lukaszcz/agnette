@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from agnette.agl import artifact_cache, artifact_serialization
+from agnette.agl import artifact_cache, artifact_serialization, artifact_storage
 from agnette.agl.artifact_cache import clear_retained_artifacts
 from agnette.agl.ir.program import ExecutableProgram
-from agnette.agl.lower import module as module_cache
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
 from agnette.agl.modules import disk_cache
@@ -29,14 +29,13 @@ from agnette.agl.semantics.evidence import (
     InstanceEv,
 )
 from agnette.agl.semantics.values import TextValue
-from agnette.agl.typecheck import program as typecheck_program
 from agnette.agl.typecheck.env import (
     CheckedModule,
     CheckedModuleImage,
     TypeEnvironment,
 )
 from agnette.agl.typecheck.program import _prepare_program, check_program
-from tests._agl_helpers import agl_roots
+from tests._agl_helpers import agl_roots, eval_ok
 from tests.agl.ir_harness import make_file_graph_from_files
 from tests.agl.module_graph import load_graph
 
@@ -206,9 +205,10 @@ def test_parsed_trait_and_instance_syntax_round_trips_through_the_disk_cache(
     assert restored[0].program == module.program
 
 
-def _lowered_kit(root: Path) -> ExecutableProgram:
-    (root / "kit.agl").write_text(_KIT)
-    source = "import kit::*\nprogram def main() -> unit = ()\n"
+_MAIN = "program def main() -> unit = ()\n"
+
+
+def _lowered_file(root: Path, source: str = "import kit::*\n" + _MAIN) -> ExecutableProgram:
     graph = load_graph(source, entry_path=root / "main.agl", roots=agl_roots(root))
     checked = check_program(resolve_program(graph))
     result = compile_program_matches(checked)
@@ -216,19 +216,41 @@ def _lowered_kit(root: Path) -> ExecutableProgram:
     return lower_program(result.compiled)
 
 
-def test_file_mode_ir_of_traits_and_instances_is_served_from_the_disk_cache(
+@pytest.fixture
+def cached_kit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Path, ExecutableProgram]]:
+    clear_retained_artifacts()
+    # Warm the prelude separately so the test cache contains only kit artifacts.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "stdlib-cache"))
+    _lowered_file(tmp_path, _MAIN)
+    cache_home = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    (tmp_path / "kit.agl").write_text(_KIT)
+    yield cache_home, _lowered_file(tmp_path)
+    clear_retained_artifacts()
+
+
+@contextmanager
+def _expect_disk_cache_hit(cache_home: Path, kind: str) -> Iterator[None]:
+    artifact_storage.finish_prune()
+    (entry,) = cache_home.glob(f"agm/agl/*.{kind}")
+    os.utime(entry, (1, 1))
+    before = entry.stat()
+    clear_retained_artifacts()
+    yield
+    after = entry.stat()
+    # A read refreshes recency; a rebuild replaces the file.
+    assert after.st_mtime_ns > before.st_mtime_ns
+    assert after.st_ino == before.st_ino
+
+
+def test_file_mode_ir_of_traits_and_instances_is_served_from_the_disk_cache(
+    tmp_path: Path, cached_kit: tuple[Path, ExecutableProgram]
 ) -> None:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    clear_retained_artifacts()
-    first = _lowered_kit(tmp_path)
-    clear_retained_artifacts()
-
-    def forbid_relowering(*args: object, **kwargs: object) -> None:
-        pytest.fail("the kit module's IR must come from the disk cache")
-
-    monkeypatch.setattr(module_cache, "capture", forbid_relowering)
-    second = _lowered_kit(tmp_path)
+    cache_home, first = cached_kit
+    with _expect_disk_cache_hit(cache_home, "ir"):
+        second = _lowered_file(tmp_path)
 
     assert second.modules[_KIT_ID] == first.modules[_KIT_ID]
     assert second.functions == first.functions
@@ -236,32 +258,19 @@ def test_file_mode_ir_of_traits_and_instances_is_served_from_the_disk_cache(
     assert any(descriptor.is_trait for descriptor in second.nominals.values())
 
 
-def test_a_repl_session_reuses_the_cached_image_and_its_own_ir_of_an_imported_trait_module(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_repl_session_can_extend_an_imported_trait_from_the_disk_cache(
+    tmp_path: Path, cached_kit: tuple[Path, ExecutableProgram]
 ) -> None:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    _lowered_kit(tmp_path)
-    clear_retained_artifacts()
-    check_module = typecheck_program._check_prepared_module
-
-    def checking_anything_but_kit(*args: object, module_id: ModuleId, **kwargs: object) -> object:
-        if module_id == _KIT_ID:
-            pytest.fail("the kit module's checked image must come from the disk cache")
-        return check_module(*args, module_id=module_id, **kwargs)
-
-    def forbid_relowering(*args: object, **kwargs: object) -> object:
-        pytest.fail("the kit module's IR must come from the session")
-
-    monkeypatch.setattr(typecheck_program, "_check_prepared_module", checking_anything_but_kit)
+    cache_home, _ = cached_kit
     session = ReplSession(cwd=tmp_path)
     assert session.open() == ()
     try:
-        assert session.eval_entry("import kit::*").ok
-        monkeypatch.setattr(module_cache, "capture", forbid_relowering)
-        declared = session.eval_entry('instance Namer[bool]\n  def name(x) = "b"')
-        assert declared.ok, declared.diagnostics
-        result = session.eval_entry("labels() ++ label(true)").value
+        with _expect_disk_cache_hit(cache_home, "checked"):
+            eval_ok(session, "import kit::*")
+        eval_ok(session, "let saved-labels = labels")
+        eval_ok(session, 'instance Namer[bool]\n  def name(x) = "b"')
+        result = eval_ok(session, "saved-labels() ++ label(true)")
     finally:
         session.close()
 
-    assert result == TextValue("[i1]qi5!i5zb")
+    assert result.value == TextValue("[i1]qi5!i5zb")
