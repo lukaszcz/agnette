@@ -5461,6 +5461,23 @@ def test_same_level_visible_methods_are_ambiguous(tmp_path: Path) -> None:
     assert "ambiguous" in str(raised.value).lower()
 
 
+def test_impossible_builtin_trait_method_does_not_make_an_inferred_receiver_ambiguous() -> None:
+    checked = resolve_and_check_inline_entry(
+        "record Box[T]\n"
+        "  items: array[T]\n"
+        "  callback: (int) -> int\n"
+        "trait Keep[A]\n"
+        "  def keep(self) -> A\n"
+        "instance[T] Keep[Box[T]]\n"
+        "  def keep(self) = self\n"
+        "def Eq::keep(self) -> Self = self\n"
+        "let box: Box[int] = Box(items = [], callback = fn(x: int) -> int => x).keep()\n"
+        "box.items\n"
+    )
+    result = checked_module_items(checked)[-1]
+    assert checked.node_types[result.node_id] == ArrayType(IntType())
+
+
 def test_same_module_exception_pair_is_rejected_at_declaration() -> None:
     with pytest.raises(AglTypeError) as raised:
         resolve_and_check_inline_entry(

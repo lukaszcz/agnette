@@ -2362,6 +2362,8 @@ class TypeTable:
         handle: RecordType | EnumType | ExceptionType,
         kind: BuiltinTrait,
         type_var_satisfies: TypeVarSatisfies | None,
+        *,
+        allow_inference: bool = False,
     ) -> bool:
         """Return ``True`` if *handle* satisfies *kind* (cycle-safe; see :func:`satisfies`).
 
@@ -2370,9 +2372,9 @@ class TypeTable:
         :meth:`_nominal_satisfies_property` for the shared declaration-flag walk.
         """
         return self._verdict(
-            (kind, type_var_satisfies),
+            (kind, type_var_satisfies, allow_inference),
             handle,
-            lambda: self._satisfies(handle, kind, type_var_satisfies),
+            lambda: self._satisfies(handle, kind, type_var_satisfies, allow_inference),
         )
 
     def _satisfies(
@@ -2380,13 +2382,24 @@ class TypeTable:
         handle: RecordType | EnumType | ExceptionType,
         kind: BuiltinTrait,
         type_var_satisfies: TypeVarSatisfies | None,
+        allow_inference: bool,
     ) -> bool:
         prop = _trait_data_property(kind)
         result = self._nominal_satisfies_property(
             handle,
             prop,
-            lambda arg: satisfies(arg, kind, self, type_var_satisfies),
-            (lambda arg: satisfies(arg, BuiltinTrait.HASHABLE, self, type_var_satisfies))
+            lambda arg: satisfies(
+                arg, kind, self, type_var_satisfies, allow_inference=allow_inference
+            ),
+            (
+                lambda arg: satisfies(
+                    arg,
+                    BuiltinTrait.HASHABLE,
+                    self,
+                    type_var_satisfies,
+                    allow_inference=allow_inference,
+                )
+            )
             if LEAF_POLICIES[prop].dict_key_ok is not None
             else None,
         )
@@ -2394,6 +2407,7 @@ class TypeTable:
         if (
             result
             and kind is BuiltinTrait.HASHABLE
+            and not allow_inference
             and handle not in self._hashable_proofs
             and handle.decl_id in self._defs
             and not contains_type_var(handle)
@@ -3210,7 +3224,12 @@ class _CulpritSearch:
 
 
 def satisfies(
-    t: Type, kind: BuiltinTrait, table: TypeTable, type_var_satisfies: TypeVarSatisfies | None
+    t: Type,
+    kind: BuiltinTrait,
+    table: TypeTable,
+    type_var_satisfies: TypeVarSatisfies | None,
+    *,
+    allow_inference: bool = False,
 ) -> bool:
     """Return ``True`` if a value of type ``t`` satisfies *kind*.
 
@@ -3231,18 +3250,21 @@ def satisfies(
     instantiated). Otherwise only a type variable does, and only when the
     oracle says so for its name; every leaf, bare or nested, asks the same
     oracle (:func:`~agnette.agl.semantics.traits.solve_goal` builds it from
-    the declaration's givens, which include supertraits).
+    the declaration's givens, which include supertraits). ``allow_inference``
+    provisionally accepts inference variables without recording any Hashable proofs.
     """
     match t:
         case TypeVarType():
             return type_var_satisfies is None or type_var_satisfies(t.name, kind)
-        case BottomType() | InferenceVarType():
+        case BottomType():
             return type_var_satisfies is None
+        case InferenceVarType():
+            return allow_inference or type_var_satisfies is None
         case FunctionType() | UnitType() | TraitType():
             return False
         case ArrayType():
             return LEAF_POLICIES[_trait_data_property(kind)].recurse_containers and satisfies(
-                t.elem, kind, table, type_var_satisfies
+                t.elem, kind, table, type_var_satisfies, allow_inference=allow_inference
             )
         case DictType():
             policy = LEAF_POLICIES[_trait_data_property(kind)]
@@ -3251,13 +3273,25 @@ def satisfies(
                 # Every builtin key rule is ``dict_key_is_hashable``; judged here under the givens.
                 and (
                     policy.dict_key_ok is None
-                    or satisfies(t.key, BuiltinTrait.HASHABLE, table, type_var_satisfies)
+                    or satisfies(
+                        t.key,
+                        BuiltinTrait.HASHABLE,
+                        table,
+                        type_var_satisfies,
+                        allow_inference=allow_inference,
+                    )
                 )
-                and satisfies(t.key, kind, table, type_var_satisfies)
-                and satisfies(t.value, kind, table, type_var_satisfies)
+                and satisfies(
+                    t.key, kind, table, type_var_satisfies, allow_inference=allow_inference
+                )
+                and satisfies(
+                    t.value, kind, table, type_var_satisfies, allow_inference=allow_inference
+                )
             )
         case RecordType() | EnumType() | ExceptionType():
-            return table.nominal_satisfies(t, kind, type_var_satisfies)
+            return table.nominal_satisfies(
+                t, kind, type_var_satisfies, allow_inference=allow_inference
+            )
         case TextType() | JsonType() | BoolType() | IntType() | DecimalType():
             return True
         case _ as unreachable:  # pragma: no cover

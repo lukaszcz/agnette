@@ -35,7 +35,7 @@ through the standard library's declaration.
 from __future__ import annotations
 
 import enum
-from collections.abc import Container, Mapping, Sequence
+from collections.abc import Container, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -289,24 +289,30 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingOb
 
 
 def _derives(
-    argument: Type, kind: BuiltinTrait, table: TypeTable, oracle: TypeVarSatisfies
+    argument: Type,
+    kind: BuiltinTrait,
+    table: TypeTable,
+    oracle: TypeVarSatisfies,
+    *,
+    allow_inference: bool = False,
 ) -> bool:
     """Whether *kind* holds of *argument* by its structure alone.
 
     ``Decodable`` is :func:`~agnette.agl.semantics.type_table.satisfies` plus the rules that
-    are not per-leaf. A bare type variable is never derived: a given must solve it so its
-    ``GivenEv`` evidence is recorded. The schema condition is a whole-closure fact
-    (:meth:`TypeTable.has_finite_schema`); a phantom argument never reaches the wire but its
-    variables must still be ``Decodable``.
+    are not per-leaf. A bare type variable needs a given so its ``GivenEv`` is recorded.
+    Even phantom arguments' variables must be ``Decodable``, and the schema must be finite.
     """
-    if kind is not BuiltinTrait.DECODABLE:
-        return satisfies(argument, kind, table, oracle)
-    if isinstance(argument, TypeVarType):
-        return False
-    return (
-        (isinstance(argument, UnitType) or satisfies(argument, kind, table, oracle))
-        and all(oracle(name, kind) for name in free_type_vars(argument))
-        and table.has_finite_schema(argument)
+    if kind is BuiltinTrait.DECODABLE:
+        if isinstance(argument, UnitType):
+            return True
+        if isinstance(argument, TypeVarType):
+            return False
+    return satisfies(argument, kind, table, oracle, allow_inference=allow_inference) and (
+        kind is not BuiltinTrait.DECODABLE
+        or (
+            all(oracle(name, kind) for name in free_type_vars(argument))
+            and table.has_finite_schema(argument)
+        )
     )
 
 
@@ -320,13 +326,16 @@ def _spells(given: Given, goal: TraitType) -> bool:
     return given.trait.decl_id == goal.decl_id and given.trait.type_args == goal.type_args
 
 
+def _reachable_givens(trait: DeclId, givens: Givens, table: TypeTable) -> Iterator[Given]:
+    """Yield the givens reaching *trait* through their supertrait paths."""
+    for given in givens.entries:
+        yield from _closure(given.trait, given.entry, given.path, table, {trait})
+
+
 def _providing(goal: TraitType, givens: Givens, table: TypeTable) -> tuple[Given, ...]:
     """Return the *candidates* that spell *goal*, one per supertrait path reaching it."""
     return tuple(
-        found
-        for given in givens.entries
-        for found in _closure(given.trait, given.entry, given.path, table, {goal.decl_id})
-        if _spells(found, goal)
+        found for found in _reachable_givens(goal.decl_id, givens, table) if _spells(found, goal)
     )
 
 
@@ -399,23 +408,28 @@ def trait_applicability(
 ) -> Applicability:
     """Whether the trait *trait* applies to *receiver*, the receiver of its methods.
 
-    A builtin trait applies when its goal for *receiver* is derived (definitely) or awaits
-    an inference variable of *receiver* (possibly; see :func:`goal_may_hold`). A user trait
+    A builtin trait applies when its goal is solved, or possibly when its structure
+    or a given could satisfy it once the receiver's unknowns are fixed. A user trait
     applies when a given, supertrait closure included, or a visible instance has *receiver*
     as the first argument of its trait application; an inference variable of *receiver*
     matches anything, and a match that needs one applies only possibly.
     """
     definition = table.traits_by_id()[trait]
-    if definition.builtin is not None:
+    if (kind := definition.builtin) is not None:
         result = solve_goal(definition.handle((receiver,)), table, givens)
         if isinstance(result, Solved):
             return Applicability.DEFINITELY
-        return Applicability.POSSIBLY if result.failure is GoalFailure.UNKNOWN else Applicability.NO
-    heads = [
-        (found.trait, ())
-        for given in givens.entries
-        for found in _closure(given.trait, given.entry, given.path, table, {trait})
-    ] + [
+        if result.failure is not GoalFailure.UNKNOWN:
+            return Applicability.NO
+        if _derives(
+            receiver, kind, table, _type_var_oracle(givens, table), allow_inference=True
+        ) or any(
+            head_covers_receiver(given.trait, (), receiver, unknowns=True)
+            for given in _reachable_givens(trait, givens, table)
+        ):
+            return Applicability.POSSIBLY
+        return Applicability.NO
+    heads = [(found.trait, ()) for found in _reachable_givens(trait, givens, table)] + [
         (instance.head, instance.type_params)
         for instance in table.instances_of(trait)
         if instance.declaration_key in visible

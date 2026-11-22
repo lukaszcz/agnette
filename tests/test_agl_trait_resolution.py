@@ -19,6 +19,7 @@ from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
+    Applicability,
     ConstraintSpec,
     GoalFailure,
     Solved,
@@ -30,11 +31,13 @@ from agnette.agl.semantics.traits import (
     inherited_members,
     solve_goal,
     supertrait_cycle,
+    trait_applicability,
 )
 from agnette.agl.semantics.type_table import (
     TraitBinding,
     TraitDef,
     TraitMember,
+    TypeDef,
     TypeTable,
     cast_classification,
     create_seeded_type_table,
@@ -358,6 +361,64 @@ class TestGoalResolution:
         assert not goal_may_hold(table.builtin_trait(BuiltinTrait.EQ, (T,)), table, NO_GIVENS)
         diamond = givens_of([_spec(table, "Top")], table)
         assert not goal_may_hold(_by_name(table, "Base").handle((T,)), table, diamond)
+
+    @pytest.mark.parametrize(
+        ("kind", "receiver", "expected"),
+        [
+            (BuiltinTrait.EQ, ArrayType(InferenceVarType()), Applicability.POSSIBLY),
+            (BuiltinTrait.EQ, DictType(T, InferenceVarType()), Applicability.NO),
+            (BuiltinTrait.HASHABLE, ArrayType(InferenceVarType()), Applicability.NO),
+            (
+                BuiltinTrait.DECODABLE,
+                DictType(InferenceVarType(), IntType()),
+                Applicability.POSSIBLY,
+            ),
+            (
+                BuiltinTrait.DECODABLE,
+                DictType(ArrayType(IntType()), InferenceVarType()),
+                Applicability.NO,
+            ),
+        ],
+    )
+    def test_builtin_method_applicability_on_partial_types(
+        self, kind: BuiltinTrait, receiver: Type, expected: Applicability
+    ) -> None:
+        table = create_seeded_type_table()
+        trait = table.builtin_trait(kind, (receiver,)).decl_id
+        assert trait_applicability(trait, receiver, table, NO_GIVENS, frozenset()) is expected
+
+    def test_possible_hashable_method_does_not_commit_a_hashable_proof(self) -> None:
+        table = create_seeded_type_table()
+        failure = TypeDef(kind="exception", name="Failure", module_id=ENTRY_ID, decl_node_id=501)
+        pair = TypeDef(
+            kind="record",
+            name="Pair",
+            module_id=ENTRY_ID,
+            decl_node_id=502,
+            type_params=("A", "B"),
+            fields=(("first", TypeVarType("A")), ("second", TypeVarType("B"))),
+        )
+        table.register(failure)
+        table.register(pair)
+        receiver = pair.record_handle((failure.exception_handle(), InferenceVarType()))
+        trait = table.builtin_trait(BuiltinTrait.HASHABLE, (receiver,)).decl_id
+
+        assert trait_applicability(trait, receiver, table, NO_GIVENS, frozenset()) is (
+            Applicability.POSSIBLY
+        )
+        assert not table.hashable_proofs
+
+    def test_a_matching_given_can_keep_a_builtin_method_applicable(self) -> None:
+        table = create_seeded_type_table()
+        callback = FunctionType((IntType(),), IntType())
+        given = table.builtin_trait(BuiltinTrait.EQ, (DictType(T, callback),))
+        givens = givens_of([ConstraintSpec(given)], table)
+        receiver = DictType(InferenceVarType(), callback)
+
+        assert (
+            trait_applicability(given.decl_id, receiver, table, givens, frozenset())
+            is Applicability.POSSIBLY
+        )
 
     def test_hashable_given_solves_eq_through_its_supertrait(self) -> None:
         table = create_seeded_type_table()
