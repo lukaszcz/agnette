@@ -784,6 +784,33 @@ def test_install_shipped_standard_library_rolls_back_if_digest_write_fails(
     assert not _store_root(home, "std", AGM_VERSION).exists()
 
 
+@pytest.mark.parametrize("reinstall", [False, True])
+def test_failed_stdlib_activation_restores_source_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reinstall: bool
+) -> None:
+    home = tmp_path / "home"
+    store = global_store(home=home, env={})
+    digest = store.source_manifest_digest_path("std", semver.Version.parse(AGM_VERSION))
+    root = _store_root(home, "std", AGM_VERSION)
+    if reinstall:
+        install_directory(_stdlib_source(), home=home, env={})
+        digest.write_bytes(b"previous digest")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise PackageInstallError("activation failed")
+
+    monkeypatch.setattr(package_install, "_commit_install_activation", fail)
+    with pytest.raises(PackageInstallError):
+        install_directory_with_plan(global_layers(home, {}), _stdlib_source(), reinstall=reinstall)
+
+    assert root.exists() == reinstall
+    if reinstall:
+        assert digest.read_bytes() == b"previous digest"
+        assert verify_record(root)
+    else:
+        assert not digest.exists()
+
+
 def test_install_refuses_an_unmanaged_standard_library_source(tmp_path: Path) -> None:
     source = _package(tmp_path / "source", "std", AGM_VERSION)
 

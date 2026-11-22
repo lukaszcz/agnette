@@ -217,6 +217,7 @@ class _InstallState:
     resolved: set[Path] = field(default_factory=set)
     created: list[Path] = field(default_factory=list)
     replaced: list[tuple[Path, Path, Path]] = field(default_factory=list)
+    source_digests: dict[Path, bytes | None] = field(default_factory=dict)
     transient_packages: dict[str, PackageInfo] = field(default_factory=dict)
     resource_packages: dict[str, PackageInfo] = field(default_factory=dict)
     installed: tuple[PackageInfo, ...] | None = None
@@ -312,7 +313,7 @@ def _install_with_plan(
     layers: StoreLayers,
     shadow: bool,
 ) -> PackageInstallPlan:
-    """Run one locked install transaction, rolling back trees it created on any failure."""
+    """Run one locked install transaction, rolling back its changes on failure."""
 
     store = layers.stores[0]
     with _package_operation_lock(store):
@@ -797,6 +798,12 @@ def _install_directory(
 
     if package.manifest.name == "std" and not dry_run.enabled():
         try:
+            digest_path = state.store.source_manifest_digest_path(
+                package.manifest.name, package.manifest.version
+            )
+            state.source_digests.setdefault(
+                digest_path, digest_path.read_bytes() if digest_path.exists() else None
+            )
             _write_source_manifest_digest(state.store, package.manifest, manifest_bytes)
         except (OSError, ValueError) as exc:
             raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
@@ -1412,7 +1419,7 @@ def _assign_missing_registration_orders(index: ActivationIndex) -> ActivationInd
 
 
 def _rollback_created_trees(state: _InstallState) -> None:
-    """Restore replaced trees and discard trees created by a failed install."""
+    """Restore sidecars and replaced trees; discard trees created by a failed install."""
 
     if dry_run.enabled():
         return
@@ -1421,6 +1428,7 @@ def _rollback_created_trees(state: _InstallState) -> None:
         fs.rmtree(staging)
     for root in reversed(state.created):
         fs.rmtree(root)
+    _restore_package_provenance(state.source_digests)
 
 
 def _finish_uninstall(
