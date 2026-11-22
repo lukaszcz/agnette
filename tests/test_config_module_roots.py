@@ -770,9 +770,11 @@ def _count_full_checks(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     calls: list[Path] = []
     real = stdlib_module._shipped_file_digests
 
-    def counting(root: Path, signature: stdlib_module.TreeSignature) -> dict[str, str]:
+    def counting(
+        root: Path, signature: stdlib_module.TreeSignature, observed_ns: int
+    ) -> dict[str, str]:
         calls.append(root)
-        return real(root, signature)
+        return real(root, signature, observed_ns)
 
     monkeypatch.setattr(stdlib_module, "_shipped_file_digests", counting)
     return calls
@@ -891,6 +893,28 @@ class TestShippedSignatureFastPath:
         _clock_at(monkeypatch, _UNSETTLED)
 
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+        assert not store.shipped_signature_path("std", _STD).exists()
+
+    def test_unsettled_shipped_stamps_do_not_cache_stale_digests(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        installed = install_store_stdlib(store, files={"src/probe.agl": "def p() -> int = 1\n"})
+        shipped = stdlib_locator.shipped_stdlib_root()
+        signature = stdlib_module._shipped_tree_signature(shipped)
+        monkeypatch.setattr(stdlib_module, "_shipped_tree_signature", lambda root: signature)
+        _clock_at(monkeypatch, _UNSETTLED)
+
+        assert select_stdlib_root(home=home, env={}).root == installed.resolve()
+        (shipped / "src" / "probe.agl").write_text("def p() -> int = 2\n", encoding="utf-8")
+        assert select_stdlib_root(home=home, env={}).root == shipped
+
+        _clock_at(monkeypatch, _SETTLED)
+        assert select_stdlib_root(home=home, env={}).root == shipped
         assert not store.shipped_signature_path("std", _STD).exists()
 
     def test_a_modified_shipped_file_falls_back_to_hashing_and_bypasses_the_copy(

@@ -132,7 +132,7 @@ def _shipped_tree_signature(root: Path) -> TreeSignature:
         raise StdlibResolutionError(f"cannot read the shipped standard library: {exc}") from exc
 
 
-def _shipped_file_digests(root: Path, signature: TreeSignature) -> dict[str, str]:
+def _shipped_file_digests(root: Path, signature: TreeSignature, observed_ns: int) -> dict[str, str]:
     """Relative path to digest of the shipped distribution's files and its source manifest.
 
     Digests are those ``RECORD`` records; the source ``package.toml`` is listed
@@ -149,7 +149,11 @@ def _shipped_file_digests(root: Path, signature: TreeSignature) -> dict[str, str
         digests[MANIFEST_NAME] = file_digest(root / MANIFEST_NAME)
     except (DistributionError, RecordError) as exc:
         raise StdlibResolutionError(f"cannot hash the shipped standard library: {exc}") from exc
-    _shipped_digests[root] = (signature, digests)
+    newest_ns = max(
+        max(stamp[1], stamp[2]) for _, own, target in signature for stamp in (own, target)
+    )
+    if fs.is_settled(newest_ns, observed_ns):
+        _shipped_digests[root] = (signature, digests)
     return digests
 
 
@@ -205,7 +209,7 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     both the source manifest digest and rendered manifest must match the shipped
     source. A missing or malformed ``RECORD``, digest or
     signature counts as a mismatch. The shipped files are hashed at most once per
-    change of their tree; failing to hash them raises :class:`StdlibResolutionError`.
+    settled change of their tree; failing to hash them raises :class:`StdlibResolutionError`.
     A passing full check records the signature, best-effort, only when every
     stamp is settled (:func:`agnette.core.fs.is_settled`), so an edit made within
     timestamp granularity of a stamp can never be vouched for.
@@ -232,7 +236,7 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
         recorded = fs.read_text(store.source_manifest_digest_path(STD_PACKAGE_NAME, version))
     except (OSError, UnicodeDecodeError, RecordError, ValueError):
         return False
-    expected = _shipped_file_digests(shipped, tree)
+    expected = _shipped_file_digests(shipped, tree, observed_ns)
     installed = {entry.path: entry.digest for entry in entries if entry.path != MANIFEST_NAME}
     installed[MANIFEST_NAME] = recorded
     if installed != expected:
