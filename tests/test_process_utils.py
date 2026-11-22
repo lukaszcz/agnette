@@ -451,25 +451,41 @@ class TestKillProcessGroup:
         assert signal.SIGTERM in signals_sent
         assert signal.SIGKILL in signals_sent
 
-    def test_an_interrupted_wait_kills_the_group_at_once(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("when", ["sigterm", "wait"])
+    def test_interrupted_teardown_kills_the_group_and_reaps_the_child(
+        self, monkeypatch: pytest.MonkeyPatch, when: str
     ) -> None:
         signals_sent: list[signal.Signals] = []
+        interrupt = KeyboardInterrupt()
 
         class FakeProcess:
             pid = 99999
+            reaped = False
 
             def poll(self) -> int | None:
                 return None
 
             def wait(self, timeout: float | None = None) -> int:
-                raise KeyboardInterrupt
+                if timeout is not None:
+                    assert when == "wait"
+                    raise interrupt
+                assert signals_sent[-1] == signal.SIGKILL
+                self.reaped = True
+                return -signal.SIGKILL
 
-        monkeypatch.setattr(os, "killpg", lambda pgid, sig: signals_sent.append(sig))
-        with pytest.raises(KeyboardInterrupt):
-            kill_process_group(cast(subprocess.Popen[bytes], FakeProcess()))
+        def killpg(pgid: int, sig: signal.Signals) -> None:
+            signals_sent.append(sig)
+            if sig == signal.SIGTERM and when == "sigterm":
+                raise interrupt
 
+        monkeypatch.setattr(os, "killpg", killpg)
+        process = FakeProcess()
+        with pytest.raises(KeyboardInterrupt) as raised:
+            kill_process_group(cast(subprocess.Popen[bytes], process))
+
+        assert raised.value is interrupt
         assert signals_sent == [signal.SIGTERM, signal.SIGKILL]
+        assert process.reaped
 
     def test_handles_process_lookup_error_on_sigkill(self, monkeypatch: pytest.MonkeyPatch) -> None:
         call_count = 0

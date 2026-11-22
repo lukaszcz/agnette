@@ -22,7 +22,7 @@ from typing import IO, NoReturn, TextIO
 
 from agnette.core import dry_run
 from agnette.core.cleanup import cleanup_on_failure
-from agnette.core.signals import start_signal_free
+from agnette.core.signals import held_signals, start_signal_free
 
 
 def _write_stream(stream: TextIO, data: str) -> None:
@@ -75,18 +75,26 @@ def kill_group(pgid: int, number: int = signal.SIGKILL) -> bool:
 def kill_process_group(process: subprocess.Popen[bytes]) -> None:
     """Tear down *process* and every other member of its process group.
 
-    An interrupt meanwhile SIGKILLs the group at once (generator-owned, see
-    :mod:`core.signals`).
+    If interrupted, SIGKILL the group and reap the child before propagating the interrupt.
     """
+    with cleanup_on_failure(
+        partial(_kill_group_and_reap_child, process), label="process group kill"
+    ):
+        _terminate_process_group(process)
+
+
+def _kill_group_and_reap_child(process: subprocess.Popen[bytes]) -> None:
+    with held_signals():
+        kill_group(process.pid)
+        process.wait()
+
+
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    """Give the group a chance to exit on SIGTERM before escalating to SIGKILL."""
     group = process.pid
     if not kill_group(group, signal.SIGTERM):
         return
-    with cleanup_on_failure(partial(kill_group, group), label="process group kill"):
-        _await_process_group(process, group)
 
-
-def _await_process_group(process: subprocess.Popen[bytes], group: int) -> None:
-    """Await *process* after its group's SIGTERM, then SIGKILL the group's stragglers."""
     if process.poll() is not None:
         # The main process already exited, but other members of its process
         # group may still be alive.  Give them a brief moment to tear down
@@ -98,8 +106,7 @@ def _await_process_group(process: subprocess.Popen[bytes], group: int) -> None:
     try:
         process.wait(timeout=1)
     except subprocess.TimeoutExpired:
-        kill_group(group)
-        process.wait()
+        _kill_group_and_reap_child(process)
         return
 
     # The main process exited promptly.  Give remaining group members a
