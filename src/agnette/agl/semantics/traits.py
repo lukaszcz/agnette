@@ -35,7 +35,7 @@ through the standard library's declaration.
 from __future__ import annotations
 
 import enum
-from collections.abc import Container, Iterable, Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -108,7 +108,7 @@ class Given:
 
 @dataclass(frozen=True, slots=True)
 class Givens:
-    """A declaration's givens: its constraint entries with their supertrait closure."""
+    """A declaration's constraint entries, before supertrait projection."""
 
     entries: tuple[Given, ...]
 
@@ -132,34 +132,56 @@ def _supertraits(
 
 
 def _closure(
-    trait: TraitType, entry: int, path: tuple[SuperStep, ...], table: TypeTable
+    trait: TraitType,
+    entry: int,
+    path: tuple[SuperStep, ...],
+    table: TypeTable,
+    targets: set[DeclId],
 ) -> tuple[Given, ...]:
-    """Return up to two paths to each application in the supertrait closure."""
+    """Return up to two paths to each targeted application."""
     found: list[Given] = []
     counts: dict[tuple[DeclId, tuple[Type, ...]], int] = {}
+    definitions = table.traits_by_id()
+    relevant = set(targets)
+    changed = True
+    while changed:
+        before = len(relevant)
+        relevant.update(
+            decl_id
+            for decl_id, definition in definitions.items()
+            if any(super_trait.decl_id in relevant for super_trait in definition.supertraits)
+        )
+        changed = len(relevant) != before
 
     def visit(application: TraitType, projection: tuple[SuperStep, ...]) -> None:
+        if application.decl_id not in relevant:
+            return
         key = application.decl_id, application.type_args
         count = counts.get(key, 0)
         if count == 2:
             return
         counts[key] = count + 1
-        found.append(Given(application, entry, projection))
-        for index, super_trait in enumerate(_supertraits(application, table)):
-            visit(super_trait, (*projection, SuperStep(application.decl_id, index)))
+        if application.decl_id in targets:
+            found.append(Given(application, entry, projection))
+        definition = definitions[application.decl_id]
+        subst: Mapping[str, Type] = dict(
+            zip(definition.type_params, application.type_args, strict=True)
+        )
+        for index, super_trait in enumerate(definition.supertraits):
+            if super_trait.decl_id in relevant:
+                visit(
+                    substitute(super_trait, subst),
+                    (*projection, SuperStep(application.decl_id, index)),
+                )
 
     visit(trait, path)
     return tuple(found)
 
 
 def givens_of(constraints: Sequence[ConstraintSpec], table: TypeTable) -> Givens:
-    """Return the givens of a constraint block: each entry with its supertrait closure."""
+    """Return the constraint entries; supertraits are resolved when needed."""
     return Givens(
-        tuple(
-            given
-            for index, constraint in enumerate(constraints)
-            for given in _closure(constraint.trait, index, (), table)
-        )
+        tuple(Given(constraint.trait, index) for index, constraint in enumerate(constraints))
     )
 
 
@@ -168,12 +190,12 @@ def entailed_entries(
 ) -> tuple[tuple[int, int], ...]:
     """Return ``(entailed, entailing)`` entry pairs: an entry another entails as a supertrait."""
     pairs = []
-    for given in givens_of(constraints, table).entries:
-        if not given.path:
-            continue
-        for index, constraint in enumerate(constraints):
-            if index != given.entry and _spells(given, constraint.trait):
-                pairs.append((index, given.entry))
+    for entry, constraint in enumerate(constraints):
+        for index, target in enumerate(constraints):
+            if index != entry:
+                for given in _closure(constraint.trait, entry, (), table, {target.trait.decl_id}):
+                    if given.path and _spells(given, target.trait):
+                        pairs.append((index, entry))
     return tuple(pairs)
 
 
@@ -222,14 +244,9 @@ DERIVED = Solved(None)
 
 def _type_var_oracle(givens: Givens, table: TypeTable) -> TypeVarSatisfies:
     """Return the oracle answering whether a type variable has a builtin trait as a given."""
-    held = {
-        (kind, given.trait.type_args[0].name)
-        for given in givens.entries
-        if (kind := table.builtin_trait_kind(given.trait)) is not None
-        and len(given.trait.type_args) == 1
-        and isinstance(given.trait.type_args[0], TypeVarType)
-    }
-    return lambda name, kind: (kind, name) in held
+    return lambda name, kind: bool(
+        _providing(table.builtin_trait(kind, (TypeVarType(name),)), givens, table)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,9 +320,14 @@ def _spells(given: Given, goal: TraitType) -> bool:
     return given.trait.decl_id == goal.decl_id and given.trait.type_args == goal.type_args
 
 
-def _providing(goal: TraitType, candidates: Iterable[Given]) -> tuple[Given, ...]:
+def _providing(goal: TraitType, givens: Givens, table: TypeTable) -> tuple[Given, ...]:
     """Return the *candidates* that spell *goal*, one per supertrait path reaching it."""
-    return tuple(given for given in candidates if _spells(given, goal))
+    return tuple(
+        found
+        for given in givens.entries
+        for found in _closure(given.trait, given.entry, given.path, table, {goal.decl_id})
+        if _spells(found, goal)
+    )
 
 
 def solve_goal(
@@ -325,7 +347,7 @@ def solve_goal(
     if kind is not None:
         if _derives(goal.type_args[0], kind, table, _type_var_oracle(givens, table)):
             return DERIVED
-    matches = _providing(goal, givens.entries)
+    matches = _providing(goal, givens, table)
     if matches:
         if len(matches) > 1 and kind is None:
             return Unsolved(GoalFailure.AMBIGUOUS, goal)
@@ -389,7 +411,11 @@ def trait_applicability(
         if isinstance(result, Solved):
             return Applicability.DEFINITELY
         return Applicability.POSSIBLY if result.failure is GoalFailure.UNKNOWN else Applicability.NO
-    heads = [(given.trait, ()) for given in givens.entries if given.trait.decl_id == trait] + [
+    heads = [
+        (found.trait, ())
+        for given in givens.entries
+        for found in _closure(given.trait, given.entry, given.path, table, {trait})
+    ] + [
         (instance.head, instance.type_params)
         for instance in table.instances_of(trait)
         if instance.declaration_key in visible
@@ -529,14 +555,19 @@ def find_trait_member(
     be reached along one supertrait path, else the result is ``GoalFailure.AMBIGUOUS``.
     """
     start = trait.generic_handle()
-    closure = _closure(start, 0, (), table)
-    for given in closure:
+    targets = {
+        decl_id
+        for decl_id, definition in table.traits_by_id().items()
+        if any(member.name == name for member in definition.members)
+    }
+    closure = _closure(start, 0, (), table, targets)
+    if closure:
+        given = closure[0]
         declaring = table.traits_by_id()[given.trait.decl_id]
-        for member in declaring.members:
-            if member.name == name:
-                if len(_providing(given.trait, closure)) > 1:
-                    return GoalFailure.AMBIGUOUS
-                return given.trait, given.path, member
+        member = next(member for member in declaring.members if member.name == name)
+        if len(_providing(given.trait, Givens((Given(start, 0),)), table)) > 1:
+            return GoalFailure.AMBIGUOUS
+        return given.trait, given.path, member
     return None
 
 

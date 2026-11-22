@@ -113,6 +113,17 @@ def table() -> TypeTable:
 
 
 class TestTraitRegistry:
+    def test_inherited_member_through_a_diamond_is_listed_once(self) -> None:
+        table = TypeTable()
+        member = TraitMember("show", next(_NEXT_ID), False)
+        base = TraitDef("Base", ENTRY_ID, (), next(_NEXT_ID), ("A",), members=(member,))
+        table.register_trait(base)
+        _declare(table, "Left", ("Base",))
+        _declare(table, "Right", ("Base",))
+        top = _declare(table, "Top", ("Left",), ("Right",))
+
+        assert inherited_members(top, table) == ((base.handle((TypeVarType("A"),)), member),)
+
     def test_a_trait_is_found_by_declaration_key_and_by_identity(self, table: TypeTable) -> None:
         base = _by_name(table, "Base")
         assert table.traits_by_id()[base.decl_node_id] is base
@@ -173,6 +184,42 @@ class TestTraitRegistry:
 
 
 class TestGivens:
+    def test_unused_specialized_supertraits_are_not_expanded(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        table = TypeTable()
+        parent = _declare(table, "Root")
+        a = TypeVarType("A")
+        for index in range(12):
+            parent = TraitDef(
+                f"Branch{index}",
+                ENTRY_ID,
+                (),
+                next(_NEXT_ID),
+                ("A",),
+                supertraits=(
+                    parent.handle((ArrayType(a),)),
+                    parent.handle((DictType(TextType(), a),)),
+                ),
+            )
+            table.register_trait(parent)
+        unrelated = _declare(table, "Unrelated")
+        original = trait_semantics.substitute
+        calls = 0
+
+        def bounded_substitute(typ: TraitType, subst: Mapping[str, Type]) -> TraitType:
+            nonlocal calls
+            calls += 1
+            assert calls <= 100
+            return original(typ, subst)
+
+        monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
+        givens = givens_of([ConstraintSpec(parent.handle((T,)))], table)
+        assert (
+            _failure(solve_goal(unrelated.handle((T,)), table, givens)) is GoalFailure.UNSATISFIED
+        )
+        assert trait_semantics.find_trait_member(parent, "missing", table) is None
+
     def test_nested_diamonds_keep_only_paths_needed_for_ambiguity(self) -> None:
         table = TypeTable()
         _declare(table, "Base")
@@ -196,7 +243,10 @@ class TestGivens:
 
         reached = [
             (given.trait.name, given.entry, [(step.trait, step.position) for step in given.path])
-            for given in givens.entries
+            for name in ("Top", "Left", "Base", "Right")
+            for given in trait_semantics._providing(
+                _by_name(table, name).handle((T,)), givens, table
+            )
         ]
         top, left, right = (_by_name(table, name).decl_node_id for name in ("Top", "Left", "Right"))
 
@@ -204,8 +254,8 @@ class TestGivens:
             ("Top", 0, []),
             ("Left", 0, [(top, 0)]),
             ("Base", 0, [(top, 0), (left, 0)]),
-            ("Right", 0, [(top, 1)]),
             ("Base", 0, [(top, 1), (right, 0)]),
+            ("Right", 0, [(top, 1)]),
         ]
 
     def test_supertraits_apply_the_entry_arguments(self) -> None:
@@ -213,9 +263,10 @@ class TestGivens:
         _declare(table, "Base")
         _declare(table, "Mid", ("Base",))
 
-        (_, base) = givens_of([_spec(table, "Mid", TypeVarType("K"))], table).entries
-
-        assert base.trait.type_args == (TypeVarType("K"),)
+        givens = givens_of([_spec(table, "Mid", TypeVarType("K"))], table)
+        assert isinstance(
+            solve_goal(_by_name(table, "Base").handle((TypeVarType("K"),)), table, givens), Solved
+        )
 
 
 class TestEntailment:
@@ -230,6 +281,10 @@ class TestEntailment:
         constraints = [_spec(table, "Base", TypeVarType("U")), _spec(table, "Chain")]
 
         assert entailed_entries(constraints, table) == ()
+        assert (
+            entailed_entries([_spec(table, "Base"), _spec(table, "Base", TypeVarType("U"))], table)
+            == ()
+        )
 
 
 class TestGoalResolution:
@@ -417,10 +472,9 @@ class TestBuiltinIdentity:
 
         (supertrait,) = table.traits_by_id()[hashable.decl_id].supertraits
         assert supertrait.decl_id == eq.decl_id
-        assert [given.trait for given in givens_of([ConstraintSpec(hashable)], table).entries] == [
-            hashable,
-            eq,
-        ]
+        assert isinstance(
+            solve_goal(eq, table, givens_of([ConstraintSpec(hashable)], table)), Solved
+        )
 
     def test_a_user_trait_is_no_builtin_trait(self, table: TypeTable) -> None:
         assert table.builtin_trait_kind(_by_name(table, "Left").handle((T,))) is None
