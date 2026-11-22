@@ -84,27 +84,30 @@ def _directory_stamp(status: os.stat_result) -> Stamp:
     return (0, 0, 0, status.st_ino)
 
 
-def _tree_signature(root: Path) -> TreeSignature:
-    """Sorted ``(relative path, stamp, target stamp)`` of the entries a distribution walk can see.
+def _tree_signature(root: Path, *, installed: bool = False) -> TreeSignature:
+    """Sorted ``(relative path, stamp, target stamp)`` of the tree's entries.
 
-    Dot entries (but for ``.gitignore``, which selects files) and ``__pycache__``
-    never reach a distribution, so they are skipped. A symlink carries its own
-    stamp and its target's, since a distribution carries the target's content
-    (a dangling or looping one repeats its own). A directory, the root included,
-    appears under its path with a trailing ``/`` and only its inode, so a
-    directory swapped for another at the same path changes the signature even when
-    the files inside carry equal stamps; a created, removed or renamed file
-    changes the path set. Raises :class:`OSError` for an unreadable tree.
+    For shipped sources, skip dot entries except ``.gitignore`` and skip
+    ``__pycache__``. For an installed tree, skip only regular Python bytecode
+    files in cache directories: AgL can still import modules there.
+
+    A symlink carries its own stamp and its target's because distributions copy
+    target content (a dangling or looping link repeats its own stamp). Directory
+    paths end in ``/`` and carry only the inode, which detects replacements
+    without tracking directory times. Raises :class:`OSError` for an unreadable tree.
     """
     files: list[tuple[str, Stamp, Stamp]] = []
     pending = [root]
     root_stamp = _directory_stamp(root.stat())
     files.append(("/", root_stamp, root_stamp))
     while pending:
-        with os.scandir(pending.pop()) as entries:
+        parent = pending.pop()
+        in_python_cache = installed and parent.name == "__pycache__"
+        with os.scandir(parent) as entries:
             for entry in entries:
-                if entry.name == "__pycache__" or (
-                    entry.name.startswith(".") and entry.name != ".gitignore"
+                if not installed and (
+                    entry.name == "__pycache__"
+                    or (entry.name.startswith(".") and entry.name != ".gitignore")
                 ):
                     continue
                 if entry.is_dir(follow_symlinks=False):
@@ -114,6 +117,8 @@ def _tree_signature(root: Path) -> TreeSignature:
                     files.append((f"{relative}/", directory, directory))
                     continue
                 own = entry.stat(follow_symlinks=False)
+                if in_python_cache and entry.name.endswith(".pyc") and stat.S_ISREG(own.st_mode):
+                    continue
                 target = own
                 if entry.is_symlink():
                     try:
@@ -173,7 +178,7 @@ def _signature_text(
     record = _stamp((store.canonical_package_path(STD_PACKAGE_NAME, version) / RECORD_NAME).stat())
     manifest = _stamp(store.source_manifest_digest_path(STD_PACKAGE_NAME, version).stat())
     payload: dict[str, object] = {
-        "version": 2,
+        "version": 3,
         "root": str(shipped.resolve()),
         "shipped": tree,
         "installed": installed_tree,
@@ -224,7 +229,7 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     tree = _shipped_tree_signature(shipped)
     try:
         package_path = store.canonical_package_path(STD_PACKAGE_NAME, version)
-        installed_tree = _tree_signature(package_path)
+        installed_tree = _tree_signature(package_path, installed=True)
         current, newest_ns = _signature_text(store, version, shipped, tree, installed_tree)
         signature_path = store.shipped_signature_path(STD_PACKAGE_NAME, version)
         try:

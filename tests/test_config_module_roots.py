@@ -469,7 +469,7 @@ class TestResolveStdlibRoot:
             _STD,
             shipped,
             stdlib_module._tree_signature(shipped),
-            stdlib_module._tree_signature(installed),
+            stdlib_module._tree_signature(installed, installed=True),
         )
         legacy = json.loads(signature)
         legacy.pop("version")
@@ -814,7 +814,10 @@ class TestShippedSignatureFastPath:
     """An install verified once against an unchanged shipped tree is accepted on stamps alone."""
 
     @pytest.mark.parametrize("cached", [False, True])
-    @pytest.mark.parametrize("damage", ["removed", "modified", "extra", "symlink", "unreadable"])
+    @pytest.mark.parametrize(
+        "damage",
+        ["removed", "modified", "extra", "extra-in-cache", "cache-link", "symlink", "unreadable"],
+    )
     def test_damaged_store_payload_falls_back_to_shipped(
         self,
         tmp_path: Path,
@@ -827,15 +830,21 @@ class TestShippedSignatureFastPath:
         installed = install_store_stdlib(
             global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
         )
+        probe = installed / "src" / "probe.agl"
+        cache = probe.parent / "__pycache__"
+        if damage in {"extra-in-cache", "cache-link"}:
+            cache.mkdir()
         if cached:
             assert _prime(home, monkeypatch) == installed.resolve()
-        probe = installed / "src" / "probe.agl"
         if damage == "removed":
             probe.unlink()
         elif damage == "modified":
             probe.write_text("def p() -> int = 2\n", encoding="utf-8")
-        elif damage == "extra":
-            (installed / "src" / "extra.agl").write_text("()\n", encoding="utf-8")
+        elif damage in {"extra", "extra-in-cache"}:
+            directory = cache if damage == "extra-in-cache" else probe.parent
+            (directory / "extra.agl").write_text("()\n", encoding="utf-8")
+        elif damage == "cache-link":
+            (cache / "probe.cpython-314.pyc").symlink_to(probe)
         elif damage == "symlink":
             probe.unlink()
             probe.symlink_to(stdlib_locator.shipped_stdlib_root() / "src" / "probe.agl")
@@ -852,6 +861,24 @@ class TestShippedSignatureFastPath:
                 probe.touch()
 
         assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
+
+    def test_python_cache_files_do_not_invalidate_the_store_copy(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        installed = install_store_stdlib(global_store(home=home, env={}))
+        cache = installed / "src" / "__pycache__"
+        cache.mkdir()
+        (cache / "module.cpython-314.pyc").write_bytes(b"cache")
+        assert _prime(home, monkeypatch) == installed.resolve()
+        _forbid_full_check(monkeypatch)
+
+        (cache / "other.cpython-314.pyc").write_bytes(b"cache")
+
+        assert select_stdlib_root(home=home, env={}).root == installed.resolve()
 
     def test_an_untouched_shipped_tree_selects_the_store_copy_without_hashing(
         self,
