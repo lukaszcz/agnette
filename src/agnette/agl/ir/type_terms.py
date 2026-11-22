@@ -1,26 +1,26 @@
 """Runtime-neutral type terms and nominal shapes.
 
-A *term* is a type as the wire-format derivation sees it: scalars, ``unit``, ``array``,
-``dict``, a nominal applied to argument terms, and a positional ``ParamTerm`` leaf.  A
-*shape* is everything the derivation reads about one nominal declaration, with its field
-and member types as terms over the declaration's own parameters.  Together they let one
-derivation (``agnette.agl.type_derivation``) describe a type at lowering, and describe an
-instantiation of a template at run time, from the same data and with the same result.
+A *term* is a type as the wire-format derivation sees it, with positional ``ParamTerm``
+leaves. Functions and traits retain their children for substitution and display, but have
+no wire form. A *shape* describes a nominal declaration, with its field and member types
+as terms over its own parameters. The same derivation (``agnette.agl.type_derivation``)
+uses these data at lowering and at run time.
 
 A ``DescriptorTemplate`` is a term whose leaves are parameters, numbered in order of first
 occurrence, so templates that differ only in the names of their type variables are equal.
 
-Imports nothing beyond the IR identity leaves.
+Imports only shared vocabulary and IR leaves.
 """
 
 from __future__ import annotations
 
 import enum
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import assert_never
 
 from agnette.agl.ir.ids import NominalId
+from agnette.agl.ir.type_spelling import spell_function
 from agnette.agl.modules.ids import ModuleId, spell_declaration
 from agnette.agl.zones import ParamZone
 
@@ -32,6 +32,7 @@ __all__ = [
     "EnumShape",
     "ExceptionShape",
     "FieldShape",
+    "FunctionTerm",
     "NominalDisplay",
     "NominalShape",
     "NominalTerm",
@@ -50,6 +51,7 @@ __all__ = [
     "shape_nominals",
     "shape_terms",
     "substitute_params",
+    "term_children",
 ]
 
 
@@ -107,24 +109,26 @@ class ParamTerm:
 
 @dataclass(frozen=True, slots=True)
 class OpaqueTerm:
-    """A type with no wire form that is not a trait (a function, bottom or inference type).
-
-    It can sit in a phantom argument; deriving a wire form for it fails.  ``label`` is its
-    display spelling.
-    """
+    """A non-wire leaf (bottom or an inference type) with a display spelling."""
 
     label: str
 
 
 @dataclass(frozen=True, slots=True)
-class TraitTerm:
-    """A trait application, identified by the trait's declaration; its arguments are not kept.
+class FunctionTerm:
+    """A function signature, with no wire form."""
 
-    Like :class:`OpaqueTerm` it has no wire form.  ``label`` is its display spelling.
-    """
+    params: "tuple[TypeTerm, ...]"
+    result: "TypeTerm"
+
+
+@dataclass(frozen=True, slots=True)
+class TraitTerm:
+    """A trait application, with a qualified name but no wire form or nominal shape."""
 
     nominal: NominalId
-    label: str
+    name: str
+    args: "tuple[TypeTerm, ...]"
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +144,7 @@ TypeTerm = (
     | NominalTerm
     | ParamTerm
     | OpaqueTerm
+    | FunctionTerm
     | TraitTerm
     | UnknownTerm
 )
@@ -283,9 +288,14 @@ def substitute_params(term: TypeTerm, args: tuple[TypeTerm, ...]) -> TypeTerm:
             return ArrayTerm(substitute_params(elem, args))
         case DictTerm(key=key, value=value):
             return DictTerm(substitute_params(key, args), substitute_params(value, args))
-        case NominalTerm(nominal=nominal, args=nominal_args):
-            return NominalTerm(nominal, tuple(substitute_params(arg, args) for arg in nominal_args))
-        case ScalarTerm() | UnitTerm() | OpaqueTerm() | TraitTerm() | UnknownTerm():
+        case NominalTerm() | TraitTerm():
+            return replace(term, args=tuple(substitute_params(arg, args) for arg in term.args))
+        case FunctionTerm(params=params, result=result):
+            return FunctionTerm(
+                tuple(substitute_params(param, args) for param in params),
+                substitute_params(result, args),
+            )
+        case ScalarTerm() | UnitTerm() | OpaqueTerm() | UnknownTerm():
             return term
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
@@ -296,41 +306,37 @@ def member_term(member: EnumMember, args: tuple[TypeTerm, ...]) -> NominalTerm:
     return NominalTerm(member.nominal, tuple(substitute_params(arg, args) for arg in member.args))
 
 
-def param_indices(term: TypeTerm) -> Iterator[int]:
-    """Yield the index of every parameter leaf of *term*, in left-to-right order."""
+def term_children(term: TypeTerm) -> tuple[TypeTerm, ...]:
+    """Return the immediate subterms in spelling order."""
     match term:
-        case ParamTerm(index=index):
-            yield index
         case ArrayTerm(elem=elem):
-            yield from param_indices(elem)
+            return (elem,)
         case DictTerm(key=key, value=value):
-            yield from param_indices(key)
-            yield from param_indices(value)
-        case NominalTerm(args=args):
-            for arg in args:
-                yield from param_indices(arg)
-        case ScalarTerm() | UnitTerm() | OpaqueTerm() | TraitTerm() | UnknownTerm():
-            return
+            return key, value
+        case NominalTerm(args=args) | TraitTerm(args=args):
+            return args
+        case FunctionTerm(params=params, result=result):
+            return (*params, result)
+        case ScalarTerm() | UnitTerm() | ParamTerm() | OpaqueTerm() | UnknownTerm():
+            return ()
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
+
+
+def param_indices(term: TypeTerm) -> Iterator[int]:
+    """Yield the index of every parameter leaf of *term*, in left-to-right order."""
+    if isinstance(term, ParamTerm):
+        yield term.index
+    for child in term_children(term):
+        yield from param_indices(child)
 
 
 def free_nominals(term: TypeTerm) -> Iterator[NominalId]:
-    """Yield every nominal occurring in *term*, including inside nominal arguments."""
-    match term:
-        case NominalTerm(nominal=nominal, args=args):
-            yield nominal
-            for arg in args:
-                yield from free_nominals(arg)
-        case ArrayTerm(elem=elem):
-            yield from free_nominals(elem)
-        case DictTerm(key=key, value=value):
-            yield from free_nominals(key)
-            yield from free_nominals(value)
-        case ScalarTerm() | UnitTerm() | ParamTerm() | OpaqueTerm() | TraitTerm() | UnknownTerm():
-            return
-        case _ as unreachable:  # pragma: no cover
-            assert_never(unreachable)
+    """Yield every shaped nominal occurring in *term*, including inside arguments."""
+    if isinstance(term, NominalTerm):
+        yield term.nominal
+    for child in term_children(term):
+        yield from free_nominals(child)
 
 
 def shape_terms(shape: NominalShape) -> Iterator[TypeTerm]:
@@ -368,8 +374,16 @@ def render_term(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> str
             return kind.value
         case UnitTerm():
             return "unit"
-        case OpaqueTerm(label=label) | TraitTerm(label=label):
+        case OpaqueTerm(label=label):
             return label
+        case TraitTerm(name=name, args=args):
+            return f"{name}[{', '.join(render_term(arg, shapes) for arg in args)}]"
+        case FunctionTerm(params=params, result=result):
+            return spell_function(
+                [render_term(param, shapes) for param in params],
+                render_term(result, shapes),
+                unary_higher_order=len(params) == 1 and isinstance(params[0], FunctionTerm),
+            )
         case UnknownTerm():
             return "?"
         case ParamTerm(index=index):

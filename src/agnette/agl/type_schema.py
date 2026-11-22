@@ -33,6 +33,7 @@ from agnette.agl.ir.type_terms import (
     EnumShape,
     ExceptionShape,
     FieldShape,
+    FunctionTerm,
     NominalDisplay,
     NominalShape,
     NominalTerm,
@@ -137,8 +138,17 @@ class ShapeBuilder:
         if isinstance(typ, (TextType, IntType, DecimalType, BoolType, JsonType)):
             return ScalarTerm(_SCALARS[type(typ)])
         if isinstance(typ, TraitType):
-            return TraitTerm(NominalId(typ.decl_id), runtime_label(typ))
-        if isinstance(typ, (FunctionType, BottomType, InferenceVarType)):
+            return TraitTerm(
+                NominalId(typ.decl_id),
+                self._display(typ).qualified_name,
+                tuple(self.term(arg, leaves) for arg in typ.type_args),
+            )
+        if isinstance(typ, FunctionType):
+            return FunctionTerm(
+                tuple(self.term(param, leaves) for param in typ.params),
+                self.term(typ.result, leaves),
+            )
+        if isinstance(typ, (BottomType, InferenceVarType)):
             return OpaqueTerm(runtime_label(typ))
         assert_never(typ)  # pragma: no cover
 
@@ -181,12 +191,12 @@ class ShapeBuilder:
         return shape
 
     @staticmethod
-    def _display(typedef: TypeDef) -> NominalDisplay:
+    def _display(nominal: TypeDef | TraitType) -> NominalDisplay:
         return NominalDisplay(
-            typedef.name,
-            typedef.module_id,
-            typedef.scope_path,
-            spells_bare(typedef.module_id, typedef.name),
+            nominal.name,
+            nominal.module_id,
+            nominal.scope_path,
+            spells_bare(nominal.module_id, nominal.name),
         )
 
     def _relevant(self, typedef: TypeDef) -> tuple[int, ...]:

@@ -24,6 +24,7 @@ from agnette.agl.ir.type_terms import (
     DictTerm,
     EnumShape,
     ExceptionShape,
+    FunctionTerm,
     NominalShape,
     NominalTerm,
     OpaqueTerm,
@@ -158,7 +159,7 @@ class _Walk:
             case ScalarTerm() | UnitTerm():
                 if type(value) is not _leaf_class(term):
                     self._fail(value, term, path)
-            case OpaqueTerm():
+            case FunctionTerm() | OpaqueTerm():
                 if not isinstance(value, (IrClosureValue, ConstructorValue)):
                     self._fail(value, term, path)
             case TraitTerm(nominal=nominal):

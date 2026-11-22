@@ -60,6 +60,7 @@ from agnette.agl.semantics.type_table import TypeDef
 from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
+    BottomType,
     DecimalType,
     DictType,
     FunctionType,
@@ -67,6 +68,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     TextType,
+    TraitType,
     Type,
     TypeVarType,
     UnitType,
@@ -82,7 +84,7 @@ from agnette.agl.type_derivation import (
 )
 from agnette.agl.type_schema import ShapeBuilder, build_type_descriptor
 from tests._agl_helpers import enum_typedef, next_decl_id, record_type, type_table_for
-from tests.agl.ir_harness import lower_modules
+from tests.agl.ir_harness import evaluate_ir_with_externs, lower_modules
 
 _T = TypeVarType("T")
 _K = TypeVarType("K")
@@ -246,9 +248,41 @@ def test_generic_record_and_enum(arg: Type) -> None:
     _assert_composes(_nominal(_TAG_DEF, _T), {_T: arg})
 
 
-def test_phantom_argument_keeps_the_instantiation_label() -> None:
-    composed = _assert_composes(_nominal(_TAG_DEF, _T), {_T: _FOO})
-    assert composed.label == "Tag[Foo]"
+@pytest.mark.parametrize(
+    "phantom",
+    [
+        _T,
+        FunctionType((_T,), IntType()),
+        FunctionType((FunctionType((_T, _FOO), _T),), TextType()),
+        TraitType("Show", (_T, _FOO), module_id=ModuleId(("lib",)), decl_id=next_decl_id()),
+    ],
+)
+def test_phantom_argument_keeps_the_instantiation_label(phantom: Type) -> None:
+    target = _nominal(_TAG_DEF, phantom)
+    args = {_T: TextType()}
+    composed = _assert_composes(target, args)
+    assert composed.label == repr(substitute(target, {"T": TextType()}))
+
+    compose, tables = _registered(target, args)
+    with pytest.raises(AglRaise) as raised:
+        _run((IrBind(_LOC, SymbolId(0), _decode(compose, "not a Tag")),), tables)
+    assert raised.value.exc.nominal == NominalId(require_reserved_nominal_id("CastError"))
+    assert raised.value.exc.fields["target-type"] == TextValue(composed.label)
+
+
+def test_companion_contract_spells_the_instantiated_phantom_type(tmp_path: Path) -> None:
+    bindings, _ = evaluate_ir_with_externs(
+        "record Tag[A]\n  name: text\n"
+        "trait Show[A]\n  def show(x: A) -> text\n"
+        "extern def label[A]{Decodable[A]}() -> text\n"
+        "def generic[T]{Decodable[T]}() -> text = label::[Tag[(Show[T]) -> int]]()\n"
+        "let composed = generic::[text]()\n"
+        "let concrete = label::[Tag[(Show[text]) -> int]]()\n"
+        "()",
+        "def label(contract):\n    return contract.label\n",
+        tmp_path,
+    )
+    assert bindings["composed"] == bindings["concrete"] == TextValue("Tag[Show[text] -> int]")
 
 
 @pytest.mark.parametrize(("key", "value"), [(TextType(), IntType()), (_MODE, _FOO), (_FOO, _MODE)])
@@ -664,11 +698,13 @@ def test_derivation_rejects_terms_without_a_wire_form() -> None:
         derive_template_encode_plan(UnitTerm(), shapes)
 
 
-def test_a_function_type_is_an_opaque_term_with_no_wire_form() -> None:
+@pytest.mark.parametrize("element", [FunctionType((), IntType()), BottomType()])
+def test_array_of_non_wire_type_has_no_wire_form(element: Type) -> None:
     builder = ShapeBuilder(_TABLE)
-    term = builder.term(ArrayType(FunctionType((), IntType())))
+    array = ArrayType(element)
+    term = builder.term(array)
     assert builder.closure([term]) == {}
-    assert render_term(term, {}) == f"array[{FunctionType((), IntType())!r}]"
+    assert render_term(term, {}) == repr(array)
     assert render_term(ArrayTerm(ParamTerm(0)), {}) == "array[$0]"
     with pytest.raises(NoWireFormError):
         derive_descriptor(term, {})

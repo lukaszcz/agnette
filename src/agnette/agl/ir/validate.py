@@ -198,8 +198,6 @@ from agnette.agl.ir.program import (
 )
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
 from agnette.agl.ir.type_terms import (
-    ArrayTerm,
-    DictTerm,
     EnumShape,
     NominalTerm,
     ParamTerm,
@@ -207,6 +205,7 @@ from agnette.agl.ir.type_terms import (
     TypeTerm,
     param_indices,
     shape_terms,
+    term_children,
 )
 from agnette.agl.modules.ids import STD_CONFIG_ID, ModuleId
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
@@ -1953,11 +1952,7 @@ def _check_term(term: TypeTerm, arity: int | None, ctx: _Context) -> None:
                 raise InvalidIrError(
                     f"type term applies {shape.display.name} to {len(current.args)} arguments"
                 )
-            pending.extend(current.args)
-        elif isinstance(current, ArrayTerm):
-            pending.append(current.elem)
-        elif isinstance(current, DictTerm):
-            pending.extend((current.key, current.value))
+        pending.extend(term_children(current))
 
 
 def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:

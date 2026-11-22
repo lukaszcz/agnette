@@ -62,6 +62,7 @@ from typing import TypeGuard, assert_never, overload
 
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, reserved_nominal_id
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
+from agnette.agl.ir.type_spelling import spell_function
 from agnette.agl.modules.ids import (
     ENTRY_ID,
     RESERVED_ID,
@@ -383,7 +384,11 @@ class FunctionType:
         return "function"
 
     def __repr__(self) -> str:
-        return _format_function_type(self)
+        return spell_function(
+            [repr(param) for param in self.params],
+            repr(self.result),
+            unary_higher_order=len(self.params) == 1 and isinstance(self.params[0], FunctionType),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -795,25 +800,6 @@ def reroot_type(
         return replace(node, scope_path=scope_path, module_id=module_id, decl_id=decl_id)
 
     return transform_type(t, strip)
-
-
-def _format_type(typ: Type, *, parenthesize_function: bool = False) -> str:
-    if isinstance(typ, FunctionType):
-        rendered = _format_function_type(typ)
-        if parenthesize_function:
-            return f"({rendered})"
-        return rendered
-    return repr(typ)
-
-
-def _format_function_type(typ: FunctionType) -> str:
-    if not typ.params:
-        params = "()"
-    elif len(typ.params) == 1:
-        params = _format_type(typ.params[0], parenthesize_function=True)
-    else:
-        params = f"({', '.join(_format_type(param) for param in typ.params)})"
-    return f"{params} -> {_format_type(typ.result)}"
 
 
 # ---------------------------------------------------------------------------

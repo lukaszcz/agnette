@@ -107,6 +107,7 @@ _TRANSFER_CLASSES = (
     type_terms.UnitTerm,
     type_terms.ArrayTerm,
     type_terms.DictTerm,
+    type_terms.FunctionTerm,
     type_terms.NominalTerm,
     type_terms.ParamTerm,
     type_terms.OpaqueTerm,
