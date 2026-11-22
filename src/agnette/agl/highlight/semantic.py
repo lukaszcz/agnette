@@ -107,6 +107,7 @@ class NameOccurrence:
     name: str
     category: Category
     node: SpannedNode
+    type_parameter: bool = False
 
     @property
     def end(self) -> int:
@@ -139,6 +140,7 @@ class _Names:
         after: Iterable[SourceSpan] = (),
         before: int | None = None,
         start_at: int | None = None,
+        type_parameter: bool = False,
     ) -> int:
         """Record *name* in *span* (default: *node*'s), returning the search resume offset."""
         span = node.span if span is None else span
@@ -150,7 +152,7 @@ class _Names:
         first = bisect_left(starts, start)
         if first < len(starts) and starts[first] < end:
             start = starts[first]
-            self.occurrences[start] = NameOccurrence(start, name, category, node)
+            self.occurrences[start] = NameOccurrence(start, name, category, node, type_parameter)
             return start + len(name)
         return start
 
@@ -254,7 +256,7 @@ def name_occurrences(
             end = names.mark(node, name, category, after=prefixes)
             if isinstance(node, ScopedDeclaration):
                 for param in node.own_type_params:
-                    end = names.mark(node, param, Category.TYPE, start_at=end)
+                    end = names.mark(node, param, Category.TYPE, start_at=end, type_parameter=True)
             if isinstance(node, ExceptionDef) and node.base is not None:
                 names.mark(node, node.base, Category.TYPE, start_at=end)
         elif isinstance(node, Param):

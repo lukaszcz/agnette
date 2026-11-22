@@ -590,6 +590,11 @@ trait Same[A]
 trait Named[A] extends Same[A]
   def name(x: A) -> text
 
+trait T[T]
+  def take(x: T) -> text
+
+def T::take-other(self, peer: Self) -> text = "t"
+
 scope geo
   record Spot
     z: int
@@ -683,6 +688,11 @@ program def main() -> unit =
         ("decls.agl", "left: Tree[T]", 11, "decls.agl", "enum Tree[T]", 10),
         ("decls.agl", "other: A)", 7, "decls.agl", "trait Same[A]", 11),
         ("decls.agl", "extends Same[A]", 13, "decls.agl", "trait Named[A]", 12),
+        # A trait and its same-spelled type parameter are distinct targets.
+        ("decls.agl", "take(x: T)", 8, "decls.agl", "trait T[T]", 8),
+        ("decls.agl", "trait T[T]", 8, "decls.agl", "trait T[T]", 8),
+        ("decls.agl", "T::take-other", 0, "decls.agl", "trait T[T]", 6),
+        ("decls.agl", "peer: Self", 6, "decls.agl", "trait T[T]", 8),
         ("decls.agl", "Named[T]}", 6, "decls.agl", "label[T]", 6),
         ("client.agl", "Show[array[A]]", 11, "client.agl", "instance[A]", 9),
         ("client.agl", "{Show[A]}", 6, "client.agl", "instance[A]", 9),

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from agnette.agl.highlight.categories import Category
@@ -136,11 +136,12 @@ class Location:
 
 @dataclass(frozen=True, slots=True)
 class _Target:
-    """The declaration node *node_id* in *module_id*, whose declared spelling is *name*."""
+    """A declared *name* on *node_id* in *module_id*, possibly a type parameter."""
 
     module_id: ModuleId
     node_id: int
     name: str
+    type_parameter: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,8 +178,11 @@ class _ModuleIndex:
         self.spans = lexical_spans(text)
         self.occurrences = name_occurrences(text, self.spans, program, module_id)
         self.starts = [occurrence.start for occurrence in self.occurrences]
-        # First start of each spelling within a node.
-        self.named = {(o.node.node_id, o.name): o.start for o in reversed(self.occurrences)}
+        # First start of each spelling within a node, separating its name from its parameters.
+        self.named = {
+            _Target(module_id, o.node.node_id, o.name, o.type_parameter): o.start
+            for o in reversed(self.occurrences)
+        }
         self.nodes: dict[int, SpannedNode] = {}
         self.chains: list[QualifierChain] = []
         self.module_paths: list[ImportDecl | ExportDecl] = []
@@ -192,9 +196,8 @@ class _ModuleIndex:
             for key, ref in program.modules[module_id].resolved.declarations.items()
             if key[0] == module_id and ref.kind is BinderKind.function_binding
         }
-        # Type names by node id: the binding occurrence of the parameter each spells as
-        # (declaration node id, name), and the owner of the derived method whose `Self` each is.
-        self.type_variables: dict[int, tuple[int, str]] = {}
+        # Type names by node id: the parameter binder or the owner supplying derived `Self`.
+        self.type_variables: dict[int, _Target] = {}
         self.self_owners: dict[int, ReceiverOwner] = {}
         # Calls and record updates by the node ids of their named arguments.
         self.argument_owners: dict[int, Call | RecordUpdate] = {}
@@ -225,13 +228,16 @@ class _ModuleIndex:
         trait_owner = owner if owner is not None and owner.trait else None
         if not (declaration.type_params or trait_owner):
             return
-        candidates = {name: (declaration.node_id, name) for name in declaration.own_type_params}
+        candidates = {
+            name: _Target(self.module_id, declaration.node_id, name, type_parameter=True)
+            for name in declaration.own_type_params
+        }
         head = declaration.receiver_type if isinstance(declaration, FuncDef) else None
         if head is not None:
             # A builtin receiver binds the parameters its head spells, first spelling first.
             for name in reversed(plain_type_names(head)):
                 if name.name in declaration.type_params:
-                    candidates[name.name] = (name.node_id, name.name)
+                    candidates[name.name] = _Target(self.module_id, name.node_id, name.name)
         # Only parameters with a located binding occurrence are navigable.
         binders = {name: binder for name, binder in candidates.items() if binder in self.named}
         roots = (declaration,) if head is None else (declaration, head)
@@ -336,7 +342,7 @@ class _Navigator:
         start = next(
             index.named[key]
             for candidate in (node, *prefixes)
-            if (key := (candidate.node_id, target.name)) in index.named
+            if (key := replace(target, node_id=candidate.node_id)) in index.named
         )
         return index.location(path, start)
 
@@ -412,13 +418,15 @@ class _Navigator:
         """
         index = self.index(module_id)
         if node.node_id in index.type_variables:
-            yield _Target(module_id, *index.type_variables[node.node_id])
+            yield index.type_variables[node.node_id]
         elif node.node_id in index.self_owners:
             owner = index.self_owners[node.node_id]
             trait = self.key(owner.key)
             declaration = self.node(trait)
             assert isinstance(declaration, TraitDef)
-            yield _Target(trait.module_id, trait.node_id, declaration.type_params[0])
+            yield _Target(
+                trait.module_id, trait.node_id, declaration.type_params[0], type_parameter=True
+            )
         else:
             selection = self.resolution(module_id).owner_declarations.get(node.node_id)
             if selection is None and node.qualifier is not None:
@@ -531,7 +539,9 @@ class _Navigator:
         node, name = occurrence.node, occurrence.name
         resolved = self.resolution(module_id)
         index = self.index(module_id)
-        if isinstance(node, ExceptionDef) and name == node.base:
+        if occurrence.type_parameter:
+            yield _Target(module_id, node.node_id, name, type_parameter=True)
+        elif isinstance(node, ExceptionDef) and name == node.base:
             yield from self.selection(resolved.owner_declarations.get(node.node_id))
         elif isinstance(node, CatchClause):
             if name == node.binding:
