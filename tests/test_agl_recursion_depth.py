@@ -96,6 +96,27 @@ class TestTraitMemberCallDepth:
         assert result.ok, [d.message for d in result.diagnostics]
         assert result.bindings["out"] == IntValue(20100)
 
+    @pytest.mark.parametrize("member_slot", ["", "increment = fn(n: int) => n + 1"])
+    @pytest.mark.parametrize("limit", [1, 2])
+    def test_inherited_and_supplied_members_have_the_same_depth(
+        self, member_slot: str, limit: int
+    ) -> None:
+        source = f"""
+trait Counter[A]
+  def increment(n: A) -> int = 1
+
+program def main() -> unit =
+  let counter: Counter[int] = Counter({member_slot})
+  print(counter.increment(0))
+"""
+        result, stdout = run_inline_ir(source, default_call_depth_limit=limit)
+        if limit == 2:
+            assert result.ok, (result.diagnostics, result.error)
+            assert stdout == "1\n"
+        else:
+            assert result.error is not None, result.diagnostics
+            assert result.error.type_name == "RecursionError"
+
     @pytest.mark.parametrize("member", ["walk", "walk-by-default"])
     def test_recursion_through_a_member_is_bounded(self, member: str) -> None:
         source = f"{_MEMBER_PRELUDE}let out: int = 0.{member}(100000)\nprint(out)\n"

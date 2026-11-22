@@ -311,8 +311,8 @@ FunctionImpl = IrFunctionBody | ExternFunctionBody
 class FunctionDescriptor:
     """Descriptor for any callable — ordinary function or extern def.
 
-    ``is_dispatcher`` marks a trait member's dispatcher, whose frame is never a reported
-    error or trace location and does not count toward the call depth.
+    ``is_dispatcher`` marks a transparent frame (a trait member dispatcher or a
+    default-body forwarder), which adds no error or trace location or call depth.
     """
 
     function_id: FunctionId

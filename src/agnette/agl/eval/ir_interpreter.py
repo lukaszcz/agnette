@@ -916,9 +916,9 @@ class IrInterpreter:
         the same ``_current_module``/``_call_sites`` state its callee's body
         would (:meth:`_user_site`). *location* is this call's own
         site (in the caller's module, or ``None`` for a companion callback
-        with no AgL call site of its own). A call made from inside a trait member's
-        dispatcher has no site of its own: it stands for the call that entered the
-        dispatcher. *dispatcher* marks the callee as such a dispatcher.
+        with no AgL call site of its own). A call made from a transparent frame
+        has no site of its own: it stands for the call that entered it.
+        *dispatcher* marks the callee as transparent.
         """
         site = None if self._in_dispatcher() else location
         self._call_sites.append((self._current_module, site, dispatcher))
@@ -927,7 +927,7 @@ class IrInterpreter:
         return previous_module
 
     def _in_dispatcher(self) -> bool:
-        """Whether the innermost active call is a trait member's dispatcher."""
+        """Whether the innermost active call is a transparent dispatcher."""
         return bool(self._call_sites) and self._call_sites[-1][2]
 
     def _exit_call(self, previous_module: ModuleId) -> None:
@@ -1184,9 +1184,9 @@ class IrInterpreter:
         location, a trace record's span -- is the innermost frame that is not
         standard-library code: *location* itself (in the current module) when
         it is user code, else the nearest enclosing call site outside ``std``
-        (other modules and packages are user code). A trait member's dispatcher
-        is never that frame: code in it, and a call it makes, stand for the call
-        that entered it. When the whole active chain is standard-library code,
+        (other modules and packages are user code). A dispatcher is never that
+        frame: its code and calls stand for the call that entered it. When the
+        whole active chain is standard-library code,
         *location* is returned unchanged. The module is ``None`` exactly when
         the span is ``None``.
         """

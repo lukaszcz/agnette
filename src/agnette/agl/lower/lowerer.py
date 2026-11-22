@@ -4068,10 +4068,11 @@ class _Lowerer:
     def _lower_default_member(
         self, member: TraitMember, cell: SymbolId, span: SourceSpan
     ) -> IrExpr:
-        """Lower the slot of an omitted *member* to a closure calling its default body.
+        """Lower an omitted *member* to a transparent closure calling its default body.
 
         The closure reads the trait value from *cell*, which the construction assigns right
         after building the value, and forwards the member's own evidence and the arguments.
+        Only the default body counts as a call activation.
         """
         sig = self._checked.type_env.member_signature(member)
         loc = self._loc(span)
@@ -4092,6 +4093,7 @@ class _Lowerer:
             (IrCapture(symbol=cell, by_cell=True),),
             build_body,
             evidence_count=len(evidence_entries(sig.constraints, self._type_table)) - 1,
+            is_dispatcher=True,
         )
 
     def _lower_polymorphic_member(self, arg: Expr, scheme: MemberScheme) -> IrExpr:
@@ -4359,8 +4361,9 @@ class _Lowerer:
         build_body: Callable[[tuple[SymbolId, ...]], IrExpr],
         *,
         evidence_count: int = 0,
+        is_dispatcher: bool = False,
     ) -> IrMakeClosure:
-        """Create a synthetic closure for partial applications and operator values.
+        """Create a synthetic closure, optionally transparent as a dispatcher.
 
         Its first *evidence_count* parameters are evidence, ahead of *partial_type*'s; *build_body*
         receives every parameter's symbol, evidence first, and builds the body in the closure's
@@ -4385,6 +4388,7 @@ class _Lowerer:
             impl=IrFunctionBody(body=body, evidence_count=evidence_count),
             param_labels=tuple(runtime_label(param_type) for param_type in partial_type.params),
             result_label=runtime_label(partial_type.result),
+            is_dispatcher=is_dispatcher,
         )
         return IrMakeClosure(location=self._loc(span), function_id=fn_id, captures=captures)
 
