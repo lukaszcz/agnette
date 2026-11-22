@@ -462,11 +462,32 @@ class _Navigator:
         self, module_id: ModuleId, instance: InstanceDef, name: str
     ) -> Iterator[_Target]:
         """The trait member *name* an instance member implements."""
+        checked = self.checked_module(module_id)
+        if checked is not None:
+            registered = checked.type_env.type_table.instance_declared_at(instance.node_id)
+            assert registered is not None
+            head = registered.head
+            yield from self.trait_member(_Target(head.module_id, head.decl_id, head.name), name)
+            return
+
+        # Without type checking, follow the nominal alias targets scope already resolved.
         selection = self.resolution(module_id).owner_declarations.get(
             selection_node_id(instance.head)
         )
-        for trait in self.selection(selection):
-            yield from self.trait_member(trait, name)
+        if not isinstance(selection, DeclarationSelection):
+            return
+        key = selection.key
+        while True:
+            owner_module, path, owner_name = key
+            owner = self.resolution(owner_module).type_owners.get((*path, owner_name))
+            if owner is None:
+                return
+            if owner.is_trait:
+                yield from self.trait_member(self.key(key), name)
+                return
+            if owner.target is None:
+                return
+            key = qname_declaration(owner.target.qname)
 
     def trait_member(self, trait: _Target, name: str) -> Iterator[_Target]:
         declaration = self.node(trait)

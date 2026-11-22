@@ -511,6 +511,62 @@ def test_definitions_resolve_instance_members_of_qualified_heads(
     assert found == [_at(tmp_path, target_file, target_needle, 0, files)]
 
 
+@pytest.mark.parametrize("result", ['"shown"', "false"], ids=["checked", "scope-only"])
+def test_definitions_resolve_instance_members_through_aliases(tmp_path: Path, result: str) -> None:
+    files = {
+        "kit.agl": "trait Show[A]\n  def show(self) -> text\n",
+        "aliases.agl": "import kit\ntype IntShow = kit::Show[int]\n",
+        "main.agl": f"""\
+import aliases
+
+type ShowInt = aliases::IntShow
+
+instance ShowInt
+  def show(self) = {result}
+""",
+    }
+    assert _find(tmp_path, "main.agl", "show(self)", files=files) == [
+        _at(tmp_path, "kit.agl", "show(self)", files=files)
+    ]
+    assert _find(tmp_path, "main.agl", "instance ShowInt", 9, files=files) == [
+        _at(tmp_path, "main.agl", "type ShowInt", 5, files=files)
+    ]
+
+
+def test_definitions_resolve_instance_members_of_a_trait_passed_through_an_alias(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "main.agl": """\
+trait Show[A]
+  def show(self) -> text
+
+type Id[T] = T
+
+instance Id[Show[int]]
+  def show(self) = "shown"
+""",
+    }
+    assert _find(tmp_path, "main.agl", 'show(self) = "shown"', files=files) == [
+        _at(tmp_path, "main.agl", "show(self) -> text", files=files)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("declaration", "head"),
+    [
+        ("record NotATrait\n  value: int\n", "NotATrait"),
+        ("enum Shape\n  | Dot(x: int)\n", "Shape::Dot"),
+        ("enum Shape\n  | Dot(x: int)\n\ntype Point = Shape::Dot\n", "Point"),
+    ],
+)
+def test_definitions_ignore_instance_members_of_non_trait_heads(
+    tmp_path: Path, declaration: str, head: str
+) -> None:
+    files = {"main.agl": f'{declaration}\ninstance {head}\n  def show(self) = "not a trait"\n'}
+    assert _find(tmp_path, "main.agl", "show(self)", files=files) == []
+
+
 _SIGNATURES = {
     "decls.agl": """\
 record Point
