@@ -5024,13 +5024,7 @@ class _Checker:
     # --- case ---
 
     def _check_case(self, node: Case, *, expected: Type | None) -> Type:
-        # Only a scrutinee of unknown head is settled up front; unsolved parts below a
-        # known head are judged where a pattern node meets them (``_bind_pattern_types``).
-        subj_type = self._known_operand_type(self._check_expr(node.subject, expected=None))
-        if isinstance(subj_type, TraitType):
-            raise AglTypeError(
-                f"Cannot match on a value of trait type '{subj_type!r}'.", span=node.subject.span
-            )
+        subj_type = self._check_expr(node.subject, expected=None)
         subject_provenance = self._inferred_return_provenance_for_exprs((node.subject,))
         branch_types: list[Type] = []
         for branch in node.branches:
@@ -5051,6 +5045,12 @@ class _Checker:
             raise self._frame_inferred_return_error(
                 exc, exprs=tuple(branch.body for branch in node.branches)
             ) from exc
+        # Catch-all binders let their branch bodies constrain the scrutinee.
+        subj_type = self._known_operand_type(subj_type)
+        if isinstance(subj_type, TraitType):
+            raise AglTypeError(
+                f"Cannot match on a value of trait type '{subj_type!r}'.", span=node.subject.span
+            )
         self._set_inferred_return_expr_provenance(
             node.node_id,
             self._provenance_for_result(result, tuple(branch.body for branch in node.branches)),
@@ -7573,6 +7573,7 @@ class _Checker:
 
     def _judge_top_level_bare_constructor(self, pattern: VarPattern, subj_type: Type) -> None:
         """Finalize a top-level bare pattern against its scrutinee type."""
+        subj_type = self._known_operand_type(subj_type)
         if isinstance(subj_type, RecordType):
             candidate = self._record_constructor_pattern_ref(pattern, subj_type)
             if candidate is None:

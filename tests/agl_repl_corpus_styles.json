@@ -1836,7 +1836,7 @@
   "tests/agl/rejections/type/ps_process_with_update.agl": "77005b25fa18d3cd1b870af4990376e46656bc7ffb224bd82888cc831e18a6ed",
   "tests/agl/rejections/type/raise_exception_base.agl": "a667d1575cc0cc0b815365b45ff3d41ac2da7d647ec746833253a69c8fb20791",
   "tests/agl/rejections/type/record_not_json.agl": "50cea55efb04805c74b09db2219bdced3408bec526ff7695a17cad2a03e410b6",
-  "tests/agl/rejections/type/recursive_all_bottom_element_result.agl": "a69bfd30a794836a5058cb3d33038868c32c2bc89e93d868ff9885d72a8beb1e",
+  "tests/agl/rejections/type/recursive_all_bottom_element_result.agl": "b616284443e489d62c36c15ff554cafd94a691e1e1fb8ee434ee039ba87489a5",
   "tests/agl/rejections/type/recursive_record.agl": "a1da39013f0eb4adb1df36235347c21932c0ab0cc6d2221d65451432b5b14534",
   "tests/agl/rejections/type/recursive_result_pattern_constructor_has_fields.agl": "2deaa8d1ae815d9377fc30785078ec5a15e44636895bca49e3e9e4180c62fc1b",
   "tests/agl/rejections/type/redeclare_prelude_enum.agl": "21c82f1020f1bd3e70761f480036b17ff8d30a45d24ca9674b5632a270d5fb88",

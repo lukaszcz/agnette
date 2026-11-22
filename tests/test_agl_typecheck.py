@@ -3629,8 +3629,9 @@ class TestFuncDef:
         assert exc_info.value.span is not None
         assert exc_info.value.span.start_line == 5
 
-    def test_match_on_unresolved_non_recursive_type_asks_for_annotation(self) -> None:
-        err = reject_type("case [][0] of | 1 => 1 | _ => 2")
+    @pytest.mark.parametrize("pattern", ("1", "Empty", "Empty()"))
+    def test_match_on_unresolved_non_recursive_type_asks_for_annotation(self, pattern: str) -> None:
+        err = reject_type(f"record Empty\ncase [][0] of | {pattern} => 1 | _ => 2")
 
         assert "annotat" in str(err).lower()
         assert "inference" not in str(err).lower()
@@ -5624,14 +5625,32 @@ class TestCase:
         assert r.node_types[case.node_id] == TextType()
         assert r.node_types[case.subject.node_id] == IntType()
 
-    def test_case_var_pattern(self) -> None:
-        r = resolve_and_check_repl_entry("let x = 1\ncase x of | _ as n => n")
+    @pytest.mark.parametrize(
+        "source",
+        (
+            "let x = 1\ncase x of | _ as n => n",
+            "def same[T](x: T, y: T) -> T = x\ncase [][0] of | _ as n => same(1, n)",
+        ),
+    )
+    def test_case_var_pattern(self, source: str) -> None:
+        r = resolve_and_check_repl_entry(source)
         case = r.resolved.program.body.items[1]
         assert isinstance(case, Case)
         binder = case.branches[0].pattern
         assert isinstance(binder, AsPattern)
         assert r.type_env.get_binding_type(binder.node_id) == IntType()
+        assert r.node_types[case.subject.node_id] == IntType()
         assert r.node_types[case.node_id] == IntType()
+
+    def test_case_rejects_trait_scrutinee_inferred_from_binder(self) -> None:
+        err = reject_type(
+            "trait Measure[A]\n  def measure(self) -> int\n"
+            "def use(x: Measure[int]) -> int = 0\n"
+            "case [][0] of | _ as n => use(n)"
+        )
+
+        assert err.span is not None and err.span.start_line == 4
+        assert "trait" in str(err)
 
     def test_case_literal_pattern(self) -> None:
         r = resolve_and_check_repl_entry('let x = 1\ncase x of | 1 => "one" | _ => "other"')
