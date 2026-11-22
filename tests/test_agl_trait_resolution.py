@@ -6,10 +6,12 @@ supertraits lives in the ``traits/`` programs and the ``type/trait_*`` rejection
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
+import agnette.agl.semantics.traits as trait_semantics
 from agnette.agl.artifact_cache import retained_module_headers, retained_module_sources
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import RESERVED_TRAIT_IDS
@@ -25,12 +27,14 @@ from agnette.agl.semantics.traits import (
     fixing_type_vars,
     givens_of,
     goal_may_hold,
+    inherited_members,
     solve_goal,
     supertrait_cycle,
 )
 from agnette.agl.semantics.type_table import (
     TraitBinding,
     TraitDef,
+    TraitMember,
     TypeTable,
     cast_classification,
     create_seeded_type_table,
@@ -40,11 +44,13 @@ from agnette.agl.semantics.type_table import (
 )
 from agnette.agl.semantics.types import (
     ArrayType,
+    DictType,
     FunctionType,
     InferenceVarType,
     IntType,
     TextType,
     TraitType,
+    Type,
     TypeVarType,
     replace_type_children,
     type_children,
@@ -120,6 +126,50 @@ class TestTraitRegistry:
         table.merge_from(fork)
         assert table.trait_named(extra.declaration_key) == extra
         assert _by_name(fork, "Base") == _by_name(table, "Base")
+
+    def test_inherited_members_prune_empty_specialized_branches(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        table = TypeTable()
+        parent = _declare(table, "Empty")
+        a = TypeVarType("A")
+        for index in range(12):
+            parent = TraitDef(
+                f"Branch{index}",
+                ENTRY_ID,
+                (),
+                next(_NEXT_ID),
+                ("A",),
+                supertraits=(
+                    parent.handle((ArrayType(a),)),
+                    parent.handle((DictType(TextType(), a),)),
+                ),
+            )
+            table.register_trait(parent)
+        member = TraitMember("show", next(_NEXT_ID), False)
+        base = TraitDef("Base", ENTRY_ID, (), next(_NEXT_ID), ("A",), members=(member,))
+        table.register_trait(base)
+        top = TraitDef(
+            "Top",
+            ENTRY_ID,
+            (),
+            next(_NEXT_ID),
+            ("A",),
+            supertraits=(parent.handle((a,)), base.handle((ArrayType(a),))),
+        )
+        table.register_trait(top)
+
+        original = trait_semantics.substitute
+        calls = 0
+
+        def bounded_substitute(typ: TraitType, subst: Mapping[str, Type]) -> TraitType:
+            nonlocal calls
+            calls += 1
+            assert calls <= 100
+            return original(typ, subst)
+
+        monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
+        assert inherited_members(top, table) == ((base.handle((ArrayType(a),)), member),)
 
 
 class TestGivens:

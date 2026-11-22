@@ -116,13 +116,19 @@ class Givens:
 NO_GIVENS = Givens(())
 
 
-def _supertraits(trait: TraitType, table: TypeTable) -> tuple[TraitType, ...]:
+def _supertraits(
+    trait: TraitType, table: TypeTable, relevant: Container[DeclId] | None = None
+) -> tuple[TraitType, ...]:
     """Return the direct supertraits of *trait*, instantiated at its arguments."""
     definition = table.traits_by_id()[trait.decl_id]
     if not definition.supertraits:
         return ()
     subst: Mapping[str, Type] = dict(zip(definition.type_params, trait.type_args, strict=True))
-    return tuple(substitute(super_trait, subst) for super_trait in definition.supertraits)
+    return tuple(
+        substitute(super_trait, subst)
+        for super_trait in definition.supertraits
+        if relevant is None or super_trait.decl_id in relevant
+    )
 
 
 def _closure(
@@ -476,9 +482,29 @@ def inherited_members(
     A member reached along several paths at one application appears once; two
     applications of one trait (``Base[A]`` and ``Base[array[A]]``) supply distinct members.
     """
+    definitions = table.traits_by_id()
+    parents: dict[DeclId, set[DeclId]] = {}
+    reachable = [trait.decl_node_id]
+    visited: set[DeclId] = set()
+    while reachable:
+        decl_id = reachable.pop()
+        if decl_id in visited:
+            continue
+        visited.add(decl_id)
+        for super_trait in definitions[decl_id].supertraits:
+            parents.setdefault(super_trait.decl_id, set()).add(decl_id)
+            reachable.append(super_trait.decl_id)
+    relevant = {decl_id for decl_id in visited if definitions[decl_id].members}
+    pending_ids = list(relevant)
+    while pending_ids:
+        for parent in parents.get(pending_ids.pop(), ()):
+            if parent not in relevant:
+                relevant.add(parent)
+                pending_ids.append(parent)
+
     start = trait.generic_handle()
     seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
-    pending = list(_supertraits(start, table))
+    pending = list(_supertraits(start, table, relevant))
     found: list[tuple[TraitType, TraitMember]] = []
     while pending:
         application = pending.pop(0)
@@ -487,7 +513,7 @@ def inherited_members(
         seen.add((application.decl_id, application.type_args))
         declaring = table.traits_by_id()[application.decl_id]
         found.extend((application, member) for member in declaring.members)
-        pending.extend(_supertraits(application, table))
+        pending.extend(_supertraits(application, table, relevant))
     return tuple(found)
 
 
