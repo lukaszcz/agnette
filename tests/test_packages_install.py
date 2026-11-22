@@ -1790,10 +1790,17 @@ def test_directory_and_archive_installs_store_the_same_distribution(tmp_path: Pa
     ).read_bytes()
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
 def test_directory_install_accepts_an_archive_of_the_same_source_afterwards(
-    tmp_path: Path,
+    tmp_path: Path, newline: str
 ) -> None:
     source = _development_package(tmp_path / "source", "alpha", "1.0.0")
+    manifest = source / "package.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8") + 'description = """First line\nSecond line"""\n',
+        encoding="utf-8",
+        newline=newline,
+    )
     archive = tmp_path / "alpha-1.0.0.agmpkg"
     write_archive(source, archive)
     home = tmp_path / "home"

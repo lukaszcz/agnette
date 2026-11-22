@@ -371,6 +371,20 @@ class TestResolveStdlibRoot:
             == store.canonical_package_path("std", semver.Version.parse(AGM_VERSION)).resolve()
         )
 
+    def test_a_refreshed_stdlib_with_a_crlf_source_manifest_is_served(
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+    ) -> None:
+        home = tmp_path / "home"
+        manifest = (
+            f'[package]\r\nname = "std"\r\nversion = "{AGM_VERSION}"\r\n'
+            'description = """First line\r\nSecond line"""\r\n'
+        )
+        installed = install_store_stdlib(
+            global_store(home=home, env={}), files={"package.toml": manifest}
+        )
+
+        assert select_stdlib_root(home=home, env={}).root == installed.resolve()
+
     def test_a_shipped_tree_with_cache_residue_still_matches_its_installed_copy(
         self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
     ) -> None:

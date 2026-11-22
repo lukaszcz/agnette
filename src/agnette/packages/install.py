@@ -95,6 +95,7 @@ from agnette.packages.store import (
 from agnette.packages.store import (
     installed_packages as installed_packages,
 )
+from agnette.util.text import normalize_newlines
 from agnette.version import AGM_VERSION
 
 if TYPE_CHECKING:
@@ -585,9 +586,11 @@ def _validated_directory_package(source: Path) -> tuple[PackageInfo, bytes]:
     root = source.resolve()
     try:
         manifest_bytes = (root / MANIFEST_NAME).read_bytes()
+        # Match load_manifest's text-mode read but keep the original bytes for provenance.
+        manifest_text = normalize_newlines(manifest_bytes.decode("utf-8"))
         package = PackageInfo(
             root,
-            load_manifest_text(manifest_bytes.decode("utf-8"), commands_complete=False),
+            load_manifest_text(manifest_text, commands_complete=False),
             commands_complete=False,
         )
         validate_package_structure(package)
