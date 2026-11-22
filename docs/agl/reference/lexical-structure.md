@@ -235,11 +235,11 @@ in operator position alone:
 | `and` `or` `is` `in` `to` `downto` `step` `with` | Directly after a token that closes an operand |
 | `not` | Directly before a token that can start an operand |
 
-A following `=` or `:` marks a name either way — no operand starts with
-either — and after `.`, `::` or a declaration keyword only a name can stand.
-So `Option::or`, `flag.not()`, `R(step = 2)` and a `with: int` field all name
-members the way any other spelling does, while `a or b`, `not ready` and
-`1 to 9 step 2` read as operators. The one position an operator word cannot
+A following `=` or `:` marks a name; after `.`, `::` or a declaration keyword
+only a name can stand. So `Option::or`, `flag.not()`, `R(step = 2)` and a
+`with: int` field name members, while `a or b`, `not ready` and `1 to 9 step 2`
+read as operators. At an unqualified type head, `not` is a name, including
+in `extends not[T]` and `{not[T]}`. The one position an operator word cannot
 reach is an enum variant name, where a case branch may legitimately begin with
 `not`.
 

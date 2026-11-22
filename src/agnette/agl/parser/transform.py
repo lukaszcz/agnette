@@ -1289,6 +1289,10 @@ class AstBuilder(Transformer):
     # type_expr dispatch (grammar rule names)
     # ------------------------------------------------------------------
 
+    def not_type_name(self, meta: Meta, args: _Args) -> Token:
+        token = cast(Token, args[0])
+        return Token.new_borrow_pos("NAME", str(token), token)
+
     def unqualified_type(self, meta: Meta, args: _Args) -> TypeExpr:
         """Map an unqualified type head to a builtin or named type."""
         name = str(_find_name_token(args))

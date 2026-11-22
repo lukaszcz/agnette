@@ -15,6 +15,7 @@ import pytest
 from agnette.agl import PipelineDriver
 from agnette.agl.lexer import tokenize
 from tests._agl_helpers import run_inline_code
+from tests.agl.module_graph import resolve_and_check_entry
 
 OPERATOR_WORDS = ("or", "and", "not", "is", "in", "to", "downto", "step", "with")
 
@@ -63,6 +64,19 @@ def test_not_before_an_operand_is_an_operator() -> None:
     tokens = _non_layout_tokens("x is not Ready and not ready")
 
     assert [token for token in tokens if token[1] == "not"] == [("NOT", "not"), ("NOT", "not")]
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "trait Child[T] extends not[T]",
+        "trait Child[T] extends Other[T], not[T]",
+        "def id[T]{not[T]}(x: T) -> T = x",
+        "def id[T]{Other[T], not[T]}(x: T) -> T = x",
+    ],
+)
+def test_not_names_a_trait_in_type_positions(declaration: str) -> None:
+    resolve_and_check_entry(f"trait not[T]\ntrait Other[T]\n{declaration}", default_stdlib=False)
 
 
 def test_operator_words_name_record_fields_and_arguments(
@@ -120,6 +134,7 @@ record Point
 program def main() -> unit =
   print(true or false)
   print(true and not false)
+  print(not[false][0])
   print(2 in [1, 2, 3])
   let point = Point(x = 1, y = 2)
   let moved = point with x = 5
@@ -129,7 +144,7 @@ program def main() -> unit =
 
     assert list(result.diagnostics) == []
     assert result.error is None
-    assert capsys.readouterr().out == "true\ntrue\ntrue\nPoint(x = 5, y = 2)\n"
+    assert capsys.readouterr().out == "true\ntrue\ntrue\ntrue\nPoint(x = 5, y = 2)\n"
 
 
 def test_range_stride_is_spelled_step(capsys: pytest.CaptureFixture[str]) -> None:
