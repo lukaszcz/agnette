@@ -737,6 +737,46 @@ def _change_ctime(path: Path, step: Callable[[], object]) -> None:
 class TestShippedSignatureFastPath:
     """An install verified once against an unchanged shipped tree is accepted on stamps alone."""
 
+    @pytest.mark.parametrize("cached", [False, True])
+    @pytest.mark.parametrize("damage", ["removed", "modified", "extra", "symlink", "unreadable"])
+    def test_damaged_store_payload_falls_back_to_shipped(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+        cached: bool,
+        damage: str,
+    ) -> None:
+        home = tmp_path / "home"
+        installed = install_store_stdlib(
+            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+        )
+        if cached:
+            assert _prime(home, monkeypatch) == installed.resolve()
+        probe = installed / "src" / "probe.agl"
+        if damage == "removed":
+            probe.unlink()
+        elif damage == "modified":
+            probe.write_text("def p() -> int = 2\n", encoding="utf-8")
+        elif damage == "extra":
+            (installed / "src" / "extra.agl").write_text("()\n", encoding="utf-8")
+        elif damage == "symlink":
+            probe.unlink()
+            probe.symlink_to(stdlib_locator.shipped_stdlib_root() / "src" / "probe.agl")
+        else:
+            real_digest = stdlib_module.file_digest
+
+            def digest(path: Path) -> str:
+                if path == probe:
+                    raise RecordError("unreadable")
+                return real_digest(path)
+
+            monkeypatch.setattr(stdlib_module, "file_digest", digest)
+            if cached:
+                probe.touch()
+
+        assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
+
     def test_an_untouched_shipped_tree_selects_the_store_copy_without_hashing(
         self,
         tmp_path: Path,

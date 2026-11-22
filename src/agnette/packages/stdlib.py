@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,13 +153,16 @@ def _shipped_file_digests(root: Path, signature: TreeSignature) -> dict[str, str
 
 
 def _signature_text(
-    store: PackageStore, version: semver.Version, shipped: Path, tree: TreeSignature
+    store: PackageStore,
+    version: semver.Version,
+    shipped: Path,
+    tree: TreeSignature,
+    installed_tree: TreeSignature,
 ) -> tuple[str, int]:
     """The shipped-signature sidecar content for a store ``std``, and its newest timestamp.
 
     It ties the shipped root's path and *tree* signature to the stamps of the
-    store copy's ``RECORD`` and of the source-manifest digest sidecar, the only
-    store files the full check reads. Raises :class:`OSError` or
+    store tree and the source-manifest digest sidecar. Raises :class:`OSError` or
     :class:`ValueError` when those cannot be stat-ed.
     """
     record = _stamp((store.canonical_package_path(STD_PACKAGE_NAME, version) / RECORD_NAME).stat())
@@ -166,10 +170,20 @@ def _signature_text(
     payload: dict[str, object] = {
         "root": str(shipped.resolve()),
         "shipped": tree,
+        "installed": installed_tree,
         "record": record,
         "source_manifest": manifest,
     }
-    stamps = [record, manifest, *(stamp for _, own, target in tree for stamp in (own, target))]
+    stamps = [
+        record,
+        manifest,
+        *(
+            stamp
+            for signature in (tree, installed_tree)
+            for _, own, target in signature
+            for stamp in (own, target)
+        ),
+    ]
     newest_ns = max(max(stamp[1], stamp[2]) for stamp in stamps)
     return json.dumps(payload), newest_ns
 
@@ -177,15 +191,16 @@ def _signature_text(
 def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path) -> bool:
     """Whether the store's ``std`` copy was installed from exactly the shipped source.
 
-    Fast path: the shipped tree's signature and the stamps of ``RECORD`` and of
-    the source-manifest sidecar equal those recorded by an earlier passing full
+    Fast path: both tree signatures and the source-manifest sidecar's stamp
+    equal those recorded by an earlier passing full
     check for this shipped root, so no hashing or parsing happens. The clock is
     read and the stamps are taken before anything is read, so a recorded
     signature never describes content newer than what was checked.
 
     Otherwise the full check: the ``RECORD`` must list the shipped
     distribution's files with the same digests and nothing else besides the
-    rendered manifest, and the digest the installer recorded for the source
+    rendered manifest, installed files must match their recorded digests, and
+    the digest the installer recorded for the source
     manifest must equal the shipped ``package.toml``'s (the rendered manifest
     cannot be compared directly). A missing or malformed ``RECORD``, digest or
     signature counts as a mismatch. The shipped files are hashed at most once per
@@ -200,7 +215,8 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     tree = _shipped_tree_signature(shipped)
     try:
         package_path = store.canonical_package_path(STD_PACKAGE_NAME, version)
-        current, newest_ns = _signature_text(store, version, shipped, tree)
+        installed_tree = _tree_signature(package_path)
+        current, newest_ns = _signature_text(store, version, shipped, tree, installed_tree)
         signature_path = store.shipped_signature_path(STD_PACKAGE_NAME, version)
         try:
             if fs.read_text(signature_path) == current:
@@ -215,6 +231,16 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     installed = {entry.path: entry.digest for entry in entries if entry.path != MANIFEST_NAME}
     installed[MANIFEST_NAME] = recorded
     if installed != expected:
+        return False
+    paths = {path for path, _, _ in installed_tree if not path.endswith("/")}
+    if paths != {entry.path for entry in entries} | {RECORD_NAME}:
+        return False
+    try:
+        for entry in entries:
+            path = package_path / entry.path
+            if not stat.S_ISREG(path.lstat().st_mode) or file_digest(path) != entry.digest:
+                return False
+    except (OSError, RecordError):
         return False
     if fs.is_settled(newest_ns, observed_ns) and not dry_run.enabled():
         try:
