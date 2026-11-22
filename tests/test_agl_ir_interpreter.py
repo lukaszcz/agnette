@@ -2061,6 +2061,24 @@ class TestIndirectCallInterpreter:
 class TestPrintParseJsonParam:
     """Unit tests for host operations in the IrInterpreter."""
 
+    def test_forward_binding_is_initialized_once(self, capsys: pytest.CaptureFixture[str]) -> None:
+        first, first_desc = _let_sym(900, "first")
+        later, later_desc = _let_sym(901, "later")
+        program = _make_program(
+            (
+                IrBind(_LOC, first, IrLoad(_LOC, later)),
+                IrBind(
+                    _LOC,
+                    later,
+                    IrSequence(_LOC, (IrPrint(_LOC, IrConstInt(_LOC, 1)), IrConstInt(_LOC, 42))),
+                ),
+            ),
+            {first: first_desc, later: later_desc},
+        )
+
+        assert IrInterpreter(program).run()["first"] == IntValue(42)
+        assert capsys.readouterr().out == "1\n"
+
     def test_ir_print_returns_unit(self, capsys: pytest.CaptureFixture[str]) -> None:
         """IrPrint writes its argument and yields unit."""
         node = IrPrint(_LOC, IrConstUnit(_LOC))

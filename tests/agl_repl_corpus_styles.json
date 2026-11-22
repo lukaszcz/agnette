@@ -2381,7 +2381,7 @@
   "tests/agl/program_modules/traits/instance_evidence_import_cycle_explicit/ca.agl": "7d9f8ea565ee40c5645799c0d88b7ac1ab57a0be1c26f434caf3e0532b1c7acd",
   "tests/agl/program_modules/traits/instance_evidence_import_cycle_explicit/cb.agl": "a26dd8e979fd7be9db2c2b50bce7e74a666ed16bc6031afb7fdf35869d6ccfa4",
   "tests/agl/programs/traits/instance_evidence_import_cycle_explicit.agl": "e65a4c00db9f0f729b22739691dbd350e39a4e0ee6fbce88dcf630ce204e915f",
-  "tests/agl/program_modules/traits/instance_initialization_import_cycle/zz.agl": "466f3e1120f20877a7799fc8deeef0ded0b35248f76ed67da341b58b0c454214",
+  "tests/agl/program_modules/traits/instance_initialization_import_cycle/zz.agl": "399b6861d70bc89e00f4f2e1758afd71351a683ca5ec19876bc30560ae799d82",
   "tests/agl/programs/traits/instance_initialization_import_cycle.agl": "492ae8b58b2f1cac9a3951dc8c1fbb696478361dab06a5faf068a453ad44ae92",
-  "tests/agl/program_modules/traits/instance_initialization_import_cycle/aa.agl": "dd10bfc3e80e4d8f8d76d14e51aaefac888fdde7bb3eef96bdccb0fa05784cba"
+  "tests/agl/program_modules/traits/instance_initialization_import_cycle/aa.agl": "4212c5b85f23e0fb66c9d7350adce3a99c38d77a459e0cb13bc14c72ec208e2e"
 }

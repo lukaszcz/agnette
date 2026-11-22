@@ -374,8 +374,8 @@ class ExecutableModule:
 
     ``module_id``    — the unique logical module identity.
     ``initializers`` — a sequence of IR expressions that constitute the
-                       module-level initialiser (executed once, in order, when
-                       the module is first loaded).
+                       module-level initialiser (executed once in link order,
+                       except for bindings needed by earlier initializers).
 
     """
 

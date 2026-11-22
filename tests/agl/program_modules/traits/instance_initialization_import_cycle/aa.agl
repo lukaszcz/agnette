@@ -1,6 +1,9 @@
 import zz::*
 
-trait Base[A]
+trait Root[A]
+  def root(x: A) -> text
+
+trait Base[A] extends Root[A]
   def base(x: A) -> text
 
 trait Sub[A] extends Base[A]
@@ -8,3 +11,6 @@ trait Sub[A] extends Base[A]
 
 instance Sub[int]
   def sub(x) = base(x)
+
+instance Root[int]
+  def root(x) = "%{x}"

@@ -397,8 +397,8 @@ class IrInterpreter:
     base frame when given); function calls and closures push call frames, loop
     iterations none.
 
-    ``run()`` executes every module's initializers in link order and returns
-    the entry module's public non-function bindings. When explicitly invoked, a
+    ``run()`` executes initializers in link order, resolving forward binding reads
+    on demand, and returns the entry module's public non-function bindings. A
     synthetic inline ``main`` also contributes its direct public bindings.
 
     A supplied *host* shares services across runs and stays with its owner.
@@ -450,6 +450,13 @@ class IrInterpreter:
             for module in program.modules.values()
             for index, initializer in enumerate(module.initializers)
         }
+        self._pending_bindings = {
+            initializer.symbol: (module.module_id, initializer)
+            for module in program.modules.values()
+            for initializer in module.initializers
+            if isinstance(initializer, IrBind)
+        }
+        self._run_initializers: set[int] = set()
         self._synthetic_main_frame: Frame | None = None
         self._call_depth: int = 0
         self._current_module: ModuleId = program.entry_module
@@ -1452,7 +1459,8 @@ class IrInterpreter:
                         self._current_module = mod.module_id
                         try:
                             for node in mod.initializers:
-                                self._eval_and_record_initializer(mod.module_id, node)
+                                if id(node) not in self._run_initializers:
+                                    self._eval_and_record_initializer(mod.module_id, node)
                         finally:
                             self._current_module = previous_module
                     if program_symbol is not None:
@@ -1473,6 +1481,9 @@ class IrInterpreter:
         already attributes an unspanned raise to its own failing node, so
         nothing here needs to backfill a span.
         """
+        self._run_initializers.add(id(node))
+        if isinstance(node, IrBind):
+            self._pending_bindings.pop(node.symbol, None)
         value = self._eval_initializer(node)
         self.module_initializer_values.setdefault(module_id, []).append(value)
         self.module_completed_initializer_indices.setdefault(module_id, set()).add(
@@ -1594,6 +1605,18 @@ class IrInterpreter:
                     return JsonValue(json_result)
 
                 case IrLoad(symbol=sym):
+                    # An import cycle may place a static dependency in a later module.
+                    if (
+                        not any(sym in frame for frame in self._frames)
+                        and (pending_binding := self._pending_bindings.get(sym)) is not None
+                    ):
+                        module_id, initializer = pending_binding
+                        previous_module, previous_frames = self._current_module, self._frames
+                        self._current_module, self._frames = module_id, [self._frames[0]]
+                        try:
+                            self._eval_and_record_initializer(module_id, initializer)
+                        finally:
+                            self._current_module, self._frames = previous_module, previous_frames
                     slot = next(frame[sym] for frame in reversed(self._frames) if sym in frame)
                     if isinstance(slot, Cell):
                         return slot.value
