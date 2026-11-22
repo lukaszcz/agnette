@@ -6481,6 +6481,42 @@ class TestFailureEffects:
         assert use.ok
         assert use.value is not None and _int(use.value) == 30
 
+    @pytest.mark.parametrize(
+        ("second_read", "trailing"),
+        [
+            ("", ""),
+            ("", "\nearly"),
+            ("let again = try read() catch ArithmeticError => fallback()\n", ""),
+        ],
+    )
+    def test_caught_on_demand_initializer_failure_is_reported_at_its_turn(
+        self, second_read: str, trailing: str
+    ) -> None:
+        session = open_session()
+        assert session.eval_entry(
+            "var attempts = 0\n"
+            "var catches = 0\n"
+            "def fallback() -> decimal\n"
+            "  catches := catches + 1\n"
+            "  0.0"
+        ).ok
+        failed = session.eval_entry(
+            "let early = try read() catch ArithmeticError => fallback()\n"
+            f"{second_read}"
+            "let later = fail()\n"
+            "def read() -> decimal = later\n"
+            "def fail() -> decimal\n"
+            "  attempts := attempts + 1\n"
+            f"  1 / 0{trailing}"
+        )
+
+        assert not failed.ok
+        assert failed.error is not None
+        assert failed.error.type_name == "ArithmeticError"
+        assert session.eval_entry("catches").value == IntValue(2 if second_read else 1)
+        assert session.eval_entry("attempts").value == IntValue(1)
+        assert not session.eval_entry("later").ok
+
     def test_installed_report_includes_promoted_type_declaration(self) -> None:
         # Regression: a promoted RECORD/ENUM/EXCEPTION/type-alias declaration is
         # tracked separately (``promoted_type_names``) from the value bindings

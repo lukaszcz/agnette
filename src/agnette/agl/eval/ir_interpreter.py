@@ -456,7 +456,8 @@ class IrInterpreter:
             for initializer in module.initializers
             if isinstance(initializer, IrBind)
         }
-        self._run_initializers: set[int] = set()
+        self._successful_initializers: set[int] = set()
+        self._initializer_failures: dict[int, tuple[AglRaise, Location | None]] = {}
         self._synthetic_main_frame: Frame | None = None
         self._call_depth: int = 0
         self._current_module: ModuleId = program.entry_module
@@ -1454,7 +1455,7 @@ class IrInterpreter:
                         self._current_module = mod.module_id
                         try:
                             for node in mod.initializers:
-                                if id(node) not in self._run_initializers:
+                                if id(node) not in self._successful_initializers:
                                     self._eval_and_record_initializer(mod.module_id, node)
                         finally:
                             self._current_module = previous_module
@@ -1470,20 +1471,28 @@ class IrInterpreter:
                 raise self._recursion_error() from None
 
     def _eval_and_record_initializer(self, module_id: ModuleId, node: IrExpr) -> None:
-        """Evaluate one initializer, retaining its result for result collection.
-
-        ``_eval_initializer``'s only raising path is :meth:`_eval`, which
-        already attributes an unspanned raise to its own failing node, so
-        nothing here needs to backfill a span.
-        """
-        self._run_initializers.add(id(node))
+        """Record success, or remember a language failure without rerunning effects."""
+        node_id = id(node)
+        if (failure := self._initializer_failures.get(node_id)) is not None:
+            # A previous reader may have reattributed the span while unwinding.
+            error, span = failure
+            error.span = span
+            raise error.with_traceback(None)
         if isinstance(node, IrBind):
             self._pending_bindings.pop(node.symbol, None)
-        value = self._eval_initializer(node)
+        try:
+            value = self._eval_initializer(node)
+        except AglRaise as error:
+            self._initializer_failures[node_id] = (error, error.span)
+            if isinstance(node, IrBind):
+                # Later readers must see the same failure, not a missing slot.
+                self._pending_bindings[node.symbol] = (module_id, node)
+            raise
         self.module_initializer_values.setdefault(module_id, []).append(value)
         self.module_completed_initializer_indices.setdefault(module_id, set()).add(
-            self._initializer_indices[id(node)]
+            self._initializer_indices[node_id]
         )
+        self._successful_initializers.add(node_id)
 
     def _eval_initializer(self, node: IrExpr) -> Value:
         match node:
@@ -1604,7 +1613,7 @@ class IrInterpreter:
                         (frame[sym] for frame in reversed(self._frames) if sym in frame), None
                     )
                     if slot is None:
-                        # An import cycle may place a static dependency in a later module.
+                        # A forward read can reach a binding before the initializer walk.
                         if (pending_binding := self._pending_bindings.get(sym)) is not None:
                             module_id, initializer = pending_binding
                             previous_module, previous_frames = self._current_module, self._frames
