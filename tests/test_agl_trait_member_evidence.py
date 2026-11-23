@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.typecheck.env import AglTypeError
 from tests._agl_helpers import repl_session_with_root
 from tests.agl.ir_harness import evaluate_ir_output, lower_ir, run_inline_ir
@@ -46,6 +47,61 @@ def test_a_member_value_call_takes_only_the_members_own_entries(
 def test_the_receiver_is_not_an_entry_of_the_member(receiver: str) -> None:
     with pytest.raises(AglTypeError):
         resolve_and_check_entry(_use(receiver, f"{receiver}, sb"))
+
+
+@pytest.mark.parametrize("entry", ["Alias[A]", "Id[Alias[A]]"])
+def test_trait_aliases_in_constraints_and_supertraits(entry: str) -> None:
+    source = f"""\
+trait Show[A, B]
+  def show(x: A) -> B
+
+type Result[B, A] = Show[A, B]
+type Alias[A] = Result[text, A]
+type Id[T] = T
+
+trait Child[A] extends {entry}
+
+instance Alias[int]
+  def show(x) = "aliased"
+
+instance Child[int]
+
+def display[A]{{given: {entry}}}(x: A) -> text = given.show(x)
+def display-child[A]{{Child[A]}}(x: A) -> text = display(x)
+
+print(display-child(1))
+"""
+    assert evaluate_ir_output(source) == "aliased\n"
+
+
+def test_a_closed_constraint_can_be_restated_with_an_alias() -> None:
+    source = """\
+type Closed = Eq[int]
+
+trait Op[A]
+  def same[T]{Eq[A]}(a: A, b: A, other: T) -> bool
+
+instance op: Op[int]
+  def same[Closed]{Closed}(a, b, other: Closed) = a == b
+
+print(op.same(1, 1, "unused"))
+"""
+    assert evaluate_ir_output(source) == "true\n"
+
+
+@pytest.mark.parametrize(
+    "entry", ["Plain", "Wrapped[A]", "Second[A]", "Second[A, array[A]]", "Second[A, A]"]
+)
+def test_non_trait_aliases_are_rejected_in_constraints(entry: str) -> None:
+    source = f"""\
+type Plain = int
+type Wrapped[T] = array[T]
+type Second[X, Y] = Y
+
+def f[A]{{{entry}}}(x: A) -> A = x
+"""
+    with pytest.raises(AglScopeError):
+        resolve_and_check_entry(source)
 
 
 def test_dot_call_type_arguments_contextualize_explicit_evidence() -> None:

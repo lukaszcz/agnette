@@ -10,6 +10,7 @@ import pytest
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.parser.parser import parse_program
+from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.typecheck.env import AglTypeError
 from tests.agl.module_graph import resolve_and_check_inline_program_ast
 
@@ -67,6 +68,16 @@ class TestBuiltinTraitShape:
     def test_extends_entry_is_compared_resolved_not_spelled(self) -> None:
         _check("use Kit::Eq as E\n" + _LOCAL_EQ + "builtin trait Hashable[A] extends E[A]\n()\n")
 
+    def test_extends_entry_through_an_alias(self) -> None:
+        _check(_LOCAL_EQ + "type E[T] = Kit::Eq[T]\nbuiltin trait Hashable[A] extends E[A]\n()\n")
+
+    def test_duplicate_extends_entries_through_an_alias_are_rejected(self) -> None:
+        with pytest.raises(AglTypeError):
+            _check(
+                _LOCAL_EQ + "type E[T] = Kit::Eq[T]\n"
+                "builtin trait Hashable[A] extends E[A], Kit::Eq[A]\n()\n"
+            )
+
     def test_extends_entry_naming_a_user_trait_called_eq_is_rejected(self) -> None:
         with pytest.raises(AglTypeError):
             _check(_USER_EQ + "builtin trait Hashable[A] extends Kit::Eq[A]\n()\n")
@@ -89,3 +100,10 @@ class TestBuiltinTraitShape:
 
     def test_identity_is_the_name_wherever_declared(self) -> None:
         _check(_LOCAL_EQ + "def same[T]{Kit::Eq[T]}(a: T, b: T) -> bool = a == b\n()\n")
+
+
+def test_non_evidence_builtin_constraint_through_an_alias() -> None:
+    source = _LOCAL_EQ + "type E[A] = Kit::Eq[A]\n"
+    _check(source + "def same[T]{E[T]}(a: T, b: T) -> bool = a == b\n()\n")
+    with pytest.raises(AglScopeError):
+        _check(source + "def same[T]{given: E[T]}(a: T, b: T) -> bool = a == b\n()\n")

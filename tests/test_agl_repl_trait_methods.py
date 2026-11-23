@@ -74,6 +74,17 @@ def test_a_redeclared_trait_does_not_inherit_the_derived_methods_of_the_old_one(
     assert not caller.ok
 
 
+def test_a_constraint_alias_keeps_its_trait_after_redeclaration() -> None:
+    s = _session_with_show()
+    assert s.eval_entry("type Alias[A] = Show[A]").ok
+    assert s.eval_entry("trait Show[A]").ok
+
+    declared = s.eval_entry("def shown[A]{given: Alias[A]}(x: A) -> text = given.show(x)")
+
+    assert declared.ok, declared.diagnostics
+    assert s.eval_entry("shown(4)").value == TextValue("i4")
+
+
 def test_a_trait_method_reaches_a_concrete_receiver_through_a_later_instance() -> None:
     s = open_session()
     assert s.eval_entry(_SHOW).ok

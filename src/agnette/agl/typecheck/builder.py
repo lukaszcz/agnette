@@ -367,7 +367,6 @@ class _TypeBuilder:
         captured owner parameters; phase 2 reconciles them. Exceptions are
         never generic.
         """
-        self._validate_builtin_traits(program)
         for trait in static_trait_items(program.body.items):
             scope_path = scope_names(trait.scope_path)
             key = (self._module_id, scope_path, trait.name)
@@ -377,7 +376,10 @@ class _TypeBuilder:
             if registered is not None and registered is declared:
                 # Collecting again keeps the supertraits and members already resolved.
                 continue
-            if (kind := builtin_trait_of(trait)) is not None:
+            if trait.is_builtin:
+                kind = builtin_trait_of(trait)
+                if kind is None:
+                    raise AglTypeError(f"Unknown builtin trait '{trait.name}'.", span=trait.span)
                 self._env.bind_builtin_trait(TraitBinding(trait.node_id, key, kind))
                 continue
             self._env.register_trait(
@@ -460,39 +462,25 @@ class _TypeBuilder:
         ``builtin trait`` is its host trait's seeded def, whose supertraits are
         already set.
         """
-        if builtin_trait_of(item) is not None:
-            return
-        shell = self._env.type_table.trait_named(
-            (self._module_id, scope_names(item.scope_path), item.name)
-        )
-        assert shell is not None
         supertraits = self._env.resolve_trait_applications(
             item.extends, type_vars=frozenset(item.type_params)
         )
-        self._env.register_trait(replace(shell, supertraits=supertraits))
-
-    def _validate_builtin_traits(self, program: Program) -> None:
-        """Reject a ``builtin trait`` that is no host trait, or whose shape differs.
-
-        The shape is the host trait's, which its seeded def is built from: its
-        arity, and ``extends`` entries that *resolve* to exactly its supertraits,
-        however they are spelled.
-        """
-        for item in static_trait_items(program.body.items):
-            if not item.is_builtin:
-                continue
-            known = builtin_trait_of(item)
-            if known is None:
-                raise AglTypeError(f"Unknown builtin trait '{item.name}'.", span=item.span)
-            expected = set(known.supertraits)
-            supertraits = [self._env.selected_builtin_trait(entry) for entry in item.extends]
-            if len(item.type_params) != known.arity or set(supertraits) != expected:
+        table = self._env.type_table
+        if (kind := builtin_trait_of(item)) is not None:
+            arguments = tuple(TypeVarType(param) for param in item.type_params)
+            if len(arguments) != kind.arity or set(supertraits) != {
+                table.builtin_trait(parent, arguments) for parent in kind.supertraits
+            }:
                 raise AglTypeError(
-                    f"Builtin trait '{item.name}' must have {known.arity} "
+                    f"Builtin trait '{item.name}' must have {kind.arity} "
                     f"type parameter(s) and extend "
-                    f"{sorted(kind.value for kind in expected) or 'nothing'}.",
+                    f"{sorted(parent.value for parent in kind.supertraits) or 'nothing'}.",
                     span=item.span,
                 )
+            return
+        shell = table.trait_named((self._module_id, scope_names(item.scope_path), item.name))
+        assert shell is not None
+        self._env.register_trait(replace(shell, supertraits=supertraits))
 
     def inline_member_ids(self) -> frozenset[int]:
         """The declaration ids of this module's inline enum members."""

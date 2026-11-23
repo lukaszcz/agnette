@@ -642,6 +642,8 @@ class TypeOwnerIndex:
             arity=arity,
             builtin=_applied_builtin(reached, through[1]),
             stands_for=type_expr,
+            aliases_trait=target.is_trait or target.aliases_trait,
+            builtin_trait=target.builtin_trait,
         )
 
     def _alias_selection(self, qname: QName, alias: TypeAlias) -> AliasSelection:

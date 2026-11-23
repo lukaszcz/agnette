@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from agnette.agl.typecheck.function_inference import FunctionSignatureRecord
     from agnette.agl.typecheck.references import FieldDefaultKey, References
 
-from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import AglTypeError as AglTypeError
 from agnette.agl.diagnostics import CycleAlias, Diagnostic, alias_cycle_error
 from agnette.agl.ir.ids import NominalId
@@ -1725,28 +1724,14 @@ class TypeEnvironment:
         """Resolve trait entries and reject duplicates after alias expansion."""
         resolved: dict[TraitType, None] = {}
         for spelling in spellings:
-            key = self.type_name_declaration(spelling)
-            assert key is not None
-            trait = self._type_table.trait_named(key)
-            assert trait is not None
-            arguments = spelling.args if isinstance(spelling, AppliedT) else ()
-            application = trait.handle(
-                tuple(
-                    self.resolve_type_expr(arg, span=spelling.span, type_vars=type_vars)
-                    for arg in arguments
-                )
-            )
+            application = self.resolve_type_expr(spelling, type_vars=type_vars)
+            assert isinstance(application, TraitType)  # Scope verifies the target is a trait.
             if application in resolved:
                 raise AglTypeError(
                     f"Duplicate trait application '{spelling.name}'.", span=spelling.span
                 )
             resolved[application] = None
         return tuple(resolved)
-
-    def selected_builtin_trait(self, type_expr: NameT | AppliedT) -> BuiltinTrait | None:
-        """Return the builtin trait scope selected for *type_expr*'s name, if it selected one."""
-        selection = self._owner_declarations.get(selection_node_id(type_expr))
-        return selection.builtin_trait if isinstance(selection, DeclarationSelection) else None
 
     def _selected_key(self, node_id: int) -> DeclKey | None:
         """Return the declaration scope selected under *node_id*, if any.
@@ -2276,9 +2261,9 @@ class TypeEnvironment:
             Internal: the alias names currently being resolved, outermost first
             (cycle detection).
         type_vars:
-            Set of names that are in scope as rigid type variables.  A
-            ``NameT`` whose name is in this set resolves to a ``TypeVarType``
-            instead of being looked up in the type namespace.
+            Names in scope as rigid type variables. A bare ``NameT`` in this set
+            resolves to a ``TypeVarType`` unless scope selected a declaration
+            (for example, in a constraint entry).
         """
         from agnette.agl.syntax.types import (
             AppliedT,
@@ -2342,7 +2327,7 @@ class TypeEnvironment:
                 )
                 if owner_member is not None:
                     return owner_member
-            elif type_expr.name in type_vars:
+            elif type_expr.name in type_vars and type_expr.node_id not in self._owner_declarations:
                 return TypeVarType(type_expr.name)
             return self._resolve_selected_type(
                 selection_node_id(type_expr),

@@ -79,14 +79,9 @@ QName: TypingTypeAlias = tuple[ModuleId, BareAtom]
 
 @dataclass(frozen=True, slots=True)
 class DeclarationSelection:
-    """A spelling selecting the declaration *key* at its full path.
-
-    *builtin_trait* is the host trait a selected ``builtin trait`` declaration
-    is (:func:`~agnette.agl.builtin_traits.builtin_trait_of`).
-    """
+    """A spelling selecting the declaration *key* at its full path."""
 
     key: DeclarationKey
-    builtin_trait: BuiltinTrait | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -577,9 +572,8 @@ class TypeOwner:
     (``Id[Base]`` with ``type Id[T] = T`` stands for ``Base``), or what any
     other generic alias that is a type of its own stands for with its
     arguments there (``P[int]`` with ``type P[T] = Plain`` stands for
-    ``Plain``). ``is_trait`` marks a trait path, whose constructor (none for a ``builtin
-    trait``) builds a trait value, and ``builtin_trait`` the host trait a ``builtin trait``
-    declaration is.
+    ``Plain``). ``is_trait`` marks a trait declaration, ``aliases_trait`` an alias of a trait,
+    and ``builtin_trait`` identifies the host trait, if any.
     """
 
     constructor: ConstructorRef | None
@@ -598,6 +592,7 @@ class TypeOwner:
     is_trait: bool = False
     builtin_trait: BuiltinTrait | None = None
     member_names: tuple[str, ...] = ()
+    aliases_trait: bool = False
 
     @property
     def renames(self) -> bool:

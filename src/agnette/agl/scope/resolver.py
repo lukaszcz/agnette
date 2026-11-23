@@ -1751,16 +1751,25 @@ class _Resolver(ModuleSources):
                 )
             seen.add(tp)
 
-    def _selected_trait(self, node_id: int) -> tuple[QName, TypeOwner] | None:
-        """Return the trait type spelling *node_id* selects with its identity, if any."""
-        selection = self._owner_declarations.get(node_id)
-        return None if selection is None else self._trait_of(selection)
-
-    def _trait_of(self, selection: TypeSelection) -> tuple[QName, TypeOwner] | None:
-        """Return the trait *selection* selects with its identity, if it selects a trait."""
-        qname = self._type_owners.declared_path(selection)
-        owner = None if qname is None else self._type_owners.trait_owner(qname)
-        return None if qname is None or owner is None else (qname, owner)
+    def _selected_trait(self, spelling: NameT | AppliedT) -> tuple[QName, TypeOwner] | None:
+        """The written declaration and arity, with the trait kind it denotes."""
+        selection = self._owner_declarations.get(selection_node_id(spelling))
+        # A projected enum member is a record, never a trait.
+        if not isinstance(selection, DeclarationSelection):
+            return None
+        qname = _key_qname(selection.key)
+        owner = self._type_owners.owner(qname)
+        assert owner is not None  # Type lookup selected a declaration with an owner.
+        if owner.is_trait or owner.aliases_trait:
+            return qname, owner
+        if isinstance(spelling, AppliedT) and owner.alias is not None:
+            projected = self._type_owners.projected_parameter(qname)
+            if projected is not None and projected[0] < len(spelling.args):
+                arg = spelling.args[projected[0]]
+                trait = self._selected_trait(arg) if isinstance(arg, (NameT, AppliedT)) else None
+                if trait is not None:
+                    return qname, replace(owner, builtin_trait=trait[1].builtin_trait)
+        return None
 
     def _validate_trait_application(
         self,
@@ -1779,7 +1788,7 @@ class _Resolver(ModuleSources):
         constrains something open) unless *constrains* is false. *where* names the enclosing
         declaration in messages.
         """
-        named = self._selected_trait(selection_node_id(spelling))
+        named = self._selected_trait(spelling)
         if named is None:
             raise AglScopeError(
                 f"'{spelling.name}' is not a trait (in {where}).", span=spelling.span
@@ -3308,16 +3317,7 @@ class _Resolver(ModuleSources):
             raise found
         selection = None if found is None else found.selection
         if selection is not None:
-            self._owner_declarations[node_id] = self._with_builtin_trait(selection)
-
-    def _with_builtin_trait(self, selection: TypeSelection) -> TypeSelection:
-        """Return *selection*, noting the host trait it selects when it selects a builtin trait."""
-        if not isinstance(selection, DeclarationSelection):
-            return selection
-        trait = self._trait_of(selection)
-        return (
-            selection if trait is None else replace(selection, builtin_trait=trait[1].builtin_trait)
-        )
+            self._owner_declarations[node_id] = selection
 
     def _type_name_target(
         self, spelling: NameT | AppliedT | VariantRef
