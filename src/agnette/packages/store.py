@@ -86,18 +86,21 @@ class PackageStore:
         package_path = self.package_path(name, version)
         return package_path.parent / ".provenance" / f"{package_path.name}.toml"
 
-    def source_manifest_digest_path(self, name: str, version: semver.Version) -> Path:
+    def source_manifest_digest_path(
+        self, name: str, version: semver.Version, *, for_replacement: bool = False
+    ) -> Path:
         """Return the canonical sidecar holding the digest of the source manifest an install used.
 
         It lives beside the provenance sidecar, outside the ``RECORD``-covered
-        payload (whose manifest is rendered, not copied), and records what a
-        later comparison with a package source cannot read back from the tree.
+        payload. For replacement, resolve only its checked parent so renaming
+        the final entry neither rejects nor follows a symlink there.
         """
 
         package_path = self.package_path(name, version)
-        return self._canonical_managed_path(
-            package_path.parent / ".provenance" / f"{package_path.name}.source-manifest"
-        )
+        path = package_path.parent / ".provenance" / f"{package_path.name}.source-manifest"
+        if for_replacement:
+            return self._canonical_managed_path(path.parent) / path.name
+        return self._canonical_managed_path(path)
 
     def shipped_signature_path(self, name: str, version: semver.Version) -> Path:
         """Return the canonical sidecar holding the stat signature of a verified ``std`` install.

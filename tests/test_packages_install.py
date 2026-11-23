@@ -463,8 +463,12 @@ def test_managed_stdlib_refresh_retries_post_commit_cleanup(
 
 
 @pytest.mark.parametrize("failure", ["digest", "activation"])
+@pytest.mark.parametrize("directory_digest", [False, True])
 def test_managed_stdlib_refresh_restores_the_complete_tree_when_commit_fails(
-    prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, failure: str
+    prebuilt_store: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    directory_digest: bool,
 ) -> None:
     source = _stdlib_source()
     home = prebuilt_store(_SHIPPED_STDLIB)
@@ -475,9 +479,17 @@ def test_managed_stdlib_refresh_restores_the_complete_tree_when_commit_fails(
     store = global_store(home=home, env={})
     index = load_activation_index(store)
     digest = store.source_manifest_digest_path("std", index.packages["std"].version)
-    digest.write_text("previous digest", encoding="utf-8")
+    previous = digest
+    if directory_digest:
+        digest.unlink()
+        digest.mkdir()
+        previous = digest / "content"
+    previous.write_text("previous digest", encoding="utf-8")
+    commit_attempted = False
 
     def fail_commit(*_args: object, **_kwargs: object) -> None:
+        nonlocal commit_attempted
+        commit_attempted = True
         raise OSError("commit failed")
 
     target = "_write_source_manifest_digest" if failure == "digest" else "_commit_activation"
@@ -486,8 +498,10 @@ def test_managed_stdlib_refresh_restores_the_complete_tree_when_commit_fails(
     with pytest.raises(PackageInstallError, match="refresh"):
         refresh_managed_stdlib(global_store(home=home, env={}), source)
 
+    assert commit_attempted
     assert core.read_text(encoding="utf-8") == "old complete tree\n"
-    assert digest.read_text(encoding="utf-8") == "previous digest"
+    assert previous.read_text(encoding="utf-8") == "previous digest"
+    assert not tuple(digest.parent.glob(".agm-previous-*"))
     assert load_activation_index(store) == index
     assert verify_record(installed_root)
     assert not tuple(installed_root.parent.glob(".agm-package-*"))
@@ -773,9 +787,64 @@ def test_install_shipped_standard_library_selects_store_copy(tmp_path: Path) -> 
     assert select_stdlib_root(home=home, env={}).root == installed.root
 
 
-@pytest.mark.parametrize("refresh", [False, True])
-def test_stdlib_replacement_rejects_a_fifo_source_digest(
-    prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, refresh: bool
+@pytest.mark.parametrize("kind", ["directory", "fifo", "symlink", "dangling"])
+def test_managed_stdlib_refresh_repairs_a_nonregular_source_digest(
+    prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    home = prebuilt_store(_SHIPPED_STDLIB)
+    store = global_store(home=home, env={})
+    source = _stdlib_source()
+    digest = store.source_manifest_digest_path("std", semver.Version.parse(AGM_VERSION))
+    digest.unlink()
+    outside = home / "outside"
+    if kind != "dangling":
+        outside.write_text("untouched", encoding="utf-8")
+    if kind == "directory":
+        digest.mkdir()
+        (digest / "link").symlink_to(outside)
+    elif kind == "fifo":
+        os.mkfifo(digest)
+    else:
+        digest.symlink_to(outside)
+    read_bytes = Path.read_bytes
+
+    def read_without_opening_sidecar(path: Path) -> bytes:
+        assert path != digest
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_without_opening_sidecar)
+    assert select_stdlib_root(home=home, env={}).root == source
+
+    installed = refresh_managed_stdlib(store, source)
+
+    assert not digest.is_symlink()
+    assert select_stdlib_root(home=home, env={}).root == installed.root
+    assert not tuple(digest.parent.glob(".agm-previous-*"))
+    if kind == "dangling":
+        assert not outside.exists()
+    else:
+        assert outside.read_text(encoding="utf-8") == "untouched"
+
+
+def test_managed_stdlib_refresh_refuses_a_symlinked_digest_parent(
+    prebuilt_store: Callable[..., Path],
+) -> None:
+    home = prebuilt_store(_SHIPPED_STDLIB)
+    store = global_store(home=home, env={})
+    digest = store.source_manifest_digest_path("std", semver.Version.parse(AGM_VERSION))
+    outside = digest.parent.replace(home / "outside")
+    digest.parent.symlink_to(outside, target_is_directory=True)
+    outside_digest = outside / digest.name
+    outside_digest.write_text("untouched", encoding="utf-8")
+
+    with pytest.raises(PackageInstallError):
+        refresh_managed_stdlib(store, _stdlib_source())
+
+    assert outside_digest.read_text(encoding="utf-8") == "untouched"
+
+
+def test_stdlib_reinstall_rejects_a_fifo_source_digest(
+    prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = prebuilt_store(_SHIPPED_STDLIB)
     store = global_store(home=home, env={})
@@ -793,10 +862,7 @@ def test_stdlib_replacement_rejects_a_fifo_source_digest(
 
     monkeypatch.setattr(Path, "read_bytes", read_without_blocking)
     with pytest.raises(PackageInstallError):
-        if refresh:
-            refresh_managed_stdlib(store, _stdlib_source())
-        else:
-            install_directory_with_plan(global_layers(home, {}), _stdlib_source(), reinstall=True)
+        install_directory_with_plan(global_layers(home, {}), _stdlib_source(), reinstall=True)
 
     assert stat.S_ISFIFO(digest.lstat().st_mode)
     assert root.stat().st_ino == inode

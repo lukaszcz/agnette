@@ -370,7 +370,7 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
 
         staging: Path | None = None
         published: tuple[Path, Path | None] | None = None
-        digest_snapshot: dict[Path, bytes | None] | None = None
+        digest_backup: tuple[Path, Path | None] | None = None
         try:
             # Replacement invalidates the cached stamps even if cleanup fails.
             with suppress(OSError, ValueError):
@@ -388,14 +388,14 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
             _resolve_dependencies(package, state)
             _activate_package(installed, state, editable_root=None, shadow=False)
             digest_path = store.source_manifest_digest_path(
-                package.manifest.name, package.manifest.version
+                package.manifest.name, package.manifest.version, for_replacement=True
             )
-            previous_digest = _snapshot_source_manifest_digest(digest_path)
+            digest_backup = digest_path, _quarantine_refresh_digest(digest_path)
             _write_source_manifest_digest(store, package.manifest, manifest_bytes)
-            digest_snapshot = {digest_path: previous_digest}
             _commit_activation(store, state.index)
             published = None
             _cleanup_previous_refreshes(destination.parent)
+            _cleanup_previous_refreshes(digest_path.parent)
             return installed
         except (
             DisciplineError,
@@ -409,9 +409,14 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
                 published_staging, previous = published
                 try:
                     _rollback_managed_refresh(destination, published_staging, previous)
-                    if digest_snapshot is not None:
-                        _restore_package_provenance(digest_snapshot)
-                except (OSError, PackageActivationError) as rollback_exc:
+                    if digest_backup is not None:
+                        digest_path, backup = digest_backup
+                        fs.unlink(digest_path, missing_ok=True)
+                        if backup is not None:
+                            backup.replace(digest_path)
+                            with suppress(OSError):
+                                fs.rmdir(backup.parent)
+                except OSError as rollback_exc:
                     raise PackageInstallError(
                         f"cannot refresh managed std package and restore its previous tree: "
                         f"{rollback_exc}"
@@ -561,6 +566,17 @@ def _uninstall_inactive_version(store: PackageStore, name: str, version: semver.
     except OSError as exc:
         raise PackageInstallError(f"cannot remove package {name!r}: {exc}") from exc
     _finish_uninstall(store, name, tombstone, version=version)
+
+
+def _quarantine_refresh_digest(path: Path) -> Path | None:
+    """Move aside the old digest entry without opening it or following a leaf link."""
+
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    backup_dir = Path(mkdtemp(prefix=".agm-previous-", dir=path.parent))
+    return path.replace(backup_dir / path.name)
 
 
 def _snapshot_source_manifest_digest(path: Path) -> bytes | None:
