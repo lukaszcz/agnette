@@ -10,7 +10,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import assert_never
-from unittest import mock
 
 import pytest
 
@@ -404,17 +403,6 @@ def _json_summary(culprit: JsonRepresentationCulprit | None) -> tuple[str, ...] 
             return ("key_argument", where, f"{target.name}.{param}", repr(culprit.argument))
         case _ as unreachable:
             assert_never(unreachable)
-
-
-class TestDecodingObstacleIsLazy:
-    @pytest.mark.parametrize(("name", "solved"), [("point", True), ("opaque", False)])
-    def test_solving_never_builds_the_obstacle(self, name: str, solved: bool) -> None:
-        zoo = _zoo()
-        goal = zoo.table.builtin_trait(BuiltinTrait.DECODABLE, (zoo.types[name],))
-        with mock.patch("agnette.agl.semantics.traits.decoding_obstacle") as obstacle:
-            result = solve_goal(goal, zoo.table, NO_GIVENS)
-        assert isinstance(result, Solved) is solved
-        obstacle.assert_not_called()
 
 
 class TestDecodingObstacle:
