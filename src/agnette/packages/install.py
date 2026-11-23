@@ -372,11 +372,11 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
         published: tuple[Path, Path | None] | None = None
         digest_snapshot: dict[Path, bytes | None] | None = None
         try:
-            signature_path = store.shipped_signature_path(
-                package.manifest.name, package.manifest.version
-            )
-            # Replacement invalidates the cached stamps even if unlink fails.
-            with suppress(OSError):
+            # Replacement invalidates the cached stamps even if cleanup fails.
+            with suppress(OSError, ValueError):
+                signature_path = store.shipped_signature_path(
+                    package.manifest.name, package.manifest.version
+                )
                 fs.unlink(signature_path, missing_ok=True)
             staging = _stage_directory_package(
                 package.root, package, destination, resolution=resolution

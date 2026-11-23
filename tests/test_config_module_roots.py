@@ -1340,8 +1340,28 @@ class TestShippedSignatureFastPath:
 
         assert _prime(home, monkeypatch) == store_stdlib.resolve()
 
+    def test_a_symlinked_signature_is_ignored(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        installed = install_store_stdlib(store)
+        assert _prime(home, monkeypatch) == installed.resolve()
+        sidecar = store.shipped_signature_path("std", _STD)
+        target = sidecar.rename(tmp_path / "signature")
+        sidecar.symlink_to(target)
+        calls = _count_full_checks(monkeypatch)
+
+        assert select_stdlib_root(home=home, env={}).root == installed.resolve()
+        assert len(calls) == 1
+        assert sidecar.readlink() == target
+
+    @pytest.mark.parametrize("symlink", [False, True])
     def test_the_managed_refresh_repairs_std_with_an_unusable_signature(
-        self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
+        self, tmp_path: Path, install_store_stdlib: Callable[..., Path], symlink: bool
     ) -> None:
         home = tmp_path / "home"
         store = global_store(home=home, env={})
@@ -1349,8 +1369,12 @@ class TestShippedSignatureFastPath:
         shipped = stdlib_locator.shipped_stdlib_root()
         (installed / "src" / "prelude.agl").write_text("corrupt\n", encoding="utf-8")
         sidecar = store.shipped_signature_path("std", _STD)
-        sidecar.mkdir()
-        unrelated = sidecar / "keep"
+        if symlink:
+            unrelated = tmp_path / "keep"
+            sidecar.symlink_to(unrelated)
+        else:
+            sidecar.mkdir()
+            unrelated = sidecar / "keep"
         unrelated.touch()
         assert select_stdlib_root(home=home, env={}).root == shipped
 

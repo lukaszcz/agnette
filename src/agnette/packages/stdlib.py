@@ -228,14 +228,15 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
 
     observed_ns = time.time_ns()
     tree = _shipped_tree_signature(shipped)
+    signature_path: Path | None = None
     try:
         package_path = store.canonical_package_path(STD_PACKAGE_NAME, version)
         parent = package_path.parent
         parent_stamp = _stamp(parent.stat())
         installed_tree = _tree_signature(package_path, installed=True)
         current, newest_ns = _signature_text(store, version, shipped, tree, installed_tree)
-        signature_path = store.shipped_signature_path(STD_PACKAGE_NAME, version)
         try:
+            signature_path = store.shipped_signature_path(STD_PACKAGE_NAME, version)
             fs.regular_file_stat(signature_path)
             if fs.read_text(signature_path) == current:
                 return _stamp(parent.stat()) == parent_stamp
@@ -274,7 +275,11 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     except (OSError, RecordError):
         return False
     newest_ns = max(newest_ns, parent_stamp[1], parent_stamp[2])
-    if fs.is_settled(newest_ns, observed_ns) and not dry_run.enabled():
+    if (
+        signature_path is not None
+        and fs.is_settled(newest_ns, observed_ns)
+        and not dry_run.enabled()
+    ):
         try:
             fs.write_text_atomic(signature_path, current)
         except OSError:
