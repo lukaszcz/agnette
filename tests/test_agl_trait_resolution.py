@@ -17,13 +17,14 @@ from agnette.agl.semantics.traits import (
     Applicability,
     ConstraintSpec,
     GoalFailure,
+    InheritedMemberIndex,
+    InheritedMembers,
     Solved,
     Unsolved,
     entailed_entries,
     fixing_type_vars,
     givens_of,
     goal_may_hold,
-    inherited_members,
     solve_goal,
     supertrait_cycle,
     trait_applicability,
@@ -131,8 +132,31 @@ class TestTraitRegistry:
         _declare(table, "Right", ("Base",))
         top = _declare(table, "Top", ("Left",), ("Right",), ("Base",))
 
-        assert tuple(inherited_members(top, table)) == ((base.handle((TypeVarType("A"),)), member),)
+        assert InheritedMemberIndex(table).of(top) == InheritedMembers(
+            {"show": base.handle((TypeVarType("A"),))}, None
+        )
         assert trait_semantics.find_trait_member(top, "show", table) is GoalFailure.AMBIGUOUS
+
+    def test_the_first_of_several_inherited_member_clashes_is_reported(self) -> None:
+        table = TypeTable()
+        members = tuple(TraitMember(name, next(_NEXT_ID), False) for name in ("f", "g"))
+        base = TraitDef("Base", ENTRY_ID, (), next(_NEXT_ID), ("A",), members=members)
+        table.register_trait(base)
+        top = TraitDef(
+            "Top",
+            ENTRY_ID,
+            (),
+            next(_NEXT_ID),
+            ("A",),
+            supertraits=(base.handle((IntType(),)), base.handle((TextType(),))),
+        )
+        table.register_trait(top)
+
+        assert InheritedMemberIndex(table).of(top).clash == (
+            "f",
+            base.handle((IntType(),)),
+            base.handle((TextType(),)),
+        )
 
     def test_a_trait_is_found_by_declaration_key_and_by_identity(self, table: TypeTable) -> None:
         base = _by_name(table, "Base")

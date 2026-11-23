@@ -247,6 +247,7 @@ from agnette.agl.syntax.nodes import (
     result_positions,
     scope_names,
     static_items,
+    static_trait_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import (
@@ -314,6 +315,7 @@ from agnette.agl.typecheck.references import compute_references
 from agnette.agl.typecheck.trait_members import (
     method_call_signature,
     prepare_module_trait_members,
+    reject_member_name_clashes,
     trait_constructor_signature,
     trait_member_method,
     trait_receiver_method,
@@ -8089,15 +8091,20 @@ def _check_prepared_module(
     owns expression-region close/finalize validation, so this boundary never
     returns provisional inference state.
 
-    ``prepare_headers`` runs type-table and function-header preparation. The
-    program driver disables it and validates shared tables once at its graph
-    boundary instead of separately for each module.
+    ``prepare_headers`` runs type-table and function-header preparation and
+    trait-member clash rejection. The program driver disables it, rejecting
+    clashes and validating shared tables once at its graph boundary instead of
+    separately for each module.
     """
     if prepare_headers:
         prepare_module_headers(
             resolved,
             env=env,
             module_id=module_id,
+        )
+        reject_member_name_clashes(
+            ((module_id, trait) for trait in static_trait_items(resolved.program.body.items)),
+            env.type_table,
         )
     if infer_candidates:
         inferred_records = infer_module_component_candidates(

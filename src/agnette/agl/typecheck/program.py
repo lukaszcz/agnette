@@ -855,10 +855,15 @@ def _build_program_func_sig_table(
         for trait in static_trait_items(program.body.items):
             register_trait_members(env, mid, rmod.resolved.attributes, trait, result)
 
-    for mid, rmod in resolved.modules.items():
-        if cached_modules is None or mid not in cached_modules:
-            for trait in static_trait_items(rmod.resolved.program.body.items):
-                reject_member_name_clashes(mid, trait, type_table)
+    reject_member_name_clashes(
+        (
+            (mid, trait)
+            for mid, rmod in resolved.modules.items()
+            if cached_modules is None or mid not in cached_modules
+            for trait in static_trait_items(rmod.resolved.program.body.items)
+        ),
+        type_table,
+    )
     return result
 
 

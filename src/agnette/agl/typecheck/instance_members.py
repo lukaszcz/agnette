@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from agnette.agl.semantics.traits import inherited_members
+from agnette.agl.semantics.traits import InheritedMemberIndex
 from agnette.agl.semantics.type_table import (
     InstanceDef,
     TraitDef,
@@ -73,7 +73,7 @@ def _extra_member_message(
     env: TypeEnvironment, trait: TraitDef, instance: InstanceDef, node: FuncDef
 ) -> str:
     """Describe why *node* is no member the instance of *trait* may define."""
-    if any(member.name == node.name for _, member in inherited_members(trait, env.type_table)):
+    if node.name in InheritedMemberIndex(env.type_table).of(trait).declaring:
         return (
             f"'{node.name}' is a member of a supertrait of '{qualified_decl_name(trait)}'; "
             f"'{instance.display_name}' defines only the members of its own trait."

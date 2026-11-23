@@ -80,6 +80,8 @@ __all__ = [
     "GoalFailure",
     "Given",
     "Givens",
+    "InheritedMemberIndex",
+    "InheritedMembers",
     "InstanceUse",
     "Solved",
     "SuperStep",
@@ -89,7 +91,6 @@ __all__ = [
     "find_trait_member",
     "givens_of",
     "goal_may_hold",
-    "inherited_members",
     "owning_enum_widenings",
     "solve_goal",
     "supertrait_cycle",
@@ -775,35 +776,73 @@ def fixing_type_vars(goal: TraitType, table: TypeTable, givens: Givens) -> tuple
     return lacking if isinstance(solve_goal(goal, table, extended), Solved) else ()
 
 
-def inherited_members(trait: TraitDef, table: TypeTable) -> Iterator[tuple[TraitType, TraitMember]]:
-    """Yield inherited members with their declaring applications over *trait*'s parameters.
+@dataclass(frozen=True, slots=True)
+class InheritedMembers:
+    """The applications declaring a trait's inherited members, over the trait's parameters.
 
-    Walk depth first so callers can stop at a match or clash without expanding each level.
-    A member reached along several paths at one application appears once; two
-    applications of one trait (``Base[A]`` and ``Base[array[A]]``) supply distinct members.
+    ``declaring`` maps each member name to its first declarer in depth-first supertrait
+    order. ``clash`` names a member two distinct applications declare -- two supertraits,
+    or two applications of one (``Base[A]`` and ``Base[array[A]]``) -- with both; one
+    application reached along several paths is no clash.
     """
-    definitions = table.traits_by_id()
-    subtraits = _subtraits_index((trait.decl_node_id,), definitions)
-    relevant = _reachable_subtraits(
-        (decl_id for decl_id in subtraits if definitions[decl_id].members), subtraits
-    )
 
-    start = trait.generic_handle()
-    pool = TypePool()
-    seen: set[tuple[DeclId, tuple[InternedTypeId, ...]]] = set()
-    pending = list(reversed(_supertraits(start, table, relevant)))
-    while pending:
-        application = pending.pop()
-        key = (
-            application.decl_id,
-            tuple(pool.identity(pool.intern(arg)) for arg in application.type_args),
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        for member in definitions[application.decl_id].members:
-            yield application, member
-        pending.extend(reversed(_supertraits(application, table, relevant)))
+    declaring: Mapping[str, TraitType]
+    clash: tuple[str, TraitType, TraitType] | None
+
+
+class InheritedMemberIndex:
+    """Memoized :class:`InheritedMembers` of one table's traits.
+
+    A trait instantiates its direct supertraits' entries instead of walking its supertrait
+    closure, so indexing every trait costs supertrait edges times member names.
+    """
+
+    def __init__(self, table: TypeTable) -> None:
+        self._table = table
+        self._definitions = table.traits_by_id()
+        self._pool = TypePool()
+        self._memo: dict[DeclId, InheritedMembers] = {}
+
+    def of(self, trait: TraitDef) -> InheritedMembers:
+        """Return *trait*'s entry, indexing its supertraits first (they form no cycle)."""
+        pending = [trait.decl_node_id]
+        while pending:
+            decl_id = pending[-1]
+            if decl_id in self._memo:
+                pending.pop()
+                continue
+            definition = self._definitions[decl_id]
+            missing = [s.decl_id for s in definition.supertraits if s.decl_id not in self._memo]
+            if missing:
+                pending.extend(missing)
+                continue
+            self._memo[decl_id] = self._collect(definition)
+            pending.pop()
+        return self._memo[trait.decl_node_id]
+
+    def _collect(self, trait: TraitDef) -> InheritedMembers:
+        declaring: dict[str, TraitType] = {}
+        keys: dict[str, tuple[DeclId, tuple[InternedTypeId, ...]]] = {}
+        clash: tuple[str, TraitType, TraitType] | None = None
+        for supertrait in _supertraits(trait.generic_handle(), self._table):
+            definition = self._definitions[supertrait.decl_id]
+            arguments = dict(zip(definition.type_params, supertrait.type_args, strict=True))
+            supplied = [(member.name, supertrait) for member in definition.members]
+            supplied.extend(
+                (name, substitute(application, arguments))
+                for name, application in self._memo[supertrait.decl_id].declaring.items()
+            )
+            for name, application in supplied:
+                key = (
+                    application.decl_id,
+                    tuple(self._pool.identity(self._pool.intern(a)) for a in application.type_args),
+                )
+                earlier = keys.setdefault(name, key)
+                if earlier == key:
+                    declaring.setdefault(name, application)
+                elif clash is None:
+                    clash = (name, declaring[name], application)
+        return InheritedMembers(declaring, clash)
 
 
 def find_trait_member(

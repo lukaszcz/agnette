@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.modules.ids import ModuleId
-from agnette.agl.semantics.traits import ConstraintSpec, inherited_members
+from agnette.agl.semantics.traits import ConstraintSpec, InheritedMemberIndex
 from agnette.agl.semantics.type_table import (
     MethodDef,
     SuperStep,
@@ -91,46 +92,46 @@ def register_trait_members(
     env.register_trait(replace(shell, members=tuple(members)))
 
 
-def reject_member_name_clashes(mid: ModuleId, trait: TraitDeclaration, table: TypeTable) -> None:
-    """Reject a trait whose members share a name along its supertraits.
+def reject_member_name_clashes(
+    traits: Iterable[tuple[ModuleId, TraitDeclaration]], table: TypeTable
+) -> None:
+    """Reject a trait of *traits* whose members share a name along its supertraits.
 
     That is a member a supertrait declares again, or two distinct members of that name
     inherited from different supertraits or from two applications of one supertrait; one
     member reached along several paths at one application is fine.
     """
-    shell = table.trait_named((mid, scope_names(trait.scope_path), trait.name))
-    assert shell is not None
-    declaring: dict[str, TraitType] = {}
-    for application, member in inherited_members(shell, table):
-        earlier = declaring.setdefault(member.name, application)
-        if earlier != application:
+    index = InheritedMemberIndex(table)
+    for mid, trait in traits:
+        shell = table.trait_named((mid, scope_names(trait.scope_path), trait.name))
+        assert shell is not None
+        inherited = index.of(shell)
+        if inherited.clash is not None:
+            name, earlier, application = inherited.clash
             raise AglTypeError(
-                f"Trait '{qualified_decl_name(shell)}' inherits member '{member.name}' from both "
+                f"Trait '{qualified_decl_name(shell)}' inherits member '{name}' from both "
                 f"'{earlier!r}' and '{application!r}'.",
                 span=trait.span,
             )
-    for node in trait.members:
-        if node.name in declaring:
-            raise AglTypeError(
-                f"Member '{node.name}' of trait '{qualified_decl_name(shell)}' is already declared "
-                f"by its supertrait '{declaring[node.name]!r}'.",
-                span=node.span,
-            )
+        for node in trait.members:
+            if node.name in inherited.declaring:
+                raise AglTypeError(
+                    f"Member '{node.name}' of trait '{qualified_decl_name(shell)}' is already "
+                    f"declared by its supertrait '{inherited.declaring[node.name]!r}'.",
+                    span=node.span,
+                )
 
 
 def prepare_module_trait_members(
     env: TypeEnvironment, mid: ModuleId, resolved: ModuleResolution
 ) -> None:
-    """Resolve every trait member of one module into *env*, for a module checked alone."""
+    """Resolve every trait member of one module into *env*."""
     records: dict[int, FunctionSignatureRecord] = {}
-    traits = tuple(static_trait_items(resolved.program.body.items))
-    for trait in traits:
+    for trait in static_trait_items(resolved.program.body.items):
         register_trait_members(env, mid, resolved.attributes, trait, records)
     for node_id, record in records.items():
         env.register_function_signature_by_node_id(node_id, record.signature)
         env.set_binding_type(node_id, record.function_type)
-    for trait in traits:
-        reject_member_name_clashes(mid, trait, env.type_table)
 
 
 def trait_constructor_signature(

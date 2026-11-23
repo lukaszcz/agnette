@@ -969,15 +969,25 @@ def substitute(t: Type, subst: Mapping[str, Type]) -> Type:
     """Capture-free substitution of rigid ``TypeVarType`` names only.
 
     Only a type variable is replaced wholesale, so a function stays a function,
-    a record a record and a trait application a trait application.
+    a record a record and a trait application a trait application. A subterm
+    shared in *t* is rewritten once and stays shared in the result.
     """
+    rewritten: dict[int, Type] = {}
 
     def replace_rigid(node: Type) -> Type:
         if isinstance(node, TypeVarType):
             return subst.get(node.name, node)
-        return node
+        children = type_children(node)
+        if not children:
+            return node
+        known = rewritten.get(id(node))
+        if known is None:
+            known = rewritten[id(node)] = replace_type_children(
+                node, tuple(replace_rigid(child) for child in children)
+            )
+        return known
 
-    return transform_type(t, replace_rigid)
+    return replace_rigid(t)
 
 
 def contains_type_var(t: Type) -> bool:

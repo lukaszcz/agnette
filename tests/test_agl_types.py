@@ -1322,6 +1322,15 @@ class TestHelpers:
     def test_substitute_primitive_unchanged(self) -> None:
         assert substitute(IntType(), {"T": TextType()}) == IntType()
 
+    def test_substitute_keeps_shared_subterms_shared(self) -> None:
+        # Unfolding the 2**200-node tree this graph spells would never finish.
+        shared: Type = TypeVarType("T")
+        for _ in range(200):
+            shared = DictType(shared, shared)
+        result = substitute(shared, {"T": IntType()})
+        assert isinstance(result, DictType)
+        assert result.key is result.value
+
     def test_contains_type_var_true(self) -> None:
         assert contains_type_var(ArrayType(TypeVarType("T"))) is True
 
