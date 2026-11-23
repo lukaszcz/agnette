@@ -14522,6 +14522,24 @@ class TestBuiltinCallInGenericSlot:
         assert r.node_types[array.node_id] == ArrayType(elem=IntType())
         assert decodable_targets(r)[_sole_evidence_node_id(r)] == IntType()
 
+    @pytest.mark.parametrize(
+        "expr",
+        (
+            "n == (return same(1, n) == 0)",
+            "n != (return same(1, n) == 0)",
+            "n == (return false) or same(1, n) == 0",
+        ),
+    )
+    def test_equality_with_return_leaves_exec_open_for_constraints(self, expr: str) -> None:
+        r = resolve_and_check_repl_entry(
+            "def id[A](x: A) -> A = x\n"
+            "def same[A](x: A, y: A) -> A = x\n"
+            'def f() -> bool = case id(exec "echo 1") of\n'
+            f"  | _ as n => {expr}\n"
+            "f()"
+        )
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == IntType()
+
     def test_catch_all_case_uses_exec_default_without_context(self) -> None:
         r = resolve_and_check_repl_entry(
             'def id[A](x: A) -> A = x\ncase id(exec "echo hi") of | _ as n => n'

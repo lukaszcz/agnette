@@ -5448,8 +5448,13 @@ class _Checker:
         )
 
     def _check_binary_op(self, node: BinaryOp) -> Type:
-        left_type = self._check_operand(node.left)
-        right_type = self._check_operand(node.right)
+        if node.op in (BinOp.EQ, BinOp.NEQ):
+            # Check both before settling: the right may constrain the left or diverge.
+            left_type = self._check_expr(node.left, expected=None)
+            right_type = self._check_expr(node.right, expected=None)
+        else:
+            left_type = self._check_operand(node.left)
+            right_type = self._check_operand(node.right)
         try:
             result = self._check_binary_operands(
                 node.op,
@@ -5635,6 +5640,8 @@ class _Checker:
         left_type, right_type = operands
         if isinstance(left_type, BottomType) or isinstance(right_type, BottomType):
             return BoolType()
+        left_type = self._known_operand_type(left_type)
+        right_type = self._known_operand_type(right_type)
         if not comparable_shape(left_type, right_type, self._env.type_table):
             raise AglTypeError(
                 f"Equality operands must have the same type; "
@@ -5643,7 +5650,7 @@ class _Checker:
             )
         self._require_builtin_trait(
             BuiltinTrait.EQ,
-            operands,
+            (left_type, right_type),
             node_id=node_id,
             span=span,
             subject=f"'{op.symbol}'",
