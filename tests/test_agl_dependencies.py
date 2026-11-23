@@ -90,6 +90,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
             (
                 "agnette.agl.artifact_cache",
                 "agnette.agl.artifact_serialization",
+                "agnette.agl.diagnostics",
                 "agnette.agl.ir",
                 "agnette.agl.lower",
                 "agnette.agl.matchcompile",

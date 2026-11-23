@@ -31,7 +31,7 @@ from agnette.agl.eval.ir_interpreter import (
 )
 from agnette.agl.ir.nodes import UseDefault
 from agnette.agl.ir.static_keys import FunctionParamKey
-from agnette.agl.recursion import NestingTooDeepError, frontend_recursion_boundary
+from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.engine_config import EngineSettings, engine_setting_params
 from agnette.agl.runtime.types import (
@@ -1529,7 +1529,7 @@ class PipelineDriver:
             try:
                 with frontend_recursion_boundary():
                     executable = lower_program(compiled)
-            except (NestingTooDeepError, ResourceError) as exc:
+            except (AglError, ResourceError) as exc:
                 diagnostic = diagnostic_from_span(str(exc), exc.span)
                 return (
                     RunResult(

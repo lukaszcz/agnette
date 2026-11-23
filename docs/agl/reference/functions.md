@@ -699,10 +699,10 @@ or built-in) evaluates the receiver of a dot call, then the evidence of a
 whatever the order of the parameters they bind to: named arguments are evaluated where
 they are written. The defaults of omitted parameters, including the ambient settings a
 built-in reads (such as `exec`'s environment), are evaluated afterwards, in parameter
-order. The evidence, implicit or explicit, is built in full before any
-argument, so evidence that cannot be built raises first; a trait constructor builds that
-of a polymorphic member where the member is written. An argument that raises stops the
-call before any later argument or default is evaluated.
+order. Evidence is built before any argument. A trait constructor builds the evidence
+of a polymorphic member where the member is written, except for [deferred entries](traits.md#polymorphic-members).
+An argument that raises stops the call before any later argument or default is
+evaluated.
 
 ```agl
 def show(label: text, n: int) -> int =

@@ -1,10 +1,14 @@
-"""Explicit evidence on a trait-value member with constraints of its own: `f.fmt::{sb}(…)`."""
+"""Explicit evidence in calls and implementations of constrained trait-value members."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 
 from agnette.agl.typecheck.env import AglTypeError
+from tests._agl_helpers import repl_session_with_root
+from tests.agl.ir_harness import evaluate_ir_output, lower_ir, run_inline_ir
 from tests.agl.module_graph import resolve_and_check_entry
 
 _TRAITS = """\
@@ -42,3 +46,85 @@ def test_a_member_value_call_takes_only_the_members_own_entries(
 def test_the_receiver_is_not_an_entry_of_the_member(receiver: str) -> None:
     with pytest.raises(AglTypeError):
         resolve_and_check_entry(_use(receiver, f"{receiver}, sb"))
+
+
+_RUN = """\
+trait Input[A]
+  def read(x: A) -> int
+
+trait Run[A]
+  def run{Input[A]}(x: A) -> int
+
+def passthrough[A]{given: Input[A]}() -> Input[A] = given
+def read-with[A]{Input[A]}(x: A) -> int = read(x)
+def fallback() -> Run[int] = Run(run = fn(x) => 40)
+def by-value() -> Input[int] = Input(read = fn(x: int) => x)
+
+"""
+
+
+_BUILD_DEFERRED = """\
+def build(skip: bool) -> Run[int] =
+  Run::[int](run = read-with::{if skip => return fallback() else => passthrough::[int]()})
+"""
+
+
+def test_deferred_evidence_cannot_return_from_the_constructor_caller() -> None:
+    source = _RUN + _BUILD_DEFERRED + "\nprint(build(true).run::{by-value()}(3) + 2)\n"
+    result, output = run_inline_ir(source)
+    assert not result.ok and result.error is None
+    assert result.diagnostics and not output
+
+
+def test_repl_rejects_return_from_deferred_evidence(tmp_path: Path) -> None:
+    session = repl_session_with_root(tmp_path)
+    assert session.eval_entry(_RUN).ok
+    failed = session.eval_entry(_BUILD_DEFERRED)
+    assert isinstance(failed.failure, AglTypeError)
+    assert session.eval_entry("def build() -> Run[int] = fallback()").ok
+
+
+@pytest.mark.parametrize("exit_keyword", ["break", "continue"])
+def test_deferred_evidence_cannot_exit_an_enclosing_loop(exit_keyword: str) -> None:
+    source = (
+        _RUN
+        + f"""\
+def build(skip: bool) -> Run[int] =
+  for n in [1] do
+    let r = Run::[int](run = read-with::{{if skip => {exit_keyword} else => passthrough::[int]()}})
+  fallback()
+"""
+    )
+    with pytest.raises(AglTypeError):
+        lower_ir(source)
+
+
+def test_eager_evidence_can_return_from_the_constructor_caller() -> None:
+    source = (
+        _RUN
+        + """\
+def build(skip: bool) -> Run[int] =
+  Run(run = read-with::{if skip => return fallback() else => by-value()})
+
+print(build(true).run::{by-value()}(3) + 2)
+print(build(false).run::{by-value()}(3) + 2)
+"""
+    )
+    assert evaluate_ir_output(source) == "42\n5\n"
+
+
+def test_deferred_evidence_keeps_local_loop_and_lambda_exits() -> None:
+    source = (
+        _RUN
+        + """\
+def build() -> Run[int] =
+  Run::[int](run = read-with::{(
+    for n in [1, 2] do if n == 1 => continue; break done;
+    let evidence = passthrough::[int]();
+    Input(read = fn(x: int) => (return evidence.read(x)))
+  )})
+
+print(build().run::{by-value()}(3) + 2)
+"""
+    )
+    assert evaluate_ir_output(source) == "5\n"

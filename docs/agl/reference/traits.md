@@ -344,18 +344,18 @@ def by-lambda() -> Reader[int] = Reader(read = fn(owner, source) => parse(source
 ```
 
 The argument for a member with its own type parameters or constraints is checked
-against the member's declared scheme: its type parameters are rigid, so the
-argument must work for every type, and its constraints are givens, so the argument
-may use them. It must be a lambda or a reference to a declared or built-in function
-(`put = print`), which may be applied to type arguments or evidence (`dump-as::[int]`),
-not an arbitrary expression. The member then takes its own evidence at each call, supplied by the
-caller as for any constraint (`r.read::[int](0, "41")`), and the argument reads
-it there. Its type parameters cannot appear in the trait's own arguments, and are
-not in scope inside the argument expression: annotate its parameters with other
-types, or leave them unannotated. A
-constructor with such a member is not a function value (`Reader::[int]`, or the
-bare name where a function is expected), and the member cannot be given or left to a
-partial application (`Reader(read = ?)`).
+against the member's scheme: its type parameters are rigid and its constraints are
+givens. It must be a lambda or a declared or built-in function reference (`put = print`),
+optionally applied to type arguments or evidence (`dump-as::[int]`). The member's
+type parameters cannot appear in the trait's own arguments and are not in scope
+inside the argument expression: use other types in annotations or leave them off.
+A constructor with such a member is not a function value (`Reader::[int]`), and
+the member cannot be given or left to a partial application (`Reader(read = ?)`).
+
+The caller supplies the member's own evidence at each call (`r.read::[int](0, "41")`).
+A function reference's explicit evidence is evaluated at construction, except for
+entries that read the member's own evidence. Those entries run at each member call
+and cannot `return`, `break`, or `continue` to a target outside the entry.
 
 A trait value is an opaque handle: it renders as `<Show>` wherever it occurs,
 type arguments erased, `copy` and `shallow-copy` return it as is, and it has no

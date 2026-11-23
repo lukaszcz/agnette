@@ -664,7 +664,7 @@ class EntryPipeline:
             exception_value_to_run_error,
             host_failure_diagnostic,
         )
-        from agnette.agl.recursion import NestingTooDeepError, frontend_recursion_boundary
+        from agnette.agl.recursion import frontend_recursion_boundary
         from agnette.agl.runtime.request import AgentCancelled
         from agnette.agl.runtime.trace import TraceStore
         from agnette.agl.semantics.exceptions import AglRaise
@@ -698,7 +698,7 @@ class EntryPipeline:
                     image=self._ctx._link_image,
                     source_text=text,
                 )
-        except NestingTooDeepError as exc:
+        except AglError as exc:
             self._ctx._link_image.restore_state(link_snapshot)
             return self._ctx._fail_static(exc, warnings)
         except ResourceError as exc:

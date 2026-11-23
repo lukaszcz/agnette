@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import assert_never, cast
 
+from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.ir.builtin_nominals import (
     NO_BUILTIN_DECLARATIONS,
     BuiltinNominals,
@@ -480,11 +481,12 @@ class _SharedInstance:
 
 @dataclass
 class _FreeUses:
-    """What a function uses from outside itself: capturable bindings by declaration id, and the
-    constraint entries whose evidence its occurrences read."""
+    """An expression's free bindings, evidence reads and exits targeting enclosing code."""
 
     bindings: dict[int, BindingRef] = field(default_factory=dict)
     evidence: set[int] = field(default_factory=set)
+    return_exit: Return | None = None
+    loop_exit: Break | Continue | None = None
 
 
 @dataclass
@@ -902,7 +904,7 @@ class _Lowerer:
         terms = self._checked.evidence.get(node_id, ())
         symbols = tuple(
             None
-            if deferred and self._term_reads(term, deferred)
+            if deferred and self._term_is_deferred(term, deferred)
             else self._alloc_synthetic_sym(mutable=False)
             for term in terms
         )
@@ -928,15 +930,23 @@ class _Lowerer:
         finally:
             del self._lowered_evidence_irs[node_id]
 
-    def _expr_reads(self, expr: Expr, entries: frozenset[int]) -> bool:
-        """Whether evaluating *expr* reads one of the constraint-block *entries*."""
-        return not entries.isdisjoint(self._free_bindings(expr, (), expr.node_id).evidence)
-
-    def _term_reads(self, term: EvidenceTerm, entries: frozenset[int]) -> bool:
-        """Whether evaluating *term* reads one of the constraint-block *entries*."""
-        if isinstance(term, ExplicitEv):
-            return self._expr_reads(self._explicit_entries[term.entry], entries)
-        return not entries.isdisjoint(given_entries((term,)))
+    def _term_is_deferred(self, term: EvidenceTerm, entries: frozenset[int]) -> bool:
+        """Defer terms that read *entries*, without moving exits across a closure boundary."""
+        if not isinstance(term, ExplicitEv):
+            return not entries.isdisjoint(given_entries((term,)))
+        expr = self._explicit_entries[term.entry]
+        uses = self._free_bindings(expr, (), expr.node_id)
+        if entries.isdisjoint(uses.evidence):
+            return False
+        exit_node = uses.return_exit or uses.loop_exit
+        if exit_node is not None:
+            keyword = type(exit_node).__name__.lower()
+            raise AglTypeError(
+                f"'{keyword}' cannot exit an enclosing function or loop from evidence "
+                "that depends on a trait member's own evidence.",
+                span=exit_node.span,
+            )
+        return True
 
     def _closure_over_evidence(
         self,
@@ -1332,7 +1342,7 @@ class _Lowerer:
         A shared monotonically-growing ``local_ids`` set is safe: a reference can
         only resolve to a binder already in scope (declared earlier), so out-of-scope
         leakage into sibling branches can never produce a false local/false capture.
-        Each scanned node's evidence entries are recorded alongside.
+        Also records evidence reads and control exits targeting outside the scanned expression.
         """
         captured.evidence.update(given_entries(self._checked.evidence.get(node.node_id, ())))
         match node:
@@ -1391,11 +1401,14 @@ class _Lowerer:
                     self._scan_captures(node.bound, local_ids, captured)
                 if node.for_var is not None:
                     local_ids.add(node.node_id)
+                # Only the guards and body are inside the loop's exit boundary.
+                outer_exit = captured.loop_exit
                 if node.while_cond is not None:
                     self._scan_captures(node.while_cond, local_ids, captured)
                 self._scan_captures(node.body, local_ids, captured)
                 if node.until_cond is not None:
                     self._scan_captures(node.until_cond, local_ids, captured)
+                captured.loop_exit = outer_exit
             case BinaryOp():
                 self._scan_captures(node.left, local_ids, captured)
                 self._scan_captures(node.right, local_ids, captured)
@@ -1438,12 +1451,13 @@ class _Lowerer:
                 if node.exc is not None:
                     self._scan_captures(node.exc, local_ids, captured)
             case Return():
+                captured.return_exit = node
                 if node.value is not None:
                     self._scan_captures(node.value, local_ids, captured)
+            case Break() | Continue():
+                captured.loop_exit = node
             case (
-                Break()
-                | Continue()
-                | OperatorRef()
+                OperatorRef()
                 # Declarations bind no values, so they capture nothing.
                 | FuncDef()
                 | RecordDef()
@@ -4053,7 +4067,7 @@ class _Lowerer:
             return False
         deferred = frozenset(self._member_own_evidence(arg, scheme).entries)
         return any(
-            self._is_observable(term) and not self._term_reads(term, deferred)
+            self._is_observable(term) and not self._term_is_deferred(term, deferred)
             for term in self._checked.evidence.get(core.node_id, ())
         )
 
