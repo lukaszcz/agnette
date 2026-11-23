@@ -9,6 +9,7 @@ from agnette.agl import PipelineDriver
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
 from agnette.agl.modules.roots import RootSet
+from agnette.agl.runtime.request import AgentResponse
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import (
     BUILTIN_CALL_NAMES,
@@ -30,6 +31,7 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
 )
+from agnette.agl.semantics.values import BoolValue, IntValue
 from agnette.agl.typecheck.checker import (
     _builtin_function_signature,
     _builtin_function_signature_alternates,
@@ -40,12 +42,8 @@ from agnette.agl.typecheck.program import check_program
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import agl_roots, run_inline_code
 from tests._process_helpers import FakeShell
-from tests.agl.module_graph import (
-    decodable_targets,
-    load_graph,
-    resolve_and_check_inline_entry,
-    resolve_inline_entry,
-)
+from tests.agl.ir_harness import completed_bindings, run_inline_ir
+from tests.agl.module_graph import load_graph, resolve_and_check_inline_entry, resolve_inline_entry
 
 _ROOTS = agl_roots()
 _STD_DIR = Path(__file__).resolve().parents[1] / "packages" / "stdlib" / "src"
@@ -249,6 +247,7 @@ def test_option_absent_from_the_resolved_declaration_is_rejected(source: str) ->
         _check(source)
 
 
+_FENCED_JSON = "```json\n7\n```"
 _OMITTED_AND_DEFAULT_OPTIONS = [
     ('ask("p")', 'ask("p", format = "", strict-json = false)'),
     ('ask-request("p")', 'ask-request("p", format = "", strict-json = false)'),
@@ -270,11 +269,23 @@ _OMITTED_AND_DEFAULT_OPTIONS = [
 
 @pytest.mark.parametrize(("omitted", "defaulted"), _OMITTED_AND_DEFAULT_OPTIONS)
 def test_passing_a_declared_default_option_equals_omitting_it(omitted: str, defaulted: str) -> None:
-    def specs(call: str) -> list[object]:
-        checked = resolve_and_check_inline_entry(f"let r = {call}\n()\n")
-        return list(decodable_targets(checked).values())
+    is_exec = omitted.startswith("exec")
+    shell = FakeShell([{"command": "true", "stdout": _FENCED_JSON}] * (2 if is_exec else 0))
+    agent = unittest.mock.Mock(return_value=AgentResponse(content=_FENCED_JSON))
+    with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=shell):
+        bindings = completed_bindings(
+            run_inline_ir(
+                f"let omitted = {omitted}\nlet defaulted = {defaulted}\n", agent_dispatcher=agent
+            )
+        )
 
-    assert specs(defaulted) == specs(omitted)
+    assert bindings["defaulted"] == bindings["omitted"]
+    shell.assert_complete()
+    if is_exec or "ask-request" in omitted:
+        agent.assert_not_called()
+    else:
+        assert agent.call_count == 2
+        assert agent.call_args_list[0] == agent.call_args_list[1]
 
 
 @pytest.mark.parametrize(
@@ -292,20 +303,33 @@ def test_non_default_parse_options_stay_strict(source: str) -> None:
         _check(source)
 
 
-def test_exec_with_default_parse_options_runs_like_exec_without_them(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    shell = FakeShell([{"command": "echo 7", "stdout": "7\n"}])
-    with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=shell):
-        result = run_inline_code(
-            PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
-            'let n: int = exec("echo 7", format = "", strict-json = false)\nprint(n)\n',
-        )
+@pytest.mark.parametrize("callee", ["ask", "exec"])
+def test_parse_options_reach_runtime(callee: str) -> None:
+    shell_calls = [{"command": "echo 7", "stdout": _FENCED_JSON}] if callee == "exec" else []
+    shell = FakeShell(shell_calls)
+    agent = unittest.mock.Mock(return_value=AgentResponse(content=_FENCED_JSON))
+    # A computed mismatch is checked at runtime; fenced JSON needs the lenient override.
+    source = f"""\
+import std/config
 
-    assert list(result.diagnostics) == [], " | ".join(d.message for d in result.diagnostics)
-    assert result.error is None
+let codec = "text"
+let rejected =
+  try
+    let n: int = {callee}("echo 7", format = codec)
+    false
+  catch RangeError =>
+    true
+
+std/config::strict-json := true
+let parsed: int = {callee}("echo 7", format = "", strict-json = false)
+"""
+    with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=shell):
+        bindings = completed_bindings(run_inline_ir(source, agent_dispatcher=agent))
+
+    assert bindings["rejected"] == BoolValue(True)
+    assert bindings["parsed"] == IntValue(7)
     shell.assert_complete()
-    assert capsys.readouterr().out == "7\n"
+    assert agent.call_count == (0 if shell_calls else 1)
 
 
 @pytest.mark.parametrize(
