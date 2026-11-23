@@ -122,7 +122,6 @@ from agnette.agl.semantics.types import (
     is_scalar_json_shaped,
     iter_type,
     match_nominal_owner_template,
-    match_type_template,
     replace_type_children,
     spell_bounded,
     spell_nominal,
@@ -130,6 +129,7 @@ from agnette.agl.semantics.types import (
     standard_optional_type,
     substitute,
     type_children,
+    types_can_unify,
 )
 from agnette.agl.semantics.values import BoolValue, RecordValue, TextValue, Value
 from agnette.agl.zones import ParamZone
@@ -317,30 +317,14 @@ class InstanceDef:
         return (self.module_id, self.scope_path, self.name)
 
 
-def method_receiver_match(method: MethodDef, owner: Type) -> TypeTemplateMatch | None:
-    """Match a built-in method's receiver template against a concrete *owner*, for SELECTION.
+def method_receiver_applies(method: MethodDef, owner: Type) -> bool:
+    """Test whether a built-in method's receiver template can match *owner*.
 
-    Only the method's own receiver-prefix type parameters
-    (``method.type_params[:method.receiver_type_param_arity]``) are free in
-    the receiver template: a concrete ``dict[text, V]`` receiver (no free key
-    parameter) matches only a text-keyed dict, while a bare ``dict[K, V]``
-    receiver matches any dict, binding both ``K`` and ``V``. Used by
-    :meth:`TypeTable.method_candidates` to decide candidacy; an owner
-    position still uninferred (e.g. an empty ``{}`` literal's key/value) is
-    treated as a wildcard (``wildcard_inference_vars``) so a candidate is not
-    ruled out before inference has run. Specialization
-    (``typecheck.checker._Checker._bound_method_type``) does NOT reuse this
-    match's bindings — it re-derives them through real unification, since a
-    wildcard match carries no real binding.
+    Only receiver-prefix parameters and unsolved inference variables are flexible.
+    Selection does not bind them; specialization does so in the checker.
     """
     receiver_type_params = method.type_params[: method.receiver_type_param_arity]
-    return match_type_template(
-        method.signature.params[0],
-        owner,
-        receiver_type_params,
-        require_all_bound=False,
-        wildcard_inference_vars=True,
-    )
+    return types_can_unify(method.signature.params[0], owner, left_params=receiver_type_params)
 
 
 class DataProperty(enum.Enum):
@@ -1528,9 +1512,7 @@ class TypeTable:
             level = self._builtin_methods.get(constructor, {}).get(name, {})
             candidates = self._method_level(level)
             return tuple(
-                candidate
-                for candidate in candidates
-                if method_receiver_match(candidate, owner) is not None
+                candidate for candidate in candidates if method_receiver_applies(candidate, owner)
             )
         if not isinstance(owner, (RecordType, EnumType, ExceptionType)):
             return ()

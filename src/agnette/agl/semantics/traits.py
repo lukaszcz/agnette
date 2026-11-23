@@ -66,6 +66,7 @@ from agnette.agl.semantics.types import (
     free_type_vars,
     match_type_template,
     substitute,
+    types_can_unify,
 )
 from agnette.agl.semantics.wire import WireObstacle
 from agnette.util.graph import is_cycle, reachable_from, sccs
@@ -648,13 +649,13 @@ def trait_applicability(
     A builtin trait applies when its goal is solved, or possibly when its structure
     or a given could satisfy it once the receiver's unknowns are fixed. A user trait
     applies when a given, supertrait closure included, or a visible instance has *receiver*
-    as the first argument of its trait application; an inference variable of *receiver*
-    matches anything, and a match that needs one applies only possibly.
+    as the first argument of its trait application. If matching requires solving
+    inference variables in *receiver*, the trait applies only possibly.
     """
 
     def given_covers(*, unknowns: bool) -> bool:
         return any(
-            match_type_template(head, receiver, (), wildcard_inference_vars=unknowns) is not None
+            (types_can_unify(head, receiver) if unknowns else head == receiver)
             for head in _given_receivers(trait, givens, table)
         )
 

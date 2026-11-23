@@ -17,11 +17,10 @@ from agnette.agl.semantics.types import (
     TraitType,
     Type,
     TypeVarType,
-    child_pairs,
+    free_type_vars,
     iter_type,
     match_type_template,
-    substitute,
-    type_children,
+    types_can_unify,
 )
 
 __all__ = [
@@ -78,47 +77,15 @@ def first_paterson_violation(
     return None
 
 
-def _resolve(part: Type, bindings: dict[str, Type]) -> Type:
-    """Follow *part*, a bound variable, to what it stands for."""
-    while isinstance(part, TypeVarType) and part.name in bindings:
-        part = bindings[part.name]
-    return part
-
-
-def _occurs(name: str, part: Type, bindings: dict[str, Type]) -> bool:
-    part = _resolve(part, bindings)
-    if isinstance(part, TypeVarType):
-        return part.name == name
-    return any(_occurs(name, child, bindings) for child in type_children(part))
-
-
-def _unify(left: Type, right: Type, bindings: dict[str, Type]) -> bool:
-    left, right = _resolve(left, bindings), _resolve(right, bindings)
-    if left == right:
-        return True
-    for variable, other in ((left, right), (right, left)):
-        if isinstance(variable, TypeVarType):
-            if _occurs(variable.name, other, bindings):
-                return False
-            bindings[variable.name] = other
-            return True
-    pairs = child_pairs(left, right)
-    return pairs is not None and all(_unify(a, b, bindings) for a, b in pairs)
-
-
-def _renamed(head: TraitType, suffix: str) -> TraitType:
-    """Return *head* with each of its type variables renamed by appending *suffix*."""
-    names = {part.name for part in iter_type(head) if isinstance(part, TypeVarType)}
-    return substitute(head, {name: TypeVarType(name + suffix) for name in names})
-
-
 def heads_overlap(left: TraitType, right: TraitType) -> bool:
     """Whether some trait application is an instance of both *left* and *right*.
 
     The heads' type variables are renamed apart first, so a variable of one never
     stands for a variable of the other.
     """
-    return _unify(_renamed(left, "#1"), _renamed(right, "#2"), {})
+    return types_can_unify(
+        left, right, left_params=free_type_vars(left), right_params=free_type_vars(right)
+    )
 
 
 def heads_equivalent(
@@ -151,18 +118,11 @@ def head_covers_receiver(
 ) -> bool:
     """Whether *receiver* is the first argument of *head* for some value of *parameters*.
 
-    Only the first argument is matched (one-way, as :func:`match_head`): the trait's other
-    arguments are fixed later, by the goal the receiver's method call raises. With *unknowns*,
-    an inference variable in *receiver* stands for any type: the match then says *receiver*
-    could be covered once those are fixed.
+    Only the first argument is matched: the trait's other arguments are fixed later,
+    by the goal the receiver's method call raises. With *unknowns*, inference variables
+    in *receiver* can also be bound, consistently across all their occurrences.
     """
-    return (
-        match_type_template(
-            head.type_args[0],
-            receiver,
-            parameters,
-            require_all_bound=False,
-            wildcard_inference_vars=unknowns,
-        )
-        is not None
-    )
+    template = head.type_args[0]
+    if unknowns:
+        return types_can_unify(template, receiver, left_params=parameters)
+    return match_type_template(template, receiver, parameters, require_all_bound=False) is not None

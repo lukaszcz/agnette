@@ -217,5 +217,35 @@ def test_a_polymorphic_instance_head_applies_to_every_instantiation() -> None:
     assert _selection(checked, "show").trait_owner == _trait(checked, "Show").decl_id
 
 
+def test_dot_selection_respects_a_shared_receiver_inference_variable() -> None:
+    checked = resolve_and_check_entry(
+        """\
+record Pair[A, B]
+  first: array[A]
+  second: array[B]
+
+trait Same[A]
+  def value(self) -> int
+
+trait Mixed[A]
+  def pick(self, item: Pair[int, int]) -> int
+
+instance Same[Pair[int, int]]
+  def value(self) = 1
+
+instance Mixed[Pair[int, text]]
+  def pick(self, item) = 0
+
+def Same::pick(self, item: Self) -> int = item.value()
+
+def empty_pair[T]() -> Pair[T, T] = Pair([], [])
+
+def go() -> int = empty_pair().pick(Pair([1], [2]))
+"""
+    )
+
+    assert _selection(checked, "pick").trait_owner == _trait(checked, "Same").decl_id
+
+
 def _checked_shown(source: str) -> CheckedModule:
     return resolve_and_check_entry(_SHOWN_TRAIT + source)

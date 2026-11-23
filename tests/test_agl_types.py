@@ -61,6 +61,7 @@ from agnette.agl.semantics.types import (
     match_nominal_owner_template,
     match_type_template,
     substitute,
+    types_can_unify,
 )
 from agnette.agl.typecheck.env import TypeEnvironment
 from tests._agl_helpers import eq_comparable, next_decl_id
@@ -1145,40 +1146,39 @@ class TestTypeTemplateMatch:
             template, concrete, ("K", "V"), require_all_bound=False
         ) == TypeTemplateMatch((("K", TextType()),))
 
-    def test_an_inference_variable_is_a_wildcard_only_when_asked(self) -> None:
+    def test_exact_matching_does_not_bind_receiver_inference_variables(self) -> None:
         template = DictType(TypeVarType("T"), TypeVarType("T"))
         concrete = DictType(InferenceVarType(), IntType())
 
-        assert match_type_template(
-            template, concrete, ("T",), wildcard_inference_vars=True
-        ) == TypeTemplateMatch((("T", IntType()),))
         assert match_type_template(template, concrete, ("T",)) is None
 
-    def test_a_repeated_parameter_need_only_could_agree_under_wildcards(self) -> None:
-        template = DictType(TypeVarType("T"), TypeVarType("T"))
-        unknown = ArrayType(InferenceVarType())
 
-        assert (
-            match_type_template(
-                template,
-                DictType(unknown, ArrayType(IntType())),
-                ("T",),
-                wildcard_inference_vars=True,
-            )
-            is not None
+class TestTypesCanUnify:
+    def test_repeated_receiver_variables_must_agree(self) -> None:
+        unknown = InferenceVarType()
+        mixed = DictType(IntType(), TextType())
+
+        assert not types_can_unify(mixed, DictType(unknown, unknown))
+        assert types_can_unify(mixed, DictType(unknown, InferenceVarType()))
+
+    def test_repeated_template_parameters_share_receiver_constraints(self) -> None:
+        param = TypeVarType("T")
+        template = FunctionType((param, param), param)
+        unknown = ArrayType(InferenceVarType())
+        ints = ArrayType(IntType())
+        texts = ArrayType(TextType())
+
+        assert types_can_unify(template, FunctionType((unknown, ints), ints), left_params=("T",))
+        assert not types_can_unify(
+            template, FunctionType((unknown, ints), texts), left_params=("T",)
         )
-        assert (
-            match_type_template(
-                template,
-                DictType(ArrayType(IntType()), ArrayType(TextType())),
-                ("T",),
-                wildcard_inference_vars=True,
-            )
-            is None
-        )
-        assert (
-            match_type_template(ArrayType(IntType()), unknown, (), wildcard_inference_vars=True)
-            is not None
+
+    def test_receiver_cannot_match_by_inferring_an_infinite_type(self) -> None:
+        param = TypeVarType("T")
+        unknown = InferenceVarType()
+
+        assert not types_can_unify(
+            DictType(param, ArrayType(param)), DictType(unknown, unknown), left_params=("T",)
         )
 
 

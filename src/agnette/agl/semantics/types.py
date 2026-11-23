@@ -548,12 +548,47 @@ def child_pairs(left: Type, right: Type) -> list[tuple[Type, Type]] | None:
     return list(zip(left_children, right_children, strict=True))
 
 
-def _could_agree(left: Type, right: Type) -> bool:
-    """Whether *left* and *right* are equal, or could be once inference variables are fixed."""
-    if left == right or isinstance(left, InferenceVarType) or isinstance(right, InferenceVarType):
-        return True
-    pairs = child_pairs(left, right)
-    return pairs is not None and all(_could_agree(a, b) for a, b in pairs)
+def types_can_unify(
+    left: Type,
+    right: Type,
+    *,
+    left_params: Collection[str] = (),
+    right_params: Collection[str] = (),
+) -> bool:
+    """Test structural equality under local assignments to inference variables.
+
+    Declared parameters are freshened apart on each side; other rigid variables
+    remain constants. No assignments escape the test.
+    """
+    if left_params:
+        left = substitute(left, {name: InferenceVarType() for name in left_params})
+    if right_params:
+        right = substitute(right, {name: InferenceVarType() for name in right_params})
+    bindings: dict[InferenceVarType, Type] = {}
+
+    def resolve(part: Type) -> Type:
+        while isinstance(part, InferenceVarType) and part in bindings:
+            part = bindings[part]
+        return part
+
+    def occurs(variable: InferenceVarType, part: Type) -> bool:
+        part = resolve(part)
+        return part == variable or any(occurs(variable, child) for child in type_children(part))
+
+    def unify(a: Type, b: Type) -> bool:
+        a, b = resolve(a), resolve(b)
+        if a == b:
+            return True
+        for variable, other in ((a, b), (b, a)):
+            if isinstance(variable, InferenceVarType):
+                if occurs(variable, other):
+                    return False
+                bindings[variable] = other
+                return True
+        pairs = child_pairs(a, b)
+        return pairs is not None and all(unify(x, y) for x, y in pairs)
+
+    return unify(left, right)
 
 
 def match_type_template(
@@ -562,7 +597,6 @@ def match_type_template(
     params: Collection[str],
     *,
     require_all_bound: bool = True,
-    wildcard_inference_vars: bool = False,
 ) -> TypeTemplateMatch | None:
     """Match *pattern* one-way against *actual*, binding the type variables named in *params*.
 
@@ -571,20 +605,12 @@ def match_type_template(
     variables are constants. A repeated parameter must meet equal types. The
     result is ordered like *params*; with *require_all_bound* every one must be
     bound, otherwise unbound ones are omitted.
-
-    With *wildcard_inference_vars* (selection only), an inference variable in
-    *actual* is compatible with anything, and a repeated parameter need only
-    "could agree" with its first binding, which is kept. The bindings are then a
-    compatibility witness only: callers re-derive real ones through unification.
     """
     inferred: dict[str, Type] = {}
 
     def visit(left: Type, right: Type) -> bool:
-        if wildcard_inference_vars and isinstance(right, InferenceVarType):
-            return True
         if isinstance(left, TypeVarType) and left.name in params:
-            previous = inferred.setdefault(left.name, right)
-            return _could_agree(previous, right) if wildcard_inference_vars else previous == right
+            return inferred.setdefault(left.name, right) == right
         pairs = child_pairs(left, right)
         return pairs is not None and all(visit(a, b) for a, b in pairs)
 

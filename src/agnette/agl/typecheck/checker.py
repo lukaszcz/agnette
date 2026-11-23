@@ -5964,15 +5964,8 @@ class _Checker:
             # A trait method's receiver template is the type variable ``Self`` (or the
             # trait's first parameter): it binds to the receiver, and the trait's other
             # parameters stay unsolved until the method's trait goal fixes them.
-            # Selection (``TypeTable.method_candidates``/``method_receiver_match``)
-            # only confirms *receiver* is STRUCTURALLY compatible with this
-            # method's receiver template — an uninferred receiver position
-            # (e.g. still-uninferred ``{}``) matches any template position
-            # there. Recovering the actual receiver-prefix bindings (e.g.
-            # ``K := text`` from a concrete ``dict[text, V]`` template) needs
-            # real unification through the active inference engine, so an
-            # uninferred receiver position gets SOLVED rather than merely
-            # accepted.
+            # Selection tests compatibility without changing inference state.
+            # Unify again in the active engine to bind receiver variables.
             receiver_type_params = method.type_params[: method.receiver_type_param_arity]
             fresh = {name: engine.fresh() for name in receiver_type_params}
             freshened_template = (
