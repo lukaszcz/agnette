@@ -608,8 +608,9 @@ The general-purpose user abort. Carries only `message`.
 Rendering (`print`, `render`, interpolation, REPL echo), `as text`, or
 `as json` met a reference cycle, including one closed through a `var` field;
 also raised when an extern companion calls Python `repr()` on a view of a
-cyclic value. Carries only `message`. See [Cycles](types.md#cycles) for which
-operations tolerate a cycle instead.
+cyclic value or when a module binding's initializer reads that binding before
+it is set, directly or indirectly. Carries only `message`. See
+[Cycles](types.md#cycles) for which operations tolerate a reference cycle.
 
 ## Where exceptions come from
 
@@ -632,7 +633,7 @@ operations tolerate a cycle instead.
 | Fallible `as` cast — source does not conform to the target type | `CastError` |
 | `parse` — input is not JSON or AgL value syntax, or does not conform to the target type | `ValueParseError` |
 | `std/json` parsing — input is not well-formed JSON | `JsonParseError` |
-| Rendering, `as text`, or `as json` meets a reference cycle | `CyclicValueError` |
+| Rendering or conversion meets a reference cycle, or an initializer re-enters itself | `CyclicValueError` |
 | `raise` of a constructed or re-raised value, including `MatchError` | any concrete type |
 
 Library modules declare further exception types, often as a family under one

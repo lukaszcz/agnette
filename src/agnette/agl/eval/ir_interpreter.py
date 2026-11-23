@@ -456,6 +456,7 @@ class IrInterpreter:
             for initializer in module.initializers
             if isinstance(initializer, IrBind)
         }
+        self._active_initializers: set[int] = set()
         self._successful_initializers: set[int] = set()
         self._initializer_failures: dict[int, tuple[AglRaise, Location | None]] = {}
         self._synthetic_main_frame: Frame | None = None
@@ -1478,16 +1479,16 @@ class IrInterpreter:
             error, span = failure
             error.span = span
             raise error.with_traceback(None)
-        if isinstance(node, IrBind):
-            self._pending_bindings.pop(node.symbol, None)
+        self._active_initializers.add(node_id)
         try:
             value = self._eval_initializer(node)
         except AglRaise as error:
             self._initializer_failures[node_id] = (error, error.span)
-            if isinstance(node, IrBind):
-                # Later readers must see the same failure, not a missing slot.
-                self._pending_bindings[node.symbol] = (module_id, node)
             raise
+        finally:
+            self._active_initializers.remove(node_id)
+        if isinstance(node, IrBind):
+            self._pending_bindings.pop(node.symbol, None)
         self.module_initializer_values.setdefault(module_id, []).append(value)
         self.module_completed_initializer_indices.setdefault(module_id, set()).add(
             self._initializer_indices[node_id]
@@ -1616,6 +1617,15 @@ class IrInterpreter:
                         # A forward read can reach a binding before the initializer walk.
                         if (pending_binding := self._pending_bindings.get(sym)) is not None:
                             module_id, initializer = pending_binding
+                            if id(initializer) in self._active_initializers:
+                                name = self._program.symbols[sym].public_name or "<internal>"
+                                raise AglRaise(
+                                    _make_exc_value(
+                                        "CyclicValueError",
+                                        f"Cyclic initializer for {name}",
+                                        nominals=self._program.builtin_nominals,
+                                    )
+                                )
                             previous_module, previous_frames = self._current_module, self._frames
                             self._current_module, self._frames = module_id, [self._frames[0]]
                             try:

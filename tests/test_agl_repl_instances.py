@@ -238,6 +238,20 @@ def test_an_instance_value_reading_itself_through_any_route_is_rejected(entry: s
     assert s.eval_entry('instance c: Show[text]\n  def show(x) = "ok"').ok
 
 
+def test_an_initializer_cycle_through_a_trait_member_is_a_runtime_error() -> None:
+    s = open_session()
+    assert s.eval_entry("trait G[T]\n  def get(x: T) -> int").ok
+
+    failed = s.eval_entry("let n: int = get(1)\ninstance G[int]\n  def get(x) = n")
+
+    assert not failed.ok
+    assert failed.error is not None
+    assert failed.error.type_name == "CyclicValueError"
+    assert not s.eval_entry("n").ok
+    assert s.eval_entry("let n = 42").ok
+    assert s.eval_entry("n").value == IntValue(42)
+
+
 def test_an_instance_value_reads_an_instance_declared_later_in_its_entry() -> None:
     s = _session_with_show()
     assert s.eval_entry("trait Both[A] extends Show[A]\n  def both(x: A) -> text").ok
