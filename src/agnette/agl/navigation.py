@@ -3,10 +3,9 @@
 Reads only pipeline results: scope resolution for names, and type checking, when it
 succeeded, for type-directed selections (fields, methods, bare patterns, named arguments).
 
-Type variables are lexical: a type name spelling a parameter of its nearest enclosing
-declaration goes to that parameter's binding occurrence, in a builtin receiver head
-(``array[E]``) when it binds there. The implicit ``Self`` of a derived method goes to the
-first parameter of its trait, the type ``Self`` stands for, not to the trait itself. The
+Type names without a scope selection can refer to lexical type parameters, including
+those bound in a builtin receiver head (``array[E]``). The implicit ``Self`` of a derived
+method goes to the first parameter of its trait, not to the trait itself. The
 scope segments written before a function name go to the scopes and owner they spell, paired
 with the declared path from its end, so an alias goes to the element it replaces. A named
 argument goes to the parameter, field or trait member it binds. For a constructor alias,
@@ -243,6 +242,8 @@ class _ModuleIndex:
         binders = {name: binder for name, binder in candidates.items() if binder in self.named}
         roots = (declaration,) if head is None else (declaration, head)
         for name in plain_type_names(*roots):
+            if name.node_id in self.resolved.owner_declarations:
+                continue  # Scope selects trait heads even when a parameter has the same name.
             if name.name in binders:
                 self.type_variables[name.node_id] = binders[name.name]
             elif trait_owner is not None and name.name == SELF_TYPE_PARAM:
@@ -412,11 +413,7 @@ class _Navigator:
             yield _Target(module_id, node.node_id, node.name)
 
     def type_name(self, module_id: ModuleId, node: NameT | AppliedT) -> Iterator[_Target]:
-        """Targets of a type name.
-
-        That is the type parameter it spells, the first trait parameter a derived method's
-        ``Self`` stands for, or else the type scope selected.
-        """
+        """Targets of a type name: its lexical parameter or the scope selection."""
         index = self.index(module_id)
         if node.node_id in index.type_variables:
             yield index.type_variables[node.node_id]
@@ -429,11 +426,7 @@ class _Navigator:
                 trait.module_id, trait.node_id, declaration.type_params[0], type_parameter=True
             )
         else:
-            selection = self.resolution(module_id).owner_declarations.get(node.node_id)
-            if selection is None and node.qualifier is not None:
-                selection = self.resolution(module_id).owner_declarations.get(
-                    node.qualifier.node_id
-                )
+            selection = self.resolution(module_id).owner_declarations.get(selection_node_id(node))
             yield from self.selection(selection)
 
     def member(self, module_id: ModuleId, node: FieldAccess | FieldTarget) -> Iterator[_Target]:

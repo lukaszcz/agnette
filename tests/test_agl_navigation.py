@@ -600,6 +600,7 @@ trait T[T]
   def take(x: T) -> text
 
 def T::take-other(self, peer: Self) -> text = "t"
+def preserve[T]{ev: T[T]}(x: T) -> T = x
 
 scope geo
   record Spot
@@ -699,6 +700,8 @@ program def main() -> unit =
         ("decls.agl", "trait T[T]", 8, "decls.agl", "trait T[T]", 8),
         ("decls.agl", "T::take-other", 0, "decls.agl", "trait T[T]", 6),
         ("decls.agl", "peer: Self", 6, "decls.agl", "trait T[T]", 8),
+        ("decls.agl", "ev: T[T]", 4, "decls.agl", "trait T[T]", 6),
+        ("decls.agl", "ev: T[T]", 6, "decls.agl", "preserve[T]", 9),
         ("decls.agl", "Named[T]}", 6, "decls.agl", "label[T]", 6),
         ("client.agl", "Show[array[A]]", 11, "client.agl", "instance[A]", 9),
         ("client.agl", "{Show[A]}", 6, "client.agl", "instance[A]", 9),
