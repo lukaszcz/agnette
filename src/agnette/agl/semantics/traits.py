@@ -164,26 +164,52 @@ def _pull_back_arguments(
     return required
 
 
+def _supertrait_requirements[R](
+    target: DeclId,
+    at_target: R,
+    definitions: Mapping[DeclId, TraitDef],
+    relevant: Container[DeclId] | None,
+    combine: Callable[[TraitDef, list[tuple[TraitType, R]]], R | None],
+) -> Callable[[DeclId], R | None]:
+    """Memoize requirements bottom-up, visiting only ancestors of each queried declaration."""
+    memo: dict[DeclId, R | None] = {target: at_target}
+
+    def requirements(decl_id: DeclId) -> R | None:
+        pending = [decl_id]
+        while pending:
+            current = pending.pop()
+            if current in memo:
+                continue
+            definition = definitions[current]
+            edges = [
+                edge
+                for edge in definition.supertraits
+                if relevant is None or edge.decl_id in relevant
+            ]
+            missing = [edge.decl_id for edge in edges if edge.decl_id not in memo]
+            if missing:
+                pending.append(current)
+                pending.extend(missing)
+                continue
+            memo[current] = combine(
+                definition,
+                [(edge, value) for edge in edges if (value := memo[edge.decl_id]) is not None],
+            )
+        return memo[decl_id]
+
+    return requirements
+
+
 def _goal_filter(
     goal: TraitType, definitions: Mapping[DeclId, TraitDef], relevant: set[DeclId]
 ) -> Callable[[TraitType], bool]:
     """Prune concrete paths with per-argument requirements; check correlations at the goal."""
 
-    memo: dict[DeclId, dict[str, set[Type]] | None] = {
-        goal.decl_id: {
-            name: {arg}
-            for name, arg in zip(definitions[goal.decl_id].type_params, goal.type_args, strict=True)
-        }
-    }
-
-    def requirements(decl_id: DeclId) -> dict[str, set[Type]] | None:
-        if decl_id in memo:
-            return memo[decl_id]
-        definition = definitions[decl_id]
+    def combine(
+        definition: TraitDef, edges: list[tuple[TraitType, dict[str, set[Type]]]]
+    ) -> dict[str, set[Type]] | None:
         combined: dict[str, set[Type]] | None = None
-        for edge in definition.supertraits:
-            if edge.decl_id not in relevant or (target := requirements(edge.decl_id)) is None:
-                continue
+        for edge, target in edges:
             required = _pull_back_arguments(
                 definition.type_params,
                 edge.type_args,
@@ -201,8 +227,13 @@ def _goal_filter(
                         if name in required
                     }
                 )
-        memo[decl_id] = combined
         return combined
+
+    at_goal = {
+        name: {arg}
+        for name, arg in zip(definitions[goal.decl_id].type_params, goal.type_args, strict=True)
+    }
+    requirements = _supertrait_requirements(goal.decl_id, at_goal, definitions, relevant, combine)
 
     def can_reach(application: TraitType) -> bool:
         if application.decl_id == goal.decl_id:
@@ -225,31 +256,18 @@ def _argument_dependencies(
     relevant: Container[DeclId] | None = None,
 ) -> Callable[[DeclId], tuple[int, ...] | None]:
     """Find argument positions that affect the target; ``None`` means unreachable."""
-    required: dict[DeclId, tuple[int, ...] | None] = {target: indices}
 
-    def needed(decl_id: DeclId) -> tuple[int, ...] | None:
-        if decl_id not in required:
-            definition = definitions[decl_id]
-            edges = [
-                (edge, indices)
-                for edge in definition.supertraits
-                if (relevant is None or edge.decl_id in relevant)
-                and (indices := needed(edge.decl_id)) is not None
-            ]
-            used = {
-                name
-                for edge, args in edges
-                for i in args
-                for name in free_type_vars(edge.type_args[i])
-            }
-            required[decl_id] = (
-                tuple(i for i, name in enumerate(definition.type_params) if name in used)
-                if edges
-                else None
-            )
-        return required[decl_id]
+    def combine(
+        definition: TraitDef, edges: list[tuple[TraitType, tuple[int, ...]]]
+    ) -> tuple[int, ...] | None:
+        if not edges:
+            return None
+        used = {
+            name for edge, args in edges for i in args for name in free_type_vars(edge.type_args[i])
+        }
+        return tuple(i for i, name in enumerate(definition.type_params) if name in used)
 
-    return needed
+    return _supertrait_requirements(target, indices, definitions, relevant, combine)
 
 
 def _closure(
@@ -284,33 +302,40 @@ def _closure(
         else None
     )
 
-    def visit(application: TraitType, projection: tuple[SuperStep, ...]) -> None:
-        if application.decl_id not in relevant:
-            return
-        if can_reach is not None and (len(found) == 2 or not can_reach(application)):
-            return
+    def edges(
+        application: TraitType, projection: tuple[SuperStep, ...]
+    ) -> Iterator[tuple[TraitType, tuple[SuperStep, ...]]]:
+        definition = definitions[application.decl_id]
+        subst = dict(zip(definition.type_params, application.type_args, strict=True))
+        for index, super_trait in enumerate(definition.supertraits):
+            if super_trait.decl_id in relevant:
+                yield (
+                    substitute(super_trait, subst),
+                    (*projection, SuperStep(application.decl_id, index)),
+                )
+
+    pending = [iter(((trait, path),))] if trait.decl_id in relevant else []
+    while pending:
+        item = next(pending[-1], None)
+        if item is None:
+            pending.pop()
+            continue
+        application, projection = item
+        if can_reach is not None and not can_reach(application):
+            continue
         # Discarded arguments cannot change which paths provide the exact goal.
         indices = needed(application.decl_id) if needed is not None else None
         args = application.type_args
         key = application.decl_id, args if indices is None else tuple(args[i] for i in indices)
         count = counts.get(key, 0)
         if count == 2:
-            return
+            continue
         counts[key] = count + 1
         if application.decl_id in target_ids:
             found.append(Given(application, entry, projection))
-        definition = definitions[application.decl_id]
-        subst: Mapping[str, Type] = dict(
-            zip(definition.type_params, application.type_args, strict=True)
-        )
-        for index, super_trait in enumerate(definition.supertraits):
-            if super_trait.decl_id in relevant:
-                visit(
-                    substitute(super_trait, subst),
-                    (*projection, SuperStep(application.decl_id, index)),
-                )
-
-    visit(trait, path)
+            if exact is not None and len(found) == 2:
+                break
+        pending.append(edges(application, projection))
     return tuple(found)
 
 
@@ -546,26 +571,42 @@ def _given_receivers(target: DeclId, givens: Givens, table: TypeTable) -> Iterat
     needed = _argument_dependencies(target, (0,), definitions)
     seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
 
-    def visit(decl_id: DeclId, args: tuple[Type, ...], indices: tuple[int, ...]) -> Iterator[Type]:
-        key = decl_id, args
-        if key in seen:
-            return
-        seen.add(key)
-        if decl_id == target:
-            yield args[0]
-            return
+    type Receiver = tuple[DeclId, tuple[Type, ...], tuple[int, ...]]
+
+    def roots() -> Iterator[Receiver]:
+        for given in givens.entries:
+            trait = given.trait
+            if (indices := needed(trait.decl_id)) is not None:
+                yield trait.decl_id, tuple(trait.type_args[i] for i in indices), indices
+
+    def edges(
+        decl_id: DeclId, args: tuple[Type, ...], indices: tuple[int, ...]
+    ) -> Iterator[Receiver]:
         definition = definitions[decl_id]
         subst = {definition.type_params[i]: arg for i, arg in zip(indices, args, strict=True)}
         for edge in definition.supertraits:
             if (child := needed(edge.decl_id)) is not None:
-                yield from visit(
-                    edge.decl_id, tuple(substitute(edge.type_args[i], subst) for i in child), child
+                yield (
+                    edge.decl_id,
+                    tuple(substitute(edge.type_args[i], subst) for i in child),
+                    child,
                 )
 
-    for given in givens.entries:
-        trait = given.trait
-        if (indices := needed(trait.decl_id)) is not None:
-            yield from visit(trait.decl_id, tuple(trait.type_args[i] for i in indices), indices)
+    pending = [roots()]
+    while pending:
+        item = next(pending[-1], None)
+        if item is None:
+            pending.pop()
+            continue
+        decl_id, args, indices = item
+        key = decl_id, args
+        if key in seen:
+            continue
+        seen.add(key)
+        if decl_id == target:
+            yield args[0]
+        else:
+            pending.append(edges(decl_id, args, indices))
 
 
 def trait_applicability(

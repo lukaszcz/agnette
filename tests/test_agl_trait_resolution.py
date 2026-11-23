@@ -166,6 +166,23 @@ class TestTraitRegistry:
 
 
 class TestGivens:
+    @pytest.mark.parametrize(
+        ("call", "base_first"), [("g.show(value)", True), ("value.describe()", False)]
+    )
+    def test_methods_through_a_deep_supertrait_chain(self, call: str, base_first: bool) -> None:
+        depth = 999
+        traits = ["trait T0[A]\n  def show(self) -> text"]
+        traits.extend(f"trait T{i}[A] extends T{i - 1}[A]" for i in range(1, depth + 1))
+        source = traits if base_first else traits[::-1]
+        source.extend(
+            [
+                "def T0::describe(self) -> text = self.show()",
+                f"def forward[A]{{g: T{depth}[A]}}(value: A) -> text = {call}",
+            ]
+        )
+
+        resolve_and_check_entry("\n".join(source) + "\n")
+
     @pytest.fixture
     def bound_substitutions(self, monkeypatch: pytest.MonkeyPatch) -> None:
         substitute = trait_semantics.substitute

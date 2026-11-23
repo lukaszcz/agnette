@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import bisect
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 if TYPE_CHECKING:
@@ -168,6 +168,23 @@ class _SccTraversal(Generic[T, K]):
         self.result: list[tuple[T, ...]] = []
 
     def strongconnect(self, node: T) -> None:
+        pending = [self._enter(node)]
+        while pending:
+            current, neighbours = pending[-1]
+            for neighbour in neighbours:
+                if neighbour not in self.index:
+                    pending.append(self._enter(neighbour))
+                    break
+                if neighbour in self.on_stack:
+                    self.lowlink[current] = min(self.lowlink[current], self.index[neighbour])
+            else:
+                pending.pop()
+                self._finish(current)
+                if pending:
+                    parent = pending[-1][0]
+                    self.lowlink[parent] = min(self.lowlink[parent], self.lowlink[current])
+
+    def _enter(self, node: T) -> tuple[T, Iterator[T]]:
         idx = self.index_counter
         self.index[node] = idx
         self.lowlink[node] = idx
@@ -175,14 +192,9 @@ class _SccTraversal(Generic[T, K]):
         self.stack.append(node)
         self.on_stack.add(node)
 
-        if node in self.adj:
-            for neighbour in self.adj[node]:
-                if neighbour not in self.index:
-                    self.strongconnect(neighbour)
-                    self.lowlink[node] = min(self.lowlink[node], self.lowlink[neighbour])
-                elif neighbour in self.on_stack:
-                    self.lowlink[node] = min(self.lowlink[node], self.index[neighbour])
+        return node, iter(self.adj.get(node, ()))
 
+    def _finish(self, node: T) -> None:
         if self.lowlink[node] == self.index[node]:
             scc: list[T] = []
             while True:
