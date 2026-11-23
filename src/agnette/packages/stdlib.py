@@ -79,6 +79,13 @@ def _stamp(status: os.stat_result) -> Stamp:
     return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
 
 
+def _regular_file_stat(path: Path) -> os.stat_result:
+    status = path.lstat()
+    if not stat.S_ISREG(status.st_mode):
+        raise ValueError(f"not a regular file: {path}")
+    return status
+
+
 def _directory_stamp(status: os.stat_result) -> Stamp:
     """A directory's identity: only its inode, as its size and times change with ``__pycache__``."""
     return (0, 0, 0, status.st_ino)
@@ -173,14 +180,12 @@ def _signature_text(
 
     It ties the shipped root's path and *tree* signature to the stamps of the
     store tree and the source-manifest digest sidecar. Raises :class:`OSError` or
-    :class:`ValueError` if these cannot be stat-ed or ``RECORD`` is not regular.
+    :class:`ValueError` if ``RECORD`` or the digest sidecar cannot be stat-ed or is not regular.
     """
     record_path = store.canonical_package_path(STD_PACKAGE_NAME, version) / RECORD_NAME
-    record_status = record_path.lstat()
-    if not stat.S_ISREG(record_status.st_mode):
-        raise ValueError(f"not a regular file: {record_path}")
-    record = _stamp(record_status)
-    manifest = _stamp(store.source_manifest_digest_path(STD_PACKAGE_NAME, version).stat())
+    manifest_path = store.source_manifest_digest_path(STD_PACKAGE_NAME, version)
+    record = _stamp(_regular_file_stat(record_path))
+    manifest = _stamp(_regular_file_stat(manifest_path))
     payload: dict[str, object] = {
         "version": 4,
         "root": str(shipped.resolve()),
@@ -215,8 +220,8 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     distribution's files with the same digests and nothing else besides the
     rendered manifest, installed files must match their recorded digests, and
     both the source manifest digest and rendered manifest must match the shipped
-    source. A missing or malformed ``RECORD``, digest or
-    signature counts as a mismatch. The shipped files are hashed at most once per
+    source. An unusable signature skips the fast path; an unusable ``RECORD``
+    or digest sidecar counts as a mismatch. The shipped files are hashed at most once per
     settled change of their tree; failing to hash them raises :class:`StdlibResolutionError`.
     A passing full check records the signature, best-effort, only when every
     stamp is settled (:func:`agnette.core.fs.is_settled`), so an edit made within
@@ -238,13 +243,14 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
         current, newest_ns = _signature_text(store, version, shipped, tree, installed_tree)
         signature_path = store.shipped_signature_path(STD_PACKAGE_NAME, version)
         try:
+            _regular_file_stat(signature_path)
             if fs.read_text(signature_path) == current:
                 return _stamp(parent.stat()) == parent_stamp
-        except (OSError, UnicodeDecodeError):
+        except (OSError, ValueError):
             pass
         entries = parse_record(fs.read_text(package_path / RECORD_NAME))
         recorded = fs.read_text(store.source_manifest_digest_path(STD_PACKAGE_NAME, version))
-    except (OSError, UnicodeDecodeError, RecordError, ValueError):
+    except (OSError, RecordError, ValueError):
         return False
     expected = _shipped_file_digests(shipped, tree, observed_ns)
     installed = {entry.path: entry.digest for entry in entries if entry.path != MANIFEST_NAME}

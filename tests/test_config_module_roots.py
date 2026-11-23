@@ -344,24 +344,36 @@ class TestResolveStdlibRoot:
 
         assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
 
-    def test_store_stdlib_with_a_fifo_record_is_bypassed_without_reading_it(
+    @pytest.mark.parametrize("metadata", ["record", "signature", "source-manifest"])
+    def test_store_stdlib_does_not_read_fifo_metadata(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         install_store_stdlib: Callable[..., Path],
+        metadata: str,
     ) -> None:
         home = tmp_path / "home"
-        record = install_store_stdlib(global_store(home=home, env={})) / RECORD_NAME
-        record.unlink()
-        os.mkfifo(record)
+        store = global_store(home=home, env={})
+        installed = install_store_stdlib(store)
+        assert _prime(home, monkeypatch) == installed.resolve()
+        fifo = {
+            "record": installed / RECORD_NAME,
+            "signature": store.shipped_signature_path("std", _STD),
+            "source-manifest": store.source_manifest_digest_path("std", _STD),
+        }[metadata]
+        fifo.unlink()
+        os.mkfifo(fifo)
         read_text = fs.read_text
 
         def read_without_blocking(path: Path, *, encoding: str = "utf-8") -> str:
-            assert path != record, "reading the FIFO would block"
+            assert path != fifo, "reading the FIFO would block"
             return read_text(path, encoding=encoding)
 
         monkeypatch.setattr(fs, "read_text", read_without_blocking)
-        assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
+        expected = (
+            installed.resolve() if metadata == "signature" else stdlib_locator.shipped_stdlib_root()
+        )
+        assert select_stdlib_root(home=home, env={}).root == expected
 
     def test_selecting_without_a_store_copy_loads_no_distribution_machinery(
         self, tmp_path: Path
