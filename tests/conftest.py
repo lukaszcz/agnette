@@ -24,6 +24,7 @@ from agnette.core.process import CapturedOutput
 from agnette.packages import python_deps
 from agnette.packages.store import PackageStore
 from tests import _command_coverage, _coverage_metadata, _coverage_reports, _isolation, _zygote
+from tests._coverage_locks import make_coverage_locks_reentrant
 from tests._durations import (
     pytest_runtest_protocol,
     pytest_sessionfinish,
@@ -109,6 +110,12 @@ def pytest_configure(config: pytest.Config) -> None:
         atexit.register(_exit_without_finalization)
     # pytest-cov has its controller before configure; start before xdist launches nodes.
     _coverage_reports.configure(config)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Make coverage's locks reentrant once pytest-cov measures (workers start here)."""
+    make_coverage_locks_reentrant()
 
 
 def _exit_without_finalization() -> None:

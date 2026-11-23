@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TextIO
 
 from tests import _zygote
+from tests._coverage_locks import make_coverage_locks_reentrant
 
 if TYPE_CHECKING:
     import pytest
@@ -421,6 +422,7 @@ def _main(scratch: Path) -> None:
     import coverage
 
     coverage.process_startup()
+    make_coverage_locks_reentrant()
     _run_request(scratch)
 
 
@@ -476,6 +478,7 @@ def _child(request: tuple[str, dict[str, str]], fds: list[int]) -> NoReturn:
         os.close(fds[0])
         _zygote.adopt(environment, REPO_ROOT)
         coverage.process_startup()
+        make_coverage_locks_reentrant()
         _run_request(Path(scratch))
         return 0
 

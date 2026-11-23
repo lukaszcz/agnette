@@ -70,7 +70,7 @@ from agnette.agl.runtime.processes import (
 from agnette.agl.runtime.request import AgentResponse
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost, SessionHostError
 from agnette.core.process import kill_group
-from agnette.core.signals import SignalWakeup
+from agnette.core.signals import SignalWakeup, held_signals
 from tests._agl_helpers import unavailable_sandbox_context
 from tests._proc_helpers import open_fd_count, read_until_signalled, sleep_until_signalled
 from tests._signal_helpers import before_each_poll, monitoring, trip_signal_off_thread
@@ -1309,6 +1309,36 @@ def test_a_child_leaves_with_the_exit_code_if_its_signal_does_not_terminate_it(
     codes = run_callable(_exit_codes_with_ignorable_signal, tmp_path, timeout=RUN_TIMEOUT).value
 
     assert codes == [156, 128 + signal.SIGWINCH]
+
+
+def _exit_codes_leaving_in_held_sections(workdir: Path) -> list[int]:
+    """The statuses of children that leave by SIGTERM while a held section blocks it.
+
+    A handler runs inside a held section when the signal was pending as the section began.
+    """
+    host = ProcessHost()
+    leaving = {
+        "leave": lambda: _leave(128 + signal.SIGTERM, signal.SIGTERM),
+        "handler": lambda: host._on_terminate(signal.SIGTERM, None),
+    }
+    host._leaving = True
+    codes = []
+    for leave in leaving.values():
+        pid = os.fork()
+        if pid == 0:
+            with held_signals([signal.SIGTERM]):
+                leave()
+        _, status = os.waitpid(pid, 0)
+        codes.append(os.waitstatus_to_exitcode(status))
+    return codes
+
+
+def test_a_child_leaves_by_its_signal_even_where_a_held_section_blocks_it(
+    tmp_path: Path,
+) -> None:
+    codes = run_callable(_exit_codes_leaving_in_held_sections, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert codes == [-signal.SIGTERM] * 2
 
 
 # ---------------------------------------------------------------------------

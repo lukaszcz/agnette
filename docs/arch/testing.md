@@ -18,7 +18,7 @@ Tests assert behavior, never exact help, warning, or error text. The e2e harness
 
 - **Static typing** — strict mypy, configured in `pyproject.toml`.
 - **Package layering** — `tests/test_agl_dependencies.py` asserts the AgL import contract ([agl/index.md](agl/index.md)) and keeps `core`/`util` below both subsystems.
-- **Coverage** — 100% line and branch coverage of `src/` and `packages/stdlib/src/` via `sys.monitoring` (hence Python 3.14); `packages/sysone` is outside the gates.
+- **Coverage** — 100% line and branch coverage of `src/` and `packages/stdlib/src/` via `sys.monitoring` (hence Python 3.14); `packages/sysone` is outside the gates. Every measured process makes coverage's locks reentrant (`tests/_coverage_locks.py`), so a signal handler cannot deadlock on one.
 - **Command coverage** — `tests/_command_coverage.py` observes real command dispatch through a private child descriptor; help and parser rejections do not count. No application instrumentation is required.
 - **Documented examples compile** — every `agl` fence under `docs/agl/reference/` runs through the static pipeline with adjacent hidden context (`tests/test_agl_doc_snippets.py`); shared metadata parsing is covered by `tests/test_agl_highlight_context.py`.
 - **Grammar conformance** — `tests/test_agl_highlight_conformance.py` compares projected exact lexical spans with the portable grammar across programs, stdlib sources and doc fences. Symmetric contextual projection is paired with independent local-contract tests; named, witnessed core divergences are source-bounded and guarded by mutations. This verifies the [approximation contract](highlighting.md#portable-grammar-and-targets), not semantic equality.
@@ -61,6 +61,6 @@ The Emacs mode (`config/emacs/`) has its own suite, `just test-emacs`, outside `
 - `tests/test_e2e.py` — command e2e suite (`run_agm`).
 - `tests/conftest.py`, `tests/_isolation.py`, and `tests/_*_helpers.py` — shared fixtures, in-process guards, and fakes.
 - `tests/_command_coverage.py`, `_durations.py`, `_zygote.py`, `_agm_zygote.py` — command coverage, CPU cost, shared preforking launcher, e2e launcher.
-- `tests/_coverage_metadata.py`, `_coverage_reports.py` — shared static measurement metadata and controller-summary source reuse; neither caches measured execution.
+- `tests/_coverage_metadata.py`, `_coverage_reports.py` — shared static measurement metadata and controller-summary source reuse; neither caches measured execution. `tests/_coverage_locks.py` — reentrant coverage locks.
 - `tests/test_agl_highlight_*.py` — exact tiers, Markdown context rendering/isolation, portable conformance and target contracts.
 - `justfile` — standard gates; optional `test-kde`, `test-textmate`, `test-sublime`, `test-emacs`.

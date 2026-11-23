@@ -194,9 +194,11 @@ def _leave(exit_code: int, number: int | None) -> NoReturn:
     """Leave the child by re-raising *number*, else (or if it is ignored) by exiting.
 
     Resetting the disposition runs pending handlers, which end the child by their own signal.
+    *number* is unblocked, as a handler leaving from a held section runs with it blocked.
     """
     if number is not None:
         signal.signal(number, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, [number])
         signal.raise_signal(number)
     os._exit(exit_code)
 
