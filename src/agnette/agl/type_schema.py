@@ -15,8 +15,9 @@ decoders are built here from the same derivation.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
-from typing import assert_never
+import functools
+from collections.abc import Callable, Collection, Iterable, Mapping
+from typing import assert_never, cast
 
 from agnette.agl.ir.contracts import (
     DecodePlan,
@@ -375,7 +376,22 @@ def engine_setting_decoders(names: Mapping[DeclId, DeclarationNames]) -> dict[st
     (:func:`~agnette.agl.typecheck.builtin_contracts.loaded_builtin_names`); empty when no
     standard library is loaded.
     """
-    builder = ShapeBuilder(create_seeded_type_table(names))
-    return {
-        name: build_param_decoder(key_type, builder) for name, key_type in ENGINE_KEY_TYPES.items()
-    }
+    return dict(_engine_setting_decoders(frozenset(names.items())))
+
+
+_EngineNames = frozenset[tuple[DeclId, DeclarationNames]]
+
+
+def _compile_engine_setting_decoders(names: _EngineNames) -> tuple[tuple[str, ParamDecoder], ...]:
+    """Compile the decoders once per distinct spelling set; they are immutable."""
+    builder = ShapeBuilder(create_seeded_type_table(dict(names)))
+    return tuple(
+        (name, build_param_decoder(key_type, builder))
+        for name, key_type in ENGINE_KEY_TYPES.items()
+    )
+
+
+_engine_setting_decoders = cast(
+    Callable[[_EngineNames], tuple[tuple[str, ParamDecoder], ...]],
+    functools.lru_cache(maxsize=8)(_compile_engine_setting_decoders),
+)

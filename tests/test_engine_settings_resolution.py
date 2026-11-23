@@ -217,3 +217,11 @@ def test_the_seeded_trace_always_agrees_with_the_trace_decision(tiers: _Tiers) -
     assert trace_decision(settings).enabled == (
         engine_seed_values(settings).get("trace") == BoolValue(True)
     )
+
+
+def test_each_programs_engine_decoders_are_its_own() -> None:
+    first = engine_setting_decoders({})
+    name = next(iter(first))
+    first.pop(name)
+
+    assert name in engine_setting_decoders({})
