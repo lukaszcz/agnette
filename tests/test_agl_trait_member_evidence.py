@@ -79,6 +79,45 @@ def by-value() -> Input[int] = Input(read = fn(x: int) => x)
 """
 
 
+_SELF_REFERENCE = """\
+trait Reader[A, B]
+  def read-input(x: A) -> int
+
+instance reader[A]{Run[A], i: Input[A]}: Reader[A, int]
+  def read-input(x) = i.read(x)
+
+def read-via[A]{r: Reader[A, int]}(x: A) -> int = r.read-input(x)
+
+"""
+
+
+@pytest.mark.parametrize("evidence", ["::{reader::{recursive, _}}", ""])
+def test_deferred_member_evidence_can_reference_its_own_instance(evidence: str) -> None:
+    source = (
+        _RUN
+        + _SELF_REFERENCE
+        + f"""\
+instance def recursive: Run[int] = Run::[int](run = read-via{evidence})
+
+print(recursive.run::{{by-value()}}(3))
+"""
+    )
+    assert evaluate_ir_output(source) == "3\n"
+
+
+def test_eager_member_evidence_cannot_reference_its_own_instance() -> None:
+    source = (
+        _RUN
+        + _SELF_REFERENCE
+        + """\
+instance def input: Input[int] = Input(read = fn(x: int) => x)
+instance def recursive: Run[int] = Run::[int](run = read-via::{reader::{recursive, input}})
+"""
+    )
+    with pytest.raises(AglTypeError, match="defined in terms of itself"):
+        resolve_and_check_entry(source)
+
+
 _BUILD_DEFERRED = """\
 def build(skip: bool) -> Run[int] =
   Run::[int](run = read-with::{if skip => return fallback() else => passthrough::[int]()})

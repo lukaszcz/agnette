@@ -14,7 +14,7 @@ own diagnostic when the chain closes.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 
 from agnette.agl.attributes import is_param_declaration
 from agnette.agl.modules.ids import ModuleId
@@ -89,15 +89,6 @@ class ModuleConstantBindings:
         what it holds without evaluating (lambdas, functions, instances, givens) is free.
         """
         return self._is_constant(expr, self.is_constant_reference, self._is_deferred_reference)
-
-    def require_acyclic_initialization(self, implicit: Mapping[int, frozenset[int]]) -> None:
-        """Raise unless this module's static initializers are free of read cycles.
-
-        Initializers run in the order of ``initialization_reads``, over the references they
-        spell and the instances the *implicit* evidence of their occurrences uses; one that
-        reads itself through it can never be ordered.
-        """
-        require_acyclic_initialization((self._references,), implicit)
 
     def _is_constant(
         self,
@@ -175,11 +166,9 @@ class ModuleConstantBindings:
         return constant
 
 
-def require_acyclic_initialization(
-    modules: Iterable[ModuleBindingReferences], implicit: Mapping[int, frozenset[int]]
-) -> None:
+def require_acyclic_initialization(modules: Iterable[ModuleBindingReferences]) -> None:
     """Reject initialization cycles among the supplied modules."""
-    declaration = initialization_cycle(modules, implicit)
+    declaration = initialization_cycle(modules)
     if declaration is not None:
         raise AglTypeError(
             f"{display_name(declaration)!r} is defined in terms of itself.",

@@ -94,7 +94,6 @@ from agnette.agl.semantics.evidence import (
     EvidenceTerm,
     ExplicitEv,
     evidence_term,
-    instance_reads,
     source_names_evidence,
     takes_evidence,
 )
@@ -262,7 +261,10 @@ from agnette.agl.typecheck.builtins import (
     BuiltinCallChecker,
     PendingBuiltinObligation,
 )
-from agnette.agl.typecheck.constant_bindings import ModuleConstantBindings
+from agnette.agl.typecheck.constant_bindings import (
+    ModuleConstantBindings,
+    require_acyclic_initialization,
+)
 from agnette.agl.typecheck.constructors import (
     ConstructorChecker,
     applied_owner_member,
@@ -307,6 +309,7 @@ from agnette.agl.typecheck.inference import (
 )
 from agnette.agl.typecheck.instance_members import instance_member_signatures
 from agnette.agl.typecheck.instances import prepare_module_instances
+from agnette.agl.typecheck.member_evidence import initialization_bindings
 from agnette.agl.typecheck.references import compute_references
 from agnette.agl.typecheck.trait_members import (
     method_call_signature,
@@ -1674,7 +1677,6 @@ class _Checker:
             expected=None,
             static_root=self._resolved.static_root,
         )
-        self._constant_bindings.require_acyclic_initialization(instance_reads(self._evidence))
 
     # ------------------------------------------------------------------
     # Block and item dispatch
@@ -8009,6 +8011,7 @@ class _Checker:
             constructor_signatures=self._constructor_signatures,
             program_config_targets=self._program_config_targets,
         )
+        require_acyclic_initialization((initialization_bindings(checked),))
         summaries = compute_references(checked)
         return replace(
             checked,

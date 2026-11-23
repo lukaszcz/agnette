@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 from typing import assert_never, cast
 
@@ -184,7 +185,6 @@ from agnette.agl.semantics.evidence import (
     evidence_entries,
     given_entries,
     instance_decls,
-    instance_reads,
     instance_terms,
     is_closed,
     takes_evidence,
@@ -308,6 +308,11 @@ from agnette.agl.typecheck.env import (
     FunctionSignature,
     MemberScheme,
     PartialCallSpec,
+)
+from agnette.agl.typecheck.member_evidence import (
+    deferred_member_evidence,
+    initialization_bindings,
+    peel_applications,
 )
 from agnette.util.graph import toposort
 from agnette.util.text import normalize_newlines
@@ -825,8 +830,6 @@ class _Lowerer:
         # frame, not in the module frame.
         self._current_function: FunctionId | None = None
         self._local_scopes: list[dict[int, SymbolId]] = []
-        self._references: ModuleBindingReferences | None = None
-        self._implicit: dict[int, frozenset[int]] | None = None
         self._substituting_constants = False
         # ``_free_bindings`` by function node id: each enclosing function rescans nested lambdas.
         self._free_bindings_by_node: dict[int, _FreeUses] = {}
@@ -904,17 +907,19 @@ class _Lowerer:
 
         *build* receives the evidence bindings, to be placed where the evidence is to be
         evaluated, and their symbols; the occurrence's operands load those symbols while
-        *build* runs. A term reading a constraint entry in *deferred*, which is not yet
-        supplied there, is left to *build*'s code to evaluate.
+        *build* runs. Operands in the *deferred* slots are left to *build*'s code to evaluate.
         """
         loc = self._loc(span)
         terms = self._checked.evidence.get(node_id, ())
-        symbols = tuple(
-            None
-            if deferred and self._term_is_deferred(term, deferred)
-            else self._alloc_synthetic_sym(mutable=False)
-            for term in terms
-        )
+
+        def bind(slot: int, term: EvidenceTerm) -> SymbolId | None:
+            if slot not in deferred:
+                return self._alloc_synthetic_sym(mutable=False)
+            if isinstance(term, ExplicitEv):
+                self._reject_deferred_exit(self._explicit_entries[term.entry])
+            return None
+
+        symbols = tuple(bind(slot, term) for slot, term in enumerate(terms))
         binds = tuple(
             IrBind(location=loc, symbol=sym, value=self._evidence_operand(term, loc))
             for sym, term in zip(symbols, terms, strict=True)
@@ -937,14 +942,9 @@ class _Lowerer:
         finally:
             del self._lowered_evidence_irs[node_id]
 
-    def _term_is_deferred(self, term: EvidenceTerm, entries: frozenset[int]) -> bool:
-        """Defer terms that read *entries*, without moving exits across a closure boundary."""
-        if not isinstance(term, ExplicitEv):
-            return not entries.isdisjoint(given_entries((term,)))
-        expr = self._explicit_entries[term.entry]
+    def _reject_deferred_exit(self, expr: Expr) -> None:
+        """Reject moving an exit across the member closure boundary."""
         uses = self._free_bindings(expr, (), expr.node_id)
-        if entries.isdisjoint(uses.evidence):
-            return False
         exit_node = uses.return_exit or uses.loop_exit
         if exit_node is not None:
             keyword = type(exit_node).__name__.lower()
@@ -953,7 +953,6 @@ class _Lowerer:
                 "that depends on a trait member's own evidence.",
                 span=exit_node.span,
             )
-        return True
 
     def _closure_over_evidence(
         self,
@@ -968,8 +967,7 @@ class _Lowerer:
         the closure captures, so unsatisfiable evidence fails at creation and calls reuse
         it. *build* receives the evidence bindings to place before the closure and the
         captures to give it. Every function value of an occurrence with evidence is built
-        through here. The evidence reading a *deferred* entry (see ``_with_evidence_bound``)
-        is the closure's to evaluate at each call.
+        through here. The evidence in *deferred* slots is evaluated at each call.
         """
         return self._with_evidence_bound(
             node_id,
@@ -1853,8 +1851,8 @@ class _Lowerer:
         self, constraints: Sequence[ConstraintSpec], base: int
     ) -> _OwnEvidence | None:
         """The own evidence of a member whose *constraints* take the entries from *base* on."""
-        entries = evidence_entries(constraints, self._type_table)
-        return _OwnEvidence(tuple(base + entry for entry in entries)) if entries else None
+        entries = evidence_entries(constraints, self._type_table, base=base)
+        return _OwnEvidence(entries) if entries else None
 
     def _lower_extern_funcdef(self, funcdef: "FuncDef") -> IrExpr:
         """Lower an ``extern def`` to a descriptor + closure binding.
@@ -3104,9 +3102,7 @@ class _Lowerer:
         key = self._instance_key(term)
         closure = self._closures.get(key)
         if closure is None:
-            closure = self._binding_references.construction_closure(
-                instance_decls((term,)), self._implicit_reads
-            )
+            closure = self._binding_references.construction_closure(instance_decls((term,)))
             self._closures[key] = closure
         return closure
 
@@ -3193,7 +3189,7 @@ class _Lowerer:
                     ),
                 ),
             ),
-            frozenset() if own is None else frozenset(own.entries),
+            self._deferred_member_evidence.get(node_id, frozenset()),
         )
 
     @staticmethod
@@ -4057,7 +4053,7 @@ class _Lowerer:
             scheme = member_of[expr.node_id]
             return _CallOperand(
                 self._lower_polymorphic_member(expr, scheme),
-                self._member_value_is_observable(expr, scheme),
+                self._member_value_is_observable(expr),
             )
 
         def build(lowered: Mapping[int, IrExpr]) -> IrExpr:
@@ -4086,7 +4082,7 @@ class _Lowerer:
         """Whether a trait member of *scheme* takes evidence of its own."""
         return bool(evidence_entries(scheme.constraints, self._type_table))
 
-    def _member_value_is_observable(self, arg: Expr, scheme: MemberScheme) -> bool:
+    def _member_value_is_observable(self, arg: Expr) -> bool:
         """Whether creating the value of a member's *arg* is observable (see ``_is_observable``).
 
         A lambda is created without effects, and a function reference builds its evidence once,
@@ -4096,10 +4092,10 @@ class _Lowerer:
         core = self._strip_applications(arg)
         if isinstance(core, Lambda):
             return False
-        deferred = frozenset(self._member_own_evidence(arg, scheme).entries)
+        deferred = self._deferred_member_evidence.get(core.node_id, frozenset())
         return any(
-            self._is_observable(term) and not self._term_is_deferred(term, deferred)
-            for term in self._checked.evidence.get(core.node_id, ())
+            slot not in deferred and self._is_observable(term)
+            for slot, term in enumerate(self._checked.evidence.get(core.node_id, ()))
         )
 
     def _member_own_evidence(self, arg: Expr, scheme: MemberScheme) -> _OwnEvidence:
@@ -4169,11 +4165,9 @@ class _Lowerer:
 
     def _strip_applications(self, expr: Expr) -> Expr:
         """Return *expr* without its type and evidence applications, as lowering them would."""
-        while isinstance(expr, TypeApply | EvidenceApply):
-            if isinstance(expr, EvidenceApply):
-                self._note_explicit_entries(expr.entries)
-            expr = expr.expr
-        return expr
+        core, entries = peel_applications(expr)
+        self._explicit_entries.update(entries)
+        return core
 
     def _constructor_fields(self, node_id: int) -> dict[str, tuple[Type, MemberScheme | None]]:
         """Each field of the constructor occurrence *node_id* by name, as the checker recorded it.
@@ -5475,15 +5469,14 @@ class _Lowerer:
             for index, item in enumerate(items)
             if isinstance(item, (LetDecl, VarDecl, InstanceDeclaration))
         }
-        implicit = self._implicit_reads
         deps: dict[int, set[int]] = {}
         previous_statement: int | None = None
         for index, item in enumerate(items):
             depends: set[int] = set()
             if isinstance(item, (LetDecl, VarDecl)):
-                reads = self._binding_references.initialization_reads(item.value, implicit)
+                reads = self._binding_references.initialization_reads(item.value)
             elif isinstance(item, InstanceDeclaration):
-                reads = self._binding_references.instance_reads(item.node_id, implicit)
+                reads = self._binding_references.instance_reads(item.node_id)
             else:
                 reads = frozenset()
                 if previous_statement is not None:
@@ -5495,16 +5488,11 @@ class _Lowerer:
             deps[index] = depends
         return toposort(range(len(items)), deps, key=lambda index: index)
 
-    @property
-    def _implicit_reads(self) -> dict[int, frozenset[int]]:
-        """The instances each occurrence's (or instance declaration's) evidence evaluates."""
-        if self._implicit is None:
-            self._implicit = instance_reads(self._checked.evidence)
-        return self._implicit
+    @cached_property
+    def _deferred_member_evidence(self) -> dict[int, frozenset[int]]:
+        return deferred_member_evidence(self._checked)
 
-    @property
+    @cached_property
     def _binding_references(self) -> ModuleBindingReferences:
         """This module's static bindings, resolved lazily for initializer ordering."""
-        if self._references is None:
-            self._references = ModuleBindingReferences(self._checked.resolved, self._module_id)
-        return self._references
+        return initialization_bindings(self._checked, self._deferred_member_evidence)

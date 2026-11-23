@@ -9,11 +9,12 @@ they cannot disagree about which binding a name names.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import BindingRef, ModuleResolution
 from agnette.agl.syntax.nodes import (
+    EvidenceApply,
     Expr,
     InstanceDef,
     InstanceValueDef,
@@ -36,9 +37,18 @@ _NO_READS: Mapping[int, frozenset[int]] = {}
 class ModuleBindingReferences:
     """One module's static ``let``/``var`` bindings and instances, and who reads them."""
 
-    def __init__(self, resolved: ModuleResolution, module_id: ModuleId) -> None:
+    def __init__(
+        self,
+        resolved: ModuleResolution,
+        module_id: ModuleId,
+        *,
+        implicit: Mapping[int, frozenset[int]] = _NO_READS,
+        deferred: Set[int] = frozenset(),
+    ) -> None:
         self._resolved = resolved
         self._module_id = module_id
+        self._implicit = implicit
+        self._deferred = deferred
         self.declarations: dict[int, LetDecl | VarDecl] = {
             static_binding_node_id(item): item
             for item in static_items(resolved.program.body.items)
@@ -77,20 +87,15 @@ class ModuleBindingReferences:
         decl_node_id = self._own_declaration_id(node_id)
         return None if decl_node_id is None else self.declarations.get(decl_node_id)
 
-    def dependencies(
-        self, expr: Expr, implicit: Mapping[int, frozenset[int]] = _NO_READS
-    ) -> frozenset[int]:
+    def dependencies(self, expr: Expr) -> frozenset[int]:
         """Return the bindings and instances of this module that evaluating *expr* reads."""
-        return self._raw_dependencies(expr, implicit) & self._initialized.keys()
+        return self._raw_dependencies(expr) & self._initialized.keys()
 
-    def _raw_dependencies(
-        self, expr: Expr, implicit: Mapping[int, frozenset[int]]
-    ) -> frozenset[int]:
+    def _raw_dependencies(self, expr: Expr) -> frozenset[int]:
         """Return the declarations, of any module, that evaluating *expr* reads.
 
-        A reference reads the declaration it names, and an occurrence the instances its
-        evidence uses (*implicit*, by node id). A lambda's body is not evaluated with it, so
-        it reads nothing.
+        A reference reads the declaration it names, and an occurrence the instances its eager
+        evidence uses. Lambda bodies and a member's deferred evidence are evaluated at invocation.
         """
         occurrences: list[int] = []
         deferred: set[int] = set()
@@ -100,6 +105,10 @@ class ModuleBindingReferences:
                 walk(node, collect_deferred)
             elif (node_id := node_id_of(node)) is not None:
                 occurrences.append(node_id)
+            if self._deferred and isinstance(node, EvidenceApply):
+                for entry in node.entries:
+                    if entry is not None and entry.node_id in self._deferred:
+                        walk(entry, collect_deferred)
 
         def collect_deferred(node: object) -> None:
             if (node_id := node_id_of(node)) is not None:
@@ -110,66 +119,54 @@ class ModuleBindingReferences:
         for node_id in occurrences:
             if node_id in deferred:
                 continue
-            reads.update(implicit.get(node_id, ()))
+            reads.update(self._implicit.get(node_id, ()))
             if (decl_node_id := self._declaration_id(node_id)) is not None:
                 reads.add(decl_node_id)
         return frozenset(reads)
 
-    def initialization_reads(
-        self, expr: Expr, implicit: Mapping[int, frozenset[int]] = _NO_READS
-    ) -> frozenset[int]:
+    def initialization_reads(self, expr: Expr) -> frozenset[int]:
         """Return the declarations of this module that must exist before *expr* is evaluated.
 
         What *expr* reads (:meth:`dependencies`) and, since reading an instance builds its
         value there, what each instance it reads reads (:meth:`instance_reads`), transitively.
         A module's initializer order and its cycle check are both defined over this relation.
         """
-        return self._closure(self.dependencies(expr, implicit), implicit)
+        return self._closure(self.dependencies(expr))
 
-    def instance_reads(
-        self, decl_node_id: int, implicit: Mapping[int, frozenset[int]] = _NO_READS
-    ) -> frozenset[int]:
+    def instance_reads(self, decl_node_id: int) -> frozenset[int]:
         """Return the declarations of this module that must exist before an instance is built.
 
         An instance value's reads are those of its expression. A block instance builds its
         value from member closures, which read nothing, and the supertrait evidence it
         resolved at its declaration.
         """
-        return self._closure(self._instance_dependencies(decl_node_id, implicit), implicit)
+        return self._closure(self._instance_dependencies(decl_node_id))
 
-    def _closure(
-        self, reads: frozenset[int], implicit: Mapping[int, frozenset[int]]
-    ) -> frozenset[int]:
+    def _closure(self, reads: frozenset[int]) -> frozenset[int]:
         """Return *reads* with the instance reads of every instance among them, transitively."""
         return frozenset(
             reachable_from(
                 reads,
                 lambda decl_node_id: (
-                    self._instance_dependencies(decl_node_id, implicit)
+                    self._instance_dependencies(decl_node_id)
                     if decl_node_id in self.instances
                     else ()
                 ),
             )
         )
 
-    def _instance_dependencies(
-        self, decl_node_id: int, implicit: Mapping[int, frozenset[int]]
-    ) -> frozenset[int]:
+    def _instance_dependencies(self, decl_node_id: int) -> frozenset[int]:
         """Return what building the instance *decl_node_id* reads directly, in this module."""
-        return self._raw_instance_dependencies(decl_node_id, implicit) & self._initialized.keys()
+        return self._raw_instance_dependencies(decl_node_id) & self._initialized.keys()
 
-    def _raw_instance_dependencies(
-        self, decl_node_id: int, implicit: Mapping[int, frozenset[int]]
-    ) -> frozenset[int]:
+    def _raw_instance_dependencies(self, decl_node_id: int) -> frozenset[int]:
         """Return what building the instance *decl_node_id* reads directly, in any module."""
         instance = self.instances[decl_node_id]
         if isinstance(instance, InstanceValueDef):
-            return self._raw_dependencies(instance.value, implicit)
-        return frozenset(implicit.get(decl_node_id, ()))
+            return self._raw_dependencies(instance.value)
+        return self._implicit.get(decl_node_id, frozenset())
 
-    def construction_closure(
-        self, decl_node_ids: Iterable[int], implicit: Mapping[int, frozenset[int]]
-    ) -> frozenset[int]:
+    def construction_closure(self, decl_node_ids: Iterable[int]) -> frozenset[int]:
         """Return the declarations that building the instances *decl_node_ids* reads, transitively.
 
         It holds the instances themselves, their supertrait evidence and directly called
@@ -181,7 +178,7 @@ class ModuleBindingReferences:
             reachable_from(
                 decl_node_ids,
                 lambda decl_node_id: (
-                    self._raw_instance_dependencies(decl_node_id, implicit)
+                    self._raw_instance_dependencies(decl_node_id)
                     if decl_node_id in self.instances
                     else ()
                 ),
@@ -190,7 +187,7 @@ class ModuleBindingReferences:
 
 
 def initialization_cycle(
-    modules: Iterable[ModuleBindingReferences], implicit: Mapping[int, frozenset[int]]
+    modules: Iterable[ModuleBindingReferences],
 ) -> LetDecl | VarDecl | InstanceDef | InstanceValueDef | None:
     """Find an initialization cycle across the supplied modules."""
     modules = tuple(modules)
@@ -202,9 +199,9 @@ def initialization_cycle(
     }
     reads = {
         decl_node_id: (
-            module._raw_instance_dependencies(decl_node_id, implicit)
+            module._raw_instance_dependencies(decl_node_id)
             if decl_node_id in module.instances
-            else module._raw_dependencies(module.declarations[decl_node_id].value, implicit)
+            else module._raw_dependencies(module.declarations[decl_node_id].value)
         )
         & initialized.keys()
         for module in modules

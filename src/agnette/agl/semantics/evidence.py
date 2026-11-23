@@ -149,11 +149,13 @@ def source_names_evidence(kind: BuiltinTrait | None) -> bool:
     return kind is None
 
 
-def evidence_entries(constraints: Sequence[ConstraintSpec], table: TypeTable) -> tuple[int, ...]:
-    """Return the indices of *constraints* that take evidence: every non-erased entry."""
+def evidence_entries(
+    constraints: Sequence[ConstraintSpec], table: TypeTable, *, base: int = 0
+) -> tuple[int, ...]:
+    """Return the non-erased constraint indices, numbered from *base*."""
     return tuple(
         index
-        for index, constraint in enumerate(constraints)
+        for index, constraint in enumerate(constraints, start=base)
         if takes_evidence(constraint.trait, table)
     )
 

@@ -98,7 +98,6 @@ from agnette.agl.artifact_cache import (
 )
 from agnette.agl.diagnostics import AglError, CycleAlias, Diagnostic, alias_cycle_error
 from agnette.agl.modules.ids import ModuleId, rebind_diagnostic_spelling
-from agnette.agl.scope.bindings import ModuleBindingReferences
 from agnette.agl.scope.program import ResolvedProgram, Speller
 from agnette.agl.scope.symbols import (
     RESERVED_BUILTIN_TYPE_NAMES,
@@ -108,7 +107,6 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.analyses import compute_uninhabited, uninhabitable_message
-from agnette.agl.semantics.evidence import instance_reads
 from agnette.agl.semantics.persistent import PersistentDict
 from agnette.agl.semantics.type_table import (
     DeclId,
@@ -192,6 +190,7 @@ from agnette.agl.typecheck.function_inference import (
     register_method_header,
     resolve_function_header,
 )
+from agnette.agl.typecheck.member_evidence import initialization_bindings
 from agnette.agl.typecheck.trait_members import (
     declared_signature_record,
     register_trait_members,
@@ -1644,14 +1643,7 @@ def check_program(
     for component in resolved.graph.sccs:
         if len(component) > 1:
             require_acyclic_initialization(
-                (ModuleBindingReferences(resolved.modules[mid].resolved, mid) for mid in component),
-                instance_reads(
-                    {
-                        node: terms
-                        for mid in component
-                        for node, terms in checked_modules[mid].evidence.items()
-                    }
-                ),
+                initialization_bindings(checked_modules[mid]) for mid in component
             )
 
     # Preserve the established checked-module presentation order independently
