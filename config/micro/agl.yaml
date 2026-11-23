@@ -60,14 +60,10 @@ rules:
     - identifier: "\\b(ask-request|resource-dir|shallow-copy)($|[\\]\\[(){}:,.|;/@=\\s])"
     - statement: "\\bas\\?($|[\\]\\[(){}:,.|;/@=\\s])"
 
-    # A declared name is never the built-in call (a trait member `def ask(...)',
-    # `def Show::exec(...)'), but a `builtin def' declares the built-in call
-    # itself.  Each rule consumes the delimiter after the name, repainted by
-    # the delimiter rules below.  The first paints the declaration default; the
-    # next restores a `builtin def' name, and the last two restore the keywords
-    # that rule had to paint over.
-    - default: "\\bdef[ \t]+([\\p{L}_][^\\]\\[(){}:,.|;/@=\\s]*::)*(ask-request|resource-dir|shallow-copy|print|render|exec|ask|copy|resource)($|[\\]\\[(){}:,.|;/@=\\s])"
-    - identifier: "\\bbuiltin[ \t]+def[ \t]+(ask-request|resource-dir|shallow-copy|print|render|exec|ask|copy|resource)($|[\\]\\[(){}:,.|;/@=\\s])"
+    # Clear built-in coloring on ordinary declared names. Consume `builtin def'
+    # as one match so the `def' alternative cannot repaint its name, qualified
+    # or not. Restore the consumed keywords here and delimiters below.
+    - default: "\\b(builtin[ \t]+def[ \t]+|def[ \t]+([\\p{L}_][^\\]\\[(){}:,.|;/@=\\s]*::)*(ask-request|resource-dir|shallow-copy|print|render|exec|ask|copy|resource)($|[\\]\\[(){}:,.|;/@=\\s]))"
     - preproc: "\\bbuiltin[ \t]"
     - statement: "\\bdef[ \t]"
 
