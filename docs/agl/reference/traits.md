@@ -571,15 +571,8 @@ In the REPL, redeclaring a trait or an instance follows the
 
 ## Builtin traits
 
-The standard library declares the host-known traits in `std/value`, available
-bare through the prelude:
-
-<!-- agl-check: fragment -->
-```agl
-builtin trait Eq[A]
-builtin trait Hashable[A] extends Eq[A]
-builtin trait Decodable[A]
-```
+The host-known traits `Eq`, `Hashable`, and `Decodable` are available bare
+through the prelude. Their declarations are in `packages/stdlib/src/value.agl`.
 
 A `builtin trait` declaration is identified by its bare name, wherever it is
 declared: the name must be that of a host-known trait, and the declaration must
