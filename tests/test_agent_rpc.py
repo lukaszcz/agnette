@@ -1323,6 +1323,38 @@ def test_close_and_close_all_terminate_children(
         service.ask(handle, SessionAskRequest("no"))
 
 
+def test_session_sweep_finishes_when_sandbox_cleanup_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, default_sigint: None
+) -> None:
+    _install_transparent_sandbox_shims(tmp_path / "shims", monkeypatch)
+    home = tmp_path / "home"
+    write_sandbox_home(home)
+    stub = RpcStub(tmp_path, monkeypatch)
+    host = create_agl_session_host(
+        idle_timeout=None, get_sandbox_context=session_sandbox_context(home)
+    )
+    agent = AgentPi("provider", "model", "high")
+    host.open(agent, "Rpc", sandbox=SandboxLimits(), env=dict(os.environ))
+    host.open(agent, "Rpc", env=dict(os.environ))
+    starts = stub.wait_for("starts.jsonl", count=2)
+
+    def expire_cleanup(cmd: list[str], *, timeout: float | None = None, **kwargs: object) -> None:
+        assert cmd[0] == "systemctl"
+        assert timeout is not None and 0 < timeout < float("inf")
+        signal.raise_signal(signal.SIGINT)
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    monkeypatch.setattr(subprocess, "run", expire_cleanup)
+    with pytest.raises(KeyboardInterrupt):
+        host.close_all()
+
+    for start in starts:
+        pid = start["pid"]
+        assert isinstance(pid, int)
+        assert_exited(pid)
+    host.close_all()  # The timed-out cleanup is not retried.
+
+
 def test_production_host_routes_every_rpc_lifecycle_operation_natively(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

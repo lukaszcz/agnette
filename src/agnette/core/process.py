@@ -201,15 +201,17 @@ def _run_cleanup_command(
     if cmd is None:
         return
 
-    # core.env imports this module, so it cannot import resolve_env here without a cycle
-    subprocess.run(
-        cmd,
-        cwd=cwd,
-        env=os.environ if env is None else env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    # Best effort: a hung cleanup helper must not stall teardown or mask an interrupt.
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=os.environ if env is None else env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=1,
+        )
 
 
 def stop_process(
