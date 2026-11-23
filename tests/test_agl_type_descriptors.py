@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import pickle
-from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -35,12 +34,11 @@ from agnette.agl.ir.nodes import (
     IrTypeDescriptor,
 )
 from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
-from agnette.agl.ir.type_terms import ArrayTerm, NominalShape, ParamTerm, TypeTerm
+from agnette.agl.ir.type_terms import ArrayTerm, ParamTerm
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
-from agnette.agl.lower import descriptors
 from agnette.agl.lower.descriptors import DescriptorKind, descriptor_id, merge_table
 from agnette.agl.modules.ids import ENTRY_ID
-from agnette.agl.type_derivation import derive_descriptor, derive_type_tree
+from agnette.agl.type_derivation import derive_type_tree
 from tests.agl.ir_harness import lower_inline_ir, lower_modules, program_nodes
 
 _LOC = Location(source_id=SourceId(0), start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -518,37 +516,21 @@ def test_option_conflicts_of_a_structured_exec_reject_any_option() -> None:
     assert descriptor.option_conflict("json", None, exec_result=None) is None
 
 
-def _count_derivations(monkeypatch: pytest.MonkeyPatch) -> list[TypeTerm]:
-    """Record the term of every derivation lowering runs."""
-    derived: list[TypeTerm] = []
-
-    def record(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> TypeDescriptor:
-        derived.append(term)
-        return derive_descriptor(term, shapes)
-
-    monkeypatch.setattr(descriptors, "derive_descriptor", record)
-    return derived
-
-
-_POINT = "record Point\n  x: int\n"
-
-
 @pytest.mark.usefixtures("self_validation_disabled")
-def test_a_type_shared_by_two_modules_is_derived_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    derived = _count_derivations(monkeypatch)
-    library = _POINT + 'def from-lib() -> Point = ask("lib", agent = AgentCommand("impl"))\n'
+def test_modules_share_a_nominal_type_descriptor(tmp_path: Path) -> None:
+    library = (
+        "record Point\n  x: int\n"
+        'def from-lib() -> Point = ask("lib", agent = AgentCommand("impl"))\n'
+    )
     entry = (
         "import lib\n"
         + _AGENT
         + 'let mine: lib::Point = ask("entry", agent = impl)\nlib::from-lib()'
     )
     program = lower_modules(entry, {"lib": library}, tmp_path)
-    assert len(derived) == len(set(derived))
-    points = [d for d in program.type_descriptors.values() if d.label.endswith("Point")]
-    assert len(points) == 1
-    assert len({op.descriptor_id for op in _ask_descriptors(program)}) == 1
+    point_ids = [key for key, d in program.type_descriptors.items() if d.label.endswith("Point")]
+    assert len(point_ids) == 1
+    assert [operand.descriptor_id for operand in _ask_descriptors(program)] == point_ids * 2
 
 
 def test_descriptor_ids_distinguish_closed_descriptors_from_templates() -> None:

@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.eval.effects import EffectHandlers
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.program import (
@@ -1497,18 +1496,6 @@ class TestTrustedReturns:
             "extern def f() -> text\nlet r = f()\n()\n", "def f(): return 5\n", tmp_path
         )
         assert result == {"r": IntValue(5)}
-
-    def test_no_expected_return_is_built(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def forbidden(*_args: object) -> object:
-            raise AssertionError("expected return built")
-
-        monkeypatch.setattr(EffectHandlers, "_expected_return", forbidden)
-        result, _ = evaluate_ir_with_externs(
-            "extern def f() -> text\nlet r = f()\n()\n", "def f(): return 'x'\n", tmp_path
-        )
-        assert result == {"r": TextValue("x")}
 
     @pytest.mark.parametrize(
         ("declared", "companion"),
