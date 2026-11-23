@@ -90,6 +90,16 @@
     (let ((functions (agl-nav--category-names (agl-imenu-create-index) "Functions")))
       (should (equal functions '("show-box" "show-text" "K::k-box" "after"))))))
 
+(ert-deftest agl-nav-imenu-instance-members-after-inline-attributes-are-not-listed ()
+  (agl-nav--with-buffer
+      (concat "@doc(\"label\") instance show-int: Show[int]\n  def show(x) = 1\n"
+              "@doc(\"instance fake: Show[int])\") @allow(\"tab-indentation\") instance Show[text]\n"
+              "  def show(x) = 2\n"
+              "@doc(\"value\") instance def show-text: Show[text] = x\n"
+              "def after() -> int = 1\n")
+    (let ((functions (agl-nav--category-names (agl-imenu-create-index) "Functions")))
+      (should (equal functions '("show-int" "show-text" "after"))))))
+
 (ert-deftest agl-nav-imenu-types-category ()
   (agl-nav--with-buffer
       (concat "record Point(x: int, y: int)\n"

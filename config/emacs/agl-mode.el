@@ -1442,13 +1442,20 @@ Blank lines, comments and the insides of strings never end a block."
          (<= (current-column) indent)
          (not (agl--in-string-or-comment-p (1+ (point)))))))
 
-(defun agl--unnamed-instance-line-p ()
-  "Return non-nil if the current line opens an `instance' member block."
-  (save-excursion
-    (beginning-of-line)
-    (and (looking-at "[ \t]*instance[ \t[{]")
-         (not (looking-at "[ \t]*instance[ \t]+def[ \t]"))
-         (not (agl--in-string-or-comment-p (+ (match-end 0) -1))))))
+(defun agl--goto-instance-block-start (line-end)
+  "Skip leading whitespace and attributes on the line ending at LINE-END.
+Return non-nil if point is now at an `instance' block header."
+  (let ((case-fold-search nil))
+    (skip-chars-forward " \t" line-end)
+    (while (looking-at agl--attribute-re)
+      (goto-char (match-end 0))
+      (skip-chars-forward " \t" line-end)
+      (when (eq (char-after) ?\()
+        (goto-char (min line-end (or (ignore-errors (scan-sexps (point) 1)) line-end))))
+      (skip-chars-forward " \t" line-end))
+    (and (looking-at-p "instance[ \t[{]")
+         (not (looking-at-p "instance[ \t]+def[ \t]"))
+         (not (save-excursion (agl--decl-head-candidate-rejected-p (point)))))))
 
 (defun agl-imenu-create-index ()
   "`imenu-create-index-function' for `agl-mode'.
@@ -1490,9 +1497,8 @@ stack in text order."
             (let ((chain (match-string-no-properties 2)))
               (when (and scope-stack (string= (car scope-stack) chain))
                 (pop scope-stack))))
-           ((progn (goto-char line-start) (agl--unnamed-instance-line-p))
+           ((progn (goto-char line-start) (agl--goto-instance-block-start line-end))
             (setq member-block (cons (current-indentation) t))
-            (goto-char line-start)
             (when (agl--search-instance-name line-end)
               (push (cons (agl--qualify-decl-name (match-string-no-properties 3) scope-stack)
                           (copy-marker (match-beginning 3)))
