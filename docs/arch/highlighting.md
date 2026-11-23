@@ -67,7 +67,7 @@ Local captures apply only in code, including brackets and interpolation:
 | Construct | Approximation |
 | --- | --- |
 | Attributes | `@` or `@!` and an identifier on the same line; arguments remain ordinary code. |
-| Declarations | Identifier immediately after `record`, `enum`, `type`, `exception`, or `trait`; no intervening attributes/comments or reference seeding. A name after `def` and an optional qualifier that is followed by `(` is a plain name, never a built-in call, so trait members such as `ask` stay declared names. A qualified call named like a built-in (`Agentic::ask(`) stays a built-in call here; only the semantic tier tells it from a real one (`Agent::ask(`). |
+| Declarations | Identifier immediately after `record`, `enum`, `type`, `exception`, or `trait`; no intervening attributes/comments or reference seeding. A same-line `def` name followed by `(` stays plain, including qualified names and trait members such as `ask`, unless introduced by `builtin def`. A qualified call named like a built-in (`Agentic::ask(`) stays a built-in call here; only the semantic tier tells it from a real one (`Agent::ask(`). |
 | Variants | Identifier immediately after standalone `\|`, without enum-owner tracking. |
 | Modules | Contiguous slash paths, wildcard suffixes and qualifiers anywhere in code, not just module headers; type and evidence arguments (`::[…]`, `::{…}`) remain call syntax, except that a same-line `import`/`use`/`export` route before `::{` is a path. |
 | Softwords | Inventory coloring regardless of layout/member/argument position; infix `at` remains a name. |

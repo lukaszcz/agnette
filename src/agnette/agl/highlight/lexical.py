@@ -16,6 +16,7 @@ from agnette.agl.highlight.categories import Category, Span
 from agnette.agl.keywords import (
     CONSTANT_KEYWORDS,
     KEYWORDS,
+    KW_BUILTIN,
     KW_DEF,
     KW_EXCEPTION,
     KW_RECORD,
@@ -208,8 +209,8 @@ def _decl_site_styles(
                 if expect in _DECL_CONSTRUCTOR_KEYWORDS:
                     constructors.add(name)
                 in_enum_variants = expect == "enum"
-            elif expect == KW_DEF and next_sig[index] == "LPAR":
-                forced[index] = Category.NAME  # a member such as `ask` is not the built-in call
+            elif expect in {KW_DEF, KW_BUILTIN} and next_sig[index] == "LPAR":
+                forced[index] = Category.BUILTIN_CALL if expect == KW_BUILTIN else Category.NAME
             elif in_enum_variants and prev_sig == "PIPE":
                 forced[index] = Category.CONSTRUCTOR
                 constructors.add(name)
@@ -218,7 +219,10 @@ def _decl_site_styles(
             # The qualified declaration name still follows this scope prefix.
             pass
         elif ttype in KEYWORDS:
-            expect = ttype if ttype in _DECLARED_NAME_KEYWORDS else None
+            if ttype == KW_DEF and prev_sig == KW_BUILTIN:
+                expect = KW_BUILTIN
+            else:
+                expect = ttype if ttype in _DECLARED_NAME_KEYWORDS else None
             in_enum_variants = False
             if ttype in {"infixl", "infixr"}:
                 infix_state = "expect_op"

@@ -233,6 +233,19 @@ def test_members_named_like_builtin_calls_are_declared_names() -> None:
     assert asks == [Category.NAME, Category.NAME, Category.BUILTIN_CALL, Category.BUILTIN_CALL]
 
 
+@pytest.mark.parametrize(
+    "source, name",
+    [
+        ("builtin def resource(path: path) -> path", "resource"),
+        ("builtin\ndef resource-dir() -> path", "resource-dir"),
+        ("builtin def Session::default() -> Session", "default"),
+    ],
+)
+def test_builtin_function_declarations(source: str, name: str) -> None:
+    categories = {source[a:b]: category for a, b, category in lexical_spans(source)}
+    assert categories[name] == Category.BUILTIN_CALL
+
+
 def test_trait_constructor_calls_are_constructors() -> None:
     source = "trait Show[A]\n  def show(x: A) -> text\nlet s = Show(show = fn(x: int) => 'a')\n"
     spans = lexical_spans(source)

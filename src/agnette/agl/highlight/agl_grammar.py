@@ -18,6 +18,7 @@ from agnette.agl.highlight.unicode_vocabulary import unicode_character_classes
 from agnette.agl.keywords import (
     CONSTANT_KEYWORDS,
     KEYWORDS,
+    KW_BUILTIN,
     KW_DEF,
     KW_EXPORT,
     KW_IMPORT,
@@ -56,8 +57,9 @@ _PLAIN = f"(?!{_RESERVED}){_NAME}"
 _QUALIFIER = r"::(?![ \t]*[\[{])"  # Type and evidence arguments are core call syntax, not paths.
 _HEADER = "|".join((KW_IMPORT, KW_USE, KW_EXPORT))
 _DECLARATION = keyword_rule(TYPE_DECLARATION_KEYWORDS, Category.KEYWORD, token_start=True).pattern
+_BUILTIN = keyword_rule({KW_BUILTIN}, Category.KEYWORD, token_start=True).pattern
 _DEF = keyword_rule({KW_DEF}, Category.KEYWORD, token_start=True).pattern
-_CALLED = r"(?=[ \t]*\()"
+_FUNCTION_HEAD = rf"({_DEF})[ \t]+((?:{_PLAIN}::)*)({_PLAIN})(?=[ \t]*\()"
 
 # These same-line captures deliberately do not track declarations, enum owners,
 # attribute arguments, module headers, or softword/layout promotion windows.
@@ -70,13 +72,22 @@ _CONTEXT = (
         f"({_DECLARATION})([ \\t]+)({_PLAIN})",
         captures=(Capture(1, Category.KEYWORD), Capture(3, Category.TYPE)),
     ),
-    # A called declaration name is no built-in call (`def ask(self)`), qualified or not.
     Rule(
-        f"({_DEF})([ \\t]+)((?:{_PLAIN}::)*)({_PLAIN}){_CALLED}",
+        f"({_BUILTIN})[ \\t]+{_FUNCTION_HEAD}",
         captures=(
             Capture(1, Category.KEYWORD),
+            Capture(2, Category.KEYWORD),
             Capture(3, Category.MODULE),
-            Capture(4, Category.NAME),
+            Capture(4, Category.BUILTIN_CALL),
+        ),
+    ),
+    # Plain declarations such as `def ask(self)` are not built-in calls.
+    Rule(
+        _FUNCTION_HEAD,
+        captures=(
+            Capture(1, Category.KEYWORD),
+            Capture(2, Category.MODULE),
+            Capture(3, Category.NAME),
         ),
     ),
     Rule(

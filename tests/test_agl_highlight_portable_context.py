@@ -44,6 +44,8 @@ def _at(source: str, spelling: str) -> list[Category]:
         ("trait Agentic[A]\n  def ask(self) -> text", "ask", Category.NAME),
         ("def Show::ask(self) = 1", "ask", Category.NAME),
         ("def Show::ask(self) = 1", "Show::", Category.MODULE),
+        ("builtin def resource(path: path) -> path", "resource", Category.BUILTIN_CALL),
+        ("builtin def Session::default() -> Session", "default", Category.BUILTIN_CALL),
         ("let x = ask(1)", "ask", Category.BUILTIN_CALL),
         ("prelude::print(1)", "print", Category.BUILTIN_CALL),
         ("std/io::print(1)", "print", Category.BUILTIN_CALL),
