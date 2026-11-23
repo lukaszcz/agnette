@@ -2656,12 +2656,13 @@ class TypeEnvironment:
             # to the checked entry's own declaration, which is the one being
             # rolled back.
             unpromoted = self._type_table.get(self._module_id, declared_name, scope_path)
-            self._type_table.rewind_trait_from(
-                previous._type_table, (self._module_id, scope_path, declared_name)
-            )
             typedef = previous._type_table.get(previous._module_id, declared_name, scope_path)
             if typedef is not None:
                 self._type_table.register(typedef)
+            # The prior trait may have superseded the nominal type we just restored.
+            self._type_table.rewind_trait_from(
+                previous._type_table, (self._module_id, scope_path, declared_name)
+            )
             # A failed enum redeclaration can clear a prior inline member's
             # namespace metadata without registering a replacement member.
             # In that case both lookups name the same survivor, which must be

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from agnette.agl.modules.ids import ENTRY_ID
-from agnette.agl.semantics.type_table import MethodDef, TraitDef, TraitMember, TypeTable
+from agnette.agl.semantics.type_table import MethodDef, TraitDef, TraitMember, TypeDef, TypeTable
 from agnette.agl.semantics.types import FunctionType, IntType, TextType
 from agnette.agl.typecheck.env import FunctionSignature, TypeEnvironment
 
@@ -142,6 +142,17 @@ def test_merging_carries_the_index_of_the_other_table() -> None:
 
     assert table.trait_methods_named("show") == (9, 1)
     assert table.trait_methods_named("shout") == (1,)
+
+
+def test_merging_a_record_supersedes_a_trait_at_the_same_path() -> None:
+    table = TypeTable()
+    table.register_trait(_trait("Show", 2, "show"))
+    other = TypeTable()
+    other.register(TypeDef("record", "Show", ENTRY_ID, decl_node_id=1))
+
+    table.merge_from(other)
+
+    assert table.trait_methods_named("show") == ()
 
 
 def test_a_receiver_method_is_built_once_per_member_signature() -> None:

@@ -126,6 +126,27 @@ def test_a_redeclared_trait_hides_its_methods_from_concrete_receivers_without_ne
     assert s.eval_entry("g(1)").value == TextValue("i1")
 
 
+def test_a_record_replacing_a_trait_hides_its_methods_from_concrete_receivers() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOUT).ok
+    assert s.eval_entry("def retained(x: int) -> text = x.shout()").ok
+    assert s.eval_entry("4.shout()").value == TextValue("i4!")
+
+    record = "record Show\n  value: int"
+    assert s.eval_entry(f"let boom = [1][9]\n{record}").error is not None
+    assert s.eval_entry("4.shout()").value == TextValue("i4!")
+
+    assert s.eval_entry(record).ok
+    assert not s.eval_entry("4.shout()").ok
+    assert not s.eval_entry("4.show()").ok
+    assert s.eval_entry("retained(4)").value == TextValue("i4!")
+
+    assert s.eval_entry(_SHOW).ok
+    assert s.eval_entry(_SHOW_INT).ok
+    assert s.eval_entry("4.show()").value == TextValue("i4")
+    assert not s.eval_entry("4.shout()").ok
+
+
 def test_operator_named_members_are_declared_and_used_across_entries() -> None:
     s = open_session()
     entries = [

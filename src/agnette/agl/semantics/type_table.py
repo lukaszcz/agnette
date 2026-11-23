@@ -1059,7 +1059,7 @@ class TypeTable:
             )
         decl_id = typedef.decl_node_id
         existing = self._defs.get(decl_id)
-        self._name_index[typedef.declaration_key] = decl_id
+        self._claim_nominal_name(typedef.declaration_key, decl_id)
         if existing is None:
             self._defs[decl_id] = typedef
             self._type_generations.setdefault(typedef.declaration_key, []).append(decl_id)
@@ -1083,6 +1083,11 @@ class TypeTable:
                 f"conflicting TypeDef registration for identity {decl_id!r}: "
                 f"{existing!r} is already registered, got {typedef!r}"
             )
+
+    def _claim_nominal_name(self, key: DeclKey, decl_id: DeclId) -> None:
+        """Give a nominal type its name path, superseding any trait there."""
+        self._name_index[key] = decl_id
+        self._trait_name_index.pop(key, None)
 
     def _note_inline_member_record(self, typedef: TypeDef) -> None:
         """Index *typedef* by its enum's scope path when it is an inline member record."""
@@ -1161,7 +1166,7 @@ class TypeTable:
         return tuple(self._trait_bindings.values())
 
     def rewind_trait_from(self, previous: TypeTable, key: DeclKey) -> None:
-        """Undo the declaration of the trait *key*, giving its name path back to *previous*'s.
+        """Restore *previous*'s trait name at *key* after undoing a trait or nominal type.
 
         The undone trait stays registered under its own identity, as an unpromoted type does.
         """
@@ -2837,7 +2842,7 @@ class TypeTable:
             self._forget_methods_of(decl_id)
             self._invalidate_cache_for(decl_id)
         for name_key, decl_id in other._name_index.items():
-            self._name_index[name_key] = decl_id
+            self._claim_nominal_name(name_key, decl_id)
         for trait_id, trait in other._traits.items():
             if trait_id not in self._traits:
                 self._trait_generations.setdefault(trait.declaration_key, []).append(trait_id)
