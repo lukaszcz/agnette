@@ -5652,6 +5652,17 @@ class TestCase:
         assert err.span is not None and err.span.start_line == 4
         assert "trait" in str(err)
 
+    def test_case_rejects_trait_scrutinee_inferred_from_sibling(self) -> None:
+        source = (
+            "trait Measure[A]\n  def measure(self) -> int\n"
+            "def pair[T](x: T, y: T) -> unit = ()\n"
+            "def use(x: Measure[int]) -> unit = pair((case [][0] of | _ as n => n), x)"
+        )
+        err = reject_type(source)
+        assert err.span is not None
+        assert source[err.span.start_offset : err.span.end_offset] == "[][0]"
+        assert "trait" in str(err)
+
     def test_case_literal_pattern(self) -> None:
         r = resolve_and_check_repl_entry('let x = 1\ncase x of | 1 => "one" | _ => "other"')
         case = r.resolved.program.body.items[1]
@@ -14502,6 +14513,23 @@ class TestBuiltinCallInGenericSlot:
     def test_generic_function_argument_exec(self) -> None:
         r = resolve_and_check_repl_entry('def id[A](x: A) -> A = x\nid(exec "echo hi")')
         assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
+
+    def test_catch_all_case_leaves_exec_default_open_for_array_element(self) -> None:
+        r = resolve_and_check_repl_entry(
+            'def id[A](x: A) -> A = x\n[(case id(exec "echo 12") of | _ as n => n), 3]'
+        )
+        array = r.resolved.program.body.items[-1]
+        assert r.node_types[array.node_id] == ArrayType(elem=IntType())
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == IntType()
+
+    def test_catch_all_case_uses_exec_default_without_context(self) -> None:
+        r = resolve_and_check_repl_entry(
+            'def id[A](x: A) -> A = x\ncase id(exec "echo hi") of | _ as n => n'
+        )
+        case = r.resolved.program.body.items[-1]
+        default = _expected_type(r, "ExecResult")
+        assert r.node_types[case.node_id] == default
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == default
 
     def test_generic_function_argument_ask(self) -> None:
         r = resolve_and_check_repl_entry('def id[A](x: A) -> A = x\nid(ask "hi")')

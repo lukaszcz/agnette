@@ -754,7 +754,13 @@ class PendingTraitObligation:
     provenance: frozenset[int] = frozenset()
 
 
-_PendingFinalization = PendingBuiltinObligation | PendingTraitObligation
+@dataclass(frozen=True, slots=True)
+class _PendingCaseSubject:
+    subject_type: InferenceVarType
+    span: SourceSpan
+
+
+_PendingFinalization = PendingBuiltinObligation | PendingTraitObligation | _PendingCaseSubject
 
 
 @dataclass(slots=True)
@@ -2512,6 +2518,10 @@ class _Checker:
                             target_type=region.engine.zonk(obligation.target_type),
                             result_type=region.engine.zonk(obligation.result_type),
                         )
+                    )
+                elif isinstance(obligation, _PendingCaseSubject):
+                    self._check_case_subject(
+                        region.engine.zonk(obligation.subject_type), obligation.span
                     )
                 else:
                     self._finalize_trait_obligation(region, obligation)
@@ -5045,17 +5055,26 @@ class _Checker:
             raise self._frame_inferred_return_error(
                 exc, exprs=tuple(branch.body for branch in node.branches)
             ) from exc
-        # Catch-all binders let their branch bodies constrain the scrutinee.
-        subj_type = self._known_operand_type(subj_type)
-        if isinstance(subj_type, TraitType):
-            raise AglTypeError(
-                f"Cannot match on a value of trait type '{subj_type!r}'.", span=node.subject.span
+        # Catch-all patterns need no shape; enclosing expressions can still constrain it.
+        subj_type = self._active_inference_engine().zonk(subj_type)
+        if isinstance(subj_type, InferenceVarType):
+            self._active_region().finalization_obligations.append(
+                _PendingCaseSubject(subj_type, node.subject.span)
             )
+        else:
+            self._check_case_subject(subj_type, node.subject.span)
         self._set_inferred_return_expr_provenance(
             node.node_id,
             self._provenance_for_result(result, tuple(branch.body for branch in node.branches)),
         )
         return result
+
+    @staticmethod
+    def _check_case_subject(subject_type: Type, span: SourceSpan) -> None:
+        if isinstance(subject_type, TraitType):
+            raise AglTypeError(
+                f"Cannot match on a value of trait type '{subject_type!r}'.", span=span
+            )
 
     # --- loop ---
 
