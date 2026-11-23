@@ -157,6 +157,17 @@ class TestTraitRegistry:
             "def forward[A]{t: Top[A]}(value: array[A]) -> text = t.show(value)\n"
         )
 
+    def test_inherited_members_preserve_shared_type_arguments(self) -> None:
+        # The CPU budget guards against hashing the unfolded tree of each argument.
+        source = [
+            "trait Base[A]\n  def show(value: A) -> text",
+            "trait Left[A] extends Base[dict[A, A]]",
+            "trait Right[A] extends Base[dict[A, A]]",
+            "trait T0[A] extends Left[A], Right[A]",
+        ]
+        source.extend(f"trait T{i}[A] extends T{i - 1}[dict[A, A]]" for i in range(1, 29))
+        resolve_and_check_entry("\n".join(source) + "\n")
+
     def test_inherited_member_collision_stops_specialized_supertrait_walk(self) -> None:
         source = _specialized_hierarchy(16) + "  def show(value: A) -> text\n"
 

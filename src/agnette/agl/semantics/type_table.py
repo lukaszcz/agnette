@@ -105,12 +105,14 @@ from agnette.agl.semantics.types import (
     ExceptionType,
     FunctionType,
     InferenceVarType,
+    InternedTypeId,
     IntType,
     JsonType,
     RecordType,
     TextType,
     TraitType,
     Type,
+    TypePool,
     TypeTemplate,
     TypeTemplateMatch,
     TypeVarType,
@@ -122,7 +124,6 @@ from agnette.agl.semantics.types import (
     is_scalar_json_shaped,
     iter_type,
     match_nominal_owner_template,
-    replace_type_children,
     spell_bounded,
     spell_nominal,
     standard_option_type,
@@ -2903,44 +2904,6 @@ class _Found:
 
 
 @dataclass(frozen=True, slots=True)
-class _Interned:
-    """The identity of a type interned by a :class:`_TypePool`."""
-
-    token: int
-
-
-class _TypePool:
-    """Hash-conses types: structurally equal types intern to one object.
-
-    Equality and identity then coincide however widely a type's subterms are shared, where
-    hashing or comparing the types themselves walks every path through the sharing.
-    """
-
-    def __init__(self) -> None:
-        self._by_shape: dict[tuple[Type, tuple[int, ...]], Type] = {}
-        # Retains each key's type, so an ``id`` is never reused while it is in the pool.
-        self._by_id: dict[int, tuple[Type, Type]] = {}
-
-    def intern(self, t: Type) -> Type:
-        known = self._by_id.get(id(t))
-        if known is not None:
-            return known[1]
-        children = tuple(self.intern(child) for child in type_children(t))
-        # The node with its children blanked out is its own shallow shape.
-        blank = replace_type_children(t, tuple(UnitType() for _ in children))
-        shape = (blank, tuple(id(child) for child in children))
-        interned = self._by_shape.get(shape)
-        if interned is None:
-            interned = self._by_shape[shape] = replace_type_children(t, children)
-            self._by_id[id(interned)] = (interned, interned)
-        self._by_id[id(t)] = (t, interned)
-        return interned
-
-    def identity(self, interned: Type) -> _Interned:
-        return _Interned(id(interned))
-
-
-@dataclass(frozen=True, slots=True)
 class _Visit:
     """A declaration reference the culprit search reached.
 
@@ -2951,7 +2914,7 @@ class _Visit:
     (``None`` for a seed or an exception's base or descendant).
     """
 
-    identity: _Interned | DeclId
+    identity: InternedTypeId | DeclId
     ref: _Nominal = field(compare=False)
     parent: _Visit | None = field(default=None, compare=False)
     via: str | None = field(default=None, compare=False)
@@ -2965,7 +2928,7 @@ class _OwnerField:
     name: str
     declared: Type
     instance: Type
-    literals: frozenset[_Interned]
+    literals: frozenset[InternedTypeId]
 
 
 class _CulpritSearch:
@@ -2991,8 +2954,8 @@ class _CulpritSearch:
             if self.policy.var_trait is None or oracle(TypeVarType(name), BuiltinTrait.HASHABLE)
         )
         # Every reference is interned: the search hashes and compares only their identities.
-        self.pool = _TypePool()
-        self._fields: dict[_Interned, dict[str, _OwnerField]] = {}
+        self.pool = TypePool()
+        self._fields: dict[InternedTypeId, dict[str, _OwnerField]] = {}
 
     def var_ok(self, name: str) -> bool:
         trait = self.policy.var_trait

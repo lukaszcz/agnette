@@ -57,9 +57,11 @@ from agnette.agl.semantics.type_table import (
 )
 from agnette.agl.semantics.types import (
     EnumType,
+    InternedTypeId,
     RecordType,
     TraitType,
     Type,
+    TypePool,
     TypeVarType,
     UnitType,
     contains_inference_var,
@@ -787,11 +789,15 @@ def inherited_members(trait: TraitDef, table: TypeTable) -> Iterator[tuple[Trait
     )
 
     start = trait.generic_handle()
-    seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
+    pool = TypePool()
+    seen: set[tuple[DeclId, tuple[InternedTypeId, ...]]] = set()
     pending = list(reversed(_supertraits(start, table, relevant)))
     while pending:
         application = pending.pop()
-        key = application.decl_id, application.type_args
+        key = (
+            application.decl_id,
+            tuple(pool.identity(pool.intern(arg)) for arg in application.type_args),
+        )
         if key in seen:
             continue
         seen.add(key)

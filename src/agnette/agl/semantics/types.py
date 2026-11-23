@@ -761,6 +761,40 @@ def replace_type_children(t: Type, children: tuple[Type, ...]) -> Type:
             assert_never(unreachable)
 
 
+@dataclass(frozen=True, slots=True)
+class InternedTypeId:
+    """The identity of a type interned by a :class:`TypePool`."""
+
+    token: int
+
+
+class TypePool:
+    """Intern structurally equal types without unfolding shared subterms."""
+
+    def __init__(self) -> None:
+        self._by_shape: dict[tuple[Type, tuple[int, ...]], Type] = {}
+        # Retain each input so its id cannot be reused while it is in the pool.
+        self._by_id: dict[int, tuple[Type, Type]] = {}
+
+    def intern(self, t: Type) -> Type:
+        known = self._by_id.get(id(t))
+        if known is not None:
+            return known[1]
+        children = tuple(self.intern(child) for child in type_children(t))
+        # Shallow keys hash the node's shape and its canonical children's identities.
+        blank = replace_type_children(t, tuple(UnitType() for _ in children))
+        shape = (blank, tuple(id(child) for child in children))
+        interned = self._by_shape.get(shape)
+        if interned is None:
+            interned = self._by_shape[shape] = replace_type_children(t, children)
+            self._by_id[id(interned)] = (interned, interned)
+        self._by_id[id(t)] = (t, interned)
+        return interned
+
+    def identity(self, interned: Type) -> InternedTypeId:
+        return InternedTypeId(id(interned))
+
+
 def transform_type(t: Type, transform: Callable[[Type], Type]) -> Type:
     """Recursively rebuild *t*, applying ``transform`` bottom-up to every node."""
     children = tuple(transform_type(child, transform) for child in type_children(t))
