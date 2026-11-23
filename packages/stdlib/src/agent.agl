@@ -115,17 +115,26 @@ trait Agentic[A]
     @arg-named parse-error-retries: int = std/config::parse-error-retries,
   ) -> T
 
+scope AgentInternals
+  # Omitting strict-json inherits the engine setting; an explicit false overrides it.
+  def forward-ask[T](strict-json: Option[bool], inherit: () -> T, override: bool -> T) -> T =
+    case strict-json of
+      | None => inherit()
+      | Some(value) => override(value)
+end AgentInternals
+
 instance Agentic[Agent]
   def ask[T]{Decodable[T]}(self, prompt, format, strict-json, parse-error-retries) =
-    case strict-json of
-      | None => self.ask::[T](prompt, format = format, parse-error-retries = parse-error-retries)
-      | Some(value) =>
-          self.ask::[T](
-            prompt,
-            format = format,
-            strict-json = value,
-            parse-error-retries = parse-error-retries,
-          )
+    AgentInternals::forward-ask::[T](
+      strict-json,
+      fn() => self.ask::[T](prompt, format = format, parse-error-retries = parse-error-retries),
+      fn(value: bool) => self.ask::[T](
+        prompt,
+        format = format,
+        strict-json = value,
+        parse-error-retries = parse-error-retries,
+      ),
+    )
 
 @extern-name("default_sandbox")
 @doc("""

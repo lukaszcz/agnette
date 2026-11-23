@@ -1,4 +1,4 @@
-import std/agent::{Agent, AgentSandbox, Agentic, default-sandbox}
+import std/agent::{Agent, AgentInternals, AgentSandbox, Agentic, default-sandbox}
 import std/config
 import std/env::Environ
 import std/errors::Exception
@@ -63,15 +63,16 @@ builtin def Session::ask[T]{Decodable[T]}(
 
 instance Agentic[Session]
   def ask[T]{Decodable[T]}(self, prompt, format, strict-json, parse-error-retries) =
-    case strict-json of
-      | None => self.ask::[T](prompt, format = format, parse-error-retries = parse-error-retries)
-      | Some(value) =>
-          self.ask::[T](
-            prompt,
-            format = format,
-            strict-json = value,
-            parse-error-retries = parse-error-retries,
-          )
+    AgentInternals::forward-ask::[T](
+      strict-json,
+      fn() => self.ask::[T](prompt, format = format, parse-error-retries = parse-error-retries),
+      fn(value: bool) => self.ask::[T](
+        prompt,
+        format = format,
+        strict-json = value,
+        parse-error-retries = parse-error-retries,
+      ),
+    )
 
 @doc("""
   Compact the session's conversation using the optional instructions.

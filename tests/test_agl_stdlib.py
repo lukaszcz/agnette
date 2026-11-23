@@ -332,6 +332,33 @@ let parsed: int = {callee}("echo 7", format = "", strict-json = false)
     assert agent.call_count == (0 if shell_calls else 1)
 
 
+@pytest.mark.parametrize("receiver", ["agent", "Session::default()"])
+def test_agentic_strict_json_distinguishes_omission_from_false(receiver: str) -> None:
+    agent = unittest.mock.Mock(return_value=AgentResponse(content=_FENCED_JSON))
+    source = f"""\
+import std/config
+
+def count[A]{{Agentic[A]}}(a: A, strict: Option[bool] = None) -> int =
+  a.ask("count", strict-json = strict, parse-error-retries = 0)
+
+std/config::strict-json := true
+std/config::agent := AgentCommand("worker")
+let agent = std/config::agent
+let worker = {receiver}
+let rejected =
+  try
+    let _ = count(worker)
+    false
+  catch AgentParseError =>
+    true
+let parsed = count(worker, Some(false))
+"""
+    bindings = completed_bindings(run_inline_ir(source, agent_dispatcher=agent))
+
+    assert bindings["rejected"] == BoolValue(True)
+    assert bindings["parsed"] == IntValue(7)
+
+
 @pytest.mark.parametrize(
     ("name", "source"),
     [
