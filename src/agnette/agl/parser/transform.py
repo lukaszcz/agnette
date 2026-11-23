@@ -1354,7 +1354,7 @@ class AstBuilder(Transformer):
         )
 
     def type_param_list(self, meta: Meta, args: _Args) -> tuple[str, ...]:
-        """type_param_list: name (COMMA name)*"""
+        """type_param_list: type_name (COMMA type_name)*"""
         return tuple(str(a) for a in args if _is_name_token(a))
 
     def constraint_block(self, meta: Meta, args: _Args) -> tuple[syntax.Constraint, ...]:

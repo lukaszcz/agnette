@@ -79,6 +79,19 @@ def test_not_names_a_trait_in_type_positions(declaration: str) -> None:
     resolve_and_check_entry(f"trait not[T]\ntrait Other[T]\n{declaration}", default_stdlib=False)
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "trait Mark[not]\n  def mark(value: not) -> not",
+        "trait Mark[T]\ninstance[not] Mark[not]",
+        "trait Mark[T, not]\ninstance[T, not] Mark[T, not]",
+        "trait Mark[T]\ninstance mark[not]: Mark[not]",
+    ],
+)
+def test_not_names_a_type_parameter(source: str) -> None:
+    resolve_and_check_entry(source, default_stdlib=False)
+
+
 def test_operator_words_name_record_fields_and_arguments(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
