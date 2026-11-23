@@ -242,7 +242,18 @@ def TaskRun::remove(self) -> unit =
   The first failure terminates the running tasks and is raised again, after removing their worktrees.
   Branches with unmerged commits are kept. Raises `RangeError` if `jobs` is not positive.
 """)
-def Session::deliver-plan-parallel(self, plan-file: path, tasks-dir: path, exec-agent: Agent, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, save-reviews: bool, jobs: int) -> unit =
+def Session::deliver-plan-parallel(
+  self,
+  plan-file: path,
+  tasks-dir: path,
+  exec-agent: Agent,
+  review-agent: Agent,
+  revise-agent: Agent,
+  verify: bool,
+  max-refine-steps: int,
+  save-reviews: bool,
+  jobs: int
+) -> unit =
   if jobs < 1 =>
     raise RangeError(message = "jobs must be positive, got %{jobs}")
   let main-dir = os::cwd()
