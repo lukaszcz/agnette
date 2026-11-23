@@ -303,17 +303,27 @@ def _is_attribute(line: str) -> bool:
 def _shift_block(lines: list[str], span: range, header_indent: int, structure: Structure) -> bool:
     """Indent the block *span* one level under a header at *header_indent*; whether it moved.
 
-    The first token-starting line outside a literal sets the block's indentation.
-    Quoted continuations stay put; `$` payloads move with their opener because
-    its indentation delimits them. A code comment never sits left of the block.
+    The first token-starting line outside a literal sets the block's indentation,
+    or the least-indented comment if there are no tokens. Quoted continuations
+    stay put; `$` payloads move with their opener because its indentation delimits
+    them. A code comment never sits left of the block.
     """
     first = next(
         (i for i in span if i in structure.token_lines and i not in structure.inner_lines), None
     )
-    if first is None:
-        return False
     target = header_indent + INDENT_WIDTH
-    amount = target - _indent_of(lines[first])
+    if first is not None:
+        base = _indent_of(lines[first])
+    else:
+        base = min(
+            (
+                _indent_of(lines[i])
+                for i in span
+                if i not in structure.inner_lines and _is_comment(lines[i])
+            ),
+            default=target,
+        )
+    amount = target - base
     moved = False
     for index in span:
         line = lines[index]
