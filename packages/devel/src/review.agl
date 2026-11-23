@@ -45,15 +45,16 @@ def revise-issue-prompt(issue: Issue) -> text =
 def Agent::revise-issue(self, issue: Issue) -> ReviseIssueResponse =
   self.ask <| revise-issue-prompt(issue)
 
-# Returns `true` if there was at least one valid HIGH or CRITICAL issue.
-def Agent::revise-review(self, review: Review) -> bool =
+# Reports valid HIGH or CRITICAL issues, also counting MEDIUM if requested.
+def Agent::revise-review(self, review: Review, include-medium: bool = false) -> bool =
   var ct: bool = false
   for issue in review.issues do
     log::info(issue as json)
     let r = self.revise-issue(issue)
     log::info(r as json)
     log::info-nl()
-    if r is Valid and (issue.severity is MEDIUM or issue.severity is HIGH or issue.severity is CRITICAL) =>
+    let counts = issue.severity is HIGH or issue.severity is CRITICAL or (include-medium and issue.severity is MEDIUM)
+    if r is Valid and counts =>
       ct := true
   done
   ct
@@ -93,7 +94,7 @@ def refine(scope: text, aspects: text, review-agent: Agent, revise-agent: Agent,
     let review = review-agent.review(scope, aspects)
     if save-reviews =>
       fs::write(utils::new-path("reviews/review", ".json"), "%{review as json}")
-    let ct = revise-agent.revise-review(review)
+    let ct = revise-agent.revise-review(review, include-medium=true)
   until not ct
 
 def refine-tests-prompt() -> text =
@@ -141,7 +142,7 @@ program def review-main(
   print <| agent.review(scope, aspects') as json
 
 @command("devel revise")
-@doc("Revise based on a review.")
+@doc("Fix all valid review issues and report whether any HIGH or CRITICAL issue was valid.")
 program def revise-main(
   review-file: path,
   agent: Agent = config::agent
@@ -161,7 +162,7 @@ program def revise-main(
 @doc("""
 Refine in a review-revise loop.
 
-Runs a refinement loop until no high-severity issues remain, for at most `max-steps` iterations.
+Continues while the review finds valid MEDIUM, HIGH, or CRITICAL issues, for at most `max-steps` iterations.
 
 Examples:
   agm devel refine "against main"
