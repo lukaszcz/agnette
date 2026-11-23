@@ -1780,17 +1780,13 @@ class _Lowerer:
 
     def _instance_is_function(self, decl_node_id: int) -> bool:
         """Whether to call an instance instead of loading a prebuilt value."""
-        instance = self._instance_def(decl_node_id)
-        return bool(
-            (not instance.is_block and instance.context)
-            or evidence_entries(instance.context, self._type_table)
-        )
+        return bool(self._instance_def(decl_node_id).context)
 
     def _prealloc_instance(self, item: InstanceDeclaration) -> None:
         """Pre-allocate the symbol (and function) an instance is bound to.
 
-        An instance taking runtime evidence or a contextual ``instance def`` is bound like
-        a ``def``. Any other is a static value. Only a named instance has a public name.
+        A contextual instance is bound like a ``def``, even if all evidence is erased.
+        A context-free instance is a static value. Only a named instance has a public name.
         """
         name = "" if item.name is None else scoped_public_name(item.scope_path, item.name)
         if self._instance_is_function(item.node_id):

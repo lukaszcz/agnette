@@ -146,6 +146,19 @@ def test_an_instance_not_initialised_before_a_runtime_failure_keeps_the_earlier_
     assert s.eval_entry(_SHOW_INT).ok
 
 
+@pytest.mark.parametrize("constraint", ["Eq[A]", "Show[A]"])
+def test_a_contextual_block_instance_survives_an_earlier_runtime_failure(constraint: str) -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_INT).ok
+
+    failed = s.eval_entry(
+        f'let boom = [1][9]\ninstance[A]{{{constraint}}} Show[array[A]]\n  def show(x) = "array"'
+    )
+
+    assert failed.error is not None
+    assert s.eval_entry("show([1])").value == TextValue("array")
+
+
 def test_an_interrupted_import_can_replace_an_overlapping_instance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
