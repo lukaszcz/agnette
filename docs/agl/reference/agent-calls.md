@@ -93,37 +93,6 @@ Session::ask[T]{Decodable[T]}(self, @arg-pos prompt: text, format: text = "",
 [session](#sessions), so it has no `agent`, `sandbox`, or `env` argument. Targets, parse options, and output
 contracts work as for `ask`; parse retries stay in the session's conversation.
 
-### `Agentic`
-
-`Agentic[A]` is the [trait](traits.md) of values that can be asked, with instances for
-`Agent` and `Session`. On a concrete value, `.ask(...)` selects its own method. Calls through
-`Agentic` take `strict-json: Option[bool]`: omit it or pass `None` to inherit the host setting,
-or pass `Some(true)` or `Some(false)` to override it.
-
-A function constrained by `Agentic` takes either, and its target may use `Decodable` parameters
-([Decodable agent targets](generics.md#decodable-agent-targets)):
-
-```agl
-record Review
-  approved: bool
-
-def review[A]{Agentic[A]}(who: A) -> Review = who.ask("Review the change.")
-
-def Agentic::summarize(self, doc: text) -> text = self.ask("Summarize:\n%{doc}")
-
-program def main() -> unit =
-  let reviewer: Agent = AgentCodex("o3", "high")
-  print(review(reviewer).approved)
-  print(review(Session::open(reviewer)).approved)
-  print(AgentClaude().summarize("the release notes"))
-```
-
-A [derived method](traits.md#derived-methods) such as `summarize` works on agents, on
-sessions, and on member records such as `AgentClaude(...)`, which widen to `Agent`. An
-instance is selected for the argument's exact type, so a member record passed to a generic
-function needs `Agent` spelled out (`review::[Agent](AgentClaude())`). A user type may
-provide its own `instance Agentic[...]`.
-
 ## Agents as values
 
 `Agent` is a built-in enum whose member records select the backend:
