@@ -15,7 +15,7 @@ Imports only shared vocabulary and IR leaves.
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import assert_never
 
@@ -45,6 +45,7 @@ __all__ = [
     "TypeTerm",
     "UnitTerm",
     "UnknownTerm",
+    "canonicalize_data_term",
     "free_nominals",
     "param_indices",
     "render_term",
@@ -277,6 +278,31 @@ class DescriptorTemplate:
 # ---------------------------------------------------------------------------
 # Operations
 # ---------------------------------------------------------------------------
+
+
+def canonicalize_data_term(
+    term: TypeTerm,
+    shapes: Mapping[NominalId, NominalShape],
+    canonicalize: Callable[[TypeTerm], TypeTerm],
+    *,
+    phantom: TypeTerm = UnitTerm(),
+) -> TypeTerm:
+    """Erase phantom nominal arguments and canonicalize the remaining data children."""
+    match term:
+        case ArrayTerm(elem=elem):
+            return ArrayTerm(canonicalize(elem))
+        case DictTerm(key=key, value=value):
+            return DictTerm(canonicalize(key), canonicalize(value))
+        case NominalTerm(nominal=nominal, args=args):
+            relevant = shapes[nominal].relevant
+            return NominalTerm(
+                nominal,
+                tuple(
+                    canonicalize(arg) if i in relevant else phantom for i, arg in enumerate(args)
+                ),
+            )
+        case _:
+            return term
 
 
 def substitute_params(term: TypeTerm, args: tuple[TypeTerm, ...]) -> TypeTerm:

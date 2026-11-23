@@ -2,11 +2,10 @@
 
 The declared type is a ``TypeTerm`` whose type-variable leaves the call has resolved to the
 terms of the descriptors it carries; a leaf nothing resolves is ``UnknownTerm`` and accepts
-any value. The walk reads each node of the value once, by its runtime class and the
-program's nominal shapes, and never re-serializes. It is iterative, so value depth costs no
-Python recursion, and memoized per container, so shared and cyclic values terminate. Scalar
-and unit elements are checked in place and an unknown term not at all, so the walk costs
-nothing beyond the nodes the declared type constrains.
+any value. The walk checks runtime classes and nominal shapes without re-serializing.
+It is iterative and memoized by container and canonical type, so sharing and cycles
+terminate even when phantom type arguments grow. Scalar and unit elements are checked
+in place and an unknown term not at all.
 
 Eval-free: it reads only IR data and runtime values.
 """
@@ -36,6 +35,7 @@ from agnette.agl.ir.type_terms import (
     TypeTerm,
     UnitTerm,
     UnknownTerm,
+    canonicalize_data_term,
     member_term,
     render_term,
     substitute_params,
@@ -131,15 +131,14 @@ class _Walk:
     def __init__(self, expected: ExpectedReturn) -> None:
         self._expected = expected
         self._pending: list[tuple[Value, TypeTerm, _Path]] = []
-        # Keyed by identity. Every queued value is part of the checked result, so the walk
-        # keeps it alive; every term is the root's part or interned in `_terms`.
+        # Values live in the result graph; canonical terms are retained in `_terms`.
         self._done: set[tuple[int, int]] = set()
         self._terms: dict[TypeTerm, TypeTerm] = {}
         self._resolved: dict[int, tuple[tuple[str, TypeTerm, type | None], ...]] = {}
         self._members: dict[int, dict[NominalId, TypeTerm]] = {}
 
     def run(self, value: Value) -> None:
-        self._expect(value, self._expected.term, None)
+        self._expect(value, self._intern(self._expected.term), None)
         while self._pending:
             self._visit(*self._pending.pop())
 
@@ -271,5 +270,20 @@ class _Walk:
                 self._fail(field, field_term, (path, "field", name))
 
     def _intern(self, term: TypeTerm) -> TypeTerm:
-        """Return the one retained term equal to *term*, so an identity names it for the walk."""
-        return self._terms.setdefault(term, term)
+        """Intern by the parts of *term* that the walk can check."""
+        cached = self._terms.get(term)
+        if cached is not None:
+            return cached
+        if isinstance(term, TraitTerm):
+            canonical: TypeTerm = TraitTerm(
+                term.nominal, term.name, (UnknownTerm(),) * len(term.args)
+            )
+        elif isinstance(term, FunctionTerm):
+            canonical = OpaqueTerm("function")
+        else:
+            canonical = canonicalize_data_term(
+                term, self._expected.shapes, self._intern, phantom=UnknownTerm()
+            )
+        result = self._terms.setdefault(canonical, canonical)
+        self._terms[term] = result
+        return result

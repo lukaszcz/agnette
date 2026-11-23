@@ -114,6 +114,7 @@ from agnette.agl.ir.type_terms import (
     ScalarTerm,
     TypeTerm,
     UnitTerm,
+    canonicalize_data_term,
     member_term,
     render_term,
     substitute_params,
@@ -199,25 +200,8 @@ class _World:
         cached = self._canonical.get(term)
         if cached is not None:
             return cached
-        result = self._canonicalize(term)
-        self._canonical[term] = result
+        result = self._canonical[term] = canonicalize_data_term(term, self.shapes, self.canonical)
         return result
-
-    def _canonicalize(self, term: TypeTerm) -> TypeTerm:
-        if isinstance(term, ArrayTerm):
-            return ArrayTerm(self.canonical(term.elem))
-        if isinstance(term, DictTerm):
-            return DictTerm(self.canonical(term.key), self.canonical(term.value))
-        if isinstance(term, NominalTerm):
-            relevant = self._relevant(term.nominal)
-            return NominalTerm(
-                term.nominal,
-                tuple(
-                    self.canonical(arg) if index in relevant else UnitTerm()
-                    for index, arg in enumerate(term.args)
-                ),
-            )
-        return term
 
     def _relevant(self, nominal: NominalId) -> tuple[int, ...]:
         return self.shapes[nominal].relevant

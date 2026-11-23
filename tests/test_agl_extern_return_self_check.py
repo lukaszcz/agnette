@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agnette.agl.self_validation import self_validation_enabled
+from tests.agl.ir_harness import evaluate_ir_with_externs
 from tests.agl.scenario_harness import assert_program_scenario
 
 PROGRAM = Path(__file__).parent / "agl" / "programs" / "externs" / "return_validation.agl"
@@ -63,3 +64,37 @@ def test_wrong_typed_returns_are_rejected(
     assert_program_scenario(
         PROGRAM, scenario, lambda: capsys.readouterr().out, tmp_path, monkeypatch, None
     )
+
+
+def test_cyclic_return_with_growing_phantom_arguments(tmp_path: Path) -> None:
+    _, stdout = evaluate_ir_with_externs(
+        """\
+record Node[T, A, B]
+  var kids: array[Node[array[T], B, A]]
+  payload: A
+
+extern def cycle() -> Node[int, int, int]
+extern def mixed_cycle() -> Node[int, int, text]
+
+print(cycle().kids[0].payload)
+try
+  let _ignored = mixed_cycle()
+  print("accepted")
+catch ExternError => print("rejected")
+""",
+        """\
+import agl
+from agl import Node
+
+
+def cycle():
+    node = Node(kids=agl.array([]), payload=1)
+    node.kids.append(node)
+    return node
+
+
+mixed_cycle = cycle
+""",
+        tmp_path,
+    )
+    assert stdout == "1\nrejected\n"
