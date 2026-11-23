@@ -1204,6 +1204,35 @@ class TestRunSubprocessBaseExceptionIsolated:
 
         assert killed, "kill_process_group must be called with isolate_process_group"
 
+    def test_cleanup_timeout_warns_and_still_kills_the_group(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import agnette.core.process as process_module
+
+        scope = "agm-run-test.scope"
+        cleanup_cmd = ["systemctl", "--user", "--no-block", "stop", scope]
+        process = cast(subprocess.Popen[bytes], _FakeProcess(interrupt_on_wait=True))
+        killed: list[subprocess.Popen[bytes]] = []
+
+        def time_out(cmd: list[str], *, timeout: float, **kwargs: Any) -> None:
+            assert cmd == cleanup_cmd
+            assert timeout == 1
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        monkeypatch.setattr(subprocess, "run", time_out)
+        monkeypatch.setattr(process_module, "kill_process_group", killed.append)
+        _patch_start_process(monkeypatch, process_module, process=process)
+
+        with pytest.raises(KeyboardInterrupt):
+            run_subprocess(
+                ["sleeper"], isolate_process_group=True, interrupt_cleanup_cmd=cleanup_cmd
+            )
+
+        assert killed == [process]
+        warning = capsys.readouterr().err
+        assert scope in warning
+        assert "timed out" in warning
+
 
 class TestRunCaptureSpawnError:
     """run_capture re-raises faithful spawn exception types."""

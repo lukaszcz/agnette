@@ -201,8 +201,7 @@ def _run_cleanup_command(
     if cmd is None:
         return
 
-    # Best effort: a hung cleanup helper must not stall teardown or mask an interrupt.
-    with contextlib.suppress(subprocess.TimeoutExpired):
+    try:
         subprocess.run(
             cmd,
             cwd=cwd,
@@ -212,6 +211,12 @@ def _run_cleanup_command(
             check=False,
             timeout=1,
         )
+    except subprocess.TimeoutExpired:
+        # A failed stderr write must not mask the original interruption.
+        with contextlib.suppress(OSError):
+            _write_stream(
+                sys.stderr, f"Warning: could not confirm cleanup; command timed out: {cmd!r}\n"
+            )
 
 
 def stop_process(
