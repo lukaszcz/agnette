@@ -471,8 +471,18 @@ def solve_goal(
     """Resolve *goal* against the builtin derivation, *givens* and the *visible* instances.
 
     *visible* are the declaration keys of the instances that are candidates (see the module
-    docstring).
+    docstring). Context solutions are shared within this resolution only.
     """
+    return _solve_goal(goal, table, givens, visible, {})
+
+
+def _solve_goal(
+    goal: TraitType,
+    table: TypeTable,
+    givens: Givens,
+    visible: Container[DeclKey],
+    memo: dict[TraitType, Solved],
+) -> Solved | Unsolved:
     if any(contains_inference_var(arg) for arg in goal.type_args):
         return Unsolved(GoalFailure.UNKNOWN, goal)
     kind = table.builtin_trait_kind(goal)
@@ -486,11 +496,15 @@ def solve_goal(
         return Solved(min(matches, key=_given_order))
     if kind is not None:
         return Unsolved(GoalFailure.UNSATISFIED, goal)
-    return _solve_by_instance(goal, table, givens, visible)
+    return _solve_by_instance(goal, table, givens, visible, memo)
 
 
 def _solve_by_instance(
-    goal: TraitType, table: TypeTable, givens: Givens, visible: Container[DeclKey]
+    goal: TraitType,
+    table: TypeTable,
+    givens: Givens,
+    visible: Container[DeclKey],
+    memo: dict[TraitType, Solved],
 ) -> Solved | Unsolved:
     """Solve the user-trait *goal* by the one visible instance whose head matches it."""
     matched = [
@@ -507,9 +521,12 @@ def _solve_by_instance(
     context = []
     for spec in instance.context:
         required = substitute(spec.trait, bindings)
-        result = solve_goal(required, table, givens, visible)
-        if isinstance(result, Unsolved):
-            return replace(result, via=(instance, *result.via))
+        result = memo.get(required)
+        if result is None:
+            resolved = _solve_goal(required, table, givens, visible, memo)
+            if isinstance(resolved, Unsolved):
+                return replace(resolved, via=(instance, *resolved.via))
+            memo[required] = result = resolved
         context.append((required, result))
     return Solved(None, InstanceUse(instance, tuple(context)))
 

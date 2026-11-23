@@ -189,6 +189,7 @@ from agnette.agl.semantics.evidence import (
     is_closed,
     takes_evidence,
     type_var_leaves,
+    walk_evidence,
 )
 from agnette.agl.semantics.traits import ConstraintSpec, SuperStep
 from agnette.agl.semantics.type_table import (
@@ -467,6 +468,9 @@ class InitializerOrigin:
     is_function: bool
 
 
+type _InstanceShape = tuple[int, tuple[int | GivenEv | DecodableEv | ExplicitEv, ...]]
+
+
 @dataclass(frozen=True, slots=True)
 class _SharedInstance:
     """A module-level static holding the trait value of a closed block-instance term.
@@ -474,6 +478,7 @@ class _SharedInstance:
     ``build`` is the instance function's call that constructs it, bound to ``symbol``.
     """
 
+    term: InstanceEv
     source_index: int
     symbol: SymbolId
     build: IrDirectCall
@@ -836,10 +841,12 @@ class _Lowerer:
         # (``_lower_instance_evidence``), and, by function, the terms whose statics its body
         # loads outside nested closures: building a term runs the instance functions of its
         # construction closure, which load those.
-        self._shared_instances: dict[InstanceEv, _SharedInstance] = {}
+        self._instance_shapes: dict[_InstanceShape, int] = {}
+        self._instance_keys: dict[int, tuple[InstanceEv, int]] = {}
+        self._shared_instances: dict[int, _SharedInstance] = {}
         self._source_index = 0
-        self._static_loads: dict[FunctionId, set[InstanceEv]] = {}
-        self._closures: dict[InstanceEv, frozenset[int]] = {}
+        self._static_loads: dict[FunctionId, set[int]] = {}
+        self._closures: dict[int, frozenset[int]] = {}
         self._frozen_statics = False
         # The explicit ``::{…}`` entry expressions met so far, by node id (``ExplicitEv``).
         self._explicit_entries: dict[int, Expr] = {}
@@ -982,22 +989,9 @@ class _Lowerer:
         evidence. A ``var`` or field read depends on assignments made by other operands; an
         explicit entry is as observable as its expression, and a composed descriptor can fail.
         """
-        if isinstance(operand, GivenEv):
-            return False
-        if isinstance(operand, ExplicitEv):
-            return self._is_observable(self._explicit_entries[operand.entry])
-        if isinstance(operand, DecodableEv):
-            return bool(operand.args)
-        if isinstance(operand, InstanceEv):
-            if not operand.args and not self._instance_is_function(operand.decl):
-                return False  # Loading a static instance is unobservable.
-            instance = self._instance_def(operand.decl)
-            trait = self._type_table.traits_by_id()[instance.head.decl_id]
-            # Building supertrait evidence can fail (e.g. composing Decodable[array[T]]).
-            return (
-                not instance.is_block
-                or any(takes_evidence(base, self._type_table) for base in trait.supertraits)
-                or any(self._is_observable(arg) for arg in operand.args)
+        if isinstance(operand, (GivenEv, ExplicitEv, DecodableEv, InstanceEv)):
+            return any(
+                self._evidence_node_is_observable(term) for term in walk_evidence((operand,))
             )
         if isinstance(operand, _LITERALS):
             return False
@@ -1005,6 +999,23 @@ class _Lowerer:
             return True
         ref = self._checked.binding_for(operand.node_id)
         return ref is None or ref.kind not in _IMMUTABLE_BINDER_KINDS
+
+    def _evidence_node_is_observable(self, term: EvidenceTerm) -> bool:
+        """Whether the evidence node itself is observable, independently of its operands."""
+        if isinstance(term, GivenEv):
+            return False
+        if isinstance(term, ExplicitEv):
+            return self._is_observable(self._explicit_entries[term.entry])
+        if isinstance(term, DecodableEv):
+            return bool(term.args)
+        if not term.args and not self._instance_is_function(term.decl):
+            return False  # Loading a static instance is unobservable.
+        instance = self._instance_def(term.decl)
+        trait = self._type_table.traits_by_id()[instance.head.decl_id]
+        # Building supertrait evidence can fail (e.g. composing Decodable[array[T]]).
+        return not instance.is_block or any(
+            takes_evidence(base, self._type_table) for base in trait.supertraits
+        )
 
     def _note_explicit_entries(self, entries: tuple[Expr | None, ...]) -> None:
         """Index the explicit ``::{…}`` *entries* of an occurrence about to be lowered."""
@@ -3041,6 +3052,24 @@ class _Lowerer:
         term = InstanceEv(ref.decl_node_id, self._checked.evidence.get(node_id, ()))
         return self._evidence_operand(term, self._loc(span))
 
+    def _instance_key(self, term: InstanceEv) -> int:
+        """Intern structural keys bottom-up without hashing or comparing unfolded trees."""
+        identity = id(term)
+        if (cached := self._instance_keys.get(identity)) is not None:
+            return cached[1]
+        shape = (
+            term.decl,
+            tuple(
+                self._instance_key(arg) if isinstance(arg, InstanceEv) else arg for arg in term.args
+            ),
+        )
+        key = self._instance_shapes.setdefault(shape, len(self._instance_shapes))
+        self._instance_keys[identity] = (
+            term,
+            key,
+        )  # Keep even temporary named-reference terms alive.
+        return key
+
     def _lower_instance_evidence(self, term: InstanceEv, location: Location) -> IrExpr:
         """Lower an instance's trait value: its static binding, or its function of evidence.
 
@@ -3048,7 +3077,8 @@ class _Lowerer:
         """
         if not self._instance_is_function(term.decl):
             return IrLoad(location=location, symbol=self._sym_for_decl(term.decl))
-        shared = self._shared_instances.get(term)
+        key = self._instance_key(term)
+        shared = self._shared_instances.get(key)
         if shared is None:
             build = IrDirectCall(
                 location=location,
@@ -3059,23 +3089,25 @@ class _Lowerer:
                 return build
             assert not self._frozen_statics
             shared = _SharedInstance(
+                term=term,
                 source_index=self._source_index,
                 symbol=self._alloc_synthetic_sym(mutable=False, owner=self._module_id),
                 build=build,
             )
-            self._shared_instances[term] = shared
+            self._shared_instances[key] = shared
         if self._current_function is not None:
-            self._static_loads.setdefault(self._current_function, set()).add(term)
+            self._static_loads.setdefault(self._current_function, set()).add(key)
         return IrLoad(location=location, symbol=shared.symbol)
 
     def _construction_closure(self, term: InstanceEv) -> frozenset[int]:
         """The declarations that building *term* reads, transitively (``construction_closure``)."""
-        closure = self._closures.get(term)
+        key = self._instance_key(term)
+        closure = self._closures.get(key)
         if closure is None:
             closure = self._binding_references.construction_closure(
                 instance_decls((term,)), self._implicit_reads
             )
-            self._closures[term] = closure
+            self._closures[key] = closure
         return closure
 
     def _is_shareable(self, term: InstanceEv) -> bool:
@@ -5387,23 +5419,23 @@ class _Lowerer:
         if not self._shared_instances:
             return initializers, origins
         slots = {item.node_id: slot for slot, item in enumerate(items)}
-        terms = list(self._shared_instances)
-        order = {term: index for index, term in enumerate(terms)}
-        deps: dict[InstanceEv, set[InstanceEv]] = {}
-        anchors: dict[InstanceEv, int] = {}
-        for term in terms:
-            closure = self._construction_closure(term)
-            loads = {sub for sub in instance_terms(term.args) if sub in self._shared_instances}
+        order = {key: index for index, key in enumerate(self._shared_instances)}
+        deps: dict[int, set[int]] = {}
+        anchors: dict[int, int] = {}
+        for key, shared in self._shared_instances.items():
+            closure = self._construction_closure(shared.term)
+            loads = {self._instance_key(sub) for sub in instance_terms(shared.term.args)}
+            loads.intersection_update(self._shared_instances)
             for decl in closure:
                 if (fn_id := self._link.fn_node_to_id.get(decl)) is not None:
                     loads.update(self._static_loads.get(fn_id, ()))
-            deps[term] = loads - {term}
-            anchors[term] = max((slots[read] for read in closure if read in slots), default=-1)
+            deps[key] = loads - {key}
+            anchors[key] = max((slots[read] for read in closure if read in slots), default=-1)
         statics: dict[int, list[_SharedInstance]] = {}
-        placed: dict[InstanceEv, int] = {}
-        for term in toposort(terms, deps, key=order.__getitem__):
-            placed[term] = max([anchors[term], *(placed[dep] for dep in deps[term])])
-            statics.setdefault(placed[term], []).append(self._shared_instances[term])
+        placed: dict[int, int] = {}
+        for key in toposort(self._shared_instances, deps, key=order.__getitem__):
+            placed[key] = max([anchors[key], *(placed[dep] for dep in deps[key])])
+            statics.setdefault(placed[key], []).append(self._shared_instances[key])
         merged: list[IrExpr] = []
         merged_origins: list[InitializerOrigin] = []
         for anchor in range(-1, len(items)):

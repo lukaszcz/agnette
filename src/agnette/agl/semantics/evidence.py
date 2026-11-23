@@ -48,6 +48,7 @@ __all__ = [
     "source_names_evidence",
     "takes_evidence",
     "type_var_leaves",
+    "walk_evidence",
 ]
 
 
@@ -90,29 +91,36 @@ def type_var_leaves(typ: Type) -> tuple[str, ...]:
     return tuple(sorted(free_type_vars(typ)))
 
 
+def walk_evidence(terms: Iterable[EvidenceTerm]) -> Iterator[EvidenceTerm]:
+    """Walk evidence outermost first, visiting each shared node once."""
+    return _walk_evidence(terms, {})
+
+
+def _walk_evidence(
+    terms: Iterable[EvidenceTerm], seen: dict[int, EvidenceTerm]
+) -> Iterator[EvidenceTerm]:
+    for term in terms:
+        if id(term) in seen:
+            continue
+        seen[id(term)] = term
+        yield term
+        if isinstance(term, (DecodableEv, InstanceEv)):
+            yield from _walk_evidence(term.args, seen)
+
+
 def given_entries(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
     """Yield the constraint entries of the givens that *terms* read, templates included."""
-    for term in terms:
-        if isinstance(term, GivenEv):
-            yield term.entry
-        elif isinstance(term, (DecodableEv, InstanceEv)):
-            yield from given_entries(term.args)
+    return (term.entry for term in walk_evidence(terms) if isinstance(term, GivenEv))
 
 
 def is_closed(term: EvidenceTerm) -> bool:
     """Whether *term* reads no given and no explicit entry: it denotes one value everywhere."""
-    if isinstance(term, (GivenEv, ExplicitEv)):
-        return False
-    return all(is_closed(arg) for arg in term.args)
+    return not any(isinstance(node, (GivenEv, ExplicitEv)) for node in walk_evidence((term,)))
 
 
 def instance_terms(terms: Iterable[EvidenceTerm]) -> Iterator[InstanceEv]:
     """Yield the instance terms in *terms*, outermost first, context evidence included."""
-    for term in terms:
-        if isinstance(term, InstanceEv):
-            yield term
-        if isinstance(term, (DecodableEv, InstanceEv)):
-            yield from instance_terms(term.args)
+    return (term for term in walk_evidence(terms) if isinstance(term, InstanceEv))
 
 
 def instance_decls(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
@@ -159,17 +167,29 @@ def evidence_term(
     the goal by itself. A derived ``Decodable`` is the type's descriptor, built
     from the givens that supply each of its type-variable leaves.
     """
+    return _evidence_term(goal, solved, table, givens, {})
+
+
+def _evidence_term(
+    goal: TraitType,
+    solved: Solved,
+    table: TypeTable,
+    givens: Givens,
+    memo: dict[int, InstanceEv],
+) -> EvidenceTerm | None:
     if not takes_evidence(goal, table):
         return None
-    if solved.instance is not None:
-        context = (
-            evidence_term(required, result, table, givens)
-            for required, result in solved.instance.context
-        )
-        return InstanceEv(
-            solved.instance.instance.decl_node_id,
-            tuple(term for term in context if term is not None),
-        )
+    if (use := solved.instance) is not None:
+        key = id(use)
+        if key not in memo:
+            context = (
+                _evidence_term(required, result, table, givens, memo)
+                for required, result in use.context
+            )
+            memo[key] = InstanceEv(
+                use.instance.decl_node_id, tuple(term for term in context if term is not None)
+            )
+        return memo[key]
     if solved.given is not None:
         return GivenEv(solved.given.entry, solved.given.path)
     typ = goal.type_args[0]

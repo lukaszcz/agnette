@@ -206,3 +206,33 @@ def test_an_instance_solution_becomes_nested_instance_evidence() -> None:
     assert instance_reads({7: (term,), 8: ()}) == {
         7: frozenset({wrapper.decl_node_id, base.decl_node_id})
     }
+
+
+def test_diamond_contexts_share_solutions_and_evidence() -> None:
+    table = TypeTable()
+    p, q = _trait(table, "P"), _trait(table, "Q")
+    context = (p.handle((A,)), q.handle((A,)))
+    instances = [
+        instance
+        for trait in (p, q)
+        for instance in (
+            _instance(table, trait, IntType()),
+            _instance(table, trait, ArrayType(A), params=("A",), context=context),
+        )
+    ]
+    goal = p.handle((ArrayType(ArrayType(IntType())),))
+    solved = solve_goal(goal, table, NO_GIVENS, _visible(*instances))
+    assert isinstance(solved, Solved) and solved.instance is not None
+    (_, left), (_, right) = solved.instance.context
+    assert left.instance is not None and right.instance is not None
+    assert all(
+        a is b for (_, a), (_, b) in zip(left.instance.context, right.instance.context, strict=True)
+    )
+
+    term = evidence_term(goal, solved, table, NO_GIVENS)
+    assert isinstance(term, InstanceEv)
+    left_term, right_term = term.args
+    assert isinstance(left_term, InstanceEv) and isinstance(right_term, InstanceEv)
+    assert all(a is b for a, b in zip(left_term.args, right_term.args, strict=True))
+    p_base, p_array, q_base, q_array = (instance.decl_node_id for instance in instances)
+    assert list(instance_decls((term,))) == [p_array, p_array, p_base, q_base, q_array]

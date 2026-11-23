@@ -2330,6 +2330,45 @@ program def main() -> unit =
         program, instance_fn = self._lower_with(self._BLOCK, body)
         assert len(self._builds(program, instance_fn)) == 2
 
+    @pytest.mark.parametrize(("depth", "observable"), [(17, False), (3, True)])
+    def test_diamond_contexts_only_share_unobservable_constructions(
+        self, depth: int, observable: bool
+    ) -> None:
+        p_array = (
+            "instance def p-array[A]{P[A], Q[A]}: P[array[A]] = P(p = fn(x) => 1)"
+            if observable
+            else "instance[A]{P[A], Q[A]} P[array[A]]\n  def p(x) = 1"
+        )
+        inner = "[" * depth + "1" + "]" * depth
+        source = f"""\
+trait P[A]
+  def p(x: A) -> int
+
+trait Q[A]
+  def q(x: A) -> int
+
+instance P[int]
+  def p(x) = x
+
+instance Q[int]
+  def q(x) = x
+
+{p_array}
+
+instance[A]{{P[A], Q[A]}} Q[array[A]]
+  def q(x) = 1
+
+def twice() -> int = p({inner}) + p({inner})
+"""
+        program = lower_ir(source)
+        (instance_fn,) = [
+            fid
+            for fid, function in program.functions.items()
+            if function.result_label == "P[array[A]]"
+        ]
+        # Each root call of depth 3 requires one P[...], one P child and two P grandchildren.
+        assert len(self._builds(program, instance_fn)) == (8 if observable else depth)
+
 
 class TestHostMethodLowering:
     """Selected host methods reuse the builtin lowering path."""
