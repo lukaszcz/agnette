@@ -57,8 +57,8 @@ def make-tasks-prompt(plan-file: path, tasks-dir: path, instructions: text = "")
   %{instructions'}
   """
 
-def Agent::make-tasks(self, plan-file: path, tasks-dir: path, instructions: text = "") -> unit =
-  self.ask <| make-tasks-prompt(plan-file, tasks-dir, instructions)
+def Agent::make-tasks(self, plan-file: path, tasks-dir: path, instructions: text = "", interactive: bool = false) -> unit =
+  self.ask-or-chat(make-tasks-prompt(plan-file, tasks-dir, instructions), interactive)
 
 def implement-task-prompt(task-file: path, incomplete-reason: Option[text]) -> text =
   let reason =
@@ -346,9 +346,11 @@ program def make-tasks-main(
   @doc("Task directory. Default: %{default-tasks-dir}")
   tasks-dir: path = default-tasks-dir,
   agent: Agent = config::agent,
-  instructions: text = ""
+  instructions: text = "",
+  @opt-short("i")
+  interactive: bool = false
 ) -> unit =
-  agent.make-tasks(plan-file, tasks-dir, instructions)
+  agent.make-tasks(plan-file, tasks-dir, instructions, interactive)
 
 @command("devel deliver")
 @doc("Deliver an implementation for a plan")
