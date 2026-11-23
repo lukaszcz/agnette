@@ -7082,6 +7082,7 @@ class _Checker:
                 left,
                 right,
                 engine.origin(span, role=ConstraintRole.LITERAL_ELEMENT, subject=subject),
+                allow_widening=False,
             )
         except InferenceError as exc:
             raise AglTypeError(

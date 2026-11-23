@@ -493,6 +493,22 @@ def test_mixed_provisional_literal_elements_report_a_type_error() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "expression",
+    (
+        "(if true => empty() else => Present(payload = 1)).payload",
+        "[empty(), Present(payload = 1)]",
+    ),
+)
+def test_common_type_does_not_narrow_a_provisional_enum_to_its_member(expression: str) -> None:
+    with pytest.raises(AglTypeError):
+        resolve_and_check_inline_entry(
+            "enum Choice[T] = Absent | Present(payload: T)\n"
+            "def empty[T]() -> Choice[T] = Absent\n"
+            f"{expression}",
+        )
+
+
 def test_method_with_inferred_return_uses_receiver_header_type() -> None:
     """Candidate inference retains the receiver's rigid generic slot in its body."""
     checked = resolve_and_check_inline_entry(
