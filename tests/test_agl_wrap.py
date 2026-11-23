@@ -448,6 +448,31 @@ def test_wrapped_computed_binding_chain_initializes_in_source_order(
     assert capsys.readouterr().out == "v4:5\n"
 
 
+@pytest.mark.parametrize(
+    "declaration",
+    (
+        "def f[A]{d: Demo[A]}(x: A) -> Demo[A] = d",
+        "def f[A]{d: Demo[A]}(x: A, value: Demo[A] = d) -> Demo[A] = value",
+        "instance[A]{d: Demo[A]} Demo[array[A]]\n  def label(x) = d.label(x[0])",
+        "instance def lift[A]{d: Demo[A]}: Demo[array[A]] = "
+        "Demo(label = fn(x: array[A]) => d.label(x[0]))",
+    ),
+    ids=("function-body", "parameter-default", "instance-member", "instance-value"),
+)
+def test_wrapped_evidence_binder_does_not_reorder_entry_effects(
+    declaration: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = run_inline_code(
+        PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
+        'trait Demo[A]\n  def label(x: A) -> text\nprint("first")\nlet d = ["hi"][9]\n'
+        f"{declaration}\n",
+    )
+
+    assert result.error is not None
+    assert result.error.type_name == "IndexError"
+    assert capsys.readouterr().out == "first\n"
+
+
 def test_wrapped_entry_var_is_assignable_from_a_closure(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

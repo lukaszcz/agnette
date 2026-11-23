@@ -58,16 +58,30 @@ def _shield(scope: SyntaxNode, names: frozenset[str], shielded: set[int]) -> Non
     walk(scope, visit)
 
 
+def _evidence_names(constraints: tuple[syntax.Constraint, ...]) -> frozenset[str]:
+    return frozenset(constraint.name for constraint in constraints if constraint.name is not None)
+
+
 def _shield_binders(node: object, shielded: set[int]) -> None:
     """Record the bare references *node*'s own lexical binders enclose.
 
-    A binder encloses only what it is visible to: a parameter the body (not
-    the defaults), a loop variable the loop body, a pattern or ``catch``
-    binding its branch, a block's ``let``/``var`` the items after it. A region
-    binding declares a scope path, not a lexical binder.
+    A region binding declares a scope path, not a lexical binder.
     """
-    if isinstance(node, (syntax.FuncDef, syntax.Lambda)) and node.body is not None:
-        _shield(node.body, frozenset(param.name for param in node.params), shielded)
+    if isinstance(node, (syntax.FuncDef, syntax.Lambda)):
+        evidence = (
+            _evidence_names(node.constraints) if isinstance(node, syntax.FuncDef) else frozenset()
+        )
+        if evidence:
+            for param in node.params:
+                if param.default is not None:
+                    _shield(param.default, evidence, shielded)
+        if node.body is not None:
+            _shield(node.body, evidence.union(param.name for param in node.params), shielded)
+    elif isinstance(node, (syntax.InstanceDef, syntax.InstanceValueDef)):
+        evidence = _evidence_names(node.constraints)
+        if evidence:
+            for scope in node.members if isinstance(node, syntax.InstanceDef) else (node.value,):
+                _shield(scope, evidence, shielded)
     elif isinstance(node, syntax.Loop) and node.for_var is not None:
         _shield(node.body, frozenset({node.for_var}), shielded)
     elif isinstance(node, syntax.CaseBranch):
