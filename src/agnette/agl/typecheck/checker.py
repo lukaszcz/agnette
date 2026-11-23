@@ -2760,7 +2760,7 @@ class _Checker:
     ) -> None:
         """Check *entry* as the evidence of *slotted*'s goal at *subject* and record it."""
         goal = slotted.goal
-        if not takes_evidence(goal, self._env.type_table):
+        if not source_names_evidence(self._env.type_table.builtin_trait_kind(goal)):
             raise AglTypeError(
                 f"The evidence of builtin trait '{goal.name}' is derived; give '_' for it.",
                 span=entry.span,

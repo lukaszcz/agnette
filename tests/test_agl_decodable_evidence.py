@@ -64,6 +64,7 @@ from agnette.agl.semantics.types import (
     UnitType,
 )
 from agnette.agl.semantics.wire import ObstacleKind, WireObstacle
+from agnette.agl.typecheck.env import AglTypeError
 from tests._agl_helpers import (
     check_agl_program,
     enum_type,
@@ -682,10 +683,20 @@ def decode[T]{Decodable[T]}(source: text) -> T = parse(source)
 
 def decode-array[T]{Hashable[T], Decodable[T]}(source: text) -> array[T] = decode(source)
 
-def use-int() -> int = decode::[int]("1")
+def use-int() -> int = decode::[int]::{_}("1")
 
 def use-nested[A]{Decodable[A]}(source: text) -> array[array[A]] = decode(source)
 """
+
+
+def test_decodable_rejects_explicit_evidence_expression(tmp_path: Path) -> None:
+    source = """\
+def parse-it[T]{Decodable[T]}(source: text) -> T = parse(source)
+
+def use() -> int = parse-it::[int]::{raise Abort(message = "wrong")}("4")
+"""
+    with pytest.raises(AglTypeError):
+        check_agl_program(tmp_path, {"entry": source})
 
 
 class TestCheckedEvidence:
