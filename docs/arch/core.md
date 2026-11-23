@@ -14,7 +14,7 @@ Subprocess work goes through `core/process.py`: terminal-inheriting and captured
 
 `core/signals.py` holds signal primitives. A raising handler can skip a frame's `finally`/`__exit__` (under CPython's monitoring callbacks), so OS-resource code follows three rules:
 
-- Ownership changes (pipe close, release, attach) run held (`held_signals`); `deferred_interrupts` (`core/process.py`) covers `Popen`, since exec must not inherit a mask.
+- Ownership changes (pipe close, release, attach) run held (`held_signals`). `deferred_interrupts` (`core/process.py`) holds signals only while swapping handlers, so subprocesses inherit no extra mask.
 - Waits take signals only in their blocking calls (`signal_wakeup`, `SignalWakeup.unheld`); held code runs no callbacks and blocks only on SIGKILLed children.
 - Cleanup that must survive a skipped frame is generator-owned (`core/cleanup.py`'s `cleanup_on_failure`).
 

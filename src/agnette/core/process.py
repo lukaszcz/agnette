@@ -376,8 +376,8 @@ def _drain_process_streams(
 def deferred_interrupts() -> Iterator[None]:
     """Deliver Python termination handlers after the block, e.g. once a child has its owner.
 
-    Caught handlers reset on exec, so children retain their ordinary signal
-    behavior. Blocking signals across Popen would also block them in the child.
+    Hold signals only while swapping handlers, not across Popen: children inherit
+    the signal mask, but caught handlers reset on exec.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
@@ -392,13 +392,15 @@ def deferred_interrupts() -> Iterator[None]:
     def defer(number: int, frame: FrameType | None) -> None:
         pending.append((number, frame))
 
-    for number in handlers:
-        signal.signal(number, defer)
     try:
+        with held_signals():
+            for number in handlers:
+                signal.signal(number, defer)
         yield
     finally:
-        for number, handler in handlers.items():
-            signal.signal(number, handler)
+        with held_signals():
+            for number, handler in handlers.items():
+                signal.signal(number, handler)
         for pending_number, frame in pending:
             handlers[pending_number](pending_number, frame)
 

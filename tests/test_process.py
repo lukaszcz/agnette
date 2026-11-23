@@ -17,12 +17,46 @@ import agnette.core.process as process_mod
 from agnette.core.process import (
     CapturedOutput,
     ProcessCaptureResult,
+    deferred_interrupts,
     run_capture,
     run_capture_result,
     run_foreground,
     run_foreground_ignoring_signals,
+    terminating_signals_raise_interrupt,
 )
 from tests._proc_helpers import wait_for_signal_ignored_script
+
+
+@pytest.mark.parametrize("transition", ["install", "restore"])
+def test_signal_during_deferral_transition(
+    monkeypatch: pytest.MonkeyPatch, default_sigint: None, transition: str
+) -> None:
+    set_handler = signal.signal
+    caller_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    entered = False
+
+    def swap_and_signal(number: int, handler: Any) -> Any:
+        previous = set_handler(number, handler)
+        if number == signal.SIGINT:
+            restoring = handler is signal.default_int_handler
+            if transition == "install" and not restoring:
+                signal.raise_signal(signal.SIGTERM)
+            elif transition == "restore" and restoring:
+                signal.raise_signal(signal.SIGINT)
+        return previous
+
+    with terminating_signals_raise_interrupt():
+        with monkeypatch.context() as patch:
+            patch.setattr(signal, "signal", swap_and_signal)
+            with pytest.raises(KeyboardInterrupt), deferred_interrupts():
+                entered = True
+                assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == caller_mask
+
+        assert entered
+        assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == caller_mask
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with pytest.raises(KeyboardInterrupt):
+                signal.raise_signal(number)
 
 
 @pytest.mark.parametrize("boundary", ["spawn", "unmask", "reader", "reader-failure"])
@@ -50,7 +84,7 @@ def test_startup_interrupt_reaps_child_and_runs_cleanup(
 
     def mask(how: int, signals: Any) -> set[signal.Signals]:
         previous = original_mask(how, signals)
-        if boundary == "unmask" and how == signal.SIG_SETMASK:
+        if boundary == "unmask" and children and how == signal.SIG_SETMASK:
             monkeypatch.setattr(signal, "pthread_sigmask", original_mask)
             signal.raise_signal(signal.SIGINT)
         return previous
