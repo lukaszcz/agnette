@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import IO
 
 import pytest
 import semver
@@ -800,29 +801,30 @@ class TestResolveStdlibRoot:
         assert select_stdlib_root(home=tmp_path / "home", env={}).root == bundled_stdlib
 
 
-def _forbid_full_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make any hashing of the shipped tree or parsing of the store ``RECORD`` fail."""
+def _observe_verification_reads(monkeypatch: pytest.MonkeyPatch, installed: Path) -> set[Path]:
+    """Observe package reads other than the installed manifest lookup needed for selection."""
+    shipped = stdlib_locator.shipped_stdlib_root()
+    manifest = installed / "package.toml"
+    reads: set[Path] = set()
+    real_open = Path.open
 
-    def fail(*_: object) -> None:
-        raise AssertionError("the full check ran")
+    def observe(
+        path: Path,
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> IO[str] | IO[bytes]:
+        if mode.startswith("r") and (
+            path.is_relative_to(shipped)
+            or (path.is_relative_to(installed) and (path != manifest or "b" in mode))
+        ):
+            reads.add(path)
+        return real_open(path, mode, buffering, encoding, errors, newline)
 
-    monkeypatch.setattr(stdlib_module, "_shipped_file_digests", fail)
-    monkeypatch.setattr(stdlib_module, "parse_record", fail)
-
-
-def _count_full_checks(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
-    """Record every shipped-tree hashing request, still performing it."""
-    calls: list[Path] = []
-    real = stdlib_module._shipped_file_digests
-
-    def counting(
-        root: Path, signature: stdlib_module.TreeSignature, observed_ns: int
-    ) -> dict[str, str]:
-        calls.append(root)
-        return real(root, signature, observed_ns)
-
-    monkeypatch.setattr(stdlib_module, "_shipped_file_digests", counting)
-    return calls
+    monkeypatch.setattr(Path, "open", observe)
+    return reads
 
 
 def _clock_at(monkeypatch: pytest.MonkeyPatch, offset_ns: int) -> None:
@@ -919,11 +921,12 @@ class TestShippedSignatureFastPath:
         cache.mkdir()
         (cache / "module.cpython-314.pyc").write_bytes(b"cache")
         assert _prime(home, monkeypatch) == installed.resolve()
-        _forbid_full_check(monkeypatch)
+        reads = _observe_verification_reads(monkeypatch, installed)
 
         (cache / "other.cpython-314.pyc").write_bytes(b"cache")
 
         assert select_stdlib_root(home=home, env={}).root == installed.resolve()
+        assert not reads
 
     def test_an_untouched_shipped_tree_selects_the_store_copy_without_hashing(
         self,
@@ -934,9 +937,10 @@ class TestShippedSignatureFastPath:
         home = tmp_path / "home"
         store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         assert _prime(home, monkeypatch) == store_stdlib.resolve()
-        _forbid_full_check(monkeypatch)
+        reads = _observe_verification_reads(monkeypatch, store_stdlib)
 
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+        assert not reads
 
     def test_a_refresh_from_a_custom_tree_is_served_without_hashing(
         self,
@@ -949,9 +953,10 @@ class TestShippedSignatureFastPath:
             global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
         )
         assert _prime(home, monkeypatch) == store_stdlib.resolve()
-        _forbid_full_check(monkeypatch)
+        reads = _observe_verification_reads(monkeypatch, store_stdlib)
 
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+        assert not reads
 
     def test_stamps_not_yet_settled_record_no_signature(
         self,
@@ -996,17 +1001,18 @@ class TestShippedSignatureFastPath:
         install_store_stdlib: Callable[..., Path],
     ) -> None:
         home = tmp_path / "home"
-        install_store_stdlib(
+        installed = install_store_stdlib(
             global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
         )
         shipped = stdlib_locator.shipped_stdlib_root()
-        _prime(home, monkeypatch)
-        calls = _count_full_checks(monkeypatch)
+        assert _prime(home, monkeypatch) == installed.resolve()
+        reads = _observe_verification_reads(monkeypatch, installed)
 
-        (shipped / "src" / "probe.agl").write_text("def p() -> int = 22\n", encoding="utf-8")
+        probe = shipped / "src" / "probe.agl"
+        probe.write_text("def p() -> int = 22\n", encoding="utf-8")
 
         assert select_stdlib_root(home=home, env={}).root == shipped
-        assert calls == [shipped]
+        assert probe in reads
 
     def test_a_same_size_shipped_edit_under_a_restored_mtime_is_caught(
         self,
@@ -1190,17 +1196,16 @@ class TestShippedSignatureFastPath:
     ) -> None:
         """Two agnette installs sharing one store: identical trees at other paths are rechecked."""
         home = tmp_path / "home"
-        store_stdlib = install_store_stdlib(
-            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
-        )
-        _prime(home, monkeypatch)
+        store = global_store(home=home, env={})
+        store_stdlib = install_store_stdlib(store, files={"src/probe.agl": "def p() -> int = 1\n"})
+        assert _prime(home, monkeypatch) == store_stdlib.resolve()
         twin = tmp_path / "twin"
         shutil.copytree(stdlib_locator.shipped_stdlib_root(), twin)
         monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: twin)
-        calls = _count_full_checks(monkeypatch)
 
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
-        assert calls == [twin]
+        sidecar = store.shipped_signature_path("std", _STD)
+        assert json.loads(sidecar.read_text(encoding="utf-8"))["root"] == str(twin.resolve())
 
     @pytest.mark.parametrize("damage", ["removed", "unreadable", "rewritten"])
     def test_a_damaged_record_is_never_vouched_for_by_the_signature(
@@ -1213,10 +1218,12 @@ class TestShippedSignatureFastPath:
         if damage == "unreadable" and os.geteuid() == 0:
             pytest.skip("root reads any file")
         home = tmp_path / "home"
-        store_stdlib = install_store_stdlib(global_store(home=home, env={}))
-        _prime(home, monkeypatch)
+        store = global_store(home=home, env={})
+        store_stdlib = install_store_stdlib(store)
+        assert _prime(home, monkeypatch) == store_stdlib.resolve()
+        sidecar = store.shipped_signature_path("std", _STD)
+        before = sidecar.read_bytes()
         record = store_stdlib / RECORD_NAME
-        calls = _count_full_checks(monkeypatch)
         text = record.read_text(encoding="utf-8")
         if damage == "removed":
             record.unlink()
@@ -1227,8 +1234,12 @@ class TestShippedSignatureFastPath:
 
         selection = select_stdlib_root(home=home, env={})
 
-        assert (selection.root == store_stdlib.resolve()) == (damage == "rewritten")
-        assert bool(calls) == (damage == "rewritten")
+        if damage == "rewritten":
+            assert selection.root == store_stdlib.resolve()
+            assert sidecar.read_bytes() != before
+        else:
+            assert selection.root == stdlib_locator.shipped_stdlib_root()
+            assert sidecar.read_bytes() == before
 
     @pytest.mark.parametrize("sidecar", ["missing", "garbage", "other-root"])
     def test_a_successful_full_check_rewrites_an_unusable_signature(
@@ -1243,20 +1254,22 @@ class TestShippedSignatureFastPath:
         store_stdlib = install_store_stdlib(store)
         assert _prime(home, monkeypatch) == store_stdlib.resolve()
         path = store.shipped_signature_path("std", _STD)
+        before = path.read_text(encoding="utf-8")
         if sidecar == "missing":
             path.unlink()
         elif sidecar == "garbage":
             path.write_text("{not json", encoding="utf-8")
         else:
-            recorded = json.loads(path.read_text(encoding="utf-8"))
+            recorded = json.loads(before)
             recorded["root"] = "/elsewhere"
             path.write_text(json.dumps(recorded), encoding="utf-8")
-        calls = _count_full_checks(monkeypatch)
-        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
-        assert len(calls) == 1
-        _forbid_full_check(monkeypatch)
 
         assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+        assert path.read_text(encoding="utf-8") == before
+        reads = _observe_verification_reads(monkeypatch, store_stdlib)
+
+        assert select_stdlib_root(home=home, env={}).root == store_stdlib.resolve()
+        assert not reads
 
     def test_refresh_rollback_during_hashing_does_not_verify_the_restored_tree(
         self,
@@ -1353,10 +1366,10 @@ class TestShippedSignatureFastPath:
         sidecar = store.shipped_signature_path("std", _STD)
         target = sidecar.rename(tmp_path / "signature")
         sidecar.symlink_to(target)
-        calls = _count_full_checks(monkeypatch)
+        reads = _observe_verification_reads(monkeypatch, installed)
 
         assert select_stdlib_root(home=home, env={}).root == installed.resolve()
-        assert len(calls) == 1
+        assert installed / RECORD_NAME in reads
         assert sidecar.readlink() == target
 
     @pytest.mark.parametrize("symlink", [False, True])
