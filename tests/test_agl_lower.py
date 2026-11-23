@@ -2330,6 +2330,15 @@ program def main() -> unit =
         program, instance_fn = self._lower_with(self._BLOCK, body)
         assert len(self._builds(program, instance_fn)) == 2
 
+    @pytest.mark.parametrize("depth", [260, 400])
+    def test_deep_context_evidence_lowers(self, depth: int) -> None:
+        aliases = "type A0 = int\n" + "".join(
+            f"type A{i} = array[A{i - 1}]\n" for i in range(1, depth + 1)
+        )
+        body = f"\n{aliases}\ndef nested(x: A{depth}) -> text = show(x)\n"
+        program, instance_fn = self._lower_with(self._BLOCK, body)
+        assert len(self._builds(program, instance_fn)) == depth
+
     @pytest.mark.parametrize(("depth", "observable"), [(17, False), (3, True)])
     def test_diamond_contexts_only_share_unobservable_constructions(
         self, depth: int, observable: bool

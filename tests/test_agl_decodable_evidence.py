@@ -22,6 +22,7 @@ from agnette.agl.semantics.evidence import (
     evidence_entries,
     evidence_term,
     given_entries,
+    instance_decls,
     type_var_leaves,
 )
 from agnette.agl.semantics.traits import (
@@ -748,3 +749,12 @@ def test_given_entries_look_inside_instance_and_decodable_terms() -> None:
     )
 
     assert sorted(given_entries((term,))) == [0, 3]
+
+
+def test_deep_shared_instance_evidence_walks_outermost_first() -> None:
+    depth = 1200
+    term = InstanceEv(0)
+    for decl in range(1, depth):
+        term = InstanceEv(decl, (term,))
+
+    assert list(instance_decls((term, term))) == list(reversed(range(depth)))

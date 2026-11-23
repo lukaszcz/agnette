@@ -1036,22 +1036,42 @@ class _Lowerer:
         return value
 
     def _evidence_operand(self, term: EvidenceTerm, location: Location) -> IrExpr:
-        """Lower *term* to the operand evaluating to the type descriptor it denotes."""
-        if isinstance(term, GivenEv):
-            return self._project_supertrait(
-                IrLoad(location=location, symbol=self._evidence_env[term.entry]),
-                term.path,
-                location,
-            )
-        if isinstance(term, ExplicitEv):
-            return self.lower_expr(self._explicit_entries[term.entry])
-        if isinstance(term, InstanceEv):
-            return self._lower_instance_evidence(term, location)
-        leaves = {
-            TypeVarType(name): self._evidence_operand(arg, location)
-            for name, arg in zip(type_var_leaves(term.type), term.args, strict=True)
-        }
-        return self._descriptors.operand(term.type, leaves, location)
+        """Lower *term* to an operand, visiting its arguments in order before building it."""
+        operands: list[IrExpr] = []
+        # A saved offset marks a term whose arguments have been lowered.
+        pending: list[tuple[EvidenceTerm, int | None]] = [(term, None)]
+        while pending:
+            current, offset = pending.pop()
+            if isinstance(current, GivenEv):
+                value = self._project_supertrait(
+                    IrLoad(location=location, symbol=self._evidence_env[current.entry]),
+                    current.path,
+                    location,
+                )
+            elif isinstance(current, ExplicitEv):
+                value = self.lower_expr(self._explicit_entries[current.entry])
+            elif offset is not None:
+                args = tuple(operands[offset:])
+                del operands[offset:]
+                if isinstance(current, InstanceEv):
+                    value = self._build_instance_evidence(current, args, location)
+                else:
+                    leaves = {
+                        TypeVarType(name): arg
+                        for name, arg in zip(type_var_leaves(current.type), args, strict=True)
+                    }
+                    value = self._descriptors.operand(current.type, leaves, location)
+            elif (
+                isinstance(current, InstanceEv)
+                and (load := self._load_instance_evidence(current, location)) is not None
+            ):
+                value = load
+            else:
+                pending.append((current, len(operands)))
+                pending.extend((arg, None) for arg in reversed(current.args))
+                continue
+            operands.append(value)
+        return operands[0]
 
     def _evidence_operands(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
         """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""
@@ -3052,47 +3072,61 @@ class _Lowerer:
 
     def _instance_key(self, term: InstanceEv) -> int:
         """Intern structural keys bottom-up without hashing or comparing unfolded trees."""
-        identity = id(term)
-        if (cached := self._instance_keys.get(identity)) is not None:
-            return cached[1]
-        shape = (
-            term.decl,
-            tuple(
-                self._instance_key(arg) if isinstance(arg, InstanceEv) else arg for arg in term.args
-            ),
-        )
-        key = self._instance_shapes.setdefault(shape, len(self._instance_shapes))
-        self._instance_keys[identity] = (
-            term,
-            key,
-        )  # Keep even temporary named-reference terms alive.
-        return key
+        pending = [(term, False)]
+        while pending:
+            current, expanded = pending.pop()
+            identity = id(current)
+            if identity in self._instance_keys:
+                continue
+            if not expanded:
+                pending.append((current, True))
+                pending.extend(
+                    (arg, False) for arg in reversed(current.args) if isinstance(arg, InstanceEv)
+                )
+                continue
+            shape = (
+                current.decl,
+                tuple(
+                    self._instance_keys[id(arg)][1] if isinstance(arg, InstanceEv) else arg
+                    for arg in current.args
+                ),
+            )
+            key = self._instance_shapes.setdefault(shape, len(self._instance_shapes))
+            self._instance_keys[identity] = (current, key)  # Keep temporary terms alive too.
+        return self._instance_keys[id(term)][1]
 
-    def _lower_instance_evidence(self, term: InstanceEv, location: Location) -> IrExpr:
-        """Lower an instance's trait value: its static binding, or its function of evidence.
-
-        Closed, unobservable constructions are built once per module in a static.
-        """
+    def _load_instance_evidence(self, term: InstanceEv, location: Location) -> IrExpr | None:
+        """Load an existing instance binding without lowering its context again."""
         if not self._instance_is_function(term.decl):
             return IrLoad(location=location, symbol=self._sym_for_decl(term.decl))
         key = self._instance_key(term)
-        shared = self._shared_instances.get(key)
-        if shared is None:
-            build = IrDirectCall(
-                location=location,
-                function_id=self._link.fn_node_to_id[term.decl],
-                arguments=tuple(self._evidence_operand(arg, location) for arg in term.args),
-            )
-            if not self._is_shareable(term):
-                return build
-            assert not self._frozen_statics
-            shared = _SharedInstance(
-                term=term,
-                source_index=self._source_index,
-                symbol=self._alloc_synthetic_sym(mutable=False, owner=self._module_id),
-                build=build,
-            )
-            self._shared_instances[key] = shared
+        if (shared := self._shared_instances.get(key)) is None:
+            return None
+        return self._load_shared_instance(key, shared, location)
+
+    def _build_instance_evidence(
+        self, term: InstanceEv, args: tuple[IrExpr, ...], location: Location
+    ) -> IrExpr:
+        """Call the instance function, sharing closed, unobservable constructions."""
+        build = IrDirectCall(
+            location=location, function_id=self._link.fn_node_to_id[term.decl], arguments=args
+        )
+        if not self._is_shareable(term):
+            return build
+        assert not self._frozen_statics
+        key = self._instance_key(term)
+        shared = _SharedInstance(
+            term=term,
+            source_index=self._source_index,
+            symbol=self._alloc_synthetic_sym(mutable=False, owner=self._module_id),
+            build=build,
+        )
+        self._shared_instances[key] = shared
+        return self._load_shared_instance(key, shared, location)
+
+    def _load_shared_instance(
+        self, key: int, shared: _SharedInstance, location: Location
+    ) -> IrLoad:
         if self._current_function is not None:
             self._static_loads.setdefault(self._current_function, set()).add(key)
         return IrLoad(location=location, symbol=shared.symbol)

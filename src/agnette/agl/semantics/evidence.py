@@ -25,6 +25,7 @@ from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.traits import (
     ConstraintSpec,
     Givens,
+    InstanceUse,
     Solved,
     SuperStep,
     solve_goal,
@@ -93,19 +94,19 @@ def type_var_leaves(typ: Type) -> tuple[str, ...]:
 
 def walk_evidence(terms: Iterable[EvidenceTerm]) -> Iterator[EvidenceTerm]:
     """Walk evidence outermost first, visiting each shared node once."""
-    return _walk_evidence(terms, {})
-
-
-def _walk_evidence(
-    terms: Iterable[EvidenceTerm], seen: dict[int, EvidenceTerm]
-) -> Iterator[EvidenceTerm]:
-    for term in terms:
-        if id(term) in seen:
-            continue
-        seen[id(term)] = term
-        yield term
-        if isinstance(term, (DecodableEv, InstanceEv)):
-            yield from _walk_evidence(term.args, seen)
+    seen: dict[int, EvidenceTerm] = {}
+    pending = [iter(terms)]
+    while pending:
+        for term in pending[-1]:
+            if id(term) in seen:
+                continue
+            seen[id(term)] = term
+            yield term
+            if isinstance(term, (DecodableEv, InstanceEv)):
+                pending.append(iter(term.args))
+                break
+        else:
+            pending.pop()
 
 
 def given_entries(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
@@ -169,29 +170,39 @@ def evidence_term(
     the goal by itself. A derived ``Decodable`` is the type's descriptor, built
     from the givens that supply each of its type-variable leaves.
     """
-    return _evidence_term(goal, solved, table, givens, {})
-
-
-def _evidence_term(
-    goal: TraitType,
-    solved: Solved,
-    table: TypeTable,
-    givens: Givens,
-    memo: dict[int, InstanceEv],
-) -> EvidenceTerm | None:
     if not takes_evidence(goal, table):
         return None
-    if (use := solved.instance) is not None:
-        key = id(use)
-        if key not in memo:
-            context = (
-                _evidence_term(required, result, table, givens, memo)
-                for required, result in use.context
-            )
-            memo[key] = InstanceEv(
-                use.instance.decl_node_id, tuple(term for term in context if term is not None)
-            )
-        return memo[key]
+    if (use := solved.instance) is None:
+        return _leaf_evidence(goal, solved, table, givens)
+
+    memo: dict[int, InstanceEv] = {}
+    pending: list[tuple[InstanceUse, Iterator[tuple[TraitType, Solved]], list[EvidenceTerm]]] = [
+        (use, iter(use.context), [])
+    ]
+    while True:
+        current, context, args = pending[-1]
+        for required, result in context:
+            if not takes_evidence(required, table):
+                continue
+            if (child := result.instance) is None:
+                args.append(_leaf_evidence(required, result, table, givens))
+            elif (cached := memo.get(id(child))) is not None:
+                args.append(cached)
+            else:
+                pending.append((child, iter(child.context), []))
+                break
+        else:
+            term = InstanceEv(current.instance.decl_node_id, tuple(args))
+            pending.pop()
+            if not pending:
+                return term
+            memo[id(current)] = term
+            pending[-1][2].append(term)
+
+
+def _leaf_evidence(
+    goal: TraitType, solved: Solved, table: TypeTable, givens: Givens
+) -> GivenEv | DecodableEv:
     if solved.given is not None:
         return GivenEv(solved.given.entry, solved.given.path)
     typ = goal.type_args[0]
