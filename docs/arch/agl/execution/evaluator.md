@@ -2,7 +2,7 @@
 
 The evaluator interprets the linked program and imports no frontend module directly (the runtime's check-time contract path loads the checker transitively). `run()` initializes modules in link order, then invokes the host-selected entry symbol with pre-evaluated arguments under a pinned decimal context and a recursion boundary; it never selects an entry or decodes host values itself. Host seeds replace a static binding's initializer or a `@param` `def` parameter's default. Frames hold `let` and parameters directly and `var` bindings in shared cells. The evaluator trusts the IR: it performs no runtime shape checks against static invariants ([lowering.md](lowering.md#the-ir)).
 
-Forward reads initialize module bindings on demand. Re-entry raises `CyclicValueError`; failed initializers replay their AgL error without repeating effects.
+Module function closures are installed before host constants are evaluated. Forward reads initialize module bindings on demand, including shared evidence needed in preflight. Re-entry raises `CyclicValueError`; failed initializers replay their AgL error without repeating effects.
 
 ## Values and Aliasing
 

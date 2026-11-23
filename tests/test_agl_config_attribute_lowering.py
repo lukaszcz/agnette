@@ -23,7 +23,7 @@ from agnette.agl.modules.ids import STD_CONFIG_ID
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.scope.program import resolve_program
-from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, JsonValue
+from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, JsonValue, TextValue
 from agnette.agl.syntax.nodes import FuncDef, static_items
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import check_program
@@ -249,6 +249,34 @@ class TestPreflightProgramConfig:
         assert preflight.result.ok
         target = (program.module, (), "count")
         assert preflight.param_seeds == {target: IntValue(2)}
+
+    def test_config_is_the_first_use_of_shared_supertrait_evidence(self, tmp_path: Path) -> None:
+        source = """\
+trait Show[A]
+  def show(x: A) -> text
+
+trait Pretty[A] extends Show[A]
+  def pretty(x: A) -> text = show(x)
+
+instance Show[int]
+  def show(x) = "%{x}"
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = show(x[0])
+
+@config(main::label = "value: %{Pretty::[array[int]]()}")
+program def main(label: text) -> unit = ()
+"""
+        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
+        discovery = runtime.discover_programs(prepared)
+        assert discovery.diagnostics == ()
+        (program,) = discovery.programs
+
+        preflight = runtime.preflight_arguments(prepared, program, compiled=discovery.compiled)
+
+        assert preflight.result.ok
+        assert preflight.arguments == (TextValue("value: <Pretty>"),)
 
     def test_decodes_an_int_literal_coerced_to_a_decimal_target(self, tmp_path: Path) -> None:
         source = (

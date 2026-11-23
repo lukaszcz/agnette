@@ -1436,8 +1436,8 @@ class PipelineDriver:
         """Evaluate *program*'s own ``@config`` entries, if it carries any.
 
         *get_interp* lazily builds (or returns the already-built) throwaway
-        interpreter that evaluates each checked constant value expression;
-        nothing is executed and no module initializer runs. Empty when
+        interpreter that evaluates each checked constant value expression
+        without running the normal module initializer walk. Empty when
         *program* declares no ``@config``, so an unconfigured program never
         pays this construction cost; *get_interp* is shared with the field-
         default resolver built alongside it in :meth:`preflight_arguments`, so

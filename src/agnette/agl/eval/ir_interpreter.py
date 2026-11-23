@@ -507,6 +507,7 @@ class IrInterpreter:
             if (slot := self._program.function_param_bindings.get(key)) is not None
         }
         self._host_reconfigurer = host_reconfigurer
+        self._install_function_closures()
         defaults: dict[BuiltinVarKey, Value] = {
             builtin_var_key(STD_CONFIG_ID, (), key): value
             for key, value in _engine_default_settings().items()
@@ -977,9 +978,8 @@ class IrInterpreter:
     def _install_function_closures(self) -> None:
         """Pre-install every module's zero-capture function closures.
 
-        Runs before parameter defaults so a default can call a function from
-        its declaring module, including an imported module whose initializers
-        have not yet run.
+        Runs before bootstrap and preflight constants can call instance functions,
+        and before any ordinary initializer can call an imported function.
         """
         for module in self._program.modules.values():
             for node in module.initializers:
@@ -1446,7 +1446,6 @@ class IrInterpreter:
                     self._host.owned() if self._owns_host else nullcontext(),
                     decimal.localcontext(AGL_DECIMAL_CONTEXT),
                 ):
-                    self._install_function_closures()
                     for mod in self._program.modules.values():
                         # Restored, not left at the last module visited:
                         # module order is a lowering detail, not a call

@@ -1056,12 +1056,11 @@ class _Lowerer:
 
     @contextmanager
     def substituted_constants(self) -> Iterator[None]:
-        """Lower an expression a host evaluates before any initializer runs.
+        """Inline module constant references for host expressions and field defaults.
 
-        A ``builtin var`` default and a ``@config`` value are evaluated against
-        an empty frame, so a reference to one of this module's constants has no
-        slot to load; the referenced binding's own declared initializer is
-        lowered in its place instead.
+        Host expressions are evaluated without the normal module initializer
+        walk. Field defaults need fresh values on each evaluation rather than
+        loads of already-computed bindings.
         """
         previous = self._substituting_constants
         self._substituting_constants = True

@@ -484,9 +484,7 @@ def lower_program(
             program_configs.update(cached.program_configs)
             continue
         body = cm.resolved.program.body
-        initializers = lowerer.lower_initializers(body)
-        executable_module = ExecutableModule(module_id=mid, initializers=initializers)
-        executable_modules[mid] = executable_module
+        # Host constants can introduce shared evidence before initializer assembly freezes it.
         with lowerer.substituted_constants():
             defaults: dict[BuiltinVarKey | str, IrExpr] = {
                 builtin_var_key(mid, scope_names(item.scope_path), item.name): lowerer.lower_expr(
@@ -506,6 +504,9 @@ def lower_program(
                 for _mid, _cm, item in program_funcdefs({mid: cm})
                 if (raw_entries := cm.resolved.attributes.program_configs.get(item.node_id, ()))
             }
+        initializers = lowerer.lower_initializers(body)
+        executable_module = ExecutableModule(module_id=mid, initializers=initializers)
+        executable_modules[mid] = executable_module
         builtin_setting_defaults.update(defaults)
         program_configs.update(module_program_configs)
         if key is not None:
