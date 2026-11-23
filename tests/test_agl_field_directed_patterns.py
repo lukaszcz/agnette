@@ -97,6 +97,21 @@ def test_nested_names_follow_the_matched_field() -> None:
     )
 
 
+@pytest.mark.parametrize("result", [" -> json", ""], ids=["annotated", "inferred"])
+def test_bare_binders_must_name_the_matched_field_even_during_inference(result: str) -> None:
+    source = (
+        "record Box[T]\n"
+        "  value: T\n"
+        "def decoded(value: json) -> json = value\n"
+        f"def read(){result} =\n"
+        '  case Box(ask("q")) of\n'
+        "    | Box({pattern}) => decoded({binding})\n"
+    )
+    _check(source.format(pattern="value", binding="value"))
+    _check(source.format(pattern="_ as wrong", binding="wrong"))
+    _reject_type(source.format(pattern="wrong", binding="wrong"))
+
+
 def test_nested_constructor_and_binder_clashes_are_field_directed() -> None:
     _check(
         "enum Flag\n  | on\n  | off\n"

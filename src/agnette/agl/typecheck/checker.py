@@ -7576,11 +7576,13 @@ class _Checker:
             lambda _: self._classify_unknown_bare_constructor(pattern),
         )
 
-    def _classify_unknown_bare_constructor(self, pattern: VarPattern) -> None:
-        """Classify a bare pattern as the visible nullary constructor it spells, if any."""
+    def _classify_unknown_bare_constructor(self, pattern: VarPattern) -> bool:
+        """Classify a bare pattern as a visible nullary constructor if it spells one."""
         selected = self._visible_nullary_constructor(pattern)
-        if selected is not None:
-            self._record_pattern_classification(pattern.node_id, selected)
+        if selected is None:
+            return False
+        self._record_pattern_classification(pattern.node_id, selected)
+        return True
 
     def _judge_top_level_bare_constructor(self, pattern: VarPattern, subj_type: Type) -> None:
         """Finalize a top-level bare pattern against its scrutinee type."""
@@ -7628,55 +7630,24 @@ class _Checker:
         field_names: frozenset[str],
         candidate_provenance: set[int] | None,
     ) -> None:
-        """Finalize one bare subpattern after shared field binding selected its slot.
+        """Check a bare subpattern, deferring constructor ownership in a candidate pass."""
 
-        Whether the name is a constructor of the field's own type is unknowable
-        while the field's type is a bare unresolved variable. A candidate pass then
-        reads the name as the field binder when it equals the field name, otherwise
-        as a visible nullary constructor if there is one, otherwise as a binder.
-        Outside a candidate pass, a name that is such a constructor needs the
-        field's shape (``_known_operand_type``).
-        """
-        self._when_operands_solved(
-            (field_type,),
-            _bare_head,
-            lambda: self._judge_field_bare_pattern(
+        def judge() -> None:
+            self._judge_field_bare_pattern(
                 pattern, field_type, field_name, field_names, candidate_provenance
-            ),
-            lambda _: self._classify_unknown_field_bare_pattern(
-                pattern, field_type, field_name, candidate_provenance
-            ),
-        )
+            )
 
-    def _bind_unknown_field_binder(
-        self,
-        pattern: VarPattern,
-        field_type: Type,
-        field_name: str,
-        candidate_provenance: set[int] | None,
-    ) -> bool:
-        """Bind *pattern* as the binder of a field of unknown type; whether it did.
+        def defer(_: tuple[Type, ...]) -> None:
+            if pattern.name != field_name:
+                if self._classify_unknown_bare_constructor(pattern):
+                    return
+                if not field_name or self._pattern_constructor_candidates(pattern):
+                    # Recheck an unknown slot or a possible fieldful constructor once inferred.
+                    self._bind_pattern_name(pattern.node_id, field_type, candidate_provenance)
+                    return
+            judge()
 
-        The name is the field binder when it equals the field name or spells no visible
-        nullary constructor.
-        """
-        if pattern.name != field_name and self._visible_nullary_constructor(pattern) is not None:
-            return False
-        self._bind_pattern_name(pattern.node_id, field_type, candidate_provenance)
-        return True
-
-    def _classify_unknown_field_bare_pattern(
-        self,
-        pattern: VarPattern,
-        field_type: Type,
-        field_name: str,
-        candidate_provenance: set[int] | None,
-    ) -> None:
-        """Candidate pass: classify a bare subpattern at a field of unknown type."""
-        if not self._bind_unknown_field_binder(
-            pattern, field_type, field_name, candidate_provenance
-        ):
-            self._classify_unknown_bare_constructor(pattern)
+        self._when_operands_solved((field_type,), _bare_head, judge, defer)
 
     def _judge_field_bare_pattern(
         self,
@@ -7687,11 +7658,11 @@ class _Checker:
         candidate_provenance: set[int] | None,
     ) -> None:
         """Finalize a bare subpattern against its field's type."""
-        if isinstance(self._active_inference_engine().zonk(field_type), InferenceVarType):
-            if self._bind_unknown_field_binder(
-                pattern, field_type, field_name, candidate_provenance
-            ):
-                return
+        if (
+            isinstance(field_type, InferenceVarType)
+            and pattern.name != field_name
+            and self._pattern_constructor_candidates(pattern)
+        ):
             field_type = self._known_operand_type(field_type)
         selected = self._candidate_for_field_type(pattern, field_type)
         if pattern.name == field_name:
