@@ -740,8 +740,8 @@ class PendingTraitObligation:
     every builtin operation needing ``Eq``/``Hashable`` (``==``, ``in``,
     literal patterns, dict keys) registers its goals through
     :meth:`_Checker._register_trait_goals`, which solves each goal at once when it
-    mentions no solver-owned representative and queues the others; those are solved
-    against their final zonked arguments once the region resolves everything.
+    and its givens are resolved and queues the others; those are solved against
+    their final zonked arguments and givens once the region resolves everything.
     ``givens`` is the caller's constraint environment at the site: a caller's
     own type variable satisfies a goal only if the caller declares it too.
     ``node_id`` is the occurrence node that registered the goals and
@@ -2691,6 +2691,15 @@ class _Checker:
             for node_id in node_ids:
                 del self._explicit_evidence[node_id]
 
+    def _zonk_givens(self, givens: Givens) -> Givens:
+        """Resolve inferred arguments in the givens without changing their evidence slots."""
+        region = self._inference_region
+        if not givens.entries or region is None or not region.engine.has_variables():
+            return givens
+        return Givens(
+            tuple(replace(given, trait=region.engine.zonk(given.trait)) for given in givens.entries)
+        )
+
     def _register_trait_goals(
         self,
         goals: tuple[TraitType, ...],
@@ -2704,15 +2713,16 @@ class _Checker:
     ) -> None:
         """Register *goals* needed at one site: the single path every trait goal takes.
 
-        A goal mentioning no inference variable cannot change before the region
-        closes, so it is solved at once and a failure raises at the site. The others
-        are queued for the region's close, except in a candidate region, which never
-        closes: the definitive pass decides them. Goal *i* records its evidence
+        A goal is solved at once if it and its givens contain no inference variables.
+        Otherwise it is queued for the region's close, except in a candidate region:
+        the definitive pass decides it. Goal *i* records its evidence
         (:meth:`_record_evidence`) at the slot after the evidence-taking goals before it.
         An *explicit* entry for a goal is checked against the goal's trait, which it may
         fix by inference, and is its evidence instead of a solution.
         """
         table = self._env.type_table
+        givens = self._zonk_givens(self._current_givens)
+        flexible_givens = any(contains_inference_var(given.trait) for given in givens.entries)
         deferred: list[_SlottedGoal] = []
         slot = 0
         for index, goal in enumerate(goals):
@@ -2726,15 +2736,15 @@ class _Checker:
             slot += takes_evidence(goal, table)
             if entry is not None:
                 self._record_explicit_evidence(slotted, entry, node_id, subject)
-            elif any(contains_inference_var(arg) for arg in goal.type_args):
+            elif flexible_givens or contains_inference_var(goal):
                 deferred.append(slotted)
             else:
-                self._solve_goal(slotted, self._current_givens, node_id, span, subject, provenance)
+                self._solve_goal(slotted, givens, node_id, span, subject, provenance)
         if deferred and self._candidate is None:
             self._active_region().finalization_obligations.append(
                 PendingTraitObligation(
                     goals=tuple(deferred),
-                    givens=self._current_givens,
+                    givens=givens,
                     node_id=node_id,
                     span=span,
                     subject=subject,
@@ -2783,11 +2793,12 @@ class _Checker:
     def _finalize_trait_obligation(
         self, region: _InferenceRegion, obligation: PendingTraitObligation
     ) -> None:
-        """Solve one site's queued goals against their final, zonked arguments."""
+        """Solve one site's queued goals against their final arguments and givens."""
+        givens = self._zonk_givens(obligation.givens)
         for slotted in obligation.goals:
             self._solve_goal(
                 slotted.zonked(region.engine),
-                obligation.givens,
+                givens,
                 obligation.node_id,
                 obligation.span,
                 obligation.subject,
@@ -5437,7 +5448,7 @@ class _Checker:
         return goal_may_hold(
             self._env.type_table.builtin_trait(kind, (typ,)),
             self._env.type_table,
-            self._current_givens,
+            self._zonk_givens(self._current_givens),
         )
 
     def _equality_admissible(self, operands: tuple[Type, ...]) -> bool:
@@ -6277,10 +6288,11 @@ class _Checker:
         several methods, yield several selections.
         """
         table = self._env.type_table
+        givens = self._zonk_givens(self._current_givens)
 
         def applicability(trait: DeclId, receiver: Type) -> Applicability:
             return trait_applicability(
-                trait, receiver, table, self._current_givens, self._resolved.reachable_declarations
+                trait, receiver, table, givens, self._resolved.reachable_declarations
             )
 
         def selections(method: MethodDef) -> tuple[_SelectedMethod, ...]:

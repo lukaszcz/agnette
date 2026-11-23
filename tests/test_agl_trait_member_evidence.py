@@ -79,6 +79,28 @@ def by-value() -> Input[int] = Input(read = fn(x: int) => x)
 """
 
 
+@pytest.mark.parametrize(
+    "result, constructor",
+    [
+        (" -> Run[int]", "Run(run = fn(x) => read(x))"),
+        (" -> Run[int]", "Run::[int](run = fn(x) => read(x))"),
+        ("", "Run(run = fn(x: int) => read(x))"),
+        ("", "Run(run = fn(x: int) => read::[int](x))"),
+    ],
+)
+def test_trait_constructor_member_uses_callers_evidence(result: str, constructor: str) -> None:
+    source = (
+        _RUN
+        + f"""\
+instance def visible: Input[int] = Input(read = fn(x) => 40)
+def build(){result} = {constructor}
+
+print(build().run::{{by-value()}}(3))
+"""
+    )
+    assert evaluate_ir_output(source) == "3\n"
+
+
 _SELF_REFERENCE = """\
 trait Reader[A, B]
   def read-input(x: A) -> int
