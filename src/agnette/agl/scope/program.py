@@ -34,9 +34,11 @@ from typing import TYPE_CHECKING, Protocol, cast
 from weakref import WeakValueDictionary, proxy
 
 from agnette.agl.artifact_cache import (
+    retain_library_tables,
     retain_module_declarations,
     retain_module_exports,
     retain_resolved_modules,
+    retained_library_tables,
     retained_module_declarations,
     retained_module_exports,
     retained_module_sources,
@@ -979,14 +981,87 @@ def _module_tables(mid: ModuleId, program: Program) -> _ModuleTables:
     )
 
 
-def _declarations_beneath(decl_info: _DeclInfo) -> Callable[[QName], tuple[ScopePath, ...]]:
-    """Return, for a path, the paths relative to it of every declaration beneath it."""
+@dataclass(slots=True)
+class _ProgramTables:
+    """Whole-program declaration tables, merged from module shares in graph order."""
+
+    types: dict[QName, TypeNamespaceDeclaration] = field(default_factory=dict)
+    decl_info: _DeclInfo = field(default_factory=dict)
+    type_origins: set[QName] = field(default_factory=set)
+    alias_origins: set[QName] = field(default_factory=set)
+    type_owners: dict[QName, ReceiverOwner] = field(default_factory=dict)
+    constructor_refs: dict[QName, ConstructorRef] = field(default_factory=dict)
+    # Static declarations owned by a builtin record that registers statics.
+    builtin_statics: set[int] = field(default_factory=set)
+    # Per path, the paths relative to it of every declaration beneath it.
+    beneath: dict[QName, tuple[ScopePath, ...]] = field(default_factory=dict)
+    # Import and export declarations by node id.
+    targets: dict[int, ImportTarget] = field(default_factory=dict)
+
+    def add(self, share: _ProgramTables) -> None:
+        """Merge *share*; module shares key disjoint entries, all qualified by their module."""
+        self.types.update(share.types)
+        self.decl_info.update(share.decl_info)
+        self.type_origins.update(share.type_origins)
+        self.alias_origins.update(share.alias_origins)
+        self.type_owners.update(share.type_owners)
+        self.constructor_refs.update(share.constructor_refs)
+        self.builtin_statics.update(share.builtin_statics)
+        self.beneath.update(share.beneath)
+        self.targets.update(share.targets)
+
+    def declarations_beneath(self, qname: QName) -> tuple[ScopePath, ...]:
+        return self.beneath.get(qname, ())
+
+
+def _module_share(
+    module_id: ModuleId, loaded: LoadedModule, table: _ModuleTables, graph: ModuleGraph
+) -> _ProgramTables:
+    """Return *module_id*'s share of the whole-program tables, to be merged, never mutated."""
+    declarations: tuple[ImportDecl | ExportDecl, ...] = (*loaded.imports, *loaded.export_decls)
     beneath: dict[QName, list[ScopePath]] = {}
-    for module_id, atom in decl_info:
+    for _, atom in table.decl_info:
         path = _path(atom)
         for end in range(1, len(path)):
             beneath.setdefault((module_id, _atom(path[:end])), []).append(path[end:])
-    return lambda qname: tuple(beneath.get(qname, ()))
+    return _ProgramTables(
+        types=table.types,
+        decl_info=table.decl_info,
+        type_origins=set(table.type_origins),
+        alias_origins=set(table.alias_origins),
+        type_owners=table.type_owners,
+        constructor_refs=table.constructor_refs,
+        builtin_statics=set(_builtin_static_decl_node_ids(table.funcs, table.types)),
+        beneath={qname: tuple(paths) for qname, paths in beneath.items()},
+        targets={decl.node_id: _decl_to_import_target(decl, graph) for decl in declarations},
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _LibraryTables:
+    """A program's non-entry modules' tables, and their merged shares around the entry's."""
+
+    modules: dict[ModuleId, _ModuleTables]
+    before: _ProgramTables
+    after: _ProgramTables
+
+
+def _library_tables(graph: ModuleGraph) -> _LibraryTables:
+    """Collect and merge the tables of *graph*'s modules other than its entry."""
+    modules: dict[ModuleId, _ModuleTables] = {}
+    before, after = _ProgramTables(), _ProgramTables()
+    merged = before
+    for mid, loaded in graph.modules.items():
+        if mid == graph.entry_id:
+            merged = after
+            continue
+        table = retained_module_declarations(loaded)
+        if table is None:
+            table = _module_tables(mid, loaded.program)
+            retain_module_declarations(loaded, table)
+        modules[mid] = table
+        merged.add(_module_share(mid, loaded, table, graph))
+    return _LibraryTables(modules, before, after)
 
 
 # ---------------------------------------------------------------------------
@@ -1072,14 +1147,17 @@ def resolve_program(
         reusable.update(cached_modules)
     cached_modules = reusable
 
-    tables: dict[ModuleId, _ModuleTables] = {}
-    for mid, loaded in graph.modules.items():
-        table = retained_module_declarations(loaded) if mid != graph.entry_id else None
-        if table is None:
-            table = _module_tables(mid, loaded.program)
-            if mid != graph.entry_id:
-                retain_module_declarations(loaded, table)
-        tables[mid] = table
+    # The entry's tables are collected afresh; the other modules' are shared by
+    # every program over the same libraries.
+    entry = graph.modules[graph.entry_id]
+    entry_table = _module_tables(graph.entry_id, entry.program)
+    library = retained_library_tables(graph)
+    if library is None:
+        library = _library_tables(graph)
+        retain_library_tables(graph, library)
+    tables = {
+        mid: entry_table if mid == graph.entry_id else library.modules[mid] for mid in graph.modules
+    }
     export_maps = {mid: dict(table.exports) for mid, table in tables.items()}
     scope_export_maps = {mid: dict(table.scope_exports) for mid, table in tables.items()}
     withheld: Withheld = {mid: {} for mid in tables}
@@ -1089,43 +1167,22 @@ def resolve_program(
     local_atoms = {mid: frozenset(table.exports) for mid, table in tables.items()}
 
     # ------------------------------------------------------------------
-    # Step 2: Map ImportDecl and ExportDecl → ImportTarget for every module.
+    # Steps 2-3: Map ImportDecl and ExportDecl → ImportTarget for every
+    # module, and collect all types and decl_info for cross-module
+    # BindingRef construction.
     # ------------------------------------------------------------------
-    all_targets: dict[int, ImportTarget] = {}
-    for _mid, loaded in graph.modules.items():
-        for decl in loaded.imports:
-            target = _decl_to_import_target(decl, graph)
-            all_targets[decl.node_id] = target
-        for export_decl in loaded.export_decls:
-            target = _decl_to_import_target(export_decl, graph)
-            all_targets[export_decl.node_id] = target
-
-    # ------------------------------------------------------------------
-    # Step 3: Whole-program pre-pass — collect all funcs/types and
-    # build decl_info for cross-module BindingRef construction.
-    # ------------------------------------------------------------------
-    all_public_funcs: dict[QName, FuncDef] = {}
-    all_public_types: dict[QName, TypeNamespaceDeclaration] = {}
-    # decl_info: declaration metadata for building cross-module BindingRefs
-    decl_info: _DeclInfo = {}
-    type_origins: set[QName] = set()
-    alias_origins: set[QName] = set()
-    cross_module_type_owners: dict[QName, ReceiverOwner] = {}
-    cross_module_constructor_refs: dict[QName, ConstructorRef] = {}
-
-    def add_tables(table: _ModuleTables) -> None:
-        all_public_funcs.update(table.funcs)
-        all_public_types.update(table.types)
-        decl_info.update(table.decl_info)
-        type_origins.update(table.type_origins)
-        alias_origins.update(table.alias_origins)
-        cross_module_type_owners.update(table.type_owners)
-        cross_module_constructor_refs.update(table.constructor_refs)
-
-    for table in tables.values():
-        add_tables(table)
-
-    prelude_static_decl_node_ids = _builtin_static_decl_node_ids(all_public_funcs, all_public_types)
+    program_tables = _ProgramTables()
+    program_tables.add(library.before)
+    program_tables.add(_module_share(graph.entry_id, entry, entry_table, graph))
+    program_tables.add(library.after)
+    all_targets = program_tables.targets
+    all_public_types = program_tables.types
+    decl_info = program_tables.decl_info
+    type_origins = program_tables.type_origins
+    alias_origins = program_tables.alias_origins
+    cross_module_type_owners = program_tables.type_owners
+    cross_module_constructor_refs = program_tables.constructor_refs
+    prelude_static_decl_node_ids = frozenset(program_tables.builtin_statics)
     # ------------------------------------------------------------------
     # Step 4: The type-owner index over every module's prepared headers.
     # ------------------------------------------------------------------
@@ -1135,7 +1192,7 @@ def resolve_program(
     # aliases select is read against exports that may still change.
     settling: set[ModuleId] = set()
 
-    declared_in_program = _declarations_beneath(decl_info)
+    declared_in_program = program_tables.declarations_beneath
 
     def build_sources(module_id: ModuleId, site_sources: _SourceLookup) -> ResolvedSources:
         cached = resolved_modules[module_id]
@@ -1408,9 +1465,11 @@ def resolve_program(
     # ------------------------------------------------------------------
     try:
         cached_exports = retained_module_exports(retainable)
+        restored: set[ModuleId] = set()
         for component in graph.sccs:
             members = tuple(sorted(component, key=_mid_sort_key))
             if all(mid in cached_exports for mid in members):
+                restored.update(members)
                 # Restore the entire component before preparing any member of a cycle.
                 for mid in members:
                     surface = cached_exports[mid]
@@ -1502,7 +1561,9 @@ def resolve_program(
         retain_module_exports(
             retainable,
             {
-                mid: _ModuleExports(export_maps[mid], scope_export_maps[mid], withheld[mid])
+                mid: cached_exports[mid]
+                if mid in restored
+                else _ModuleExports(export_maps[mid], scope_export_maps[mid], withheld[mid])
                 for mid in resolved_modules
             },
         )

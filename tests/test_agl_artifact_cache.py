@@ -15,10 +15,11 @@ from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
 from agnette.agl.matchcompile.diagnostics import NonExhaustiveIssue, render_witness
 from agnette.agl.modules.ids import ModuleId
-from agnette.agl.modules.loader import build_repl_graph, parse_entry_module
+from agnette.agl.modules.loader import ModuleGraph, build_repl_graph, parse_entry_module
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
+from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.types import TypeVarType
 from agnette.agl.syntax.nodes import static_function_items, static_type_items
 from agnette.agl.typecheck.env import (
@@ -1392,6 +1393,116 @@ def test_a_program_over_a_shared_library_preparation_lowers_as_a_cold_compile(
     lowered()
 
     assert lowered() == cold
+
+
+def _inline_graph(root: Path, entry: str, *, default_stdlib: bool = False) -> ModuleGraph:
+    return make_inline_graph_from_files(
+        root, {"entry": entry}, default_stdlib=default_stdlib, module_root=root
+    )
+
+
+def test_graphs_over_the_same_libraries_share_their_source_groups(
+    shared_libraries: Path,
+) -> None:
+    first, second = (
+        _inline_graph(shared_libraries, _SHARED_ENTRY_SRC.replace("tripled()", replacement))
+        for replacement in ("tripled()", "tripled() + 1")
+    )
+
+    retained = artifact_cache.retained_module_sources(first)
+    assert artifact_cache.retained_module_sources(second) is retained
+
+
+def test_an_entry_declaring_a_builtin_type_is_among_its_libraries_sources(
+    shared_libraries: Path,
+) -> None:
+    artifact_cache.retained_module_sources(_inline_graph(shared_libraries, _SHARED_ENTRY_SRC))
+    overriding = _inline_graph(
+        shared_libraries,
+        "import util::*\n"
+        "\n"
+        "scope Custom\n  builtin record ExecResult\n    stdout: text\nend Custom\n\n()",
+    )
+
+    entry = overriding.modules[overriding.entry_id]
+    retained = artifact_cache.retained_module_sources(overriding)
+    assert set(retained) == {ModuleId.from_path("shapes"), ModuleId.from_path("util")}
+    assert all(entry in sources.modules for sources in retained.values())
+
+
+def test_programs_importing_the_same_libraries_merge_their_scope_tables_once(
+    shared_libraries: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agnette.agl.scope import program as program_module
+
+    merged: list[set[str]] = []
+    original = program_module._module_share
+
+    def spied(module_id: ModuleId, *args: Any) -> Any:
+        merged[-1].add("entry" if module_id.is_entry else module_id.path_str())
+        return original(module_id, *args)
+
+    monkeypatch.setattr(program_module, "_module_share", spied)
+    for entry in (
+        _SHARED_ENTRY_SRC,
+        _SHARED_ENTRY_SRC.replace("tripled()", "tripled() + 1"),
+        "import shapes::*\nlimit\n",
+        "import shapes::*\nlimit + 1\n",
+    ):
+        merged.append(set())
+        _resolved_over(shared_libraries, entry)
+
+    assert merged == [{"entry", "shapes", "util"}, {"entry"}, {"entry", "shapes"}, {"entry"}]
+
+
+_STDLIB_ENTRY_SRC = (
+    "let session = Session::open(AgentPi())\nlet xs = [1, 2].map(fn(n: int) -> int => n * 2)\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("entry", "default_stdlib"),
+    [(_SHARED_ENTRY_SRC, False), (_STDLIB_ENTRY_SRC, True)],
+    ids=["libraries", "stdlib"],
+)
+def test_a_resolution_over_shared_library_tables_matches_a_cold_one(
+    shared_libraries: Path, entry: str, default_stdlib: bool
+) -> None:
+    artifact_cache.clear_retained_artifacts()
+    graph = _inline_graph(shared_libraries, entry, default_stdlib=default_stdlib)
+
+    # The first resolution merges every module's tables, the second shares the libraries'.
+    cold, shared = (resolve_program(graph).modules[graph.entry_id] for _ in range(2))
+
+    assert shared.resolved == cold.resolved
+    assert shared.import_env == cold.import_env
+    assert (shared.exports, shared.scope_exports) == (cold.exports, cold.scope_exports)
+
+
+def _first_scope_error(root: Path, entry: str) -> tuple[str, object]:
+    with pytest.raises(AglScopeError) as caught:
+        _resolved_over(root, entry)
+    return str(caught.value), caught.value.span
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "import shapes::*\nmissing()",
+        "import shapes::nothing\n()",
+        "import shapes::*\nShape::Triangle(side = 1)",
+        "import util::*\nincrement(1)",
+    ],
+    ids=["unknown-value", "unknown-import-item", "unknown-member", "unimported-value"],
+)
+def test_an_entry_over_shared_library_tables_fails_as_in_a_cold_resolution(
+    shared_libraries: Path, entry: str
+) -> None:
+    artifact_cache.clear_retained_artifacts()
+    cold = _first_scope_error(shared_libraries, entry)
+    _resolved_over(shared_libraries, "import util::*\nimport shapes::*\nlimit\n")
+
+    assert _first_scope_error(shared_libraries, entry) == cold
 
 
 def test_dependency_source_groups_are_shared_across_cycle_members_and_passes(

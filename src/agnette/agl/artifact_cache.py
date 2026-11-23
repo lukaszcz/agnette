@@ -30,7 +30,12 @@ if TYPE_CHECKING:
     from agnette.agl.lower.module import LoweredModule
     from agnette.agl.matchcompile import CachedModuleSites
     from agnette.agl.modules.loader import LoadedModule, ModuleGraph
-    from agnette.agl.scope.program import ResolvedModule, _ModuleExports, _ModuleTables
+    from agnette.agl.scope.program import (
+        ResolvedModule,
+        _LibraryTables,
+        _ModuleExports,
+        _ModuleTables,
+    )
     from agnette.agl.typecheck.env import CheckedModule, CheckedModuleImage, EnvironmentFacts
     from agnette.agl.typecheck.program import _PreparedProgram
 
@@ -227,25 +232,57 @@ def retain_library_preparation(
     _PREPARED_LIBRARIES.put(frozenset(map(id, libraries)), _EMPTY_SOURCES, (prepared, libraries))
 
 
+# Source groups of graphs whose entry declares no builtin type, keyed by the identities and
+# edges of their other modules in graph order: nothing imports an entry, so the groups are a
+# function of those modules alone. Each entry keeps them alive.
+_LIBRARY_SOURCES: _ArtifactStore[
+    tuple[_SourceGroups, tuple[LoadedModule, ...]],
+    tuple[tuple[int, ...], tuple[tuple[ModuleId, ...], ...]],
+] = _ArtifactStore(capacity=64, persist=False)
+
+
+def _declares_builtin_type(module: LoadedModule) -> bool:
+    return any(
+        isinstance(item, TypeNamespaceDeclaration) and item.is_builtin
+        for item in static_items(module.program.body.items)
+    )
+
+
 def retained_module_sources(graph: ModuleGraph) -> RetainedSources:
     """Return, per retainable module, everything its artifacts could read.
 
     Besides its import/export closure, checking can read builtin types declared
     anywhere in the program, including in the entry or a sibling import.
 
-    Source identities and disk-artifact groups are shared across passes and
-    cycle members. The memo belongs to the graph, so replacing a graph resets it.
+    Source identities and disk-artifact groups are shared across passes, cycle
+    members, and graphs over the same libraries. The memo belongs to the graph,
+    so replacing a graph resets it.
     """
     if graph._retained_sources is not None:
         return graph._retained_sources
+    libraries = tuple(loaded for mid, loaded in graph.modules.items() if mid != graph.entry_id)
+    key = (
+        tuple(map(id, libraries)),
+        tuple(graph.adjacency.get(loaded.module_id, ()) for loaded in libraries),
+    )
+    shareable = not _declares_builtin_type(graph.modules[graph.entry_id])
+    found = _LIBRARY_SOURCES.get(key, _EMPTY_SOURCES) if shareable else None
+    if found is not None:
+        retained = found[0]
+    else:
+        retained = _module_sources(graph)
+        if shareable:
+            _LIBRARY_SOURCES.put(key, _EMPTY_SOURCES, (retained, libraries))
+    object.__setattr__(graph, "_retained_sources", retained)
+    return retained
+
+
+def _module_sources(graph: ModuleGraph) -> _SourceGroups:
     closures = graph.dependency_closures()
     builtin_dependencies = {
         dependency.module_id
         for mid, loaded in graph.modules.items()
-        if any(
-            isinstance(item, TypeNamespaceDeclaration) and item.is_builtin
-            for item in static_items(loaded.program.body.items)
-        )
+        if _declares_builtin_type(loaded)
         for dependency in closures[mid]
     }
 
@@ -266,9 +303,7 @@ def retained_module_sources(graph: ModuleGraph) -> RetainedSources:
             )
             by_closure[id(closure)] = shared
         sources[module_id] = shared
-    retained = _SourceGroups(sources)
-    object.__setattr__(graph, "_retained_sources", retained)
-    return retained
+    return _SourceGroups(sources)
 
 
 def retained_module_declarations(module: LoadedModule) -> _ModuleTables | None:
@@ -279,6 +314,33 @@ def retained_module_declarations(module: LoadedModule) -> _ModuleTables | None:
 def retain_module_declarations(module: LoadedModule, tables: _ModuleTables) -> None:
     """Keep syntax-derived declaration metadata in memory only."""
     _DECLARATIONS.put(module.module_id, Sources((module,)), tables)
+
+
+# The whole-program tables of a graph's modules other than its entry, keyed by its entry id
+# and its modules' identities in graph order (the entry's place marked by 0): import targets
+# expand wildcards over the graph's module ids, and the tables are otherwise per module.
+# Each entry keeps the modules alive.
+_LIBRARY_TABLES: _ArtifactStore[
+    tuple[_LibraryTables, tuple[LoadedModule, ...]], tuple[ModuleId, tuple[int, ...]]
+] = _ArtifactStore(capacity=64, persist=False)
+
+
+def _library_tables_key(graph: ModuleGraph) -> tuple[ModuleId, tuple[int, ...]]:
+    return graph.entry_id, tuple(
+        0 if mid == graph.entry_id else id(loaded) for mid, loaded in graph.modules.items()
+    )
+
+
+def retained_library_tables(graph: ModuleGraph) -> _LibraryTables | None:
+    """Return the tables of *graph*'s modules other than its entry, if retained."""
+    found = _LIBRARY_TABLES.get(_library_tables_key(graph), _EMPTY_SOURCES)
+    return None if found is None else found[0]
+
+
+def retain_library_tables(graph: ModuleGraph, tables: _LibraryTables) -> None:
+    """Keep the tables of *graph*'s modules other than its entry, in memory only."""
+    libraries = tuple(loaded for mid, loaded in graph.modules.items() if mid != graph.entry_id)
+    _LIBRARY_TABLES.put(_library_tables_key(graph), _EMPTY_SOURCES, (tables, libraries))
 
 
 def retained_module_exports(retainable: RetainedSources) -> dict[ModuleId, _ModuleExports]:
@@ -470,7 +532,10 @@ def _retain[V](
     for group in _groups(retainable):
         sources = retainable[group[0]]
         members = {mid: artifacts[mid] for mid in group if mid in artifacts}
-        changed = any(store.get(mid, sources) is None for mid in members)
+        found = {mid: store.get(mid, sources) for mid in members}
+        if all(found[mid] is artifact for mid, artifact in members.items()):
+            continue  # already retained; the lookups refreshed them
+        changed = any(artifact is None for artifact in found.values())
         for mid, artifact in members.items():
             store.put(mid, sources, artifact)
         if changed and store.persist:
@@ -581,3 +646,5 @@ def clear_retained_artifacts() -> None:
     _LOWERED.clear()
     _VALIDATED_IR.clear()
     _PREPARED_LIBRARIES.clear()
+    _LIBRARY_SOURCES.clear()
+    _LIBRARY_TABLES.clear()
