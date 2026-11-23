@@ -59,6 +59,7 @@ _RpcOperation = Literal[
 
 _READ_SIZE = 65_536
 _MAX_STDERR_BYTES = 16_384
+_MAX_TEARDOWN_STDERR_READS = 16
 _MAX_PROMPT_CHARS = 4_194_304
 _NOTHING = memoryview(b"")
 _CONTEXT_PERCENT_UNAVAILABLE = Decimal("0")
@@ -674,12 +675,14 @@ def _echo_stderr(child: _RpcChild, text: str) -> None:
             pass
 
 
-def _drain_stderr(child: _RpcChild) -> None:
-    """Move all pending stderr into the tail and echo it, without blocking on the pipe."""
-    while (stream := child.stderr_stream) is not None and (
-        text := _read_stderr(child, stream)
-    ) is not None:
+def _drain_stderr(child: _RpcChild, *, max_reads: int | None = None) -> None:
+    """Capture and echo pending stderr without blocking on the pipe."""
+    reads = 0
+    while max_reads is None or reads < max_reads:
+        if (stream := child.stderr_stream) is None or (text := _read_stderr(child, stream)) is None:
+            return
         _echo_stderr(child, text)
+        reads += 1
 
 
 def _pump(
@@ -851,7 +854,8 @@ def _release(child: _RpcChild) -> None:
         if child.stderr_stream is not None:
             # Startup may have been interrupted before configuring the pipes.
             os.set_blocking(child.stderr_stream.fileno(), False)
-        _drain_stderr(child)
+        # A surviving writer can keep stderr readable indefinitely while signals are held.
+        _drain_stderr(child, max_reads=_MAX_TEARDOWN_STDERR_READS)
     finally:
         _close_pipes(child)
 

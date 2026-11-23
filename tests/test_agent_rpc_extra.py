@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
-from typing import cast
+from typing import IO, cast
 from unittest import mock
 
 import pytest
@@ -983,6 +983,42 @@ def test_terminate_keeps_the_final_stderr_unechoed_and_closes_the_streams(
     assert echoed == []
     assert child.stderr.data == b"final"
     assert stdout_pipe.stream.closed and stderr_pipe.stream.closed
+
+
+def test_terminate_delivers_pending_interrupt_even_if_stderr_keeps_refilling(
+    stdout_pipe: _Pipe, stderr_pipe: _Pipe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    process = mock.Mock(stdin=io.BytesIO())
+    process.poll.return_value = 0
+    child = _child(process)
+    child.stdout_stream = stdout_pipe.stream
+    child.stderr_stream = stderr_pipe.stream
+    stderr_pipe.write(b"diagnostic")
+    read_chunk = rpc._read_chunk
+    reads = 0
+
+    def read_and_refill(stream: IO[bytes]) -> bytes | None:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            signal.raise_signal(signal.SIGINT)
+        if reads > 128:
+            pytest.fail("teardown kept draining a continuously readable pipe")
+        data = read_chunk(stream)
+        stderr_pipe.write(b"diagnostic")  # Simulate a surviving writer without a race.
+        return data
+
+    closed_on_interrupt: list[bool] = []
+    with signal_handler(
+        signal.SIGINT,
+        lambda _number, _frame: closed_on_interrupt.append(
+            stdout_pipe.stream.closed and stderr_pipe.stream.closed
+        ),
+    ):
+        monkeypatch.setattr(rpc, "_read_chunk", read_and_refill)
+        rpc._terminate(child)
+
+    assert closed_on_interrupt == [True]
 
 
 def test_dead_child_is_cleared(killed_groups: list[int]) -> None:
