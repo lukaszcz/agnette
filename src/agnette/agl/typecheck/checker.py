@@ -6027,9 +6027,17 @@ class _Checker:
             parameter_indices = tuple(
                 index for index in parameter_indices if not signature.params[index].has_default
             )
+        result = specialized.result
+        if method.type_params:
+            result = self._candidate_generic_result(
+                callee_declaration_id=method.decl_node_id,
+                type_args=tuple(combined[name] for name in method.type_params),
+                result=result,
+                span=span,
+            )
         bound = FunctionType(
             params=tuple(specialized.params[index] for index in parameter_indices),
-            result=specialized.result,
+            result=result,
         )
         if method.is_builtin:
             bound = self._live_builtin_signature(bound)

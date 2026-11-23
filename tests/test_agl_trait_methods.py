@@ -6,7 +6,7 @@ import pytest
 
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.semantics.type_table import MethodDef
-from agnette.agl.semantics.types import TextType, TraitType, TypeVarType
+from agnette.agl.semantics.types import IntType, TextType, TraitType, TypeVarType
 from agnette.agl.syntax.nodes import FieldAccess
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.env import AglTypeError, CheckedModule
@@ -125,6 +125,35 @@ def test_dot_selection_on_a_type_variable_publishes_the_trait_method(name: str) 
     assert method.receiver_type_param_arity == 1
     assert method.signature.params[0] == TypeVarType("Self" if name == "shout" else "A")
     assert method.signature.result == TextType()
+
+
+@pytest.mark.parametrize(
+    "recursive_call", ["Marker::f(self, 1, n - 1)", "self.f(1, n - 1)", "self.f::[int](1, n - 1)"]
+)
+def test_nonuniform_generic_recursion_in_a_derived_method_requires_annotation(
+    recursive_call: str,
+) -> None:
+    with pytest.raises(AglTypeError) as raised:
+        resolve_and_check_entry(
+            "trait Marker[A]\n"
+            "def Marker::f[T](self, value: T, n: int) =\n"
+            f"  if n == 0 => 0 else => {recursive_call}\n"
+        )
+
+    assert "return type annotation" in str(raised.value)
+
+
+@pytest.mark.parametrize(("annotation", "argument"), [("", "value"), (" -> int", "1")])
+def test_uniform_or_annotated_generic_recursion_in_a_derived_method_is_accepted(
+    annotation: str, argument: str
+) -> None:
+    checked = resolve_and_check_entry(
+        "trait Marker[A]\n"
+        f"def Marker::f[T](self, value: T, n: int){annotation} =\n"
+        f"  if n == 0 => 0 else => self.f({argument}, n - 1)\n"
+    )
+
+    assert _selection(checked, "f").signature.result == IntType()
 
 
 def test_a_supertrait_method_is_selected_through_a_subtrait_given() -> None:
