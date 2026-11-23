@@ -119,6 +119,7 @@ class _Names:
 
     def __init__(self, text: str, spans: list[Span]) -> None:
         self.starts: dict[str, list[int]] = {}
+        self.operator_words: dict[int, str] = {}
         self.keyword_ends: dict[str, list[int]] = {}
         for start, end, category in spans:
             spelling = text[start:end]
@@ -126,8 +127,10 @@ class _Names:
                 self.starts.setdefault(spelling, []).append(start)
                 if category == Category.MODULE and spelling.endswith("::"):
                     self.starts.setdefault(spelling[:-2], []).append(start)
+            elif category == Category.OPERATOR_WORD:
+                self.operator_words[start] = spelling
             elif category == Category.KEYWORD:
-                self.keyword_ends.setdefault(text[start:end], []).append(end)
+                self.keyword_ends.setdefault(spelling, []).append(end)
         self.occurrences: dict[int, NameOccurrence] = {}
 
     def mark(
@@ -148,13 +151,15 @@ class _Names:
         if start_at is not None:
             start = max(start, start_at)
         end = span.end_offset if before is None else before
-        starts = self.starts.get(name, [])
-        first = bisect_left(starts, start)
-        if first < len(starts) and starts[first] < end:
+        # The grammar accepts operator-colored `not` at the head of a type.
+        if not (isinstance(node, (NameT, AppliedT)) and self.operator_words.get(start) == name):
+            starts = self.starts.get(name, [])
+            first = bisect_left(starts, start)
+            if first == len(starts) or starts[first] >= end:
+                return start
             start = starts[first]
-            self.occurrences[start] = NameOccurrence(start, name, category, node, type_parameter)
-            return start + len(name)
-        return start
+        self.occurrences[start] = NameOccurrence(start, name, category, node, type_parameter)
+        return start + len(name)
 
     def mark_after_keyword(
         self,

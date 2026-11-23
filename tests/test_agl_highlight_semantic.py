@@ -273,6 +273,25 @@ def test_trait_instance_and_constraint_names(highlight_roots: RootSet) -> None:
     assert ("show", Category.FUNCTION) in categories
 
 
+def test_operator_word_is_a_trait_name_only_in_type_positions(highlight_roots: RootSet) -> None:
+    source = (
+        "trait not[A]\n"
+        "trait Child[A] extends not[A]\n"
+        "def keep[A]{not[A]}(x: A) -> A = x\n"
+        "let flag = not[false][0]\n"
+    )
+
+    spans = semantic_spans(source, roots=highlight_roots)
+
+    _partition(source, spans)
+    assert [c for a, b, c in spans if source[a:b] == "not"] == [
+        Category.TYPE,
+        Category.TYPE,
+        Category.TYPE,
+        Category.OPERATOR_WORD,
+    ]
+
+
 def test_qualified_trait_member_named_like_a_builtin_is_a_function(
     highlight_roots: RootSet,
 ) -> None:

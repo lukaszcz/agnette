@@ -125,6 +125,10 @@ instance show-text: Show[text]
 instance def show-bool: Show[bool] = Show(show = fn(x: bool) => "b")
 
 def display[T]{Show[T]}(x: T) -> text = show(x)
+
+trait not[A]
+trait Child[A] extends not[A]
+def keep[A]{not[A]}(x: A) -> A = x
 """
 
 _USE = """\
@@ -219,6 +223,8 @@ def _at(
         ("kit.agl", "instance Show[int]", 9, "kit.agl", "trait Show", 6),
         ("kit.agl", "instance Named[int]", 9, "kit.agl", "trait Named", 6),
         ("kit.agl", "{Show[T]}", 1, "kit.agl", "trait Show", 6),
+        ("kit.agl", "extends not[A]", 8, "kit.agl", "trait not[A]", 6),
+        ("kit.agl", "{not[A]}", 1, "kit.agl", "trait not[A]", 6),
         ("kit.agl", "= show(x)\n", 2, "kit.agl", "show(self) -> text", 0),
         ("use.agl", "Show::tag", 0, "kit.agl", "trait Show", 6),
         ("use.agl", "Show::tag", 6, "kit.agl", "tag(self)", 0),
