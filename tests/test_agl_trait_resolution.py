@@ -111,13 +111,13 @@ def table() -> TypeTable:
     return table
 
 
-def _specialized_hierarchy(levels: int) -> str:
+def _specialized_hierarchy(levels: int, *, leaf: str = "trait T0[A]") -> str:
     return (
         "\n".join(
             f"trait T{i}[A] extends T{i - 1}[array[A]], T{i - 1}[dict[text, A]]"
             for i in range(levels, 0, -1)
         )
-        + "\ntrait T0[A]\n"
+        + f"\n{leaf}\n"
     )
 
 
@@ -188,7 +188,7 @@ class TestGivens:
         source = [
             "trait Base[R, X]",
             "trait Unrelated[A]",
-            "trait T0[A, B] extends Base[array[B], A], Unrelated[A]",
+            "trait T0[A, B] extends Unrelated[A], Base[array[B], A]",
         ]
         for level in range(1, levels + 1):
             source.append(
@@ -214,6 +214,40 @@ class TestGivens:
             (DictType(TextType(), InferenceVarType()), Applicability.NO),
         ):
             assert trait_applicability(base.decl_node_id, receiver, table, givens, ()) is expected
+
+    def test_method_lookup_prunes_incompatible_receiver_specializations(self) -> None:
+        # The CPU budget guards against expanding the wrapping branches before the direct Base.
+        levels = 20
+        table = resolve_and_check_entry(
+            _specialized_hierarchy(levels, leaf="trait T0[A] extends Base[A, text]")
+            + "trait Base[R, X]\n"
+            f"trait Top[A] extends T{levels}[A], Base[A, int]\n"
+            "def Base::pick[X](self, x: X) -> X = x\n"
+            "def forward[A]{Top[A]}(x: A) -> int = x.pick(1)\n"
+        ).type_env.type_table
+        base = _by_name(table, "Base")
+        given = _by_name(table, "Top").handle((DictType(TextType(), IntType()),))
+        givens = givens_of([ConstraintSpec(given)], table)
+        assert (
+            trait_applicability(
+                base.decl_node_id, DictType(InferenceVarType(), IntType()), table, givens, ()
+            )
+            is Applicability.POSSIBLY
+        )
+
+    def test_method_lookup_preserves_shared_receiver_unknowns(self) -> None:
+        table = resolve_and_check_entry(
+            "trait Base[R, X]\n"
+            "trait Via[A, B] extends Base[dict[A, B], int], Base[dict[A, B], text]\n"
+        ).type_env.type_table
+        base = _by_name(table, "Base")
+        given = _by_name(table, "Via").handle((TextType(), IntType()))
+        givens = givens_of([ConstraintSpec(given)], table)
+        unknown = InferenceVarType()
+        assert (
+            trait_applicability(base.decl_node_id, DictType(unknown, unknown), table, givens, ())
+            is Applicability.NO
+        )
 
     def test_irrelevant_specialized_supertraits_are_not_expanded(self) -> None:
         table = TypeTable()

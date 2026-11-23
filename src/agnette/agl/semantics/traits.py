@@ -134,34 +134,56 @@ def _supertraits(
     )
 
 
+type _Requirements = dict[str, set[Type]]
+
+
+def _union_requirements(alternatives: Iterator[_Requirements]) -> _Requirements | None:
+    """Merge fresh alternatives; a parameter unrestricted in any branch stays so."""
+    combined = next(alternatives, None)
+    if combined is None:
+        return None
+    for required in alternatives:
+        for name in combined.keys() - required.keys():
+            del combined[name]
+        for name, values in combined.items():
+            values.update(required[name])
+    return combined
+
+
 def _pull_back_arguments(
     params: tuple[str, ...],
     patterns: tuple[Type, ...],
-    allowed: dict[str, set[Type]],
+    allowed: _Requirements,
     target_params: tuple[str, ...],
-) -> dict[str, set[Type]] | None:
+    *,
+    unknowns: bool,
+) -> _Requirements | None:
     """Project an edge's requirements onto each parameter; absent parameters are unrestricted."""
-    required: dict[str, set[Type]] = {}
+    required: _Requirements = {}
     for name, pattern in zip(target_params, patterns, strict=True):
         if (values := allowed.get(name)) is None:
             continue
-        matches = [
-            match
+        choices = _union_requirements(
+            {param: {typ} for param, typ in match.bindings}
             for value in values
-            if (match := match_type_template(pattern, value, params, require_all_bound=False))
+            if (
+                match := match_type_template(
+                    pattern, value, params, require_all_bound=False, allow_unknown_actual=unknowns
+                )
+            )
             is not None
-        ]
-        if not matches:
+        )
+        if choices is None:
             return None
-        choices: dict[str, set[Type]] = {}
-        for match in matches:
-            for param, typ in match.bindings:
-                choices.setdefault(param, set()).add(typ)
         for param, options in choices.items():
-            intersection = required.get(param, options) & options
-            if not intersection:
-                return None
-            required[param] = intersection
+            if unknowns:
+                # Two different partial types can unify; either alone is a necessary condition.
+                required.setdefault(param, options)
+            else:
+                intersection = required.get(param, options) & options
+                if not intersection:
+                    return None
+                required[param] = intersection
     return required
 
 
@@ -201,50 +223,47 @@ def _supertrait_requirements[R](
     return requirements
 
 
-def _goal_filter(
-    goal: TraitType, definitions: Mapping[DeclId, TraitDef], relevant: set[DeclId]
-) -> Callable[[TraitType], bool]:
-    """Prune concrete paths with per-argument requirements; check correlations at the goal."""
+def _argument_filter(
+    target: DeclId,
+    target_prefix: tuple[Type, ...],
+    definitions: Mapping[DeclId, TraitDef],
+    relevant: set[DeclId] | None = None,
+    *,
+    unknowns: bool = False,
+) -> Callable[[DeclId, Iterable[tuple[str, Type]]], bool]:
+    """Prune paths with per-argument requirements; check correlations at the target."""
 
     def combine(
-        definition: TraitDef, edges: list[tuple[TraitType, dict[str, set[Type]]]]
-    ) -> dict[str, set[Type]] | None:
-        combined: dict[str, set[Type]] | None = None
-        for edge, target in edges:
-            required = _pull_back_arguments(
-                definition.type_params,
-                edge.type_args,
-                target,
-                definitions[edge.decl_id].type_params,
-            )
-            if required is not None:
-                # A parameter unrestricted on either edge remains unrestricted in the union.
-                combined = (
-                    required
-                    if combined is None
-                    else {
-                        name: values | required[name]
-                        for name, values in combined.items()
-                        if name in required
-                    }
+        definition: TraitDef, edges: list[tuple[TraitType, _Requirements]]
+    ) -> _Requirements | None:
+        return _union_requirements(
+            required
+            for edge, allowed in edges
+            if (
+                required := _pull_back_arguments(
+                    definition.type_params,
+                    edge.type_args,
+                    allowed,
+                    definitions[edge.decl_id].type_params,
+                    unknowns=unknowns,
                 )
-        return combined
-
-    at_goal = {
-        name: {arg}
-        for name, arg in zip(definitions[goal.decl_id].type_params, goal.type_args, strict=True)
-    }
-    requirements = _supertrait_requirements(goal.decl_id, at_goal, definitions, relevant, combine)
-
-    def can_reach(application: TraitType) -> bool:
-        if application.decl_id == goal.decl_id:
-            return application.type_args == goal.type_args
-        required = requirements(application.decl_id)
-        return required is not None and all(
-            name not in required or arg in required[name]
-            for name, arg in zip(
-                definitions[application.decl_id].type_params, application.type_args, strict=True
             )
+            is not None
+        )
+
+    at_target = {
+        name: {arg}
+        for name, arg in zip(definitions[target].type_params, target_prefix, strict=False)
+    }
+    requirements = _supertrait_requirements(target, at_target, definitions, relevant, combine)
+
+    def can_reach(decl_id: DeclId, arguments: Iterable[tuple[str, Type]]) -> bool:
+        required = requirements(decl_id)
+        return required is not None and all(
+            name not in required
+            or arg in required[name]
+            or (unknowns and any(types_can_unify(arg, value) for value in required[name]))
+            for name, arg in arguments
         )
 
     return can_reach
@@ -309,7 +328,11 @@ def _closure(
     target_ids = {targets.decl_id} if isinstance(targets, TraitType) else targets
     found: list[Given] = []
     counts: dict[tuple[DeclId, tuple[Type, ...]], int] = {}
-    can_reach = _goal_filter(exact, definitions, relevant) if exact is not None else None
+    can_reach = (
+        _argument_filter(exact.decl_id, exact.type_args, definitions, relevant)
+        if exact is not None
+        else None
+    )
     needed = (
         _argument_dependencies(
             exact.decl_id, tuple(range(len(exact.type_args))), definitions, relevant
@@ -337,7 +360,10 @@ def _closure(
             pending.pop()
             continue
         application, projection = item
-        if can_reach is not None and not can_reach(application):
+        if can_reach is not None and not can_reach(
+            application.decl_id,
+            zip(definitions[application.decl_id].type_params, application.type_args, strict=True),
+        ):
             continue
         # Discarded arguments cannot change which paths provide the exact goal.
         indices = needed(application.decl_id) if needed is not None else None
@@ -592,10 +618,12 @@ class Applicability(enum.Enum):
     DEFINITELY = "definitely"
 
 
-def _given_receivers(target: DeclId, givens: Givens, table: TypeTable) -> Iterator[Type]:
-    """Stream receiver arguments without expanding specializations of unused parameters."""
+def _given_covers_receiver(
+    target: DeclId, receiver: Type, givens: Givens, table: TypeTable, *, unknowns: bool
+) -> bool:
+    """Find a compatible given, expanding only relevant receiver argument specializations."""
     definitions = table.traits_by_id()
-
+    can_reach = _argument_filter(target, (receiver,), definitions, unknowns=unknowns)
     needed = _argument_dependencies(target, (0,), definitions)
     seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
 
@@ -607,12 +635,8 @@ def _given_receivers(target: DeclId, givens: Givens, table: TypeTable) -> Iterat
             if (indices := needed(trait.decl_id)) is not None:
                 yield trait.decl_id, tuple(trait.type_args[i] for i in indices), indices
 
-    def edges(
-        decl_id: DeclId, args: tuple[Type, ...], indices: tuple[int, ...]
-    ) -> Iterator[Receiver]:
-        definition = definitions[decl_id]
-        subst = {definition.type_params[i]: arg for i, arg in zip(indices, args, strict=True)}
-        for edge in definition.supertraits:
+    def edges(decl_id: DeclId, subst: Mapping[str, Type]) -> Iterator[Receiver]:
+        for edge in definitions[decl_id].supertraits:
             if (child := needed(edge.decl_id)) is not None:
                 yield (
                     edge.decl_id,
@@ -631,10 +655,14 @@ def _given_receivers(target: DeclId, givens: Givens, table: TypeTable) -> Iterat
         if key in seen:
             continue
         seen.add(key)
+        params = definitions[decl_id].type_params
+        subst = {params[i]: arg for i, arg in zip(indices, args, strict=True)}
+        if not can_reach(decl_id, subst.items()):
+            continue
         if decl_id == target:
-            yield args[0]
-        else:
-            pending.append(edges(decl_id, args, indices))
+            return True
+        pending.append(edges(decl_id, subst))
+    return False
 
 
 def trait_applicability(
@@ -653,12 +681,6 @@ def trait_applicability(
     inference variables in *receiver*, the trait applies only possibly.
     """
 
-    def given_covers(*, unknowns: bool) -> bool:
-        return any(
-            (types_can_unify(head, receiver) if unknowns else head == receiver)
-            for head in _given_receivers(trait, givens, table)
-        )
-
     definition = table.traits_by_id()[trait]
     if (kind := definition.builtin) is not None:
         result = solve_goal(definition.handle((receiver,)), table, givens)
@@ -668,7 +690,7 @@ def trait_applicability(
             return Applicability.NO
         if _derives(
             receiver, kind, table, _given_oracle(givens, table), allow_inference=True
-        ) or given_covers(unknowns=True):
+        ) or _given_covers_receiver(trait, receiver, givens, table, unknowns=True):
             return Applicability.POSSIBLY
         return Applicability.NO
     for unknowns, applicability in (
@@ -679,7 +701,7 @@ def trait_applicability(
             head_covers_receiver(instance.head, instance.type_params, receiver, unknowns=unknowns)
             for instance in table.instances_of(trait)
             if instance.declaration_key in visible
-        ) or given_covers(unknowns=unknowns):
+        ) or _given_covers_receiver(trait, receiver, givens, table, unknowns=unknowns):
             return applicability
     return Applicability.NO
 

@@ -515,7 +515,7 @@ class TypeTemplate:
 
 @dataclass(frozen=True, slots=True)
 class TypeTemplateMatch:
-    """Exact one-sided match of declared type parameters to a concrete type."""
+    """One-sided type parameter bindings, exact unless used for pruning."""
 
     bindings: tuple[tuple[str, Type], ...]
 
@@ -597,6 +597,7 @@ def match_type_template(
     params: Collection[str],
     *,
     require_all_bound: bool = True,
+    allow_unknown_actual: bool = False,
 ) -> TypeTemplateMatch | None:
     """Match *pattern* one-way against *actual*, binding the type variables named in *params*.
 
@@ -604,13 +605,18 @@ def match_type_template(
     covered; heads are equal only with identical nominal identity. Other type
     variables are constants. A repeated parameter must meet equal types. The
     result is ordered like *params*; with *require_all_bound* every one must be
-    bound, otherwise unbound ones are omitted.
+    bound, otherwise unbound ones are omitted. With *allow_unknown_actual*,
+    skip unknown actual subtrees and retain only the first requirement for each
+    parameter: the result is for pruning, not for solving.
     """
     inferred: dict[str, Type] = {}
 
     def visit(left: Type, right: Type) -> bool:
+        if allow_unknown_actual and isinstance(right, InferenceVarType):
+            return True
         if isinstance(left, TypeVarType) and left.name in params:
-            return inferred.setdefault(left.name, right) == right
+            previous = inferred.setdefault(left.name, right)
+            return allow_unknown_actual or previous == right
         pairs = child_pairs(left, right)
         return pairs is not None and all(visit(a, b) for a, b in pairs)
 
