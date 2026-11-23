@@ -218,6 +218,40 @@ def _goal_filter(
     return can_reach
 
 
+def _argument_dependencies(
+    target: DeclId,
+    indices: tuple[int, ...],
+    definitions: Mapping[DeclId, TraitDef],
+    relevant: Container[DeclId] | None = None,
+) -> Callable[[DeclId], tuple[int, ...] | None]:
+    """Find argument positions that affect the target; ``None`` means unreachable."""
+    required: dict[DeclId, tuple[int, ...] | None] = {target: indices}
+
+    def needed(decl_id: DeclId) -> tuple[int, ...] | None:
+        if decl_id not in required:
+            definition = definitions[decl_id]
+            edges = [
+                (edge, indices)
+                for edge in definition.supertraits
+                if (relevant is None or edge.decl_id in relevant)
+                and (indices := needed(edge.decl_id)) is not None
+            ]
+            used = {
+                name
+                for edge, args in edges
+                for i in args
+                for name in free_type_vars(edge.type_args[i])
+            }
+            required[decl_id] = (
+                tuple(i for i, name in enumerate(definition.type_params) if name in used)
+                if edges
+                else None
+            )
+        return required[decl_id]
+
+    return needed
+
+
 def _closure(
     trait: TraitType,
     entry: int,
@@ -242,13 +276,23 @@ def _closure(
         )
         changed = len(relevant) != before
     can_reach = _goal_filter(exact, definitions, relevant) if exact is not None else None
+    needed = (
+        _argument_dependencies(
+            exact.decl_id, tuple(range(len(exact.type_args))), definitions, relevant
+        )
+        if exact is not None
+        else None
+    )
 
     def visit(application: TraitType, projection: tuple[SuperStep, ...]) -> None:
         if application.decl_id not in relevant:
             return
         if can_reach is not None and (len(found) == 2 or not can_reach(application)):
             return
-        key = application.decl_id, application.type_args
+        # Discarded arguments cannot change which paths provide the exact goal.
+        indices = needed(application.decl_id) if needed is not None else None
+        args = application.type_args
+        key = application.decl_id, args if indices is None else tuple(args[i] for i in indices)
         count = counts.get(key, 0)
         if count == 2:
             return
@@ -482,30 +526,7 @@ def _given_receivers(target: DeclId, givens: Givens, table: TypeTable) -> Iterat
     """Stream receiver arguments without expanding specializations of unused parameters."""
     definitions = table.traits_by_id()
 
-    # None means unreachable; an empty tuple means a receiver independent of the arguments.
-    required: dict[DeclId, tuple[int, ...] | None] = {target: (0,)}
-
-    def needed(decl_id: DeclId) -> tuple[int, ...] | None:
-        if decl_id not in required:
-            definition = definitions[decl_id]
-            edges = [
-                (edge, indices)
-                for edge in definition.supertraits
-                if (indices := needed(edge.decl_id)) is not None
-            ]
-            used = {
-                name
-                for edge, args in edges
-                for i in args
-                for name in free_type_vars(edge.type_args[i])
-            }
-            required[decl_id] = (
-                tuple(i for i, name in enumerate(definition.type_params) if name in used)
-                if edges
-                else None
-            )
-        return required[decl_id]
-
+    needed = _argument_dependencies(target, (0,), definitions)
     seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
 
     def visit(decl_id: DeclId, args: tuple[Type, ...], indices: tuple[int, ...]) -> Iterator[Type]:

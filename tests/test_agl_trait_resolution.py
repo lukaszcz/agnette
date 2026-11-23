@@ -166,9 +166,21 @@ class TestTraitRegistry:
 
 
 class TestGivens:
-    def test_method_lookup_ignores_specializations_that_do_not_affect_the_receiver(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @pytest.fixture
+    def bound_substitutions(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        substitute = trait_semantics.substitute
+        substitutions = 0
+
+        def bounded_substitute(typ: Type, bindings: Mapping[str, Type]) -> Type:
+            nonlocal substitutions
+            substitutions += 1
+            assert substitutions < 1024, "lookup expanded irrelevant specializations"
+            return substitute(typ, bindings)
+
+        monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
+
+    @pytest.mark.usefixtures("bound_substitutions")
+    def test_method_lookup_ignores_specializations_that_do_not_affect_the_receiver(self) -> None:
         levels = 12
         source = [
             "trait Base[R, X]",
@@ -189,16 +201,6 @@ class TestGivens:
             ]
         )
 
-        substitute = trait_semantics.substitute
-        substitutions = 0
-
-        def bounded_substitute(typ: Type, bindings: Mapping[str, Type]) -> Type:
-            nonlocal substitutions
-            substitutions += 1
-            assert substitutions < 1024, "method lookup expanded irrelevant specializations"
-            return substitute(typ, bindings)
-
-        monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
         table = resolve_and_check_entry("\n".join(source) + "\n").type_env.type_table
         base = _by_name(table, "Base")
         given = _by_name(table, f"T{levels}").handle((IntType(), T))
@@ -294,6 +296,41 @@ class TestGivens:
         solution = solve_goal(goal, table, givens)
         assert isinstance(solution, Solved) and solution.given is not None
         assert [step.position for step in solution.given.path] == [2]
+
+    @pytest.mark.usefixtures("bound_substitutions")
+    def test_exact_lookup_ignores_specializations_of_discarded_arguments(self) -> None:
+        table = TypeTable()
+        params = ("A", "B", "C")
+        a, b, c = (TypeVarType(name) for name in params)
+        root = TraitDef("Root", ENTRY_ID, (), next(_NEXT_ID), params[:2])
+        table.register_trait(root)
+        parent = TraitDef(
+            "Middle",
+            ENTRY_ID,
+            (),
+            next(_NEXT_ID),
+            params,
+            supertraits=(root.handle((a, b)), root.handle((b, a))),
+        )
+        table.register_trait(parent)
+        for index in range(12):
+            parent = TraitDef(
+                f"Branch{index}",
+                ENTRY_ID,
+                (),
+                next(_NEXT_ID),
+                params,
+                supertraits=(
+                    parent.handle((a, b, ArrayType(c))),
+                    parent.handle((a, b, DictType(TextType(), c))),
+                ),
+            )
+            table.register_trait(parent)
+
+        # Each argument passes the filter independently, but no path provides both.
+        goal = root.handle((TextType(), IntType()))
+        givens = givens_of([ConstraintSpec(parent.handle((TextType(), TextType(), T)))], table)
+        assert _failure(solve_goal(goal, table, givens)) is GoalFailure.UNSATISFIED
 
     def test_a_supertrait_path_can_drop_arguments(self) -> None:
         table = TypeTable()
