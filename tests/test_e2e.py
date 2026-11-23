@@ -9675,11 +9675,12 @@ class TestWarningLevels:
         self, env: dict[str, str]
     ) -> None:
         root = Path(__file__).resolve().parents[1]
-        # Only a source naming `exec` can hold an exec hole.
+        # Only a source naming `exec` can hold an exec hole. An editor's lock file
+        # (`.#name.agl`, a dangling symlink) is no source.
         sources = sorted(
             path
             for path in root.glob("packages/*/src/**/*.agl")
-            if "exec" in path.read_text(encoding="utf-8")
+            if path.is_file() and "exec" in path.read_text(encoding="utf-8")
         )
         assert {"stdlib", "devel"} <= {part for path in sources for part in path.parts}
 
