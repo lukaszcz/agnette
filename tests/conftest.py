@@ -289,7 +289,10 @@ def isolated_runner_session(
 
 @pytest.fixture
 def no_cyclic_gc() -> Generator[None, None, None]:
-    """Make ownership assertions independent of cyclic collection timing."""
+    """Make ownership assertions independent of cyclic collection timing.
+
+    The garbage a test leaves is young; the boundary collection reclaims it.
+    """
     enabled = gc.isenabled()
     gc.disable()
     try:
@@ -297,7 +300,6 @@ def no_cyclic_gc() -> Generator[None, None, None]:
     finally:
         if enabled:
             gc.enable()
-        gc.collect()
 
 
 @pytest.fixture()
