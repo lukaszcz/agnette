@@ -388,7 +388,7 @@ class LeafPolicy:
 
     The remaining fields drive the culprit search (:meth:`TypeTable.representation_culprit`),
     set only for the properties it serves. ``decide`` — whether a type has the property,
-    under a type-variable oracle. ``var_trait`` — the builtin trait the oracle judges a
+    under builtin givens. ``var_trait`` — the builtin trait the oracle judges a
     type variable by; ``None`` when a type variable never has the property, in which case
     every one is also deferred, at a dict key, to the leaf search. ``names_open_leaves`` —
     whether a trait, bottom or inference-variable leaf is named as a culprit (``False``: not
@@ -400,19 +400,19 @@ class LeafPolicy:
     non_data_bad: bool
     dict_key_ok: Callable[[Type, "TypeTable", frozenset[str]], bool] | None
     exceptions_bad: bool = False
-    decide: Callable[[Type, "TypeTable", "TypeVarSatisfies"], bool] | None = None
+    decide: Callable[[Type, "TypeTable", "BuiltinGiven"], bool] | None = None
     var_trait: BuiltinTrait | None = None
     names_open_leaves: bool = False
 
 
-def _json_convertible(t: Type, table: "TypeTable", _oracle: "TypeVarSatisfies") -> bool:
+def _json_convertible(t: Type, table: "TypeTable", _oracle: "BuiltinGiven") -> bool:
     return is_json_convertible(t, table)
 
 
-def _decodable(t: Type, table: "TypeTable", oracle: "TypeVarSatisfies") -> bool:
+def _decodable(t: Type, table: "TypeTable", oracle: "BuiltinGiven") -> bool:
     """``Decodable`` of *t*, which also demands every type variable it mentions be."""
     return satisfies(t, BuiltinTrait.DECODABLE, table, oracle) and all(
-        oracle(name, BuiltinTrait.DECODABLE) for name in free_type_vars(t)
+        oracle(TypeVarType(name), BuiltinTrait.DECODABLE) for name in free_type_vars(t)
     )
 
 
@@ -427,7 +427,7 @@ def dict_key_is_hashable(
         key,
         BuiltinTrait.HASHABLE,
         table,
-        lambda name, _kind: name in assume_ok,
+        lambda typ, _kind: isinstance(typ, TypeVarType) and typ.name in assume_ok,
     )
 
 
@@ -692,15 +692,13 @@ class TypeDef:
         )
 
 
-#: Whether the type variable of a given name satisfies a structural trait: what
-#: :func:`satisfies` asks of every type-variable leaf. ``None`` in its place
-#: means open-world mode, where a type variable anywhere (along with the bottom
-#: and inference-variable types) counts as satisfied.
-TypeVarSatisfies = Callable[[str, BuiltinTrait], bool]
+#: Whether a builtin goal has an exact given. ``None`` in its place means open-world mode,
+#: where type variables, bottom and inference variables count as satisfied.
+BuiltinGiven = Callable[[Type, BuiltinTrait], bool]
 
 
-def no_type_var_satisfies(name: str, kind: BuiltinTrait) -> bool:
-    """The oracle of a closed world with no givens: no type variable satisfies anything."""
+def no_builtin_given(typ: Type, kind: BuiltinTrait) -> bool:
+    """The oracle of a closed world with no givens."""
     return False
 
 
@@ -2361,7 +2359,7 @@ class TypeTable:
         self,
         handle: RecordType | EnumType | ExceptionType,
         kind: BuiltinTrait,
-        type_var_satisfies: TypeVarSatisfies | None,
+        has_given: BuiltinGiven | None,
         *,
         allow_inference: bool = False,
     ) -> bool:
@@ -2372,34 +2370,24 @@ class TypeTable:
         :meth:`_nominal_satisfies_property` for the shared declaration-flag walk.
         """
         return self._verdict(
-            (kind, type_var_satisfies, allow_inference),
+            (kind, has_given, allow_inference),
             handle,
-            lambda: self._satisfies(handle, kind, type_var_satisfies, allow_inference),
+            lambda: self._satisfies(handle, kind, has_given, allow_inference),
         )
 
     def _satisfies(
         self,
         handle: RecordType | EnumType | ExceptionType,
         kind: BuiltinTrait,
-        type_var_satisfies: TypeVarSatisfies | None,
+        has_given: BuiltinGiven | None,
         allow_inference: bool,
     ) -> bool:
         prop = _trait_data_property(kind)
         result = self._nominal_satisfies_property(
             handle,
             prop,
-            lambda arg: satisfies(
-                arg, kind, self, type_var_satisfies, allow_inference=allow_inference
-            ),
-            (
-                lambda arg: satisfies(
-                    arg,
-                    BuiltinTrait.HASHABLE,
-                    self,
-                    type_var_satisfies,
-                    allow_inference=allow_inference,
-                )
-            )
+            lambda arg: satisfies(arg, kind, self, has_given, allow_inference=allow_inference),
+            (lambda arg: _key_satisfies_hashable(arg, self, has_given, allow_inference))
             if LEAF_POLICIES[prop].dict_key_ok is not None
             else None,
         )
@@ -2509,11 +2497,9 @@ class TypeTable:
         For a policy with ``dict_key_ok`` set, the argument at a KEY parameter position
         (``DeclarationFlags.key_params`` — e.g. ``Box[K]`` with field
         ``d: dict[K, int]``) must ADDITIONALLY satisfy that policy's own
-        ``dict_key_ok`` check directly (by *key_ok* when given, so a caller
-        with type-variable givens can answer for them): a key parameter's own
-        occurrence in the declaration's template never flags it by itself
-        (deferred, like any bare type variable), so this is the only place
-        that check actually happens, at the concrete reference.
+        ``dict_key_ok`` check directly (by *key_ok* when given, to consult local
+        givens). A key parameter is deferred in its declaration's template, so
+        this check happens at the concrete reference.
         """
         policy = LEAF_POLICIES[prop]
         if isinstance(handle, ExceptionType) and policy.exceptions_bad:
@@ -2769,12 +2755,12 @@ class TypeTable:
         self,
         t: Type,
         prop: DataProperty = DataProperty.JSON_CONVERTIBLE,
-        type_var_satisfies: TypeVarSatisfies = no_type_var_satisfies,
+        has_given: BuiltinGiven = no_builtin_given,
     ) -> JsonRepresentationCulprit | None:
         """Return why *t* lacks *prop*, as a structural culprit.
 
         *prop* is ``JSON_CONVERTIBLE`` (:func:`is_json_convertible`) or ``DECODABLE``
-        (:func:`satisfies` under *type_var_satisfies*, which also demands every type variable
+        (:func:`satisfies` under *has_given*, which also demands every type variable
         *t* mentions be ``Decodable``); the search follows *prop*'s :class:`LeafPolicy`.
         ``None`` when *t* has it, or when nothing more specific than "this type does not
         convert" can be said — an unresolved inference variable under JSON, say, whose real
@@ -2789,7 +2775,7 @@ class TypeTable:
         that reaches it. :meth:`json_representation_obstacle` formats the result.
         """
         with self.shared_nominal_verdicts():
-            search = _CulpritSearch(self, prop, type_var_satisfies, t)
+            search = _CulpritSearch(self, prop, has_given, t)
             return None if search.holds(t) else search.culprit(t)
 
     def _decl_id_sort_key(self, decl_id: DeclId) -> tuple[tuple[str, ...], tuple[str, ...], str]:
@@ -3002,9 +2988,7 @@ class _CulpritSearch:
     :class:`LeafPolicy` and the oracle.
     """
 
-    def __init__(
-        self, table: TypeTable, prop: DataProperty, oracle: TypeVarSatisfies, t: Type
-    ) -> None:
+    def __init__(self, table: TypeTable, prop: DataProperty, oracle: BuiltinGiven, t: Type) -> None:
         self.table = table
         self.prop = prop
         self.policy = LEAF_POLICIES[prop]
@@ -3017,7 +3001,7 @@ class _CulpritSearch:
         self.deferred = frozenset(
             name
             for name in self.free
-            if self.policy.var_trait is None or oracle(name, BuiltinTrait.HASHABLE)
+            if self.policy.var_trait is None or oracle(TypeVarType(name), BuiltinTrait.HASHABLE)
         )
         # Every reference is interned: the search hashes and compares only their identities.
         self.pool = _TypePool()
@@ -3025,7 +3009,7 @@ class _CulpritSearch:
 
     def var_ok(self, name: str) -> bool:
         trait = self.policy.var_trait
-        return trait is not None and self.oracle(name, trait)
+        return trait is not None and self.oracle(TypeVarType(name), trait)
 
     def holds(self, t: Type) -> bool:
         return self.decide(t, self.table, self.oracle)
@@ -3046,10 +3030,16 @@ class _CulpritSearch:
                 return False
 
     def key_ok(self, key: Type, deferred: frozenset[str] | None = None) -> bool:
-        """Whether *key* is acceptable at a dict key position, type variables deferred."""
+        """Check a dict key; a *deferred* override probes a template without local givens."""
         check = self.policy.dict_key_ok
-        return check is None or check(
-            key, self.table, self.deferred if deferred is None else deferred
+        return (
+            check is None
+            or (
+                deferred is None
+                and self.policy.var_trait is not None
+                and self.oracle(key, BuiltinTrait.HASHABLE)
+            )
+            or check(key, self.table, self.deferred if deferred is None else deferred)
         )
 
     def structural(self, t: Type, deferred: frozenset[str] | None = None) -> _Found | None:
@@ -3223,11 +3213,19 @@ class _CulpritSearch:
         return None, None
 
 
+def _key_satisfies_hashable(
+    key: Type, table: TypeTable, has_given: BuiltinGiven | None, allow_inference: bool
+) -> bool:
+    return (has_given is not None and has_given(key, BuiltinTrait.HASHABLE)) or satisfies(
+        key, BuiltinTrait.HASHABLE, table, has_given, allow_inference=allow_inference
+    )
+
+
 def satisfies(
     t: Type,
     kind: BuiltinTrait,
     table: TypeTable,
-    type_var_satisfies: TypeVarSatisfies | None,
+    has_given: BuiltinGiven | None,
     *,
     allow_inference: bool = False,
 ) -> bool:
@@ -3239,59 +3237,45 @@ def satisfies(
     :meth:`TypeTable.nominal_satisfies`). The kind's :class:`LeafPolicy` decides the
     rest: ``array`` and ``dict`` recurse into their parts for ``Eq`` and ``Decodable``
     and fail ``Hashable`` outright; a ``dict`` key must also be ``Hashable`` for
-    ``Decodable``; every exception and every opaque record fails ``Decodable``
-    (an opaque record fails ``Eq`` and ``Hashable`` too).
+    ``Decodable`` (an exact given suffices). Every exception and opaque record fails
+    ``Decodable``; opaque records also fail ``Eq`` and ``Hashable``.
     ``unit`` is accepted as a whole ``Decodable`` type only by the goal solver.
 
     A bare type variable, the bottom type, and an unresolved inference
     variable — anywhere, including nested inside an array/dict/nominal
-    argument — satisfy *kind* when ``type_var_satisfies`` is ``None``
+    argument — satisfy *kind* when ``has_given`` is ``None``
     (open-world mode: the bound is deferred to wherever the type is actually
-    instantiated). Otherwise only a type variable does, and only when the
-    oracle says so for its name; every leaf, bare or nested, asks the same
-    oracle (:func:`~agnette.agl.semantics.traits.solve_goal` builds it from
-    the declaration's givens, which include supertraits). ``allow_inference``
+    instantiated). Otherwise a type variable needs an exact given; every type-variable
+    leaf asks the same oracle (:func:`~agnette.agl.semantics.traits.solve_goal` builds
+    it from the declaration's givens, which include supertraits). ``allow_inference``
     provisionally accepts inference variables without recording any Hashable proofs.
     """
     match t:
         case TypeVarType():
-            return type_var_satisfies is None or type_var_satisfies(t.name, kind)
+            return has_given is None or has_given(t, kind)
         case BottomType():
-            return type_var_satisfies is None
+            return has_given is None
         case InferenceVarType():
-            return allow_inference or type_var_satisfies is None
+            return allow_inference or has_given is None
         case FunctionType() | UnitType() | TraitType():
             return False
         case ArrayType():
             return LEAF_POLICIES[_trait_data_property(kind)].recurse_containers and satisfies(
-                t.elem, kind, table, type_var_satisfies, allow_inference=allow_inference
+                t.elem, kind, table, has_given, allow_inference=allow_inference
             )
         case DictType():
             policy = LEAF_POLICIES[_trait_data_property(kind)]
             return (
                 policy.recurse_containers
-                # Every builtin key rule is ``dict_key_is_hashable``; judged here under the givens.
                 and (
                     policy.dict_key_ok is None
-                    or satisfies(
-                        t.key,
-                        BuiltinTrait.HASHABLE,
-                        table,
-                        type_var_satisfies,
-                        allow_inference=allow_inference,
-                    )
+                    or _key_satisfies_hashable(t.key, table, has_given, allow_inference)
                 )
-                and satisfies(
-                    t.key, kind, table, type_var_satisfies, allow_inference=allow_inference
-                )
-                and satisfies(
-                    t.value, kind, table, type_var_satisfies, allow_inference=allow_inference
-                )
+                and satisfies(t.key, kind, table, has_given, allow_inference=allow_inference)
+                and satisfies(t.value, kind, table, has_given, allow_inference=allow_inference)
             )
         case RecordType() | EnumType() | ExceptionType():
-            return table.nominal_satisfies(
-                t, kind, type_var_satisfies, allow_inference=allow_inference
-            )
+            return table.nominal_satisfies(t, kind, has_given, allow_inference=allow_inference)
         case TextType() | JsonType() | BoolType() | IntType() | DecimalType():
             return True
         case _ as unreachable:  # pragma: no cover

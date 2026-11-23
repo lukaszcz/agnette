@@ -117,9 +117,9 @@ from agnette.agl.semantics.traits import (
 )
 from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_MEMBER_TYPE_DEFS,
+    BuiltinGiven,
     TypeDef,
     TypeTable,
-    TypeVarSatisfies,
     comparable_shape,
     create_seeded_type_table,
 )
@@ -185,9 +185,11 @@ def assert_no_inference_placeholder(message: object) -> None:
     assert _INFERENCE_PLACEHOLDER.search(str(message)) is None, message
 
 
-def type_var_bounds(bounds: Mapping[str, frozenset[BuiltinTrait]]) -> TypeVarSatisfies:
+def type_var_bounds(bounds: Mapping[str, frozenset[BuiltinTrait]]) -> BuiltinGiven:
     """A ``satisfies`` oracle: each type variable has the structural traits *bounds* lists."""
-    return lambda name, kind: kind in bounds.get(name, frozenset())
+    return lambda typ, kind: (
+        isinstance(typ, TypeVarType) and kind in bounds.get(typ.name, frozenset())
+    )
 
 
 def builtin_traits_table(*typedefs: TypeDef) -> TypeTable:

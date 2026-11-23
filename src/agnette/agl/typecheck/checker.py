@@ -128,7 +128,7 @@ from agnette.agl.semantics.type_table import (
     is_assignable_in,
     is_extern_keyable,
     json_cast_hint,
-    no_type_var_satisfies,
+    no_builtin_given,
     qualified_decl_name,
     satisfies,
 )
@@ -2059,7 +2059,7 @@ class _Checker:
         if isinstance(typ, TextType):
             return
         self._reject_unbounded_extern_type(typ, span=span, use="a parameter type")
-        if not satisfies(typ, BuiltinTrait.DECODABLE, self._env.type_table, no_type_var_satisfies):
+        if not satisfies(typ, BuiltinTrait.DECODABLE, self._env.type_table, no_builtin_given):
             raise AglTypeError(
                 f"Parameter type '{typ!r}' cannot be decoded from JSON; "
                 "use text or a JSON-serializable data type.",

@@ -37,7 +37,7 @@ from agnette.agl.semantics.type_table import (
     cast_classification,
     create_seeded_type_table,
     is_json_convertible,
-    no_type_var_satisfies,
+    no_builtin_given,
     satisfies,
 )
 from agnette.agl.semantics.types import (
@@ -714,7 +714,7 @@ class TestTraitHandlesAreNotData:
     def test_a_trait_satisfies_no_structural_trait(self, table: TypeTable) -> None:
         goal = _by_name(table, "Base").handle((IntType(),))
 
-        assert not satisfies(goal, BuiltinTrait.EQ, table, no_type_var_satisfies)
+        assert not satisfies(goal, BuiltinTrait.EQ, table, no_builtin_given)
 
     def test_a_trait_is_neither_json_nor_a_cast_target(self, table: TypeTable) -> None:
         goal = _by_name(table, "Base").handle((IntType(),))

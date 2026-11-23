@@ -85,7 +85,7 @@ def _hashability_downgrade(previous: TypeTable, current: TypeTable) -> TypeDef |
     Retained code was compiled against that proof, so it must stay valid.
     """
     from agnette.agl.builtin_traits import BuiltinTrait
-    from agnette.agl.semantics.type_table import no_type_var_satisfies, satisfies
+    from agnette.agl.semantics.type_table import no_builtin_given, satisfies
 
     if not any(
         typedef.kind == "exception" and typedef.decl_node_id not in previous.defs
@@ -94,7 +94,7 @@ def _hashability_downgrade(previous: TypeTable, current: TypeTable) -> TypeDef |
         return None
     for proof in sorted(previous.hashable_proofs, key=repr):
         typedef = previous.defs[proof.decl_id]
-        if not satisfies(proof, BuiltinTrait.HASHABLE, current, no_type_var_satisfies):
+        if not satisfies(proof, BuiltinTrait.HASHABLE, current, no_builtin_given):
             return typedef
     return None
 

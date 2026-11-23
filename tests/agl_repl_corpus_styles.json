@@ -801,6 +801,7 @@
   "tests/agl/programs/traits/builtin_trait_spellings.agl": "76b1a6b6fa1ed548183602bfd9be07f1c6f5cbe6508b6fbc24fdd79708281c8b",
   "tests/agl/programs/traits/declared_unused_traits.agl": "178c097b72d164872025e188493e5202470c3b9a30d36ec1acf50f97e5885737",
   "tests/agl/programs/traits/decodable_agent_targets.agl": "5ca33d8fb944e6ebfba05a53feaf295d0da8a8644b0a4957dd17c15772b520a4",
+  "tests/agl/programs/traits/decodable_composite_dict_key.agl": "c5c9a4c1ec0f000370bf401a47271d89eaf367c3fdf65a9d642168292c62a13d",
   "tests/agl/programs/traits/decodable_evidence_at_creation.agl": "875b8dec94e46145b24b3655228e79ae22eb30353bc36f55c841244b8458e7e6",
   "tests/agl/programs/traits/decodable_evidence_call_order.agl": "31a25b57dc7520d38d047b1b9b06bd4cd93039099a4abf99acf2ddc0187189f5",
   "tests/agl/programs/traits/decodable_evidence_forwarding.agl": "dde34deaf74fdb76306db672c8473c9ae20bc46e7284015fa9da3da31824f3af",

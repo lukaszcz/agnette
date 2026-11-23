@@ -37,15 +37,15 @@ from agnette.agl.semantics.type_table import (
     BadDictKey,
     BadDictKeyField,
     BadKeyArgument,
+    BuiltinGiven,
     DataProperty,
     JsonRepresentationCulprit,
     NonDataField,
     NonDataLeaf,
     TypeDef,
     TypeTable,
-    TypeVarSatisfies,
     create_seeded_type_table,
-    no_type_var_satisfies,
+    no_builtin_given,
     satisfies,
 )
 from agnette.agl.semantics.types import (
@@ -91,20 +91,22 @@ def _bound(table: TypeTable, *variables: TypeVarType) -> list[ConstraintSpec]:
     ]
 
 
-def _holds_decodable(*names: str) -> TypeVarSatisfies:
+def _holds_decodable(*names: str) -> BuiltinGiven:
     """An oracle under which exactly the named type variables are ``Decodable``."""
-    return lambda name, kind: kind is BuiltinTrait.DECODABLE and name in names
+    return lambda typ, kind: (
+        kind is BuiltinTrait.DECODABLE and isinstance(typ, TypeVarType) and typ.name in names
+    )
 
 
 def _wire_obstacle_of(
-    table: TypeTable, typ: Type, oracle: TypeVarSatisfies = no_type_var_satisfies
+    table: TypeTable, typ: Type, oracle: BuiltinGiven = no_builtin_given
 ) -> WireObstacle | None:
     culprit = table.representation_culprit(typ, DataProperty.DECODABLE, oracle)
     return None if culprit is None else WireObstacle.of(culprit)
 
 
 def _decodable_by_structure(
-    typ: Type, table: TypeTable, oracle: TypeVarSatisfies = no_type_var_satisfies
+    typ: Type, table: TypeTable, oracle: BuiltinGiven = no_builtin_given
 ) -> bool:
     return satisfies(typ, BuiltinTrait.DECODABLE, table, oracle)
 
@@ -140,15 +142,15 @@ class TestDecodableSatisfaction:
     def test_a_type_variable_leaf_is_asked_of_the_oracle(self) -> None:
         table = TypeTable()
         assert not _decodable_by_structure(ArrayType(T), table)
-        assert _decodable_by_structure(ArrayType(T), table, lambda name, kind: True)
-        asked: list[tuple[str, BuiltinTrait]] = []
+        assert _decodable_by_structure(ArrayType(T), table, lambda typ, kind: True)
+        asked: list[tuple[Type, BuiltinTrait]] = []
 
-        def oracle(name: str, kind: BuiltinTrait) -> bool:
-            asked.append((name, kind))
+        def oracle(typ: Type, kind: BuiltinTrait) -> bool:
+            asked.append((typ, kind))
             return True
 
-        _decodable_by_structure(DictType(TextType(), ArrayType(U)), table, oracle)
-        assert asked == [("U", BuiltinTrait.DECODABLE)]
+        _decodable_by_structure(ArrayType(U), table, oracle)
+        assert asked == [(U, BuiltinTrait.DECODABLE)]
 
     def test_exceptions_and_opaque_records_have_none(self) -> None:
         zoo = _zoo()
@@ -160,9 +162,9 @@ class TestDecodableSatisfaction:
         table = TypeTable()
         keyed = DictType(T, IntType())
         assert not _decodable_by_structure(
-            keyed, table, lambda name, kind: kind is BuiltinTrait.DECODABLE
+            keyed, table, lambda typ, kind: kind is BuiltinTrait.DECODABLE
         )
-        assert _decodable_by_structure(keyed, table, lambda name, kind: True)
+        assert _decodable_by_structure(keyed, table, lambda typ, kind: True)
 
 
 def _decodable(table: TypeTable, typ: Type, givens: Givens = NO_GIVENS) -> bool:
@@ -431,6 +433,18 @@ class TestDecodingObstacle:
     def test_unit_has_none(self) -> None:
         assert decoding_obstacle(UnitType(), _table(), NO_GIVENS) is None
 
+    def test_hashable_given_does_not_supply_decodable_evidence(self) -> None:
+        zoo = _zoo()
+        key = zoo.types["box"]
+        typ = DictType(key, IntType())
+        given = givens_of(
+            [ConstraintSpec(zoo.table.builtin_trait(BuiltinTrait.HASHABLE, (key,)))], zoo.table
+        )
+        assert not _decodable(zoo.table, typ, given)
+        obstacle = decoding_obstacle(typ, zoo.table, given)
+        assert obstacle is not None
+        assert obstacle.missing == ((BuiltinTrait.DECODABLE, "T"),)
+
     def test_a_phantom_variable_without_a_given_is_named(self) -> None:
         zoo = _zoo()
         obstacle = decoding_obstacle(zoo.types["open_phantom"], zoo.table, NO_GIVENS)
@@ -443,7 +457,7 @@ class TestWireObstacle:
 
     @staticmethod
     def _obstacle(
-        table: TypeTable, typ: Type, oracle: TypeVarSatisfies = no_type_var_satisfies
+        table: TypeTable, typ: Type, oracle: BuiltinGiven = no_builtin_given
     ) -> WireObstacle:
         obstacle = _wire_obstacle_of(table, typ, oracle)
         assert obstacle is not None
@@ -541,7 +555,7 @@ class TestObstaclesOverTheTypeMatrix:
 
     def test_decodable(self) -> None:
         zoo = _zoo()
-        oracles = {"none": no_type_var_satisfies, "dec_t": _holds_decodable("T")}
+        oracles = {"none": no_builtin_given, "dec_t": _holds_decodable("T")}
         actual = {
             key: _summary(_wire_obstacle_of(zoo.table, typ, oracles[givens]))
             for key, (givens, typ) in _matrix(zoo).items()

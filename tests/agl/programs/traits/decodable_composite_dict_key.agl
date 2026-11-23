@@ -1,0 +1,18 @@
+record Key[T]
+  value: T
+
+record Keyed[K]
+  entries: dict[K, int]
+
+def decode[T]{Hashable[Key[T]], Decodable[T]}(source: text, key: Key[T]) -> int =
+  let entries: dict[Key[T], int] = parse(source)
+  entries[key]
+
+def decode-record[T]{Hashable[Key[T]], Decodable[T]}(source: text, key: Key[T]) -> int =
+  let keyed: Keyed[Key[T]] = parse(source)
+  keyed.entries[key]
+
+program def main() -> unit =
+  let key = Key(1)
+  print(decode("{Key(value = 1): 42}", key))
+  print(decode-record("Keyed(entries = {Key(value = 1): 43})", key))

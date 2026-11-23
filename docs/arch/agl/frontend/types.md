@@ -24,7 +24,7 @@ Record, enum, exception, and trait types are handles: identity is the declaratio
 Recursive types make some questions global; `semantics/analyses.py` answers them over the whole table as cached declaration-graph analyses:
 
 - **Inhabitation** — a declaration that can never produce a finite value is rejected. A bounded cache shares immutable results across tables using value snapshots of declaration identities, definitions, and live exception-child topology.
-- **Data properties** — `Eq`, `Hashable`, `Decodable`, JSON convertibility, and extern keyability share one parameterised fixpoint (`LeafPolicy` per property), seeded with the opaque declarations as non-data (extern keyability excepted); `Decodable` also rejects every exception; key-sensitive properties propagate through declarations' key parameters.
+- **Data properties** — `Eq`, `Hashable`, `Decodable`, JSON convertibility, and extern keyability share one parameterised fixpoint (`LeafPolicy` per property), seeded with the opaque declarations as non-data (extern keyability excepted); `Decodable` also rejects every exception. Key-sensitive properties propagate through declarations' key parameters. `Decodable` checks for exact `Hashable` givens before deriving key hashability structurally.
 - **Finite-schema closure** — whether a type admits a finite JSON schema, required wherever a schema is needed (agent and `exec` outputs, fallible casts, parameters, extern signatures). `as json` encode planning consults it ([execution/runtime.md](../execution/runtime.md)).
 
 ## The Typecheck Pass

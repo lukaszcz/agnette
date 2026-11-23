@@ -11,7 +11,8 @@ needs, and :func:`solve_goal` resolves it in the order below:
    the close of their inference region;
 2. a builtin trait is derived from the argument's structure by
    :func:`~agnette.agl.semantics.type_table.satisfies`, reading only the positions that
-   matter to the trait. Every type-variable leaf, bare or nested, is solved by the givens.
+   matter to the trait. The givens solve type-variable leaves and can discharge a
+   dictionary key's ``Hashable`` goal directly.
    ``Decodable`` adds three predicates (:func:`_derives`) around it: a whole
    ``unit`` is accepted, every free type variable must be ``Decodable``, and the schema must
    be finite. A failed ``Decodable`` goal is explained by the checker through
@@ -42,6 +43,7 @@ from typing import cast
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.instances import head_covers_receiver, match_head
 from agnette.agl.semantics.type_table import (
+    BuiltinGiven,
     ConstraintSpec,
     DataProperty,
     DeclId,
@@ -51,7 +53,6 @@ from agnette.agl.semantics.type_table import (
     TraitDef,
     TraitMember,
     TypeTable,
-    TypeVarSatisfies,
     satisfies,
 )
 from agnette.agl.semantics.types import (
@@ -332,11 +333,8 @@ class Unsolved:
 DERIVED = Solved(None)
 
 
-def _type_var_oracle(givens: Givens, table: TypeTable) -> TypeVarSatisfies:
-    """Return the oracle answering whether a type variable has a builtin trait as a given."""
-    return lambda name, kind: bool(
-        _providing(table.builtin_trait(kind, (TypeVarType(name),)), givens, table)
-    )
+def _given_oracle(givens: Givens, table: TypeTable) -> BuiltinGiven:
+    return lambda typ, kind: bool(_providing(table.builtin_trait(kind, (typ,)), givens, table))
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,7 +357,7 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingOb
     """
     if isinstance(typ, UnitType):
         return None
-    oracle = _type_var_oracle(givens, table)
+    oracle = _given_oracle(givens, table)
     message = table.no_finite_schema_message(typ, use="a decoding target")
     if message is not None:
         return DecodingObstacle(message.removesuffix("."))
@@ -373,7 +371,7 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingOb
     name = cast(TypeVarType, wire.leaf).name
     missing: tuple[tuple[BuiltinTrait, str], ...] = ((trait, name),)
     # A key variable must also be decodable, which a constraint on it alone would leave unsolved.
-    if trait is BuiltinTrait.HASHABLE and not oracle(name, BuiltinTrait.DECODABLE):
+    if trait is BuiltinTrait.HASHABLE and not oracle(TypeVarType(name), BuiltinTrait.DECODABLE):
         missing += ((BuiltinTrait.DECODABLE, name),)
     return DecodingObstacle(wire.describe(), missing)
 
@@ -382,11 +380,11 @@ def _derives(
     argument: Type,
     kind: BuiltinTrait,
     table: TypeTable,
-    oracle: TypeVarSatisfies,
+    oracle: BuiltinGiven,
     *,
     allow_inference: bool = False,
 ) -> bool:
-    """Whether *kind* holds of *argument* by its structure alone.
+    """Whether *kind* can be derived from *argument* under the oracle's givens.
 
     ``Decodable`` is :func:`~agnette.agl.semantics.type_table.satisfies` plus the rules that
     are not per-leaf. A bare type variable needs a given so its ``GivenEv`` is recorded.
@@ -400,7 +398,7 @@ def _derives(
     return satisfies(argument, kind, table, oracle, allow_inference=allow_inference) and (
         kind is not BuiltinTrait.DECODABLE
         or (
-            all(oracle(name, kind) for name in free_type_vars(argument))
+            all(oracle(TypeVarType(name), kind) for name in free_type_vars(argument))
             and table.has_finite_schema(argument)
         )
     )
@@ -440,7 +438,7 @@ def solve_goal(
         return Unsolved(GoalFailure.UNKNOWN, goal)
     kind = table.builtin_trait_kind(goal)
     if kind is not None:
-        if _derives(goal.type_args[0], kind, table, _type_var_oracle(givens, table)):
+        if _derives(goal.type_args[0], kind, table, _given_oracle(givens, table)):
             return DERIVED
     matches = _providing(goal, givens, table)
     if matches:
@@ -508,7 +506,7 @@ def trait_applicability(
         if result.failure is not GoalFailure.UNKNOWN:
             return Applicability.NO
         if _derives(
-            receiver, kind, table, _type_var_oracle(givens, table), allow_inference=True
+            receiver, kind, table, _given_oracle(givens, table), allow_inference=True
         ) or any(
             head_covers_receiver(given.trait, (), receiver, unknowns=True)
             for given in _reachable_givens(trait, givens, table)
