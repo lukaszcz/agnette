@@ -608,8 +608,8 @@ The general-purpose user abort. Carries only `message`.
 Rendering (`print`, `render`, interpolation, REPL echo), `as text`, or
 `as json` met a reference cycle, including one closed through a `var` field;
 also raised when an extern companion calls Python `repr()` on a view of a
-cyclic value or when a module binding's initializer reads that binding before
-it is set, directly or indirectly. Carries only `message`. See
+cyclic value or when a module binding's initializer reads or writes that
+binding before it is set, directly or indirectly. Carries only `message`. See
 [Cycles](types.md#cycles) for which operations tolerate a reference cycle.
 
 ## Where exceptions come from

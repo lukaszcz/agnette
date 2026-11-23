@@ -1494,6 +1494,29 @@ class IrInterpreter:
         )
         self._successful_initializers.add(node_id)
 
+    def _initialize_pending_binding(self, sym: SymbolId) -> None:
+        """Run a module binding's initializer on first access before its turn."""
+        pending = self._pending_bindings.get(sym)
+        if pending is None:
+            return
+        module_id, initializer = pending
+        if id(initializer) in self._active_initializers:
+            name = self._program.symbols[sym].public_name or "<internal>"
+            raise AglRaise(
+                _make_exc_value(
+                    "CyclicValueError",
+                    f"Cyclic initializer for {name}",
+                    nominals=self._program.builtin_nominals,
+                )
+            )
+        previous_module, previous_frames = self._current_module, self._frames
+        self._current_module, self._frames = module_id, [self._frames[0]]
+        try:
+            self._eval_and_record_initializer(module_id, initializer)
+        finally:
+            self._current_module = previous_module
+            self._frames = previous_frames
+
     def _eval_initializer(self, node: IrExpr) -> Value:
         match node:
             case IrBind(symbol=sym) if sym in self._seeded_symbols:
@@ -1613,25 +1636,7 @@ class IrInterpreter:
                         (frame[sym] for frame in reversed(self._frames) if sym in frame), None
                     )
                     if slot is None:
-                        # A forward read can reach a binding before the initializer walk.
-                        if (pending_binding := self._pending_bindings.get(sym)) is not None:
-                            module_id, initializer = pending_binding
-                            if id(initializer) in self._active_initializers:
-                                name = self._program.symbols[sym].public_name or "<internal>"
-                                raise AglRaise(
-                                    _make_exc_value(
-                                        "CyclicValueError",
-                                        f"Cyclic initializer for {name}",
-                                        nominals=self._program.builtin_nominals,
-                                    )
-                                )
-                            previous_module, previous_frames = self._current_module, self._frames
-                            self._current_module, self._frames = module_id, [self._frames[0]]
-                            try:
-                                self._eval_and_record_initializer(module_id, initializer)
-                            finally:
-                                self._current_module = previous_module
-                                self._frames = previous_frames
+                        self._initialize_pending_binding(sym)
                         slot = next(frame[sym] for frame in reversed(self._frames) if sym in frame)
                     if isinstance(slot, Cell):
                         return slot.value
@@ -1651,6 +1656,9 @@ class IrInterpreter:
                         # Module vars live in the base frame and are intentionally
                         # not closure captures.
                         var_slot = self._frames[0].get(sym)
+                    if var_slot is None:
+                        self._initialize_pending_binding(sym)
+                        var_slot = self._frames[0][sym]
                     # A simple var-cell store.  An assignment statement yields unit;
                     # the mutation is the side effect.
                     cast(Cell, var_slot).value = self._eval(val_expr)

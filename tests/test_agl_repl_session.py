@@ -1269,6 +1269,24 @@ class TestScopedBindingRetention:
 
         assert not result.ok
 
+    def test_forward_var_write_initializes_the_target_once(self) -> None:
+        session = open_session()
+
+        result = session.eval_entry("let y = f()\nvar x: int = 1\ndef f() -> unit\n  x := 2")
+
+        assert result.ok, result.diagnostics
+        assert session.eval_entry("x").value == IntValue(2)
+
+    def test_var_write_during_its_initializer_reports_a_cycle(self) -> None:
+        session = open_session()
+
+        result = session.eval_entry("var x: int = f()\ndef f() -> int\n  x := 2\n  3")
+
+        assert not result.ok
+        assert result.error is not None
+        assert result.error.type_name == "CyclicValueError"
+        assert not session.eval_entry("x").ok
+
     def test_unannotated_narrow_var_is_accepted_outside_a_static_root_module(self) -> None:
         """The narrow-var annotation requirement is static-root-only."""
         result = open_session().eval_entry("var v = None\nv")
