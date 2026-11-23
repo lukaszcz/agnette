@@ -7834,17 +7834,24 @@ class _Checker:
     def _branch_result(self, actual: Type, expected: Type | None, body: Expr) -> Type:
         """Fold one branch's checked type into the unification input.
 
-        An explicit expectation is what an assignable branch contributes, so
-        unification never sees an incidentally narrower branch type. An expectation with
-        an unsolved variable constrains nothing yet: the branches join first, and the
-        caller then unifies the join with it once.
+        Branches join before constraining an unresolved slot, except when a known
+        enum target lets them widen and constrain its type arguments directly.
         """
         if expected is None:
             return actual
-        if self._inference_region is not None and contains_inference_var(
-            self._active_inference_engine().zonk(expected)
-        ):
-            return actual
+        engine = self._active_inference_engine()
+        expected = engine.zonk(expected)
+        if contains_inference_var(expected):
+            if not isinstance(expected, EnumType):
+                return actual
+            # Solve the enum's arguments without pinning a provisional candidate result.
+            with self._frame_direct_candidate_use(exprs=(body,)):
+                engine.when_solved(
+                    (actual,),
+                    lambda value: self._unify_flexible_boundary(value, expected, body.span),
+                    lambda: None,
+                )
+            return expected
         self._assert_assignable_from(actual, expected, body.span, body)
         return expected
 

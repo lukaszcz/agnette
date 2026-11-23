@@ -933,10 +933,10 @@ type while inferring a mixed expression (`[Pass, Fail(issues = [])]` needs an
 annotation) — and never propagate through containers or type arguments. There
 are no other implicit conversions: in particular an `array` or `dict`, even a
 JSON-shaped one, is never implicitly absorbed into `json`, because an
-implicit conversion never builds a data structure; write `as json`. Without a
-known target slot, all branches of a `case` or `if` must have the same type
-after rule 1; against a slot, each branch is checked against it. Equality
-operands follow [Values and equality](#values-and-equality).
+implicit conversion never builds a data structure; write `as json`.
+Without a known target slot, `case` and `if` branches must have the same type
+after rule 1. An enum slot still allows widening while its type arguments are
+inferred. Equality operands follow [Values and equality](#values-and-equality).
 
 ## Casts and convertibility
 

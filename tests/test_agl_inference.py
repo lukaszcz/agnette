@@ -514,6 +514,31 @@ def test_method_with_inferred_return_uses_receiver_header_type() -> None:
     assert strip_decl_ids(signature.params[0].type) == RecordType("Box", (TypeVarType("E"),))
 
 
+def test_generic_call_widens_branches_to_a_partially_known_enum() -> None:
+    checked = resolve_and_check_inline_entry(
+        "enum Choice[T] = First | Second | Value(value: T)\n"
+        "def extract[T](choice: Choice[T], fallback: T) -> T = fallback\n"
+        "extract(if true => First | else => Second, 0)",
+    )
+
+    result = checked.resolved.program.body.items[-1]
+    assert checked.node_types[result.node_id] == IntType()
+
+
+def test_enum_branch_payload_infers_the_generic_argument_in_an_inferred_return() -> None:
+    checked = resolve_and_check_inline_entry(
+        "enum Choice[T] = Empty | Value(value: T)\n"
+        "def wrap[T](choice: Choice[T]) -> Choice[T] = choice\n"
+        "def choose() =\n"
+        "  let saved = Value(value = 1)\n"
+        "  wrap(if true => saved | else => Empty)\n"
+        "choose()",
+    )
+
+    result = checked.resolved.program.body.items[-1]
+    assert strip_decl_ids(checked.node_types[result.node_id]) == EnumType("Choice", (IntType(),))
+
+
 def test_generic_lambda_widens_a_member_result_before_function_constraint() -> None:
     """A lambda result widens directly before its generic function slot is unified."""
     checked = resolve_and_check_inline_entry(
