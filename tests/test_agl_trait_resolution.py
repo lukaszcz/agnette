@@ -439,6 +439,45 @@ class TestEntailment:
             == ()
         )
 
+    def test_entailment_preserves_entry_order_and_multiple_paths(self, table: TypeTable) -> None:
+        u = TypeVarType("U")
+        constraints = [
+            _spec(table, "Top"),
+            _spec(table, "Base"),
+            _spec(table, "Left"),
+            _spec(table, "Base", u),
+            _spec(table, "Top", u),
+        ]
+
+        assert entailed_entries(constraints, table) == (
+            (1, 0),
+            (1, 0),
+            (2, 0),
+            (1, 2),
+            (3, 4),
+            (3, 4),
+        )
+
+    def test_unrelated_entries_read_supertrait_links_in_linear_work(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        table = TypeTable()
+        constraints = [
+            ConstraintSpec(_declare(table, f"Independent{i}").handle((T,))) for i in range(32)
+        ]
+        reads = 0
+        real = TraitDef.__getattribute__
+
+        def counting(self: TraitDef, name: str) -> object:
+            nonlocal reads
+            reads += name == "supertraits"
+            return real(self, name)
+
+        monkeypatch.setattr(TraitDef, "__getattribute__", counting)
+
+        assert entailed_entries(constraints, table) == ()
+        assert reads <= 2 * len(constraints)
+
 
 class TestGoalResolution:
     def test_a_given_solves_its_own_goal_and_its_supertraits(self, table: TypeTable) -> None:

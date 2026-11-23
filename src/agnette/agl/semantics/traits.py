@@ -36,7 +36,7 @@ through the standard library's declaration.
 from __future__ import annotations
 
 import enum
-from collections.abc import Callable, Container, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -68,7 +68,7 @@ from agnette.agl.semantics.types import (
     substitute,
 )
 from agnette.agl.semantics.wire import WireObstacle
-from agnette.util.graph import is_cycle, sccs
+from agnette.util.graph import is_cycle, reachable_from, sccs
 
 __all__ = [
     "NO_GIVENS",
@@ -270,29 +270,44 @@ def _argument_dependencies(
     return _supertrait_requirements(target, indices, definitions, relevant, combine)
 
 
+def _subtraits_index(
+    roots: Iterable[DeclId], definitions: Mapping[DeclId, TraitDef]
+) -> dict[DeclId, set[DeclId]]:
+    """Index reverse inheritance edges within the roots' supertrait closure."""
+    subtraits: dict[DeclId, set[DeclId]] = {}
+    pending = list(roots)
+    visited: set[DeclId] = set()
+    while pending:
+        decl_id = pending.pop()
+        if decl_id in visited:
+            continue
+        visited.add(decl_id)
+        subtraits.setdefault(decl_id, set())
+        for edge in definitions[decl_id].supertraits:
+            subtraits.setdefault(edge.decl_id, set()).add(decl_id)
+            pending.append(edge.decl_id)
+    return subtraits
+
+
+def _reachable_subtraits(
+    targets: Iterable[DeclId], subtraits: Mapping[DeclId, set[DeclId]]
+) -> set[DeclId]:
+    return set(reachable_from(targets, lambda decl_id: subtraits.get(decl_id, ())))
+
+
 def _closure(
-    trait: TraitType,
-    entry: int,
-    path: tuple[SuperStep, ...],
-    table: TypeTable,
+    given: Given,
+    definitions: Mapping[DeclId, TraitDef],
     targets: set[DeclId] | TraitType,
+    relevant: set[DeclId],
 ) -> tuple[Given, ...]:
     """Return up to two paths per application, targeting declarations or an exact goal."""
+    if given.trait.decl_id not in relevant:
+        return ()
     exact = targets if isinstance(targets, TraitType) else None
     target_ids = {targets.decl_id} if isinstance(targets, TraitType) else targets
     found: list[Given] = []
     counts: dict[tuple[DeclId, tuple[Type, ...]], int] = {}
-    definitions = table.traits_by_id()
-    relevant = set(target_ids)
-    changed = True
-    while changed:
-        before = len(relevant)
-        relevant.update(
-            decl_id
-            for decl_id, definition in definitions.items()
-            if any(super_trait.decl_id in relevant for super_trait in definition.supertraits)
-        )
-        changed = len(relevant) != before
     can_reach = _goal_filter(exact, definitions, relevant) if exact is not None else None
     needed = (
         _argument_dependencies(
@@ -314,7 +329,7 @@ def _closure(
                     (*projection, SuperStep(application.decl_id, index)),
                 )
 
-    pending = [iter(((trait, path),))] if trait.decl_id in relevant else []
+    pending = [iter(((given.trait, given.path),))]
     while pending:
         item = next(pending[-1], None)
         if item is None:
@@ -332,7 +347,7 @@ def _closure(
             continue
         counts[key] = count + 1
         if application.decl_id in target_ids:
-            found.append(Given(application, entry, projection))
+            found.append(Given(application, given.entry, projection))
             if exact is not None and len(found) == 2:
                 break
         pending.append(edges(application, projection))
@@ -349,14 +364,25 @@ def givens_of(constraints: Sequence[ConstraintSpec], table: TypeTable) -> Givens
 def entailed_entries(
     constraints: Sequence[ConstraintSpec], table: TypeTable
 ) -> tuple[tuple[int, int], ...]:
-    """Return ``(entailed, entailing)`` entry pairs: an entry another entails as a supertrait."""
-    pairs = []
-    for entry, constraint in enumerate(constraints):
-        for index, target in enumerate(constraints):
-            if constraint.trait.decl_id != target.trait.decl_id:
-                for _ in _closure(constraint.trait, entry, (), table, target.trait):
-                    pairs.append((index, entry))
-    return tuple(pairs)
+    """Return ``(entailed, entailing)`` supertrait pairs in entailing entry order."""
+    entries: dict[DeclId, list[int]] = {}
+    for index, constraint in enumerate(constraints):
+        entries.setdefault(constraint.trait.decl_id, []).append(index)
+    if len(entries) < 2:
+        return ()
+
+    definitions = table.traits_by_id()
+    subtraits = _subtraits_index(entries, definitions)
+    pairs: list[tuple[int, int]] = []
+    for decl_id, targets in entries.items():
+        relevant = _reachable_subtraits((decl_id,), subtraits)
+        for source in relevant - {decl_id}:
+            for entry in entries.get(source, ()):
+                given = Given(constraints[entry].trait, entry)
+                for index in targets:
+                    for _ in _closure(given, definitions, constraints[index].trait, relevant):
+                        pairs.append((entry, index))
+    return tuple((index, entry) for entry, index in sorted(pairs))
 
 
 class GoalFailure(enum.Enum):
@@ -480,10 +506,11 @@ def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:
 
 def _providing(goal: TraitType, givens: Givens, table: TypeTable) -> tuple[Given, ...]:
     """Return the paths spelling *goal*, up to two per entry."""
+    definitions = table.traits_by_id()
+    subtraits = _subtraits_index((given.trait.decl_id for given in givens.entries), definitions)
+    relevant = _reachable_subtraits((goal.decl_id,), subtraits)
     return tuple(
-        match
-        for given in givens.entries
-        for match in _closure(given.trait, given.entry, given.path, table, goal)
+        match for given in givens.entries for match in _closure(given, definitions, goal, relevant)
     )
 
 
@@ -731,24 +758,10 @@ def inherited_members(trait: TraitDef, table: TypeTable) -> Iterator[tuple[Trait
     applications of one trait (``Base[A]`` and ``Base[array[A]]``) supply distinct members.
     """
     definitions = table.traits_by_id()
-    parents: dict[DeclId, set[DeclId]] = {}
-    reachable = [trait.decl_node_id]
-    visited: set[DeclId] = set()
-    while reachable:
-        decl_id = reachable.pop()
-        if decl_id in visited:
-            continue
-        visited.add(decl_id)
-        for super_trait in definitions[decl_id].supertraits:
-            parents.setdefault(super_trait.decl_id, set()).add(decl_id)
-            reachable.append(super_trait.decl_id)
-    relevant = {decl_id for decl_id in visited if definitions[decl_id].members}
-    pending_ids = list(relevant)
-    while pending_ids:
-        for parent in parents.get(pending_ids.pop(), ()):
-            if parent not in relevant:
-                relevant.add(parent)
-                pending_ids.append(parent)
+    subtraits = _subtraits_index((trait.decl_node_id,), definitions)
+    relevant = _reachable_subtraits(
+        (decl_id for decl_id in subtraits if definitions[decl_id].members), subtraits
+    )
 
     start = trait.generic_handle()
     seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
@@ -775,18 +788,21 @@ def find_trait_member(
     two supertraits supply differently. Like a given, the declaring application must
     be reached along one supertrait path, else the result is ``GoalFailure.AMBIGUOUS``.
     """
-    start = trait.generic_handle()
+    start = Given(trait.generic_handle(), 0)
+    definitions = table.traits_by_id()
+    subtraits = _subtraits_index((trait.decl_node_id,), definitions)
     targets = {
         decl_id
-        for decl_id, definition in table.traits_by_id().items()
-        if any(member.name == name for member in definition.members)
+        for decl_id in subtraits
+        if any(member.name == name for member in definitions[decl_id].members)
     }
-    closure = _closure(start, 0, (), table, targets)
+    closure = _closure(start, definitions, targets, _reachable_subtraits(targets, subtraits))
     if closure:
         given = closure[0]
-        declaring = table.traits_by_id()[given.trait.decl_id]
+        declaring = definitions[given.trait.decl_id]
         member = next(member for member in declaring.members if member.name == name)
-        if len(_providing(given.trait, Givens((Given(start, 0),)), table)) > 1:
+        relevant = _reachable_subtraits((given.trait.decl_id,), subtraits)
+        if len(_closure(start, definitions, given.trait, relevant)) > 1:
             return GoalFailure.AMBIGUOUS
         return given.trait, given.path, member
     return None
