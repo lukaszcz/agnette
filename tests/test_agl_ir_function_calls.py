@@ -104,6 +104,46 @@ def test_only_mutable_operands_are_evaluated_into_temporaries(
     assert isinstance(call.value, IrBlock if needs_temporaries else IrDirectCall)
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        "f(a = 10.pow(1000000), b = 0, c = mark())",
+        "f(a = 10.pow(1000000), c = mark())",
+        "f(c = too-big, a = mark(), b = 0)",
+        "Numbers(a = too-big, c = mark())",
+        "render::[decimal](too-big, pretty = mark() == 0)",
+    ],
+    ids=["all-supplied", "omitted-default", "reordered", "constructor", "builtin"],
+)
+def test_argument_coercion_fails_before_later_written_arguments(call: str) -> None:
+    source = f"""\
+import std/math
+
+var marked = false
+var caught = false
+
+def mark() -> int =
+  marked := true
+  0
+
+def f(a: decimal, b: int = 0, c: decimal = 0.0) -> unit = ()
+
+record Numbers
+  c: int
+  a: decimal
+
+let too-big = 10.pow(1000000)
+try
+  let result = {call}
+  ()
+catch ArithmeticError => caught := true
+()
+"""
+    result = evaluate_ir(source)
+    assert result["caught"] == BoolValue(True)
+    assert result["marked"] == BoolValue(False)
+
+
 def test_return_coercion() -> None:
     """Function with int body but decimal return type — coercion applied."""
     source = "def to-dec(x: int) -> decimal = x\nlet result = to-dec(3)\n()"

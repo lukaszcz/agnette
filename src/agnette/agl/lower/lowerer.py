@@ -125,6 +125,7 @@ from agnette.agl.ir.operations import (
     ContainsKind,
     CopyKind,
     IndexKind,
+    IntToDecimal,
     MutableIndexKind,
     NumericKind,
 )
@@ -3252,22 +3253,18 @@ class _Lowerer:
             return _BuiltinOperands[IrExpr](argument=rest[0] if rest else None)
         return _BuiltinOperands[IrExpr](value=rest[0] if rest else None)
 
-    def _call_subject(self, op: _BuiltinOp, call_node: CompleteCall, ir: IrExpr) -> IrExpr:
-        """Coerce a built-in call's lowered leading argument *ir* to its explicit target.
+    def _builtin_subject_type(self, op: _BuiltinOp, call_node: CompleteCall) -> Type | None:
+        """The checked coercion target for a built-in's leading argument, if any.
 
-        ``copy``/``shallow-copy`` carry that target in the call's own checked
-        result type, and ``print``/``render`` read it from the checker's side
-        table (see :meth:`_explicit_builtin_target_type`), so an explicit
-        widening such as ``copy::[decimal](5)`` takes effect the way any other
-        call site coerces its arguments. Every other built-in's ``::[T]`` names
-        its output contract rather than its argument.
+        ``copy``/``shallow-copy`` carry it in the result type; ``print``/``render``
+        read it from the checker's side table. For other built-ins ``::[T]`` names
+        the output contract rather than the argument.
         """
-        target: Type | None = None
         if op is BuiltinKind.COPY or op is BuiltinKind.SHALLOW_COPY:
-            target = self._node_type(call_node.node_id)
-        elif op is BuiltinKind.PRINT or op is BuiltinKind.RENDER:
-            target = self._explicit_builtin_target_type(call_node)
-        return ir if target is None else self._coerce_lowered(call_node.args[0], ir, target)
+            return self._node_type(call_node.node_id)
+        if op is BuiltinKind.PRINT or op is BuiltinKind.RENDER:
+            return self._explicit_builtin_target_type(call_node)
+        return None
 
     @staticmethod
     def _call_operands(
@@ -3340,14 +3337,10 @@ class _Lowerer:
         written = self._written_arguments(call_node)
         placed = self._call_operands(op, call_node, receiver=receiver, is_session=is_session)
 
-        def build(lowered: Mapping[int, IrExpr]) -> IrExpr:
-            operands = placed.map(lambda expr: lowered[expr.node_id])
-            if placed.value is not None and call_node.args and placed.value is call_node.args[0]:
-                operands = replace(
-                    operands,
-                    value=self._call_subject(op, call_node, lowered[placed.value.node_id]),
-                )
-            return self._lower_builtin_operands(op, operands, node_id=call_node.node_id, span=span)
+        subject = (
+            call_node.args[0] if call_node.args and placed.value is call_node.args[0] else None
+        )
+        target = self._builtin_subject_type(op, call_node)
 
         return self._lower_call_in_written_order(
             span,
@@ -3355,7 +3348,15 @@ class _Lowerer:
             receiver=receiver if dotted else None,
             arguments=written if receiver is None or dotted else (receiver, *written),
             omitted=(None,) if self._reads_ambient_default(op, placed) else (),
-            build=build,
+            lower_operand=lambda expr: self._lower_operand(
+                expr, target if expr is subject else None
+            ),
+            build=lambda lowered: self._lower_builtin_operands(
+                op,
+                placed.map(lambda expr: lowered[expr.node_id]),
+                node_id=call_node.node_id,
+                span=span,
+            ),
         )
 
     @staticmethod
@@ -3363,9 +3364,11 @@ class _Lowerer:
         """The argument expressions of *call_node* in written order."""
         return (*call_node.args, *(named.value for named in call_node.named_args))
 
-    def _lower_operand(self, expr: Expr) -> _CallOperand:
-        """Lower the operand *expr*, ahead of the node that evaluates it."""
-        return _CallOperand(self.lower_expr(expr), self._is_observable(expr))
+    def _lower_operand(self, expr: Expr, expected: Type | None = None) -> _CallOperand:
+        """Lower an operand with its coercion, which can itself be observable."""
+        ir = self.lower_expr(expr) if expected is None else self.lower_coerced(expr, expected)
+        can_fail = isinstance(ir, IrCoerce) and isinstance(ir.operation, IntToDecimal)
+        return _CallOperand(ir, can_fail or self._is_observable(expr))
 
     def _in_written_order(
         self,
@@ -3416,25 +3419,23 @@ class _Lowerer:
         evidence_node: int,
         receiver: Expr | None,
         arguments: Sequence[Expr],
+        lower_operand: Callable[[Expr], _CallOperand],
         build: Callable[[Mapping[int, IrExpr]], IrExpr],
         evidence_position: int | None = None,
         positions: Mapping[int, int] | None = None,
         omitted: Sequence[int | None] = (),
-        lower_operand: Callable[[Expr], _CallOperand] | None = None,
     ) -> IrExpr:
         """Lower a call or make that evaluates its operands as written, left to right.
 
         Written order is the *receiver* of a dot call, the evidence recorded at
         *evidence_node*, then the *arguments*, whatever order the node reads them in. The
-        evidence and each operand are lowered first, by *lower_operand* (``_lower_operand``
-        by default), then ordered by ``_in_written_order``; *build* receives the lowered
-        receiver and arguments by node id, with the evidence lowered for the node's evidence
-        operands. *evidence_position* and *positions* (by node id) are where the node reads
+        evidence and each operand (via *lower_operand*) are lowered before ordering.
+        *build* receives the lowered receiver and arguments by node id, with the evidence
+        available separately. *evidence_position* and *positions* are where the node reads
         the evidence and each operand, and *omitted* the positions of its omitted arguments;
         ``None`` or absent, an unspecified order.
         """
         location = self._loc(span)
-        lower_operand = lower_operand or self._lower_operand
         # Evidence is lowered here, not through ``_evidence_operands``: no caller nests a
         # call that has already lowered evidence for the same node.
         exprs = tuple(expr for expr in (receiver, *arguments) if expr is not None)
@@ -3911,7 +3912,7 @@ class _Lowerer:
             build=lambda lowered: self._lower_direct_call_with_args(
                 declaration=callee_ref.decl_node_id,
                 span=span,
-                arguments=self._bound_arguments(call_node, binding, lowered),
+                arguments=self._bound_arguments(binding, lowered),
                 evidence_node=call_node.node_id,
             ),
         )
@@ -3921,26 +3922,21 @@ class _Lowerer:
         """The offset of *method*'s declared parameters past its receiver parameter, if any."""
         return 0 if method.is_trait_member else 1
 
+    @staticmethod
     def _bound_arguments(
-        self,
-        call_node: CompleteCall,
         binding: Sequence[Expr | None],
         lowered: Mapping[int, IrExpr],
         *,
         shift: int = 0,
     ) -> tuple[IrExpr | UseDefault, ...]:
-        """Place the *lowered* arguments of *call_node* in the checker's *binding*.
+        """Place already-coerced arguments in the checker's binding order.
 
-        The checker bound the call; this never re-binds. Each argument is coerced to its
-        parameter's type; an omitted one is a ``UseDefault`` indexing the callee declaration's
+        Each omitted argument is a ``UseDefault`` indexing the callee declaration's
         parameters, offset by *shift*.
         """
-        param_types = self._checked.argument_bindings.function_param_types[call_node.node_id]
         return tuple(
-            UseDefault(param_index=index + shift)
-            if bound_expr is None
-            else self._coerce_lowered(bound_expr, lowered[bound_expr.node_id], param_type)
-            for index, (param_type, bound_expr) in enumerate(zip(param_types, binding))
+            UseDefault(param_index=index + shift) if expr is None else lowered[expr.node_id]
+            for index, expr in enumerate(binding)
         )
 
     def _lower_bound_call(
@@ -3960,9 +3956,20 @@ class _Lowerer:
         The node reads the evidence and then the slots in order, after the *receiver* of a
         trait member call (*receiver_leads*) or after the evidence for any other method. A
         ``None`` slot is an omitted argument, whose default the callee evaluates last.
-        Written arguments absent from *slots* are left to *build*; see
-        ``_lower_call_in_written_order``.
+        Written arguments absent from *slots* are left to *build*. By default, each supplied
+        argument is coerced to its checked parameter type; constructors supply *lower_operand*.
         """
+        if lower_operand is None:
+            param_types = self._checked.argument_bindings.function_param_types[call_node.node_id]
+            targets = {
+                expr.node_id: typ for expr, typ in zip(slots, param_types) if expr is not None
+            }
+
+            def lower_argument(expr: Expr) -> _CallOperand:
+                return self._lower_operand(expr, targets.get(expr.node_id))
+
+            lower_operand = lower_argument
+
         evidence_count = len(self._checked.evidence.get(evidence_node, ()))
         first = evidence_count + (0 if receiver is None else 1)
         positions = {
@@ -4001,9 +4008,7 @@ class _Lowerer:
             return self._lower_method_call_node(
                 method,
                 lowered[receiver.node_id],
-                self._bound_arguments(
-                    call_node, binding, lowered, shift=self._receiver_shift(method)
-                ),
+                self._bound_arguments(binding, lowered, shift=self._receiver_shift(method)),
                 evidence_node=call_node.callee.node_id,
                 span=span,
             )
@@ -4081,34 +4086,28 @@ class _Lowerer:
             if name in arg_exprs and scheme is not None and self._takes_own_evidence(scheme)
         }
 
+        targets = {expr.node_id: fields[name][0] for name, expr in arg_exprs.items()}
+
         def lower_operand(expr: Expr) -> _CallOperand:
             if expr.node_id not in member_of:
-                return self._lower_operand(expr)
+                return self._lower_operand(expr, targets[expr.node_id])
             scheme = member_of[expr.node_id]
             return _CallOperand(
                 self._lower_polymorphic_member(expr, scheme),
                 self._member_value_is_observable(expr),
             )
 
-        def build(lowered: Mapping[int, IrExpr]) -> IrExpr:
-            arg_slots = {}
-            for name, (field_type, _scheme) in fields.items():
-                if name in arg_exprs:
-                    arg = arg_exprs[name]
-                    ir = lowered[arg.node_id]
-                    arg_slots[name] = (
-                        ir
-                        if arg.node_id in member_of
-                        else self._coerce_lowered(arg, ir, field_type)
-                    )
-            return self._lower_constructor_from_slots(typ, arg_slots, span, node_id)
-
         return self._lower_bound_call(
             call_node,
             [arg_exprs[name] for name in fields if name in arg_exprs],
             span,
             evidence_node=node_id,
-            build=build,
+            build=lambda lowered: self._lower_constructor_from_slots(
+                typ,
+                {name: lowered[expr.node_id] for name, expr in arg_exprs.items()},
+                span,
+                node_id,
+            ),
             lower_operand=lower_operand,
         )
 
