@@ -1796,16 +1796,6 @@ class _Checker:
         """
         if node.is_builtin:
             return
-        # A non-generic def resets the scope to empty (defs never nest, but this stays correct
-        # regardless): the body's annotations see exactly this def's type vars.
-        self._checked_candidate = self._candidate_records.get(node.node_id)
-        try:
-            self._check_funcdef_body_in_scope(node, sig)
-        finally:
-            self._checked_candidate = None
-
-    def _check_funcdef_body_in_scope(self, node: FuncDef, sig: FunctionSignature) -> None:
-        """Check the params' defaults and the body of *node* under *sig*'s type variables."""
         with self._declaration_scope(sig.type_params, sig.constraints):
             self._bind_named_constraints(node.constraints, sig.constraints)
             # Bind params in the env.
@@ -1819,11 +1809,15 @@ class _Checker:
             body = node.body
             if body is None:  # an ``extern def``
                 return
-            # Check body against declared return type.
-            with self._return_context(sig.result):
-                body_type = self._check_boundary_expr(
-                    body, expected=None if node.is_synthetic else sig.result
-                )
+            # Only the body participates in return inference, not parameter defaults.
+            self._checked_candidate = self._candidate_records.get(node.node_id)
+            try:
+                with self._return_context(sig.result):
+                    body_type = self._check_boundary_expr(
+                        body, expected=None if node.is_synthetic else sig.result
+                    )
+            finally:
+                self._checked_candidate = None
             if not node.is_synthetic and not isinstance(body_type, BottomType):
                 self._assert_assignable_from(body_type, sig.result, node.span, body)
 

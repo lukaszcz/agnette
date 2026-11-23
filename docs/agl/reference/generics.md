@@ -483,9 +483,9 @@ def last-of[T](values: array[T], index: int) =
   if index + 1 < values.size() => last-of(values, index + 1) else => values[index]
 ```
 
-A recursive call at a different instantiation — growing `T` to `array[T]`,
-replacing it with a fixed type, or permuting several parameters — is
-polymorphic recursion and requires an explicit result annotation.
+In a function body, a recursive call at a different instantiation — growing,
+fixing, or permuting type arguments — requires an explicit result annotation.
+Parameter defaults are checked after inference and are not subject to this rule.
 
 ## Recursive generic types
 

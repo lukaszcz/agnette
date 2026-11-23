@@ -47,6 +47,11 @@ def test_generic_defaults_through_direct_and_partial_calls(call: str) -> None:
     assert evaluate_ir(source)["result"] == IntValue(9)
 
 
+def test_generic_default_can_call_its_function_at_a_different_type() -> None:
+    source = 'def f[T](x: T, n: int = f::[text]("x", 0)) = n\nlet result = f(1)\n()\n'
+    assert evaluate_ir(source)["result"] == IntValue(0)
+
+
 @pytest.mark.parametrize("call", ["box.read()", "Box::read(box)"])
 def test_method_default_reads_self(call: str) -> None:
     source = (
