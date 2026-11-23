@@ -1702,15 +1702,13 @@ def test_spawn_closes_the_prepared_command_when_popen_itself_fails(
     assert closed == [False]
 
 
-def test_close_still_releases_the_prepared_command_when_stop_process_raises(
+def test_close_releases_resources_without_retrying_a_failed_cleanup_helper(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A ``stop_process`` failure (e.g. a missing cleanup binary) must not leak
-    the prepared sandbox command's temp settings file or tracked artifacts."""
     _install_transparent_sandbox_shims(tmp_path / "shims", monkeypatch)
     home = tmp_path / "home"
     write_sandbox_home(home)
-    RpcStub(tmp_path, monkeypatch)
+    stub = RpcStub(tmp_path, monkeypatch)
 
     closed: list[bool] = []
     original_close = PreparedSandboxCommand.close
@@ -1721,10 +1719,11 @@ def test_close_still_releases_the_prepared_command_when_stop_process_raises(
 
     monkeypatch.setattr(PreparedSandboxCommand, "close", spy_close)
 
-    def raising_stop_process(*args: object, **kwargs: object) -> None:
-        raise FileNotFoundError("systemctl")
+    def missing_helper(cmd: list[str], **kwargs: object) -> None:
+        assert cmd[0] == "systemctl"
+        raise FileNotFoundError(cmd[0])
 
-    monkeypatch.setattr(rpc, "stop_process", raising_stop_process)
+    monkeypatch.setattr(subprocess, "run", missing_helper)
 
     backend = PiRpcSessionBackend.open(
         AgentPi("provider", "model", "high"),
@@ -1736,9 +1735,38 @@ def test_close_still_releases_the_prepared_command_when_stop_process_raises(
         ),
     )
 
+    child = backend._child
+    assert child is not None
+    pid = int(str(stub.wait_for("starts.jsonl")[0]["pid"]))
+    pipes = (child.process.stdin, child.process.stdout, child.process.stderr)
+
     with pytest.raises(FileNotFoundError):
         backend.close()
+    assert_exited(pid)
+    assert all(pipe is not None and pipe.closed for pipe in pipes)
     assert closed == [False]
+
+    backend.close()
+    assert closed == [False]
+
+
+def test_close_retries_after_an_interrupt_before_teardown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = RpcStub(tmp_path, monkeypatch)
+    backend = open_backend()
+    pid = int(str(stub.wait_for("starts.jsonl")[0]["pid"]))
+
+    def interrupt(child: rpc._RpcChild) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rpc, "_terminate", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            backend.close()
+
+    backend.close()
+    assert_exited(pid)
 
 
 def test_release_inherited_closes_only_descriptor_copies_of_the_live_process(

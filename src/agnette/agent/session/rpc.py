@@ -315,12 +315,23 @@ class PiRpcSessionBackend(SandboxFixture):
     def close(self) -> None:
         """Terminate the child process; repeated closes are harmless.
 
-        The child is dropped only once terminated, so a close cut short is retried.
+        Retry only if the process or its pipes remain open after teardown.
         """
         child = self._child
         if child is not None:
-            _terminate(child)
-            self._child = None
+            try:
+                _terminate(child)
+            except BaseException:
+                if (
+                    child.stdin.closed
+                    and child.stdout_stream is None
+                    and child.stderr_stream is None
+                    and child.process.poll() is not None
+                ):
+                    self._child = None
+                raise
+            else:
+                self._child = None
 
     def release_inherited(self) -> None:
         """Close this process's pipe copies of a process that another process owns.
