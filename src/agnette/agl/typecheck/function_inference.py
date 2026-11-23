@@ -1005,6 +1005,19 @@ def first_redundant_entry(
     )
 
 
+def resolve_constraint_entries(
+    env: TypeEnvironment, constraints: Sequence[Constraint], type_vars: frozenset[str]
+) -> tuple[ConstraintSpec, ...]:
+    """Resolve the written entries in order, rejecting duplicate applications."""
+    applications = env.resolve_trait_applications(
+        (constraint.trait for constraint in constraints), type_vars=type_vars
+    )
+    return tuple(
+        ConstraintSpec(application, constraint.name)
+        for application, constraint in zip(applications, constraints, strict=True)
+    )
+
+
 def resolve_constraints(
     env: TypeEnvironment,
     owner: str,
@@ -1017,13 +1030,7 @@ def resolve_constraints(
     Reject duplicate resolved applications and entries entailed by another entry,
     including implicit ones (for instance ``Eq[K]`` beside ``Hashable[K]``).
     """
-    applications = env.resolve_trait_applications(
-        (constraint.trait for constraint in constraints), type_vars=type_vars
-    )
-    declared = tuple(
-        ConstraintSpec(application, constraint.name)
-        for application, constraint in zip(applications, constraints, strict=True)
-    )
+    declared = resolve_constraint_entries(env, constraints, type_vars)
     implicit_traits = {spec.trait for spec in implicit}
     for constraint, spec in zip(constraints, declared, strict=True):
         if spec.trait in implicit_traits:

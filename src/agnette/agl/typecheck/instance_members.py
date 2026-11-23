@@ -23,7 +23,7 @@ from agnette.agl.syntax.nodes import InstanceDef as InstanceBlock
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import TypeExpr
 from agnette.agl.typecheck.env import AglTypeError, FunctionSignature, ParamSpec, TypeEnvironment
-from agnette.agl.typecheck.function_inference import resolve_constraints
+from agnette.agl.typecheck.function_inference import resolve_constraint_entries
 
 __all__ = ["instance_member_signatures"]
 
@@ -106,7 +106,8 @@ def _member_signature(
         **{name: TypeVarType(written) for name, written in zip(own, node.type_params)},
     }
     rigid = frozenset((*instance.type_params, *node.type_params))
-    constraints = resolve_constraints(env, node.name, node.constraints, rigid)
+    # Specialization can make one required entry entail another; match both in order.
+    constraints = resolve_constraint_entries(env, node.constraints, rigid)
     expected = tuple(spec.trait for spec in scheme.constraints[1:])
     if tuple(spec.trait for spec in constraints) != tuple(
         substitute(trait, substitution) for trait in expected

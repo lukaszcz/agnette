@@ -831,6 +831,7 @@
   "tests/agl/programs/traits/instance_resolution_routes.agl": "b93d528647b242c886f327bc20431084bb163952bd0d6bd6a3a018dc66c128b1",
   "tests/agl/programs/traits/instance_resolution_supertraits.agl": "e93eb7efb46e0b4e96b2ecf2fc70139aecf757dc52ade8ef8efa7aaaf2730b6d",
   "tests/agl/programs/traits/instance_restated_closed_constraint.agl": "e366b216bb630732133676b77943f5c45eb85cc072bbcc05a1783d689ee90a6b",
+  "tests/agl/programs/traits/instance_restated_entailed_constraint.agl": "684a43daf7d13836b61a3ca0175fa931cb7793739edf6029263c96900bcaeeb6",
   "tests/agl/programs/traits/instance_supertraits.agl": "77c7980c7e5b70a10f0be7bd612390b5b828d97f2acaba6d85e30ecc2016fbf6",
   "tests/agl/programs/traits/instance_value_references.agl": "37aedb8472f483a789e179a8ddaec75f9dc3f6017ff5b9a7714bbd3718d2d3c1",
   "tests/agl/programs/traits/instances_across_modules.agl": "daa8afed8a29287de95e8eb8768c0e1f360a480cc1c7970c556f8917bf811ea0",

@@ -171,9 +171,9 @@ body in the trait may be left out, and the block itself may then be absent. A me
 the trait does not declare, a duplicate member, and a missing member without a
 default are errors; a member of a supertrait is defined by the supertrait's own
 instance, not here. A polymorphic member restates its own type parameters and
-constraints, equal to the trait's up to renaming of the parameters; a constraint
-the head's arguments close, such as `Show[int]` for `Show[A]` at `A = int`, is
-restated as written.
+constraints in order, after substituting the head's arguments and renaming the
+member's type parameters as needed. An entry is restated even if substitution
+makes it closed or another entry now entails it.
 
 A member body sees the instance's context entries as givens, and its own constraint
 entries as givens of the member.

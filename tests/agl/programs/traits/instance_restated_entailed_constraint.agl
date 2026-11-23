@@ -1,0 +1,9 @@
+trait Op[A, B]
+  def matches{Eq[A], Hashable[B]}(x: A, y: B) -> bool
+
+instance int-op: Op[int, int]
+  def matches{Eq[int], Hashable[int]}(x, y) = x == y
+
+program def main() -> unit =
+  print(int-op.matches(1, 1))
+  print(int-op.matches(1, 2))

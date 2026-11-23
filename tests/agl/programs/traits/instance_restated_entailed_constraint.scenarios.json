@@ -1,0 +1,5 @@
+{
+  "scenarios": [
+    {"name": "entailed_constraint_restated", "expect": {"stdout": "true\nfalse\n"}}
+  ]
+}
