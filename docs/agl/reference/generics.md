@@ -379,7 +379,8 @@ program def main() -> unit =
 ```
 
 The form follows any `::[…]` and applies to a call, a function value or a method.
-The entries take part in inference: an entry of type `Show[int]` fixes the
+Evidence entries are checked against the constraints with any explicit type arguments substituted.
+The entries also take part in inference: an entry of type `Show[int]` fixes the
 parameter it spells to `int`. A builtin trait's entry must be `_`, since its
 evidence is derived. A count other than the callee's, or `::{…}` on a callee with
 no constraints, is a static error. Evidence for a trait with user supertraits

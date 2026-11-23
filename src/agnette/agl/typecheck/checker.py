@@ -5963,6 +5963,29 @@ class _Checker:
         # the caller's variable.
         own_fresh: dict[str, InferenceVarType] = {name: engine.fresh() for name in own_type_params}
         combined: dict[str, Type] = {**substitutions, **own_fresh}
+        # Written type arguments provide the context for checking explicit evidence.
+        if type_args is not None:
+            explicit = (
+                {own_type_params[0]: explicit_target}
+                if explicit_target is not None and len(own_type_params) == 1
+                else self._resolve_explicit_type_args(
+                    owner_name=method.name,
+                    type_params=own_type_params,
+                    type_args=type_args,
+                    span=span,
+                )
+            )
+            for name in own_type_params:
+                engine.unify(
+                    own_fresh[name],
+                    explicit[name],
+                    engine.origin(
+                        span,
+                        role=ConstraintRole.EXPLICIT_INSTANTIATION,
+                        subject=method.name,
+                        type_param=name,
+                    ),
+                )
         declared_signature = method_call_signature(self._env, method)
         self._register_trait_obligation(
             declared_signature.constraints,
@@ -5986,27 +6009,6 @@ class _Checker:
         if method.is_builtin:
             bound = self._live_builtin_signature(bound)
         if type_args is not None:
-            explicit = (
-                {own_type_params[0]: explicit_target}
-                if explicit_target is not None and len(own_type_params) == 1
-                else self._resolve_explicit_type_args(
-                    owner_name=method.name,
-                    type_params=own_type_params,
-                    type_args=type_args,
-                    span=span,
-                )
-            )
-            for name in own_type_params:
-                engine.unify(
-                    own_fresh[name],
-                    explicit[name],
-                    engine.origin(
-                        span,
-                        role=ConstraintRole.EXPLICIT_INSTANTIATION,
-                        subject=method.name,
-                        type_param=name,
-                    ),
-                )
             return engine.zonk(bound)
         if not own_type_params:
             return bound

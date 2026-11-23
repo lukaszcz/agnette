@@ -1,4 +1,4 @@
-"""Explicit evidence in calls and implementations of constrained trait-value members."""
+"""Explicit evidence for dot calls and constrained trait-value members."""
 
 from __future__ import annotations
 
@@ -46,6 +46,22 @@ def test_a_member_value_call_takes_only_the_members_own_entries(
 def test_the_receiver_is_not_an_entry_of_the_member(receiver: str) -> None:
     with pytest.raises(AglTypeError):
         resolve_and_check_entry(_use(receiver, f"{receiver}, sb"))
+
+
+def test_dot_call_type_arguments_contextualize_explicit_evidence() -> None:
+    source = """\
+trait Label[A]
+  def label(x: A) -> int
+
+record Runner
+  offset: int
+
+def Runner::run[T]{Label[T]}(self, x: T) -> int = self.offset + label(x)
+
+let r = Runner(offset = 10)
+print(r.run::[int]::{Label(label = fn(x) => x + 1)}(2))
+"""
+    assert evaluate_ir_output(source) == "13\n"
 
 
 _RUN = """\
