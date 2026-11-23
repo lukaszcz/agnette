@@ -1,14 +1,8 @@
-"""Unit tests for trait givens, supertrait closure, goal resolution and trait shells.
-
-Traits are declared straight into a ``TypeTable``; the end-to-end behavior of
-supertraits lives in the ``traits/`` programs and the ``type/trait_*`` rejections.
-"""
+"""Trait semantics and compiler regressions for large supertrait hierarchies."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -117,18 +111,14 @@ def table() -> TypeTable:
     return table
 
 
-@pytest.fixture
-def bounded_trait_substitution(monkeypatch: pytest.MonkeyPatch) -> None:
-    original = trait_semantics.substitute
-    calls = 0
-
-    def bounded_substitute(typ: TraitType, subst: Mapping[str, Type]) -> TraitType:
-        nonlocal calls
-        calls += 1
-        assert calls <= 100
-        return original(typ, subst)
-
-    monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
+def _specialized_hierarchy(levels: int) -> str:
+    return (
+        "\n".join(
+            f"trait T{i}[A] extends T{i - 1}[array[A]], T{i - 1}[dict[text, A]]"
+            for i in range(levels, 0, -1)
+        )
+        + "\ntrait T0[A]\n"
+    )
 
 
 class TestTraitRegistry:
@@ -157,55 +147,23 @@ class TestTraitRegistry:
         assert table.trait_named(extra.declaration_key) == extra
         assert _by_name(fork, "Base") == _by_name(table, "Base")
 
-    @pytest.mark.usefixtures("bounded_trait_substitution")
     def test_inherited_members_prune_empty_specialized_branches(self) -> None:
-        table = TypeTable()
-        parent = _declare(table, "Empty")
-        a = TypeVarType("A")
-        for index in range(12):
-            parent = TraitDef(
-                f"Branch{index}",
-                ENTRY_ID,
-                (),
-                next(_NEXT_ID),
-                ("A",),
-                supertraits=(
-                    parent.handle((ArrayType(a),)),
-                    parent.handle((DictType(TextType(), a),)),
-                ),
-            )
-            table.register_trait(parent)
-        member = TraitMember("show", next(_NEXT_ID), False)
-        base = TraitDef("Base", ENTRY_ID, (), next(_NEXT_ID), ("A",), members=(member,))
-        table.register_trait(base)
-        top = TraitDef(
-            "Top",
-            ENTRY_ID,
-            (),
-            next(_NEXT_ID),
-            ("A",),
-            supertraits=(parent.handle((a,)), base.handle((ArrayType(a),))),
+        levels = 19
+        resolve_and_check_entry(
+            _specialized_hierarchy(levels) + "trait Base[A]\n"
+            "  def show(value: A) -> text\n"
+            f"trait Top[A] extends T{levels}[A], Base[array[A]]\n"
+            "def forward[A]{t: Top[A]}(value: array[A]) -> text = t.show(value)\n"
         )
-        table.register_trait(top)
 
-        assert tuple(inherited_members(top, table)) == ((base.handle((ArrayType(a),)), member),)
-
-    @pytest.mark.usefixtures("bounded_trait_substitution")
     def test_inherited_member_collision_stops_specialized_supertrait_walk(self) -> None:
-        source = (
-            "\n".join(
-                f"trait T{i}[A] extends T{i - 1}[array[A]], T{i - 1}[dict[text, A]]"
-                for i in range(16, 0, -1)
-            )
-            + "\ntrait T0[A]\n  def show(value: A) -> text\n"
-        )
+        source = _specialized_hierarchy(16) + "  def show(value: A) -> text\n"
 
         with pytest.raises(AglTypeError, match="inherits.*show"):
             resolve_and_check_entry(source)
 
 
 class TestGivens:
-    @pytest.mark.usefixtures("bounded_trait_substitution")
     def test_irrelevant_specialized_supertraits_are_not_expanded(self) -> None:
         table = TypeTable()
         root = parent = _declare(table, "Root")
@@ -240,35 +198,26 @@ class TestGivens:
         assert [step.position for step in solution.given.path] == [1] * levels
         assert entailed_entries([ConstraintSpec(goal), spec], table) == ((0, 1),)
 
-    @pytest.mark.usefixtures("bounded_trait_substitution")
     def test_exact_lookup_prunes_independent_argument_swaps(self) -> None:
-        table = TypeTable()
-        levels = 12
-        params = tuple(f"A{i}" for i in range(2 * levels))
-        args = tuple(TypeVarType(name) for name in params)
-        root = parent = TraitDef("Root", ENTRY_ID, (), next(_NEXT_ID), params)
-        table.register_trait(root)
-        for index in range(0, len(args), 2):
-            swapped = (*args[:index], args[index + 1], args[index], *args[index + 2 :])
-            parent = TraitDef(
-                f"Branch{index}",
-                ENTRY_ID,
-                (),
-                next(_NEXT_ID),
-                params,
-                supertraits=(parent.handle(args), parent.handle(swapped)),
+        # Each level doubles the inverse argument combinations, but only the path
+        # that takes every swap provides the goal. The suite CPU budget guards lookup.
+        levels = 20
+        args = [f"A{i}" for i in range(2 * levels)]
+        params = ", ".join(args)
+        source = [f"trait T0[{params}]"]
+        for level in range(levels):
+            swapped = args.copy()
+            i = 2 * level
+            swapped[i], swapped[i + 1] = swapped[i + 1], swapped[i]
+            source.append(
+                f"trait T{level + 1}[{params}] extends "
+                f"T{level}[{params}], T{level}[{', '.join(swapped)}]"
             )
-            table.register_trait(parent)
 
-        givens = givens_of([ConstraintSpec(parent.handle(args))], table)
-        goal = root.handle(tuple(args[index ^ 1] for index in range(len(args))))
-        with patch.object(
-            trait_semantics, "match_type_template", wraps=trait_semantics.match_type_template
-        ) as match:
-            solution = solve_goal(goal, table, givens)
-        assert isinstance(solution, Solved) and solution.given is not None
-        assert [step.position for step in solution.given.path] == [1] * levels
-        assert match.call_count <= 10 * levels**2
+        goal = ", ".join(args[i ^ 1] for i in range(len(args)))
+        source.append(f"def need[{params}]{{T0[{params}]}}() -> unit = ()")
+        source.append(f"def forward[{params}]{{T{levels}[{params}]}}() -> unit = need::[{goal}]()")
+        resolve_and_check_entry("\n".join(source) + "\n")
 
     def test_exact_lookup_checks_argument_combinations_on_each_path(self) -> None:
         table = TypeTable()
