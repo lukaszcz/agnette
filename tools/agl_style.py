@@ -189,14 +189,16 @@ def _body_at(tokens: Sequence[Token], keyword: int, lines: Sequence[str]) -> Bod
         return None  # `instance def name: Head = value`: no member block
     header = tokens[keyword].line
     assert header is not None
-    rest = tokens[keyword + 1 :]
-    end = next((i for i, tok in enumerate(rest) if tok.type in _INLINE_END_TYPES), None)
-    if end is None or rest[end].type != "_INDENT":
+    end = keyword + 1
+    while end < len(tokens) and tokens[end].type not in _INLINE_END_TYPES:
+        end += 1
+    if end == len(tokens) or tokens[end].type != "_INDENT":
         return None  # a bodyless declaration, or a fragment ending mid-header
-    header_end = rest[end - 1].end_line or header
+    header_end = tokens[end - 1].end_line or header
     depth = 0
     last = None
-    for tok in rest[end:]:
+    for index in range(end, len(tokens)):
+        tok = tokens[index]
         if tok.type == "_INDENT":
             depth += 1
         elif tok.type == "_DEDENT":
