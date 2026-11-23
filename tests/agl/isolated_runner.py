@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TextIO
 
 from tests import _zygote
-from tests._coverage_locks import make_coverage_locks_reentrant
+from tests._coverage_signals import make_coverage_signal_safe
 
 if TYPE_CHECKING:
     import pytest
@@ -417,12 +417,22 @@ def _run_request(scratch: Path) -> None:
     (scratch / "report.json").write_text(json.dumps(report))
 
 
-def _main(scratch: Path) -> None:
-    """Entry point of a cold subprocess."""
+def _start_measurement() -> None:
+    """Measure this process and its forks under active coverage, not the processes it spawns.
+
+    A spawned process (a test's fake agent, say) is outside the gates, and one ended while it
+    saves its data would leave a file coverage cannot combine.
+    """
     import coverage
 
     coverage.process_startup()
-    make_coverage_locks_reentrant()
+    os.environ.pop("COVERAGE_PROCESS_START", None)
+    make_coverage_signal_safe()
+
+
+def _main(scratch: Path) -> None:
+    """Entry point of a cold subprocess."""
+    _start_measurement()
     _run_request(scratch)
 
 
@@ -471,14 +481,11 @@ def _child(request: tuple[str, dict[str, str]], fds: list[int]) -> NoReturn:
     scratch, environment = request
 
     def body() -> int:
-        import coverage
-
         os.setsid()
         os.dup2(fds[0], 2)
         os.close(fds[0])
         _zygote.adopt(environment, REPO_ROOT)
-        coverage.process_startup()
-        make_coverage_locks_reentrant()
+        _start_measurement()
         _run_request(Path(scratch))
         return 0
 

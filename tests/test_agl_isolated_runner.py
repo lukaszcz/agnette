@@ -296,13 +296,13 @@ def test_without_active_coverage_the_subprocess_is_not_measured(
     assert run_callable(_report_environment, tmp_path).value["coverage"] is None
 
 
-def test_active_coverage_routes_subprocess_data_to_its_data_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_active_coverage_measures_the_run_but_not_the_processes_it_spawns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, private_zygote: Path, launch: str
 ) -> None:
-    active = coverage.Coverage(data_file=str(tmp_path / ".active"), config_file=False)
-    monkeypatch.setattr(coverage.Coverage, "current", classmethod(lambda cls: active))
-    assert run_callable(_report_environment, tmp_path).value["coverage"] is not None
-    assert list(tmp_path.glob(".active.*"))
+    """The run's data reaches the data file; a process it spawns starts unmeasured."""
+    assert run_callable(_report_environment, tmp_path).value["coverage"] is None
+    isolated_runner._stop_warm()
+    assert list(private_zygote.parent.glob(".coverage.*"))
 
 
 def test_a_relative_coverage_data_file_is_resolved_against_the_invocation_directory(
