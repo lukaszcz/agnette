@@ -44,9 +44,8 @@ exec[T]{Decodable[T]}(
 ```
 
 `command` is positional-only and every option named-only ([Built-in
-functions](functions.md#built-in-functions)). `T` defaults to `ExecResult`; the
-parsing options `format`, `strict-json`, and `parse-error-retries` apply only to
-a parsed target and are described under [Named parameters](#named-parameters).
+functions](functions.md#built-in-functions)). `T` defaults to `ExecResult`.
+See [Named parameters](#named-parameters) for the parsing options.
 
 - `env` is the complete environment of the shell; it replaces rather than
   merges with the host process environment. The default is the current
@@ -177,9 +176,8 @@ A target that is a `Decodable`-constrained type parameter
 ([Decodable agent targets](generics.md#decodable-agent-targets)) takes the form
 of its instantiation: a call whose parameter is instantiated at `ExecResult` is
 structured, at `unit` it is the unit form, and at any other type it is
-parsed. In the structured and unit forms a non-empty `format` or a true
-`strict-json` raises `RangeError` at the call, after its arguments are evaluated,
-and `parse-error-retries` is ignored (a negative count still raises `RangeError`).
+parsed. [Parsing options](#named-parameters) are checked against the instantiated
+type at runtime.
 
 ### Structured form — target is `ExecResult`
 
@@ -225,8 +223,9 @@ program def main() -> unit =
 
 When context requires `unit` — a non-final bare expression in a block or a
 binding annotated `unit` — a nonzero exit raises `ExecError`, successful
-stdout is discarded, and the call returns `()`. `format`, `strict-json`, and
-`parse-error-retries` are static errors in this form:
+stdout is discarded, and the call returns `()`. For a concrete `unit` target,
+the only accepted [parsing options](#named-parameters) are the literal defaults
+`format = ""` and `strict-json = false`.
 
 ```agl
 program def main() -> unit =
@@ -269,13 +268,20 @@ message names the stream and the byte offset of the first invalid byte
 ## Named parameters
 
 `exec` accepts the same parsing options as `ask`
-([Named parameters](agent-calls.md#named-parameters)), only in the parsed
-form; in the structured and unit forms each is a static error, except that
-passing a literal default (`format = ""`, `strict-json = false`) equals omitting it.
+([Named parameters](agent-calls.md#named-parameters)). With a concrete
+`ExecResult` or `unit` target, specifying any parsing option is a static error
+except for the literal defaults `format = ""` and `strict-json = false`, which
+are equivalent to omitting them.
+
+With a `Decodable`-constrained type parameter, compatibility with the
+instantiated target is checked at runtime after the arguments are evaluated.
+At `ExecResult` or `unit`, a non-empty `format` or a true `strict-json` raises
+`RangeError`. Nonnegative retry counts are ignored; negative counts still raise
+`RangeError`.
 
 - `format` — `text` codec name, `"text"` or `"json"`, matching the target. An
-  expression: a mismatching computed value raises `RangeError` before the
-  command is spawned.
+  unknown literal codec name is a static error; a mismatching computed value
+  raises `RangeError` before the command is spawned.
 - `strict-json` — `bool`; opts the JSON codec into strict parsing. A computed
   `true` on a non-`json` codec raises `RangeError` before the command is
   spawned.
