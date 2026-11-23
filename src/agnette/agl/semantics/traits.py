@@ -56,7 +56,6 @@ from agnette.agl.semantics.type_table import (
 )
 from agnette.agl.semantics.types import (
     EnumType,
-    InferenceVarType,
     RecordType,
     TraitType,
     Type,
@@ -133,46 +132,86 @@ def _supertraits(
     )
 
 
+def _pull_back_arguments(
+    params: tuple[str, ...],
+    patterns: tuple[Type, ...],
+    allowed: dict[str, set[Type]],
+    target_params: tuple[str, ...],
+) -> dict[str, set[Type]] | None:
+    """Project an edge's requirements onto each parameter; absent parameters are unrestricted."""
+    required: dict[str, set[Type]] = {}
+    for name, pattern in zip(target_params, patterns, strict=True):
+        if (values := allowed.get(name)) is None:
+            continue
+        matches = [
+            match
+            for value in values
+            if (match := match_type_template(pattern, value, params, require_all_bound=False))
+            is not None
+        ]
+        if not matches:
+            return None
+        choices: dict[str, set[Type]] = {}
+        for match in matches:
+            for param, typ in match.bindings:
+                choices.setdefault(param, set()).add(typ)
+        for param, options in choices.items():
+            intersection = required.get(param, options) & options
+            if not intersection:
+                return None
+            required[param] = intersection
+    return required
+
+
 def _goal_filter(
     goal: TraitType, definitions: Mapping[DeclId, TraitDef], relevant: set[DeclId]
 ) -> Callable[[TraitType], bool]:
-    """Pull the goal's arguments back through supertrait templates before walking paths."""
-    wildcard = InferenceVarType()
-    memo: dict[DeclId, frozenset[TraitType]] = {goal.decl_id: frozenset((goal,))}
+    """Prune concrete paths with per-argument requirements; check correlations at the goal."""
 
-    def requirements(decl_id: DeclId) -> frozenset[TraitType]:
-        if (cached := memo.get(decl_id)) is not None:
-            return cached
+    memo: dict[DeclId, dict[str, set[Type]] | None] = {
+        goal.decl_id: {
+            name: {arg}
+            for name, arg in zip(definitions[goal.decl_id].type_params, goal.type_args, strict=True)
+        }
+    }
+
+    def requirements(decl_id: DeclId) -> dict[str, set[Type]] | None:
+        if decl_id in memo:
+            return memo[decl_id]
         definition = definitions[decl_id]
-        required: set[TraitType] = set()
+        combined: dict[str, set[Type]] | None = None
         for edge in definition.supertraits:
-            if edge.decl_id not in relevant:
+            if edge.decl_id not in relevant or (target := requirements(edge.decl_id)) is None:
                 continue
-            for target in requirements(edge.decl_id):
-                match = match_type_template(
-                    edge,
-                    target,
-                    definition.type_params,
-                    require_all_bound=False,
-                    wildcard_inference_vars=True,
+            required = _pull_back_arguments(
+                definition.type_params,
+                edge.type_args,
+                target,
+                definitions[edge.decl_id].type_params,
+            )
+            if required is not None:
+                # A parameter unrestricted on either edge remains unrestricted in the union.
+                combined = (
+                    required
+                    if combined is None
+                    else {
+                        name: values | required[name]
+                        for name, values in combined.items()
+                        if name in required
+                    }
                 )
-                if match is not None:
-                    # A parameter not fixed by this edge need not be checked.
-                    bindings = dict(match.bindings)
-                    required.add(
-                        definition.handle(
-                            tuple(bindings.get(name, wildcard) for name in definition.type_params)
-                        )
-                    )
-        result = memo[decl_id] = frozenset(required)
-        return result
+        memo[decl_id] = combined
+        return combined
 
     def can_reach(application: TraitType) -> bool:
         if application.decl_id == goal.decl_id:
             return application.type_args == goal.type_args
-        return any(
-            match_type_template(application, required, (), wildcard_inference_vars=True) is not None
-            for required in requirements(application.decl_id)
+        required = requirements(application.decl_id)
+        return required is not None and all(
+            name not in required or arg in required[name]
+            for name, arg in zip(
+                definitions[application.decl_id].type_params, application.type_args, strict=True
+            )
         )
 
     return can_reach

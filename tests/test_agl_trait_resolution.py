@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -238,6 +239,66 @@ class TestGivens:
         assert isinstance(solution, Solved) and solution.given is not None
         assert [step.position for step in solution.given.path] == [1] * levels
         assert entailed_entries([ConstraintSpec(goal), spec], table) == ((0, 1),)
+
+    @pytest.mark.usefixtures("bounded_trait_substitution")
+    def test_exact_lookup_prunes_independent_argument_swaps(self) -> None:
+        table = TypeTable()
+        levels = 12
+        params = tuple(f"A{i}" for i in range(2 * levels))
+        args = tuple(TypeVarType(name) for name in params)
+        root = parent = TraitDef("Root", ENTRY_ID, (), next(_NEXT_ID), params)
+        table.register_trait(root)
+        for index in range(0, len(args), 2):
+            swapped = (*args[:index], args[index + 1], args[index], *args[index + 2 :])
+            parent = TraitDef(
+                f"Branch{index}",
+                ENTRY_ID,
+                (),
+                next(_NEXT_ID),
+                params,
+                supertraits=(parent.handle(args), parent.handle(swapped)),
+            )
+            table.register_trait(parent)
+
+        givens = givens_of([ConstraintSpec(parent.handle(args))], table)
+        goal = root.handle(tuple(args[index ^ 1] for index in range(len(args))))
+        with patch.object(
+            trait_semantics, "match_type_template", wraps=trait_semantics.match_type_template
+        ) as match:
+            solution = solve_goal(goal, table, givens)
+        assert isinstance(solution, Solved) and solution.given is not None
+        assert [step.position for step in solution.given.path] == [1] * levels
+        assert match.call_count <= 10 * levels**2
+
+    def test_exact_lookup_checks_argument_combinations_on_each_path(self) -> None:
+        table = TypeTable()
+        params = ("A", "B")
+        a, b = (TypeVarType(name) for name in params)
+        root = TraitDef("Root", ENTRY_ID, (), next(_NEXT_ID), params)
+        goal = root.handle((TextType(), IntType()))
+        middle = TraitDef(
+            "Middle",
+            ENTRY_ID,
+            (),
+            next(_NEXT_ID),
+            params,
+            supertraits=(root.handle((a, b)), root.handle((b, a))),
+        )
+        top = TraitDef(
+            "Top",
+            ENTRY_ID,
+            (),
+            next(_NEXT_ID),
+            ("A",),
+            supertraits=(root.handle((a, a)), middle.handle((a, a)), goal),
+        )
+        for definition in (root, middle, top):
+            table.register_trait(definition)
+
+        givens = givens_of([ConstraintSpec(top.handle((TextType(),)))], table)
+        solution = solve_goal(goal, table, givens)
+        assert isinstance(solution, Solved) and solution.given is not None
+        assert [step.position for step in solution.given.path] == [2]
 
     def test_a_supertrait_path_can_drop_arguments(self) -> None:
         table = TypeTable()

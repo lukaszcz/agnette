@@ -1,6 +1,6 @@
 # AgL Type System and Checking
 
-The semantic type model lives in `semantics/` and is consumed by `typecheck/`. Besides scalars, containers, records, enums, and exceptions it has trait applications (`TraitType`, the type of a trait value), unit, function types, a bottom type for divergence, and rigid type variables for generics. Solver inference variables are distinct from source variables and never escape checked output. Trait givens retain declared constraints; `semantics/traits.py` resolves supertrait paths on demand, pruning exact goals by propagating argument requirements backwards. Inherited-member validation streams supertrait applications and stops at a clash.
+The semantic type model lives in `semantics/` and is consumed by `typecheck/`. Besides scalars, containers, records, enums, and exceptions it has trait applications (`TraitType`, the type of a trait value), unit, function types, a bottom type for divergence, and rigid type variables for generics. Solver inference variables are distinct from source variables and never escape checked output. Trait givens retain declared constraints; `semantics/traits.py` resolves supertrait paths on demand, pruning concrete paths with per-argument goal requirements. Inherited-member validation streams supertrait applications and stops at a clash.
 
 ## Nominal Types Are Handles
 
