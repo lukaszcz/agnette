@@ -1292,6 +1292,23 @@ def test_artifact_source_identity_includes_each_object_and_its_position(
     assert store.get("artifact", sources) == "retained"
 
 
+def test_a_store_keeps_the_recent_source_versions_of_each_artifact(tmp_path: Path) -> None:
+    """Compilations alternating between copies of one library each keep their own artifacts."""
+    graph = make_file_graph_from_files(tmp_path, {"entry": "()"}, default_stdlib=False)
+    module = next(iter(graph.modules.values()))
+    count = artifact_cache._VERSIONS + 1
+    versions = [artifact_cache.Sources((replace(module),)) for _ in range(count)]
+    store: artifact_cache._ArtifactStore[int, str] = artifact_cache._ArtifactStore(capacity=1)
+    for index, sources in enumerate(versions):
+        store.put("artifact", sources, index)
+    assert store.get("artifact", versions[1]) == 1
+
+    store.put("artifact", versions[0], 0)
+
+    served = [store.get("artifact", sources) for sources in versions]
+    assert served == [0, 1, None, *range(3, count)]
+
+
 def test_the_image_is_bounded_and_evicts_the_least_recently_used() -> None:
     """Retention is capped, so a long-lived process cannot grow without limit.
 

@@ -38,6 +38,9 @@ if TYPE_CHECKING:
 # this holds several of both at once while staying a fixed, small amount of
 # retained memory.
 _CAPACITY = 1024
+# Source versions kept per module: compilations alternating between copies of
+# one library (a project's and an installed one, say) each keep their own.
+_VERSIONS = 4
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -69,6 +72,9 @@ class _Entry[V]:
 class _ArtifactStore[V, K]:
     """A bounded, least-recently-used store of one pass's artifacts.
 
+    It holds up to *capacity* keys, each with up to :data:`_VERSIONS` source
+    versions, both evicted least recently used first.
+
     A store's memory form and its disk form need not coincide: the ``expected``
     type :func:`_served` validates a restored payload against, and the
     ``disk_form`` :func:`_retain` writes, are the two halves of one contract
@@ -83,22 +89,32 @@ class _ArtifactStore[V, K]:
         # memory: a disk round trip would cost more than it saves.
         self.persist = persist
         self._capacity = capacity
-        self._entries: OrderedDict[K, _Entry[V]] = OrderedDict()
+        # Per key, its versions by source identities. An entry keeps its
+        # sources alive, so no other object can take over their identities.
+        self._entries: OrderedDict[K, OrderedDict[tuple[int, ...], _Entry[V]]] = OrderedDict()
         self._lock = threading.Lock()
 
     def get(self, key: K, sources: Sources) -> V | None:
-        """Return the artifact retained under *key*, if *sources* are unchanged."""
+        """Return the artifact retained under *key* for exactly *sources*."""
         with self._lock:
-            entry = self._entries.get(key)
-            if entry is None or not _same_sources(entry.sources, sources):
+            versions = self._entries.get(key)
+            if versions is None:
                 return None
+            entry = versions.get(sources.identities)
+            if entry is None:
+                return None
+            versions.move_to_end(sources.identities)
             self._entries.move_to_end(key)
             return entry.artifact
 
     def put(self, key: K, sources: Sources, artifact: V) -> None:
         """Retain *artifact* under *key* for as long as *sources* stay identical."""
         with self._lock:
-            self._entries[key] = _Entry(sources, artifact)
+            versions = self._entries.setdefault(key, OrderedDict())
+            versions[sources.identities] = _Entry(sources, artifact)
+            versions.move_to_end(sources.identities)
+            while len(versions) > _VERSIONS:
+                versions.popitem(last=False)
             self._entries.move_to_end(key)
             while len(self._entries) > self._capacity:
                 self._entries.popitem(last=False)
@@ -106,11 +122,6 @@ class _ArtifactStore[V, K]:
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
-
-
-def _same_sources(retained: Sources, current: Sources) -> bool:
-    """Compare object identities; both source sets keep their modules alive."""
-    return retained.identities == current.identities
 
 
 # What one graph's retainable modules were derived from, shared by every pass.
