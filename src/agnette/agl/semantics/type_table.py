@@ -3503,12 +3503,11 @@ def cast_classification(
     # A trait type is a non-data handle: nothing converts to or from it.
     if isinstance(source, TraitType) or isinstance(target, TraitType):
         return CastKind.STATIC_ERROR
-    # A type-parameter target decodes through the parameter's ``Decodable``
-    # evidence (the checker requires the bound): from text, json or unit, or
-    # from the parameter itself. The descriptor's type then chooses the conversion
-    # at runtime, by ``wire_cast`` as for any concrete target.
+    # Assignable sources (bottom or the parameter itself) need no descriptor.
+    # Otherwise text, json or unit decode through the parameter's ``Decodable``
+    # evidence, with ``wire_cast`` choosing the conversion at runtime.
     if isinstance(target, TypeVarType):
-        if source == target:
+        if is_assignable(source, target):
             return CastKind.TOTAL_NOOP
         if decode_source_of(source) is not None:
             return CastKind.FALLIBLE

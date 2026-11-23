@@ -807,6 +807,19 @@ def test_bottom_json_cast_preserves_the_raised_source(source: str) -> None:
     assert raised.fields["message"] == "stop"
 
 
+@pytest.mark.parametrize(("operator", "result_type"), [("as", "T"), ("as?", "Option[T]")])
+def test_bottom_cast_to_type_parameter_preserves_the_raised_source(
+    operator: str, result_type: str
+) -> None:
+    raised = evaluate_ir_raises(
+        f'def fail[T]() -> {result_type} = (raise RangeError(message = "expected")) {operator} T\n'
+        "let result = fail::[int]()\n"
+        "()\n"
+    )
+    assert raised.type_name == "RangeError"
+    assert raised.fields["message"] == "expected"
+
+
 def test_golden_nested_decode_schema_shape() -> None:
     program = _lower('let x = "{\\"k\\": [1, 2]}" as dict[text, array[int]]\n()\n')
     value = _program_bound_value(program, "x")
