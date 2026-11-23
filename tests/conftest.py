@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import atexit
 import gc
 import json
 import os
 import shutil
 import signal
+import sys
 import tempfile
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
@@ -103,8 +105,29 @@ def pytest_configure(config: pytest.Config) -> None:
     xdist_active = getattr(config.option, "dist", "no") != "no"
     if is_xdist_worker or not xdist_active:
         _detach_from_controlling_terminal()
+    if is_xdist_worker:
+        atexit.register(_exit_without_finalization)
     # pytest-cov has its controller before configure; start before xdist launches nodes.
     _coverage_reports.configure(config)
+
+
+def _exit_without_finalization() -> None:
+    """End an xdist worker without deallocating its heap object by object.
+
+    Registered at configure, so every exit handler a test registers runs first; the
+    earlier ones it skips (coverage's, logging's) have nothing left to do, since the
+    worker has already sent its results and saved its coverage. The controller
+    waits for each worker process to exit.
+    """
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Spare the xdist controller pytest's final full collections; it runs no tests."""
+    if not hasattr(config, "workerinput") and getattr(config.option, "dist", "no") != "no":
+        gc.freeze()
 
 
 @pytest.hookimpl(optionalhook=True)
