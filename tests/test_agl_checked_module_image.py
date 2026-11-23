@@ -83,7 +83,9 @@ def Signal::describe(self) -> text =
 def Signal::is-idle(self) -> bool = self is idle
 
 record SignalBox
-  signal: Signal
+  signal: Signal = Signal::idle
+
+def default-box() -> SignalBox = SignalBox()
 
 def unbox-label(box: SignalBox) -> text =
   case box of

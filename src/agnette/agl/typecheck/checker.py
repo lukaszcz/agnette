@@ -7983,16 +7983,9 @@ class _Checker:
     def result(self) -> CheckedModule:
         # Region finalization emits warnings out of source order; report them in it.
         warnings = sorted(self._warnings, key=_source_position)
-        summaries = compute_references(
-            self._resolved,
-            self._method_selections,
-            self._evidence,
-            self._env.type_table,
-            self._slot_resolution,
-            self._module_id,
-        )
-        return CheckedModule(
+        checked = CheckedModule(
             resolved=self._resolved,
+            module_id=self._module_id,
             node_types=self._node_types,
             evidence=self._evidence,
             member_evidence_bases=self._member_evidence_bases,
@@ -8018,8 +8011,13 @@ class _Checker:
             explicit_builtin_targets=self._explicit_builtin_targets,
             constructor_signatures=self._constructor_signatures,
             program_config_targets=self._program_config_targets,
+        )
+        summaries = compute_references(checked)
+        return replace(
+            checked,
             declaration_references=summaries.declarations,
             binding_references=summaries.bindings,
+            field_default_references=summaries.field_defaults,
         )
 
 

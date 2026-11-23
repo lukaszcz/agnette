@@ -28,7 +28,7 @@ from immutables import Map
 if TYPE_CHECKING:
     from agnette.agl.scope.program import ResolvedModule
     from agnette.agl.typecheck.function_inference import FunctionSignatureRecord
-    from agnette.agl.typecheck.references import References
+    from agnette.agl.typecheck.references import FieldDefaultKey, References
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import AglTypeError as AglTypeError
@@ -631,10 +631,9 @@ class CheckedModule(_Record):
         declaration node id (see ``syntax.nodes.static_binding_node_id``). Lets
         a cache hit answer the program-level static-binding pre-pass
         (``typecheck/program.py``) without re-checking the module.
-    ``declaration_references`` / ``binding_references``
-        The module's static reference summaries: each non-builtin ``def`` and
-        each static ``let``/``var`` → the references it makes directly
-        (``typecheck/references.py``).
+    ``declaration_references`` / ``binding_references`` / ``field_default_references``
+        Static reference summaries for functions and instances, static bindings,
+        and field defaults (``typecheck/references.py``).
     ``member_evidence_bases``
         Maps the argument of a trait member with constraints of its own → the
         constraint-block entry its own evidence starts at: the size of the
@@ -673,6 +672,7 @@ class CheckedModule(_Record):
     member_evidence_bases: dict[int, int] = field(default_factory=dict)
     declaration_references: dict[DeclarationKey, References] = field(default_factory=dict)
     binding_references: dict[StaticBindingKey, References] = field(default_factory=dict)
+    field_default_references: dict[FieldDefaultKey, References] = field(default_factory=dict)
     interface: ModuleTypeInterface = _UNMATERIALIZED_INTERFACE
 
     def __post_init__(self) -> None:
@@ -1103,6 +1103,7 @@ class CheckedModuleImage(_Record):
     member_evidence_bases: dict[int, int]
     declaration_references: dict[DeclarationKey, References]
     binding_references: dict[StaticBindingKey, References]
+    field_default_references: dict[FieldDefaultKey, References]
 
     def rehydrate(self, resolved_module: ResolvedModule, env: TypeEnvironment) -> CheckedModule:
         """Reconstruct an equivalent ``CheckedModule`` over a freshly prepared *env*.

@@ -251,6 +251,36 @@ def test_a_parameter_default_reference_makes_its_target_reachable(tmp_path: Path
     assert params == {"lib::p"}
 
 
+@pytest.mark.parametrize(
+    ("construction", "params"),
+    [
+        ("Holder()", {"lib::count"}),
+        ("Holder", {"lib::count"}),
+        ("Holder(tags = [])", set()),
+        ("Envelope::Wrapped()", {"lib::count"}),
+        ("Partial(value = ?)(1)", {"lib::count"}),
+        ('Derived(message = "failed")', {"lib::count"}),
+    ],
+)
+def test_only_used_field_defaults_contribute_their_evidence(
+    tmp_path: Path, construction: str, params: set[str]
+) -> None:
+    checked = _checked(
+        tmp_path,
+        f"import lib::*\nprogram def main() -> unit =\n  let _ = {construction}\n",
+        "@param let count: int = 1\n\n"
+        "trait Base[A]\n  def get(value: A) -> int\n\n"
+        "trait Tag[A] extends Base[A]\n\n"
+        "instance Base[int]\n  def get(value: int) -> int = value + count\n\n"
+        "record Holder\n  tags: array[Tag[int]] = [Tag::[int]]\n  code: int = 0\n\n"
+        "enum Envelope\n  | Wrapped(holder: Holder = Holder())\n\n"
+        "record Partial\n  value: int\n  holder: Holder = Holder()\n\n"
+        "exception Failure extends Exception\n  holder: Holder = Holder()\n\n"
+        "exception Derived extends Failure\n",
+    )
+    assert _reached(checked, "main")[1] == params
+
+
 def test_a_pattern_binder_is_not_a_reference(tmp_path: Path) -> None:
     checked = _checked(
         tmp_path,

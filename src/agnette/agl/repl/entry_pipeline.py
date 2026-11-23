@@ -509,6 +509,7 @@ class EntryPipeline:
             method_selections=entry.method_selections,
             declaration_references=entry.declaration_references,
             binding_references=entry.binding_references,
+            field_default_references=entry.field_default_references,
         )
 
     def _prepare_entry_program(

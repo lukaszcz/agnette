@@ -7,17 +7,18 @@ from collections import deque
 from agnette.agl.ir.static_keys import Reachable, StaticBindingKey
 from agnette.agl.scope.symbols import DeclarationKey
 from agnette.agl.typecheck.program import CheckedProgram
+from agnette.agl.typecheck.references import FieldDefaultKey
 
 
 def reachable_from(checked: CheckedProgram, root: DeclarationKey) -> Reachable:
     """Breadth-first walk of the reference summaries from *root*.
 
-    Follows function bodies and parameter defaults, and the initializers of
-    reached static bindings (``@param``s included).
+    Follows callable bodies, parameter and field defaults, and static initializers.
     """
     functions = {root}
     params: set[StaticBindingKey] = set()
     bindings: set[StaticBindingKey] = set()
+    field_defaults: set[FieldDefaultKey] = set()
     pending = deque([checked.modules[root[0]].declaration_references[root]])
     while pending:
         refs = pending.popleft()
@@ -30,4 +31,10 @@ def reachable_from(checked: CheckedProgram, root: DeclarationKey) -> Reachable:
         for binding in refs.bindings - bindings:
             bindings.add(binding)
             pending.append(checked.modules[binding[0]].binding_references[binding])
+        for key in refs.field_defaults - field_defaults:
+            field_defaults.add(key)
+            module = checked.modules.get(key[0])
+            # Reserved nominals may have host-constant defaults with no source summary.
+            if module is not None and (default := module.field_default_references.get(key)):
+                pending.append(default)
     return Reachable(frozenset(functions), frozenset(params))

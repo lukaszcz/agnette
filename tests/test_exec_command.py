@@ -224,6 +224,25 @@ class TestModuleParameterHostInputs:
 
         assert capsys.readouterr().out == "15\n"
 
+    def test_a_parameter_reached_through_instance_evidence_in_a_field_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        source = tmp_path / "main.agl"
+        source.write_text(
+            "@param let count: int = 1\n\n"
+            "trait Base[A]\n  def get(value: A) -> int\n\n"
+            "trait Tag[A] extends Base[A]\n\n"
+            "instance Base[int]\n  def get(value: int) -> int = value + count\n\n"
+            "record Holder\n  tag: Tag[int] = Tag()\n\n"
+            "program def main() -> unit = print Holder().tag.get(1)\n",
+            encoding="utf-8",
+        )
+        self._context(tmp_path, monkeypatch)
+
+        exec_engine.run(replace(file_args(source), argument_tokens=["--count", "5"]))
+
+        assert capsys.readouterr().out == "6\n"
+
     def test_a_standard_library_parameter_reached_through_a_function_is_a_flag_with_effect(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
