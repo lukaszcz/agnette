@@ -302,9 +302,12 @@ class TestTerminateProcess:
         terminate_process(cast(subprocess.Popen[bytes], fake))
         assert fake._killed
 
-    def test_an_interrupted_wait_kills_the_process_at_once(self) -> None:
+    def test_an_interrupted_wait_kills_and_reaps_the_process(self) -> None:
+        interrupt = KeyboardInterrupt()
+
         class FakeProcess:
             killed = False
+            reaped = False
 
             def poll(self) -> int | None:
                 return None
@@ -313,15 +316,20 @@ class TestTerminateProcess:
                 pass
 
             def wait(self, timeout: float | None = None) -> int:
-                raise KeyboardInterrupt
+                if timeout is not None:
+                    raise interrupt
+                assert self.killed
+                self.reaped = True
+                return -signal.SIGKILL
 
             def kill(self) -> None:
                 self.killed = True
 
         fake = FakeProcess()
-        with pytest.raises(KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt) as raised:
             terminate_process(cast(subprocess.Popen[bytes], fake))
-        assert fake.killed
+        assert raised.value is interrupt
+        assert fake.reaped
 
     def test_handles_process_lookup_error_on_terminate(self) -> None:
         class FakeProcess:

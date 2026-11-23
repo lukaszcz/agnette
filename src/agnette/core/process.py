@@ -42,7 +42,7 @@ def exit_with_output(returncode: int, stdout: str = "", stderr: str = "") -> Non
 def terminate_process(process: subprocess.Popen[bytes]) -> None:
     """Terminate *process*, escalating to SIGKILL if it does not exit promptly.
 
-    An interrupt of the wait SIGKILLs it at once (generator-owned, see :mod:`core.signals`).
+    If the wait is interrupted, SIGKILL and reap the child before propagating the interrupt.
     """
     if process.poll() is not None:
         return
@@ -52,15 +52,18 @@ def terminate_process(process: subprocess.Popen[bytes]) -> None:
     except ProcessLookupError:
         return
 
-    with cleanup_on_failure(process.kill, label="process kill"):
+    with cleanup_on_failure(partial(_kill_and_reap_process, process), label="process kill"):
         try:
             process.wait(timeout=1)
         except subprocess.TimeoutExpired:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                return
-            process.wait()
+            _kill_and_reap_process(process)
+
+
+def _kill_and_reap_process(process: subprocess.Popen[bytes]) -> None:
+    with held_signals():
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        process.wait()
 
 
 def kill_group(pgid: int, number: int = signal.SIGKILL) -> bool:
