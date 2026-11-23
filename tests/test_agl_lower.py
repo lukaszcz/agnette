@@ -2467,11 +2467,11 @@ def f(a: int, b: int) -> int = a + b
     @pytest.mark.parametrize(
         ("statements", "temporaries"),
         [
-            ("let s = Session::default()\nlet r = s.ask::[int](t(), parse-error-retries = 1)", 0),
+            ("let s = Session::default()\nlet r = s.ask::[int](t(), parse-error-retries = 1)", 1),
             (
                 'let a = AgentCommand("w")\n'
                 "let r = ask::[int](t(), agent = a, parse-error-retries = 1)",
-                1,
+                2,
             ),
         ],
         ids=["session-receiver", "agent"],
@@ -3027,14 +3027,7 @@ class TestHostOpLowering:
 
         source = 'let impl = AgentCommand("impl")\nlet r: text = ask("prompt", agent = impl)\n()'
         prog = _lower(source)
-        # The let site's private root captures the IrAsk result.
-        inits = prog.modules[prog.entry_module].initializers
-        ask_binds = [
-            _let_root_capture(n)
-            for n in inits
-            if isinstance(n, (IrSequence, IrBind)) and isinstance(_let_root_capture(n).value, IrAsk)
-        ]
-        assert len(ask_binds) == 1
+        assert len(program_nodes(prog, IrAsk)) == 1
         assert len(prog.type_descriptors) == 1
 
     def test_exec_lowers_to_ir_exec(self) -> None:
@@ -3070,19 +3063,7 @@ class TestHostOpLowering:
             'let req = ask-request::[int]("my prompt", agent = worker)\n()'
         )
         prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        # The let site's private root captures the IrAskRequest result.
-        ask_req_binds = [
-            _let_root_capture(n)
-            for n in inits
-            if isinstance(n, (IrSequence, IrBind))
-            and isinstance(_let_root_capture(n).value, IrAskRequest)
-        ]
-        assert len(ask_req_binds) == 1, (
-            f"Expected exactly 1 IrBind(IrAskRequest), got {len(ask_req_binds)}"
-        )
-        ask_req = ask_req_binds[0].value
-        assert isinstance(ask_req, IrAskRequest)
+        (ask_req,) = program_nodes(prog, IrAskRequest)
         # The request describes the contract its ask would have dispatched, so
         # lowering allocates that contract even though nothing dispatches it.
         assert _descriptor_of(prog, ask_req).label == "int"
@@ -3096,16 +3077,7 @@ class TestHostOpLowering:
             'let req = worker.ask-request("my prompt")\n()'
         )
         prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        requests = [
-            _let_root_capture(n).value
-            for n in inits
-            if isinstance(n, (IrSequence, IrBind))
-            and isinstance(_let_root_capture(n).value, IrAskRequest)
-        ]
-        assert len(requests) == 1, "Expected the method form to lower to an IrAskRequest"
-        request = requests[0]
-        assert isinstance(request, IrAskRequest)
+        (request,) = program_nodes(prog, IrAskRequest)
         assert _descriptor_of(prog, request).label == "text"
 
     def test_text_ask_and_ask_request_share_one_descriptor_entry(self) -> None:
@@ -3118,13 +3090,12 @@ class TestHostOpLowering:
             'let answer: text = ask("question", agent = worker)\n()'
         )
         prog = _lower(source)
-        nodes = [
-            _let_root_capture(n).value if isinstance(n, (IrSequence, IrBind)) else n
-            for n in prog.modules[prog.entry_module].initializers
-        ]
-        calls = [n for n in nodes if isinstance(n, (IrAsk, IrAskRequest))]
-        assert len(calls) == 2
-        assert len({_descriptor_operand_of(call).descriptor_id for call in calls}) == 1
+        (ask,) = program_nodes(prog, IrAsk)
+        (request,) = program_nodes(prog, IrAskRequest)
+        assert (
+            _descriptor_operand_of(ask).descriptor_id
+            == _descriptor_operand_of(request).descriptor_id
+        )
         assert len(prog.type_descriptors) == 1
 
     def test_ask_sandbox_lowers_the_explicit_operand(self) -> None:
@@ -3153,14 +3124,7 @@ class TestHostOpLowering:
         """An agent-routed ask() without 'sandbox' leaves the agent default to the evaluator."""
         source = 'let impl = AgentCommand("impl")\nlet r: text = ask("prompt", agent = impl)\n()'
         prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        (ask_bind,) = [
-            _let_root_capture(n)
-            for n in inits
-            if isinstance(n, (IrSequence, IrBind)) and isinstance(_let_root_capture(n).value, IrAsk)
-        ]
-        ask = ask_bind.value
-        assert isinstance(ask, IrAsk)
+        (ask,) = program_nodes(prog, IrAsk)
         assert ask.sandbox is None
 
     def test_ask_request_sandbox_lowers_the_explicit_operand(self) -> None:
@@ -3191,15 +3155,7 @@ class TestHostOpLowering:
             'let req = ask-request("prompt", agent = worker)\n()'
         )
         prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        (req_bind,) = [
-            _let_root_capture(n)
-            for n in inits
-            if isinstance(n, (IrSequence, IrBind))
-            and isinstance(_let_root_capture(n).value, IrAskRequest)
-        ]
-        req = req_bind.value
-        assert isinstance(req, IrAskRequest)
+        (req,) = program_nodes(prog, IrAskRequest)
         assert req.sandbox is None
 
     def test_session_ask_lowers_with_no_sandbox_operand(self) -> None:
@@ -3208,15 +3164,8 @@ class TestHostOpLowering:
 
         source = 'let s = Session::default()\nlet r: text = s.ask("prompt")\n()'
         prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        session_ask_binds = [
-            _let_root_capture(n)
-            for n in inits
-            if isinstance(n, (IrSequence, IrBind))
-            and isinstance(_let_root_capture(n).value, IrSessionAsk)
-        ]
-        assert len(session_ask_binds) == 1
-        assert not hasattr(session_ask_binds[0].value, "sandbox")
+        (ask,) = program_nodes(prog, IrSessionAsk)
+        assert not hasattr(ask, "sandbox")
 
 
 # ---------------------------------------------------------------------------

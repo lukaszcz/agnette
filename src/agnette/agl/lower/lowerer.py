@@ -712,7 +712,7 @@ class _BuiltinOperands[T]:
 # Literals: expressions whose evaluation has no effect and does not depend on any.
 _LITERALS = (IntLit, DecimalLit, BoolLit, StringLit, NullLit, UnitLit)
 
-# The binders whose loads are immutable and cheap: see ``_Lowerer._is_observable``.
+# The binders whose loads can be unobservable: see ``_Lowerer._is_observable``.
 _IMMUTABLE_BINDER_KINDS = frozenset(
     {
         BinderKind.let_binding,
@@ -982,11 +982,11 @@ class _Lowerer:
     def _is_observable(self, operand: Expr | EvidenceTerm) -> bool:
         """Whether evaluating *operand* can raise or have effects, or depends on any.
 
-        Its position in time among a call's operands then matters. Unobservable are a literal,
-        a load of an immutable binding (``let``, parameter, loop variable, pattern binding or
-        catch binder), a given, and an instance with unobservable construction and context
-        evidence. A ``var`` or field read depends on assignments made by other operands; an
-        explicit entry is as observable as its expression, and a composed descriptor can fail.
+        Its position among a call's operands then matters. Literals, immutable local loads,
+        givens, and instances with unobservable construction and context are unobservable.
+        A module ``let`` load may run a pending initializer. A ``var`` or field read depends
+        on prior assignments, an explicit entry is as observable as its expression, and a
+        composed descriptor can fail.
         """
         if isinstance(operand, (GivenEv, ExplicitEv, DecodableEv, InstanceEv)):
             return any(
@@ -997,7 +997,11 @@ class _Lowerer:
         if not isinstance(operand, VarRef):
             return True
         ref = self._checked.binding_for(operand.node_id)
-        return ref is None or ref.kind not in _IMMUTABLE_BINDER_KINDS
+        return (
+            ref is None
+            or ref.kind not in _IMMUTABLE_BINDER_KINDS
+            or (ref.kind is BinderKind.let_binding and ref.decl_node_id in self._link.decl_to_sym)
+        )
 
     def _evidence_node_is_observable(self, term: EvidenceTerm) -> bool:
         """Whether the evidence node itself is observable, independently of its operands."""

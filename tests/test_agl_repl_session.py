@@ -6499,6 +6499,25 @@ class TestFailureEffects:
         assert use.ok
         assert use.value is not None and _int(use.value) == 30
 
+    def test_forward_let_argument_failure_precedes_later_written_argument(self) -> None:
+        session = open_session()
+        assert session.eval_entry("var marked = false").ok
+
+        failed = session.eval_entry(
+            "let early = read()\n"
+            "let pending: decimal = 1 / 0\n"
+            "def read() -> int = f(b = pending, a = mark())\n"
+            "def f(a: int, b: decimal) -> int = a\n"
+            "def mark() -> int\n"
+            "  marked := true\n"
+            "  0"
+        )
+
+        assert not failed.ok
+        assert failed.error is not None
+        assert failed.error.type_name == "ArithmeticError"
+        assert session.eval_entry("marked").value == BoolValue(False)
+
     @pytest.mark.parametrize(
         ("second_read", "trailing"),
         [
