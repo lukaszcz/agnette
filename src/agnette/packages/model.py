@@ -13,8 +13,7 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME, StoreScope
 from agnette.packages.manifest import (
     DependencySpec,
     PackageManifest,
-    load_installed_manifest,
-    load_manifest,
+    load_manifest_with_bytes,
 )
 from agnette.version import AGM_VERSION
 
@@ -112,14 +111,20 @@ class PackageInfo:
     def live_source(cls, root: Path, *, legacy_aliases: bool = False) -> PackageInfo:
         """Load the live source package at *root*, its command table still incomplete.
 
-        The single way to build a package from a manifest loaded with
-        ``commands_complete=False``, so the flag always matches the manifest.
-        ``legacy_aliases`` reads a manifest installed by an older AgM
-        (:func:`~agnette.packages.manifest.load_installed_manifest`).
+        ``legacy_aliases`` accepts aliases from older AgM versions.
         """
-        load = load_installed_manifest if legacy_aliases else load_manifest
-        manifest = load(root / "package.toml", commands_complete=False)
-        return cls(root, manifest, commands_complete=False)
+        package, _ = cls.live_source_with_manifest_bytes(root, legacy_aliases=legacy_aliases)
+        return package
+
+    @classmethod
+    def live_source_with_manifest_bytes(
+        cls, root: Path, *, legacy_aliases: bool = False
+    ) -> tuple[PackageInfo, bytes]:
+        """Load live source and retain the original manifest bytes for hashing."""
+        manifest, content = load_manifest_with_bytes(
+            root / "package.toml", commands_complete=False, allow_legacy_dev_aliases=legacy_aliases
+        )
+        return cls(root, manifest, commands_complete=False), content
 
     @property
     def module_root(self) -> Path:

@@ -921,12 +921,19 @@ def test_install_accepts_shipped_standard_library_from_wheel_layout(
 ) -> None:
     locator = tmp_path / "site-packages" / "agnette" / "stdlib_locator.py"
     source = locator.parent / "stdlib"
-    shutil.copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", source)
+    shutil.copytree(_stdlib_source(), source)
     monkeypatch.setattr(stdlib_locator, "__file__", str(locator))
+    manifest = source / "package.toml"
+    content = manifest.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
+    manifest.write_bytes(content)
+    home = tmp_path / "home"
 
-    installed = install_directory(source, home=tmp_path / "home", env={})
+    installed = install_directory(source, home=home, env={})
 
     assert installed.manifest.name == "std"
+    store = global_store(home=home, env={})
+    digest = store.source_manifest_digest_path("std", installed.manifest.version)
+    assert digest.read_text(encoding="utf-8") == hashlib.sha256(content).hexdigest()
 
 
 def test_install_refuses_a_standard_library_at_an_arbitrary_version(tmp_path: Path) -> None:

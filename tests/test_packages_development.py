@@ -12,6 +12,7 @@ from agnette.packages.development import (
     containing_development_package,
     discover_development_packages,
 )
+from agnette.packages.model import PackageInfo
 from agnette.packages.store import global_store
 
 
@@ -69,6 +70,22 @@ import {module}
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
+
+
+def test_live_source_preserves_manifest_bytes_without_completing_commands(tmp_path: Path) -> None:
+    content = (
+        '[package]\r\nname = "alpha"\rversion = "1.0.0"\r\n'
+        'description = """Résumé\r\nsecond line"""\r\n'
+        '[commands.devel]\r\ndoc = "Development workflows"\r\n'
+    ).encode("utf-8")
+    (tmp_path / "package.toml").write_bytes(content)
+
+    package, original = PackageInfo.live_source_with_manifest_bytes(tmp_path)
+
+    assert original == content
+    assert package == PackageInfo.live_source(tmp_path)
+    assert package.manifest.description == "Résumé\nsecond line"
+    assert not package.commands_complete
 
 
 def test_discovery_ignores_a_directory_without_a_containing_manifest(tmp_path: Path) -> None:

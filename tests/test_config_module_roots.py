@@ -532,10 +532,10 @@ class TestResolveStdlibRoot:
         home = tmp_path / "home"
         install_store_stdlib(global_store(home=home, env={}))
 
-        def fail(_: Path, *, commands_complete: bool) -> None:
+        def fail(_: Path, **_options: bool) -> None:
             raise ManifestError("cannot load")
 
-        monkeypatch.setattr(model_module, "load_manifest", fail)
+        monkeypatch.setattr(model_module, "load_manifest_with_bytes", fail)
         with pytest.raises(StdlibResolutionError):
             select_stdlib_root(home=home, env={})
 
@@ -806,6 +806,7 @@ def _observe_verification_reads(monkeypatch: pytest.MonkeyPatch, installed: Path
     shipped = stdlib_locator.shipped_stdlib_root()
     manifest = installed / "package.toml"
     reads: set[Path] = set()
+    manifest_reads = 0
     real_open = Path.open
 
     def observe(
@@ -816,11 +817,14 @@ def _observe_verification_reads(monkeypatch: pytest.MonkeyPatch, installed: Path
         errors: str | None = None,
         newline: str | None = None,
     ) -> IO[str] | IO[bytes]:
-        if mode.startswith("r") and (
-            path.is_relative_to(shipped)
-            or (path.is_relative_to(installed) and (path != manifest or "b" in mode))
-        ):
-            reads.add(path)
+        nonlocal manifest_reads
+        if mode.startswith("r"):
+            if path == manifest:
+                manifest_reads += 1
+                if manifest_reads > 1:
+                    reads.add(path)
+            elif path.is_relative_to(shipped) or path.is_relative_to(installed):
+                reads.add(path)
         return real_open(path, mode, buffering, encoding, errors, newline)
 
     monkeypatch.setattr(Path, "open", observe)

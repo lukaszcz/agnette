@@ -61,7 +61,6 @@ from agnette.packages.manifest import (
     distribution_manifest,
     load_installed_manifest,
     load_manifest,
-    load_manifest_text,
 )
 from agnette.packages.model import (
     STD_PACKAGE_NAME,
@@ -95,7 +94,6 @@ from agnette.packages.store import (
 from agnette.packages.store import (
     installed_packages as installed_packages,
 )
-from agnette.util.text import normalize_newlines
 from agnette.version import AGM_VERSION
 
 if TYPE_CHECKING:
@@ -612,17 +610,10 @@ def _validated_directory_package(source: Path) -> tuple[PackageInfo, bytes]:
         raise PackageInstallError(f"cannot install symbolic-link package root {source}")
     root = source.resolve()
     try:
-        manifest_bytes = (root / MANIFEST_NAME).read_bytes()
-        # Match load_manifest's text-mode read but keep the original bytes for provenance.
-        manifest_text = normalize_newlines(manifest_bytes.decode("utf-8"))
-        package = PackageInfo(
-            root,
-            load_manifest_text(manifest_text, commands_complete=False),
-            commands_complete=False,
-        )
+        package, manifest_bytes = PackageInfo.live_source_with_manifest_bytes(root)
         validate_package_structure(package)
         package = package_with_source_commands(package)
-    except (ManifestError, DisciplineError, OSError, UnicodeDecodeError) as exc:
+    except (ManifestError, DisciplineError, OSError) as exc:
         raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
     return package, manifest_bytes
 

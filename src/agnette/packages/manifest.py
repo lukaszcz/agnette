@@ -18,8 +18,9 @@ from agnette.command_catalog import (
     invalid_command_path,
     is_subcommand_path,
 )
-from agnette.core.toml import TomlDict, load_toml_file, parse_toml_doc, toml_data, toml_dict
+from agnette.core.toml import TomlDict, parse_toml_doc, toml_data, toml_dict
 from agnette.packages.record import is_sha256_hex
+from agnette.util.text import normalize_newlines
 
 _SHA256_PREFIXES = ("sha256=", "sha256:", "sha256-")
 _COMMAND_FIELDS = frozenset({"program", "doc"})
@@ -245,7 +246,10 @@ def load_manifest(path: Path, *, commands_complete: bool = True) -> PackageManif
     archive's — must load with the default so a corrupt one is still caught
     here.
     """
-    return _load_manifest(path, commands_complete=commands_complete, allow_legacy_dev_aliases=False)
+    manifest, _ = load_manifest_with_bytes(
+        path, commands_complete=commands_complete, allow_legacy_dev_aliases=False
+    )
+    return manifest
 
 
 def load_installed_manifest(path: Path, *, commands_complete: bool = True) -> PackageManifest:
@@ -253,39 +257,44 @@ def load_installed_manifest(path: Path, *, commands_complete: bool = True) -> Pa
 
     Accepts aliases that predate AgM's built-in ``dev`` command.
     """
-    return _load_manifest(path, commands_complete=commands_complete, allow_legacy_dev_aliases=True)
+    manifest, _ = load_manifest_with_bytes(
+        path, commands_complete=commands_complete, allow_legacy_dev_aliases=True
+    )
+    return manifest
 
 
-def _load_manifest(
+def load_manifest_with_bytes(
     path: Path, *, commands_complete: bool, allow_legacy_dev_aliases: bool
-) -> PackageManifest:
+) -> tuple[PackageManifest, bytes]:
+    """Load the manifest and return the unmodified bytes it was parsed from."""
     try:
-        raw = load_toml_file(path)
+        content = path.read_bytes()
+        manifest = _parse_manifest(
+            normalize_newlines(content.decode("utf-8")),
+            commands_complete=commands_complete,
+            allow_legacy_dev_aliases=allow_legacy_dev_aliases,
+        )
     except (OSError, TOMLKitError, UnicodeDecodeError) as exc:
         raise ManifestError(f"cannot load package manifest {path}: {exc}") from exc
-    return _parse_manifest(
-        raw,
-        commands_complete=commands_complete,
-        allow_legacy_dev_aliases=allow_legacy_dev_aliases,
-    )
+    return manifest, content
 
 
 def load_manifest_text(content: str, *, commands_complete: bool = True) -> PackageManifest:
     """Parse and validate package-manifest text without reading a filesystem path."""
 
     try:
-        raw = toml_dict(toml_data(parse_toml_doc(content)))
+        return _parse_manifest(content, commands_complete=commands_complete)
     except TOMLKitError as exc:
         raise ManifestError(f"cannot parse package manifest: {exc}") from exc
-    return _parse_manifest(raw, commands_complete=commands_complete)
 
 
 def _parse_manifest(
-    raw: TomlDict,
+    content: str,
     *,
-    commands_complete: bool = True,
+    commands_complete: bool,
     allow_legacy_dev_aliases: bool = False,
 ) -> PackageManifest:
+    raw = toml_dict(toml_data(parse_toml_doc(content)))
     unknown = _unknown_keys(
         raw, {"package", "dependencies", "commands", "aliases", "python", "config"}, "manifest"
     )
