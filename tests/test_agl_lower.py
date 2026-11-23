@@ -236,19 +236,23 @@ def test_lower_repl_entry_accumulates_tables_and_resolves_prior_symbols() -> Non
     assert second.program.modules[second.program.entry_module].initializers
 
 
-def test_repl_promotion_requires_imported_runtime_modules_to_be_available() -> None:
+def test_repl_promotion_requires_all_initializers_and_imported_runtime_modules() -> None:
     library_id = ModuleId(("library",))
     plan = ReplPromotionPlan(
         source_declaration_ids=(frozenset({10}),),
-        initializers=(InitializerOrigin(source_index=0, is_function=True),),
+        initializers=(
+            InitializerOrigin(source_index=0, is_function=True),
+            InitializerOrigin(source_index=0, is_function=False),
+        ),
         declaration_dependencies={10: frozenset()},
         imported_module_dependencies={10: frozenset({library_id})},
         scope_region_source_indices={},
         use_declaration_source_indices={},
     )
 
-    assert plan.completed_declaration_ids({0}, set()) == frozenset()
-    assert plan.completed_declaration_ids({0}, {library_id}) == frozenset({10})
+    assert plan.completed_declaration_ids({0}, {library_id}) == frozenset()
+    assert plan.completed_declaration_ids({0, 1}, set()) == frozenset()
+    assert plan.completed_declaration_ids({0, 1}, {library_id}) == frozenset({10})
 
 
 def test_lower_repl_trailing_binder_has_no_expression_marker() -> None:

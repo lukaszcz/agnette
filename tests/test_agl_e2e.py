@@ -1318,3 +1318,50 @@ def test_program_def_entries_execute_via_agm_exec(tmp_path: Path) -> None:
     assert sole_result.output == "sole\n"
     assert selected_result.exit_code == 0
     assert selected_result.output == "review\n"
+
+
+def test_record_field_default_uses_shared_supertrait_evidence(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+    from typer.main import get_command
+
+    from agnette.agm.cli import app
+
+    (tmp_path / "traits.agl").write_text(
+        """\
+trait Show[A]
+  def show(x: A) -> text
+
+trait Pretty[A] extends Show[A]
+  def pretty(x: A) -> text = show(x)
+
+instance Show[int]
+  def show(x) = "i%{x}"
+
+instance[A]{Show[A]} Show[array[A]]
+  def show(x) = show(x[0])
+"""
+    )
+    (tmp_path / "defaults.agl").write_text(
+        """\
+import traits::*
+
+record View
+  value: Pretty[array[int]] = Pretty()
+"""
+    )
+    entry = tmp_path / "main.agl"
+    entry.write_text(
+        """\
+import defaults::*
+
+program def main() -> unit = print(View().value.show([7]))
+"""
+    )
+
+    runner = CliRunner()
+    command = get_command(app)
+    checked = runner.invoke(command, ["check", str(entry)], catch_exceptions=False)
+    assert checked.exit_code == 0, checked.output
+    executed = runner.invoke(command, ["exec", "--no-trace", str(entry)], catch_exceptions=False)
+    assert executed.exit_code == 0, executed.output
+    assert executed.output == "i7\n"

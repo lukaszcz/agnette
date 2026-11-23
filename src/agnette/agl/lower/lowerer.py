@@ -473,7 +473,7 @@ class _SharedInstance:
     ``build`` is the instance function's call that constructs it, bound to ``symbol``.
     """
 
-    term: InstanceEv
+    source_index: int
     symbol: SymbolId
     build: IrDirectCall
 
@@ -835,6 +835,7 @@ class _Lowerer:
         # loads outside nested closures: building a term runs the instance functions of its
         # construction closure, which load those.
         self._shared_instances: dict[InstanceEv, _SharedInstance] = {}
+        self._source_index = 0
         self._static_loads: dict[FunctionId, set[InstanceEv]] = {}
         self._closures: dict[InstanceEv, frozenset[int]] = {}
         self._frozen_statics = False
@@ -3045,9 +3046,9 @@ class _Lowerer:
                 return build
             assert not self._frozen_statics
             shared = _SharedInstance(
-                term,
-                self._alloc_synthetic_sym(mutable=False, owner=self._module_id),
-                build,
+                source_index=self._source_index,
+                symbol=self._alloc_synthetic_sym(mutable=False, owner=self._module_id),
+                build=build,
             )
             self._shared_instances[term] = shared
         if self._current_function is not None:
@@ -5318,6 +5319,7 @@ class _Lowerer:
         other_origins: list[InitializerOrigin] = []
         other_items: list[Item] = []
         for source_index, member in enumerate(static_items(body.items)):
+            self._source_index = source_index
             if isinstance(member, TraitDef):
                 # Each dispatcher must be a root binding so the evaluator preinstalls it.
                 dispatchers = self._lower_trait_dispatchers(member)
@@ -5346,7 +5348,6 @@ class _Lowerer:
             [other_items[index] for index in order],
             [other_initializers[index] for index in order],
             [other_origins[index] for index in order],
-            function_origins,
         )
         self._link.initializer_origins[self._module_id] = tuple((*function_origins, *origins))
         return (*function_initializers, *initializers)
@@ -5356,7 +5357,6 @@ class _Lowerer:
         items: list[Item],
         initializers: list[IrExpr],
         origins: list[InitializerOrigin],
-        function_origins: list[InitializerOrigin],
     ) -> tuple[list[IrExpr], list[InitializerOrigin]]:
         """Add the statics of the shared instance terms to the ordered non-function initializers.
 
@@ -5367,9 +5367,8 @@ class _Lowerer:
         static it loads: those of its sub-terms, and those the instance functions in the closure
         load when they build (``_static_loads``). Such loads are of strictly lower traits, so
         they never cycle.
-        A static takes the origin of the initializer before it (the first one, or, with no
-        non-function initializer, of the first function), so it promotes and rolls back with
-        that item. No static may be created after this runs.
+        A static takes the origin of its dependency anchor, or of the item that first needed it
+        if unanchored. No static may be created after this runs.
         """
         self._frozen_statics = True
         if not self._shared_instances:
@@ -5402,8 +5401,10 @@ class _Lowerer:
                 merged.append(
                     IrBind(location=shared.build.location, symbol=shared.symbol, value=shared.build)
                 )
-                after = origins[anchor] if anchor >= 0 else (origins or function_origins)[0]
-                merged_origins.append(replace(after, is_function=False))
+                source_index = origins[anchor].source_index if anchor >= 0 else shared.source_index
+                merged_origins.append(
+                    InitializerOrigin(source_index=source_index, is_function=False)
+                )
         return merged, merged_origins
 
     def _initializer_order(self, items: Sequence[Item]) -> list[int]:
