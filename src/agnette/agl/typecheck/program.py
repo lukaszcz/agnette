@@ -1559,10 +1559,9 @@ def check_program(
     # A full object must be the exact current `ResolvedModule` -- an in-process
     # identity check. An image carries no `resolved` to compare against: it
     # reaches `reusable` only through `_served`'s own source-identity (memory)
-    # or `_disk_key`'s content digest over the module and its transitive
-    # import/export closure (disk), which is sound because node ids are
-    # content-derived (`modules/parsed_module_cache.py`) -- membership in
-    # `resolved.modules` is the only condition an image still needs here.
+    # or content digest (disk) for the module's dependencies, including
+    # program-wide builtin types. Node ids are content-derived, so membership
+    # in `resolved.modules` is the only condition an image still needs here.
     cached_checked_modules = {
         mid: cm
         for mid, cm in reusable.items()
@@ -1574,9 +1573,8 @@ def check_program(
         resolved,
         entry_seed_env=entry_seed_env,
         cached_checked_modules=cached_checked_modules,
-        # Imported headers cannot read the anonymous REPL entry's session
-        # declarations. Replay their own facts onto this compilation's table;
-        # the entry itself remains fresh and is never retainable.
+        # Replay imported headers onto this compilation's table. The entry
+        # can affect their builtin context but is never itself retained.
         retainable=retainable,
         session_builtin_declarations=session_builtin_declarations,
     )

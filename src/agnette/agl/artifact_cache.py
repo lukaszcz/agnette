@@ -1,10 +1,11 @@
 """Reusable module artifacts in memory and across CLI processes.
 
 Resolution, checking, and match compilation retain each module alongside its
-transitive import/export dependencies. Memory hits
-require identical loaded sources; disk hits validate source-derived identities
-and the compiler version. Modules sharing a dependency closure share a persisted
-stage artifact. Restored stages anchor their provenance to the current compilation.
+transitive import/export dependencies and the sources of program-wide builtin
+types. Memory hits require identical loaded sources; disk hits validate
+source-derived identities and the compiler version. Modules sharing a source
+set share a persisted stage artifact. Restored stages anchor their provenance
+to the current compilation.
 
 Checked modules publish closed type and function interfaces for importers.
 The lowerer keys IR by its own resource and contract context. Entry modules are
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING, cast
 
 from agnette.agl import artifact_serialization
 from agnette.agl.modules.ids import ModuleId
+from agnette.agl.syntax.nodes import TypeNamespaceDeclaration, static_items
 
 if TYPE_CHECKING:
     from agnette.agl.lower.module import LoweredModule
@@ -164,9 +166,8 @@ def retain_lowered_module(key: bytes, module: LoweredModule) -> None:
 def retained_module_sources(graph: ModuleGraph) -> RetainedSources:
     """Return, per retainable module, everything its artifacts could read.
 
-    A module's own artifacts depend on it and every module reachable from it
-    through the graph's dependency edges, whose exports decide what its imports
-    name -- the graph's own dependency closures, computed once per graph.
+    Besides its import/export closure, checking can read builtin types declared
+    anywhere in the program, including in the entry or a sibling import.
 
     Source identities and disk-artifact groups are shared across passes and
     cycle members. The memo belongs to the graph, so replacing a graph resets it.
@@ -174,6 +175,19 @@ def retained_module_sources(graph: ModuleGraph) -> RetainedSources:
     if graph._retained_sources is not None:
         return graph._retained_sources
     closures = graph.dependency_closures()
+    builtin_dependencies = {
+        dependency.module_id
+        for mid, loaded in graph.modules.items()
+        if any(
+            isinstance(item, TypeNamespaceDeclaration) and item.is_builtin
+            for item in static_items(loaded.program.body.items)
+        )
+        for dependency in closures[mid]
+    }
+
+    def by_segments(mid: ModuleId) -> tuple[str, ...]:
+        return mid.segments
+
     by_closure: dict[int, Sources] = {}
     sources: dict[ModuleId, Sources] = {}
     for module_id, loaded in graph.modules.items():
@@ -182,7 +196,10 @@ def retained_module_sources(graph: ModuleGraph) -> RetainedSources:
         closure = closures[module_id]
         shared = by_closure.get(id(closure))
         if shared is None:
-            shared = Sources(closure)
+            extra = builtin_dependencies.difference(module.module_id for module in closure)
+            shared = Sources(
+                closure + tuple(graph.modules[mid] for mid in sorted(extra, key=by_segments))
+            )
             by_closure[id(closure)] = shared
         sources[module_id] = shared
     retained = _SourceGroups(sources)
@@ -282,11 +299,9 @@ def retained_module_headers(
 ) -> dict[ModuleId, EnvironmentFacts]:
     """Return the prepared module headers retained for these sources.
 
-    A module's headers — its resolved declaration bodies and function header
-    registrations — are a function of the module, its import/export closure,
-    the same inputs its checked artifact is keyed on. Replaying them onto a freshly prepared
-    environment reproduces what preparing them again would have written,
-    without resolving a single type expression twice.
+    A module's headers use the same source inputs as its checked artifact.
+    Replaying them onto the current environment avoids resolving the same
+    type expressions again.
     """
     from agnette.agl.typecheck.env import EnvironmentFacts
 

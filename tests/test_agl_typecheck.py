@@ -9448,17 +9448,20 @@ class TestHostContractBuiltinIdentity:
     ) -> None:
         """A scoped ``builtin def ask-request`` whose signature mentions its
         own sibling ``Agent``/``AgentRequest`` types validates once re-rooted
-        onto the canonical (root) contract -- the ask-request analogue of
-        ``test_scoped_builtin_def_signature_naming_a_scoped_sibling_type_typechecks``."""
+        onto the canonical (root) contract. The host-filled field still needs
+        the standard Agent."""
+        fields = _AGENT_REQUEST_FIELDS_TC.replace("agent: Agent\n", "agent: agent::Agent\n")
         r = resolve_and_check_repl_entry(
+            "import std/agent\n"
             "scope A\n"
             f"builtin enum Agent\n{_AGENT_VARIANTS_TC}"
-            f"builtin record AgentRequest\n{_AGENT_REQUEST_FIELDS_TC}"
+            f"builtin record AgentRequest\n{fields}"
             f"{_ASK_REQUEST_DECL_TC}"
             "end A\n()\n"
         )
-        region = r.resolved.program.body.items[0]
-        assert isinstance(region, ScopeRegion)
+        region = next(
+            item for item in r.resolved.program.body.items if isinstance(item, ScopeRegion)
+        )
         func_def = next(item for item in region.items if isinstance(item, FuncDef))
         signature = r.type_env.get_binding_type(func_def.node_id)
         assert isinstance(signature, FunctionType)

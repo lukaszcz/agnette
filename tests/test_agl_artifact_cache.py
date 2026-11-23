@@ -147,6 +147,40 @@ def test_opaque_record_stays_opaque_across_the_warm_and_disk_checked_caches(
         assert [diagnostic.line for diagnostic in result.diagnostics] == [2]
 
 
+@pytest.mark.parametrize("restart", [False, True], ids=["memory", "disk"])
+@pytest.mark.parametrize("override_first", [False, True])
+def test_imported_exec_inference_follows_the_current_builtin_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    restart: bool,
+    override_first: bool,
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "lib.agl").write_text('def greet() = exec("printf hello")\n')
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    roots = agl_roots(tmp_path)
+    entry_import = "import lib::*\n"
+    body = "print(greet().stdout)\n"
+    override = (
+        "scope Custom\n"
+        "  builtin record ExecResult\n"
+        "    stdout: text\n"
+        "    exit-code: int\n"
+        "    stderr: text\n"
+        "    timed-out: bool\n"
+        "end Custom\n"
+    )
+    artifact_cache.clear_retained_artifacts()
+    for use_override in (override_first, not override_first):
+        if restart:
+            artifact_cache.clear_retained_artifacts()
+        source = entry_import + (override if use_override else "") + body
+        result = run_inline_code(runtime, source, roots=roots)
+        assert result.ok, result.diagnostics
+        assert capsys.readouterr().out == "hello\n"
+
+
 def test_rehydrated_checked_modules_reuse_match_sites_with_correct_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
