@@ -745,6 +745,27 @@ def test_definitions_resolve_signature_names(
     assert found == [_at(tmp_path, target, target_needle, target_delta, _SIGNATURES)]
 
 
+@pytest.mark.parametrize("result", ['"shown"', "false"], ids=["checked", "scope-only"])
+def test_definitions_resolve_named_constructor_arguments_through_aliases(
+    tmp_path: Path, result: str
+) -> None:
+    files = {
+        "kit.agl": "trait Show[A]\n  def show(self) -> text\n",
+        "main.agl": f"""\
+import kit
+
+type IntShow = kit::Show[int]
+
+def shower() -> IntShow = IntShow(show = fn(x: int) => {result})
+""",
+    }
+    assert _find(tmp_path, "main.agl", "IntShow(show", files=files) == [
+        _at(tmp_path, "main.agl", "type IntShow", 5, files=files)
+    ]
+    expected = [_at(tmp_path, "kit.agl", "show(self)", files=files)] if result != "false" else []
+    assert _find(tmp_path, "main.agl", "show = fn", files=files) == expected
+
+
 _UNOWNED_ARGUMENTS = """\
 record Box
   a: int

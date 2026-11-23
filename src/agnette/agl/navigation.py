@@ -9,8 +9,9 @@ declaration goes to that parameter's binding occurrence, in a builtin receiver h
 first parameter of its trait, the type ``Self`` stands for, not to the trait itself. The
 scope segments written before a function name go to the scopes and owner they spell, paired
 with the declared path from its end, so an alias goes to the element it replaces. A named
-argument goes to the parameter, field or trait member of the callee it binds, or to the
-field of the record a record update copies.
+argument goes to the parameter, field or trait member it binds. For a constructor alias,
+the checked signature identifies the constructed type; for a record update, the checked
+type identifies the record being copied.
 """
 
 from __future__ import annotations
@@ -522,6 +523,13 @@ class _Navigator:
             return
         for target in callees:
             declaration = self.node(target)
+            if isinstance(declaration, TypeAlias):
+                checked = self.checked_module(module_id)
+                if checked is None:
+                    continue
+                nominal = checked.constructor_signatures[owner.node_id].result_template
+                target = _Target(nominal.module_id, nominal.decl_id, nominal.name)
+                declaration = self.node(target)
             if isinstance(declaration, FuncDef):
                 yield from (
                     _Target(target.module_id, param.node_id, name)
