@@ -1236,15 +1236,16 @@ def resolve_program(
             if path not in declared and not beneath(path, retired)
         }
     )
-    retained_scope_nodes = (
-        None
-        if entry_repl_session_scope_nodes is None
-        else {
-            path: node
-            for path, node in entry_repl_session_scope_nodes.items()
-            if not beneath(path, retired)
-        }
-    )
+    retained_scope_nodes = {
+        path: node
+        for path, node in (entry_repl_session_scope_nodes or {}).items()
+        if not beneath(path, retired)
+    }
+    # Keep the session's original nodes intact until the replacements promote.
+    for path in declared.keys() & retained_scope_nodes.keys():
+        node = replace(retained_scope_nodes[path])
+        node.clear_trait_members()
+        retained_scope_nodes[path] = node
 
     def through(module_id: ModuleId, path: PathAtom) -> dict[PathAtom, QName]:
         found = alias_prefix(path, export_maps[module_id], alias_origins)

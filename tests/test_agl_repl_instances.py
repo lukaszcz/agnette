@@ -515,6 +515,27 @@ def test_a_redeclared_trait_updates_members_and_defaults_for_later_instances() -
     assert not s.eval_entry("old.e(1)").ok
 
 
+def test_a_redeclared_trait_drops_removed_qualified_members() -> None:
+    s = open_session()
+    assert s.eval_entry('trait D[A]\n  def d(x: A) -> text = "old"').ok
+    assert s.eval_entry("instance old: D[int]").ok
+    assert s.eval_entry("def retained(x: int) -> text = D::d(x)").ok
+    assert s.eval_entry("def D::helper() -> int = 2").ok
+
+    replacement = "trait D[A]\n  def e(x: A) -> int = 5"
+    assert not s.eval_entry(f"{replacement}\nD::d(1)").ok
+    assert s.eval_entry("D::d(1)").value == TextValue("old")
+    assert s.eval_entry(replacement).ok
+    assert s.eval_entry("instance D[int]").ok
+
+    assert not s.eval_entry("d(1)").ok
+    assert not s.eval_entry("D::d(1)").ok
+    assert s.eval_entry("D::e(1)").value == IntValue(5)
+    assert s.eval_entry("D::helper()").value == IntValue(2)
+    assert s.eval_entry("retained(1)").value == TextValue("old")
+    assert s.eval_entry("old.d(1)").value == TextValue("old")
+
+
 def test_a_redeclared_supertrait_leaves_a_retained_subtrait_on_the_old_one() -> None:
     s = _session_with_show()
     assert s.eval_entry("trait Both[A] extends Show[A]\n  def both(x: A) -> text").ok
@@ -532,7 +553,7 @@ def test_a_runtime_failed_trait_redeclaration_leaves_the_earlier_trait_intact() 
     s = open_session()
     assert s.eval_entry("trait T[A]\n  def d(x: A) -> text").ok
 
-    failed = s.eval_entry("let boom = [1][9]\nrecord Q\n  b: text\ntrait T[A]\n  def d(x: A) -> Q")
+    failed = s.eval_entry("let boom = [1][9]\nrecord Q\n  b: text\ntrait T[A]\n  def e(x: A) -> Q")
 
     assert not failed.ok
     declared = s.eval_entry('instance T[int]\n  def d(x) = "ok"')
@@ -540,6 +561,8 @@ def test_a_runtime_failed_trait_redeclaration_leaves_the_earlier_trait_intact() 
     constrained = s.eval_entry("def g[A]{T[A]}(x: A) -> text = d(x)")
     assert constrained.ok, constrained.diagnostics
     assert s.eval_entry("d(1)").value == TextValue("ok")
+    assert s.eval_entry("T::d(1)").value == TextValue("ok")
+    assert not s.eval_entry("T::e(1)").ok
     assert s.eval_entry("g(1)").value == TextValue("ok")
 
 

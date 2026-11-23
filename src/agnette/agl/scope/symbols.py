@@ -764,6 +764,9 @@ class BindingRef:
         injected as a value/pattern convenience by variant expansion (never
         by a use's or import's own ``members``). Such a binding never
         contributes a type, whatever else shares its declaration route.
+    ``is_trait_member``
+        Whether the function is declared inside a trait, rather than separately
+        in its scope. Only the former is retired with the trait.
     """
 
     name: str
@@ -779,6 +782,7 @@ class BindingRef:
     is_param: bool = False
     host_params: tuple[HostParam, ...] = ()
     is_variant_member: bool = False
+    is_trait_member: bool = False
 
     @property
     def contributes_a_type(self) -> bool:
@@ -951,6 +955,10 @@ class ScopeNode:
         This is the only legal way to add a member.
         """
         self.members[name] = ref
+
+    def clear_trait_members(self) -> None:
+        """Discard a trait's own members, not standalone declarations in its scope."""
+        self.members = {name: ref for name, ref in self.members.items() if not ref.is_trait_member}
 
     def clear_owned_constructor_members(self, nested_scope_names: frozenset[str]) -> None:
         """Discard an owning type's constructors while retaining nested type members."""

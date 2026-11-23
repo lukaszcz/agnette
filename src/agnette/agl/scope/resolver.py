@@ -1208,7 +1208,9 @@ class _Resolver(ModuleSources):
         path = trait.member_scope_path
         for member in trait.members:
             self._ensure_scope_path(path, member.node_id, member.span)
-            self._register_declaration(member, path, type_param_slots=trait.type_param_slots)
+            self._register_declaration(
+                member, path, type_param_slots=trait.type_param_slots, is_trait_member=True
+            )
             self._trait_member_paths[member.node_id] = path
 
     def _declaration_scope(self, item: NamedDeclaration) -> ScopePath:
@@ -1242,6 +1244,7 @@ class _Resolver(ModuleSources):
         path: ScopePath,
         *,
         type_param_slots: tuple[str, ...] = (),
+        is_trait_member: bool = False,
     ) -> None:
         """Register one declaration and its type members at *path*.
 
@@ -1282,6 +1285,7 @@ class _Resolver(ModuleSources):
             is_builtin=isinstance(item, FuncDef) and item.is_builtin,
             is_method=isinstance(item, FuncDef) and item.is_method,
             host_params=host_params_of(item) if isinstance(item, FuncDef) else (),
+            is_trait_member=is_trait_member,
         )
         self._declaration_items[key] = item
         self._validate_type_params(item, type_param_slots)

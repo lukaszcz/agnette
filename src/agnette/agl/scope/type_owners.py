@@ -52,7 +52,7 @@ from agnette.agl.syntax.nodes import (
     VariantRef,
     declares_constructor,
     scope_names,
-    static_type_items,
+    static_items,
 )
 from agnette.agl.syntax.types import (
     AppliedT,
@@ -842,7 +842,8 @@ def declared_member_scopes(items: tuple[Item, ...]) -> dict[ScopePath, frozenset
         )
         if isinstance(item, EnumDef)
         else frozenset()
-        for item in static_type_items(items)
+        for item in static_items(items)
+        if isinstance(item, TypeNamespaceDeclaration)
     }
 
 
