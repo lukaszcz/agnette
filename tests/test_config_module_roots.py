@@ -18,7 +18,7 @@ import semver
 
 import agnette.packages.distribution as distribution_module
 import agnette.packages.install as install_module
-import agnette.packages.source_commands as source_commands_module
+import agnette.packages.model as model_module
 import agnette.packages.stdlib as stdlib_module
 import agnette.stdlib_locator as stdlib_locator
 from agnette.config.module_roots import (
@@ -32,8 +32,8 @@ from agnette.config.module_roots import (
 from agnette.core import dry_run, fs
 from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
 from agnette.packages.distribution import DistributionError
-from agnette.packages.errors import DisciplineError
 from agnette.packages.install import refresh_managed_stdlib
+from agnette.packages.manifest import ManifestError
 from agnette.packages.record import RECORD_NAME, RecordError, read_record, write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
@@ -532,10 +532,10 @@ class TestResolveStdlibRoot:
         home = tmp_path / "home"
         install_store_stdlib(global_store(home=home, env={}))
 
-        def fail(*_: object) -> None:
-            raise DisciplineError("cannot scan")
+        def fail(_: Path, *, commands_complete: bool) -> None:
+            raise ManifestError("cannot load")
 
-        monkeypatch.setattr(source_commands_module, "package_with_source_commands", fail)
+        monkeypatch.setattr(model_module, "load_manifest", fail)
         with pytest.raises(StdlibResolutionError):
             select_stdlib_root(home=home, env={})
 
@@ -933,6 +933,23 @@ class TestShippedSignatureFastPath:
         sidecar.unlink()
         assert select_stdlib_root(home=home, env={}).root == shipped
         assert cached_selection == shipped
+
+    def test_an_unfinished_ignored_module_falls_back_to_shipped(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+    ) -> None:
+        home = tmp_path / "home"
+        store = global_store(home=home, env={})
+        installed = install_store_stdlib(store, files={"src/.gitignore": "scratch.agl\n"})
+        shipped = stdlib_locator.shipped_stdlib_root()
+        assert _prime(home, monkeypatch) == installed.resolve()
+        assert store.shipped_signature_path("std", _STD).is_file()
+
+        (shipped / "src" / "scratch.agl").write_text("def scratch(", encoding="utf-8")
+
+        assert select_stdlib_root(home=home, env={}).root == shipped
 
     @pytest.mark.parametrize("tree", ["installed", "shipped"])
     def test_python_cache_files_do_not_invalidate_the_store_copy(

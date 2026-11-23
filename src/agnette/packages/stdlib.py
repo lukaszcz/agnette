@@ -208,9 +208,9 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     distribution's files with the same digests and nothing else besides the
     rendered manifest, installed files must match their recorded digests, and
     both the source manifest digest and rendered manifest must match the shipped
-    source. An unusable signature skips the fast path; an unusable ``RECORD``
-    or digest sidecar counts as a mismatch. The shipped files are hashed at most once per
-    settled change of their tree; failing to hash them raises :class:`StdlibResolutionError`.
+    source. An unusable signature skips the fast path. An unusable ``RECORD`` or
+    digest sidecar, or a failed command scan, counts as a mismatch. The shipped files
+    are hashed at most once per settled tree change; failure raises :class:`StdlibResolutionError`.
     A passing full check records the signature, best-effort, only when every
     stamp is settled (:func:`agnette.core.fs.is_settled`), so an edit made within
     timestamp granularity of a stamp can never be vouched for.
@@ -249,7 +249,10 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     try:
         source = package_with_source_commands(PackageInfo.live_source(shipped))
         rendered = normalized_manifest(distribution_manifest(source.manifest))
-    except (ManifestError, DisciplineError) as exc:
+    except DisciplineError:
+        # Command discovery can hit unfinished modules excluded from the distribution.
+        return False
+    except ManifestError as exc:
         raise StdlibResolutionError(
             f"cannot render the shipped standard library manifest: {exc}"
         ) from exc
