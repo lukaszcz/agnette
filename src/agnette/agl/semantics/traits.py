@@ -409,18 +409,13 @@ def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:
     return given.entry, given.path
 
 
-def _reachable_givens(
-    target: DeclId | TraitType, givens: Givens, table: TypeTable
-) -> Iterator[Given]:
-    """Yield the givens reaching a trait declaration or exact application."""
-    targets = {target} if isinstance(target, int) else target
-    for given in givens.entries:
-        yield from _closure(given.trait, given.entry, given.path, table, targets)
-
-
 def _providing(goal: TraitType, givens: Givens, table: TypeTable) -> tuple[Given, ...]:
     """Return the paths spelling *goal*, up to two per entry."""
-    return tuple(_reachable_givens(goal, givens, table))
+    return tuple(
+        match
+        for given in givens.entries
+        for match in _closure(given.trait, given.entry, given.path, table, goal)
+    )
 
 
 def solve_goal(
@@ -483,6 +478,58 @@ class Applicability(enum.Enum):
     DEFINITELY = "definitely"
 
 
+def _given_receivers(target: DeclId, givens: Givens, table: TypeTable) -> Iterator[Type]:
+    """Stream receiver arguments without expanding specializations of unused parameters."""
+    definitions = table.traits_by_id()
+
+    # None means unreachable; an empty tuple means a receiver independent of the arguments.
+    required: dict[DeclId, tuple[int, ...] | None] = {target: (0,)}
+
+    def needed(decl_id: DeclId) -> tuple[int, ...] | None:
+        if decl_id not in required:
+            definition = definitions[decl_id]
+            edges = [
+                (edge, indices)
+                for edge in definition.supertraits
+                if (indices := needed(edge.decl_id)) is not None
+            ]
+            used = {
+                name
+                for edge, args in edges
+                for i in args
+                for name in free_type_vars(edge.type_args[i])
+            }
+            required[decl_id] = (
+                tuple(i for i, name in enumerate(definition.type_params) if name in used)
+                if edges
+                else None
+            )
+        return required[decl_id]
+
+    seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
+
+    def visit(decl_id: DeclId, args: tuple[Type, ...], indices: tuple[int, ...]) -> Iterator[Type]:
+        key = decl_id, args
+        if key in seen:
+            return
+        seen.add(key)
+        if decl_id == target:
+            yield args[0]
+            return
+        definition = definitions[decl_id]
+        subst = {definition.type_params[i]: arg for i, arg in zip(indices, args, strict=True)}
+        for edge in definition.supertraits:
+            if (child := needed(edge.decl_id)) is not None:
+                yield from visit(
+                    edge.decl_id, tuple(substitute(edge.type_args[i], subst) for i in child), child
+                )
+
+    for given in givens.entries:
+        trait = given.trait
+        if (indices := needed(trait.decl_id)) is not None:
+            yield from visit(trait.decl_id, tuple(trait.type_args[i] for i in indices), indices)
+
+
 def trait_applicability(
     trait: DeclId,
     receiver: Type,
@@ -498,6 +545,13 @@ def trait_applicability(
     as the first argument of its trait application; an inference variable of *receiver*
     matches anything, and a match that needs one applies only possibly.
     """
+
+    def given_covers(*, unknowns: bool) -> bool:
+        return any(
+            match_type_template(head, receiver, (), wildcard_inference_vars=unknowns) is not None
+            for head in _given_receivers(trait, givens, table)
+        )
+
     definition = table.traits_by_id()[trait]
     if (kind := definition.builtin) is not None:
         result = solve_goal(definition.handle((receiver,)), table, givens)
@@ -507,25 +561,18 @@ def trait_applicability(
             return Applicability.NO
         if _derives(
             receiver, kind, table, _given_oracle(givens, table), allow_inference=True
-        ) or any(
-            head_covers_receiver(given.trait, (), receiver, unknowns=True)
-            for given in _reachable_givens(trait, givens, table)
-        ):
+        ) or given_covers(unknowns=True):
             return Applicability.POSSIBLY
         return Applicability.NO
-    heads = [(found.trait, ()) for found in _reachable_givens(trait, givens, table)] + [
-        (instance.head, instance.type_params)
-        for instance in table.instances_of(trait)
-        if instance.declaration_key in visible
-    ]
     for unknowns, applicability in (
         (False, Applicability.DEFINITELY),
         (True, Applicability.POSSIBLY),
     ):
         if any(
-            head_covers_receiver(head, parameters, receiver, unknowns=unknowns)
-            for head, parameters in heads
-        ):
+            head_covers_receiver(instance.head, instance.type_params, receiver, unknowns=unknowns)
+            for instance in table.instances_of(trait)
+            if instance.declaration_key in visible
+        ) or given_covers(unknowns=unknowns):
             return applicability
     return Applicability.NO
 

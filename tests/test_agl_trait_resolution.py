@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -122,16 +123,17 @@ def _specialized_hierarchy(levels: int) -> str:
 
 
 class TestTraitRegistry:
-    def test_inherited_member_through_a_diamond_is_listed_once(self) -> None:
+    def test_inherited_member_with_multiple_paths_is_listed_once_but_ambiguous(self) -> None:
         table = TypeTable()
         member = TraitMember("show", next(_NEXT_ID), False)
         base = TraitDef("Base", ENTRY_ID, (), next(_NEXT_ID), ("A",), members=(member,))
         table.register_trait(base)
         _declare(table, "Left", ("Base",))
         _declare(table, "Right", ("Base",))
-        top = _declare(table, "Top", ("Left",), ("Right",))
+        top = _declare(table, "Top", ("Left",), ("Right",), ("Base",))
 
         assert tuple(inherited_members(top, table)) == ((base.handle((TypeVarType("A"),)), member),)
+        assert trait_semantics.find_trait_member(top, "show", table) is GoalFailure.AMBIGUOUS
 
     def test_a_trait_is_found_by_declaration_key_and_by_identity(self, table: TypeTable) -> None:
         base = _by_name(table, "Base")
@@ -164,6 +166,50 @@ class TestTraitRegistry:
 
 
 class TestGivens:
+    def test_method_lookup_ignores_specializations_that_do_not_affect_the_receiver(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        levels = 12
+        source = [
+            "trait Base[R, X]",
+            "trait Unrelated[A]",
+            "trait T0[A, B] extends Base[array[B], A], Unrelated[A]",
+        ]
+        for level in range(1, levels + 1):
+            source.append(
+                f"trait T{level}[A, B] extends "
+                f"T{level - 1}[array[A], B], T{level - 1}[dict[text, A], B]"
+            )
+        argument = "array[" * levels + "int" + "]" * levels
+        source.extend(
+            [
+                "def Base::pick[X](self, x: X) -> X = x",
+                f"def forward[T]{{T{levels}[int, T]}}(v: array[T], x: {argument}) -> {argument} =",
+                "  v.pick(x)",
+            ]
+        )
+
+        substitute = trait_semantics.substitute
+        substitutions = 0
+
+        def bounded_substitute(typ: Type, bindings: Mapping[str, Type]) -> Type:
+            nonlocal substitutions
+            substitutions += 1
+            assert substitutions < 1024, "method lookup expanded irrelevant specializations"
+            return substitute(typ, bindings)
+
+        monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
+        table = resolve_and_check_entry("\n".join(source) + "\n").type_env.type_table
+        base = _by_name(table, "Base")
+        given = _by_name(table, f"T{levels}").handle((IntType(), T))
+        givens = givens_of([ConstraintSpec(given), _spec(table, "Unrelated")], table)
+        for receiver, expected in (
+            (ArrayType(T), Applicability.DEFINITELY),
+            (ArrayType(InferenceVarType()), Applicability.POSSIBLY),
+            (DictType(TextType(), InferenceVarType()), Applicability.NO),
+        ):
+            assert trait_applicability(base.decl_node_id, receiver, table, givens, ()) is expected
+
     def test_irrelevant_specialized_supertraits_are_not_expanded(self) -> None:
         table = TypeTable()
         root = parent = _declare(table, "Root")
