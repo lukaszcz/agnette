@@ -515,10 +515,10 @@ class TestResolveStdlibRoot:
             _STD,
             shipped,
             stdlib_module._tree_signature(shipped),
-            stdlib_module._tree_signature(installed, installed=True),
+            stdlib_module._tree_signature(installed),
         )
         legacy = json.loads(signature)
-        legacy["version"] = 3
+        legacy["version"] = 4
         store.shipped_signature_path("std", _STD).write_text(json.dumps(legacy))
 
         assert select_stdlib_root(home=home, env={}).root == shipped
@@ -909,16 +909,44 @@ class TestShippedSignatureFastPath:
 
         assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
 
-    def test_python_cache_files_do_not_invalidate_the_store_copy(
+    def test_a_shipped_module_in_a_cache_directory_invalidates_the_signature(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         install_store_stdlib: Callable[..., Path],
     ) -> None:
         home = tmp_path / "home"
-        installed = install_store_stdlib(global_store(home=home, env={}))
-        cache = installed / "src" / "__pycache__"
-        cache.mkdir()
+        store = global_store(home=home, env={})
+        installed = install_store_stdlib(store, files={})
+        shipped = stdlib_locator.shipped_stdlib_root()
+        cache = shipped / "src" / "__pycache__"
+        cache.mkdir(exist_ok=True)
+        assert _prime(home, monkeypatch) == installed.resolve()
+        sidecar = store.shipped_signature_path("std", _STD)
+        assert sidecar.is_file()
+
+        (cache / "probe.agl").write_text(
+            '@command("probe")\nprogram def probe() -> unit = ()\n', encoding="utf-8"
+        )
+
+        cached_selection = select_stdlib_root(home=home, env={}).root
+        sidecar.unlink()
+        assert select_stdlib_root(home=home, env={}).root == shipped
+        assert cached_selection == shipped
+
+    @pytest.mark.parametrize("tree", ["installed", "shipped"])
+    def test_python_cache_files_do_not_invalidate_the_store_copy(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        install_store_stdlib: Callable[..., Path],
+        tree: str,
+    ) -> None:
+        home = tmp_path / "home"
+        installed = install_store_stdlib(global_store(home=home, env={}), files={})
+        root = installed if tree == "installed" else stdlib_locator.shipped_stdlib_root()
+        cache = root / "src" / "__pycache__"
+        cache.mkdir(exist_ok=True)
         (cache / "module.cpython-314.pyc").write_bytes(b"cache")
         assert _prime(home, monkeypatch) == installed.resolve()
         reads = _observe_verification_reads(monkeypatch, installed)

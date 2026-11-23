@@ -84,12 +84,12 @@ def _directory_stamp(status: os.stat_result) -> Stamp:
     return (0, 0, 0, status.st_ino)
 
 
-def _tree_signature(root: Path, *, installed: bool = False) -> TreeSignature:
+def _tree_signature(root: Path) -> TreeSignature:
     """Sorted ``(relative path, stamp, target stamp)`` of the tree's entries.
 
-    For shipped sources, skip dot entries except ``.gitignore`` and skip
-    ``__pycache__``. For an installed tree, skip only regular Python bytecode
-    files in cache directories: AgL can still import modules there.
+    Keep entries outside the distribution: command discovery scans the source
+    module tree without distribution exclusions. Skip only regular Python
+    bytecode files directly in ``__pycache__`` directories.
 
     A symlink carries its own stamp and its target's because distributions copy
     target content (a dangling or looping link repeats its own stamp). Directory
@@ -102,14 +102,9 @@ def _tree_signature(root: Path, *, installed: bool = False) -> TreeSignature:
     files.append(("/", root_stamp, root_stamp))
     while pending:
         parent = pending.pop()
-        in_python_cache = installed and parent.name == "__pycache__"
+        in_python_cache = parent.name == "__pycache__"
         with os.scandir(parent) as entries:
             for entry in entries:
-                if not installed and (
-                    entry.name == "__pycache__"
-                    or (entry.name.startswith(".") and entry.name != ".gitignore")
-                ):
-                    continue
                 if entry.is_dir(follow_symlinks=False):
                     pending.append(Path(entry.path))
                     directory = _directory_stamp(entry.stat(follow_symlinks=False))
@@ -180,7 +175,7 @@ def _signature_text(
     record = _stamp(fs.regular_file_stat(record_path))
     manifest = _stamp(fs.regular_file_stat(manifest_path))
     payload: dict[str, object] = {
-        "version": 4,
+        "version": 5,
         "root": str(shipped.resolve()),
         "shipped": tree,
         "installed": installed_tree,
@@ -233,7 +228,7 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
         package_path = store.canonical_package_path(STD_PACKAGE_NAME, version)
         parent = package_path.parent
         parent_stamp = _stamp(parent.stat())
-        installed_tree = _tree_signature(package_path, installed=True)
+        installed_tree = _tree_signature(package_path)
         current, newest_ns = _signature_text(store, version, shipped, tree, installed_tree)
         try:
             signature_path = store.shipped_signature_path(STD_PACKAGE_NAME, version)
