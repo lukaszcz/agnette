@@ -401,7 +401,7 @@ def infer_module_component_candidates(
 def publish_candidate_signature(
     env: TypeEnvironment,
     *,
-    declaring_env: TypeEnvironment,
+    declaring_env: TypeEnvironment | None,
     declaration_node_id: int,
     name: str,
     scope_path: tuple[str, ...],
@@ -411,7 +411,8 @@ def publish_candidate_signature(
     """Install one candidate function signature into *env*, by the one shared rule.
 
     By name: only into the signature's own declaring module environment
-    (``env is declaring_env``) -- same-name collisions across modules never
+    (``env is declaring_env``; ``None`` when that module was prepared
+    separately) -- same-name collisions across modules never
     leak into the bare-name table. By node id
     (``register_function_signature_by_node_id`` plus ``set_binding_type``):
     into whatever environment the caller passes, typically its own import SCC

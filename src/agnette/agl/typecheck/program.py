@@ -92,8 +92,10 @@ from agnette.agl.artifact_cache import (
     module_dependencies,
     module_fingerprints,
     retain_checked_modules,
+    retain_library_preparation,
     retain_module_headers,
     retained_checked_modules,
+    retained_library_preparation,
     retained_module_headers,
     retained_module_sources,
 )
@@ -308,6 +310,9 @@ class _ProgramTypeTables:
     generics: dict[DeclKey, GenericTypeDef] = field(default_factory=dict)
     aliases: dict[DeclKey, GenericAliasDef] = field(default_factory=dict)
 
+    def copy(self) -> _ProgramTypeTables:
+        return _ProgramTypeTables(self.types.copy(), self.generics.copy(), self.aliases.copy())
+
 
 @dataclass(frozen=True, slots=True)
 class _ModuleTypeSeeds:
@@ -480,6 +485,7 @@ def _build_program_type_table(
     entry_seed_env: TypeEnvironment | None = None,
     merge_entry_type_table: bool = True,
     cached_modules: Mapping[ModuleId, PublishedModuleSurface] | None = None,
+    prepared_tables: _ProgramTypeTables | None = None,
 ) -> _ProgramTypeTables:
     """Phase 1: collect and resolve all public type declarations across all modules.
 
@@ -487,7 +493,8 @@ def _build_program_type_table(
     :class:`_ProgramTypeTables`), whose ``types`` maps
     ``(ModuleId, scope_path, name)`` → the
     ``RecordType``/``EnumType``/``ExceptionType`` handle or resolved-alias
-    ``Type``.
+    ``Type``. *prepared_tables* are those of modules *type_table* already
+    holds, which the result extends.
 
     The pre-pass is genuinely whole-program two-phase:
 
@@ -582,7 +589,7 @@ def _build_program_type_table(
     # Collect record/enum handles into the shared program type table.
     # Aliases are NOT added here — their entries will be written in Step B
     # after their target type is resolved.
-    tables = _ProgramTypeTables()
+    tables = _ProgramTypeTables() if prepared_tables is None else prepared_tables.copy()
     for mid, env in per_module_envs.items():
         for handle in _prepass_nominal_types(env):
             tables.types[(mid, handle.scope_path, handle.name)] = handle
@@ -1069,16 +1076,19 @@ def _module_static_binding_types(program: Program, env: TypeEnvironment) -> dict
 
 def _declared_header_seed(
     declared_func_sig_table: Mapping[int, FunctionSignatureRecord],
+    prepared: DeclaredHeaderSeed | None = None,
 ) -> DeclaredHeaderSeed:
     """Collect the declared headers every module environment is seeded with.
 
     Mirrors the per-module registration in :func:`_prepare_module_environment`,
     including ``register_function_signature``'s root-scope-only rule for the
-    name-keyed table.
+    name-keyed table. The result extends *prepared*, which it leaves intact.
     """
-    binding_types: PersistentDict[int, Type] = PersistentDict()
-    signatures: dict[str, FunctionSignature] = {}
-    signatures_by_node_id: dict[int, FunctionSignature] = {}
+    binding_types: PersistentDict[int, Type] = (
+        PersistentDict() if prepared is None else prepared.binding_types.fork()
+    )
+    signatures = {} if prepared is None else dict(prepared.signatures)
+    signatures_by_node_id = {} if prepared is None else dict(prepared.signatures_by_node_id)
     for node_id, record in declared_func_sig_table.items():
         binding_types[node_id] = record.function_type
         signatures_by_node_id[node_id] = record.signature
@@ -1284,15 +1294,59 @@ class _PreparedProgram:
     environment preparation, and import-SCC candidate inference. Phase 4
     re-checks each module's own body against its prepared environment; a
     module named in ``cached_checked_modules`` at that point is reused
-    unchecked instead.
+    unchecked instead. ``type_table``, ``tables``, ``declared_seed`` and
+    ``binding_types`` are the shared state a preparation of further modules
+    copies and extends.
     """
 
     module_envs: dict[ModuleId, TypeEnvironment]
-    program_type_table: dict[DeclKey, Type]
+    type_table: TypeTable
+    tables: _ProgramTypeTables
     program_func_sig_table: dict[int, FunctionSignatureRecord]
+    declared_seed: DeclaredHeaderSeed
+    binding_types: dict[int, Type]
     candidate_records: dict[int, FunctionSignatureRecord]
     ordered_mids: tuple[ModuleId, ...]
     declaration_spans: dict[DeclarationKey, SourceSpan]
+
+    @property
+    def program_type_table(self) -> dict[DeclKey, Type]:
+        return self.tables.types
+
+
+def _shared_libraries(
+    resolved: ResolvedProgram,
+    entry_seed_env: TypeEnvironment | None,
+    cached_checked_modules: Mapping[ModuleId, CheckedModule | CheckedModuleImage],
+    retainable: RetainedSources | None,
+) -> tuple[CheckedModule, ...] | None:
+    """The imports whose preparation is a function of themselves alone, or ``None``.
+
+    That holds when every import is reused as the very checked module it was,
+    and none of them could read the entry: not imported by an import, and
+    declaring no builtin types, which every module's artifacts may read. A
+    REPL entry's session types are seeded beneath the imports, so it never
+    shares their preparation.
+    """
+    if entry_seed_env is not None or retainable is None:
+        return None
+    entry = resolved.graph.modules[resolved.entry_id]
+    libraries: list[CheckedModule] = []
+    for mid, module in resolved.modules.items():
+        if mid == resolved.entry_id:
+            continue
+        checked = cached_checked_modules.get(mid)
+        sources = retainable.get(mid)
+        if (
+            not isinstance(checked, CheckedModule)
+            or checked.resolved is not module.resolved
+            or checked.published_signatures is None
+            or sources is None
+            or any(source is entry for source in sources)
+        ):
+            return None
+        libraries.append(checked)
+    return tuple(libraries)
 
 
 def _prepare_program(
@@ -1320,9 +1374,64 @@ def _prepare_program(
     re-resolving every declaration body and function header. Omitted, every
     module's headers are prepared from source.
 
+    When every import is reused unchanged and cannot read the entry
+    (:func:`_shared_libraries`), the imports' preparation is shared by every
+    program importing exactly them, and extended by each with its entry alone;
+    only the entry then gets an environment, the only one Phase 4 reads.
+
     *session_builtin_declarations* carries a REPL session's builtin
     identities from earlier, still-live entries -- see
     :func:`~agnette.agl.typecheck.declaration_validation.validate_builtin_declaration_uniqueness`.
+    """
+    cached_checked_modules = cached_checked_modules or {}
+    libraries = _shared_libraries(resolved, entry_seed_env, cached_checked_modules, retainable)
+    if libraries is None:
+        return _prepare_modules(
+            resolved,
+            resolved,
+            entry_seed_env=entry_seed_env,
+            cached_checked_modules=cached_checked_modules,
+            retainable=retainable,
+            session_builtin_declarations=session_builtin_declarations,
+        )
+    shared = retained_library_preparation(libraries)
+    if shared is None:
+        imports = replace(
+            resolved,
+            modules={mid: m for mid, m in resolved.modules.items() if mid != resolved.entry_id},
+        )
+        prepared = _prepare_modules(
+            resolved,
+            imports,
+            cached_checked_modules=cached_checked_modules,
+            retainable=retainable,
+        )
+        # Their environments serve only reused bodies, which no later phase reads.
+        shared = replace(prepared, module_envs={})
+        retain_library_preparation(libraries, shared)
+    entry = replace(resolved, modules={resolved.entry_id: resolved.modules[resolved.entry_id]})
+    return _prepare_modules(
+        resolved,
+        entry,
+        prepared=shared,
+        session_builtin_declarations=session_builtin_declarations,
+    )
+
+
+def _prepare_modules(
+    resolved: ResolvedProgram,
+    program: ResolvedProgram,
+    *,
+    prepared: _PreparedProgram | None = None,
+    entry_seed_env: TypeEnvironment | None = None,
+    cached_checked_modules: Mapping[ModuleId, CheckedModule | CheckedModuleImage] | None = None,
+    retainable: RetainedSources | None = None,
+    session_builtin_declarations: SessionBuiltinDeclarations | None = None,
+) -> _PreparedProgram:
+    """Prepare *program*'s modules, a dependency-closed part of *resolved*, on *prepared*'s.
+
+    *prepared* holds every other module of *resolved*, none of which imports
+    one of *program*'s; it is copied, never changed. See :func:`_prepare_program`.
     """
     cached_checked_modules = cached_checked_modules or {}
 
@@ -1330,9 +1439,12 @@ def _prepare_program(
     # dual-writes into it below, and Phase 4 re-checks each module's own
     # declarations against the SAME instance, so the whole program's declarations
     # land in one table regardless of per-module checking order.
-    shared_type_table = (
-        create_seeded_type_table() if entry_seed_env is None else entry_seed_env.type_table.fork()
-    )
+    if prepared is not None:
+        shared_type_table = prepared.type_table.fork()
+    elif entry_seed_env is not None:
+        shared_type_table = entry_seed_env.type_table.fork()
+    else:
+        shared_type_table = create_seeded_type_table()
     rebind_diagnostic_spelling(shared_type_table.spelling_labels)
 
     # Phase 1: build the program-wide type table with all module types stamped
@@ -1340,11 +1452,12 @@ def _prepare_program(
     # and parameterized aliases from the per-module envs built during body
     # resolution.
     tables = _build_program_type_table(
-        resolved,
+        program,
         type_table=shared_type_table,
         entry_seed_env=entry_seed_env,
         merge_entry_type_table=False,
         cached_modules=cached_checked_modules,
+        prepared_tables=None if prepared is None else prepared.tables,
     )
     # Grouped once here, for both the signature pre-pass and every module
     # environment below.
@@ -1353,13 +1466,18 @@ def _prepare_program(
     # Phase 2: build the program-wide explicit function-signature table.
     # It resolves declared header type expressions without checking bodies;
     # unannotated functions are inferred inference SCC by inference SCC in Phase 3.
-    program_func_sig_table = _build_program_func_sig_table(
-        resolved,
+    own_func_sig_table = _build_program_func_sig_table(
+        program,
         tables,
         module_seeds,
         shared_type_table,
         entry_seed_env=entry_seed_env,
         cached_modules=cached_checked_modules,
+    )
+    program_func_sig_table = (
+        own_func_sig_table
+        if prepared is None
+        else prepared.program_func_sig_table | own_func_sig_table
     )
 
     # Phase 3: build every module environment before candidate inference. The
@@ -1370,30 +1488,34 @@ def _prepare_program(
     # down to the declared subset -- a candidate publishes only through the
     # import-SCC loop below, whichever path (fresh or cached) produced it.
     declared_func_sig_table = declared_records_for(program_func_sig_table)
-    inference_sccs = resolved.graph.sccs
+    inference_sccs = tuple(scc for scc in resolved.graph.sccs if scc[0] in program.modules)
     ordered_mids = tuple(mid for inference_scc in inference_sccs for mid in inference_scc)
     module_envs: dict[ModuleId, TypeEnvironment] = {}
-    declared_seed = _declared_header_seed(declared_func_sig_table)
+    declared_seed = _declared_header_seed(
+        declared_records_for(own_func_sig_table),
+        None if prepared is None else prepared.declared_seed,
+    )
     for mid in ordered_mids:
         module_envs[mid] = _prepare_module_environment(
             mid,
-            resolved.modules[mid].resolved,
+            program.modules[mid].resolved,
             tables,
             module_seeds,
             declared_func_sig_table,
             shared_type_table,
-            resolved.type_speller(mid),
-            entry_seed_env=entry_seed_env if mid == resolved.entry_id else None,
+            program.type_speller(mid),
+            entry_seed_env=entry_seed_env if mid == program.entry_id else None,
             declared_seed=(
-                None if entry_seed_env is not None and mid == resolved.entry_id else declared_seed
+                None if entry_seed_env is not None and mid == program.entry_id else declared_seed
             ),
-            retired_member_scopes=resolved.retired_member_scopes,
+            retired_member_scopes=program.retired_member_scopes,
         )
 
-    program_modules = {module_id: module.resolved for module_id, module in resolved.modules.items()}
-    declaration_spans = _declaration_spans(resolved)
+    declaration_spans = _declaration_spans(program)
+    if prepared is not None:
+        declaration_spans = prepared.declaration_spans | declaration_spans
 
-    _prepare_headers(resolved, module_envs, ordered_mids, retainable)
+    _prepare_headers(program, module_envs, ordered_mids, retainable)
 
     # Static let/var bindings and builtin vars need each module's headers
     # finalized (record/enum/exception bodies, constructor arities) so that a
@@ -1402,18 +1524,12 @@ def _prepare_program(
     # environment, while the environments themselves need those types only for
     # later body checks, so seed the completed binding tables into every
     # module for cross-module references only after computing them here.
-    program_static_binding_table = _build_program_static_binding_table(
-        resolved, module_envs, cached_modules=cached_checked_modules
-    )
-    program_builtin_var_table = _build_program_builtin_var_table(
-        resolved, module_envs, shared_type_table
-    )
-    _seed_program_bindings(
-        module_envs,
-        resolved.entry_id,
-        declared_seed,
-        program_static_binding_table | program_builtin_var_table,
-    )
+    binding_types = _build_program_static_binding_table(
+        program, module_envs, cached_modules=cached_checked_modules
+    ) | _build_program_builtin_var_table(program, module_envs, shared_type_table)
+    if prepared is not None:
+        binding_types = prepared.binding_types | binding_types
+    _seed_program_bindings(module_envs, program.entry_id, declared_seed, binding_types)
 
     for mid, retained in cached_checked_modules.items():
         env = module_envs[mid]
@@ -1423,7 +1539,7 @@ def _prepare_program(
         # `CheckedModule` too, by the identity gate `check_program` applies
         # before including it here -- so reading it uniformly needs no
         # instance check.
-        rmod = resolved.modules[mid].resolved
+        rmod = program.modules[mid].resolved
         for item in static_function_items(rmod.program.body.items):
             owner = rmod.receiver_owner_for(mid, item)
             record = (retained.published_signatures or {}).get(item.node_id)
@@ -1438,10 +1554,38 @@ def _prepare_program(
             )
             register_method_header(env, item, signature, receiver, mid)
 
+    own_modules = {mid: module.resolved for mid, module in program.modules.items()}
+    all_modules = {mid: module.resolved for mid, module in resolved.modules.items()}
     validate_builtin_declaration_uniqueness(
-        program_modules, resolved.entry_id, session_builtin_declarations
+        own_modules if prepared is None else all_modules,
+        program.entry_id,
+        session_builtin_declarations,
     )
-    validate_method_declaration_collisions(program_modules, shared_type_table)
+    try:
+        # The prepared modules passed alone, so a collision involves one of
+        # these modules' declarations, which this check reaches through the
+        # table's members of every other owner.
+        validate_method_declaration_collisions(own_modules, shared_type_table)
+    except AglTypeError:
+        if prepared is None:
+            raise
+        # Retained owners carry no spans: report what a whole-program check does.
+        validate_method_declaration_collisions(all_modules, shared_type_table)
+
+    # The prepared modules' candidates are closed: publish them like a
+    # dependency SCC's below, by node id only, as none is declared here.
+    prepared_candidates = {} if prepared is None else prepared.candidate_records
+    for record in prepared_candidates.values():
+        for env in module_envs.values():
+            publish_candidate_signature(
+                env,
+                declaring_env=None,
+                declaration_node_id=record.declaration_node_id,
+                name=record.name,
+                scope_path=record.scope_path,
+                signature=record.signature,
+                function_type=record.function_type,
+            )
 
     # Candidate discovery follows the reverse-topological dependency SCC
     # sequence. A cycle is one cross-module function graph; a dependency
@@ -1480,7 +1624,7 @@ def _prepare_program(
             continue
         candidates = tuple(
             CandidateModule(
-                resolved.modules[mid].resolved,
+                program.modules[mid].resolved,
                 module_envs[mid],
                 mid,
                 declaration_spans,
@@ -1498,10 +1642,13 @@ def _prepare_program(
 
     return _PreparedProgram(
         module_envs=module_envs,
-        program_type_table=tables.types,
+        type_table=shared_type_table,
+        tables=tables,
         program_func_sig_table=program_func_sig_table,
+        declared_seed=declared_seed,
+        binding_types=binding_types,
         candidate_records=candidate_records,
-        ordered_mids=ordered_mids,
+        ordered_mids=tuple(mid for scc in resolved.graph.sccs for mid in scc),
         declaration_spans=declaration_spans,
     )
 

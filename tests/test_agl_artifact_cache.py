@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -27,7 +28,7 @@ from agnette.agl.typecheck.env import (
     EnvironmentFacts,
     TypeEnvironment,
 )
-from agnette.agl.typecheck.program import _prepare_program, check_program
+from agnette.agl.typecheck.program import _prepare_program, _PreparedProgram, check_program
 from tests._agl_helpers import agl_roots, prepare_inline_code, run_inline_code
 from tests.agl.ir_harness import (
     make_file_graph_from_files,
@@ -1233,6 +1234,164 @@ def test_library_ir_a_rejected_program_carried_is_walked_again(
     trusted = _validated_libraries(libraries, entries, monkeypatch, failing=0)
 
     assert trusted == [set(), set(), {"base", "lib"}]
+
+
+_SHARED_LIBRARY_SRC = (
+    "record Box\n"
+    "  value: int\n"
+    "def Box::doubled(self) = self.value * 2\n"
+    "def increment(x: int) = x + 1\n"
+    "record Pair[A, B]\n"
+    "  first: A\n"
+    "  second: B\n"
+    "type Count = int\n"
+    "enum Shape\n"
+    "  | Circle(radius: int)\n"
+    "  | Square(side: int)\n"
+    "exception Failure\n"
+    "  code: int\n"
+    "let limit = 10\n"
+    "trait Sized[A]\n"
+    "  def size(x: A) -> int\n"
+)
+_SHARED_ENTRY_SRC = (
+    "import util::*\n"
+    "import shapes::*\n"
+    "record Local\n"
+    "  box: Box\n"
+    "  pair: Pair[Count, Shape]\n"
+    "def Local::sum(self) = twice(self.box) + increment(limit) + self.pair.first\n"
+    "def Box::tripled(self) = self.value * 3\n"
+    "let local = Local(box = Box(value = 1), pair = Pair(first = 2, second = Circle(radius = 1)))\n"
+    "local.sum() + Box(value = 2).tripled()\n"
+)
+
+
+@pytest.fixture
+def shared_libraries(tmp_path: Path) -> Path:
+    write_module_file(tmp_path, "shapes", _SHARED_LIBRARY_SRC)
+    write_module_file(tmp_path, "util", "import shapes::*\ndef twice(b: Box) = b.doubled() * 2\n")
+    return tmp_path
+
+
+def _resolved_over(root: Path, entry: str) -> ResolvedProgram:
+    return resolve_program(
+        make_inline_graph_from_files(root, {"entry": entry}, default_stdlib=False, module_root=root)
+    )
+
+
+def test_programs_importing_the_same_checked_libraries_prepare_them_once(
+    shared_libraries: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agnette.agl.typecheck import program as program_module
+
+    prepared: list[set[str]] = []
+    original = program_module._build_program_type_table
+
+    def spied(resolved: ResolvedProgram, **kwargs: Any) -> Any:
+        prepared.append(
+            {"entry" if mid == resolved.entry_id else mid.path_str() for mid in resolved.modules}
+        )
+        return original(resolved, **kwargs)
+
+    monkeypatch.setattr(program_module, "_build_program_type_table", spied)
+    for entry in (
+        _SHARED_ENTRY_SRC,
+        _SHARED_ENTRY_SRC.replace("tripled()", "tripled() + 1"),
+        _SHARED_ENTRY_SRC.replace("tripled()", "tripled() + 2"),
+        "import shapes::*\nlimit\n",
+    ):
+        check_program(_resolved_over(shared_libraries, entry))
+
+    libraries = {"shapes", "util"}
+    assert prepared == [
+        {"entry", *libraries},  # nothing checked yet: one preparation of everything
+        libraries,  # the libraries' preparation, shared from here on
+        {"entry"},
+        {"entry"},
+        {"shapes"},  # another set of libraries
+        {"entry"},
+    ]
+
+
+def _entry_preparation_state(prepared: _PreparedProgram, entry_id: ModuleId) -> dict[str, object]:
+    """Everything a prepared program hands the entry's check, in comparable form."""
+    state = {
+        name: _normalize_env_value(value)
+        for name, value in vars(prepared.module_envs[entry_id]).items()
+        if name not in {"_import_env", "_scope_nodes"}
+    }
+    state["program_type_table"] = prepared.program_type_table
+    state["program_func_sig_table"] = prepared.program_func_sig_table
+    state["candidate_records"] = prepared.candidate_records
+    state["declaration_spans"] = prepared.declaration_spans
+    state["ordered_mids"] = prepared.ordered_mids
+    return state
+
+
+def test_a_shared_library_preparation_matches_a_cache_free_one(shared_libraries: Path) -> None:
+    resolved = _resolved_over(shared_libraries, _SHARED_ENTRY_SRC)
+    checked = check_program(resolved)
+    retainable = artifact_cache.retained_module_sources(resolved.graph)
+    libraries = {mid: cm for mid, cm in checked.modules.items() if mid != resolved.entry_id}
+
+    cache_free = _entry_preparation_state(_prepare_program(resolved), resolved.entry_id)
+    # The first preparation builds the shared libraries' state, the second reuses it.
+    for _ in range(2):
+        shared = _prepare_program(resolved, cached_checked_modules=libraries, retainable=retainable)
+        state = _entry_preparation_state(shared, resolved.entry_id)
+        assert set(shared.module_envs) == {resolved.entry_id}
+        assert [name for name in cache_free if cache_free[name] != state.get(name)] == []
+
+
+def _first_type_error(root: Path, entry: str) -> tuple[str, object, object]:
+    with pytest.raises(AglTypeError) as caught:
+        check_program(_resolved_over(root, entry))
+    return str(caught.value), caught.value.span, caught.value.related
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "import shapes::*\ndef Box::value(self) = 1\n()",
+        (
+            "import shapes::*\n"
+            "exception Sub extends Failure\n"
+            "  detail: text\n"
+            "def Sub::code(self) = 1\n"
+            "()"
+        ),
+        "import shapes::*\nrecord Loop\n  next: Loop\n()",
+        "import shapes::*\nrecord Bad\n  thing: Missing\n()",
+        "import shapes::*\ndef bad() -> Count = true\n()",
+    ],
+    ids=["field-collision", "inherited-field-collision", "uninhabited", "unknown-type", "body"],
+)
+def test_an_entry_over_a_shared_library_preparation_fails_as_in_a_cold_compile(
+    shared_libraries: Path, entry: str
+) -> None:
+    artifact_cache.clear_retained_artifacts()
+    cold = _first_type_error(shared_libraries, entry)
+    for _ in range(2):  # check the libraries, then share their preparation
+        check_program(_resolved_over(shared_libraries, "import shapes::*\nlimit\n"))
+
+    assert _first_type_error(shared_libraries, entry) == cold
+
+
+def test_a_program_over_a_shared_library_preparation_lowers_as_a_cold_compile(
+    shared_libraries: Path,
+) -> None:
+    def lowered() -> object:
+        checked = check_program(_resolved_over(shared_libraries, _SHARED_ENTRY_SRC))
+        compiled = compile_program_matches(checked).compiled
+        assert compiled is not None
+        return lower_program(compiled)
+
+    artifact_cache.clear_retained_artifacts()
+    cold = lowered()
+    lowered()
+
+    assert lowered() == cold
 
 
 def test_dependency_source_groups_are_shared_across_cycle_members_and_passes(

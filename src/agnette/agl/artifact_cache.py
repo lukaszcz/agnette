@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from agnette.agl.modules.loader import LoadedModule, ModuleGraph
     from agnette.agl.scope.program import ResolvedModule, _ModuleExports, _ModuleTables
     from agnette.agl.typecheck.env import CheckedModule, CheckedModuleImage, EnvironmentFacts
+    from agnette.agl.typecheck.program import _PreparedProgram
 
 # One entry per module per distinct set of sources a process compiles against.
 # A standard library is a few dozen modules and a project rarely many more, so
@@ -203,6 +204,27 @@ def retain_ir_validated_with(
     _VALIDATED_IR.put(
         _validated_ir_key(module, dependencies), _EMPTY_SOURCES, (module, *dependencies)
     )
+
+
+# The type-checking preparation of a program's imports, keyed by the identities of their
+# checked modules; each entry keeps them alive. A preparation holds a whole type table, so
+# fewer are kept than per-module artifacts.
+_PREPARED_LIBRARIES: _ArtifactStore[
+    tuple[_PreparedProgram, tuple[CheckedModule, ...]], frozenset[int]
+] = _ArtifactStore(capacity=64, persist=False)
+
+
+def retained_library_preparation(libraries: tuple[CheckedModule, ...]) -> _PreparedProgram | None:
+    """Return the preparation of exactly *libraries*, reused unchanged, if retained."""
+    found = _PREPARED_LIBRARIES.get(frozenset(map(id, libraries)), _EMPTY_SOURCES)
+    return None if found is None else found[0]
+
+
+def retain_library_preparation(
+    libraries: tuple[CheckedModule, ...], prepared: _PreparedProgram
+) -> None:
+    """Retain the preparation of *libraries*, a function of them alone, for later programs."""
+    _PREPARED_LIBRARIES.put(frozenset(map(id, libraries)), _EMPTY_SOURCES, (prepared, libraries))
 
 
 def retained_module_sources(graph: ModuleGraph) -> RetainedSources:
@@ -558,3 +580,4 @@ def clear_retained_artifacts() -> None:
     _FINGERPRINTS.clear()
     _LOWERED.clear()
     _VALIDATED_IR.clear()
+    _PREPARED_LIBRARIES.clear()
