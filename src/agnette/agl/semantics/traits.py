@@ -560,12 +560,10 @@ def fixing_type_vars(goal: TraitType, table: TypeTable, givens: Givens) -> tuple
     return lacking if isinstance(solve_goal(goal, table, extended), Solved) else ()
 
 
-def inherited_members(
-    trait: TraitDef, table: TypeTable
-) -> tuple[tuple[TraitType, TraitMember], ...]:
-    """Return each member of *trait*'s supertrait closure with the application declaring it.
+def inherited_members(trait: TraitDef, table: TypeTable) -> Iterator[tuple[TraitType, TraitMember]]:
+    """Yield inherited members with their declaring applications over *trait*'s parameters.
 
-    The closure walks supertraits instantiated at *trait*'s own parameters, nearest first.
+    Walk depth first so callers can stop at a match or clash without expanding each level.
     A member reached along several paths at one application appears once; two
     applications of one trait (``Base[A]`` and ``Base[array[A]]``) supply distinct members.
     """
@@ -591,17 +589,16 @@ def inherited_members(
 
     start = trait.generic_handle()
     seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
-    pending = list(_supertraits(start, table, relevant))
-    found: list[tuple[TraitType, TraitMember]] = []
+    pending = list(reversed(_supertraits(start, table, relevant)))
     while pending:
-        application = pending.pop(0)
-        if (application.decl_id, application.type_args) in seen:
+        application = pending.pop()
+        key = application.decl_id, application.type_args
+        if key in seen:
             continue
-        seen.add((application.decl_id, application.type_args))
-        declaring = table.traits_by_id()[application.decl_id]
-        found.extend((application, member) for member in declaring.members)
-        pending.extend(_supertraits(application, table, relevant))
-    return tuple(found)
+        seen.add(key)
+        for member in definitions[application.decl_id].members:
+            yield application, member
+        pending.extend(reversed(_supertraits(application, table, relevant)))
 
 
 def find_trait_member(

@@ -59,9 +59,10 @@ from agnette.agl.semantics.types import (
     type_children,
 )
 from agnette.agl.syntax.nodes import static_trait_items
-from agnette.agl.typecheck.env import TraitFact
+from agnette.agl.typecheck.env import AglTypeError, TraitFact
 from agnette.agl.typecheck.program import check_program
 from tests.agl.ir_harness import make_file_graph_from_files, make_graph_from_files
+from tests.agl.module_graph import resolve_and_check_entry
 
 T = TypeVarType("T")
 _NEXT_ID = iter(range(5000, 6000))
@@ -115,6 +116,20 @@ def table() -> TypeTable:
     return table
 
 
+@pytest.fixture
+def bounded_trait_substitution(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = trait_semantics.substitute
+    calls = 0
+
+    def bounded_substitute(typ: TraitType, subst: Mapping[str, Type]) -> TraitType:
+        nonlocal calls
+        calls += 1
+        assert calls <= 100
+        return original(typ, subst)
+
+    monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
+
+
 class TestTraitRegistry:
     def test_inherited_member_through_a_diamond_is_listed_once(self) -> None:
         table = TypeTable()
@@ -125,7 +140,7 @@ class TestTraitRegistry:
         _declare(table, "Right", ("Base",))
         top = _declare(table, "Top", ("Left",), ("Right",))
 
-        assert inherited_members(top, table) == ((base.handle((TypeVarType("A"),)), member),)
+        assert tuple(inherited_members(top, table)) == ((base.handle((TypeVarType("A"),)), member),)
 
     def test_a_trait_is_found_by_declaration_key_and_by_identity(self, table: TypeTable) -> None:
         base = _by_name(table, "Base")
@@ -141,9 +156,8 @@ class TestTraitRegistry:
         assert table.trait_named(extra.declaration_key) == extra
         assert _by_name(fork, "Base") == _by_name(table, "Base")
 
-    def test_inherited_members_prune_empty_specialized_branches(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @pytest.mark.usefixtures("bounded_trait_substitution")
+    def test_inherited_members_prune_empty_specialized_branches(self) -> None:
         table = TypeTable()
         parent = _declare(table, "Empty")
         a = TypeVarType("A")
@@ -173,23 +187,25 @@ class TestTraitRegistry:
         )
         table.register_trait(top)
 
-        original = trait_semantics.substitute
-        calls = 0
+        assert tuple(inherited_members(top, table)) == ((base.handle((ArrayType(a),)), member),)
 
-        def bounded_substitute(typ: TraitType, subst: Mapping[str, Type]) -> TraitType:
-            nonlocal calls
-            calls += 1
-            assert calls <= 100
-            return original(typ, subst)
+    @pytest.mark.usefixtures("bounded_trait_substitution")
+    def test_inherited_member_collision_stops_specialized_supertrait_walk(self) -> None:
+        source = (
+            "\n".join(
+                f"trait T{i}[A] extends T{i - 1}[array[A]], T{i - 1}[dict[text, A]]"
+                for i in range(16, 0, -1)
+            )
+            + "\ntrait T0[A]\n  def show(value: A) -> text\n"
+        )
 
-        monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
-        assert inherited_members(top, table) == ((base.handle((ArrayType(a),)), member),)
+        with pytest.raises(AglTypeError, match="inherits.*show"):
+            resolve_and_check_entry(source)
 
 
 class TestGivens:
-    def test_irrelevant_specialized_supertraits_are_not_expanded(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @pytest.mark.usefixtures("bounded_trait_substitution")
+    def test_irrelevant_specialized_supertraits_are_not_expanded(self) -> None:
         table = TypeTable()
         root = parent = _declare(table, "Root")
         a = TypeVarType("A")
@@ -210,16 +226,6 @@ class TestGivens:
             table.register_trait(parent)
             argument = ArrayType(argument)
         unrelated = _declare(table, "Unrelated")
-        original = trait_semantics.substitute
-        calls = 0
-
-        def bounded_substitute(typ: TraitType, subst: Mapping[str, Type]) -> TraitType:
-            nonlocal calls
-            calls += 1
-            assert calls <= 100
-            return original(typ, subst)
-
-        monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
         spec = ConstraintSpec(parent.handle((T,)))
         givens = givens_of([spec], table)
         assert (
