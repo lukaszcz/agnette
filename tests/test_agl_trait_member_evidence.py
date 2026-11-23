@@ -64,6 +64,22 @@ print(r.run::[int]::{Label(label = fn(x) => x + 1)}(2))
     assert evaluate_ir_output(source) == "13\n"
 
 
+def test_recursive_dot_call_defers_explicit_evidence_until_receiver_is_known() -> None:
+    source = """\
+trait Step[A]
+  def step(self) -> int
+
+instance Step[int]
+  def step(self) = self + 1
+
+def count(n: int) =
+  if n == 0 => 0 else => count(n - 1).step::{_}()
+
+print(count(3))
+"""
+    assert evaluate_ir_output(source) == "3\n"
+
+
 _RUN = """\
 trait Input[A]
   def read(x: A) -> int

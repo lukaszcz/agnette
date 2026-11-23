@@ -722,13 +722,13 @@ class _SlottedGoal:
 class _ExplicitEvidence:
     """The ``::{…}`` entries of one callee occurrence.
 
-    ``consumed`` is set once the occurrence's constraint block is registered; a scope
-    that exits without it applied the entries to a callee with no constraints.
+    ``handled`` is set when the constraint block registers or member selection defers
+    to the definitive pass. Otherwise the callee has no constraints.
     """
 
     entries: tuple[Expr | None, ...]
     span: SourceSpan
-    consumed: bool = False
+    handled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -2648,7 +2648,7 @@ class _Checker:
         holder = self._explicit_evidence.get(node_id)
         if holder is None:
             return ()
-        holder.consumed = True
+        holder.handled = True
         if len(holder.entries) != count:
             raise AglTypeError(
                 f"'{subject}' takes {count} evidence "
@@ -2668,8 +2668,7 @@ class _Checker:
     ) -> Iterator[None]:
         """Offer the ``::{…}`` *entries* to the registration at any of *node_ids*.
 
-        Raises if there is no node to offer them to (no callee name), or at exit if no
-        constraint block took them: the callee has no constraints.
+        Rejects a missing callee name or a callee found to have no constraints.
         """
         if not entries:
             yield
@@ -2682,7 +2681,7 @@ class _Checker:
         self._explicit_evidence.update(dict.fromkeys(node_ids, holder))
         try:
             yield
-            if not holder.consumed:
+            if not holder.handled:
                 raise AglTypeError(
                     f"'{subject}' has no constraints, so it takes no explicit evidence.",
                     span=span,
@@ -6488,8 +6487,15 @@ class _Checker:
         return self._when_solved(
             [self._check_expr(node.obj, expected=None)],
             lambda obj_type: self._judge_field_access(node, obj_type, expected, type_args),
-            self._fresh_variable,
+            lambda: self._defer_field_access(node),
         )
+
+    def _defer_field_access(self, node: FieldAccess) -> Type:
+        """Leave evidence validation to the pass that can select the member."""
+        holder = self._explicit_evidence.get(node.node_id)
+        if holder is not None:
+            holder.handled = True
+        return self._fresh_variable()
 
     def _judge_field_access(
         self,
