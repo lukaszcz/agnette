@@ -35,7 +35,7 @@ through the standard library's declaration.
 from __future__ import annotations
 
 import enum
-from collections.abc import Container, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -56,6 +56,7 @@ from agnette.agl.semantics.type_table import (
 )
 from agnette.agl.semantics.types import (
     EnumType,
+    InferenceVarType,
     RecordType,
     TraitType,
     Type,
@@ -63,6 +64,7 @@ from agnette.agl.semantics.types import (
     UnitType,
     contains_inference_var,
     free_type_vars,
+    match_type_template,
     substitute,
 )
 from agnette.agl.semantics.wire import WireObstacle
@@ -131,18 +133,65 @@ def _supertraits(
     )
 
 
+def _goal_filter(
+    goal: TraitType, definitions: Mapping[DeclId, TraitDef], relevant: set[DeclId]
+) -> Callable[[TraitType], bool]:
+    """Pull the goal's arguments back through supertrait templates before walking paths."""
+    wildcard = InferenceVarType()
+    memo: dict[DeclId, frozenset[TraitType]] = {goal.decl_id: frozenset((goal,))}
+
+    def requirements(decl_id: DeclId) -> frozenset[TraitType]:
+        if (cached := memo.get(decl_id)) is not None:
+            return cached
+        definition = definitions[decl_id]
+        required: set[TraitType] = set()
+        for edge in definition.supertraits:
+            if edge.decl_id not in relevant:
+                continue
+            for target in requirements(edge.decl_id):
+                match = match_type_template(
+                    edge,
+                    target,
+                    definition.type_params,
+                    require_all_bound=False,
+                    wildcard_inference_vars=True,
+                )
+                if match is not None:
+                    # A parameter not fixed by this edge need not be checked.
+                    bindings = dict(match.bindings)
+                    required.add(
+                        definition.handle(
+                            tuple(bindings.get(name, wildcard) for name in definition.type_params)
+                        )
+                    )
+        result = memo[decl_id] = frozenset(required)
+        return result
+
+    def can_reach(application: TraitType) -> bool:
+        if application.decl_id == goal.decl_id:
+            return application.type_args == goal.type_args
+        return any(
+            match_type_template(application, required, (), wildcard_inference_vars=True) is not None
+            for required in requirements(application.decl_id)
+        )
+
+    return can_reach
+
+
 def _closure(
     trait: TraitType,
     entry: int,
     path: tuple[SuperStep, ...],
     table: TypeTable,
-    targets: set[DeclId],
+    targets: set[DeclId] | TraitType,
 ) -> tuple[Given, ...]:
-    """Return up to two paths to each targeted application."""
+    """Return up to two paths per application, targeting declarations or an exact goal."""
+    exact = targets if isinstance(targets, TraitType) else None
+    target_ids = {targets.decl_id} if isinstance(targets, TraitType) else targets
     found: list[Given] = []
     counts: dict[tuple[DeclId, tuple[Type, ...]], int] = {}
     definitions = table.traits_by_id()
-    relevant = set(targets)
+    relevant = set(target_ids)
     changed = True
     while changed:
         before = len(relevant)
@@ -152,16 +201,19 @@ def _closure(
             if any(super_trait.decl_id in relevant for super_trait in definition.supertraits)
         )
         changed = len(relevant) != before
+    can_reach = _goal_filter(exact, definitions, relevant) if exact is not None else None
 
     def visit(application: TraitType, projection: tuple[SuperStep, ...]) -> None:
         if application.decl_id not in relevant:
+            return
+        if can_reach is not None and (len(found) == 2 or not can_reach(application)):
             return
         key = application.decl_id, application.type_args
         count = counts.get(key, 0)
         if count == 2:
             return
         counts[key] = count + 1
-        if application.decl_id in targets:
+        if application.decl_id in target_ids:
             found.append(Given(application, entry, projection))
         definition = definitions[application.decl_id]
         subst: Mapping[str, Type] = dict(
@@ -192,10 +244,9 @@ def entailed_entries(
     pairs = []
     for entry, constraint in enumerate(constraints):
         for index, target in enumerate(constraints):
-            if index != entry:
-                for given in _closure(constraint.trait, entry, (), table, {target.trait.decl_id}):
-                    if given.path and _spells(given, target.trait):
-                        pairs.append((index, entry))
+            if constraint.trait.decl_id != target.trait.decl_id:
+                for _ in _closure(constraint.trait, entry, (), table, target.trait):
+                    pairs.append((index, entry))
     return tuple(pairs)
 
 
@@ -321,22 +372,18 @@ def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:
     return given.entry, given.path
 
 
-def _spells(given: Given, goal: TraitType) -> bool:
-    """Whether *given* is the trait application *goal*."""
-    return given.trait.decl_id == goal.decl_id and given.trait.type_args == goal.type_args
-
-
-def _reachable_givens(trait: DeclId, givens: Givens, table: TypeTable) -> Iterator[Given]:
-    """Yield the givens reaching *trait* through their supertrait paths."""
+def _reachable_givens(
+    target: DeclId | TraitType, givens: Givens, table: TypeTable
+) -> Iterator[Given]:
+    """Yield the givens reaching a trait declaration or exact application."""
+    targets = {target} if isinstance(target, int) else target
     for given in givens.entries:
-        yield from _closure(given.trait, given.entry, given.path, table, {trait})
+        yield from _closure(given.trait, given.entry, given.path, table, targets)
 
 
 def _providing(goal: TraitType, givens: Givens, table: TypeTable) -> tuple[Given, ...]:
-    """Return the *candidates* that spell *goal*, one per supertrait path reaching it."""
-    return tuple(
-        found for found in _reachable_givens(goal.decl_id, givens, table) if _spells(found, goal)
-    )
+    """Return the paths spelling *goal*, up to two per entry."""
+    return tuple(_reachable_givens(goal, givens, table))
 
 
 def solve_goal(

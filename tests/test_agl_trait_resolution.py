@@ -187,13 +187,15 @@ class TestTraitRegistry:
 
 
 class TestGivens:
-    def test_unused_specialized_supertraits_are_not_expanded(
+    def test_irrelevant_specialized_supertraits_are_not_expanded(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         table = TypeTable()
-        parent = _declare(table, "Root")
+        root = parent = _declare(table, "Root")
         a = TypeVarType("A")
-        for index in range(12):
+        argument: Type = T
+        levels = 19
+        for index in range(levels):
             parent = TraitDef(
                 f"Branch{index}",
                 ENTRY_ID,
@@ -201,11 +203,12 @@ class TestGivens:
                 next(_NEXT_ID),
                 ("A",),
                 supertraits=(
+                    parent.handle((DictType(IntType(), a),)),
                     parent.handle((ArrayType(a),)),
-                    parent.handle((DictType(TextType(), a),)),
                 ),
             )
             table.register_trait(parent)
+            argument = ArrayType(argument)
         unrelated = _declare(table, "Unrelated")
         original = trait_semantics.substitute
         calls = 0
@@ -217,11 +220,39 @@ class TestGivens:
             return original(typ, subst)
 
         monkeypatch.setattr(trait_semantics, "substitute", bounded_substitute)
-        givens = givens_of([ConstraintSpec(parent.handle((T,)))], table)
+        spec = ConstraintSpec(parent.handle((T,)))
+        givens = givens_of([spec], table)
         assert (
             _failure(solve_goal(unrelated.handle((T,)), table, givens)) is GoalFailure.UNSATISFIED
         )
         assert trait_semantics.find_trait_member(parent, "missing", table) is None
+
+        goal = root.handle((argument,))
+        solution = solve_goal(goal, table, givens)
+        assert isinstance(solution, Solved) and solution.given is not None
+        assert [step.position for step in solution.given.path] == [1] * levels
+        assert entailed_entries([ConstraintSpec(goal), spec], table) == ((0, 1),)
+
+    def test_a_supertrait_path_can_drop_arguments(self) -> None:
+        table = TypeTable()
+        base = _declare(table, "Base")
+        a = TypeVarType("A")
+        mid = TraitDef(
+            "Mid", ENTRY_ID, (), next(_NEXT_ID), ("A", "B"), supertraits=(base.handle((a,)),)
+        )
+        table.register_trait(mid)
+        top = TraitDef(
+            "Top",
+            ENTRY_ID,
+            (),
+            next(_NEXT_ID),
+            ("A",),
+            supertraits=(mid.handle((a, ArrayType(a))), mid.handle((a, DictType(IntType(), a)))),
+        )
+        table.register_trait(top)
+        givens = givens_of([ConstraintSpec(top.handle((T,)))], table)
+
+        assert _failure(solve_goal(base.handle((T,)), table, givens)) is GoalFailure.AMBIGUOUS
 
     def test_nested_diamonds_keep_only_paths_needed_for_ambiguity(self) -> None:
         table = TypeTable()
@@ -237,8 +268,11 @@ class TestGivens:
         givens = givens_of([_spec(table, parent)], table)
 
         assert len(givens.entries) <= 2 * (1 + 3 * 8)
-        assert _failure(solve_goal(_by_name(table, "Base").handle((T,)), table, givens)) is (
-            GoalFailure.AMBIGUOUS
+        base = _by_name(table, "Base")
+        assert _failure(solve_goal(base.handle((T,)), table, givens)) is GoalFailure.AMBIGUOUS
+        assert (
+            trait_applicability(base.decl_node_id, T, table, givens, frozenset())
+            is Applicability.DEFINITELY
         )
 
     def test_an_entry_is_given_with_every_supertrait_and_its_path(self, table: TypeTable) -> None:
