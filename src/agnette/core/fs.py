@@ -7,7 +7,7 @@ import shutil
 import sys
 from collections.abc import Iterable
 from pathlib import Path
-from stat import S_IMODE
+from stat import S_IMODE, S_ISREG
 from uuid import uuid4
 
 from agnette.core import dry_run
@@ -88,6 +88,15 @@ def lstat(path: Path) -> os.stat_result:
     """Return stat information for *path* itself, without following a final symbolic link."""
 
     return path.lstat()
+
+
+def regular_file_stat(path: Path) -> os.stat_result:
+    """Stat a regular file, rejecting symlinks and other file types."""
+
+    status = path.lstat()
+    if not S_ISREG(status.st_mode):
+        raise ValueError(f"not a regular file: {path}")
+    return status
 
 
 def identity_stamp(path: Path) -> IdentityStamp:

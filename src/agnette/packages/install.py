@@ -390,7 +390,7 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
             digest_path = store.source_manifest_digest_path(
                 package.manifest.name, package.manifest.version
             )
-            previous_digest = digest_path.read_bytes() if digest_path.exists() else None
+            previous_digest = _snapshot_source_manifest_digest(digest_path)
             _write_source_manifest_digest(store, package.manifest, manifest_bytes)
             digest_snapshot = {digest_path: previous_digest}
             _commit_activation(store, state.index)
@@ -561,6 +561,16 @@ def _uninstall_inactive_version(store: PackageStore, name: str, version: semver.
     except OSError as exc:
         raise PackageInstallError(f"cannot remove package {name!r}: {exc}") from exc
     _finish_uninstall(store, name, tombstone, version=version)
+
+
+def _snapshot_source_manifest_digest(path: Path) -> bytes | None:
+    """Capture the prior digest for rollback without opening nonregular files."""
+
+    try:
+        fs.regular_file_stat(path)
+    except FileNotFoundError:
+        return None
+    return path.read_bytes()
 
 
 def _write_source_manifest_digest(
@@ -806,7 +816,7 @@ def _install_directory(
                 package.manifest.name, package.manifest.version
             )
             state.source_digests.setdefault(
-                digest_path, digest_path.read_bytes() if digest_path.exists() else None
+                digest_path, _snapshot_source_manifest_digest(digest_path)
             )
             _write_source_manifest_digest(state.store, package.manifest, manifest_bytes)
         except (OSError, ValueError) as exc:

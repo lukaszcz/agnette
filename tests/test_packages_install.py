@@ -5,8 +5,10 @@ from __future__ import annotations
 import errno
 import hashlib
 import math
+import os
 import re
 import shutil
+import stat
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator
@@ -769,6 +771,36 @@ def test_install_shipped_standard_library_selects_store_copy(tmp_path: Path) -> 
     installed = install_directory(_stdlib_source(), home=home, env={})
 
     assert select_stdlib_root(home=home, env={}).root == installed.root
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+def test_stdlib_replacement_rejects_a_fifo_source_digest(
+    prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, refresh: bool
+) -> None:
+    home = prebuilt_store(_SHIPPED_STDLIB)
+    store = global_store(home=home, env={})
+    index = load_activation_index(store)
+    root = _store_root(home, "std", AGM_VERSION)
+    inode = root.stat().st_ino
+    digest = store.source_manifest_digest_path("std", index.packages["std"].version)
+    digest.unlink()
+    os.mkfifo(digest)
+    read_bytes = Path.read_bytes
+
+    def read_without_blocking(path: Path) -> bytes:
+        assert path != digest, "reading the FIFO would block"
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_without_blocking)
+    with pytest.raises(PackageInstallError):
+        if refresh:
+            refresh_managed_stdlib(store, _stdlib_source())
+        else:
+            install_directory_with_plan(global_layers(home, {}), _stdlib_source(), reinstall=True)
+
+    assert stat.S_ISFIFO(digest.lstat().st_mode)
+    assert root.stat().st_ino == inode
+    assert load_activation_index(store) == index
 
 
 def test_install_shipped_standard_library_rolls_back_if_digest_write_fails(

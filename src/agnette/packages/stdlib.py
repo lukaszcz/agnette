@@ -79,13 +79,6 @@ def _stamp(status: os.stat_result) -> Stamp:
     return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
 
 
-def _regular_file_stat(path: Path) -> os.stat_result:
-    status = path.lstat()
-    if not stat.S_ISREG(status.st_mode):
-        raise ValueError(f"not a regular file: {path}")
-    return status
-
-
 def _directory_stamp(status: os.stat_result) -> Stamp:
     """A directory's identity: only its inode, as its size and times change with ``__pycache__``."""
     return (0, 0, 0, status.st_ino)
@@ -184,8 +177,8 @@ def _signature_text(
     """
     record_path = store.canonical_package_path(STD_PACKAGE_NAME, version) / RECORD_NAME
     manifest_path = store.source_manifest_digest_path(STD_PACKAGE_NAME, version)
-    record = _stamp(_regular_file_stat(record_path))
-    manifest = _stamp(_regular_file_stat(manifest_path))
+    record = _stamp(fs.regular_file_stat(record_path))
+    manifest = _stamp(fs.regular_file_stat(manifest_path))
     payload: dict[str, object] = {
         "version": 4,
         "root": str(shipped.resolve()),
@@ -243,7 +236,7 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
         current, newest_ns = _signature_text(store, version, shipped, tree, installed_tree)
         signature_path = store.shipped_signature_path(STD_PACKAGE_NAME, version)
         try:
-            _regular_file_stat(signature_path)
+            fs.regular_file_stat(signature_path)
             if fs.read_text(signature_path) == current:
                 return _stamp(parent.stat()) == parent_stamp
         except (OSError, ValueError):
