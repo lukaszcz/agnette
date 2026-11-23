@@ -148,7 +148,7 @@ def _handle_type(arg: str, ctx: MetaContext) -> MetaOutcome:
 
 
 def _handle_info(arg: str, ctx: MetaContext) -> MetaOutcome:
-    """``:info NAME`` — display a binding, function, type, imported module, or scope as AgL.
+    """``:info NAME`` — display a declaration, imported module, or scope as AgL.
 
     A name scope rejects shows scope's diagnostic, exactly as an entry spelling it would.
     """
@@ -326,7 +326,7 @@ _COMMANDS: list[MetaCommand] = [
     MetaCommand(
         names=("info",),
         usage=":info NAME",
-        summary="Show a binding, function, type, module, or scope as AgL.",
+        summary="Show a declaration (including instances), module, or scope as AgL.",
         handler=_handle_info,
     ),
     MetaCommand(

@@ -908,7 +908,7 @@ Meta-commands start with a single `:`; a line starting with `::` is an AgL entry
 | `:quit` / `:exit` (or Ctrl-D) | Exit the REPL, terminating the session's attached forked processes |
 | `:reset` | Clear the whole session (bindings, types, declarations, imports, and uses), terminating its attached forked processes |
 | `:type EXPR` | Type-check `EXPR` against the session and print its type (no eval); a module-level `@!doc` draws the `unused-module-doc` warning as in an entry |
-| `:info NAME` | Show the current binding, function, constructor, type, imported module, or scope region as concise AgL, with its documentation; the rich console highlights it |
+| `:info NAME` | Show a declaration (including named instances), imported module, or scope region as concise AgL, with its documentation; the rich console highlights it |
 | `:bindings` / `:env` | List current bindings as `name : Type = value` |
 | `:set echo on\|off` | Toggle result echoing |
 | `:set echo-unit on\|off` | Toggle echoing `unit`-typed entries too (off by default) |

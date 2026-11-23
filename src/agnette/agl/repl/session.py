@@ -2239,7 +2239,7 @@ class ReplSession:
         )
 
     def _describe_declaration(self, name: str, parsed: "_InfoName") -> str | None:
-        """Describe the binding, function, constructor, or type *name*, parsed, selects."""
+        """Describe the binding, function, instance, constructor, or type *name* selects."""
         from agnette.agl.repl.render import _render_value_or_cyclic_message
         from agnette.agl.semantics.values import Cell
 
@@ -2251,8 +2251,17 @@ class ReplSession:
             else None
         )
         if ref is not None and ref.kind.value != "constructor_binding":
-            declared = _declared_spelling(ref.scope_path, ref.name)
             type_env = self._info_type_env(ref.module_id)
+            instance = type_env.type_table.instance_declared_at(ref.decl_node_id)
+            if instance is not None:
+                section = _format_info_section(
+                    "Type",
+                    repr(instance.head),
+                    location,
+                    self._declaration_doc(ref.module_id, ref.decl_node_id),
+                )
+                return f"{name} is an instance.\n{section}"
+            declared = _declared_spelling(ref.scope_path, ref.name)
             signature = type_env.get_function_signature_by_node_id(ref.decl_node_id)
             if signature is not None:
                 return "\n".join(

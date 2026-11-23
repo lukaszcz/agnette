@@ -602,6 +602,43 @@ class TestInfo:
         assert outcome.highlight_as_agl is True
         assert outcome.agl_ranges[0] == (0, len("count"))
 
+    @pytest.mark.parametrize(
+        ("imported", "declaration", "head"),
+        [
+            pytest.param(
+                False,
+                'instance render-value: Render[int]\n  def render(x) = "int"',
+                "Render[int]",
+                id="local",
+            ),
+            pytest.param(
+                True,
+                "instance render-value[A]{r: Render[A]}: Render[array[A]]\n"
+                "  def render(x) = r.render(x[0])",
+                "lib::Render[array[A]]",
+                id="imported-contextual",
+            ),
+        ],
+    )
+    def test_info_reports_a_named_instance_type(
+        self, tmp_path: Path, imported: bool, declaration: str, head: str
+    ) -> None:
+        trait = "trait Render[A]\n  def render(x: A) -> text"
+        session = repl_session_with_root(tmp_path)
+        if imported:
+            (tmp_path / "lib.agl").write_text(f"{trait}\n\n{declaration}\n", encoding="utf-8")
+            assert session.eval_entry("import lib").ok
+        else:
+            assert session.eval_entry(trait).ok
+            assert session.eval_entry(declaration).ok
+        name = "lib::render-value" if imported else "render-value"
+
+        outcome = meta_mod.dispatch_meta(f":info {name}", _session_ctx(session))
+
+        assert outcome.text is not None
+        assert outcome.text.startswith(f"{name} is an instance.")
+        assert f"Type:\n  {head}" in outcome.text
+
     @pytest.mark.parametrize("name", ["int", "text", "decimal", "unit", "json"])
     def test_info_describes_a_builtin_type_as_an_entry_reads_it(self, name: str) -> None:
         session = _open_session()
