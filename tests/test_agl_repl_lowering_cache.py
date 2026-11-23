@@ -290,18 +290,33 @@ def test_dependency_retry_handles_are_part_of_the_cache_context(
     assert cached.modules[worker] is not linked.modules[worker]
 
 
+@pytest.mark.parametrize(
+    ("worker_body", "call"),
+    [
+        pytest.param(
+            "def make() -> dependency::Score[int] =\n"
+            "  dependency::Score(offset = fn(x: int) => x)\n",
+            "worker::make().score(2)",
+            id="constructor",
+        ),
+        pytest.param(
+            "instance scorer: dependency::Score[int]\n  def offset(x) = x\n",
+            "worker::scorer.score(2)",
+            id="block-instance",
+        ),
+    ],
+)
 def test_dependency_retry_default_body_handles_are_part_of_the_cache_context(
-    tmp_path: Path,
+    tmp_path: Path, worker_body: str, call: str
 ) -> None:
     (tmp_path / "dependency.agl").write_text(
-        "trait Greeter[A]\n  def name(x: A) -> text\n  def hello(x: A) -> text = name(x)\n"
+        "var base = 40\n"
+        "trait Score[A]\n"
+        "  def offset(x: A) -> int\n"
+        "  def score(x: A) -> int = base + offset(x)\n"
     )
-    (tmp_path / "worker.agl").write_text(
-        "import dependency\n"
-        "def make() -> dependency::Greeter[int] =\n"
-        '  dependency::Greeter(name = fn(x: int) => "n")\n'
-    )
-    source = "import worker\nworker::make().hello(1)"
+    (tmp_path / "worker.agl").write_text("import dependency\n" + worker_body)
+    source = f"import worker\n{call}"
     compiled = _compiled(tmp_path, source)
     cached = lower_repl_program(compiled, image=LinkImage(), source_text=source).program
     image = LinkImage()
@@ -314,11 +329,11 @@ def test_dependency_retry_default_body_handles_are_part_of_the_cache_context(
     IrInterpreter(retried, base_frame=frame).run()
     image.mark_linked(set(dependency.checked.modules) - {dependency.checked.entry_id})
     linked = lower_repl_program(compiled, image=image, source_text=source).program
-    worker = ModuleId(("worker",))
-    assert cached.modules[worker] is not linked.modules[worker]
     interp = IrInterpreter(linked, base_frame=frame)
     interp.run()
-    assert interp.module_initializer_values[linked.entry_module][-1] == TextValue("n")
+    assert interp.module_initializer_values[linked.entry_module][-1] == IntValue(42)
+    worker = ModuleId(("worker",))
+    assert cached.modules[worker] is not linked.modules[worker]
 
 
 def test_link_failure_rolls_back_allocations_before_a_retry(tmp_path: Path) -> None:
