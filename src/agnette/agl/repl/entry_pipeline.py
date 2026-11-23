@@ -928,6 +928,7 @@ class EntryPipeline:
             promoted_declaration_ids: frozenset[int],
             promoted_scope_region_paths: frozenset[tuple[str, ...]],
             promoted_use_declaration_ids: frozenset[int],
+            unpromoted_library_modules: Iterable[CheckedModule] = (),
         ) -> tuple[str, ...]:
             return self._ctx._promote_ir_state(
                 text=text,
@@ -940,6 +941,7 @@ class EntryPipeline:
                 promoted_use_declaration_ids=promoted_use_declaration_ids,
                 retired_scopes=retired_member_scopes,
                 entry_module_id=checked_program.entry_id,
+                unpromoted_library_modules=unpromoted_library_modules,
             )
 
         def partial_failure(
@@ -968,6 +970,12 @@ class EntryPipeline:
             installed = promote(
                 partial=True,
                 promoted_declaration_ids=promoted,
+                unpromoted_library_modules=(
+                    module
+                    for module_id, module in checked_program.modules.items()
+                    if module_id != checked_program.entry_id
+                    and module_id not in completed_module_ids
+                ),
                 promoted_scope_region_paths=lowered.promotion_plan.completed_scope_region_paths(
                     interp.module_completed_initializer_indices.get(
                         lowered.program.entry_module, set()

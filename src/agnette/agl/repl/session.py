@@ -1630,6 +1630,7 @@ class ReplSession:
         promoted_use_declaration_ids: frozenset[int],
         retired_scopes: frozenset[tuple[str, ...]],
         entry_module_id: ModuleId,
+        unpromoted_library_modules: "Iterable[CheckedModule]",
     ) -> tuple[str, ...]:
         """Promote declarations whose IR initialization completed in this entry."""
         from agnette.agl.scope.symbols import ScopeNode
@@ -1898,6 +1899,13 @@ class ReplSession:
                         if item.node_id not in promoted_declaration_ids
                     ),
                     checked.module_id,
+                ).union(
+                    *(
+                        value_declaration_keys(
+                            static_items(module.resolved.program.body.items), module.module_id
+                        )
+                        for module in unpromoted_library_modules
+                    )
                 ),
             )
             new_type_env.seal()

@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from agnette.agl.eval.ir_interpreter import IrInterpreter
+from agnette.agl.ir.nodes import IrExpr
+from agnette.agl.modules.ids import ModuleId
 from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import IntValue, TextValue
+from tests._agl_helpers import repl_session_with_root
 from tests.test_agl_repl_session import open_session
 
 _SHOW = "trait Show[A]\n  def show(x: A) -> text"
@@ -138,6 +144,38 @@ def test_an_instance_not_initialised_before_a_runtime_failure_keeps_the_earlier_
     assert not failed.ok
     assert s.eval_entry("show-int.show(1)").value == TextValue("i1")
     assert s.eval_entry(_SHOW_INT).ok
+
+
+def test_an_interrupted_import_can_replace_an_overlapping_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "kit.agl").write_text(f"{_SHOW}\n{_SHOW_INT}\n")
+    worker = tmp_path / "worker.agl"
+    worker.write_text(
+        'import kit::*\ninstance[A] Show[array[A]]\n  def show(x) = "old"\nlet pending = 0\n'
+    )
+    s = repl_session_with_root(tmp_path)
+    original = IrInterpreter._eval_and_record_initializer
+    worker_id = ModuleId(("worker",))
+    interrupted = False
+
+    def interrupt(interp: IrInterpreter, module_id: ModuleId, node: IrExpr) -> None:
+        nonlocal interrupted
+        if module_id == worker_id:
+            interrupted = True
+            raise KeyboardInterrupt
+        original(interp, module_id, node)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(IrInterpreter, "_eval_and_record_initializer", interrupt)
+        assert not s.eval_entry("import worker").ok
+    assert interrupted
+
+    worker.write_text('import kit::*\ninstance Show[array[int]]\n  def show(x) = "new"\n')
+    retried = s.eval_entry("import kit::*\nimport worker\nshow(1) ++ show([1])")
+
+    assert retried.ok, retried.diagnostics
+    assert retried.value == TextValue("i1new")
 
 
 def test_an_instance_value_reading_itself_is_rejected() -> None:
