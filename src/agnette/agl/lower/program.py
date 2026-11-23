@@ -11,6 +11,10 @@ import hashlib
 from collections.abc import Iterable, Mapping
 from itertools import chain
 
+from agnette.agl.artifact_cache import (
+    ir_validated_with,
+    retain_ir_validated_with,
+)
 from agnette.agl.ir.builtin_vars import BuiltinVarKey, builtin_var_key
 from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
 from agnette.agl.ir.ids import FunctionId, NominalId, SourceId, SymbolId
@@ -436,6 +440,8 @@ def lower_program(
     }
     builtin_setting_defaults: dict[BuiltinVarKey | str, IrExpr] = {}
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = {}
+    # Each library's retained IR artifact, reused or published here (the entry is never retained).
+    library_artifacts: dict[ModuleId, module_cache.LoweredModule] = {}
     for mid in ordered_mids:
         cm = checked.modules[mid]
         lowerer = module_lowerers[mid]
@@ -478,6 +484,8 @@ def lower_program(
                 else module_cache.load(key)
             )
         if cached is not None:
+            if not session_cache:
+                library_artifacts[mid] = cached
             cached.link_into(link)
             executable_modules[mid] = cached.module
             builtin_setting_defaults.update(cached.defaults)
@@ -528,6 +536,7 @@ def lower_program(
                 module_cache.save_session(cm, key, artifact, link)
             else:
                 module_cache.save(key, artifact)
+                library_artifacts[mid] = artifact
 
     # Build nominals from the authoritative TypeTable declarations.
     # Aliases do not have a TypeDef, so this also excludes their transparent
@@ -658,5 +667,31 @@ def lower_program(
         program_configs=program_configs,
     )
     if self_validation_enabled():
-        validate_ir(program, deep=True)
+        _validate(program, library_artifacts, checked.module_dependencies)
     return program
+
+
+def _validate(
+    program: ExecutableProgram,
+    library_artifacts: Mapping[ModuleId, module_cache.LoweredModule],
+    dependencies: Mapping[ModuleId, tuple[ModuleId, ...]],
+) -> None:
+    """Self-validate *program*, walking each library's IR once per set of artifacts it reads.
+
+    A library artifact's key covers every source its IR can read, its dependencies'. Linked
+    with the same dependency artifacts as in an earlier, accepted program, it reads identical
+    tables, so it is not walked again. A library lacking an artifact for itself or for a
+    dependency (in a REPL session, say) is walked.
+    """
+    readable: dict[ModuleId, tuple[module_cache.LoweredModule, ...]] = {}
+    for mid in library_artifacts:
+        reads = tuple(library_artifacts[d] for d in dependencies[mid] if d in library_artifacts)
+        if len(reads) == len(dependencies[mid]):
+            readable[mid] = reads
+    validated = frozenset(
+        mid for mid, reads in readable.items() if ir_validated_with(library_artifacts[mid], reads)
+    )
+    validate_ir(program, deep=True, validated_modules=validated)
+    for mid, reads in readable.items():
+        if mid not in validated:
+            retain_ir_validated_with(library_artifacts[mid], reads)

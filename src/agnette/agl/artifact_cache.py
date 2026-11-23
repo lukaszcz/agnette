@@ -174,6 +174,37 @@ def retain_lowered_module(key: bytes, module: LoweredModule) -> None:
     _LOWERED.put(key, _EMPTY_SOURCES, module)
 
 
+# Library IR a program's self-validation accepted, keyed by the identities of its artifact
+# and its dependencies' artifacts; each entry keeps them alive, so no other object can take
+# over their identities.
+_VALIDATED_IR: _ArtifactStore[tuple[LoweredModule, ...], tuple[int, frozenset[int]]] = (
+    _ArtifactStore(persist=False)
+)
+
+
+def _validated_ir_key(
+    module: LoweredModule, dependencies: tuple[LoweredModule, ...]
+) -> tuple[int, frozenset[int]]:
+    return id(module), frozenset(map(id, dependencies))
+
+
+def ir_validated_with(module: LoweredModule, dependencies: tuple[LoweredModule, ...]) -> bool:
+    """Whether a program linking *module* with *dependencies* already validated its IR.
+
+    Its IR reads only tables these artifacts determine, so it holds again.
+    """
+    return _VALIDATED_IR.get(_validated_ir_key(module, dependencies), _EMPTY_SOURCES) is not None
+
+
+def retain_ir_validated_with(
+    module: LoweredModule, dependencies: tuple[LoweredModule, ...]
+) -> None:
+    """Record that a program linking *module* with *dependencies* validated its IR."""
+    _VALIDATED_IR.put(
+        _validated_ir_key(module, dependencies), _EMPTY_SOURCES, (module, *dependencies)
+    )
+
+
 def retained_module_sources(graph: ModuleGraph) -> RetainedSources:
     """Return, per retainable module, everything its artifacts could read.
 
@@ -501,6 +532,15 @@ def module_fingerprints(retainable: RetainedSources) -> dict[ModuleId, bytes]:
     return {mid: _disk_key(sources, (mid,)) for mid, sources in retainable.items()}
 
 
+def module_dependencies(retainable: RetainedSources) -> dict[ModuleId, tuple[ModuleId, ...]]:
+    """The modules whose sources each module's fingerprint covers."""
+    by_sources: dict[int, tuple[ModuleId, ...]] = {}
+    return {
+        mid: by_sources.setdefault(id(sources), tuple(module.module_id for module in sources))
+        for mid, sources in retainable.items()
+    }
+
+
 def clear_retained_artifacts() -> None:
     """Discard every retained artifact.
 
@@ -517,3 +557,4 @@ def clear_retained_artifacts() -> None:
     _SITES.clear()
     _FINGERPRINTS.clear()
     _LOWERED.clear()
+    _VALIDATED_IR.clear()

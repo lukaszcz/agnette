@@ -35,7 +35,7 @@ The IR (`agl/ir/`) is a runtime-neutral data model: identities and source locati
 - `program_signatures` and `program_configs` hold host-facing program data.
 - Nominal descriptors are closed over every referenced record and exception `base` chain, so runtime conformance never needs the frontend.
 - Each program carries only the function and symbol descriptors of modules it actually links ([../repl.md](../repl.md#retained-library-image)).
-- `validate_ir` self-checks lowering output only under the self-validation toggle ([../../testing.md](../../testing.md)); the evaluator trusts the IR.
+- `validate_ir` self-checks lowering output only under the self-validation toggle ([../../testing.md](../../testing.md)); the evaluator trusts the IR; a library's IR is walked once per set of retained artifacts it reads, its own and its dependencies' (`artifact_cache.ir_validated_with`).
 
 ## Code Entry Points
 

@@ -1144,6 +1144,97 @@ def test_an_in_memory_reused_module_skips_closure_validation(
     assert second.modules[lib_id] is checked.modules[lib_id]
 
 
+def _validated_libraries(
+    root: Path,
+    entries: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    failing: int = -1,
+    rebuilt: str = "",
+) -> list[set[str]]:
+    """Lower each entry against the libraries under *root*; report each lowering's trusted IR.
+
+    The *failing*-th lowering's validation rejects the program; the last lowering finds
+    module *rebuilt*'s IR as an equal artifact rebuilt since.
+    """
+    from agnette.agl.ir.program import ExecutableProgram
+    from agnette.agl.ir.validate import InvalidIrError
+    from agnette.agl.lower import module as module_cache
+    from agnette.agl.lower import program as lower_module
+
+    trusted: list[set[str]] = []
+    original_validate = lower_module.validate_ir
+    original_load = module_cache.load
+
+    def validate(
+        program: ExecutableProgram, *, deep: bool, validated_modules: frozenset[ModuleId]
+    ) -> None:
+        trusted.append({module.path_str() for module in validated_modules})
+        if len(trusted) - 1 == failing:
+            raise InvalidIrError("rejected")
+        original_validate(program, deep=deep, validated_modules=validated_modules)
+
+    def load(key: bytes) -> module_cache.LoweredModule | None:
+        loaded = original_load(key)
+        if loaded is not None and loaded.module.module_id.path_str() == rebuilt:
+            return replace(loaded)
+        return loaded
+
+    monkeypatch.setattr(lower_module, "validate_ir", validate)
+    for index, entry in enumerate(entries):
+        if index == len(entries) - 1:
+            monkeypatch.setattr(module_cache, "load", load)
+        graph = make_inline_graph_from_files(
+            root, {"entry": entry}, default_stdlib=False, module_root=root
+        )
+        compiled = compile_program_matches(check_program(resolve_program(graph))).compiled
+        assert compiled is not None
+        try:
+            lower_program(compiled)
+        except InvalidIrError:
+            pass
+    return trusted
+
+
+@pytest.fixture
+def libraries(tmp_path: Path) -> Path:
+    write_module_file(tmp_path, "base", "def base() -> int = 1\n")
+    write_module_file(tmp_path, "lib", "import base::*\ndef value() -> int = base()\n")
+    write_module_file(tmp_path, "other", "def other() -> int = 2\n")
+    return tmp_path
+
+
+def test_library_ir_validated_with_the_same_dependencies_is_not_walked_again(
+    libraries: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both = "import lib::*\nimport other::*\nvalue() + other()"
+    entries = ["import lib::*\nvalue()", both, both]
+
+    trusted = _validated_libraries(libraries, entries, monkeypatch)
+
+    assert trusted == [set(), {"base", "lib"}, {"base", "lib", "other"}]
+
+
+def test_library_ir_is_walked_again_after_a_dependency_is_rebuilt(
+    libraries: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entries = ["import lib::*\nvalue()"] * 2
+
+    trusted = _validated_libraries(libraries, entries, monkeypatch, rebuilt="base")
+
+    assert trusted == [set(), set()]
+
+
+def test_library_ir_a_rejected_program_carried_is_walked_again(
+    libraries: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entries = ["import lib::*\nvalue()"] * 3
+
+    trusted = _validated_libraries(libraries, entries, monkeypatch, failing=0)
+
+    assert trusted == [set(), set(), {"base", "lib"}]
+
+
 def test_dependency_source_groups_are_shared_across_cycle_members_and_passes(
     tmp_path: Path,
 ) -> None:

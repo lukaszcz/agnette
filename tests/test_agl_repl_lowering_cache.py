@@ -45,8 +45,13 @@ def _compiled(root: Path, source: str, *, default_stdlib: bool = True) -> MatchC
 def programs(monkeypatch: pytest.MonkeyPatch) -> list[ExecutableProgram]:
     captured: list[ExecutableProgram] = []
 
-    def record(program: ExecutableProgram, *, deep: bool = False) -> None:
-        validate_ir(program, deep=deep)
+    def record(
+        program: ExecutableProgram,
+        *,
+        deep: bool = False,
+        validated_modules: frozenset[ModuleId] = frozenset(),
+    ) -> None:
+        validate_ir(program, deep=deep, validated_modules=validated_modules)
         captured.append(program)
 
     monkeypatch.setattr(lowering, "validate_ir", record)

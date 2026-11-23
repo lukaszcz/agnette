@@ -67,6 +67,9 @@ The expression dispatcher uses a closed structural ``match`` with a final
 future change without a validator arm produces a mypy exhaustiveness error.
 
 ``validate_ir`` raises ``InvalidIrError`` on the *first* violation found.
+
+A caller may name modules whose own IR it already validated against identical tables;
+their initializers and function bodies are not walked again, their table entries are.
 """
 
 from __future__ import annotations
@@ -254,6 +257,7 @@ class _Context:
         "payload_requirements",
         "requirement_collectors",
         "leading_operand_symbols",
+        "validated_modules",
     )
 
     def __init__(
@@ -262,9 +266,11 @@ class _Context:
         *,
         deep: bool,
         check_payload_dominance: bool = False,
+        validated_modules: frozenset[ModuleId] = frozenset(),
     ) -> None:
         self.program = program
         self.deep = deep
+        self.validated_modules = validated_modules
         self.check_payload_dominance = check_payload_dominance
         # Function symbols of functions taking evidence as implicit leading arguments: never
         # loaded, as every value occurrence eta-expands around its own evidence. The
@@ -1683,21 +1689,23 @@ def _validate_program_tables(ctx: _Context) -> None:
                 " which is not in program.modules"
             )
         ctx.current_function = fn_key
+        walked = fn_desc.module_id not in ctx.validated_modules
         for param in fn_desc.params:
             if param.symbol not in program.symbols:
                 raise InvalidIrError(
                     f"FunctionDescriptor for {fn_key!r}: param symbol {param.symbol!r}"
                     " is not in program.symbols"
                 )
-            if param.default is not None:
+            if param.default is not None and walked:
                 _validate_expr(param.default, ctx)
-        match fn_desc.impl:
-            case IrFunctionBody(body=body):
-                _validate_expr(body, ctx)
-            case ExternFunctionBody() as extern:
-                _validate_extern_result(extern, ctx)
-            case other:  # pragma: no cover
-                assert_never(other)
+        if walked:
+            match fn_desc.impl:
+                case IrFunctionBody(body=body):
+                    _validate_expr(body, ctx)
+                case ExternFunctionBody() as extern:
+                    _validate_extern_result(extern, ctx)
+                case other:  # pragma: no cover
+                    assert_never(other)
         ctx.current_function = None
 
     # 5. program-entry maps — each source declaration maps to a registered
@@ -2077,21 +2085,34 @@ def _validate_exception_field_encodes(program: ExecutableProgram, ctx: _Context)
 # ---------------------------------------------------------------------------
 
 
-def validate_ir(program: ExecutableProgram, *, deep: bool = True) -> None:
+def validate_ir(
+    program: ExecutableProgram,
+    *,
+    deep: bool = True,
+    validated_modules: frozenset[ModuleId] = frozenset(),
+) -> None:
     """Validate the structural integrity of ``program``.
 
     :param program: the ``ExecutableProgram`` to validate.
     :param deep: when ``True`` (default) runs cheap + deep checks; when
         ``False`` runs only the cheap node-local tier (no table lookups).
+    :param validated_modules: modules whose own IR (initializers, function
+        bodies, parameter defaults, extern results) was already validated
+        against tables identical to these; it is not walked again. Their
+        table entries are still checked.
     :raises InvalidIrError: on the first violation found, with a message
         identifying the offending node or table entry.
     """
-    ctx = _Context(program, deep=deep, check_payload_dominance=deep)
+    ctx = _Context(
+        program, deep=deep, check_payload_dominance=deep, validated_modules=validated_modules
+    )
 
     if deep:
         _validate_program_tables(ctx)
 
-    for _module_id, em in program.modules.items():
+    for module_id, em in program.modules.items():
+        if module_id in validated_modules:
+            continue
         for node in em.initializers:
             _validate_expr(node, ctx)
     for default in program.builtin_setting_defaults.values():

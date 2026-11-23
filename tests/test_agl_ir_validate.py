@@ -2923,3 +2923,48 @@ class TestFunctionOwnedSymbols:
 
         with pytest.raises(InvalidIrError, match="outside its function"):
             validate_ir(prog)
+
+
+class TestValidatedModules:
+    """A module whose own IR was validated against identical tables is not walked again."""
+
+    MISSING = SymbolId(value=999)
+
+    def _program(self, *, entry_initializers: tuple = ()) -> ExecutableProgram:
+        """MOD_B's initializer, function body and parameter default each load a missing symbol."""
+        missing = IrLoad(location=LOC, symbol=self.MISSING)
+        function = FunctionDescriptor(
+            function_id=FN0,
+            function_symbol=SYM0,
+            module_id=MOD_B,
+            params=(IrFunctionParam(symbol=SYM1, default=missing),),
+            impl=IrFunctionBody(body=missing),
+        )
+        return _make_program(
+            modules={
+                MOD_A: ExecutableModule(module_id=MOD_A, initializers=entry_initializers),
+                MOD_B: ExecutableModule(module_id=MOD_B, initializers=(missing,)),
+            },
+            symbols={**_default_symbols(), SYM1: _fn_sym_desc()},
+            functions={FN0: function},
+        )
+
+    def test_a_validated_modules_ir_is_not_walked(self) -> None:
+        program = self._program()
+        with pytest.raises(InvalidIrError, match="999"):
+            validate_ir(program)
+
+        validate_ir(program, validated_modules=frozenset({MOD_B}))
+
+    def test_other_modules_ir_is_still_walked(self) -> None:
+        program = self._program(entry_initializers=(IrLoad(location=LOC, symbol=self.MISSING),))
+
+        with pytest.raises(InvalidIrError, match="999"):
+            validate_ir(program, validated_modules=frozenset({MOD_B}))
+
+    def test_a_validated_modules_table_entries_are_still_checked(self) -> None:
+        program = self._program()
+        program.functions[FN0] = replace(program.functions[FN0], function_symbol=self.MISSING)
+
+        with pytest.raises(InvalidIrError, match="function_symbol"):
+            validate_ir(program, validated_modules=frozenset({MOD_B}))

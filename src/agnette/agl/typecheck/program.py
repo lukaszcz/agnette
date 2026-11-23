@@ -89,6 +89,7 @@ from weakref import WeakValueDictionary
 
 from agnette.agl.artifact_cache import (
     RetainedSources,
+    module_dependencies,
     module_fingerprints,
     retain_checked_modules,
     retain_module_headers,
@@ -226,6 +227,11 @@ class CheckedProgram:
     ``import_sccs``
         Loader-computed reverse-topological import components, retained for
         dependency-ordered lowering after this pass's presentation ordering.
+    ``module_fingerprints``
+        Each retainable module's dependency identity, keying its lowered IR.
+    ``module_dependencies``
+        Each retainable module's dependencies, itself included: the modules
+        whose sources its fingerprint covers.
     """
 
     modules: dict[ModuleId, CheckedModule]
@@ -235,6 +241,7 @@ class CheckedProgram:
     import_sccs: tuple[tuple[ModuleId, ...], ...]
     resource_roots: Mapping[ModuleId, Path | None]
     module_fingerprints: Mapping[ModuleId, bytes] = field(default_factory=dict)
+    module_dependencies: Mapping[ModuleId, tuple[ModuleId, ...]] = field(default_factory=dict)
 
 
 def program_funcdefs(
@@ -1666,6 +1673,7 @@ def check_program(
         import_sccs=resolved.import_sccs,
         resource_roots={mid: resolved.graph.resource_root_for(mid) for mid in presentation_order},
         module_fingerprints=module_fingerprints(retainable) if entry_seed_env is None else {},
+        module_dependencies=module_dependencies(retainable) if entry_seed_env is None else {},
     )
     if self_validation_enabled():
         assert_checked_program_closed(checked, frozenset(reused_modules), frozenset(sealed_modules))
