@@ -43,3 +43,13 @@ def run_devel_program(
         runtime=runtime,
         roots=package_roots(package_info(_DEVEL_ROOT), cwd=_DEVEL_ROOT),
     )
+
+
+def scripted_agent(name: str, script: Path, *arguments: object) -> str:
+    """Return AgL binding *name* to a command agent running *script*.
+
+    The script gets *arguments*, then the prompt file and the session id, which lets the agent
+    back a session.
+    """
+    words = [script, *arguments, "\\%{PROMPT_FILE}", "\\%{SESSION_ID}"]
+    return f'let {name}: Agent = AgentCommand("{" ".join(map(str, words))}")'

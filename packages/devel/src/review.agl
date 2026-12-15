@@ -20,7 +20,7 @@ enum ReviseIssueResponse
   | Valid(fix-description: text)
   | Invalid(reason: text)
 
-def Agent::review(self, scope: text, aspects: text) -> Review =
+def Agentic::review(self, scope: text, aspects: text) -> Review =
   let prompt: text = """
   Review %{scope} for %{aspects}.
 
@@ -42,11 +42,11 @@ def revise-issue-prompt(issue: Issue) -> text =
   - If the issue wasn't valid, respond with `Invalid` and the reason for invalidity.
   """
 
-def Agent::revise-issue(self, issue: Issue) -> ReviseIssueResponse =
-  self.ask <| revise-issue-prompt(issue)
+def Agentic::revise-issue(self, issue: Issue) -> ReviseIssueResponse =
+  self.ask(revise-issue-prompt(issue))
 
 # Reports valid HIGH or CRITICAL issues, also counting MEDIUM if requested.
-def Agent::revise-review(self, review: Review, include-medium: bool = false) -> bool =
+def Agentic::revise-review(self, review: Review, include-medium: bool = false) -> bool =
   var ct: bool = false
   for issue in review.issues do
     log::info(issue as json)
@@ -83,10 +83,10 @@ def revise-whole-review-prompt(review: text) -> text =
   - If no HIGH or CRITICAL issue was valid, return `false`.
   """
 
-def Agent::revise-whole-review(self, review: text) -> bool =
-  self.ask <| revise-whole-review-prompt(review)
+def Agentic::revise-whole-review(self, review: text) -> bool =
+  self.ask(revise-whole-review-prompt(review))
 
-def refine(scope: text, aspects: text, review-agent: Agent, revise-agent: Agent, max-steps: int, save-reviews: bool) -> unit =
+def refine[R, V]{Agentic[R], Agentic[V]}(scope: text, aspects: text, review-agent: R, revise-agent: V, max-steps: int, save-reviews: bool) -> unit =
   var n: int = 1
   do[max-steps]
     log::info-heading "Refine step %{n}"

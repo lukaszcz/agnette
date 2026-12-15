@@ -163,11 +163,21 @@ def Agentic::revise-until-complete(self, task-file: path, verify: () -> VerifyRe
   until r is Complete
   next-task
 
-def refine-task(task-file: path, review-agent: Agent, revise-agent: Agent, max-refine-steps: int, save-reviews: bool) -> unit =
+def refine-task[R, V]{Agentic[R], Agentic[V]}(task-file: path, review-agent: R, revise-agent: V, max-refine-steps: int, save-reviews: bool) -> unit =
   if max-refine-steps > 0 =>
     review::refine("the implementation of %{task-file}", review::default-aspects ++ ", adherence to %{task-file}", review-agent, revise-agent, max-refine-steps, save-reviews)
 
-def Agentic::deliver-plan[E]{Agentic[E]}(self, plan-file: path, tasks-dir: path, exec-agent: E, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, save-reviews: bool) -> unit =
+def Agentic::deliver-plan[E, R, V]{Agentic[E], Agentic[R], Agentic[V]}(
+  self,
+  plan-file: path,
+  tasks-dir: path,
+  exec-agent: E,
+  review-agent: R,
+  revise-agent: V,
+  verify: bool,
+  max-refine-steps: int,
+  save-reviews: bool
+) -> unit =
   var next-task: Option[path] = self.select-next-task(None, tasks-dir)
   while next-task is Some do
     let task-file = next-task.unwrap()
@@ -228,7 +238,7 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
 
   Raises `Abort` if the merge is left unfinished.
 """)
-def Agent::merge-task(self, task: parallel::Checkout[path]) -> path =
+def Agentic::merge-task(self, task: parallel::Checkout[path]) -> path =
   log::info-heading("Merging task %{task.job}")
   self.merge(task.branch)
   if not git::is-ancestor(task.branch, "HEAD") =>
@@ -345,18 +355,26 @@ program def deliver-main(
   @doc("Max review-revise refinement loop steps. Default: 0")
   max-refine-steps: int = 0,
   @doc("Save reviews in the refinement loop?")
-  save-reviews: bool = false
+  save-reviews: bool = false,
+  @opt-short("j")
+  @doc("Tasks delivered at once. Above 1, each runs in a temporary worktree and is merged when done. Default: 1")
+  jobs: int = 1
 ) -> unit =
   log::info-heading("Plan delivery")
   log::info("plan: %{plan-file}")
   log::info("tasks-dir: %{tasks-dir}")
   log::info("orchestrator: %{agent}")
   log::info("executor: %{exec-agent}")
+  log::info("jobs: %{jobs}")
   if not fs::is-file("%{tasks-dir}/PROGRESS.md") =>
     log::info-heading("Preparing task files")
     agent.make-tasks(plan-file, tasks-dir)
   let session = session::Session::open(agent)
-  session.deliver-plan(plan-file, tasks-dir, exec-agent, review-agent, revise-agent, verify, max-refine-steps, save-reviews)
+  # The parallel delivery rejects a job count below one.
+  if jobs == 1 =>
+    session.deliver-plan(plan-file, tasks-dir, exec-agent, review-agent, revise-agent, verify, max-refine-steps, save-reviews)
+  else =>
+    session.deliver-plan-parallel(plan-file, tasks-dir, exec-agent, review-agent, revise-agent, verify, max-refine-steps, save-reviews, jobs)
   session.close()
 
 @command("devel implement-tasks")

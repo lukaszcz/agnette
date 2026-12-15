@@ -1,4 +1,4 @@
-"""``deliver-plan-parallel`` of the ``devel`` package on real git, with a scripted mock agent.
+"""Parallel delivery by ``devel deliver`` on real git, with a scripted mock agent.
 
 Forked task workers run in their own processes, so the mock is a command agent acting on the files
 of a scenario: ``tasks.json`` describes each task, and everything it observes lands in ``log/``.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._devel_helpers import run_devel_program
+from tests._devel_helpers import run_devel_program, scripted_agent
 from tests._git_helpers import commit_file, git_lines, git_output, init_repo, write_script
 from tests.agl.isolated_runner import run_callable
 
@@ -125,20 +125,24 @@ def _deliver(
     max_refine_steps: int = 0,
     save_reviews: bool = False,
 ) -> str:
-    """Run ``deliver-plan-parallel`` on *tasks* in ``tmp_path/repo``; return its outcome."""
+    """Run ``devel deliver`` with *jobs* on *tasks* in ``tmp_path/repo``; return its outcome."""
     scenario = tmp_path / "scenario"
     (scenario / "log").mkdir(parents=True, exist_ok=True)
+    (scenario / "tasks").mkdir()
+    (scenario / "tasks" / "PROGRESS.md").touch()
     (scenario / "tasks.json").write_text(json.dumps(tasks))
-    agent = write_script(scenario, "agent", _MOCK_AGENT)
-    command = f"{agent} {scenario} \\%{{PROMPT_FILE}} \\%{{SESSION_ID}}"
     body = f"""
 std/config::sandbox := Disabled
-let agent = AgentCommand("{command}")
-let session = Session::open(agent)
+{scripted_agent("agent", write_script(scenario, "agent", _MOCK_AGENT), scenario)}
 try
-  session.deliver-plan-parallel(
-    "plan.md", "{scenario}/tasks", agent, agent, agent,
-    {str(verify).lower()}, {max_refine_steps}, {str(save_reviews).lower()}, {jobs}
+  deliver::deliver-main(
+    plan-file = "plan.md",
+    tasks-dir = "{scenario}/tasks",
+    agent = agent,
+    verify = {str(verify).lower()},
+    max-refine-steps = {max_refine_steps},
+    save-reviews = {str(save_reviews).lower()},
+    jobs = {jobs}
   )
   print("delivered")
 catch _ =>
