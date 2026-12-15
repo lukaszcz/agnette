@@ -57,7 +57,9 @@ AgM home in `<prefix>/.agm`, overriding `$AGM_HOME` while installing.
 ## Projects
 
 `agm init` creates a project in one of two layouts: embedded by default when the project
-directory is already a git repo, split otherwise.
+directory is already a git repo, split otherwise. The
+[AgM overview](docs/commands/index.md) explains projects, workspaces, environment variables
+and configuration.
 
 ```text
 split                 embedded

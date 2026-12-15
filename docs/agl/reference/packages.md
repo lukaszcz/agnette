@@ -5,11 +5,16 @@
 A package is a portable, versioned collection of AgL modules. To the language
 it is a module tree with a name: every module the package provides has a
 [slash path](modules.md#slash-path-identity) whose first segment is the package
-name, and a package module sees only the modules it is entitled to. The
-manifest format, dependency resolution, the package store, and the `agm pkg`
-commands are host mechanisms described in the
+name, and a package module sees only the modules it is entitled to.
+
+The manifest format, dependency resolution, the package store, and the
+`agm pkg` commands are host mechanisms described in the
 [package command reference](../../commands/pkg.md); this chapter covers what a
 package means to AgL source.
+
+Two terms recur. A **package module** is a module file inside a package's
+module tree. A **loose module** is any other source: a file no package owns,
+`-c` source, or a REPL entry.
 
 ## Layout and identity
 
@@ -28,21 +33,22 @@ review-tools/
     review.md
 ```
 
-The package name must be a single AgL identifier segment and not a reserved
-keyword; validating a package also rejects a name AgM reserves for its own
-commands or config sections ([`agm pkg`](../../commands/pkg.md#layout)). It is
-the mandatory first segment of every module the package provides:
-`review-tools/src/review.agl` has identity `review-tools/review`, both inside
-the package and from any importer. The `src/` tree is mounted
-under the package name; the package root itself is not a search root, so a
-module file placed outside `src/` does not belong to the package and is not
-mounted.
-
-A package under development — a source checkout discovered from an execution
-root or from a source file's containing tree — behaves exactly like an
-installed one. Its modules keep their package-qualified identity, so a file
-inside the package is compiled the same way whether it is executed directly,
-imported, or invoked through a registered command.
+- **Name.** The package name must be a single AgL identifier segment and not a
+  reserved keyword; validating a package also rejects a name AgM reserves for
+  its own commands or config sections
+  ([`agm pkg`](../../commands/pkg.md#layout)).
+- **Identity.** The name is the mandatory first segment of every module the
+  package provides: `review-tools/src/review.agl` has identity
+  `review-tools/review`, both inside the package and from any importer.
+- **Only `src/` is mounted.** The `src/` tree is mounted under the package
+  name; the package root itself is not a search root, so a module file placed
+  outside `src/` does not belong to the package and is not mounted.
+- **Development checkouts.** A package under development — a source checkout
+  discovered from an execution root or from a source file's containing tree —
+  behaves exactly like an installed one. Its modules keep their
+  package-qualified identity, so a file inside the package is compiled the
+  same way whether it is executed directly, imported, or invoked through a
+  registered command.
 
 ## Import visibility
 
@@ -55,16 +61,6 @@ What they may import is restricted:
   declared too;
 - the standard library, which never needs a declaration.
 
-An import outside this set is a static error naming the missing dependency,
-even when a module with that path exists on some search root. Loose modules —
-`-c` source, REPL entries, and files no package owns — remain unrestricted:
-they may import any mounted package module alongside their loose neighbours.
-Ownership follows the file's location, not the path spelling and not how the
-file was reached: a file inside a package imports under its package's
-entitlements whether an import reached it or it is the entry program, and a
-loose module never borrows package visibility by sharing a declared
-dependency's leading path segment.
-
 <!-- agl-check: fragment -->
 ```agl
 import review-tools/lint          # same package
@@ -72,9 +68,21 @@ import judge/verdict              # declared in [dependencies]
 import std/fs                     # always visible
 ```
 
-Ambiguity rules are those of every module: a package module path must resolve to exactly
-one file across the mounted roots, and a loose module whose path collides with
-a package module is an ordinary ambiguity error.
+- **Outside the set.** An import outside this set is a static error naming the
+  missing dependency, even when a module with that path exists on some search
+  root.
+- **Loose modules are unrestricted.** Loose modules — `-c` source, REPL
+  entries, and files no package owns — may import any mounted package module
+  alongside their loose neighbours.
+- **Ownership follows location.** Ownership follows the file's location, not
+  the path spelling and not how the file was reached: a file inside a package
+  imports under its package's entitlements whether an import reached it or it
+  is the entry program, and a loose module never borrows package visibility by
+  sharing a declared dependency's leading path segment.
+- **Ambiguity.** The rules are those of every module: a package module path
+  must resolve to exactly one file across the mounted roots, and a loose
+  module whose path collides with a package module is an ordinary ambiguity
+  error.
 
 ## Programs and commands
 
@@ -111,13 +119,17 @@ command a program registers.
 
 ## Configuration routes
 
-A package-owned program reads its package-qualified program table, the table
-of each command or [alias](../../commands/pkg.md#aliases) path naming it (with
-inherited group tables for the path's prefixes), and its manifest
-[`[config]`](../../commands/pkg.md#config) table ([Config-file
-schema](host-environment.md#config-file-schema),
-[Precedence](host-environment.md#precedence)); with `dv review` registered
-for the program above, this configures it however it is run:
+A package-owned program reads its configuration from three kinds of table
+([Config-file schema](host-environment.md#config-file-schema),
+[Precedence](host-environment.md#precedence)):
+
+- its package-qualified program table;
+- the table of each command or [alias](../../commands/pkg.md#aliases) path
+  naming it, with inherited group tables for the path's prefixes;
+- its manifest [`[config]`](../../commands/pkg.md#config) table.
+
+With `dv review` registered for the program above, this configures it however
+it is run:
 
 ```toml
 [dv.review]
@@ -129,11 +141,13 @@ strict = true
 [`resource` and `resource-dir`](expressions.md#resource-and-resource-dir) in a
 package-owned module are anchored at the package root, not at the module's
 directory, so a resource path is stable wherever the package is mounted and
-whoever imports it. The literal path is relative, forward-slash, and cannot
-escape the package; it resolves during linking, and a missing target is a
-static error. Package validation and archive creation check every literal
-resource target, so a resource excluded from an archive fails creation rather
-than producing a broken package.
+whoever imports it.
+
+- The literal path is relative, forward-slash, and cannot escape the package.
+- It resolves during linking, and a missing target is a static error.
+- Package validation and archive creation check every literal resource target,
+  so a resource excluded from an archive fails creation rather than producing
+  a broken package.
 
 <!-- agl-check: fragment -->
 ```agl

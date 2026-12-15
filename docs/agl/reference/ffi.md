@@ -2,11 +2,9 @@
 
 [← Index](index.md)
 
-`extern def` declares a normal, typed, first-class AgL function whose body is
-implemented by a sibling Python companion file. The declaration is an
-obligation on that companion: AgL converts values by their runtime
-representation and trusts each return value to have the declared return type
-([Returns](#returns)).
+`extern def` declares a normal, typed, first-class AgL function whose body is a
+Python function in the module's **companion**: the `.py` file beside the
+`.agl` file.
 
 <!-- agl-check: fragment -->
 ```agl
@@ -20,6 +18,22 @@ def to_slug(title):
     return title.lower().replace(" ", "-")
 ```
 
+A call to an extern crosses the boundary in four steps:
+
+1. AgL checks and evaluates the call like any other, applying its own defaults
+   and named-argument rules.
+2. Each argument is converted to its Python representation
+   ([Value mapping](#value-mapping)) and passed positionally.
+3. The companion function runs in the host process, unsandboxed
+   ([Trust boundary](#trust-boundary)).
+4. Its return value is converted back. A Python exception it raises becomes a
+   catchable `ExternError` ([Returns](#returns)).
+
+Conversion in both directions follows the value's runtime representation, not
+the declared types. The declaration is therefore an obligation on the
+companion: AgL trusts each return value to have the declared return type and
+does not check it.
+
 ## Declarations and companions
 
 An extern declaration has the same parameters, type parameters, defaults, and
@@ -28,11 +42,14 @@ return annotation. Arguments are passed positionally in declaration order, after
 any [type descriptors](#type-descriptors), once AgL has applied its own
 defaults and named-argument rules.
 
+### Companion names
+
 The companion callable is found by name. By default that is the extern's final
-declared member name, used verbatim, which therefore has to be a valid Python
-identifier that is not a Python keyword. `@extern-name` supplies the companion
-name instead, freeing the AgL name from Python's spelling — the usual case for
-a kebab-case or `?`-suffixed name:
+declared member name, used verbatim (`scale` for `extern def Box::scale`),
+which therefore has to be a valid Python identifier that is not a Python
+keyword. `@extern-name` supplies the companion name instead, freeing the AgL
+name from Python's spelling — the usual case for a kebab-case or `?`-suffixed
+name:
 
 <!-- agl-check: fragment -->
 ```agl
@@ -53,28 +70,43 @@ The supplied name is itself subject to the same rule. Every extern of a module
 shares that module's one companion, wherever it is declared, so no two of them
 may resolve to the same companion name.
 
-An extern is allowed only in a file-backed module. A module with externs needs
-a `.py` sibling, imported once before evaluation begins. Missing companions,
-missing callables, import failures, and unsatisfied
-[`[python]` requirements](packages.md#resources-and-companions) of the owning
-package are load-time diagnostics. In a REPL session a companion is imported
-once until `:reset`.
+### Loading
 
-During the import, the host supplies a Python module named `agl`. A companion
-imports the program's nominal classes, value constructors, and exception
-carrier from it:
+- An extern is allowed only in a file-backed module.
+- A module with externs needs a `.py` sibling, imported once before evaluation
+  begins. In a REPL session a companion is imported once until `:reset`.
+- Missing companions, missing callables, import failures, and unsatisfied
+  [`[python]` requirements](packages.md#resources-and-companions) of the owning
+  package are load-time diagnostics.
+
+### The `agl` module
+
+During the import, the host supplies a Python module named `agl`. It is the
+companion's whole interface to AgL:
+
+| Name | Provides |
+|---|---|
+| `array`, `dict`, `json` | constructors of AgL containers and `json` values ([Value mapping](#value-mapping)) |
+| the program's nominal classes, `nominals` | records, enums, and exceptions ([Nominal values](#nominal-values)) |
+| `AglException` | the carrier that raises an AgL exception ([Raising AgL exceptions](#raising-agl-exceptions)) |
+| `option_some`, `option_none`, `option` | constructors of the standard `Option` |
+| `runtime` | [companion state](#companion-state), the [trace hook](#trace-hook), and [processes](#processes) |
+| `transfer`, `TransferError` | [value transfer](#value-transfer) |
+| `TypeContract` | the class of a [type descriptor](#type-descriptors) |
+| `ProcessHostError` | the error [`runtime.processes`](#processes) raises |
 
 ```python
 from agl import AglException, Box, Shape, array, dict, json
 ```
 
+`agl` is available only for the companion import, so a companion imports
+everything it needs at module level: an `import agl` that runs later, inside a
+function, fails. The imported classes and constructors remain valid afterwards.
+
 `option_some(value)` and `option_none()` build the standard `Option`, and
 `option(value, present)` picks between them; they exist only when `std/option`
 is loaded. `option` evaluates *value* eagerly, so a value that is well-defined
 only when present needs the conditional form.
-
-`agl` is available only for the companion import. The imported classes and
-constructors remain valid afterwards.
 
 ### Companion state
 
@@ -91,18 +123,29 @@ def rng() -> random.Random:
     return runtime.state("mylib/rng", random.Random)
 ```
 
-`runtime.state(key, factory)` calls `factory` once per host session and
-returns that value on later calls. Unlike a module global, which lives as long
-as the imported companion module, the value belongs to the host session active
-for the current extern call: each run gets a fresh one, while a REPL session
-keeps one across its entries until `:reset` or exit. Called outside an extern
-invocation — a companion function called directly from Python — it uses a
-separate detached state that is never closed automatically.
+`runtime.state(key, factory, close=None, *, keep_in_debug=False, fork=None)`
+calls `factory` once per **host session** and returns that value on later
+calls with the same key. A host session is one run of a program, or one REPL
+session up to `:reset` or exit.
 
-A value that owns a resource passes a `close` callable receiving that value,
-run once when the host session ends — on a clean return, an escaping exception,
-`std/os::exit`, an interrupt, or a SIGTERM/SIGHUP alike. `close` is
-recorded only on the creating call:
+Unlike a module global, which lives as long as the imported companion module,
+the value belongs to the host session active for the current extern call: each
+run gets a fresh one, while a REPL session keeps one across its entries until
+`:reset` or exit. Called outside an extern invocation — a companion function
+called directly from Python — `runtime.state` uses a separate detached state
+that is never closed automatically.
+
+The optional arguments are recorded only on the creating call:
+
+- **`close`** — for a value that owns a resource: a callable receiving that
+  value, run once when the host session ends — on a clean return, an escaping
+  exception, `std/os::exit`, an interrupt, or a SIGTERM/SIGHUP alike. Values
+  are closed in reverse order of creation.
+- **`keep_in_debug=True`** — the value is instead left unclosed when the
+  session ends with `std/config::debug` set, so a debugging artifact (`std/fs`
+  temporary paths) survives for inspection.
+- **`fork`** — carries the value into a forked child process
+  ([below](#state-in-forked-processes)).
 
 ```python
 import requests
@@ -114,20 +157,25 @@ def session() -> requests.Session:
     return runtime.state("mylib/session", requests.Session, close=requests.Session.close)
 ```
 
-A value created with `keep_in_debug=True` is instead left unclosed when the
-session ends with `std/config::debug` set, so a debugging artifact (`std/fs`
-temporary paths) survives for inspection.
+A `close` that raises never replaces a run already failing: it is attached as
+a note on that in-flight error, while on an otherwise clean exit it is itself
+raised as the run's error.
 
-State is per process. A forked child starts with an empty state: the entries
-of its parent are inert in the child and are neither returned nor closed there,
-and a key first requested in the child calls its `factory` afresh. A value
-created with a `fork` callable is carried over: `fork(value)` runs in the parent
-just before the fork and returns the child's value, which is closed by the same
-`close` and keeps the same `keep_in_debug` and `fork`. If the fork does not
-happen, the values `fork` made are closed in the parent; a `fork` that raises
-fails the fork the same way. After a successful fork the parent drops its copy
-of each such value without calling `close`, so a `fork` value must not own a
-finalizer that acts on shared resources.
+#### State in forked processes
+
+State is per process:
+
+- A forked child starts with an empty state. The entries of its parent are
+  inert in the child and are neither returned nor closed there, and a key first
+  requested in the child calls its `factory` afresh.
+- A value created with a `fork` callable is carried over: `fork(value)` runs in
+  the parent just before the fork and returns the child's value, which is
+  closed by the same `close` and keeps the same `keep_in_debug` and `fork`.
+- If the fork does not happen, the values `fork` made are closed in the parent;
+  a `fork` that raises fails the fork the same way.
+- After a successful fork the parent drops its copy of each such value without
+  calling `close`, so a `fork` value must not own a finalizer that acts on
+  shared resources.
 
 ```python
 def rng() -> random.Random:
@@ -135,10 +183,6 @@ def rng() -> random.Random:
         "mylib/rng", random.Random, fork=lambda r: random.Random(r.getrandbits(128))
     )
 ```
-
-A `close` that raises never replaces a run already failing: it is attached as
-a note on that in-flight error, while on an otherwise clean exit it is itself
-raised as the run's error.
 
 ### Trace hook
 
@@ -156,33 +200,38 @@ def fetch(url: str) -> str:
 ```
 
 Called outside an extern invocation, it is a silent no-op. Nothing is written
-when tracing is off. A payload value with no JSON representation, including a
-reference cycle, is replaced by a marker rather than failing the call. A
-mapping nested in the payload whose keys are not all `str` is recorded as an
-array of `{"key": …, "value": …}` objects, so distinct keys never collapse
-into one string.
+when tracing is off. `runtime.tracing()` reports whether a record would be
+written, so a companion can skip building a payload that tracing, off by
+default, would discard.
 
-`runtime.tracing()` reports whether a record would be written, so a companion
-can skip building a payload that tracing, off by default, would discard.
+A record's fields come in this order:
 
-The record starts with `{kind, ts, file, line, col, pid}`: `kind` is the
-hook's first argument, `ts` its timestamp, `file`/`line`/`col` the attributed
-source location (`null` when the call has none), and `pid` the id of the
-process that wrote the record. `origin` is the extern's own declaring module
-and never changes with the caller; `site` is the module owning the attributed
-location. `origin`, `site`, and every payload field sit at
-the top level after `pid`. A payload key of `kind`, `ts`, `file`, `line`,
-`col`, `pid`, `origin`, or `site` collides with this envelope and raises
-`ValueError`.
+| Field | Value |
+|---|---|
+| `kind` | the hook's first argument |
+| `ts` | its timestamp |
+| `file`, `line`, `col` | the attributed source location (`null` when the call has none) |
+| `pid` | the id of the process that wrote the record |
+| `origin` | the extern's own declaring module; it never changes with the caller |
+| `site` | the module owning the attributed location |
+| every payload field | at the top level, after `site` |
+
+A payload key of `kind`, `ts`, `file`, `line`, `col`, `pid`, `origin`, or
+`site` collides with this envelope and raises `ValueError`.
+
+A payload value with no JSON representation, including a reference cycle, is
+replaced by a marker rather than failing the call. A mapping nested in the
+payload whose keys are not all `str` is recorded as an array of
+`{"key": …, "value": …}` objects, so distinct keys never collapse into one
+string.
 
 The attributed call site is the innermost call outside the standard library
 (`std`), so calls through standard-library wrappers are attributed to the call
 the program author wrote. Other modules and packages are user code, so a
 package's own call to its extern is attributed to that call. When the whole
 active call chain is standard-library code, the immediate call or statement is
-reported. The built-in records (agent
-requests and responses, parse results, `exec`, `print`, and the escaping
-exception) follow the same rule.
+reported. The built-in records (agent requests and responses, parse results,
+`exec`, `print`, and the escaping exception) follow the same rule.
 
 ### Processes
 
@@ -261,51 +310,38 @@ child never returns into the companion that forked it, and never runs the
 The mapping is injective, so conversion is directed by the actual value rather
 than an extern signature.
 
-| AgL value | Python representation |
-|---|---|
-| `unit` | `None` |
-| `bool` | `bool` |
-| `int` | `int` |
-| `decimal` | `decimal.Decimal` |
-| `text` | `str` |
-| `json` | `agl.json(value)` / `AglJson` |
-| `array[T]` | a mutable sequence view (`MutableSequence`) over the AgL array |
-| `dict[K, V]` | a mutable mapping view (`MutableMapping`) over the AgL dict, keyed by the Python representation of `K` |
-| record | snapshot instance, or a live view when its declaration has a `var` field |
-| enum value | instance of its member record's class, live when that member has a `var` field |
-| exception | instance of its synthesized class |
-| trait value | opaque handle that decodes back to the identical value; it exposes no members |
-| function | a callback proxy, valid only inside the invocation window |
+| AgL value | Python representation | A companion builds one with |
+|---|---|---|
+| `unit` | `None` | `None` |
+| `bool` | `bool` | `True`, `False` |
+| `int` | `int` | an `int` |
+| `decimal` | `decimal.Decimal` | a finite `decimal.Decimal` |
+| `text` | `str` | a `str` |
+| `json` | `agl.json(value)` / `AglJson` | `agl.json(value)` |
+| `array[T]` | a mutable sequence view (`MutableSequence`) over the AgL array | `agl.array([...])` |
+| `dict[K, V]` | a mutable mapping view (`MutableMapping`) over the AgL dict, keyed by the Python representation of `K` | `agl.dict({...})` |
+| record | snapshot instance, or a live view when its declaration has a `var` field | its class ([Nominal values](#nominal-values)) |
+| enum value | instance of its member record's class, live when that member has a `var` field | its member's class |
+| exception | instance of its synthesized class | its class |
+| trait value | opaque handle that decodes back to the identical value; it exposes no members | nothing: it only passes one back |
+| function | a callback proxy, valid only inside the invocation window | nothing: it only passes one back ([Callbacks](#callbacks)) |
 
-`bool` is considered before `int` on return because Python makes `bool` an
-`int` subclass while AgL does not. Every `dict` in an
-`extern def` signature, parameters and result alike, at any depth and inside
-callback parameter types, needs a `Hashable` key, assuming each type variable
-in the key `Hashable` (see [Constraint blocks](generics.md#constraint-blocks));
-otherwise it is a static error. A bare
-Python `list` or `dict` is never an AgL boundary value and is rejected.
-Construct a new AgL container with `agl.array([...])` or `agl.dict({...})`
-instead. Wrap every JSON value, including `None` and scalars, with
-`agl.json(value)`; this keeps JSON `null` and JSON `3` distinct from `unit`
-and `int`.
-
-`AglJson` equality and hashing follow AgL `json` equality, not Python's:
-`AglJson(True)` differs from `AglJson(1)`, `AglJson(Decimal("1.5"))` equals
-`AglJson(Decimal("1.50"))`, and containers compare structurally. A
-container-valued `AglJson` is therefore usable as a Python dict key.
-
-Every AgL `text` value is a sequence of Unicode scalar values: a companion
-must return a `str` with no lone surrogate, so a companion reading an OS name
-or decoding bytes checks it or decodes strictly. This is not checked at the
-boundary: an invalid `str` produces text that fails wherever the program first
-encodes it.
-
-A `json` payload crosses without being copied or checked, so the companion
-carries two obligations: a payload it returns or writes must be JSON-shaped —
-dicts keyed by `str`, lists, `str`, `int`, finite `decimal.Decimal`, `bool`,
-`None` — and it never mutates a payload it received, nor retains and mutates
-one it passed. A payload it receives has the same shape: its numbers are
-`int` or finite `decimal.Decimal`, never `float`.
+- **No other Python value crosses.** A bare Python `list` or `dict` is never
+  an AgL boundary value and is rejected, and so are a `tuple`, a `float`, and
+  any other object: [returning](#returns) one raises `ExternError`, and
+  writing one into a [view](#container-views) raises `TypeError`. Construct a
+  new AgL container with `agl.array([...])` or `agl.dict({...})` instead.
+- **`bool` before `int`.** `bool` is considered before `int` on return because
+  Python makes `bool` an `int` subclass while AgL does not.
+- **`json` is always wrapped.** Wrap every JSON value, including `None` and
+  scalars, with `agl.json(value)`; this keeps JSON `null` and JSON `3` distinct
+  from `unit` and `int`. `agl.json` is the class `AglJson`: its `value`
+  attribute holds the payload.
+- **Dict keys are `Hashable`.** Every `dict` in an `extern def` signature,
+  parameters and result alike, at any depth and inside callback parameter
+  types, needs a `Hashable` key, assuming each type variable in the key
+  `Hashable` (see [Constraint blocks](generics.md#constraint-blocks));
+  otherwise it is a static error.
 
 ```python
 from agl import array, dict, json
@@ -320,18 +356,51 @@ def null_json():
     return json(None)
 ```
 
+### `text` values
+
+Every AgL `text` value is a sequence of Unicode scalar values: a companion
+must return a `str` with no lone surrogate, so a companion reading an OS name
+or decoding bytes checks it or decodes strictly. This is not checked at the
+boundary: an invalid `str` produces text that fails wherever the program first
+encodes it.
+
+### `json` values
+
+A `json` payload crosses without being copied or checked, so the companion
+carries two obligations:
+
+- A payload it returns or writes must be JSON-shaped — dicts keyed by `str`,
+  lists, `str`, `int`, finite `decimal.Decimal`, `bool`, `None`.
+- It never mutates a payload it received, nor retains and mutates one it
+  passed.
+
+A payload it receives has the same shape: its numbers are `int` or finite
+`decimal.Decimal`, never `float`.
+
+`AglJson` equality and hashing follow AgL `json` equality, not Python's:
+`AglJson(True)` differs from `AglJson(1)`, `AglJson(Decimal("1.5"))` equals
+`AglJson(Decimal("1.50"))`, and containers compare structurally. A
+container-valued `AglJson` is therefore usable as a Python dict key.
+
 ## Nominal values
 
-Each program receives one synthesized class per nominal identity. Records and
-enum-member records without `var` fields, and exceptions, have immutable fields
-and `__match_args__`; records with `var` fields cross as live mutable views. An
-enum class is a namespace over its member classes. An inline member record is
-available below its enum scope, so `Shape.circle` is its Python spelling. A
-nominal whose final name is unique and does not collide with a built-in `agl` API
-can be imported directly. Use the identity-preserving `nominals` namespace,
-rooted by module path — or by `entry` for a module with no path identity — and
-then by AgL scope, for name collisions and reserved names such as an exception
-named `AglException`:
+Each program receives one synthesized Python class per nominal identity:
+
+| Declaration | Class | Instances |
+|---|---|---|
+| record or enum member without `var` fields | constructor with `__match_args__` | have immutable fields |
+| record or enum member with a `var` field | constructor with `__match_args__` | are [live mutable views](#live-record-views) |
+| exception | constructor with `__match_args__`; not an `Exception` subclass | have immutable fields |
+| enum | namespace over its member classes | none: an enum value is an instance of its member's class |
+
+```agl
+record Box
+  value: int
+
+enum Shape
+  | Circle(radius: int)
+  | Square(side: int)
+```
 
 ```python
 from agl import Box, Shape, nominals
@@ -341,14 +410,26 @@ def bump(box):
 
 def area(shape):
     match shape:
-        case Shape.circle(radius=r):
+        case Shape.Circle(radius=r):
             return r * r
-        case Shape.square(side=s):
+        case Shape.Square(side=s):
             return s * s
 
 LeftBox = nominals.left.Box
 RightBox = nominals.right.Box
 ```
+
+### Importing a class
+
+- **By name.** A nominal whose final name is unique in the program, the
+  modules it imports included, and does not collide with a built-in `agl` API
+  can be imported directly (`from agl import Box`).
+- **Enum members.** An inline member record is available below its enum scope,
+  so `Shape.Circle` is its Python spelling.
+- **By path.** The identity-preserving `nominals` namespace is rooted by
+  module path — or by `entry` for a module with no path identity — and then by
+  AgL scope (`nominals.left.Box`). Use it for name collisions and reserved
+  names such as an exception named `AglException`.
 
 A class denotes the declaration it was imported for, permanently. Redeclaring
 a record, enum, or exception — for example across incremental REPL entries —
@@ -358,33 +439,48 @@ whether held in a module global, a closure, or a default argument. A
 companion that imports afterward instead sees the redeclaration, under both
 its bare name and its `nominals` path.
 
+### Constructing and reading
+
+- **Constructors** take keyword arguments only, exactly one per declared
+  field: a field's declared default is not applied. They always use the
+  original AgL field spelling.
+- **Field names.** Python-compatible field names work with ordinary keyword
+  arguments and dot access. For another legal AgL spelling, pass it through
+  `**` and retrieve it with `getattr`, for example
+  `Prompt(**{"ask-prompt": "continue"})` and `getattr(prompt, "ask-prompt")`.
+- **Snapshots.** Records without `var` fields are immutable snapshots:
+  assigning a field raises `AttributeError`. Fields are encoded eagerly when a
+  snapshot nominal object is built, so a nested array, dictionary, or mutable
+  record field is already a live view.
+- **Exceptions.** Exception classes are plain Python objects, not `Exception`
+  subclasses. They cross as values. To raise one from a companion, wrap it in
+  `AglException`, as described in
+  [Raising AgL exceptions](#raising-agl-exceptions).
+
+### Live record views
+
 A record or enum-member record with at least one `var` field crosses as a
-live view. Reading an attribute reads the current AgL field. Assigning a `var`
-field decodes the Python value and updates the AgL value in place; assigning an
-unmarked field raises `AttributeError`. The view is unhashable and compares by
-AgL value equality. Records without `var` fields remain immutable snapshots.
-Fields are encoded eagerly when a snapshot nominal object is built; a nested
-array, dictionary, or mutable record field is therefore already a live view.
-Reading a function-typed field yields a callback proxy under the window below,
-whichever closure the field currently holds and however the view was obtained.
+live view:
 
-Constructors always use the original AgL field spelling. Python-compatible
-field names work with ordinary keyword arguments and dot access. For another
-legal AgL spelling, pass it through `**` and retrieve it with `getattr`, for
-example `Prompt(**{"ask-prompt": "continue"})` and
-`getattr(prompt, "ask-prompt")`.
-
-Exception classes are plain Python objects, not `Exception` subclasses. They
-cross as values. To raise one from a companion, wrap it in `AglException`, as
-described in [Raising AgL exceptions](#raising-agl-exceptions).
+- Reading an attribute reads the current AgL field.
+- Assigning a `var` field decodes the Python value and updates the AgL value
+  in place; assigning an unmarked field raises `AttributeError`.
+- The view is unhashable and compares by AgL value equality.
+- Reading a function-typed field yields a callback proxy under the
+  [invocation window](#callback-invocation-window), whichever closure the
+  field currently holds and however the view was obtained.
 
 ## Opaque values
 
 An [`@opaque`](attributes.md#opaque) record is the way a companion hands AgL a
-handle that source cannot build. The companion mints a value through the
-record's synthesized class like any other nominal value; source can only read
-its fields (read-only; a `var` field is a static error), store it, and pass it
-back to externs, which receive the same class. A generic opaque record is one class for every instantiation. A [trait value](traits.md#trait-values) crosses as an opaque handle: a companion can neither create nor read one, only pass it back.
+handle that source cannot build.
+
+- **The companion** mints a value through the record's synthesized class like
+  any other nominal value. It supplies the declared fields and is responsible
+  for the type arguments it claims.
+- **Source** can only read its fields (read-only; a `var` field is a static
+  error), store it, and pass it back to externs, which receive the same class.
+- A generic opaque record is one class for every instantiation.
 
 ```python
 from agl import Handle
@@ -396,53 +492,59 @@ def id_of(handle):
     return handle.id
 ```
 
-The companion supplies the declared fields and is responsible for the type
-arguments it claims. Whatever else the companion needs to associate with the
-handle belongs in [companion state](#companion-state), keyed by a field of the handle.
+Whatever else the companion needs to associate with the handle belongs in
+[companion state](#companion-state), keyed by a field of the handle.
+
+A [trait value](traits.md#trait-values) also crosses as an opaque handle, but
+one the companion does not own: it can neither create nor read one, only pass
+it back.
 
 ## Container views
 
 Arrays and dicts are lazy, mutable views over the original AgL container.
-Mutating a view mutates the caller's value, including a view stored inside a
-nominal field. Mutable-record views have the same write-through behavior for
-their `var` fields. Views hold only their container and remain usable after an
-extern call returns; retaining one is therefore part of the companion's
-contract. The one exception is a function value: reading one out of a view
-needs the extern call that owns it, as described in
-[Callback invocation window](#callback-invocation-window). Two views over the
-same AgL container compare equal and hash alike, but they need not be the same
-Python object.
 
-Views are not built-in `list` or `dict`. Use `list(view)` or `dict(view)` for a
-detached Python snapshot. A view encodes and decodes elements lazily, so a
-companion may write any supported boundary value. An unsupported write raises
-`TypeError`.
+- **Write-through.** Mutating a view mutates the caller's value, including a
+  view stored inside a nominal field. Mutable-record views have the same
+  write-through behavior for their `var` fields.
+- **Lifetime.** Views hold only their container and remain usable after an
+  extern call returns; retaining one is therefore part of the companion's
+  contract. The one exception is a function value: reading one out of a view
+  needs the extern call that owns it, as described in
+  [Callback invocation window](#callback-invocation-window).
+- **Identity.** Two views over the same AgL container compare equal and hash
+  alike, but they need not be the same Python object.
+- **Not built-in containers.** Views are not built-in `list` or `dict`. Use
+  `list(view)` or `dict(view)` for a detached Python snapshot.
+- **Writes.** A view encodes and decodes elements lazily, so a companion may
+  write any supported boundary value. An unsupported write raises `TypeError`.
 
-A dict view works over any key type. Keys cross as values of their type do
-(`str`, `int`, `decimal.Decimal`, `bool`, `AglJson`, and record, enum-member
-and exception instances), and iteration yields them in insertion order, as
-originally inserted. A lookup, `in`, write, or `del` converts the Python key
-to an AgL key and matches by AgL equality, so `Decimal("1.5")` finds a stored
-`1.50` (writing through it keeps the stored key), and an `int` key never finds
-a `decimal` or `bool` one. A `json` key crosses as `AglJson`, so
-`AglJson(True)` and `AglJson(1)` are distinct keys; a bare `str`, `int`,
-`Decimal`, or `bool` is a `text`, `int`, `decimal`, or `bool` key. An
-unhashable Python object (a list, dict, live record view) or one with no AgL
-key form raises `TypeError`. A missing key raises `KeyError`.
+### Dict keys
 
-Keys a companion writes must have the dict's key type; like written values,
-they are not checked. `agl.dict` builds a dict from any such keys,
-given as a Python `dict` or an iterable of `(key, value)` pairs; a later pair
-replaces an earlier key that is AgL-equal.
+A dict view works over any key type.
+
+- **Representation.** Keys cross as values of their type do (`str`, `int`,
+  `decimal.Decimal`, `bool`, `AglJson`, and record, enum-member and exception
+  instances), and iteration yields them in insertion order, as originally
+  inserted.
+- **Matching.** A lookup, `in`, write, or `del` converts the Python key to an
+  AgL key and matches by AgL equality, so `Decimal("1.5")` finds a stored
+  `1.50` (writing through it keeps the stored key), and an `int` key never
+  finds a `decimal` or `bool` one.
+- **`json` keys.** A `json` key crosses as `AglJson`, so `AglJson(True)` and
+  `AglJson(1)` are distinct keys; a bare `str`, `int`, `Decimal`, or `bool` is
+  a `text`, `int`, `decimal`, or `bool` key.
+- **Errors.** An unhashable Python object (a list, dict, live record view) or
+  one with no AgL key form raises `TypeError`. A missing key raises `KeyError`.
+- **Unchecked key type.** Keys a companion writes must have the dict's key
+  type; like written values, they are not checked.
+
+`agl.dict` builds a dict from any such keys, given as a Python `dict` or an
+iterable of `(key, value)` pairs; a later pair replaces an earlier key that is
+AgL-equal.
 
 ## Callbacks
 
-An AgL function passed to an extern is a Python callable. Every function value
-crosses alike, whether a declared function, a lambda, a partial application, or
-a constructor (`Point`, `Slot::Filled`, or one spelled through an alias). Its
-Python arguments are decoded as ordinary extern return values, and its result
-is encoded as an ordinary extern argument. The companion calls it positionally;
-its AgL arity applies, and Python keyword arguments are not accepted.
+An AgL function passed to an extern is a Python callable.
 
 <!-- agl-check: fragment -->
 ```agl
@@ -460,11 +562,19 @@ def apply(f, value):
     return f(value)
 ```
 
-A callback may itself call another extern. As with every extern declaration,
-the companion is responsible for honoring the declared types, including
-parametric type positions. Python callables do not cross in the other
-direction: a companion cannot return a bare Python function as an AgL function
-value.
+- **Every function value crosses alike**, whether a declared function, a
+  lambda, a partial application, or a constructor (`Point`, `Slot::Filled`, or
+  one spelled through an alias).
+- **Calling convention.** The companion calls it positionally; its AgL arity
+  applies, and Python keyword arguments are not accepted. Its Python arguments
+  are decoded as ordinary extern return values, and its result is encoded as an
+  ordinary extern argument.
+- **Nesting.** A callback may itself call another extern.
+- **Trust.** As with every extern declaration, the companion is responsible for
+  honoring the declared types, including parametric type positions.
+- **One direction only.** Python callables do not cross in the other
+  direction: a companion cannot return a bare Python function as an AgL
+  function value. It can return a callback it received.
 
 ## Callback invocation window
 
@@ -489,13 +599,18 @@ catch `AglException` and re-raise the same carrier; AgL then resumes the
 original raise with the same exception value, type, and fields.
 
 ```python
-from agl import AglException
+import time
 
-def retrying_callback(f):
+from agl import AglException, runtime
+
+
+def timed(f):
+    start = time.monotonic()
     try:
         return f()
-    except AglException as error:
-        raise error
+    except AglException:
+        runtime.trace("callback_failed", {"seconds": time.monotonic() - start})
+        raise
 ```
 
 A companion must not replace this carrier with an ordinary Python exception if
@@ -577,26 +692,40 @@ wrong-typed return is a companion bug: the boundary does not detect it, and the
 program is free to fail later, at an unrelated point, with an error the program
 cannot catch.
 
-A type parameter that a `Decodable` entry names is the type the call resolves
-it to. A type parameter that no `Decodable` entry names accepts any value, as
-the boundary does not enforce parametricity. One value may fill two distinct
-type-variable positions (`f[T, U](xs, xs)`). A companion is trusted to respect
-the parametricity rules its AgL declaration promises; violations are latent
-and can produce an incorrect result later.
+How a call ends, seen from AgL:
 
-A type parameter that no value parameter mentions and no `Decodable` entry
-names gives the companion no runtime type information. The companion must then
-return a value valid at every instantiation (for `-> array[T]`, an empty
-array). For a result type the caller chooses, declare a `Decodable` entry
-instead.
+| The companion | The extern call |
+|---|---|
+| returns a value of the declared type | evaluates to that value |
+| returns a representable value of another type | evaluates to it, undetected |
+| returns a value with no boundary representation (such as a bare `list`) | raises `ExternError` with an empty `python-type` |
+| returns a `decimal.Decimal` outside the fixed decimal context's range, or non-finite | raises `ExternError` ([Numbers: int and decimal](types.md#numbers-int-and-decimal)) |
+| raises `AglException` | raises the carried exception ([Raising AgL exceptions](#raising-agl-exceptions)) |
+| raises another Python `Exception` | raises `ExternError`, whose `python-type` holds the original exception class name |
+| lets a session-snapshot failure of `runtime.processes.fork` escape ([Processes](#processes)) | raises `SessionError` |
+| calls `repr()` on a view of a cyclic value | raises [`CyclicValueError`](exceptions.md#cyclicvalueerror) |
+| raises a `BaseException` that is not an `Exception` | does not catch it: it still propagates |
 
-A return value with no boundary representation (such as a bare `list`) raises
-`ExternError`, whose `function` names the extern. Ordinary Python exceptions
-also become `ExternError`, whose `python-type` holds the original exception class name, except the failure of
-`runtime.processes.fork` to snapshot sessions ([Processes](#processes)), which
-becomes `SessionError`. A `BaseException` still propagates. A `decimal.Decimal`
-return value outside the fixed decimal context's range, or non-finite, raises
-`ExternError` ([Numbers: int and decimal](types.md#numbers-int-and-decimal)).
+An [`ExternError`](exceptions.md#externerror)'s `function` names the extern.
+
+### Type parameters
+
+The boundary does not enforce parametricity, so what a companion may return at
+a type-parameter position follows from the declaration:
+
+- A type parameter that a `Decodable` entry names is the type the call resolves
+  it to ([Type descriptors](#type-descriptors)).
+- A type parameter that no `Decodable` entry names accepts any value. One value
+  may fill two distinct type-variable positions (`f[T, U](xs, xs)`). A
+  companion is trusted to respect the parametricity rules its AgL declaration
+  promises; violations are latent and can produce an incorrect result later.
+- A type parameter that no value parameter mentions and no `Decodable` entry
+  names gives the companion no runtime type information. The companion must
+  then return a value valid at every instantiation (for `-> array[T]`, an empty
+  array). For a result type the caller chooses, declare a `Decodable` entry
+  instead.
+
+### Arguments and writes
 
 Arguments are not re-checked. A value a companion writes into a live `array`,
 `dict`, or mutable-record view must have the declared type, but the write does
@@ -608,11 +737,7 @@ consequence as a wrong-typed return.
 A `Decodable[T]` entry in an `extern def`'s [constraint
 block](generics.md#constraint-blocks) makes the companion receive `T`'s
 descriptor as an `agl.TypeContract`, so a **type-directed** extern can
-produce a value of a type that no argument fixes. The descriptors lead the companion's
-arguments, one per `Decodable` entry in block order, before the receiver and the
-declared arguments; `Eq` and `Hashable` entries pass nothing. An extern's constraint
-block may name only builtin traits, never a user trait. There is no
-attribute to write and no AgL value for a descriptor.
+produce a value of a type that no argument fixes.
 
 <!-- agl-check: fragment -->
 ```agl
@@ -620,57 +745,91 @@ enum Team
   | @doc("Invoices and refunds.") Billing
   | Technical
 
-record Triage
-  @doc("Which team should handle this?")
+record Rule
+  @doc("Substring of the ticket subject.")
+  pattern: text
   team: Team
   urgent: bool
 
-extern def classify[T]{Decodable[T]}(question: text) -> T
+record Routing
+  fallback: Team
+  rules: array[Rule]
 
-program def main() -> unit =
-  let team: Team = classify("Which team?")
-  let triage = classify::[Triage]("Triage this ticket.")
-  if triage.urgent => print(team)
+@extern-name("from_yaml")
+extern def from-yaml[T]{Decodable[T]}(source: text) -> T
+
+program def main(config: text, overrides: text = "[]") -> unit =
+  let routing: Routing = from-yaml(config)
+  for rule in from-yaml::[array[Rule]](overrides) do
+    print "override: '%{rule.pattern}' goes to %{rule.team}"
+  for rule in routing.rules do
+    if rule.urgent => print "'%{rule.pattern}' pages %{rule.team}"
+  print "everything else goes to %{routing.fallback}"
 ```
 
 ```python
 # Companion
-from agl import TypeContract
+import yaml
+
+from agl import TypeContract, array
 
 
-def build(target: TypeContract):
+def build(target: TypeContract, data):
     match target.kind:
-        case "bool":
-            return False
-        case "enum":
-            return next(iter(target.members.values())).nominal()
+        case "text" | "int" | "bool":
+            return data
+        case "array":
+            return array([build(target.items, item) for item in data])
+        case "enum":  # a fieldless member is written as its tag
+            return target.members[data].nominal()
         case "record":
             return target.nominal(
-                **{field.name: build(field.contract) for field in target.fields.values()}
+                **{
+                    field.name: build(field.contract, data[key])
+                    for key, field in target.fields.items()
+                }
             )
     raise ValueError(f"unsupported target {target.label}")
 
 
-def classify(target, question):
-    return build(target)
+def from_yaml(target, source):
+    return build(target, yaml.safe_load(source))
 ```
+
+### What the companion receives
+
+- **Position.** The descriptors lead the companion's arguments, one per
+  `Decodable` entry in block order, before the receiver and the declared
+  arguments.
+- **Other entries.** `Eq` and `Hashable` entries pass nothing. An extern's
+  constraint block may name only builtin traits, never a user trait.
+- **No source form.** There is no attribute to write and no AgL value for a
+  descriptor.
+
+### How the type is resolved
 
 A type parameter a `Decodable` entry names resolves like any type argument:
 from the arguments, an explicit `::[…]` type argument, or the expected type — an
-annotation, a `:=` target, a parameter type, or an expected function type. It has
-no default, so an unresolved one is a static error asking for `::[…]`. The entry
-may name any type parameter, including one the value parameters mention
-(`extern def f[T]{Decodable[T]}(value: T) -> text`), and its type is decodable
-as for [`Decodable`](generics.md#decodable-type-parameters): a function,
-exception, or type without a finite JSON Schema is a static error. An enclosing
-generic `def` forwards its own `Decodable`-constrained parameter: the descriptor of
-`array[T]` or `dict[text, T]` is composed from the caller's at run time.
+annotation, a `:=` target, a parameter type, or an expected function type.
 
-A descriptor is resolved per **occurrence**. A reference (`let f: (text) ->
-Team = classify`, `classify::[Team]`), a method projection, and a partial
-application (`classify::[Team](?)`) resolve it where they occur, and every call
-through the resulting function value delivers that occurrence's descriptor.
-Each occurrence resolves independently of the others.
+- **No default.** An unresolved one is a static error asking for `::[…]`.
+- **Any type parameter.** The entry may name any type parameter, including one
+  the value parameters mention
+  (`extern def f[T]{Decodable[T]}(value: T) -> text`).
+- **Decodable types only.** Its type is decodable as for
+  [`Decodable`](generics.md#decodable-type-parameters): a function, exception,
+  or type without a finite JSON Schema is a static error.
+- **Forwarding.** An enclosing generic `def` forwards its own
+  `Decodable`-constrained parameter: the descriptor of `array[T]` or
+  `dict[text, T]` is composed from the caller's at run time.
+
+A descriptor is resolved per **occurrence**. A reference (`let load: text ->
+Routing = from-yaml`, `from-yaml::[Routing]`), a method projection, and a
+partial application (`from-yaml::[Routing](?)`) resolve it where they occur,
+and every call through the resulting function value delivers that occurrence's
+descriptor. Each occurrence resolves independently of the others.
+
+### `TypeContract`
 
 A `TypeContract` describes the resolved type:
 
@@ -686,12 +845,13 @@ A `TypeContract` describes the resolved type:
 | `keys`, `values` | a dict's key and value contracts, else `None` |
 | `schema` | a fresh copy of the type's self-contained [derived JSON Schema](agent-calls.md#derived-json-schema); `{"type": "null"}` for `unit` |
 
-`Option[T]` and every other enum, generic or not, have kind `"enum"`. A
-recursive type is a cyclic graph: each recursive type is one shared contract
-object wherever it recurs, so a walk over one keeps a visited set. A contract
-is immutable, only the host creates one, and contracts compare by identity.
-`TypeContract` is importable from `agl` for annotations and `isinstance`
-checks.
+- `Option[T]` and every other enum, generic or not, have kind `"enum"`.
+- A recursive type is a cyclic graph: each recursive type is one shared
+  contract object wherever it recurs, so a walk over one keeps a visited set.
+- A contract is immutable, only the host creates one, and contracts compare by
+  identity.
+- `TypeContract` is importable from `agl` for annotations and `isinstance`
+  checks.
 
 The companion constructs a value of the type. It builds a record or member by
 calling `nominal` with declared field names, as in the example above, and

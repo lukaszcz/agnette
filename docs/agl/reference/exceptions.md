@@ -6,6 +6,17 @@ Runtime failures in AgL are **exceptions** — typed values that propagate up
 through expressions, blocks, and calls until caught by a `try`/`catch` or,
 uncaught, terminate the program. There are no sentinel return values.
 
+```agl
+exception DeployError extends Exception
+  service: text
+
+program def main() -> unit =
+  try
+    raise DeployError("api", message = "health check failed")
+  catch DeployError as e =>
+    print "deploying %{e.service} failed: %{e.message}"
+```
+
 ## The exception model
 
 Every exception is a value of a concrete built-in or user-declared exception
@@ -23,6 +34,8 @@ none), and whole-value operations such as `%{e}` are available there. A field
 declared on a subtype, such as `CastError`'s `raw`, requires catching or
 narrowing to that subtype.
 
+### Declaring exception types
+
 Programs declare concrete exception types:
 
 ```agl
@@ -33,19 +46,45 @@ exception DeployError extends Exception
 exception RollbackError extends DeployError
 ```
 
-An exception extends exactly one base exception type; omitting `extends` means
-`extends Exception`. Constructor fields are the inherited fields first,
-followed by the subtype's own. A field with `= <constant expr>` is optional,
-inherited defaults included. An exception with no own fields omits the body.
-Unlike a record or enum member, an exception is never constructible from a
-bare reference, even when every field has a default (see [Fieldless and
-all-defaulted constructor
-references](expressions.md#fieldless-and-all-defaulted-constructor-references)):
-construction always needs an explicit call, `raise Abort(...)`.
+- **Base.** An exception extends exactly one base exception type; omitting
+  `extends` means `extends Exception`.
+- **Fields.** An exception has its inherited fields and its own. A field with
+  `= <constant expr>` is optional, inherited defaults included. An exception
+  with no own fields omits the body.
+- **Immutable.** Exception fields do not accept `var` and cannot be
+  reassigned.
 
-Exception fields do not accept `var` and cannot be reassigned. `builtin
-exception` is the standard-library form declaring a host-recognized exception
-type; its name, base, and fields must match the recognized shape exactly.
+`builtin exception` is the standard-library form declaring a host-recognized
+exception type; its name, base, and fields must match the recognized shape
+exactly.
+
+### Constructing exceptions
+
+```agl
+exception DeployError extends Exception
+  service: text
+  exit-code: int
+
+program def main() -> unit =
+  raise DeployError("api", 1, message = "deployment failed")
+```
+
+- **Explicit call.** Unlike a record or enum member, an exception is never
+  constructible from a bare reference, even when every field has a default
+  (see [Fieldless and all-defaulted constructor
+  references](expressions.md#fieldless-and-all-defaulted-constructor-references)):
+  construction always needs an explicit call, `raise Abort(...)`.
+- **Field order.** Constructor fields are the inherited fields first, followed
+  by the subtype's own.
+- **`message` is named-only.** The inherited `message` is required and is
+  always written `message = …`.
+- **Other fields are standard by default** — supplied positionally or by name
+  — and the `@arg-pos`, `@arg-std`, and `@arg-named` [zone
+  attributes](attributes.md#zone-attributes) constrain them as for record
+  fields ([Record types](types.md#record-types)).
+
+Built-in exception types are constructed the same way; `Abort` is the
+conventional type for user-initiated failures.
 
 ### Casts and `is`
 
@@ -74,17 +113,21 @@ def describe(e: Problem) -> text =
 ### Methods
 
 An exception type may declare methods; they are available on every
-descendant. An exception's method candidates form one level: its own methods
-plus every ancestor's. Exactly one visible candidate with the wanted name
-wins; two or more are a static ambiguity. A base method and a descendant
-method of the same name in one module are therefore rejected at the later
-declaration; across modules the clash surfaces where both are visible on a
-descendant-typed receiver, and a qualified call naming either owner, a
-rename, or `hiding` one route repairs it. A base-typed receiver never sees a
-descendant's methods, so changing a receiver's static type (by an annotation
-or an upcast) can turn a call into an error or back, but never changes which
-function it selects. Visibility follows the general method rules
+descendant. Visibility follows the general method rules
 ([Methods](functions.md#methods)).
+
+- **One level of candidates.** An exception's method candidates form one
+  level: its own methods plus every ancestor's. Exactly one visible candidate
+  with the wanted name wins; two or more are a static ambiguity.
+- **No overriding.** A base method and a descendant method of the same name in
+  one module are therefore rejected at the later declaration. Across modules
+  the clash surfaces where both are visible on a descendant-typed receiver,
+  and a qualified call naming either owner, a rename, or `hiding` one route
+  repairs it.
+- **Static selection.** A base-typed receiver never sees a descendant's
+  methods, so changing a receiver's static type (by an annotation or an
+  upcast) can turn a call into an error or back, but never changes which
+  function it selects.
 
 ```agl
 exception Problem extends Exception
@@ -143,18 +186,24 @@ exception replaces such a field with a marker.
 
 ## `try` / `catch` / `finally`
 
-`try … catch …` is an **expression** — its type is the unified type of the
-body and all handler bodies (with `int → decimal` widening); a `try` with
-no handler has the type of its body. Each handler is `catch Pattern => body`,
-where the body is the same form an `if` or `case` branch takes. A `try` needs
-at least one `catch` or a `finally`. Because `catch` and `finally` mark where
-a `try` body ends, an inline `try` body is a full `;` sequence, binders and
-`:=` assignments included; if its final item is a `let` or `var`, the body has
-type `unit` (bottom if the initializer exits). The body may end in `if`,
-`case`, or a loop; only a nested `try`, a lambda, or a record update is barred
-in final position. See [Grammar: `try` / `catch` /
-`finally`](grammar.md#try-catch-finally) and [Inline
-bodies](grammar.md#inline-bodies).
+`try … catch …` is an **expression** that runs a body and hands a raised
+exception to the first matching handler:
+
+- **Clauses.** Each handler is `catch Pattern => body`
+  ([Catch patterns](#catch-patterns)), where the body is the same form an `if`
+  or `case` branch takes. A `try` needs at least one `catch` or a
+  [`finally`](#finally).
+- **Type.** Its type is the unified type of the body and all handler bodies
+  (with `int → decimal` widening); a `try` with no handler has the type of its
+  body.
+- **Inline body.** Because `catch` and `finally` mark where a `try` body ends,
+  an inline `try` body is a full `;` sequence, binders and `:=` assignments
+  included; if its final item is a `let` or `var`, the body has type `unit`
+  (bottom if the initializer exits). The body may end in `if`, `case`, or a
+  loop; only a nested `try`, a lambda, or a record update is barred in final
+  position. See [Grammar: `try` / `catch` /
+  `finally`](grammar.md#try-catch-finally) and [Inline
+  bodies](grammar.md#inline-bodies).
 
 ```agl
 record Review
@@ -187,87 +236,7 @@ Semantics:
 A `return` inside a `try` body or a handler is not an exception and is never
 caught; it unwinds to the nearest enclosing function.
 
-### `finally`
-
-A `finally => body` clause, written after every `catch`, runs cleanup
-whatever ended the `try`. Its body is the same form a handler takes. `finally`
-is a reserved keyword.
-
-```agl
-program def main() -> unit =
-  try
-    print "working"
-  finally => print "closed"
-```
-
-```agl
-exception Problem extends Exception
-
-program def main() -> unit =
-  try
-    print "working"
-    raise Problem(message = "boom")
-  catch Problem as e =>
-    print "handled: %{e.message}"
-  finally =>
-    print "cleanup"
-```
-
-The `finally` body runs exactly once after the body, or after the matching
-handler when one runs, whatever ended it: a value, an exception (caught,
-uncaught, or raised in a handler), `return`, `break`, `continue`, or a host
-termination (`std/os::exit`, an interrupt, SIGTERM or SIGHUP, and in the REPL
-cancelling the entry). When it completes, the pending outcome resumes
-unchanged: the value is the `try`'s result, an exception propagates with its
-original location and notes, and `return`, `break`, `continue`, or the
-termination proceed. Nested `try`s finalize innermost first, so during an
-exception or termination every enclosing `finally` body runs.
-
-If the `finally` body raises, the new exception replaces the pending outcome,
-whether that was a value, an exception, `return`, `break`, or `continue`:
-
-```agl
-exception Problem extends Exception
-
-exception CleanupError extends Exception
-
-program def main() -> unit =
-  try
-    try
-      raise Problem(message = "work failed")
-    finally =>
-      raise CleanupError(message = "cleanup failed")
-  catch Problem => print "work failed"
-  catch CleanupError => print "cleanup failed"
-```
-
-This prints `cleanup failed`. A host termination keeps precedence: an
-exception escaping the `finally` body while one is pending is discarded, no
-`catch` can intercept the termination, and it continues. A termination that
-starts inside the `finally` body (`std/os::exit`, another interrupt)
-replaces the pending outcome. Host failures that are not program outcomes,
-such as internal errors and host configuration errors, run no `finally` body.
-
-A process forked through [`std/ps`](ffi.md#processes) starts as a copy of the
-program. It runs only the `finally` bodies it enters itself, never those
-pending in the parent at the fork.
-
-The `finally` body:
-
-- is its own scope, seeing the enclosing scope but not the `try` body's
-  bindings, any `catch` body's bindings, or a catch binder;
-- is a discarded-value position like a loop body: it must have type `unit`
-  or diverge, and a final `let` or `var` makes it `unit`. It neither
-  contributes to the `try`'s type nor receives an expected type, and a
-  diverging body leaves the type unchanged;
-- is not a handler: a bare `raise` in it is legal only where the `try` sits in
-  a handler body of the same function, and rethrows that handler's
-  exception;
-- cannot be left by `return`, `break`, or `continue` aimed at a function or
-  loop outside it — a static error. A loop or lambda wholly inside the body
-  may use them.
-
-Catch patterns:
+### Catch patterns
 
 - `catch SomeError` / `catch SomeError as e` — matches a raised value whose
   runtime type is `SomeError` or any descendant of it, built-in or
@@ -304,6 +273,94 @@ program def main(code: int) -> unit =
     print(e.message)
 ```
 
+### `finally`
+
+A `finally => body` clause, written after every `catch`, runs cleanup
+whatever ended the `try`. Its body is the same form a handler takes. `finally`
+is a reserved keyword.
+
+```agl
+program def main() -> unit =
+  try
+    print "working"
+  finally => print "closed"
+```
+
+```agl
+exception Problem extends Exception
+
+program def main() -> unit =
+  try
+    print "working"
+    raise Problem(message = "boom")
+  catch Problem as e =>
+    print "handled: %{e.message}"
+  finally =>
+    print "cleanup"
+```
+
+**When it runs.** The `finally` body runs exactly once after the body, or
+after the matching handler when one runs, whatever ended it:
+
+- a value;
+- an exception (caught, uncaught, or raised in a handler);
+- `return`, `break`, or `continue`;
+- a host termination (`std/os::exit`, an interrupt, SIGTERM or SIGHUP, and in
+  the REPL cancelling the entry).
+
+**Afterwards the pending outcome resumes unchanged.** The value is the `try`'s
+result, an exception propagates with its original location and notes, and
+`return`, `break`, `continue`, or the termination proceed. Nested `try`s
+finalize innermost first, so during an exception or termination every
+enclosing `finally` body runs.
+
+**If the `finally` body raises**, the new exception replaces the pending
+outcome, whether that was a value, an exception, `return`, `break`, or
+`continue`:
+
+```agl
+exception Problem extends Exception
+
+exception CleanupError extends Exception
+
+program def main() -> unit =
+  try
+    try
+      raise Problem(message = "work failed")
+    finally =>
+      raise CleanupError(message = "cleanup failed")
+  catch Problem => print "work failed"
+  catch CleanupError => print "cleanup failed"
+```
+
+This prints `cleanup failed`.
+
+**A host termination keeps precedence.** An exception escaping the `finally`
+body while a termination is pending is discarded, no `catch` can intercept the
+termination, and it continues. A termination that starts inside the `finally`
+body (`std/os::exit`, another interrupt) replaces the pending outcome. Host
+failures that are not program outcomes, such as internal errors and host
+configuration errors, run no `finally` body.
+
+**Forked processes.** A process forked through [`std/ps`](ffi.md#processes)
+starts as a copy of the program. It runs only the `finally` bodies it enters
+itself, never those pending in the parent at the fork.
+
+**The `finally` body:**
+
+- is its own scope, seeing the enclosing scope but not the `try` body's
+  bindings, any `catch` body's bindings, or a catch binder;
+- is a discarded-value position like a loop body: it must have type `unit`
+  or diverge, and a final `let` or `var` makes it `unit`. It neither
+  contributes to the `try`'s type nor receives an expected type, and a
+  diverging body leaves the type unchanged;
+- is not a handler: a bare `raise` in it is legal only where the `try` sits in
+  a handler body of the same function, and rethrows that handler's
+  exception;
+- cannot be left by `return`, `break`, or `continue` aimed at a function or
+  loop outside it — a static error. A loop or lambda wholly inside the body
+  may use them.
+
 ## `raise`
 
 `raise e` takes an `or_expr` operand, so an open form such as `if`, `case`,
@@ -311,35 +368,30 @@ program def main(code: int) -> unit =
 must be an exception value (statically checked). `raise` **diverges**: its
 type is the bottom type, assignable to any expected type.
 
-Bare `raise` rethrows the exception handled by the innermost enclosing `catch`,
-preserving its value, original source location, and notes. It is legal only inside
-that handler's body in the same function: a nested `def` or lambda cannot rethrow
-its enclosing handler's exception. A `try` body nested inside a handler may use
-bare `raise` to rethrow that handler's exception, as may its `finally` body.
-`raise e` creates a new raise
-location at the explicit `raise e` expression.
-
 ```agl
-program def main(ready: bool) -> unit =
-  let attempts: int = if ready => 1 else => raise Abort(message = "not ready")
-  print(attempts)
+program def main(replicas: int) -> unit =
+  let count = if replicas > 0 => replicas else => raise Abort(message = "no replicas")
+  print(count)
 ```
 
-An exception's own fields are **standard by default** — supplied positionally
-or by name — and the `@arg-pos`, `@arg-std`, and `@arg-named`
-[zone attributes](attributes.md#zone-attributes) constrain them as for record
-fields ([Record types](types.md#record-types)). The inherited `message` is
-named-only. Built-in exception types are constructed the same way; `Abort` is
-the conventional type for user-initiated failures.
+The operand is built by an explicit constructor call ([Constructing
+exceptions](#constructing-exceptions)) or is an exception value already in
+hand, such as a caught one.
 
-```agl
-exception DeployError extends Exception
-  service: text
-  exit-code: int
+### Bare `raise`
 
-program def main() -> unit =
-  raise DeployError("api", 1, message = "deployment failed")
-```
+Bare `raise` rethrows the exception handled by the innermost enclosing
+`catch`:
+
+- **It preserves** the exception's value, original source location, and
+  notes. `raise e` instead creates a new raise location at the explicit
+  `raise e` expression.
+- **It is legal only inside that handler's body in the same function.** A
+  nested `def` or lambda cannot rethrow its enclosing handler's exception.
+- **Nested `try`.** A `try` body nested inside a handler may use bare `raise`
+  to rethrow that handler's exception, as may its `finally` body.
+
+### Updating a caught exception
 
 Exception values support [record update](expressions.md#record-update).
 Field names are checked against the static exception type, but the copy keeps
@@ -363,8 +415,11 @@ program def main() -> unit =
 ## Built-in exception catalog
 
 All built-in exceptions are reachable through the
-[prelude](modules.md#prelude). Library functions also raise them where their
-own documentation says so. Field lists below are in addition to `message`.
+[prelude](modules.md#prelude). Each extends `Exception` directly, so a `catch`
+of one built-in type never handles another. Library functions also raise them
+where their own documentation says so. Field lists below are in addition to
+`message`; [Where exceptions come from](#where-exceptions-come-from) lists
+them by cause.
 
 ### `AgentCallError`
 
@@ -399,12 +454,14 @@ metadata: json
 
 ### `ExecError`
 
-A shell command failed to spawn, timed out, or produced output that is not
-valid UTF-8 — in every form of `exec` — or exited nonzero in the **parsed or
-unit form** ([Shell execution](shell-execution.md)); the structured form
-represents a nonzero exit as `ExecResult` data. A `sandbox`-prepared command
-that fails to prepare raises it in every form, like a spawn failure; no shell
-process is started.
+A shell command failed ([Shell execution](shell-execution.md)):
+
+- **In every form of `exec`:** it failed to spawn, timed out, or produced
+  output that is not valid UTF-8. A `sandbox`-prepared command that fails to
+  prepare raises it too, like a spawn failure; no shell process is started.
+- **In the parsed or unit form:** it exited nonzero. The structured form
+  represents a nonzero exit as `ExecResult` data.
+- **In the parsed form:** its output failed to parse on every attempt.
 
 ```text
 command: text     # the rendered command
@@ -417,7 +474,9 @@ timed-out: bool
 
 For an undecodable stream the message names the stream and the byte offset
 of the first invalid byte. A decode failure in the parsed form is never
-retried by `parse-error-retries`.
+retried by `parse-error-retries`. For output that failed to parse, `exit-code`
+is `0`, `stdout` is the last attempt's output, and `stderr` holds the parse
+errors.
 
 ### `SessionError`
 
@@ -490,13 +549,19 @@ operation: text    # the operator or conversion, e.g. "/" or "as decimal"
 
 ### `TypeError`
 
-An engine-setting write the host rejects — a `timeout` whose text is not a
-duration, or a blank `trace-file` ([Engine
-settings](host-environment.md#engine-settings)) — or a decoding target with no
-wire form at a `Decodable` instantiation: `parse::[array[T]]` in a function constrained by
-`Decodable[T]`, called at `T = unit` ([Decodable type
-parameters](generics.md#decodable-type-parameters)). Other type errors are
-static. Carries only `message`.
+Raised in three cases:
+
+- an engine-setting write the host rejects — a `timeout` whose text is not a
+  duration, or a blank `trace-file` ([Engine
+  settings](host-environment.md#engine-settings));
+- an `exec` call whose `timeout` text is not a duration ([Spawn
+  parameters](shell-execution.md#spawn-parameters));
+- a decoding target with no wire form at a `Decodable` instantiation:
+  `parse::[array[T]]` in a function constrained by `Decodable[T]`, called at
+  `T = unit` ([Decodable type
+  parameters](generics.md#decodable-type-parameters)).
+
+Other type errors are static. Carries only `message`.
 
 ### `IndexError`
 
@@ -553,8 +618,9 @@ A fallible `as` cast found a value not conforming to the target type
 failed enum-to-member downcast, an overlapping-enum cast whose member is
 absent from the target, and an exception downcast whose value's runtime type
 is not the target or a descendant of it. `as?` never raises: it yields `None`
-where `as` would raise. A cast from `text` reads JSON, so a lone surrogate
-escape in the source text fails the cast.
+where `as` would raise. A cast from `text` to a structured target
+[parses](types.md#parsing-values) the text, so a lone surrogate escape in it
+fails the cast.
 
 ```text
 source-type: text   # name of the source type, e.g. "json"
@@ -592,13 +658,18 @@ raw: text   # the input text that failed to parse
 
 ### `RangeError`
 
-A range `for` whose `step` evaluates to a non-positive `int` at loop entry
-([Loops](control-flow.md)), a negative `parse-error-retries` write
-([Engine settings](host-environment.md#engine-settings)), or a negative
-`parse-error-retries` call option, raised before dispatch
-([Agent calls](agent-calls.md#parse-error-retries)), or a computed `format` or
-`strict-json` call option that conflicts with the target
-([Agent calls](agent-calls.md#format)). Carries only `message`.
+Raised for a number or call option the runtime rejects:
+
+- a range `for` whose `step` evaluates to a non-positive `int` at loop entry
+  ([Loops](control-flow.md));
+- a negative `parse-error-retries` write ([Engine
+  settings](host-environment.md#engine-settings));
+- a negative `parse-error-retries` option of an `ask` or `exec` call, raised
+  before dispatch ([Agent calls](agent-calls.md#parse-error-retries));
+- a computed `format` or `strict-json` option of an `ask` or `exec` call that
+  conflicts with the target ([Agent calls](agent-calls.md#format)).
+
+Carries only `message`.
 
 ### `Abort`
 
@@ -622,7 +693,7 @@ binding before it is set, directly or indirectly. Carries only `message`. See
 | A dict literal computes an equal key twice at run time | `DuplicateKeyError` |
 | Agent transport failure, including output that is not valid UTF-8 | `AgentCallError` |
 | Invalid structured agent output after all attempts | `AgentParseError` |
-| Shell spawn failure, timeout, or undecodable output (any `exec` form); nonzero exit (parsed or unit form) | `ExecError` |
+| Shell spawn failure, timeout, or undecodable output (any `exec` form); nonzero exit (parsed or unit form); unparseable output (parsed form) | `ExecError` |
 | Session lifecycle or capability failure | `SessionError` |
 | Session prompt transport failure | `AgentCallError` |
 | Extern companion raised, or its return value violated the contract | `ExternError` |
@@ -630,7 +701,7 @@ binding before it is set, directly or indirectly. Carries only `message`. See
 | Non-positive range `step`; negative `parse-error-retries` write or call option; computed `format`/`strict-json` conflicting with the target | `RangeError` |
 | Call-depth limit exceeded | `RecursionError` |
 | Division by zero; decimal result or `int`-to-`decimal` conversion outside the decimal range | `ArithmeticError` |
-| Engine-setting write the host rejects (unparseable `timeout`, blank `trace-file`); a `Decodable` instantiation whose composed target has no wire form | `TypeError` |
+| Engine-setting write the host rejects (unparseable `timeout`, blank `trace-file`); an `exec` `timeout` option that is not a duration; a `Decodable` instantiation whose composed target has no wire form | `TypeError` |
 | Fallible `as` cast — source does not conform to the target type | `CastError` |
 | `parse` — input is not JSON or AgL value syntax, or does not conform to the target type | `ValueParseError` |
 | `std/json` parsing — input is not well-formed JSON | `JsonParseError` |
@@ -645,11 +716,16 @@ run; the host reports the exception's type, fields, and source location, and
 records it in the trace ([Results and
 termination](host-environment.md#results-and-termination)).
 
+### Source locations
+
 An exception's source location is where it was raised, or, for an error raised
 by the runtime or by the standard library, where it surfaced in the innermost
-user-code frame. Only the `std` modules are transparent; other modules
-and packages are user code. An
-error from a standard-library function such as `unwrap` is therefore located at
-the user's call, not inside the library body, and a location inside user code
-is never replaced; a bare `raise` keeps the original location. Trace records ([Trace](ffi.md#trace-hook)) use the same
-frame for their source location.
+user-code frame:
+
+- **Only the `std` modules are transparent**; other modules and packages are
+  user code. An error from a standard-library function such as `unwrap` is
+  therefore located at the user's call, not inside the library body.
+- **A location inside user code is never replaced**, and a bare `raise` keeps
+  the original location.
+- **Trace records** ([Trace](ffi.md#trace-hook)) use the same frame for their
+  source location.

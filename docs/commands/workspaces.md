@@ -1,117 +1,223 @@
 # Workspace and project lifecycle commands
 
+These commands create a project and open, close, list and synchronize its workspaces. The
+[overview](index.md) explains projects, workspaces and their configuration.
+
 | Command | Description |
 |---|---|
-| `agm open [-d\|--detach] [-n\|--num-panes PANES] [-p\|--parent PARENT] [--fetch \| --no-fetch] TARGET` | Shortcut for `agm workspace open` |
-| `agm close [-f\|--force] [-D] [--keep-branch] [--keep-workspace] BRANCH` | Shortcut for `agm workspace close` |
-| `agm workspace open [-d\|--detach] [-n\|--num-panes PANES] [-p\|--parent PARENT] [--fetch \| --no-fetch] TARGET` | Open the main workspace or a branch workspace, creating or checking it out when needed |
-| `agm workspace close [-f\|--force] [-D] [--keep-branch] [--keep-workspace] BRANCH` | Remove a branch workspace and close its tmux session |
-| `agm workspace list [-v\|--verbose]` | List all AgM workspaces |
-| `agm workspace setup` | Run setup scripts for the current workspace |
-| `agm workspace shell-regen SHELL_DIR` | Regenerate the per-session shell wrapper and rc files in `SHELL_DIR` |
-| `agm wsp open [-d\|--detach] [-n\|--num-panes PANES] [-p\|--parent PARENT] [--fetch \| --no-fetch] TARGET` | Alias form of `agm workspace open` |
-| `agm wsp close [-f\|--force] [-D] [--keep-branch] [--keep-workspace] BRANCH` | Alias form of `agm workspace close` |
-| `agm wsp list [-v\|--verbose]` | Alias form of `agm workspace list` |
-| `agm wsp setup` | Alias form of `agm workspace setup` |
-| `agm wsp shell-regen SHELL_DIR` | Alias form of `agm workspace shell-regen` |
-| `agm init [--embedded \| --split] [--no-git-init \| --no-repo-git \| --no-config-git \| --no-notes-git]` | Initialize the current directory without cloning a repo |
-| `agm init [--embedded \| --split] [--no-git-init \| --no-repo-git \| --no-config-git \| --no-notes-git] PROJECT_NAME` | Initialize a child project directory without cloning a repo |
-| `agm init [--embedded \| --split] [-b\|--branch BRANCH] [--no-git-init \| --no-repo-git \| --no-config-git \| --no-notes-git] [PROJECT_NAME] REPO_URL` | Initialize the current directory or named child directory and clone a repo |
-| `agm init --clone [--embedded \| --split] [-b\|--branch BRANCH] [--no-git-init \| --no-repo-git \| --no-config-git \| --no-notes-git] REPO_URL` | Initialize a URL-derived child project directory and clone a repo |
-| `agm sync fetch` | Prune stale worktrees, fetch the main repo and checked-out dependencies, then create missing tracking branches |
-| `agm sync pull` | Run `agm sync fetch`, then run `git merge` in the main workspace, every branch workspace, and every dependency |
+| [`agm init`](#agm-init) | Initialize a project, optionally cloning a repository |
+| [`agm workspace open`](#agm-workspace-open) | Open the main workspace or a branch workspace, creating or checking it out when needed |
+| [`agm workspace close`](#agm-workspace-close) | Remove a branch workspace and close its tmux session |
+| [`agm workspace list`](#agm-workspace-list) | List the project's workspaces |
+| [`agm workspace setup`](#agm-workspace-setup) | Run the setup scripts of the current workspace |
+| [`agm workspace shell-regen`](#agm-workspace-shell-regen) | Regenerate a session's shell wrapper and rc files |
+| [`agm sync fetch`](#agm-sync) | Fetch the main repository and the dependencies, and create missing tracking branches |
+| [`agm sync pull`](#agm-sync) | Fetch, then merge in every workspace and dependency |
 
-An AgM workspace is the main repo or a linked Git worktree in the project's worktrees directory,
-combined with AgM project config, workspace config, dependency environment, setup scripts, and tmux
-session lifecycle. A branch workspace is named by its path under the worktrees directory (the
-branch it was opened for); other Git worktrees of the repo, including ones nested inside a branch
-workspace's checkout, are not workspaces.
+`agm wsp` is an alias of `agm workspace`, and `agm open` and `agm close` are shortcuts for
+`agm workspace open` and `agm workspace close`.
 
-`agm workspace open` behavior:
+## Workspaces
 
-- `repo` opens the main workspace
-- the branch currently checked out in the main workspace also opens the main workspace
-- an existing branch workspace opens its tmux session
-- an existing branch without a workspace is checked out into a Git worktree and then opened
-- a branch that exists only on a remote is checked out as a tracking branch of whichever remote carries it; one carried by several remotes is ambiguous and rejected
-- a missing branch is created from `--parent` or the main workspace's current branch and then opened
-- with `--parent`, an existing target branch warns (`--parent` only bases new branches); an existing target workspace errors
-- a workspace whose tmux session is already running errors before fetching or changing workspace state; attach to the running session instead
-- remote branches are resolved using local refs without fetching by default; use `--fetch` or `agm sync fetch` to refresh them
+An AgM workspace is the main repository or a linked Git worktree in the project's worktrees
+directory, combined with AgM project config, workspace config, dependency environment, setup
+scripts, and tmux session lifecycle.
 
-`agm workspace open` options:
+- The **main workspace** is the main repository, named `repo`.
+- A **branch workspace** is named by its path under the worktrees directory, which is the
+  branch it was opened for.
+- Other Git worktrees of the repository, including ones nested inside a branch workspace's
+  checkout, are not workspaces.
 
-- `-d`, `--detach`: create the tmux session without attaching
-- `-n`, `--num-panes PANES`: create the session with `PANES` panes
-- `-p`, `--parent PARENT`: base a newly created branch workspace on `PARENT`
-- `--fetch`: fetch Git remotes before resolving branch targets (not needed when opening the main workspace)
-- `--no-fetch` (default): skip Git fetches, avoiding network access to remote repositories
+## `agm workspace open`
 
-`agm workspace close` options:
+```text
+agm workspace open [-d|--detach] [-n|--num-panes PANES] [-p|--parent PARENT]
+                   [--fetch | --no-fetch] [--dry-run] TARGET
+```
 
-- `-f`, `--force`: force remove the branch workspace's Git worktree (even with untracked or uncommitted changes) and force delete the branch (`git branch -D`). Implies `-D`.
-- `-D`: force delete the branch (`git branch -D`) instead of safe delete (`git branch -d`). The worktree is only removed if the branch deletion would succeed.
+Opens the tmux session of a workspace, creating the workspace first when `TARGET` has none.
+
+| `TARGET` | Result |
+|---|---|
+| `repo`, or the branch checked out in the main workspace | Opens the main workspace |
+| A branch with a workspace | Opens that workspace |
+| A local branch without a workspace | Checks the branch out into a new worktree, then opens it |
+| A branch that exists only on a remote | Creates it as a tracking branch of the remote that carries it, then as above; a branch carried by several remotes is ambiguous and rejected |
+| A branch that does not exist | Creates it from `--parent`, or from the main workspace's current branch, then as above |
+
+Options:
+
+- `-d`, `--detach`: create the tmux session without attaching.
+- `-n`, `--num-panes PANES`: create the session with `PANES` panes (default 4), in AgM's
+  [grid layout](tmux.md#agm-tmux-layout).
+- `-p`, `--parent PARENT`: base a newly created branch on `PARENT`. With an existing target
+  branch it is ignored with a warning, since it only bases new branches; with an existing
+  target workspace it is an error.
+- `--fetch`: fetch Git remotes before resolving branch targets. It is not needed when opening
+  the main workspace.
+- `--no-fetch` (default): resolve remote branches from local refs, without network access.
+  [`agm sync fetch`](#agm-sync) refreshes them.
+
+A workspace whose tmux session is already running is an error, raised before fetching or
+changing workspace state; attach to the running session instead.
+
+A workspace that `open` creates also gets its workspace config, with the dependencies of its
+parent workspace, the project's dot config files copied into its worktree, and its
+[setup scripts](#agm-workspace-setup) run in the new session. Opening an existing workspace
+runs no setup.
+
+### Session shell
+
+Each session runs the user's real interactive shell (`zsh`, `bash` or `sh`) through a
+wrapper:
+
+- The wrapper sources `~/.zshrc`, `~/.bashrc` or `~/.shrc`, preserving keybindings, prompts,
+  completions and aliases. It then restores the project and workspace paths selected by
+  `agm workspace open` and runs `eval "$(agm config env)"`, so the workspace environment wins
+  over the user's rc file and inherited tmux state.
+- The session exports the wrapper as `$SHELL`. Invoked with arguments, as by
+  `$SHELL -c COMMAND`, the wrapper runs the real shell with them unchanged.
+- The wrapper and its rc files live under `$XDG_CACHE_HOME/agm/shell/<key>/` (defaulting to
+  `~/.cache/agm/shell/<key>/`), keyed by session name; nothing is written under the
+  project's `.agent-files/`.
+- `agm workspace open` recreates the per-session directory, cleaning any stale files, and
+  `agm workspace close` removes it. A wrapper that finds an rc file missing rewrites it.
+
+## `agm workspace close`
+
+```text
+agm workspace close [-f|--force] [-D] [--keep-branch] [--keep-workspace] [--dry-run] BRANCH
+```
+
+Removes the worktree and workspace config of a branch workspace, safe-deletes its branch
+(`git branch -d`), and closes its tmux session.
+
+- `-f`, `--force`: force remove the worktree, even with untracked or uncommitted changes,
+  and force delete the branch (`git branch -D`). Implies `-D`.
+- `-D`: force delete the branch (`git branch -D`) instead of safe delete (`git branch -d`).
 - `--keep-branch`: remove the worktree but keep the local branch.
-- `--keep-workspace`: keep the branch workspace and local branch, remove no workspace config, and only close the workspace session. Implies `--keep-branch`.
+- `--keep-workspace`: keep the worktree, the local branch and the workspace config, and only
+  close the session. Implies `--keep-branch`.
 
-`agm workspace close` notes:
+Notes:
 
-- closes only branch workspaces: `repo` and the main workspace branch cannot be removed
-- `BRANCH` names the workspace, so it is closed even when its checkout has switched branches or detached HEAD
+- Only branch workspaces can be closed: `repo` and the main workspace's branch are rejected.
+- `BRANCH` names the workspace, so it is closed even when its checkout has switched branches
+  or detached HEAD.
+- The worktree is removed only if the branch deletion would succeed: a branch that is not
+  fully merged is an error without `-D`.
 
-`agm sync fetch` notes:
+## `agm workspace list`
 
-- prunes stale Git worktree registrations (those whose directories no longer exist) in each repo before fetching
+```text
+agm workspace list [-v|--verbose]
+```
 
-`agm sync pull` notes:
+Lists every workspace of the project, whether or not its session is running.
 
-- runs `agm sync fetch`'s prune, fetch, and tracking-branch sync first, then `git merge` in the main workspace, each branch workspace, and each dependency checkout/worktree
-- relies on each Git worktree's current branch upstream, matching plain `git merge`
+- The main workspace is listed first, by its checked-out branch.
+- Branch workspaces follow, sorted by name; `(detached)` or `(on OTHER)` marks a checkout
+  whose HEAD is detached or on another branch.
+- A leading `*` marks the current workspace.
+- `-v`, `--verbose` shows the workspace directory after each workspace.
 
-`agm workspace list` options:
+## `agm workspace setup`
 
-- `-v`, `--verbose`: show the workspace directory path after each workspace
+```text
+agm workspace setup [--dry-run]
+```
 
-`agm workspace list` notes:
-
-- the main workspace is listed first, by its checked-out branch
-- branch workspaces follow, sorted by name; `(detached)` or `(on OTHER)` marks a checkout whose HEAD is detached or on another branch
-- the current workspace is indicated with a leading `*`
-
-`agm workspace setup` runs executable setup scripts for the current workspace, in this order:
+Runs the executable setup scripts of the current workspace with `bash`, in the workspace
+directory and with the workspace environment, in this order:
 
 1. project-level `config/setup.sh`
 2. workspace-local `.config/setup.sh`
 3. workspace-local `.setup.sh`
 
-`agm workspace open` session shell:
+`agm workspace open` runs it once in the session of a workspace it creates.
 
-- each session runs the user's real interactive shell (`zsh`/`bash`/`sh`) through a wrapper: it sources `~/.zshrc`/`~/.bashrc`/`~/.shrc` (preserving keybindings, prompts, completions, aliases), restores the project and workspace paths selected by `agm workspace open`, then runs `eval "$(agm config env)"` so the workspace environment wins over the user's rc and inherited tmux state
-- the wrapper and its rc files live under `$XDG_CACHE_HOME/agm/shell/<key>/` (defaulting to `~/.cache/agm/shell/<key>/`), keyed by session name; nothing is written under the project's `.agent-files/`
-- `agm workspace open` recreates the per-session dir fresh (cleaning any stale files); `agm workspace close` removes it
-- `agm workspace shell-regen SHELL_DIR` rewrites the wrapper and rc files into an existing per-session dir (used for manual recovery)
+## `agm workspace shell-regen`
 
-`agm init` options:
+```text
+agm workspace shell-regen [--dry-run] SHELL_DIR
+```
 
-- `--embedded`: force the embedded layout with AgM data under `.agm/`
-- `--split`: force the split layout with `repo/`, `deps/`, `notes/`, `worktrees/`, and `config/`
-- `--clone`: initialize a child directory derived from `REPO_URL` when no `PROJECT_NAME` is provided
-- `-b`, `--branch BRANCH`: clone this branch when `REPO_URL` is provided
-- `--no-git-init`: do not create git repositories in `repo/`, `config/`, and `notes/`
-- `--no-repo-git`: do not create a git repository in `repo/`
-- `--no-config-git`: do not create a git repository in `config/`
-- `--no-notes-git`: do not create a git repository in `notes/`
+Rewrites the wrapper and rc files of a [session shell](#session-shell) into the existing
+per-session directory `SHELL_DIR`. It is meant for manual recovery, and reads the project and
+workspace paths from `PROJ_DIR` and `REPO_DIR`.
 
-`agm init` layout selection:
+## `agm init`
 
-- with `REPO_URL`, split layout by default unless `--embedded`; without `REPO_URL`, embedded layout only when the target project directory is a git repo, otherwise split
-- initializes the current directory by default, a child directory named `PROJECT_NAME` when given, or a `REPO_URL`-derived child directory with `--clone`
-- when an embedded repository has no commits, AgM creates its initial commit containing the
-  generated `.gitignore`
+```text
+agm init [LAYOUT] [GIT] [--dry-run] [PROJECT_NAME]
+agm init [LAYOUT] [GIT] [--dry-run] [-b|--branch BRANCH] [PROJECT_NAME] REPO_URL
+agm init --clone [LAYOUT] [GIT] [--dry-run] [-b|--branch BRANCH] REPO_URL
 
-`agm init` split layout notes:
+LAYOUT: --embedded | --split
+GIT:    --no-git-init | --no-repo-git | --no-config-git | --no-notes-git
+```
 
-- without `REPO_URL`, AgM initializes `repo/` as an empty git repository
-- AgM writes a `.agent-files` entry into `repo/.gitignore` and the repository's `info/exclude`,
-  leaving the tracked tree untouched; every branch worktree inherits the `info/exclude` copy, so
-  agent artifacts never make a workspace look dirty
+Initializes a project: creates the directories of the chosen
+[layout](index.md#projects), an `env.sh` and an executable `setup.sh` in the config
+directory, and records the project name in `config.toml`. With `REPO_URL`, it clones the
+repository as the main repository.
+
+The project directory is
+
+- the current directory by default;
+- a child directory named `PROJECT_NAME` when given;
+- a child directory named after `REPO_URL` with `--clone`.
+
+The layout is
+
+- embedded with `--embedded`, split with `--split`;
+- otherwise split when `REPO_URL` is given;
+- otherwise embedded when the project directory is already a git repository, else split.
+
+Options:
+
+- `--embedded`: force the embedded layout, with AgM data under `.agm/`.
+- `--split`: force the split layout, with `repo/`, `deps/`, `notes/`, `worktrees/`, and
+  `config/`.
+- `--clone`: initialize a child directory derived from `REPO_URL` when no `PROJECT_NAME` is
+  provided.
+- `-b`, `--branch BRANCH`: clone this branch; requires `REPO_URL`.
+- `--no-git-init`: do not create git repositories in `repo/`, `config/`, and `notes/`.
+- `--no-repo-git`: do not create a git repository in `repo/`.
+- `--no-config-git`: do not create a git repository in `config/`.
+- `--no-notes-git`: do not create a git repository in `notes/`.
+
+Embedded layout:
+
+- AgM adds `.agm` and `.agent-files` to the repository's `.gitignore`.
+- When the repository has no commits, AgM creates its initial commit containing the
+  generated `.gitignore`.
+- With `REPO_URL`, the repository is cloned into the project directory, which must not exist
+  or must be empty.
+
+Split layout:
+
+- Without `REPO_URL`, AgM initializes `repo/` as an empty git repository. With it, `repo/`
+  must not exist or must be empty.
+- AgM writes a `.agent-files` entry into `repo/.gitignore` and the repository's
+  `info/exclude`, leaving the tracked tree untouched; every branch worktree inherits the
+  `info/exclude` copy, so agent artifacts never make a workspace look dirty.
+
+## `agm sync`
+
+```text
+agm sync fetch [--dry-run]
+agm sync pull [--dry-run]
+```
+
+`agm sync fetch`, for the main repository and each dependency:
+
+1. prunes stale Git worktree registrations, those whose directories no longer exist;
+2. fetches all remotes, pruning deleted remote branches (`git fetch --all --prune`);
+3. creates a local tracking branch for each `origin` branch that has none and is not merged
+   into `origin`'s default branch.
+
+`agm sync pull` runs `agm sync fetch`, then `git merge` in the main workspace, each branch
+workspace, and each dependency checkout or worktree. It relies on each worktree's current
+branch upstream, matching plain `git merge`.

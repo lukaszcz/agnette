@@ -34,7 +34,9 @@ Core ideas of AgL:
 - **Blocks use indentation**, with deterministic inline forms for one-liner
   workflows.
 
-A taste of the language:
+A taste of the language: an agent implements a specification, then a second agent
+reviews the result and the first fixes the reported issues until the review passes, for at
+most five rounds.
 
 ```agl
 enum Review
@@ -44,38 +46,46 @@ enum Review
 let reviewer = AgentClaude("opus")
 let impl = AgentClaude("sonnet")
 
-def review-and-fix(artifact: text) -> text =
-  let r: Review = reviewer.ask(
-    "Review the artifact for correctness:\n%{artifact}."
-  )
-  case r of
-    | Pass => artifact
-    | Fail(issues) => impl.ask """
-        Fix these issues:
+def review(spec: text) -> Review =
+  reviewer.ask """
+    Review the changes in the working tree against this specification:
 
-        %{issues}
+    %{spec}
 
-        Current artifact:
-
-        %{artifact}
-
-        ## Response
-
-        Respond with a description of the updated artifact, listing all modified files.
-      """
-
-program def main(spec: text) -> unit =
-  var artifact: text = impl.ask """
-    Implement %{spec}.
-
-    Respond with a description of the implemented artifact, listing all modified files.
+    Report every correctness issue you find.
   """
 
+def fix(issues: array[text]) -> text =
+  impl.ask """
+    Fix these review issues:
+
+    %{issues}
+
+    Respond with a summary of the changes.
+  """
+
+program def main(spec: text) -> unit =
+  let summary: text = impl.ask """
+    Implement this specification:
+
+    %{spec}
+
+    Respond with a summary of the changes.
+  """
+  print summary
+
   do[5]
-    artifact := review-and-fix(artifact)
-    let final: Review = reviewer.ask("Final review for:\n%{artifact}")
-  until final is Pass
+    let outcome = review(spec)
+    case outcome of
+      | Pass => print "Review passed."
+      | Fail(issues) => print(fix(issues))
+  until outcome is Pass
 ```
+
+`review` returns a `Review` because its result type says so: the agent is told to answer
+in that shape, and its reply is parsed and validated into the enum. One review per round
+decides both what to fix and whether to stop; a fifth failed round raises
+`MaxIterationsExceeded`.
 
 ## Chapters
 

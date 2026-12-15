@@ -36,7 +36,7 @@ A trait takes a mandatory, non-empty type-parameter list, an optional
 [`extends`](#supertraits) list of distinct trait applications, each mentioning one
 of the trait's own type parameters, and an optional [member](#members) block.
 `trait` and `instance` are [reserved words](lexical-structure.md#keywords). `@doc`
-is the only attribute a trait accepts.
+and `@allow` are the only attributes a trait accepts.
 
 A trait shares its type namespace with records, enums, exceptions, and type
 aliases, so it is declared, exported, imported (`import … hiding`, `use`),
@@ -75,8 +75,8 @@ its own, whose first constraint is its trait.
 - **Name.** The name follows the [member naming rules](#member-names). It must
   differ from its siblings' and from every member of the trait's
   [supertraits](#supertraits).
-- **Attributes.** `@doc`, `@arg-pos`, `@arg-std`, `@arg-named`, `@exempts` and
-  `@shell-quoted` apply to a member as to any `def`; `@param` and `@extern-name`
+- **Attributes.** `@doc`, `@allow`, `@arg-pos`, `@arg-std`, `@arg-named`, `@exempts`
+  and `@shell-quoted` apply to a member as to any `def`; `@param` and `@extern-name`
   do not.
 - **Body.** A member may have a [default body](#default-bodies).
 
@@ -555,7 +555,7 @@ A derived method is not injected as a bare name: it is called with dot notation 
 by its qualified path, `Show::shout(x)`, as a function whose type parameters are
 `Self`, those it binds, and its own, in that order, and whose first constraint entry
 is the trait. Its declaration is visible where a method's is
-([Methods](functions.md#methods)): where its module is reached by an import route.
+([Method selection](functions.md#method-selection)): where its module is reached by an import route.
 
 ### Dot selection
 
@@ -607,7 +607,7 @@ owning enums.
 **Enum member receivers.** The receiver is seen first as itself; for an enum member
 record, when the trait does not apply to the record, it is then seen as each owning enum,
 and the receiver widens to the enum a trait applies to, as for the enum's own methods
-([Methods](functions.md#methods)). A trait applying to the record itself is therefore
+([Enum member receivers](functions.md#enum-member-receivers)). A trait applying to the record itself is therefore
 selected there even if it also applies to the owning enum, so a record's own instance wins
 over its enum's, and one generic instance covering both selects the record.
 

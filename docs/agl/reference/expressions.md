@@ -32,10 +32,13 @@ call — the two are syntactically unified.
 let issues = ["missing tests", "unclear API"]
 ```
 
-Elements must share a type, up to `int → decimal` widening. Under an expected
-type, each element is checked against the expected element type. An empty array
-may obtain its element type from an expected container type or another
-constraint in the same enclosing expression:
+**Element type.** Elements must share a type, up to `int → decimal` widening.
+Under an expected type, each element is checked against the expected element
+type.
+
+**Empty literals.** An empty array may obtain its element type from an
+expected container type or another constraint in the same enclosing
+expression:
 
 ```agl
 def second[T](left: T, right: T) -> T = right
@@ -48,7 +51,7 @@ Otherwise it needs an annotation (`let items: array[Issue] = []`). So does a
 literal whose elements all raise or return, since none has a type: `let xs =
 [raise Abort(message = "no")]` is a static error.
 
-Under an expected type of `json`, each element is checked against `json`
+**Under an expected type of `json`.** Each element is checked against `json`
 directly, so elements need **not** share a type — `[1, "two", true, null]` is a
 valid `json` value — and the literal itself is typed `json`, not
 `array[json]`: a fresh literal needs no `as json` cast. The same applies to
@@ -63,44 +66,65 @@ let metadata: dict[text, json] = {
 }
 ```
 
-A key is an ordinary expression of the dictionary's key type — a literal,
-interpolated text, a constructor application, an arithmetic expression, or a
-variable; a bare name is a reference, not a shorthand key. Under an expected
-type of `json`, keys are always `text`. A non-empty literal's key type must
-satisfy `Hashable`. An empty literal takes its key and value types from an
-expected type or a constraint in the enclosing expression, or needs an
-annotation (`let metadata: dict[text, json] = {}`); so does a literal whose
-keys or values all raise or return.
+- **Keys are expressions.** A key is an ordinary expression of the
+  dictionary's key type — a literal, interpolated text, a constructor
+  application, an arithmetic expression, or a variable. A bare name is a
+  reference to a binding, not a shorthand text key: `{source: 1}` reads the
+  value of `source`.
+- **Key type.** A non-empty literal's key type must satisfy `Hashable`. Under
+  an expected type of `json`, keys are always `text`.
+- **Empty literals.** An empty literal takes its key and value types from an
+  expected type or a constraint in the enclosing expression, or needs an
+  annotation (`let metadata: dict[text, json] = {}`); so does a literal whose
+  keys or values all raise or return.
 
-Two entries are a static error when both keys are [constant
+#### Duplicate keys
+
+Two entries with equal keys are an error, static where both keys can be
+compared before execution and at run time otherwise.
+
+**Static.** Two entries are a static error when both keys are [constant
 expressions](bindings-and-scope.md#constant-expressions) with a comparable
-constant value: `null`, `bool`, int and decimal literals compare numerically
-(`1` and `1.0` collide); text compares after folding templates and constant
-references to the text each renders (`"%{prefix}-a"` collides with the text it
-folds to); a constructor application — direct or through a constant alias —
-compares by constructor identity with its arguments normalized to field names
-(`Point(1, 2)` collides with `Point(x = 1, y = 2)`). Folding never crosses a
-`var`, whose value can change, or a module parameter, whose value the host
-settles at run time; a template hole folds only a reference of scalar type
-(`text`, `int`, `decimal`, `bool`), so a `json` constant in a hole is not
-compared. Keys
-with no comparable constant value are left to run time: two entries whose keys
-compute equal values raise catchable `DuplicateKeyError`.
+constant value:
+
+- **Scalars.** `null`, `bool`, `int`, and `decimal` literals compare by value,
+  numbers numerically (`1` and `1.0` collide).
+- **Text** compares after folding templates and constant references to the
+  text each renders (`"%{prefix}-a"` collides with the text it folds to).
+- **A constructor application** — direct or through a constant alias —
+  compares by constructor identity with its arguments normalized to field
+  names (`Point(1, 2)` collides with `Point(x = 1, y = 2)`).
+
+Folding never crosses a `var`, whose value can change, or a module parameter,
+whose value the host settles at run time. A template hole folds only a
+reference of scalar type (`text`, `int`, `decimal`, `bool`), so a `json`
+constant in a hole is not compared.
+
+**Run time.** Keys with no comparable constant value are left to run time: two
+entries whose keys compute equal values raise catchable `DuplicateKeyError`.
 
 ## Constructors
 
-Constructor arguments bind **positional-greedy**, as in calls
-([Functions](functions.md#calling-functions)): positional arguments fill
-positional-capable fields left to right, then named arguments (`field =
-value`) follow, and a bare name landing on a named-only field means
-`name = name`. Fields are standard (positional or named) unless a zone
-attribute says otherwise ([Field zones](types.md#field-zones)); an
-exception's inherited `message` is named-only. Every required field must be
-supplied; unknown and duplicate fields are static errors. A constructor with
-a required field is also a function value ([Constructors in the value
-namespace](bindings-and-scope.md#constructors-in-the-value-namespace)). The
-grammar of qualified and type-applied constructor references is in
-[Grammar](grammar.md#expressions).
+A constructor builds a value of a record, enum member, or exception type. It
+is called like a function, its fields taking the place of parameters, and its
+arguments bind **positional-greedy**, as in calls
+([Functions](functions.md#calling-functions)):
+
+1. Positional arguments fill positional-capable fields left to right.
+2. Named arguments (`field = value`) follow.
+3. A bare name landing on a named-only field means `name = name`.
+
+- **Zones.** Fields are standard (positional or named) unless a zone attribute
+  says otherwise ([Field zones](types.md#field-zones)); an exception's
+  inherited `message` is named-only.
+- **Completeness.** Every required field must be supplied; unknown and
+  duplicate fields are static errors.
+- **As a value.** A constructor with a required field is also a function value
+  ([Constructors in the value
+  namespace](bindings-and-scope.md#constructors-in-the-value-namespace)); one
+  without is [constructed on reference](#fieldless-and-all-defaulted-constructor-references).
+- **Grammar.** Qualified and type-applied constructor references are in
+  [Grammar](grammar.md#expressions).
 
 ### Record construction
 
@@ -116,11 +140,16 @@ let same = Issue("Bug", 2, description = "Crash on save.")
 
 ### Enum member construction
 
-An enum establishes a same-named scope, and each inline member is a record in
-that scope; every member also contributes its terminal name as an injected bare
-constructor candidate. A module qualifier reaches an inline member of one of
-the module's root enums by its terminal name (`mylib::Pass`, `::Pass`); see
-[Module-qualified enum members](modules.md#module-qualified-enum-members).
+An enum member is a record with a constructor of its own, reached by three
+spellings:
+
+- **Owner-qualified**, `Review::Pass`: an enum establishes a same-named scope,
+  and each inline member is a record in that scope.
+- **Bare**, `Pass`: every member also contributes its terminal name as an
+  injected bare constructor candidate.
+- **Module-qualified**, `mylib::Pass` or `::Pass`: a module qualifier reaches
+  an inline member of one of the module's root enums by its terminal name
+  ([Module-qualified enum members](modules.md#module-qualified-enum-members)).
 
 ```agl
 enum Review
@@ -133,13 +162,15 @@ let review: Review = Pass                       # widened in an enum-typed slot
 let reviews: array[Review] = [Pass, Fail(issues = [])]
 ```
 
-A member constructor produces its own record type; it widens to the enum only
-in an enum-typed slot. This is a directed check, not common-type inference:
-`[Pass, Fail(issues = [])]` without the annotation has no inferred enum type.
-A bare member name must resolve to exactly one visible constructor; an
-expected enum type cannot choose between same-named candidates
-([Overload sets, shadowing, and
-ambiguity](bindings-and-scope.md#overload-sets-shadowing-and-ambiguity)).
+- **The result is a member record, not the enum.** A member constructor
+  produces its own record type (`Review::Pass`); it widens to the enum only in
+  an enum-typed slot. This is a directed check, not common-type inference:
+  `[Pass, Fail(issues = [])]` without the annotation has no inferred enum
+  type.
+- **A bare name must be unambiguous.** A bare member name must resolve to
+  exactly one visible constructor; an expected enum type cannot choose between
+  same-named candidates ([Overload sets, shadowing, and
+  ambiguity](bindings-and-scope.md#overload-sets-shadowing-and-ambiguity)).
 
 ### Generic constructors
 
@@ -204,11 +235,12 @@ program def main() -> unit =
 
 ## Member access
 
-`expr.member` projects a field or a method. Fields belong to records (member
-records and `ExecResult` included) and exceptions; methods belong to records,
-enums, exceptions, and built-in receiver types. A field projection yields the
-field's value; a method projection yields a bound function value whose receiver
-is the value left of the dot:
+`expr.member` projects a **field** or a **method** of the value left of the
+dot, chosen by that value's static type:
+
+- A **field** projection yields the field's value.
+- A **method** projection yields a bound function value whose receiver is the
+  value left of the dot; `expr.method(args)` calls it.
 
 ```agl
 record Meter
@@ -227,18 +259,34 @@ program def main() -> unit =
   print(plus(5))               # 12
 ```
 
-A leading-dot expression (`.value`, `.add(3)`) is a unary function over a
-contextual receiver, as in `meters |> .map(.value)`. Arrays and dictionaries
-have no fields; use indexing. An enum-typed value has no fields, even when
-every member defines the same field, and exposes only the enum's own methods;
-narrow it with a pattern or a member-record cast first. A member-record value
-also exposes the methods of every enum that declares or references it, the
-declaring enum's winning a name they share. A
-same-named field and visible method are ambiguous. On a
-[trait value](traits.md#trait-values) the dot projects the value's members, and
-a visible [trait method](traits.md#trait-methods) is also selected this way. See
-[Methods](functions.md#methods) for selection, visibility, and leading-dot
-typing, and [Destructive
+What a value has depends on its type:
+
+| Static type of the value | Fields | Methods |
+| ------------------------ | ------ | ------- |
+| record (member records and `ExecResult` included) | its fields | its own, and those of every enum that declares or references it |
+| exception | its fields, inherited ones included | its own and its ancestors' |
+| enum | none | the enum's own |
+| built-in receiver type, such as an array, a dictionary, or `text` | none | that type's |
+| [trait value](traits.md#trait-values) | — | the value's members |
+
+- **An enum-typed value has no fields**, even when every member defines the
+  same field, and exposes only the enum's own methods; narrow it with a
+  pattern or a member-record cast first.
+- **Arrays and dictionaries have no fields**; use [indexing](#indexing).
+- **A member-record value** also exposes the methods of every enum that
+  declares or references it, the declaring enum's winning a name they share.
+- **A same-named field and visible method are ambiguous.**
+- **Traits.** On a [trait value](traits.md#trait-values) the dot projects the
+  value's members, and a visible [trait method](traits.md#trait-methods) is
+  also selected this way.
+- **A leading-dot expression** (`.value`, `.add(3)`) omits the receiver: it is
+  a unary function over a contextual receiver, as in
+  `meters |> .map(.value)`.
+
+See [Methods](functions.md#methods) for selection and visibility,
+[Bound methods and leading-dot
+expressions](functions.md#bound-methods-and-leading-dot-expressions) for
+leading-dot typing, and [Destructive
 assignment](bindings-and-scope.md#destructive-assignment) for
 `receiver.field := value`.
 
@@ -246,11 +294,7 @@ assignment](bindings-and-scope.md#destructive-assignment) for
 
 `target with field = value, ...` builds a **shallow copy** of a **record** or
 **exception** value with the listed fields replaced; an enum member record is
-a record for this rule. Unlisted fields keep their values — an unlisted array
-or dict field is shared with the target, not copied, so mutating it through
-the result is observed through the target too. The target itself is unchanged,
-even when it has `var` fields. Update values are ordinary expressions in the
-enclosing scope; there is no implicit field scope:
+a record for this rule.
 
 ```agl
 record Issue
@@ -261,25 +305,41 @@ program def main() -> unit =
   let issue = Issue(title = "Bug", severity = 2)
   let urgent = issue with severity = 5, title = "Bug!"
   let louder = issue with severity = issue.severity + 1
-  print(urgent)
+  print(urgent)                # Issue(title = "Bug!", severity = 5)
+  print(louder)                # Issue(title = "Bug", severity = 3)
 ```
 
-The result has the target's static type. Every listed field must exist on that
-type, each value must be assignable to the field type (with expected-type
-propagation and `int → decimal` coercion), and listing a field twice is a
-static error. `with` does not apply to enums (match and reconstruct instead),
-dictionaries, arrays, or `json`. The target is evaluated once, then the update
-values left to right. Updating an exception through a base-exception-typed
-binding preserves its concrete type ([Exceptions](exceptions.md)). For
-general copies see [Copying values](types.md#copying-values).
+- **Shallow copy.** Unlisted fields keep their values — an unlisted array or
+  dict field is shared with the target, not copied, so mutating it through the
+  result is observed through the target too. The target itself is unchanged,
+  even when it has `var` fields.
+- **Update values** are ordinary expressions in the enclosing scope; there is
+  no implicit field scope, so the example above writes
+  `issue.severity + 1`, not `severity + 1`.
+- **Typing.** The result has the target's static type. Every listed field must
+  exist on that type, each value must be assignable to the field type (with
+  expected-type propagation and `int → decimal` coercion), and listing a field
+  twice is a static error.
+- **Not updatable.** `with` does not apply to enums (match and reconstruct
+  instead), dictionaries, arrays, or `json`.
+- **Evaluation order.** The target is evaluated once, then the update values
+  left to right.
+- **Exceptions.** Updating an exception through a base-exception-typed binding
+  preserves its concrete type ([Exceptions](exceptions.md)).
+
+For general copies see [Copying values](types.md#copying-values).
 
 **Binding and chaining.** `with` binds looser than every operator, on both
-sides: the target is the whole operator expression before `with`, and the
-update list extends to the end of the enclosing expression, so comparing an
-updated value needs parentheses — `(r with x = 1) == r2`. Chaining is
-left-associative: `r with x = 1 with y = 2` updates the result of the first
-update. An update used as an update *value* must be parenthesized:
-`r with inner = (r.inner with x = 1)`.
+sides:
+
+- The target is the whole operator expression before `with`.
+- The update list extends to the end of the enclosing expression, so comparing
+  an updated value needs parentheses — `(r with x = 1) == r2`.
+- Chaining is left-associative: `r with x = 1 with y = 2` updates the result
+  of the first update.
+- An update used as an update *value* must therefore be parenthesized:
+  `r with inner = (r.inner with x = 1)`. Unparenthesized, the second `with`
+  would update `r`'s copy, not `r.inner`.
 
 **Restricted positions.** In comma-separated element positions — call
 arguments, array and dict elements — and in inline `=>` branch bodies, the
@@ -311,30 +371,38 @@ program def main() -> unit =
   print(make-items()[0])      # 7
 ```
 
-Whitespace matters: `xs[0]` is indexing because `[` is adjacent to `xs`, while
-`f [0]` is the single-argument call `f([0])`.
+| Indexed value | Index | Result | When absent |
+| ------------- | ----- | ------ | ----------- |
+| `array[T]` | `int`; negative counts from the end | the element | raises catchable `IndexError` |
+| `text` | `int`; negative counts from the end | one Unicode code point, as `text` | raises catchable `IndexError` |
+| `dict[K, V]` | the key type `K` | the value | raises catchable `KeyError` |
 
-Array and text indexes must be `int`; negative indexes count from the end. A
-text index returns one Unicode code point. An out-of-range array or text index
-raises catchable `IndexError`. Text is immutable, so it cannot be an
-indexed-assignment target.
-
-A dictionary index must have (or directedly coerce to, e.g. `int` into a
-`decimal` key) the dictionary's key type, which must satisfy `Hashable`. A
-missing key raises catchable `KeyError`.
+- **Whitespace matters.** `xs[0]` is indexing because `[` is adjacent to `xs`,
+  while `f [0]` is the single-argument call `f([0])`.
+- **Text is immutable**, so it cannot be an indexed-assignment target.
+- **Dictionary keys.** The index must have (or directedly coerce to, e.g.
+  `int` into a `decimal` key) the dictionary's key type, which must satisfy
+  `Hashable`.
 
 ## Calls
 
 `f(args)` calls a declared function, a built-in, a constructor, or any function
-value; a placeholder argument (`?`) makes it a partial application instead.
-With exactly one positional argument and no named arguments the parentheses
-may be dropped (`print review`), and a callee's explicit type arguments carry
-over to that sugar: `ask::[int] "How many?"` is `ask::[int]("How many?")`.
-A callee's explicit evidence follows its type arguments, `f::[int]::{e}(x)`
-([Explicit evidence](generics.md#explicit-evidence)).
-Application binds tighter than every operator — `print x + 1` is
-`(print x) + 1` — and the sugar does not chain (`print f x` does not parse). See [Calling
-functions](functions.md#calling-functions), [Partial
+value.
+
+- **Partial application.** A placeholder argument (`?`) makes the call a
+  partial application instead.
+- **Explicit type arguments and evidence** follow the callee, evidence after
+  type arguments: `f::[int]::{e}(x)`
+  ([Explicit evidence](generics.md#explicit-evidence)).
+- **Single-argument sugar.** With exactly one positional argument and no named
+  arguments the parentheses may be dropped (`print review`). A callee's
+  explicit type arguments carry over to the sugar: `ask::[int] "How many?"`
+  is `ask::[int]("How many?")`.
+- **The sugar binds tighter than every operator and does not chain.**
+  `print x + 1` is `(print x) + 1`, and `print f x` does not parse; write
+  `print(x + 1)` and `print(f(x))`.
+
+See [Calling functions](functions.md#calling-functions), [Partial
 application](functions.md#partial-application), and [Agent
 calls](agent-calls.md) for `ask`.
 
@@ -368,12 +436,14 @@ requires the argument to be assignable to it and prints the coerced value, so
 `text` by the [uniform rendering
 rules](strings-and-interpolation.md#uniform-rendering-rules) that
 interpolation, `print`, `as text`, and REPL echo share, adjusted by two
-parameters. `pretty = true` renders structured values and JSON on indented
-lines (a dict key stays on one line); `false` keeps the single-line form.
-`quote-strings` affects only a top-level `text` or `json` argument: `false`
-renders a `text` verbatim and a `json` as pure JSON; `true` renders value
-syntax, quoting the text, or each string in the `json`, as an AgL string
-literal.
+parameters:
+
+- **`pretty`**: `true` renders structured values and JSON on indented lines (a
+  dict key stays on one line); `false` keeps the single-line form.
+- **`quote-strings`** affects only a top-level `text` or `json` argument:
+  `false` renders a `text` verbatim and a `json` as pure JSON; `true` renders
+  value syntax, quoting the text, or each string in the `json`, as an AgL
+  string literal.
 
 ```agl
 program def main() -> unit =
@@ -417,19 +487,46 @@ let package-root = resource-dir()
 
 ## Operators
 
+The built-in operators, from loosest to tightest binding (the three comparison
+rows share one level):
+
+| Operators | Operands | Result |
+| --------- | -------- | ------ |
+| [`or`, `and`, `not`](#boolean-and-or-not) | `bool` | `bool` |
+| [`==` `!=`](#equality-and) | two values of one type with equality | `bool` |
+| [`<` `<=` `>` `>=`](#ordering) | two numbers, or two `text` values | `bool` |
+| [`in`](#membership-in) | a value and an array, a key and a dictionary, or two `text` values | `bool` |
+| [`+` `-`](#arithmetic-and-unary-) | numbers | `int`, or `decimal` if either operand is |
+| [`*` `/`](#arithmetic-and-unary-) | numbers | as `+`, but `/` always yields `decimal` |
+| [`is`, `is not`](#enum-member-and-exception-tests-is-is-not) | an enum or exception value, and a member or exception name | `bool` |
+| [`as`, `as?`](#casts-as-and-as) | a value and a type `T` | `T`, or `Option[T]` |
+| [unary `-`](#arithmetic-and-unary-) | a number | the operand's type |
+
+The exact levels and associativity, and how single-argument application and
+postfix forms fit in, are in [Operator
+precedence](lexical-structure.md#operator-precedence). Other symbolic
+operators, such as the prelude's text concatenation `++` and pipe `|>`, are
+functions declared in AgL ([User-defined
+operators](lexical-structure.md#user-defined-operators)).
+
 ### Equality: `==` and `!=`
 
-`==` is equality; a single `=` is never a comparison. Both operands must have
-the same type, or one `int` and one `decimal`, or one type must widen
-nominally to the other (a member record or narrower enum against an enum, a
-derived exception against an ancestor), so `opt == None` checks
-([Assignability and coercion](types.md#assignability-and-coercion)).
-Equality is full value equality, and `int`/`decimal` compare exactly without
-widening, so it never raises ([Values and equality](types.md#values-and-equality)).
-A type that is, or contains, a function, `unit`, a trait type or an opaque record has no equality; a type
-parameter is comparable only under an `Eq` or `Hashable` constraint ([Constraint
-blocks](generics.md#constraint-blocks)). Comparisons are non-associative:
-`x == y == z` is a parse error.
+`==` is equality; a single `=` is never a comparison.
+
+- **Operand types.** Both operands must have the same type, or one `int` and
+  one `decimal`, or one type must widen nominally to the other (a member
+  record or narrower enum against an enum, a derived exception against an
+  ancestor), so `opt == None` checks
+  ([Assignability and coercion](types.md#assignability-and-coercion)).
+- **Semantics.** Equality is full value equality, and `int`/`decimal` compare
+  exactly without widening, so it never raises
+  ([Values and equality](types.md#values-and-equality)).
+- **Types without equality.** A type that is, or contains, a function, `unit`,
+  a trait type or an opaque record has no equality; a type parameter is
+  comparable only under an `Eq` or `Hashable` constraint ([Constraint
+  blocks](generics.md#constraint-blocks)).
+- **No chaining.** Comparisons are non-associative: `x == y == z` is a parse
+  error.
 
 ### Ordering: `<` `<=` `>` `>=`
 
@@ -476,21 +573,23 @@ EXPR as T     # convert EXPR to T; raises CastError on failure
 EXPR as? T    # Option[T]: Some(converted value) or None; never raises
 ```
 
-`as?` performs the same conversion as `as` but yields `None` wherever `as`
-would raise — a `CastError`, a `CyclicValueError` while converting a cyclic
-value to `text` or `json`, or an `ArithmeticError` from `as decimal` on an
-out-of-range `int`. Enum, member-record, and exception casts are identity casts
-that check nominal identity rather than convert. A recursive record or enum is
-an ordinary cast target, including inside a container such as `array[Tree]`;
-a type with no finite schema is rejected as a fallible cast target ([The
-finite-schema boundary](generics.md#the-finite-schema-boundary)). The full
-conversion matrix is in [Casts and
-convertibility](types.md#casts-and-convertibility).
+- **`as?` never raises.** It performs the same conversion as `as` but yields
+  `None` wherever `as` would raise — a `CastError`, a `CyclicValueError` while
+  converting a cyclic value to `text` or `json`, or an `ArithmeticError` from
+  `as decimal` on an out-of-range `int`.
+- **Identity casts.** Enum, member-record, and exception casts check nominal
+  identity rather than convert.
+- **Recursive targets.** A recursive record or enum is an ordinary cast
+  target, including inside a container such as `array[Tree]`; a type with no
+  finite schema is rejected as a fallible cast target ([The finite-schema
+  boundary](generics.md#the-finite-schema-boundary)).
+- **Precedence.** Casts are left-associative and bind tighter than every
+  binary operator but looser than unary `-` and application: `-1 as text` is
+  `(-1) as text`, `2 * 3 as text` is `2 * (3 as text)`, `f x as int` is
+  `(f x) as int`, and `x as json as text` is `(x as json) as text`.
 
-Casts are left-associative and bind tighter than every binary operator but
-looser than unary `-` and application: `-1 as text` is `(-1) as text`,
-`2 * 3 as text` is `2 * (3 as text)`, `f x as int` is `(f x) as int`, and
-`x as json as text` is `(x as json) as text`.
+The full conversion matrix is in [Casts and
+convertibility](types.md#casts-and-convertibility).
 
 ```agl
 program def main() -> unit =
@@ -521,21 +620,27 @@ def wait(status: Status) -> unit =
   if status is not Status::Ready => print "waiting"
 ```
 
-The left operand must have enum or exception type. For an **enum**, the
-right-hand name must be one of that enum's members — its bare injected name,
-its record declaration name, or a qualified member spelling — and the test
-compares nominal member identity. When one bare spelling exposes members of
-several enums, the left operand's enum type selects the member; several
-distinct matching members remain ambiguous. For an **exception**, the
-right-hand name must be the left operand's static type, an ancestor, or a
-descendant (an unrelated type is a static error), and `x is T` holds exactly
-when `x as? T` is `Some`. Either name may be qualified, including through a
-named scope, as in a [constructor
-pattern](pattern-matching.md#module-qualified-constructor-patterns).
+`x is Name` tests which enum member, or which exception type, the value `x`
+is; `x is not Name` is its negation. The left operand must have enum or
+exception type — a value whose static type is already a member record is
+rejected — and the right side is a name, not an expression or a pattern:
 
-`is`/`is not` bind tighter than every infix operator and looser than casts:
-`a == e is X` is `a == (e is X)`. The test never narrows the left operand's
-static type; cast it to reach the target's fields or methods.
+| Left operand | Right-hand name | The test holds when |
+| ------------ | --------------- | ------------------- |
+| an **enum** value | one of that enum's members: its bare injected name, its record declaration name, or a qualified member spelling | the value is that member (nominal member identity) |
+| an **exception** value | the left operand's static type, an ancestor, or a descendant; an unrelated type is a static error | `x as? T` is `Some`: the value is a `T` or a descendant of `T` |
+
+- **Same-named members.** When one bare spelling exposes members of several
+  enums, the left operand's enum type selects the member; several distinct
+  matching members remain ambiguous.
+- **Qualification.** Either name may be qualified, including through a named
+  scope, as in a [constructor
+  pattern](pattern-matching.md#module-qualified-constructor-patterns).
+- **Precedence.** `is`/`is not` bind tighter than every infix operator and
+  looser than casts: `a == e is X` is `a == (e is X)`.
+- **No narrowing.** The test never narrows the left operand's static type;
+  cast it to reach the target's fields or methods, or use `case`
+  ([`is` versus `case`](pattern-matching.md#is-versus-case)).
 
 ### Operators as function values
 
@@ -555,15 +660,18 @@ program def main() -> unit =
   print(ratio(1, 4))                    # 0.25
 ```
 
-The operator's typing rules then apply to those operand types, including
-`int → decimal` widening; as for a lambda, a concrete expected result type is
-adopted when the result is assignable to it
-(`let f: (int, int) -> decimal = (*)` is valid). Operand types the context does
-not determine are a static error (`let f = (+)`). Both operands arrive already
-evaluated. `(-)` is subtraction, not negation. The word operators have no
-operator-value form (`(and)` is a parenthesized name); use a lambda. A
-user-defined operator is an ordinary function, so `(|>)` names its
-declaration.
+- **Typing.** The operator's typing rules then apply to those operand types,
+  including `int → decimal` widening; as for a lambda, a concrete expected
+  result type is adopted when the result is assignable to it
+  (`let f: (int, int) -> decimal = (*)` is valid).
+- **Undetermined operands.** Operand types the context does not determine are
+  a static error (`let f = (+)`).
+- **Evaluation.** Both operands arrive already evaluated.
+- **`(-)` is subtraction**, not negation.
+- **Word operators**, such as `and` and `in`, have no operator-value form:
+  `(and)` is a parenthesized name. Use a lambda.
+- **A user-defined operator** is an ordinary function, so `(|>)` names its
+  declaration.
 
 ## Control-flow expressions
 
@@ -604,18 +712,26 @@ An expected type propagates top-down where it helps:
 | Lambda with omitted parameter annotations | matching function parameter types into the omissions |
 | Function body | `-> RetType` propagated in |
 
-Once scope has resolved an unqualified constructor (`let r: Review = Pass`),
-the expectation checks it against the enum type, types empty containers, and
-gives agent calls their output contracts; it never selects among same-named
-constructors. A target that depends on sibling constraints is settled with the
-whole enclosing expression before an agent call's output contract is fixed.
-Where no expectation exists, inference is bottom-up and an untyped `ask`
-defaults to `text`; so does a generic type parameter that nothing else in the
-enclosing expression pins (as in `print <| exec "…"`), once sibling
-constraints have settled. A default applies earlier only to a value whose own
-type is still unknown where that type is needed: a receiver, an indexed value,
-a `case` scrutinee, an operand, a cast source, a `for` iterable, a `raise`
-operand, a condition, or a called value (`id(ask("q")).upper()` is `text`). A
-value whose type is known only in part, such as `box(ask("q")).v` or
-`single(ask("q"))[0]`, leaves the unknown part to its context. A type that
-nothing determines is reported as needing an annotation.
+**What an expectation does.** Once scope has resolved an unqualified
+constructor (`let r: Review = Pass`), the expectation checks it against the
+enum type, types empty containers, and gives agent calls their output
+contracts. It never selects among same-named constructors. A target that
+depends on sibling constraints is settled with the whole enclosing expression
+before an agent call's output contract is fixed.
+
+**Without an expectation**, inference is bottom-up, and a type that nothing
+determines falls back to a default or is an error:
+
+- **The `text` default.** An untyped `ask` defaults to `text`; so does a
+  generic type parameter that nothing else in the enclosing expression pins
+  (as in `print <| exec "…"`), once sibling constraints have settled.
+- **An early default.** A default applies earlier only to a value whose own
+  type is still unknown where that type is needed: a receiver, an indexed
+  value, a `case` scrutinee, an operand, a cast source, a `for` iterable, a
+  `raise` operand, a condition, or a called value (`id(ask("q")).upper()` is
+  `text`).
+- **Partly known types.** A value whose type is known only in part, such as
+  `box(ask("q")).v` or `single(ask("q"))[0]`, leaves the unknown part to its
+  context.
+- **No default.** A type that nothing determines is reported as needing an
+  annotation.

@@ -10,6 +10,16 @@ higher-ranked type quantifiers. Identifier case classifies nothing; examples
 follow the standard library's convention of capitalized type and constructor
 names.
 
+Four bracket forms recur on this page. Square brackets carry types, braces
+carry [trait](traits.md) constraints; a leading `::` marks the form that is
+written at a use:
+
+| | Types | Trait constraints |
+| --- | --- | --- |
+| On the declaration | `[T, U]` — [type parameters](#declaring-type-parameters) | `{Eq[T]}` — [constraint block](#constraint-blocks) |
+| At a use, normally | [inferred](#inference-and-explicit-type-arguments) | [resolved](#givens-and-goals) |
+| At a use, by hand | `::[int, text]` — [explicit type arguments](#inference-and-explicit-type-arguments) | `::{shower, _}` — [explicit evidence](#explicit-evidence) |
+
 ## Declaring type parameters
 
 `def`, `record`, `enum`, and `type` aliases may declare type parameters in a
@@ -30,12 +40,20 @@ enum Option[T]
 type Transform[A, B] = A -> B
 ```
 
-A declaration may have several parameters (`def apply[A, B](…)`,
-`enum Outcome[T, E]`), and each must be a distinct name. `_` is accepted only
-in a method's receiver slots (see [Generic methods](#generic-methods)). Inside
-the body, a type parameter may be used anywhere a type is expected — a field
-type, a parameter or result type, a nested `let` annotation, or a lambda's
-signature:
+- **Several parameters.** A declaration may have several parameters
+  (`def apply[A, B](…)`, `enum Outcome[T, E]`), and each must be a distinct
+  name.
+- **`_` in place of a name** is accepted only in a slot a method does not
+  declare itself: a receiver slot (see [Generic methods](#generic-methods)) or
+  a trait-parameter slot of a [derived method](traits.md#derived-methods).
+- **Declarations without type parameters.** `program def` and `exception`
+  cannot declare type parameters.
+- **Traits and instances** declare theirs as described in
+  [Traits](traits.md#declarations).
+
+Inside the body, a type parameter may be used anywhere a type is expected — a
+field type, a parameter or result type, a nested `let` annotation, or a
+lambda's signature:
 
 ```agl
 def singleton[T](x: T) -> array[T] =
@@ -52,15 +70,22 @@ field type but not its mutability.
 
 ## Generic methods
 
-For a method on a generic type with `N` type parameters, the method's first
-`N` type parameters bind those receiver parameters in positional order. The
-names need not match the type declaration's names. A method must provide every
-receiver slot; `_` may occupy an unused slot and may repeat. Each `_` slot is a
-private rigid binding: it participates in receiver matching but is not readable
-in the method body. Type parameters after those slots belong to the method
-itself. A builtin receiver instead binds its parameters in the receiver
-segment (`array[E]::name`, `dict[K, V]::name`); the method's own list holds
-only its own parameters ([Methods](functions.md#methods)).
+A [method](functions.md#methods) on a generic type restates the type's
+parameters before its own: in `def Box::map[E, U](self, …)` on `record Box[T]`,
+`E` is the receiver's `T` and `U` belongs to the method.
+
+- **Receiver slots.** For a type with `N` type parameters, the method's first
+  `N` type parameters bind those receiver parameters in positional order. The
+  names need not match the type declaration's names, and a method must provide
+  every receiver slot.
+- **`_` slots.** `_` may occupy a receiver slot the method does not use, and
+  may repeat. Each `_` slot is a private rigid binding: it participates in
+  receiver matching but cannot be named in the method body.
+- **Own parameters.** Type parameters after the receiver slots belong to the
+  method itself.
+- **Builtin receivers.** A builtin receiver instead binds its parameters in
+  the receiver segment (`array[E]::name`, `dict[K, V]::name`); the method's own
+  list holds only its own parameters.
 
 ```agl
 record Box[T]
@@ -71,23 +96,23 @@ enum Outcome[A, B]
   | Err(error: B)
 
 def Box::get[E](self) -> E = self.value
-def Box::map[E, U](self, f: E -> U) -> Box[U] = Box(value = f(self.value))
+def Box::map[E, U](self, f: E -> U) -> Box[U] = Box(f(self.value))
 def Box::size[_](self) -> int = 1
 def Outcome::is-ok[_, _](self) -> bool = self is Ok
 
 program def main() -> unit =
-  let box = Box(value = 7)
+  let box = Box(7)
   let mapped = box.map::[text](fn(value: int) -> text => "v=%{value}")
-  let outcome: Outcome[int, text] = Ok(value = 1)
-  print(box.get())
-  print(box.size())
-  print(mapped.value)
-  print(outcome.is-ok())
+  let outcome: Outcome[int, text] = Ok(1)
+  print box.get()
+  print box.size()
+  print mapped.value
+  print outcome.is-ok()
 ```
 
-The receiver fixes the leading method type parameters: `box.map` has `E`
-fixed as `int`, so inference and the `::[…]` suffix apply only to `U`. A bound
-method value follows the same rule.
+At a call the receiver fixes the receiver slots: `box.map` has `E` fixed as
+`int`, so inference and the `::[…]` suffix apply only to the method's own
+parameters, here `U`. A bound method value follows the same rule.
 
 A method's own `{…}` [constraint block](#constraint-blocks) follows all of its
 type parameters and may constrain receiver-fixed and own parameters alike:
@@ -98,27 +123,28 @@ record Box[T]
 
 def array[E]::has{Eq[E]}(self, value: E) -> bool = value in self
 def Box::same[E]{Eq[E]}(self, other: Box[E]) -> bool = self.value == other.value
-def Box::holds[E, U]{Eq[U]}(self, xs: array[U], x: U) -> bool = x in xs
+def Box::keyed[E, K]{Hashable[K]}(self, key: K) -> dict[K, E] = {key: self.value}
 
 program def main() -> unit =
-  let box = Box(value = 3)
+  let box = Box(3)
   print([1, 2, 3].has(3))
-  print(box.same(Box(value = 3)))
-  print(box.holds([1, 2, 3], 2))
+  print box.same(Box(3))
+  print box.keyed("three")
 ```
 
-A `def` in a type scope without a `self` receiver is not a method: it declares
-its own type parameters and does not capture the type's:
+A `def` in a type scope without a `self` receiver is not a method: it has no
+receiver slots, declares its own type parameters, and does not capture the
+type's:
 
 ```agl
 record Box[T]
   value: T
 
-def Box::build[U](value: U) -> Box[U] = Box(value = value)
+def Box::build[U](value: U) -> Box[U] = Box(value)
 
 program def main() -> unit =
   let box = Box::build("ready")
-  print(box.value)
+  print box.value
 ```
 
 ## Type application
@@ -138,10 +164,11 @@ enum Outcome[T, E]
   | Err(error: E)
 
 program def main() -> unit =
-  let bi: Box[int] = Box(value = 1)
-  let outcome: Outcome[int, text] = Err(error = "missing")
-  let nested: Box[Box[int]] = Box(value = Box(value = 7))
+  let count: Box[int] = Box(1)
+  let outcome: Outcome[int, text] = Err("missing")
+  let nested: Box[Box[int]] = Box(count)
   print nested.value.value
+  print(outcome is Err)
 ```
 
 <!-- agl-check: fragment -->
@@ -149,7 +176,7 @@ program def main() -> unit =
 import containers::*
 
 def unwrap(box: Box[int]) -> int = box.value
-let qualified-box: containers::Box[int] = containers::Box(value = 2)
+let qualified-box: containers::Box[int] = containers::Box(2)
 ```
 
 ## Inference and explicit type arguments
@@ -159,10 +186,10 @@ expected (contextual) type. Each occurrence of a generic function or
 constructor is instantiated independently; only the surrounding expression's
 argument and result equalities connect occurrences.
 
-- **Arguments first.** Argument evidence fixes an instantiation before an
+- **Arguments first.** The argument types fix an instantiation before an
   expected result type is used, so `let d: decimal = id(1)` instantiates `id`
   at `int` and then widens the `int` result to `decimal`.
-- **Divergence is no evidence.** A divergent argument such as `raise …`
+- **Divergence fixes nothing.** A divergent argument such as `raise …`
   constrains nothing, so `id(raise Abort(message = "x"))` needs result context
   or explicit type arguments.
 - **Unknown types.** Diagnostics show a type not yet known as `_`, as in
@@ -177,10 +204,10 @@ def id[T](x: T) -> T = x
 def apply[A, B](x: A, f: A -> B) -> B = f(x)
 
 program def main() -> unit =
-  print(id(5))
-  print(id("hi"))
+  print id(5)
+  print id("hi")
   let d: decimal = id(1)
-  print(id::[int](9))
+  print id::[int](9)
   let next = apply::[int, int](10, fn(n: int) -> int => n + 1)
   let int-id = id::[int]
   print(int-id(next) + d)
@@ -188,10 +215,13 @@ program def main() -> unit =
 
 ### Generic functions as values
 
-A generic `def` or field-bearing constructor used as a first-class value needs
-expression-local evidence that fixes its instantiation: an expected function
-type, explicit type arguments, or the other arguments and result of an
-enclosing higher-order call — including a later sibling argument:
+A generic `def` or field-bearing constructor used as a first-class value must
+have its instantiation fixed within the expression it appears in, by one of:
+
+- an expected function type,
+- explicit type arguments,
+- the other arguments and result of an enclosing higher-order call —
+  including a later sibling argument.
 
 ```agl
 def id[T](x: T) -> T = x
@@ -200,13 +230,13 @@ def apply[T](f: T -> T, value: T) -> T = f(value)
 record Box[T]
   value: T
 
-def build[T](factory: (T) -> Box[T], value: T) -> Box[T] = factory(value)
+def build[T](factory: T -> Box[T], value: T) -> Box[T] = factory(value)
 
 program def main() -> unit =
   let f: text -> text = id         # expected function type
   let n = apply(id, 42)            # fixed by the sibling argument
   let made = build(Box, 7)         # generic constructor as a value
-  print(f("via value"))
+  print f("via value")
   print(n + made.value)
 ```
 
@@ -234,12 +264,12 @@ enum Outcome[T, E]
 
 program def main() -> unit =
   let empty: Option[int] = None              # T from the annotation
-  let some = Some::[int](value = 8)          # T explicit
-  let owned = Option[int]::Some(value = 13)  # owner-applied
+  let some = Some::[int](8)                  # T explicit
+  let owned = Option[int]::Some(13)          # owner-applied
   let none = Option[int]::None
-  let ok: Outcome[int, text] = Ok::[int, text](value = 1)
+  let ok: Outcome[int, text] = Ok::[int, text](1)
   let make = Some::[text]                    # a function value
-  print(make("ready"))
+  print make("ready")
 ```
 
 Explicit constructor type arguments take one of three forms:
@@ -250,7 +280,7 @@ Explicit constructor type arguments take one of three forms:
   only `T`, so both `Ok::[int]` and `Ok::[int, text]` construct `Ok[int]`.
 - `Enum[…]::Member` applies the owning enum first, under the [segment
   type-argument rule](lexical-structure.md#qualifier-chains)
-  (`Option[int]::Some`).
+  (`Option[int]::Some`); the member then takes no `::[…]` of its own.
 - `Record::[…]` on a standalone record accepts only the record's own type
   parameters; a scoped one takes them after its full path (`Geo::Pair::[int]`).
   A referenced enum member is applied through its own record, never through an
@@ -264,14 +294,22 @@ references](expressions.md#fieldless-and-all-defaulted-constructor-references)).
 ## Strict parametricity
 
 A value whose static type is a **bare type parameter** `T` is **opaque**: the
-generic body may only **pass it, return it, and store it**. Every operation
-that would inspect it is a static error:
+generic body may **pass it, return it, and store it**. It may also render the
+value (`print`, interpolation, `as text`) and copy it, which every value
+supports. Every operation that depends on what `T` is, is a static error:
 
 - `==`, `!=`, and `in` — unless a [constraint block](#constraint-blocks)
-  constrains `T` by `Eq` or `Hashable`; ordering (`<`, `<=`, `>`, `>=`) never lifts,
+  provides `Eq` for `T` (`Hashable` for `in` on a dict); ordering (`<`, `<=`,
+  `>`, `>=`) never lifts,
 - arithmetic,
 - field access (`x.foo`) or indexing (`x[0]`),
-- `is` / `is not`.
+- `is` / `is not`,
+- decoding into `T` with `parse`, `try-parse`, `as`, or `as?` — unless a
+  constraint block provides [`Decodable`](#decodable-type-parameters) for `T`,
+- conversion with `as json`, under any constraint
+  ([Convertibility to `json`](types.md#convertibility-to-json)): a type
+  parameter is data only as far as its constraints say
+  ([Data and non-data types](types.md#data-and-non-data-types)).
 
 <!-- agl-check: error -->
 ```agl
@@ -291,47 +329,83 @@ descriptors](ffi.md#type-descriptors)).
 
 ### Constraint blocks
 
-A generic function declaration — `def`, `extern def`, `builtin def`, or a
-method, including a builtin-receiver method — may follow its type parameters
-with a `{…}` constraint block of entries, each applying a [trait](traits.md),
-builtin (`Eq`, `Hashable`, `Decodable`) or user-declared, resolved by scope like
-any type name.
-Type declarations (`record`, `enum`, `exception`, `type`) carry no constraints, and
-`program def` cannot declare type parameters. A constraint belongs to the operation
-that needs it, never to the type that carries the parameter.
+A **constraint block** `{…}` after a function's type parameters states which
+[traits](traits.md) the function needs of them. Each **entry** applies a trait
+— builtin (`Eq`, `Hashable`, `Decodable`) or user-declared — to a type over
+those parameters:
 
 ```agl
 def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
-def member[T]{Hashable[T]}(x: T, xs: array[T]) -> bool = x in xs
+def has-key[K, V]{Hashable[K]}(key: K, entries: dict[K, V]) -> bool = key in entries
 ```
 
-`Hashable` extends `Eq`, so a `Hashable` entry also provides `Eq`. An entry lifts
-the strict-parametricity restriction on `==`/`!=` and `in` for that
-parameter — and for any type that mentions it, such as `array[T]` or
-`Option[T]` — throughout the declaration's body, including a method's receiver
-parameters. A `Hashable` entry additionally lifts the dict
-[hashing operations](types.md#arrayt-and-dictk-v) on a `dict[T, V]`. An entry
-is a trait applied to types over the type parameters in scope from the
-declaration or its receiver; an entry that is not a trait, or mentions no type
-parameter, is a static error. So is a block on a declaration with no type
-parameters, or an entry another entry already entails through its supertraits
-(`{Hashable[K], Eq[K]}`: `Eq[K]` is redundant). A goal is solved by the entry
-that spells it exactly, so `{Eq[array[T]]}` provides `Eq[array[T]]` and nothing
-about `T`.
+Three terms describe how a constraint is used, here and in
+[Traits](traits.md):
 
-A user-trait entry may be named, `{shower: Show[T]}`: the name is a value of
-`Show[T]` in the declaration's body and parameter defaults, and it cannot repeat
-a parameter's or another entry's name. An entry of a builtin trait cannot be
-named, and an `extern def` or `builtin def` may constrain builtin traits only.
+- A **goal** is a trait application that some use needs: `a == b` above needs
+  `Eq[T]`, and a call `same(1, 2)` needs `Eq[int]`.
+- **Evidence** is what satisfies a goal. For a user trait it is a
+  [trait value](traits.md#trait-values); for `Decodable` it is the type's wire
+  descriptor; for `Eq` and `Hashable` it is the fact itself, decided from the
+  type alone.
+- A **given** is an entry seen from inside its declaration: evidence the
+  declaration holds for the entry's trait application, and for the trait's
+  supertraits, because every caller must supply it.
 
-A user-trait entry is a *given*: the declaration holds a value of the trait for the
-type, with its supertraits. Inside the body a bare call of a trait's member
-(`show(x)`) or reference to it (`xs.map(show)`) resolves through the givens, and a call
-of a generic function whose own entries a given spells passes the given on. A goal
-no entry provides is solved by a visible instance
-([instance resolution](traits.md#instance-resolution)), and is an error when none does. So
-is one the givens provide along two different supertrait paths when it is a user trait (a
-builtin trait's evidence is determined by the type, so any path serves):
+**Where a block may appear.** A generic function declaration — `def`,
+`extern def`, `builtin def`, or a method, including a builtin-receiver method —
+may follow its type parameters with a constraint block. A
+[method's block](#generic-methods) follows all of its type parameters. A
+[trait member](traits.md#members), a
+[derived method](traits.md#derived-methods), and an
+[instance](traits.md#instances) take one too. Type declarations (`record`,
+`enum`, `exception`, `type`) carry no constraints: a constraint belongs to the
+operation that needs it, never to the type that carries the parameter.
+
+**What an entry may be.** An entry is a trait applied to types over the type
+parameters in scope from the declaration or its receiver; the trait is
+resolved by scope like any type name
+([Constraint entries](traits.md#constraint-entries)). Each of these is a static
+error:
+
+- an entry that is not a trait, or mentions no type parameter;
+- a block on a declaration with no type parameters;
+- a repeated entry, or an entry another entry already entails through its
+  supertraits (`{Hashable[K], Eq[K]}`: `Eq[K]` is redundant);
+- a user-trait entry on an `extern def` or `builtin def`, which may constrain
+  builtin traits only.
+
+A trait may be applied to any type over the parameters (`{Eq[array[T]]}`). A
+goal is solved by the entry that spells it exactly, so that entry provides
+`Eq[array[T]]` and nothing about `T`.
+
+#### Builtin and user-trait entries
+
+The two kinds of entry differ in what they carry and how a caller satisfies
+them:
+
+| | `Eq[T]`, `Hashable[T]` | `Decodable[T]` | User trait, `Show[T]` |
+| --- | --- | --- | --- |
+| Lets the body | compare: `==`, `!=`, `in` | decode: `parse`, `try-parse`, `as`, `as?`, `ask` and `exec` targets | call the trait's members |
+| Evidence | none at run time | the type's wire descriptor | a trait value |
+| A caller satisfies it with | a type that [qualifies](#which-types-are-eq-and-hashable), or its own given | a type with a wire form, or its own given | its own given, a visible instance, or [explicit evidence](#explicit-evidence) |
+| Entry may be named | no | no | yes |
+| [`::{…}`](#explicit-evidence) entry | must be `_` | must be `_` | an expression, or `_` |
+
+**`Eq` and `Hashable` entries.** `Hashable` extends `Eq`, so a `Hashable`
+entry also provides `Eq`. An entry lifts the strict-parametricity restriction
+on `==`/`!=` and `in` for that parameter — and for any type that mentions it,
+such as `array[T]` or `Option[T]` — throughout the declaration's body,
+including a method's receiver parameters. A `Hashable` entry additionally
+lifts the dict [hashing operations](types.md#arrayt-and-dictk-v) on a
+`dict[T, V]`.
+
+**`Decodable` entries** are described under
+[Decodable type parameters](#decodable-type-parameters).
+
+**User-trait entries.** The declaration holds a value of the trait for the
+type, with its supertraits, and its body calls the trait's
+[members](traits.md#calling-a-member) through it:
 
 ```agl
 trait Show[A]
@@ -341,18 +415,74 @@ def display[A]{Show[A]}(x: A) -> text = show(x)
 def twice[A]{Show[A]}(x: A) -> text = display(x) ++ display(x)
 ```
 
-The caller of a function with a user-trait entry supplies the value by forwarding its
-own given, by a visible instance, or with [explicit evidence](#explicit-evidence).
+**Named entries.** A user-trait entry may be named, `{shower: Show[T]}`: the
+name is a value of `Show[T]` in the declaration's body and parameter defaults,
+and it cannot repeat a parameter's or another entry's name. An entry of a
+builtin trait cannot be named.
+
+#### Givens and goals
+
+Inside a declaration with a constraint block, a goal is solved in this order:
+
+1. **By a given.** A bare call of a trait's member (`show(x)`) or a reference
+   to it (`xs.map(show)`) resolves through the givens, and a call of a generic
+   function whose own entries a given spells passes the given on (`display(x)`
+   in `twice` above). A given also provides its trait's supertraits.
+2. **By a visible instance**, for a user-trait goal no given provides
+   ([instance resolution](traits.md#instance-resolution)). A builtin-trait
+   goal has no instances: it is derived from the type, using the givens for
+   the type parameters it mentions.
+
+A goal that neither solves is a static error. So is a user-trait goal the
+givens provide along two different supertrait paths. A builtin trait's
+evidence is determined by the type, so any path serves.
+
+The caller of a function with a user-trait entry supplies the value by
+forwarding its own given, by a visible instance, or with
+[explicit evidence](#explicit-evidence).
+
+#### Where a constraint is checked
+
+A constraint is checked wherever its parameter is **instantiated**:
+
+- an inferred call,
+- an explicit `::[…]`,
+- a method's receiver type argument,
+- a function value fixed by its expected type,
+- a partial application,
+- a bound method value.
+
+It is checked against the concrete type supplied there or, when that is the
+caller's own type parameter, against what the caller's constraint block
+provides, including the supertraits of its entries:
+
+```agl
+def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
+def relay[T]{Eq[T]}(a: T, b: T) -> bool = same(a, b)   # relay's 'Eq[T]' covers the call
+```
+
+A caller parameter without a matching entry never satisfies a constraint. A caller's `Hashable`
+satisfies a callee's `Eq` (its supertrait); the reverse does not.
+
+#### Which types are `Eq` and `Hashable`
+
+- **`Eq`** is exactly the equality [Values and
+  equality](types.md#values-and-equality) defines for concrete data.
+- **`Hashable`** is narrower — deeply immutable data: as `Eq`, but no field
+  may be declared `var` at any depth, and an `array` or `dict` never
+  qualifies.
+- **Generic nominal types.** A generic nominal type satisfies either kind only
+  where its type arguments do, at the parameter positions its fields use.
+- **Exceptions.** An exception ancestor is disqualified when a descendant adds
+  a non-qualifying field, since an ancestor-typed value may hold that
+  descendant.
+- **Handles.** An opaque `Session` satisfies neither kind.
 
 ### Explicit evidence
 
-A callee with a constraint block takes its evidence from the caller's givens or, for a
-user trait, a visible [instance](traits.md#instance-resolution); a builtin trait's evidence
-is derived. `::{…}` after a
-callee supplies it by hand, one entry per entry of the callee's block in order
-(a trait member's own trait comes first). Each entry is an expression whose value
-is a trait value of exactly the entry's trait, or `_` to leave that entry to
-resolution. Explicit evidence takes precedence over the givens and instances:
+`::{…}` after a callee supplies the evidence for its constraint block by
+hand, instead of leaving it to the caller's givens and visible
+[instances](traits.md#instance-resolution):
 
 ```agl
 trait Show[A]
@@ -375,42 +505,31 @@ program def main() -> unit =
   print(partly::{text-shower("b")}("x"))
   let f = combine::{int-shower("a"), text-shower("b")}        # a function value
   print(show::{int-shower("c")}(2))                           # a trait member's own trait is first
-  print(Item(name = "n").label::{int-shower("d")}(3))         # a method call
+  print(Item("n").label::{int-shower("d")}(3))                # a method call
 ```
 
-The form follows any `::[…]` and applies to a call, a function value or a method.
-Evidence entries are checked against the constraints with any explicit type arguments substituted.
-The entries also take part in inference: an entry of type `Show[int]` fixes the
-parameter it spells to `int`. A builtin trait's entry must be `_`, since its
-evidence is derived. A count other than the callee's, or `::{…}` on a callee with
-no constraints, is a static error. Evidence for a trait with user supertraits
-(`Greeter::{named-int()}(greet = …)`) is given the same way, or taken from the
-constructing declaration's givens. An explicit entry also settles a supertrait
-ambiguity: pass a value of the ambiguous trait as the entry.
-
-`Eq` is exactly the equality [Values and
-equality](types.md#values-and-equality) defines for concrete data; an opaque
-`Session` satisfies neither kind. An exception ancestor is disqualified when a
-descendant adds a non-qualifying field, since an ancestor-typed value may hold
-that descendant. `Hashable` is narrower — deeply immutable data: as `Eq`, but
-no field may be declared `var` at any depth, and an `array` or `dict` never
-qualifies. A generic nominal type satisfies either kind only where its type
-arguments do, at the parameter positions its fields use.
-
-A constraint is checked wherever its parameter is **instantiated** — an inferred
-call, an explicit `::[…]`, a method's receiver type argument, a function value
-fixed by its expected type, a partial application, or a bound method value —
-against the concrete type supplied there or, when that is the caller's own
-type parameter, against what the caller's constraint block provides, including
-the supertraits of its entries:
-
-```agl
-def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b
-def relay[T]{Eq[T]}(a: T, b: T) -> bool = same(a, b)   # relay's 'Eq[T]' covers the call
-```
-
-A caller parameter without a matching entry never satisfies a constraint. A caller's `Hashable`
-satisfies a callee's `Eq` (its supertrait); the reverse does not.
+- **Position.** The form follows any `::[…]` and applies to a call, a function
+  value or a method.
+- **Entries.** There is one entry per entry of the callee's block, in order. A
+  trait member's own trait comes first, as does the implicit trait entry of a
+  [derived method](traits.md#dot-selection).
+- **Entry values.** Each entry is an expression whose value is a trait value
+  of exactly the entry's trait, or `_` to leave that entry to resolution. A
+  builtin trait's entry must be `_`, since its evidence is derived.
+- **Precedence.** Explicit evidence takes precedence over the givens and
+  instances.
+- **Checking and inference.** Entries are checked against the constraints with
+  any explicit type arguments substituted. They also take part in inference:
+  an entry of type `Show[int]` fixes the parameter it spells to `int`.
+- **Errors.** A count other than the callee's, or `::{…}` on a callee with no
+  constraints, is a static error.
+- **Supertrait ambiguity.** An explicit entry settles a
+  [supertrait ambiguity](#givens-and-goals): pass a value of the ambiguous
+  trait as the entry.
+- **Trait constructors.** Evidence for a trait with user supertraits
+  (`Greeter::{named-int()}(greet = …)`) is given the same way, or taken from
+  the constructing declaration's givens
+  ([Construction](traits.md#construction)).
 
 ### Decodable type parameters
 
@@ -426,27 +545,41 @@ def from-json[T]{Decodable[T]}(raw: json) -> T = raw as T
 def via[T]{Decodable[T]}(source: text) -> array[T] = decode-all(source)
 ```
 
-A cast to a `Decodable` parameter accepts a `text`, `json` or `unit` source, or a
-value of `T` itself (a no-op); any other source is a static error. The cast
-behaves exactly like the same cast at the instantiation of `T`: at `T = json` a
-`text` source becomes a JSON string, at `T = text` a `json` source is rendered,
-and at any other decodable `T` the source is decoded. `parse` and `try-parse`
-always decode. Every type
-parameter a decoded type mentions needs the constraint, including one used only
-phantomly (`Tag[T]`). A constraint is satisfied by a concrete type with a wire form,
-or by the caller's own entry; the error for a type that has none names the
-missing `Decodable[…]` goal. The type is not defaulted: the call must fix `T`,
-by argument, `::[…]` or expected type. The constraint also serves
-[agent and `exec` targets](#decodable-agent-targets).
+- **Which parameters need it.** Every type parameter a decoded type mentions
+  needs the constraint, including one used only phantomly (`Tag[T]`).
+- **Satisfying it.** A constraint is satisfied by a concrete type with a wire
+  form, or by the caller's own entry; the error for a type that has none names
+  the missing `Decodable[…]` goal.
+- **No default.** The type is not defaulted: the call must fix `T`, by
+  argument, `::[…]` or expected type.
+- **Agent and shell calls.** The constraint also serves
+  [agent and `exec` targets](#decodable-agent-targets).
 
-`unit` is decodable. Decoding into a runtime `unit` — `T` instantiated at
-`unit` — succeeds exactly when the source is `()`. Any other source fails: a
-cast raises [`CastError`](exceptions.md#casterror), `parse` raises
-[`ValueParseError`](exceptions.md#valueparseerror) and `try-parse` returns
-`Err`. A cast or `parse` whose target is the concrete `unit` stays a static
-error. A composed target with no wire form at the instantiation (`array[T]` at
-`T = unit`) raises [`TypeError`](exceptions.md#typeerror) when the descriptor is
-built, at the call, or the creation of the function value, that supplies it.
+**Casts.** A cast to a `Decodable` parameter accepts a `text`, `json` or `unit`
+source, or a value of `T` itself (a no-op); any other source is a static
+error. The cast behaves exactly like the same cast at the instantiation of
+`T`:
+
+| `T` instantiated at | `text` source | `json` source |
+| --- | --- | --- |
+| `json` | becomes a JSON string | unchanged |
+| `text` | unchanged | rendered |
+| any other decodable type | decoded | decoded |
+
+`parse` and `try-parse` always decode.
+
+**`unit`.** `unit` is decodable. Decoding into a runtime `unit` — `T`
+instantiated at `unit` — succeeds exactly when the source is `()`. Any other
+source fails: a cast raises [`CastError`](exceptions.md#casterror), `parse`
+raises [`ValueParseError`](exceptions.md#valueparseerror) and `try-parse`
+returns `Err`. A `unit` source likewise succeeds only where `T` is `unit`,
+and otherwise raises `CastError`, or yields `None` under `as?`. A cast or
+`parse` whose target is the concrete `unit` stays a static error.
+
+**Composed targets.** A composed target with no wire form at the instantiation
+(`array[T]` at `T = unit`) raises [`TypeError`](exceptions.md#typeerror) where
+its descriptor is built: at the `parse` or cast that decodes into it, or at the
+call, or the creation of the function value, that passes it to a callee.
 
 ## Invariance
 
@@ -511,8 +644,8 @@ def depth[T](p: Perfect[T]) -> int =
     | Succ(next) => 1 + depth(next)   # recurses at Perfect[Pair[T, T]]
 
 program def main() -> unit =
-  let level0: Perfect[int] = Single(value = 1)
-  let level1: Perfect[int] = Succ(next = Single(value = Pair(first = 1, second = 2)))
+  let level0: Perfect[int] = Single(1)
+  let level1: Perfect[int] = Succ(Single(Pair(1, 2)))
   print(depth(level0) + depth(level1))   # 1
 ```
 
@@ -524,15 +657,23 @@ annotated result, recurses at each new instantiation.
 
 ## The finite-schema boundary
 
-Four positions require the instantiations a type reaches to close finitely: a
-JSON-decoded `ask`/`exec` response type ([Agent calls](agent-calls.md)), the
-target of a fallible `as` or `as?` cast
-([Expressions](expressions.md#casts-as-and-as)), a non-`text` `program def`
-value parameter ([Host environment](host-environment.md#program-arguments)),
-and an `extern def` parameter or result ([Python FFI](ffi.md)). The first three
-derive a **finite JSON Schema**; the FFI requires the same closure without
-deriving one, except for a type a `Decodable` entry names ([type
-descriptors](ffi.md#type-descriptors)), which derives one like an `ask`
+A recursive generic type is unrestricted as a value, but three kinds of
+position require the instantiations a type reaches to close finitely:
+
+- **A decoding target** — any type that must be `Decodable`: a JSON-decoded
+  `ask`/`exec` response type ([Agent calls](agent-calls.md)), the target of
+  `parse`, `try-parse`, or a fallible `as` or `as?` cast
+  ([Expressions](expressions.md#casts-as-and-as)), and a type argument for a
+  [`Decodable`-constrained](#decodable-type-parameters) parameter.
+- **A host parameter type** other than `text`: a `program def` value parameter
+  ([Host environment](host-environment.md#program-arguments)), a
+  [`@param`](attributes.md#function-parameters) parameter, or a
+  [`@param`](attributes.md#module-parameters) binding.
+- **An `extern def` parameter or result** ([Python FFI](ffi.md)).
+
+The first two derive a **finite JSON Schema**; the FFI requires the same
+closure without deriving one, except for a type a `Decodable` entry names
+([type descriptors](ffi.md#type-descriptors)), which derives one like an `ask`
 target.
 
 Uniform recursion (`Tree[T]` referencing `Tree[T]`), permutation (`Swap[B, A]`
@@ -554,11 +695,12 @@ enum Perfect[T]
 
 program def main() -> unit =
   let bad: Perfect[int] = AgentPi().ask("Give me a value.")
-  # static error: 'Perfect[int]' cannot be used as an agent output type:
-  # its recursive instantiations never close, so it has no finite JSON schema.
+  # static error: 'ask' needs 'Decodable[Perfect[int]]', which does not hold:
+  # type 'Perfect[int]' cannot be used as a decoding target: its recursive
+  # instantiations never close, so it has no finite JSON schema.
 ```
 
-A cast `source as Perfect[int]` reports the same error for a cast target.
+A cast `source as Perfect[int]` reports the same unsolved `Decodable` goal.
 Nothing else about `Perfect[int]` is restricted: it can be constructed,
 matched, compared, passed, returned, rendered, and converted **to** `json` (a
 finite runtime value always converts).
@@ -580,14 +722,16 @@ def request[T]{Decodable[T]}(agent: Agent, prompt: text) -> AgentRequest =
   agent.ask-request::[T](prompt)
 ```
 
-Without the constraint the target is an unsolved `Decodable[…]` goal, a static
-error. A constrained parameter is never defaulted: `ask` defaults to `text` and
-`exec` to `ExecResult` only for an otherwise unconstrained call-site target.
-Options that depend on the target are checked statically when it is concrete;
-for a target built from a constrained parameter, an option the instantiation does
-not accept raises `RangeError` at the call instead, and the
-`noop-parse-retries` warning is not issued (see [`ask`'s
-options](agent-calls.md#named-parameters)).
+- **The constraint is required.** Without it the target is an unsolved
+  `Decodable[…]` goal, a static error.
+- **No default.** A constrained parameter is never defaulted: `ask` defaults
+  to `text` and `exec` to `ExecResult` only for an otherwise unconstrained
+  call-site target.
+- **Options.** Options that depend on the target are checked statically when
+  it is concrete. For a target built from a constrained parameter, an option
+  the instantiation does not accept raises `RangeError` at the call instead,
+  and the [`noop-parse-retries`](warnings.md#catalog) warning is not issued
+  (see [`ask`'s options](agent-calls.md#named-parameters)).
 
 ## Erasure
 
@@ -595,10 +739,12 @@ Generics add **no run-time type information**: one generic body, and one
 generic constructor, serves every instantiation, and there is no reflection
 over a value's type arguments at run time.
 
-Constraint evidence is the exception: a trait entry's value (and a `Decodable`
-entry's type descriptor) is passed to the generic body at run time, as an implicit
-leading argument, so the body can use it. It is data the caller supplies, not
-information read from a value.
+Constraint evidence is the exception: a user-trait entry's value, and a
+`Decodable` entry's type descriptor, is passed to the generic body at run
+time, as an implicit leading argument, so the body can use it. It is data the
+caller supplies, not information read from a value. `Eq` and `Hashable`
+entries pass nothing: they are decided from the type alone
+([Builtin traits](traits.md#builtin-traits)).
 
 ## See also
 

@@ -1,38 +1,98 @@
 # Configuration
 
+The [overview](index.md#configuration) introduces AgM's configuration files. This chapter
+specifies the `agm config` commands and the settings shared by all commands.
+
 | Command | Description |
 |---|---|
-| `agm config copy DIRNAME` | Copy known project config files into an existing target directory |
-| `agm config cp DIRNAME` | Alias form of `agm config copy` |
-| `agm config env` | Print shell statements for refreshing the current workspace environment |
-| `agm config update` | Create missing config.toml files and commit generated changes |
+| [`agm config copy DIRNAME`](#agm-config-copy) | Copy the project's dot config files into an existing directory |
+| [`agm config env`](#agm-config-env) | Print shell statements that set the current workspace environment |
+| [`agm config update`](#agm-config-update) | Create missing `config.toml` files and commit generated changes |
 
-`agm config copy` copies dot-prefixed files and directories from the shared project
-config directory. From a branch worktree, it copies shared dot entries first, then
-matching workspace config entries, so workspace overrides shared. For `.env` and
-`.env.local` it merges dotenv values with `agm config env`'s precedence: shared
-`.env`, shared `.env.local`, workspace `.env`, workspace `.env.local`.
+`agm config cp` is an alias of `agm config copy`.
 
-`agm config env` resolves the environment like `agm workspace open`: project/workspace
-`config.toml` `[deps]` tables first, then project `.env`, `.env.local`, `env.sh`, then
-matching workspace config files (branch workspaces only). Dotenv `${VAR}` references
-resolve against the current workspace environment plus earlier assignments, including
-prior layers; `${VAR:-default}` defaults an undefined variable. Apply with:
+## Config files
+
+`config.toml` settings merge from these files, by key, later files overriding earlier ones:
+
+1. `<install-prefix>/.agm/config.toml` when AgM is installed with one;
+2. the selected AgM home's `config.toml` when distinct (`$AGM_HOME`, otherwise the populated
+   installation home, otherwise `$HOME/.agm`);
+3. `<project-config-dir>/config.toml`;
+4. `./.agm/config.toml`.
+
+A workspace's `<project-config-dir>/<branch>/config.toml` is not one of these layers: only
+its `[deps]` table is read, for the [workspace environment](#agm-config-env).
+
+## `agm config copy`
+
+```text
+agm config copy [--dry-run] DIRNAME
+```
+
+Copies the dot-prefixed files and directories of the project config directory, except
+`.git`, into the existing directory `DIRNAME`.
+
+- From the main workspace, it copies the shared entries.
+- From a branch workspace, it copies the shared entries first, then the matching entries of
+  the workspace config, so workspace overrides shared.
+- From a branch workspace, `.env` and `.env.local` are merged instead: the shared `.env` is
+  copied, and `.env.local` is written with the values of the shared `.env`, shared
+  `.env.local`, workspace `.env` and workspace `.env.local`, later ones overriding earlier
+  ones as in `agm config env`.
+
+Creating a worktree with `agm workspace open` or `agm worktree new` performs this copy into
+the new worktree.
+
+## `agm config env`
+
+```text
+agm config env
+```
+
+Prints the `export` and `unset` statements that turn the current environment into the
+environment of the current workspace. Apply them with:
 
 ```bash
 eval "$(agm config env)"
 ```
 
-`agm config update` creates missing project and workspace `config.toml` files under
-the project config directory, updates dependency config entries, and commits generated
-changes to the config repo with message `chore: update config`.
+The environment is resolved as by `agm workspace open`:
+
+1. `PROJ_DIR` and `REPO_DIR`;
+2. the `[deps]` tables of the project and workspace `config.toml`, as
+   [`<DEP>_DIR`](dependencies.md#dependency-environment) variables;
+3. the project's `.env`, `.env.local`, then `env.sh`;
+4. in a branch workspace, the workspace config's `.env`, `.env.local`, then `env.sh`.
+
+In the dotenv files, `${VAR}` resolves against the workspace environment built so far plus
+earlier assignments, including prior layers; `${VAR:-default}` defaults an undefined
+variable. `env.sh` is sourced by `bash` in the workspace directory.
+
+## `agm config update`
+
+```text
+agm config update [--dry-run]
+```
+
+Creates the missing `config.toml` of the project and of every branch workspace under the
+project config directory, updates their `[deps]` entries, and commits the result to the
+config repository with the message `chore: update config`. The commit includes every
+`config.toml` and any other modification of tracked files there.
+
+The `[deps]` entry of each dependency found on disk is set to the dependency's main checkout
+for the main workspace, and for a branch workspace to the checkout named after its branch,
+else the main checkout.
 
 ## Warnings
 
-The `[warnings]` table sets the level of each named static warning for `agm exec`, `agm check`, `agm repl` and registered
-package commands. Each key is a [warning name](../agl/reference/warnings.md#catalog) and each value `"allow"` (drop the warning),
-`"warn"` (report it; the default) or `"deny"` (report it as an error, so `agm exec` runs nothing
-and exits 1):
+The `[warnings]` table sets the level of each named static warning for `agm exec`,
+`agm check`, `agm repl` and registered package commands. Each key is a
+[warning name](../agl/reference/warnings.md#catalog), and each value is one of:
+
+- `"allow"`: drop the warning;
+- `"warn"`: report it (the default);
+- `"deny"`: report it as an error, so `agm exec` runs nothing and exits 1.
 
 ```toml
 [warnings]
@@ -40,26 +100,30 @@ unquoted-exec-hole = "deny"
 tab-indentation = "allow"
 ```
 
-Layers merge by key, the most specific layer winning. `--warning NAME=LEVEL` on the command line
-overrides the table, and a source `@allow` outranks both ([`agm exec`](agl.md#agm-exec)). An
-unknown warning name or a level other than the three is a host configuration error (exit 1).
+Layers merge by key, the most specific layer winning. `--warning NAME=LEVEL` on the command
+line overrides the table, and a source `@allow` outranks both
+([`agm exec`](agl.md#agm-exec)). An unknown warning name or a level other than the three is
+a host configuration error (exit 1).
 
 ## Path-valued settings
 
-Path-valued `config.toml` fields (e.g. `[modules] lib_root`, `roots`) expand `%{VAR}`
-from the process environment and support a leading `~`. Interpolation is deliberately
-lenient: unresolved or malformed holes stay verbatim — one config file serves every
-command, so an irrelevant broken path must not block loading; any resulting failure
-follows the consuming command's normal path semantics.
+Path-valued `config.toml` fields (e.g. `[modules] lib_root`, `roots`) expand `%{VAR}` from
+the process environment and support a leading `~`. Interpolation is deliberately lenient:
+unresolved or malformed holes stay verbatim. One config file serves every command, so an
+irrelevant broken path must not block loading; any resulting failure follows the consuming
+command's normal path semantics.
 
 A `path`-typed AgL host parameter set in config (a program argument, module parameter or
-engine path setting such as `trace-file`) is path-valued too: it expands `%{VAR}` and `~`, and a
-relative value resolves against its defining config file, else the invocation directory when that
-path does not exist there.
+engine path setting such as `trace-file`) is path-valued too: it expands `%{VAR}` and `~`,
+and a relative value resolves against its defining config file, else the invocation
+directory when that path does not exist there.
 
-When the config directory is a git repository, AgM auto-commits changes it makes
-there — covering `agm config update`, `agm init`, `agm open`, `agm close`,
-`agm dep new`, `agm dep switch`, and `agm worktree new`, each committing the config it
-adds, updates, or removes for the affected workspace. `agm init --no-git-init` (or
-`--no-config-git`) opts out of creating the config git repo, disabling these
-auto-commits.
+## Automatic commits
+
+When the config directory is a git repository, AgM commits the changes it makes there. This
+covers `agm config update`, `agm init`, `agm open`, `agm close`, `agm dep new`,
+`agm dep switch`, and `agm worktree new`, each committing the config it adds, updates, or
+removes for the affected workspace.
+
+`agm init --no-git-init` (or `--no-config-git`) creates no config git repository, which
+disables these commits.

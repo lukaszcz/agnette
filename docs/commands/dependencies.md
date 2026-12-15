@@ -1,40 +1,95 @@
 # Dependencies
 
+A dependency is another repository checked out under the project's `deps/` directory, so
+that workspaces can build and test against it. `agm dep` clones dependencies, adds
+checkouts of their branches, and records which checkout each workspace uses.
+
 | Command | Description |
 |---|---|
-| `agm dep list [-v\|--verbose] [--all]` | List dependency checkouts |
-| `agm dep new [-b\|--branch BRANCH] REPO_URL` | Clone a new dependency checkout |
-| `agm dep switch [-b\|--branch] [--fetch \| --no-fetch] DEP BRANCH` | Select or add a dependency checkout |
-| `agm dep rm --all DEP` | Remove an entire dependency directory |
-| `agm dep rm DEP/NAME_OR_BRANCH \| DEP/repo \| DEP/MAIN_CHECKOUT` | Remove a dependency checkout or worktree |
-| `agm dep remove --all DEP` | Alias form of `agm dep rm --all` |
-| `agm dep remove DEP/NAME_OR_BRANCH \| DEP/repo \| DEP/MAIN_CHECKOUT` | Alias form of `agm dep rm` |
+| [`agm dep list [-v\|--verbose] [--all]`](#agm-dep-list) | List dependency checkouts |
+| [`agm dep new [-b\|--branch BRANCH] [--dry-run] REPO_URL`](#agm-dep-new) | Clone a new dependency |
+| [`agm dep switch [-b\|--branch] [--fetch \| --no-fetch] [--dry-run] DEP BRANCH`](#agm-dep-switch) | Select or add a dependency checkout |
+| [`agm dep rm [--dry-run] DEP/NAME_OR_BRANCH \| DEP/repo \| DEP/MAIN_CHECKOUT`](#agm-dep-rm) | Remove a dependency checkout or worktree |
+| [`agm dep rm --all [--dry-run] DEP`](#agm-dep-rm) | Remove an entire dependency directory |
 
-`agm dep new` options:
+`agm dep remove` is an alias of `agm dep rm`.
 
-- `-b`, `--branch BRANCH`: clone the dependency's initial checkout from `BRANCH` instead of its default branch
+## Layout
 
-`agm dep switch` options:
+```text
+deps/
+└── lib/               the dependency DEP, named after its repository
+    ├── main/          the main checkout, named after the branch it was cloned from
+    └── feat/login/    a linked worktree for another branch
+```
 
-- `-b`, `--branch`: create `DEP`'s `BRANCH` from the dependency's default branch before adding the worktree; without this flag, `BRANCH` must already exist
-- `--fetch`: fetch Git remotes before resolving branches
-- `--no-fetch` (default): skip fetching Git remotes; resolve existing remote branches from refs already available locally
+Each dependency directory holds a main checkout, a clone, and any number of Git worktrees
+linked to it. A checkout is named by its path under `deps/DEP/`.
 
-Dependency commands track selected checkout names in `config.toml`'s `[deps]` table. Environment loading turns each entry into a `_DIR` path variable before `.env` and `env.sh` load, e.g. `[deps].vyper-automation = "feat/app"` provides `VYPER_AUTOMATION_DIR=/path/to/proj/deps/vyper-automation/feat/app`. Opening a branch materializes only dependencies inherited from that branch's parent or the main config; checkouts present on disk aren't added to unrelated branch configs unless declared there.
+## Dependency environment
 
-`agm dep list` options:
+A workspace selects one checkout per dependency in the `[deps]` table of its `config.toml`:
+`config/config.toml` for the main workspace, `config/<branch>/config.toml` for a branch
+workspace.
 
-- `-v`, `--verbose`: show the checkout path after each dep/branch
-- `--all`: list all dependency checkouts on disk instead of only the current workspace's dependencies
+```toml
+[deps]
+vyper-automation = "feat/app"
+```
 
-`agm dep rm` targets:
+Environment loading turns each entry into a `_DIR` path variable before `.env` and `env.sh`
+load: the entry above provides
+`VYPER_AUTOMATION_DIR=/path/to/proj/deps/vyper-automation/feat/app`. The variable name is
+the dependency name in upper case, with each run of other characters replaced by `_`.
 
-- `DEP/NAME_OR_BRANCH`: remove a dependency checkout by directory name under `deps/DEP/` or by checked-out branch name
-- `DEP/repo`: remove the main dependency checkout
-- `DEP/MAIN_CHECKOUT`: remove the main dependency checkout by directory name
+Opening a branch workspace materializes only the dependencies inherited from that branch's
+parent or the main config: for each, the checkout named after the new branch when it
+exists, else the dependency's main checkout. Checkouts present on disk are not added to
+unrelated branch configs unless declared there.
 
-`agm dep rm` options:
+## `agm dep list`
 
-- `--all DEP`: remove the entire dependency directory, including the main checkout and any linked worktrees
+Lists the dependency checkouts selected by the current workspace, as `DEP/CHECKOUT`.
 
-Removal targets must be relative paths without `.` or `..` components. A dependency must resolve below `deps/`, and its worktrees below that dependency's directory. With `--all`, AgM checks every linked worktree before removing any; a detached worktree or one outside the dependency stops removal.
+- `-v`, `--verbose`: show the checkout path after each entry.
+- `--all`: list all dependency checkouts on disk instead of only the current workspace's
+  dependencies.
+
+## `agm dep new`
+
+Clones `REPO_URL` into `deps/DEP/BRANCH`, where `DEP` is the repository name, and selects
+that checkout for the current workspace. An existing `deps/DEP` is an error.
+
+- `-b`, `--branch BRANCH`: clone the dependency's initial checkout from `BRANCH` instead of
+  its default branch.
+
+## `agm dep switch`
+
+Selects `DEP`'s checkout for `BRANCH` in the current workspace's `[deps]` table.
+
+- A checkout at `deps/DEP/BRANCH`, or one that has `BRANCH` checked out, is selected as is.
+- Otherwise AgM adds a worktree of `BRANCH` at `deps/DEP/BRANCH` and selects it.
+
+Options:
+
+- `-b`, `--branch`: create `BRANCH` from the dependency's default branch before adding the
+  worktree; without this flag, `BRANCH` must already exist.
+- `--fetch`: fetch Git remotes before resolving branches.
+- `--no-fetch` (default): skip fetching Git remotes; resolve existing remote branches from
+  refs already available locally.
+
+## `agm dep rm`
+
+Targets:
+
+- `DEP/NAME_OR_BRANCH`: remove a dependency checkout by directory name under `deps/DEP/` or
+  by checked-out branch name.
+- `DEP/repo`: remove the main dependency checkout.
+- `DEP/MAIN_CHECKOUT`: remove the main dependency checkout by directory name.
+- `--all DEP`: remove the entire dependency directory, including the main checkout and any
+  linked worktrees.
+
+Removal targets must be relative paths without `.` or `..` components. A dependency must
+resolve below `deps/`, and its worktrees below that dependency's directory. With `--all`,
+AgM checks every linked worktree before removing any; a detached worktree or one outside
+the dependency stops removal.

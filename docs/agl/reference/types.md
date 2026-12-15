@@ -7,31 +7,62 @@ and directed implicit coercions. The full program is scope-resolved and
 type-checked before any expression executes; checking stops at the first
 error, and a program with a static error never runs.
 
-## Built-in types
+```agl
+record Issue
+  title: text
+  severity: int
 
-```text
-unit
-text
-json
-bool
-int
-decimal
-array[T]
-dict[K, V]
-() -> B
-A -> B
-(A, B, …) -> C
+enum Review
+  | Pass
+  | Fail(issues: array[Issue])
+
+type Reviews = dict[text, Review]
+
+program def main() -> unit =
+  let reviews: Reviews = {"parser": Pass, "lexer": Fail([Issue("Missing tests", 3)])}
+  let wire = reviews as json
+  print(wire as Reviews == reviews)   # true
 ```
 
-A type expression is a built-in type, a function type, or a `name` — a user
-type, an alias, or, inside a generic declaration, one of its type parameters —
-optionally preceded by a [qualifier chain](lexical-structure.md#qualifier-chains)
-(`mylib::Point`, `Geometry::Point`) and optionally applied to type arguments.
-An **applied type** such as `Box[int]`, `Outcome[int, text]`, `Box[Box[int]]`,
-or `mylib::Box[int]` instantiates a generic declaration; `array[T]` and
-`dict[K, V]` are the same form. Type arguments are invariant. See
-[Generics](generics.md) for type parameters, inference, and invariance, and
-[Grammar](grammar.md#type-expressions) for the complete syntax.
+The page covers, in order:
+
+- the [built-in types](#built-in-types), and which types count as
+  [data](#data-and-non-data-types);
+- the declared types — [records](#record-types), [enums](#enum-types) and
+  [aliases](#type-aliases) — with their [recursion](#recursive-types) and
+  [identity](#module-and-scope-qualified-type-identity) rules (exceptions are
+  declared types too: [Exceptions](exceptions.md));
+- how types relate: [assignability](#assignability-and-coercion),
+  [casts](#casts-and-convertibility) and [equality](#values-and-equality);
+- two special-purpose topics: [builtin declarations](#builtin-type-declarations)
+  and [redeclaration in the REPL](#repl-type-redeclaration).
+
+## Built-in types
+
+| Type | Values |
+| ---- | ------ |
+| [`unit`](#unit) | the single value `()` |
+| [`text`](#text) | immutable Unicode text |
+| [`int`, `decimal`](#numbers-int-and-decimal) | exact integers and exact decimals |
+| [`bool`](#bool) | `true` and `false` |
+| [`json`](#json) | any JSON-shaped value, `null` included |
+| [`array[T]`, `dict[K, V]`](#arrayt-and-dictk-v) | mutable homogeneous containers |
+| [`() -> B`, `A -> B`, `(A, B, …) -> C`](#function-types) | functions |
+
+A **type expression** is one of:
+
+- a built-in type or a function type;
+- a name — a user type, an alias, or, inside a generic declaration, one of its
+  type parameters — optionally preceded by a
+  [qualifier chain](lexical-structure.md#qualifier-chains) (`mylib::Point`,
+  `Geometry::Point`);
+- an **applied type**, a name applied to type arguments, which instantiates a
+  generic declaration: `Box[int]`, `Outcome[int, text]`, `Box[Box[int]]`,
+  `mylib::Box[int]`. `array[T]` and `dict[K, V]` are the same form.
+
+Type arguments are invariant. See [Generics](generics.md) for type parameters,
+inference, and invariance, and [Grammar](grammar.md#type-expressions) for the
+complete syntax.
 
 There are no union types, no string-literal types, and no optional/nullable
 types; model alternatives and optionality with enums.
@@ -48,22 +79,26 @@ program def main() -> unit =
   let _: unit = print "hello"
 ```
 
-`unit` has no JSON encoding and cannot be stored in a `json` slot; it renders
-as `()`. In the REPL, an entry of type `unit` echoes nothing by default
+`unit` is a [non-data type](#data-and-non-data-types): it has no JSON encoding
+and cannot be stored in a `json` slot. It renders as `()`. In the REPL, an
+entry of type `unit` echoes nothing by default
 ([`agm repl` evaluation notes](../../commands/agl.md#evaluation-notes)).
 
 ### `text`
 
-An immutable sequence of Unicode scalar values: a surrogate code point
-(U+D800–U+DFFF) never appears in a `text` value. Every source of `text` from
-outside the program — literals, parsed values, decoded bytes, host input —
-rejects input that is not valid Unicode. Indexing (`s[i]`) returns the scalar
-value at an integer index as `text`; negative indexes count from the end, and
-an out-of-range index raises `IndexError`. Text cannot be changed through
-indexed assignment. Untyped `ask` results default to `text` ([Agent
-calls](agent-calls.md)). Text methods come from the standard library and may
-also be declared by user modules ([Builtin-type
-methods](#builtin-type-methods)).
+An immutable sequence of Unicode scalar values.
+
+- **Valid Unicode only.** A surrogate code point (U+D800–U+DFFF) never appears
+  in a `text` value: every source of `text` from outside the program —
+  literals, parsed values, decoded bytes, host input — rejects input that is
+  not valid Unicode.
+- **Indexing.** `s[i]` returns the scalar value at an integer index as `text`;
+  negative indexes count from the end, and an out-of-range index raises
+  `IndexError`. Text cannot be changed through indexed assignment.
+- **Methods.** Text methods come from the standard library and may also be
+  declared by user modules ([Builtin-type methods](#builtin-type-methods)).
+- **Agent results.** Untyped `ask` results default to `text` ([Agent
+  calls](agent-calls.md)).
 
 ### Numbers: `int` and `decimal`
 
@@ -74,45 +109,52 @@ There is **no binary floating-point type**.
 - `decimal` — an exact decimal number. Literals with a fractional part, such
   as `1.5`, are `decimal`.
 
-`decimal` arithmetic uses a fixed context that is part of the language and
-does not vary by host: 28 significant digits, round-half-even, and an adjusted
-exponent bounded by ±999999, with subnormal values reaching below it. A
-`decimal` value is always finite and within this range. Range is checked, not
-precision: a value with more than 28 significant digits is created and kept
-exactly. An out-of-range decimal literal is a compile-time error.
+**The decimal context.** `decimal` arithmetic uses a fixed context that is part
+of the language and does not vary by host: 28 significant digits,
+round-half-even, and an adjusted exponent bounded by ±999999, with subnormal
+values reaching below it. A `decimal` value is always finite and within this
+range. Range is checked, not precision: a value with more than 28 significant
+digits is created and kept exactly. An out-of-range decimal literal is a
+compile-time error.
 
-Every decoding boundary — JSON or TOML text, an agent or HTTP response, a
-host-supplied program argument, an extern return value — rejects a non-finite
-number with that boundary's own error, and rejects an out-of-range one for a
-`decimal` target, so a `decimal` can never arise out of range. A `json` value
-may hold a number of any finite magnitude, but not one no `decimal` can hold at
-all (such as `1e99999999999999999999`).
+**Decoding boundaries.** Every decoding boundary — JSON or TOML text, an agent
+or HTTP response, a host-supplied program argument, an extern return value —
+rejects a non-finite number with that boundary's own error, and rejects an
+out-of-range one for a `decimal` target, so a `decimal` can never arise out of
+range. A `json` value may hold a number of any finite magnitude, but not one no
+`decimal` can hold at all (such as `1e99999999999999999999`).
 
-A `decimal` operator (`+ - *` or `/`) rounds its result to 28 significant
-digits; unary `-` is exact, including in a constant expression. A result that
-underflows may lose precision or become zero; one that overflows, or is
-otherwise invalid (such as division by zero), raises the catchable
-`ArithmeticError` ([Exceptions](exceptions.md#arithmeticerror)), labelled with
-the operator. Converting an out-of-range `int` to `decimal` — `as decimal`, or
-the implicit widening of a mixed-operand operator, a `dict` key, a call
-argument, or another `decimal`-typed context — raises the same way, labelled
-with the operator or `as decimal`; `as? decimal` yields `None` instead.
+**Arithmetic.** A `decimal` operator (`+ - *` or `/`) rounds its result to 28
+significant digits; unary `-` is exact, including in a constant expression.
 
-Comparing an `int` with a `decimal` never widens: `== != < <= > >=` and `in`
-compare the two exact values whatever the `int`'s magnitude, so they never
-raise (`10.pow(30) + 1 == 1000000000000000000000000000001.0` is true). An
-`int` outside the range is never `in` a `dict` with `decimal` keys.
+- A result that underflows may lose precision or become zero.
+- A result that overflows, or is otherwise invalid (such as division by zero),
+  raises the catchable `ArithmeticError`
+  ([Exceptions](exceptions.md#arithmeticerror)), labelled with the operator.
+- Converting an out-of-range `int` to `decimal` — `as decimal`, or the implicit
+  widening of a mixed-operand operator, a `dict` key, a call argument, or
+  another `decimal`-typed context — raises the same way, labelled with the
+  operator or `as decimal`; `as? decimal` yields `None` instead.
 
-On the JSON wire both kinds are plain JSON numbers, parsed and emitted
-exactly. A number written without a fraction or exponent reads as an `int`;
-any other reads as a `decimal`. Where the target expects the other kind, the
-number converts as the cast would: an `int` widens, and a `decimal` narrows to
-`int` only when integral ([`decimal as int`
-integrality](#decimal-as-int-integrality)), so `2.0` fills an `int` target and
-`2.5` does not. A `decimal` or `json` target keeps the exact value, trailing
-zeros included, and its JSON encoding shows them — except for a number whose
-coefficient digits plus exponent magnitude exceed 10,000, which is encoded in
-scientific notation without trailing zeros.
+**Comparison.** Comparing an `int` with a `decimal` never widens:
+`== != < <= > >=` and `in` compare the two exact values whatever the `int`'s
+magnitude, so they never raise
+(`10.pow(30) + 1 == 1000000000000000000000000000001.0` is true). An `int`
+outside the range is never `in` a `dict` with `decimal` keys.
+
+**The JSON wire.** Both kinds are plain JSON numbers, parsed and emitted
+exactly.
+
+- **Reading.** A number written without a fraction or exponent reads as an
+  `int`; any other reads as a `decimal`.
+- **A target of the other kind.** The number converts as the cast would: an
+  `int` widens, and a `decimal` narrows to `int` only when integral
+  ([`decimal as int` integrality](#decimal-as-int-integrality)), so `2.0`
+  fills an `int` target and `2.5` does not.
+- **Trailing zeros.** A `decimal` or `json` target keeps the exact value,
+  trailing zeros included, and its JSON encoding shows them — except for a
+  number whose coefficient digits plus exponent magnitude exceed 10,000, which
+  is encoded in scientific notation without trailing zeros.
 
 ### `bool`
 
@@ -143,19 +185,23 @@ every alias shares the same underlying object. Elements are read with indexing
 and scope](bindings-and-scope.md#destructive-assignment)). There is no `len`
 operator.
 
-`dict[K, V]` admits any key type `K`. Only a *hashing operation* — a non-empty
-dict literal `{k: v, …}`, indexing (`d[k]`), indexed assignment (`d[k] := v`),
-and `k in d` — requires `K` to be `Hashable`
-([Constraint blocks](generics.md#constraint-blocks)). The type itself, empty
-`{}`, `for`, rendering, and `copy`/`shallow-copy` do not, so `K` may be
-non-hashable, such as `array[int]`; `==` needs `Eq` on the whole dict type. A
-dict with a `Hashable` key encodes to JSON in its key's form, and decodes back
-when the key is also decodable ([Dict wire forms](#dict-wire-forms)).
-Standard-library dict methods follow the same split.
+**Dict keys.** `dict[K, V]` admits any key type `K`, even a non-hashable one
+such as `array[int]`. Only a *hashing operation* requires `K` to be `Hashable`
+([Constraint blocks](generics.md#constraint-blocks)):
 
-Arrays, dicts, and records with a `var` field cross the [FFI](ffi.md) as live
-views; other values cross as independent values. Use `copy`, `shallow-copy`,
-or `as json` for a boundary snapshot.
+- **Hashing operations:** a non-empty dict literal `{k: v, …}`, indexing
+  (`d[k]`), indexed assignment (`d[k] := v`), and `k in d`.
+- **Not hashing operations:** the type itself, empty `{}`, `for`, rendering,
+  and `copy`/`shallow-copy`.
+
+`==` needs `Eq` on the whole dict type. A dict with a `Hashable` key encodes to
+JSON in its key's form, and decodes back when the key is also decodable
+([Dict wire forms](#dict-wire-forms)). Standard-library dict methods follow the
+same split.
+
+**Crossing the FFI.** Arrays, dicts, and records with a `var` field cross the
+[FFI](ffi.md) as live views; other values cross as independent values. Use
+`copy`, `shallow-copy`, or `as json` for a boundary snapshot.
 
 ### Builtin-type methods
 
@@ -189,16 +235,19 @@ enum Link
 `End` makes this recursive declaration inhabited; a `Cell` may first point at
 `End` and later receive itself with `cell.next := cell`.
 
-Rendering (`print`, `render`, interpolation, REPL echo), `as text`, and
-`as json` raise the catchable `CyclicValueError`
-([Exceptions](exceptions.md#cyclicvalueerror)) if the walk re-enters a value
-already on its own path; so does rendering a cyclic live view in an extern
-companion. `as?` yields `None` instead. A **shared** (diamond) structure — the
-same value reachable twice, but never from itself — is not a cycle. Three
-operations traverse cycles without raising: `copy` (see [Copying
-values](#copying-values)), `==`, which treats a pair already being compared as
-equal and so terminates co-inductively, and trace logging, which records a
-placeholder ([Tracing](host-environment.md#tracing)).
+A walk over a value meets a cycle when it re-enters a value already on its own
+path. A **shared** (diamond) structure — the same value reachable twice, but
+never from itself — is not a cycle.
+
+- **These raise** the catchable `CyclicValueError`
+  ([Exceptions](exceptions.md#cyclicvalueerror)) on a cycle: rendering
+  (`print`, `render`, interpolation, REPL echo), `as text`, `as json`, and
+  rendering a cyclic live view in an extern companion. `as?` yields `None`
+  instead.
+- **These traverse a cycle without raising:** `copy` (see [Copying
+  values](#copying-values)); `==`, which treats a pair already being compared
+  as equal and so terminates co-inductively; and trace logging, which records a
+  placeholder ([Tracing](host-environment.md#tracing)).
 
 ### Copying values
 
@@ -268,9 +317,42 @@ count, parameter types in order, and result type; no variance applies. Named
 and defaulted arguments belong to declared names (`def`s and built-ins), not to
 function value types.
 
-Function values are capability handles, not data: they render as an opaque
-handle such as `<function: int -> int>`, but have no JSON encoding and no
-equality. See [Functions](functions.md).
+Function values are capability handles, [not data](#data-and-non-data-types):
+they render as an opaque handle such as `<function: int -> int>`, but have no
+JSON encoding and no equality. See [Functions](functions.md).
+
+## Data and non-data types
+
+A **non-data** type is one of:
+
+- `unit`;
+- a [function type](#function-types);
+- a [trait type](#trait-types);
+- an [opaque record](#opaque-records);
+- an array, dict, record, enum, or exception type that contains one of these at
+  any depth — for an exception, in a field of its own, of an ancestor, or of a
+  descendant, since a base-typed value may hold a descendant.
+
+Every other type is a **data** type. A non-data value is bound, stored, passed,
+returned, and rendered like any other, but:
+
+- it has **no equality** ([Values and equality](#values-and-equality));
+- it has **no JSON encoding**: `as json` is a static error ([Convertibility to
+  `json`](#convertibility-to-json));
+- it **cannot be decoded**: its type is no target for a cast from `text` or
+  `json`, for `parse`, or for `ask` or `exec` output. The one exception is
+  `unit` itself, which `ask` and `exec` accept as a result type
+  ([Agent calls](agent-calls.md), [Shell execution](shell-execution.md)).
+
+Two related rules:
+
+- **`as text`** rejects a source that is itself `unit`, a function, or a trait
+  value. `print`, interpolation, and `as text` on a value that contains one
+  render it ([Conversion matrix](#conversion-matrix)).
+- **A type parameter** is data only as far as its constraints say: `Eq` or
+  `Hashable` gives it equality, `Decodable` makes it a decoding target, and
+  nothing lets it convert to `json`
+  ([Constraint blocks](generics.md#constraint-blocks)).
 
 ## Library types named by the language
 
@@ -281,13 +363,17 @@ without an import.
 ### `Option` and `Optional`
 
 `Option[T]` is `Some(value)` or `None`. `as?` yields one, and a possibly absent
-value has this type, since ordinary types are not nullable. `Optional[T]` is
-`Option[T]`'s `Some` and `None` members plus `Default`, for host parameters
-that distinguish a value, explicit absence, and the host's default ([Program
-arguments](host-environment.md#program-arguments)). A receiver typed by the
-shared member (`Option::Some[T]`, `Option::None`) sees both enums' methods, so
-`Some(1).map(f)` is ambiguous between `Option::map` and `Optional::map`;
-annotate the value `Option[int]` first.
+value has this type, since ordinary types are not nullable.
+
+`Optional[T]` is `Option[T]`'s `Some` and `None` members plus `Default`, for
+host parameters that distinguish a value, explicit absence, and the host's
+default ([Program arguments](host-environment.md#program-arguments)).
+
+`Optional` [references](#referenced-members) the two members `Option` declares,
+so a receiver typed by a shared member (`Option::Some[T]`, `Option::None`) sees
+both enums' methods. Where both have a method of one name, `Option`'s wins as
+the declaring enum's: `Some(1).map(f)` is `Option::map`. Annotate the value
+`Optional[int]` to select `Optional::map`.
 
 ### `ExecResult`
 
@@ -381,13 +467,23 @@ may have [methods](functions.md#methods).
 
 ### Field zones
 
-Record fields, inline enum-member fields, and an exception's own fields are
-**standard** by default, whatever their number: each may be supplied
-positionally or as `field = value`. An exception's inherited `message` field
-is named-only ([Exceptions](exceptions.md)). The `@arg-pos`, `@arg-std`, and
-`@arg-named` [zone attributes](attributes.md#zone-attributes) constrain
-fields: in front of a field (on its line or the line above) they zone that
-field; in front of the declaration, every field that carries none of its own.
+A field's **zone** says how a construction may supply it. A
+[zone attribute](attributes.md#zone-attributes) selects it:
+
+| Zone | Attribute | Supplied |
+| ---- | --------- | -------- |
+| positional-only | `@arg-pos` | positionally |
+| standard | `@arg-std` | positionally or as `field = value` |
+| named-only | `@arg-named` | as `field = value` |
+
+- **Default.** Record fields, inline enum-member fields, and an exception's own
+  fields are standard by default, whatever their number. An exception's
+  inherited `message` field is named-only ([Exceptions](exceptions.md)).
+- **Placement.** In front of a field (on its line or the line above), a zone
+  attribute zones that field; in front of the declaration, every field that
+  carries none of its own.
+- **Order.** Fields are listed in zone order — positional-only, then standard,
+  then named-only; a field after one from a later zone is a static error.
 
 ```agl
 record Pair[T1, T2]      # both fields standard
@@ -418,10 +514,8 @@ program def main() -> unit =
 ```
 
 A parenthesized field list takes the same attributes:
-`record Span(@arg-pos first: int, last: int)`. Fields are listed in zone order —
-positional-only, then standard, then named-only; a field after one from a
-later zone is a static error. Rendering follows the same zones ([Uniform
-rendering rules](strings-and-interpolation.md#uniform-rendering-rules)).
+`record Span(@arg-pos first: int, last: int)`. Rendering follows the same zones
+([Uniform rendering rules](strings-and-interpolation.md#uniform-rendering-rules)).
 
 ### Opaque records
 
@@ -439,18 +533,22 @@ record Handle[T]
 def label-of[T](h: Handle[T]) -> text = h.label
 ```
 
-Its fields are read-only: a `var` field is a static error. The value may be
-stored, passed, and returned like any other. Source cannot construct it, in any form, or derive one with `with`.
-An opaque record is a **non-data** type: it has no equality, no `json`
-conversion, and cannot be an `ask` or `exec` output type or a fallible-cast
-target. A type containing an opaque record at any depth is non-data as well.
+The value may be stored, passed, and returned like any other, and its fields
+read. Otherwise:
+
+- **Read-only fields.** A `var` field is a static error.
+- **No construction in source.** Source cannot construct it, in any form, or
+  derive one with `with`.
+- **Non-data.** An opaque record is a
+  [non-data type](#data-and-non-data-types): it has no equality, no `json`
+  conversion, and cannot be an `ask` or `exec` output type or a fallible-cast
+  target. A type containing an opaque record at any depth is non-data as well.
 
 ## Enum types
 
 An `enum` declares a closed nominal union of record types. A value of an enum
 is one of its member-record values; constructing a member does not wrap or
-retag the record. A bare member name declares a new record in the enum's
-scope, fieldless or with fields:
+retag the record.
 
 ```agl
 enum Outcome
@@ -463,8 +561,34 @@ let err = Outcome::Err("bad", false)
 let named-err = Outcome::Err(reason = "bad", fatal = false)
 ```
 
-Member fields follow the record rules — standard by default, positionally or
-by name — and accept defaults, `var`, and zone attributes
+A member is written in one of two ways, and the spelling decides what it is:
+
+```agl
+record Saved
+  id: int
+
+record Box[T]
+  value: T
+
+enum Stored[T] = ::Saved | ::Box[T] | Fresh(value: T)
+```
+
+| | [Inline member](#inline-members) | [Referenced member](#referenced-members) |
+| --- | --- | --- |
+| Written as | a bare name, with or without fields: `Fresh(value: T)` | a qualified path: `::Saved`, `::Box[T]`, `lib::Saved` |
+| Its record | a new record, declared in the enum's scope | an existing record, which keeps its own type and path |
+| Path through the enum | `Stored::Fresh` | none: `Stored::Saved` does not exist |
+| Bare name (`Fresh`, `Saved`) | [injected](#member-names-and-scope) | [injected](#member-names-and-scope) |
+
+A bare name always declares. `enum Stored = Saved | Fresh` declares a new
+fieldless `Stored::Saved`, even where a record `Saved` is visible; `::Saved`
+references the module's own record ([Self-reference](#self-reference-typename)).
+
+### Inline members
+
+A bare member name declares a new record in the enum's scope, fieldless or with
+fields. Member fields follow the record rules — standard by default,
+positionally or by name — and accept defaults, `var`, and zone attributes
 (`| @arg-named Values(var a: int, b: int)` makes every field named-only). They
 may also be written in an indented block under the member, one per line, with
 attributes on the line above a field. One enum may mix both forms, though by
@@ -483,42 +607,62 @@ enum VerifyResult
       recoverable: bool = false
 ```
 
-A qualified member spelling instead **references** an existing record. The
-reference may apply the enum's type parameters, and aliases are transparent:
+**Type parameters.** An inline member captures exactly the enum type parameters
+its fields use, in enum declaration order: `Tree[T]::Leaf` is fieldless and
+non-generic, while `Tree[T]::Node(value: T)` captures `T`. A member type may be
+selected from an applied owner, `Reply[text]::Answer`, which is already
+concrete and takes no further type arguments; `Reply::Answer[text]` applies the
+member directly.
 
-```agl
-record Saved
-  id: int
+### Referenced members
 
-record Box[T]
-  value: T
+A qualified member spelling **references** an existing record instead of
+declaring one, as `::Saved` and `::Box[T]` do in `Stored` above.
 
-enum Stored[T] = ::Saved | ::Box[T] | Fresh(value: T)
-```
+- A reference must name a record, possibly through a type alias; aliases are
+  transparent.
+- The reference may apply the enum's type parameters (`::Box[T]`).
+- Referencing a record does not re-export it: the record is reached at its own
+  path, not through the enum.
 
-A reference must name a record, possibly through a type alias. An enum may not
-name one member declaration twice, even at different type arguments, and its
-members' terminal names must be distinct. The enum's scope contains only its
-inline members: `Stored::Fresh` exists, `Stored::Saved` does not, and
-referencing a record does not re-export it. Every member's terminal name is
-also injected as a bare constructor and pattern candidate wherever the enum is
-reached ([Injected enum members](scopes.md#injected-enum-members)).
+### Member names and scope
+
+- **Distinct members.** An enum may not name one member declaration twice, even
+  at different type arguments, and its members' terminal names — the last
+  segment of each member's path — must be distinct.
+- **Scope.** The enum's scope contains only its inline members:
+  `Stored::Fresh` exists, `Stored::Saved` does not.
+- **Bare names.** Every member's terminal name is also injected as a bare
+  constructor and pattern candidate wherever the enum is reached
+  ([Injected enum members](scopes.md#injected-enum-members)).
+
+### Member types
 
 Each member is a record type usable in any type position, such as
-`array[Stored::Fresh]`; a referenced member keeps its own type and path.
-Member records support construction, field access, methods, `with`, casts,
-and standalone JSON decoding like other records. A member's methods include
-those of every enum that declares or references it, widening the receiver to
-that enum when one is selected; the declaring enum's method wins over a
-same-named one of a referencing enum ([Methods](functions.md#methods)). A member
-value widens to an enum only in a known enum-typed slot, so its inferred type
-is the member record type; `with` applies while it has that type.
+`array[Stored::Fresh]`; a referenced member keeps its own type and path. Member
+records support construction, field access, methods, `with`, casts, and
+standalone JSON decoding like other records.
 
-An inline member captures exactly the enum type parameters its fields use, in
-enum declaration order: `Tree[T]::Leaf` is fieldless and non-generic, while
-`Tree[T]::Node(value: T)` captures `T`. A member type may be selected from an
-applied owner, `Reply[text]::Answer`, which is already concrete and takes no
-further type arguments; `Reply::Answer[text]` applies the member directly.
+- **Methods.** A member's methods include those of every enum that declares or
+  references it, widening the receiver to that enum when one is selected; the
+  declaring enum's method wins over a same-named one of a referencing enum
+  ([Methods](functions.md#methods)).
+- **Widening.** A member value widens to an enum only in a known enum-typed
+  slot ([Assignability and coercion](#assignability-and-coercion)), so its
+  inferred type is the member record type; `with` applies while it has that
+  type.
+
+```agl
+enum Review
+  | Pass
+  | Fail(issues: array[text])
+
+program def main() -> unit =
+  let failed = Fail(["no tests"])         # Review::Fail
+  let amended = failed with issues = []   # still Review::Fail
+  let review: Review = amended            # widens in the Review-typed slot
+  print review
+```
 
 Enums are the intended model for agent outcomes. Their JSON wire shape (a
 member tag string, or a `"$case"`-tagged object) is described under [Nominal
@@ -529,99 +673,9 @@ types `as json`](#nominal-types-as-json-structural-encoding); construction in
 ## Trait types
 
 A [trait](traits.md#trait-types) applied to its type arguments (`Show[int]`) is
-a type in any type position. It is a non-data handle: never `Eq`, `Hashable` or
-`Decodable`, and not matchable, testable, updatable, castable or comparable.
-
-## Builtin type declarations
-
-`builtin record`, `builtin enum`, `builtin exception`, and `builtin type`
-declare host-recognized types; they are a standard-library authoring form.
-The `builtin` modifier may sit on the declaration keyword's line or the line
-above it. The declared name and complete shape — fields, or members and their
-fields — must match a recognized built-in exactly, and each complete scoped
-name may be declared only once across the program, so a program loading the
-default standard library cannot redeclare one at the same path ([Builtin
-declarations](scopes.md#builtin-declarations)).
-
-A builtin type declaration also names the type of the values the host
-produces under that name: an unannotated `exec` returns the program's
-`ExecResult`, `ask-request` builds its `AgentRequest`, and a built-in
-exception the host raises is its `builtin exception` of that name. Such a
-value carries that declaration's path, so it renders under it and a `catch`
-naming the declaration matches it. Consequently:
-
-- If a program declares its own `builtin` for a name, a `catch` naming the
-  standard declaration of that name is rejected.
-- The host fills nominal fields with standard values, so a field whose type is
-  nominal — `AgentRequest`'s `agent` and its `Option` fields, and the `agent`
-  field of `AgentCallError` and `AgentParseError` — must resolve to the
-  standard type. Redeclaring both such a field's type (a program's own
-  `builtin enum Agent`, or `Option` under `--no-stdlib`) and its containing
-  builtin, so that the field resolves to the redeclaration, is an error at the
-  `ask`/`ask-request` call or the `catch` clause that uses them.
-- The agent an `ask` or `ask-request` dispatches to, as argument or receiver,
-  must be the standard `Agent`.
-
-## REPL type redeclaration
-
-In the REPL, redeclaring a record, enum, or exception creates a new type that
-shares the old one's name but is unrelated to it. Diagnostics and displays
-spell an earlier generation of a redeclared type (or [trait](#repl-trait-and-instance-redeclaration))
-as `Name#n`, `n` counting the declarations of that name that took effect (not those of a failed
-entry), from the oldest, so it reads apart from the current one: `P#1` is the first `P`. A member
-of a superseded enum is spelled through it, as in `P#1::A`.
-
-- Every later spelling of the name — constructor, annotation, `catch`,
-  pattern, `is`, bare or qualified — means the new declaration. The new
-  declaration starts with no methods.
-- A value built earlier keeps its declaration's fields, members, methods, and
-  equality; using it where the new type is expected, or comparing it with a
-  new value, is a type error. It still matches `_`, renders, and matches or
-  casts through an alias declared before the redeclaration: with
-  `type OldA = A` declared first, an earlier `A::Tint` value `v` still
-  satisfies `v is OldA::Tint`.
-- An alias names its type permanently; no redeclaration or import retargets
-  it. A path beneath an alias reads the current target path: after
-  `type OldB = Base` and a redeclaration of `Base`, `OldB::h` reads whatever
-  `Base::h` currently is.
-- While an alias's written target still selects its original declaration,
-  later `use` visibility changes apply to its constructors and match-witness
-  spellings. If that spelling becomes shadowed or ambiguous, constructor
-  visibility freezes at declaration time.
-- A failed entry changes nothing. Redeclaring a record an existing enum
-  references, or the enum declaring a referenced member, keeps that enum's
-  member set but stops injecting the superseded member. Redeclaring an enum
-  creates new inline member types, and a scope nested under a superseded
-  member becomes unspellable.
-
-## REPL trait and instance redeclaration
-
-In the REPL, redeclaring a trait creates a new trait that shares the old one's
-name but is unrelated to it; diagnostics spell an earlier one `Name#n`, as for
-a [redeclared type](#repl-type-redeclaration):
-
-- Every later spelling of the name, including a constraint entry, an
-  `extends` clause, and an instance head, means the new trait. Its members,
-  default bodies, and supertraits are those of the new declaration, and the
-  bare member names it injects are its own.
-- A retained instance, function, or trait value keeps the trait it was
-  declared against. An instance of the old trait supplies no evidence for the
-  new one, and a function constrained by the old trait still requires it. A
-  retained trait that extends the redeclared one keeps extending the old one.
-- An instance declaration supersedes an earlier declaration of the same name,
-  whatever its kind. It also supersedes an earlier instance, named or unnamed,
-  declared in the same scope for the same trait and head, however the head is
-  spelled (through an alias, a `use`, or a qualified name) and whatever its
-  type parameters are called. A more general instance whose head only overlaps
-  an earlier one is an overlap error, as in a file.
-- A superseded instance is not a candidate for implicit resolution; code
-  that already resolved to it keeps it, and a superseded named instance is
-  still usable as a value under its name.
-- Which instances a failed entry keeps depends on how they are declared. A
-  context-free instance persists only if execution reached it. An instance with
-  a context is kept wherever it is declared in the entry, provided the types
-  its head and context name are kept. An instance that is not kept supersedes
-  nothing, and a trait redeclared in the failed entry is not kept either.
+a type in any type position. It is a [non-data](#data-and-non-data-types)
+handle: never `Eq`, `Hashable` or `Decodable`, and not matchable, testable,
+updatable, castable or comparable.
 
 ## Recursive types
 
@@ -652,9 +706,14 @@ Recursion is legal only when a finite value can be built — the type must be
 - an `array[T]`/`dict[K, V]` field, since the empty container is always a
   value, as with `Category.subcategories`.
 
-A record or exception with one required field that needs a value of the same
-or a mutually recursive declaration with no such escape, or an enum each of
-whose members does, has no finite value and is rejected at the declaration:
+A declaration with no such escape has no finite value and is rejected where it
+is declared:
+
+- a record or exception with a required field that needs a value of the same,
+  or a mutually recursive, declaration;
+- an enum each of whose members does — including an enum whose only member
+  carries itself, and a mutually recursive pair with no base case or container
+  field on either side.
 
 <!-- agl-check: error -->
 ```agl
@@ -663,12 +722,11 @@ record Node
 # Rejected: every value of 'Node' would be infinite.
 ```
 
-This covers an enum whose only member carries itself and a mutually recursive
-pair with no base case or container field on either side. `Exception`, which
-is not constructible itself, is inhabited through its constructible
-descendants. An inline enum
-member is a record of its own, so the rule applies to each member: a
-base-case sibling does not rescue a member that requires itself:
+`Exception`, which is not constructible itself, is inhabited through its
+constructible descendants.
+
+An inline enum member is a record of its own, so the rule applies to each
+member: a base-case sibling does not rescue a member that requires itself:
 
 <!-- agl-check: error -->
 ```agl
@@ -775,12 +833,16 @@ type Issues = array[text]
 type Metadata = dict[text, json]
 ```
 
-An alias is another name for the type its target denotes, never a new type. The
-target is resolved where the alias is declared, through that site's own
-declarations, imports, and `use` declarations, and means that wherever the
-alias is used. An alias whose target names no type, or that is part of an
-alias cycle, is an error at its declaration whether or not it is used (a cycle
-at the alias declared first). Alias chains resolve transitively.
+An alias is another name for the type its target denotes, never a new type.
+
+- **Resolution.** The target is resolved where the alias is declared, through
+  that site's own declarations, imports, and `use` declarations, and means that
+  wherever the alias is used. Alias chains resolve transitively.
+- **Errors.** An alias whose target names no type, or that is part of an alias
+  cycle, is an error at its declaration whether or not it is used (a cycle at
+  the alias declared first).
+
+### Paths through an alias
 
 A spelling through an alias means what the same spelling through its target,
 as written, means at the alias's declaration — in every position: type, value,
@@ -810,6 +872,8 @@ constructor, pattern, `is`, `use` target, import and export items, and
   `import lib::*` whose `Color` also declares `Red`, `Color::Red` is
   `lib2::Color::Red`; where only the imported type declares `Green`,
   `Color::Green` reaches that one.
+- **`is` tests.** An `is` test through an alias tests the declaration it
+  denotes; for an exception alias, that includes descendants.
 
 ```agl
 record Base
@@ -834,35 +898,50 @@ program def main() -> unit =
   print(b.twice() + i.y + Geo::twice(b))
 ```
 
-**Constructors.** An alias of a record or exception is also its constructor.
-The owner-qualified form `Point::Point(…)` accepts, in either position, the
-type's name or any alias on the chain to it: with `type P = Point` and
-`type Q = P`, each of `Q::Q(…)`, `Q::P(…)`, `Q::Point(…)`, `P::P(…)`, and
-`P(…)` constructs a `Point`, in expressions and patterns, while `P::Other(…)`
-is an error. A `use` rename names the type too: after
-`use lib::{Point as R}`, `R::R(…)` is `lib::Point::Point(…)`.
+### Constructors through an alias
 
-**Applied aliases.** An alias of an applied generic names that applied type
-and fixes its type arguments: with `type B = Box[int]`, `B::B(value = 1)` is
-`Box[int]::Box(value = 1)`, and `B(value = "s")` or a `B::B(…)` pattern on a
-`Box[text]` is an error. Any other path beneath a bare alias segment reads
-beneath the target's head: `B::helper()` for a static `def Box::helper()` is
-`Box::helper()`, while a written application used as a segment
-(`Box[int]::helper()`) stays under the [segment type-argument
-rule](lexical-structure.md#qualifier-chains). Aliases of the same applied type
-are one declaration; `B` and the generic `Box` are distinct, so `hiding Box`
-leaves `B`. Whether an
-alias renames or applies is decided after expanding every alias in it: with
-`type Id[T] = T`, `type IB = Id[Base]` renames `Base`, and an alias that
-passes a parameter through (`Id`) reaches nothing beneath its bare name. A
-parameterized alias constructor infers only the parameters its target
-mentions; an explicit application still supplies every declared one: with
-`type Tagged[X] = Point`, `Tagged(x = 1)` and `Tagged::[int](x = 1)` both
-construct a `Point`.
+An alias of a record or exception is also its constructor. The owner-qualified
+form `Point::Point(…)` accepts, in either position, the type's name or any
+alias on the chain to it. With `type P = Point` and `type Q = P`:
 
-**Enum aliases.** An alias of an enum is a transparent owner of its members.
-With `enum Reply[T] = Silent | Answer(value: T)`, `type Texts = Reply[text]`,
-and `type Rows[A] = Reply[array[A]]`:
+- each of `Q::Q(…)`, `Q::P(…)`, `Q::Point(…)`, `P::P(…)`, and `P(…)` constructs
+  a `Point`, in expressions and patterns;
+- `P::Other(…)` is an error.
+
+A `use` rename names the type too: after `use lib::{Point as R}`, `R::R(…)` is
+`lib::Point::Point(…)`.
+
+### Aliases of applied types
+
+An alias of an applied generic names that applied type and fixes its type
+arguments. With `type B = Box[int]`:
+
+- **Constructor.** `B::B(value = 1)` is `Box[int]::Box(value = 1)`, and
+  `B(value = "s")` or a `B::B(…)` pattern on a `Box[text]` is an error.
+- **Other paths.** Any other path beneath a bare alias segment reads beneath
+  the target's head: `B::helper()` for a static `def Box::helper()` is
+  `Box::helper()`, while a written application used as a segment
+  (`Box[int]::helper()`) stays under the [segment type-argument
+  rule](lexical-structure.md#qualifier-chains).
+- **Identity.** Aliases of the same applied type are one declaration; `B` and
+  the generic `Box` are distinct, so `hiding Box` leaves `B`.
+
+Two rules cover aliases with type parameters of their own:
+
+- **Renaming or applying.** Whether an alias renames a declaration or applies
+  one is decided after expanding every alias in it: with `type Id[T] = T`,
+  `type IB = Id[Base]` renames `Base`, and an alias that passes a parameter
+  through (`Id`) reaches nothing beneath its bare name.
+- **Constructor inference.** A parameterized alias constructor infers only the
+  parameters its target mentions; an explicit application still supplies every
+  declared one: with `type Tagged[X] = Point`, `Tagged(x = 1)` and
+  `Tagged::[int](x = 1)` both construct a `Point`.
+
+### Aliases of enums
+
+An alias of an enum is a transparent owner of its members. With
+`enum Reply[T] = Silent | Answer(value: T)`, `type Texts = Reply[text]`, and
+`type Rows[A] = Reply[array[A]]`:
 
 - `Texts::Answer` is `Reply[text]::Answer` in types, constructors, patterns,
   and `is` tests, and carries the alias's type arguments:
@@ -879,29 +958,38 @@ and `type Rows[A] = Reply[array[A]]`:
   Every route to one member is one candidate, so importing both `Reply` and
   `Texts` leaves bare `Silent` unambiguous.
 
-**Other aliases.** An alias of a structural type (`type F = int -> bool`)
-reaches no paths; two aliases of the same structural type are one declaration.
-An alias of a builtin type reads as that builtin (`type T2 = text` makes
-`T2::size` mean `text::size`), but methods are declared on the builtin
-directly (`def text::shout(self)`). An `is` test through an alias tests the
-declaration it denotes; for an exception alias, that includes descendants.
+### Aliases of structural and builtin types
+
+- **Structural types.** An alias of a structural type (`type F = int -> bool`)
+  reaches no paths; two aliases of the same structural type are one
+  declaration.
+- **Builtin types.** An alias of a builtin type reads as that builtin
+  (`type T2 = text` makes `T2::size` mean `text::size`), but methods are
+  declared on the builtin directly (`def text::shout(self)`).
+
+### The builtin alias `path`
 
 `builtin type path = text` is the one builtin alias: `path` is `text`, naming a
-filesystem location, so `Box[path]` and `Box[text]` are one type. The
-standard library declares it and the prelude forwards it; where no declaration
-of `path` is visible, as under `--no-stdlib`, `path` still denotes `text`,
-while a visible declaration of that name takes precedence. A host presents a
-program parameter annotated `path`, `Option[path]`, `Optional[path]`, or an
-alias of one as a filesystem location ([Host
-environment](host-environment.md#program-arguments)); any other annotation,
-including a non-builtin alias named `path`, is ordinary `text`.
+filesystem location, so `Box[path]` and `Box[text]` are one type.
+
+- **Declaration.** The standard library declares it and the prelude forwards
+  it. Where no declaration of `path` is visible, as under `--no-stdlib`, `path`
+  still denotes `text`, while a visible declaration of that name takes
+  precedence.
+- **Host presentation.** A host presents a program parameter annotated `path`,
+  `Option[path]`, `Optional[path]`, or an alias of one as a filesystem location
+  ([Host environment](host-environment.md#program-arguments)); any other
+  annotation, including a non-builtin alias named `path`, is ordinary `text`.
 
 ## Declaration validity
 
 The following are static errors:
 
-1. A user type whose name duplicates another user type, a built-in type name,
-   or a built-in exception name ([Exceptions](exceptions.md)).
+1. A type declared at a path where the module already declares a type. At the
+   module root, also a type named like a built-in scalar type (`text`, `int`,
+   …), a built-in exception ([Exceptions](exceptions.md)), or a library type
+   the host produces, such as `ExecResult` or `Agent` — except as a
+   [builtin declaration](#builtin-type-declarations).
 2. Duplicate record fields, duplicate enum member declarations or terminal
    names, or duplicate fields within one inline member.
 3. References to unknown types in records, enums, aliases, or function
@@ -928,15 +1016,23 @@ Typing is exact nominal matching with these implicit coercions:
    keeping its concrete identity; `as` to a named ancestor does the same
    explicitly ([`try`/`catch`/`finally`](exceptions.md#try-catch-finally)).
 
-Rules 3–5 apply only against a known target slot — they never find a common
-type while inferring a mixed expression (`[Pass, Fail(issues = [])]` needs an
-annotation) — and never propagate through containers or type arguments. There
-are no other implicit conversions: in particular an `array` or `dict`, even a
-JSON-shaped one, is never implicitly absorbed into `json`, because an
+The widenings of rules 3–5 are limited:
+
+- **They need a known target slot** — a position whose
+  [expected type](expressions.md#expected-type-propagation) is already an enum
+  or exception type. They never find a common type while inferring a mixed
+  expression: `[Pass, Fail(issues = [])]` needs an annotation, and without a
+  known target slot `case` and `if` branches must have the same type after
+  rule 1. An enum slot still allows widening while its type arguments are
+  inferred.
+- **They never propagate through containers or type arguments.** An
+  `array[Review::Pass]` is not an `array[Review]`.
+
+There are no other implicit conversions. In particular an `array` or `dict`,
+even a JSON-shaped one, is never implicitly absorbed into `json`, because an
 implicit conversion never builds a data structure; write `as json`.
-Without a known target slot, `case` and `if` branches must have the same type
-after rule 1. An enum slot still allows widening while its type arguments are
-inferred. Equality operands follow [Values and equality](#values-and-equality).
+
+Equality operands follow [Values and equality](#values-and-equality).
 
 ## Casts and convertibility
 
@@ -953,22 +1049,25 @@ Among enum members, enums, and exceptions, casts are **identity casts**,
 never parsing conversions: the result is the same value, and a fallible one
 checks the runtime nominal identity ([Conversion matrix](#conversion-matrix)).
 A cast between unrelated exception types, siblings included, is a static
-error. See
-[Exceptions](exceptions.md#casts-and-is) for exception `is` tests.
+error. See [Exceptions](exceptions.md#casts-and-is) for exception `is` tests.
 
 ### Conversion matrix
 
-A **total** conversion has no conformance failure, so it never raises
-`CastError` — though rendering or JSON conversion still raises
-`CyclicValueError` on a reference cycle. A **fallible** conversion may raise
-`CastError`. A **static cast error** rejects the combination before the
-program runs. A cast to the source's own type is an accepted no-op; for an
-array or dict it yields the *same* value, not a copy, unlike `as json`, which
-builds an independent snapshot.
+Each combination of source and target type has one of three outcomes:
+
+- A **total** conversion has no conformance failure, so it never raises
+  `CastError` — though rendering or JSON conversion still raises
+  `CyclicValueError` on a reference cycle.
+- A **fallible** conversion may raise `CastError`.
+- A **static cast error** rejects the combination before the program runs.
+
+A cast to the source's own type is an accepted no-op; for an array or dict it
+yields the *same* value, not a copy, unlike `as json`, which builds an
+independent snapshot.
 
 | Target type | Permitted source types | Outcome |
 | ----------- | ---------------------- | ------- |
-| `text` | any data type (`text`, `json`, `bool`, `int`, `decimal`, `array[E]`, `dict[K,V]` for any `K`, record, enum, exception) | total — renders the value as AgL-form text |
+| `text` | any type but `unit`, a function type, or a trait type (`text`, `json`, `bool`, `int`, `decimal`, `array[E]`, `dict[K,V]` for any `K`, record, enum, exception, type parameter), whatever it contains | total — renders the value as AgL-form text |
 | `json` | any type with a JSON representation — see [Convertibility to `json`](#convertibility-to-json) | total — canonicalizes the value to `json` |
 | `bool` | `bool` | total (no-op) |
 | `bool` | `text`, `json` | fallible — value must be a JSON boolean |
@@ -1001,8 +1100,8 @@ builds an independent snapshot.
 | `Agent` | `json` | fallible — validates a tagged `Agent` member object |
 | type parameter `T` with a `Decodable[T]` constraint | `text`, `json`, `unit` | as the same cast at the type `T` is instantiated with (`text` to `json` embeds a string, `json` to `text` renders, otherwise it decodes; a `unit` source succeeds only where `T` is `unit`, and otherwise raises `CastError`, or yields `None` under `as?`) — see [Decodable type parameters](generics.md#decodable-type-parameters) |
 | type parameter `T` | `T` | total (no-op) |
-| any type | `unit`, function type | **static cast error** |
-| `unit`, function type | any type | **static cast error**, except a `unit` source to a `Decodable` type parameter |
+| any type | `unit`, function type, trait type | **static cast error**, except a `unit` source to a `Decodable` type parameter |
+| `unit`, function type, trait type | any type | **static cast error** |
 
 Any combination not listed is a static cast error; in particular, booleans
 never convert to or from numbers.
@@ -1010,26 +1109,41 @@ never convert to or from numbers.
 ### Parsing values
 
 When the target requires structure (`bool`, `int`, `decimal`, array, dict,
-record, or enum), a `json` source is only **validated** against the target's
-shape. A `text` source is first **parsed** — strictly, with no surrounding
-prose, no Markdown fences, and no recovery — as exactly one JSON value when
-that JSON decodes into the target, and otherwise as exactly one AgL
-[value-syntax](host-environment.md#value-syntax) literal; the result is then
-validated. A JSON object with a duplicate member name is rejected, by every
-JSON parse in the language. (Agent output, by contrast, is parsed with lenient
-recovery by default — [Agent calls](agent-calls.md).)
+record, or enum), the source's type decides the work:
+
+- **A `json` source** is only **validated** against the target's shape.
+- **A `text` source** is first **parsed**, and the result is then validated.
+  Parsing is strict — no surrounding prose, no Markdown fences, and no
+  recovery. It reads exactly one JSON value when that JSON decodes into the
+  target, and otherwise exactly one AgL
+  [value-syntax](host-environment.md#value-syntax) literal.
+
+A JSON object with a duplicate member name is rejected, by every JSON parse in
+the language. (Agent output, by contrast, is parsed with lenient recovery by
+default — [Agent calls](agent-calls.md).)
+
+#### `parse` and `try-parse`
 
 The prelude functions `parse::[T](text)` and `try-parse::[T](text)` accept
-exactly the targets `as T` does and convert text the same way, but raise
-`ValueParseError` ([Exceptions](exceptions.md#valueparseerror)) instead of
-`CastError`; `try-parse` never raises and returns `Result::Err` with the
-error instead. A `parse::[json]` target parses strict JSON or value-syntax
-plain data. A `text` target returns the text unchanged. `T` comes from an
-explicit `::[T]` or the expected type, and a call supplying neither is a static
-error; both are call-only, never function values. `T` may be, or contain, a type
-parameter under a `Decodable` constraint ([Decodable type
-parameters](generics.md#decodable-type-parameters)); one without it is a
-static error.
+exactly the targets `as T` does and convert text the same way, with two
+differences:
+
+- **Failure.** `parse` raises `ValueParseError`
+  ([Exceptions](exceptions.md#valueparseerror)) instead of `CastError`;
+  `try-parse` never raises and returns `Result::Err` with the error instead.
+- **A `json` target** parses strict JSON or value-syntax plain data, where the
+  cast [embeds the text](#text-as-json-embedding-not-parsing).
+
+For both functions:
+
+- **A `text` target** returns the text unchanged.
+- **The target.** `T` comes from an explicit `::[T]` or the expected type, and
+  a call supplying neither is a static error.
+- **Type parameters.** `T` may be, or contain, a type parameter under a
+  `Decodable` constraint ([Decodable type
+  parameters](generics.md#decodable-type-parameters)); one without it is a
+  static error.
+- **Call-only.** Both are call-only, never function values.
 
 #### `text as json` — embedding, not parsing
 
@@ -1048,8 +1162,10 @@ narrow.
 
 ### Convertibility to `json`
 
-A type converts to `json` iff no **non-data** type — `unit`, a function type,
-or an [opaque record](#opaque-records) — and no dict with a non-`Hashable` key is reachable from it:
+A type converts to `json` iff no [non-data type](#data-and-non-data-types) —
+`unit`, a function type, a [trait type](#trait-types), or an
+[opaque record](#opaque-records) — and no dict with a non-`Hashable` key is
+reachable from it:
 
 - `text`, `json`, `bool`, `int`, and `decimal` always convert;
 - `array[E]` converts iff `E` does; `dict[K, V]` iff `K` is `Hashable` and `V`
@@ -1090,8 +1206,7 @@ explicit `as json`, never implicitly. The encoding is structural:
 
 Except for exceptions and any type that reaches one (which cannot decode), this
 is exactly what the decoding rows of the [conversion matrix](#conversion-matrix)
-accept, so a round trip recovers
-the value: `(rs as json) as array[R] == rs`.
+accept, so a round trip recovers the value: `(rs as json) as array[R] == rs`.
 
 ```agl
 record R
@@ -1144,31 +1259,36 @@ program def main() -> unit =
   print(by-point as json)  # [{"key": {"x": 1, "y": 2}, "value": "p"}]
 ```
 
-Decoding — a cast from `text` or `json`, `parse`, agent and `exec` output, and
-program parameters — reads the same forms for any `Hashable`, decodable key
+**Decoding** — a cast from `text` or `json`, `parse`, agent and `exec` output,
+and program parameters — reads the same forms for any `Hashable`, decodable key
 type; host text and text casts may also spell a dict in [value
-syntax](host-environment.md#value-syntax). A stringified key is read as its
-type: a number key follows the number rules (`"2.0"` fills an `int` key,
-`"2.5"` does not), a `bool` key is exactly `"true"` or `"false"`, and an enum
-key is a member's effective tag. An entries element must be an object with
-exactly the members `key` and `value`.
+syntax](host-environment.md#value-syntax).
 
-Two wire keys that decode to equal keys (`"1"` and `"1.0"` for an `int` key,
-or a repeated entry key) fail the conversion with the conversion's own
-failure — `CastError` for `as`, `None` for `as?`, `ValueParseError` for
-`parse`, `ExecError` for `exec` output, a retry or `AgentParseError` for agent
-output, and a host invocation error for a program parameter.
+- **Stringified keys.** A stringified key is read as its type: a number key
+  follows the number rules (`"2.0"` fills an `int` key, `"2.5"` does not), a
+  `bool` key is exactly `"true"` or `"false"`, and an enum key is a member's
+  effective tag.
+- **Entries.** An entries element must be an object with exactly the members
+  `key` and `value`.
+- **Duplicate keys.** Two wire keys that decode to equal keys (`"1"` and
+  `"1.0"` for an `int` key, or a repeated entry key) fail the conversion with
+  the conversion's own failure — `CastError` for `as`, `None` for `as?`,
+  `ValueParseError` for `parse`, `ExecError` for `exec` output, a retry or
+  `AgentParseError` for agent output, and a host invocation error for a program
+  parameter.
+- **Keys that do not decode.** A type-variable key decodes only under
+  `Hashable` and `Decodable` constraints, and an exception key never decodes.
 
-A type-variable key decodes only under `Hashable` and `Decodable`
-constraints, and an exception key never decodes. A type that reaches a dict with a non-`Hashable` key — directly
-or through type arguments, as `Outer[array[int]]` does when `Outer[T]` holds a
-`Box[Wrap[T]]` and `Box[K]` a `dict[K, int]` — cannot be decoded, cast to
-`json`, or used in an `extern def` signature (where a type-variable key counts
-as `Hashable`). `as text` renders it.
+**Non-`Hashable` keys.** A type that reaches a dict with a non-`Hashable` key —
+directly or through type arguments, as `Outer[array[int]]` does when `Outer[T]`
+holds a `Box[Wrap[T]]` and `Box[K]` a `dict[K, int]` — cannot be decoded, cast
+to `json`, or used in an `extern def` signature (where a type-variable key
+counts as `Hashable`). `as text` renders it.
 
 ## Values and equality
 
-Every **data** type has full value equality (`==` / `!=`):
+Every [data type](#data-and-non-data-types) has full value equality
+(`==` / `!=`):
 
 - Scalars compare by value; `int` and `decimal` compare numerically and
   exactly, without widening ([Numbers](#numbers-int-and-decimal)).
@@ -1185,11 +1305,111 @@ a derived exception against an ancestor-typed value all check, while two
 distinct member types (`Some(1) == None`) do not. Ordering comparisons accept
 only numbers or `text` ([Expressions](expressions.md)).
 
-Function types, [trait types](traits.md#trait-types), `unit`, and [opaque records](#opaque-records) have **no equality**, transitively: an
-`array`, `dict`, record, enum, or exception that contains one at any depth
-cannot be compared either, so `==` on two `array[int -> int]` values is a
-static error. A type parameter is comparable only under an `Eq` or `Hashable`
-constraint ([Constraint blocks](generics.md#constraint-blocks)).
+A [non-data type](#data-and-non-data-types) has **no equality**: function
+types, [trait types](traits.md#trait-types), `unit`, and
+[opaque records](#opaque-records), and transitively an `array`, `dict`, record,
+enum, or exception that contains one at any depth. So `==` on two
+`array[int -> int]` values is a static error. A type parameter is comparable
+only under an `Eq` or `Hashable` constraint
+([Constraint blocks](generics.md#constraint-blocks)).
 
 Equality is cycle-safe: cyclic values, including cycles through `var` fields,
 compare structurally and never raise `CyclicValueError` ([Cycles](#cycles)).
+
+## Builtin type declarations
+
+`builtin record`, `builtin enum`, `builtin exception`, and `builtin type`
+declare host-recognized types; they are a standard-library authoring form.
+The `builtin` modifier may sit on the declaration keyword's line or the line
+above it. The declared name and complete shape — fields, or members and their
+fields — must match a recognized built-in exactly, and each complete scoped
+name may be declared only once across the program, so a program loading the
+default standard library cannot redeclare one at the same path ([Builtin
+declarations](scopes.md#builtin-declarations)).
+
+A builtin type declaration also names the type of the values the host
+produces under that name: an unannotated `exec` returns the program's
+`ExecResult`, `ask-request` builds its `AgentRequest`, and a built-in
+exception the host raises is its `builtin exception` of that name. Such a
+value carries that declaration's path, so it renders under it and a `catch`
+naming the declaration matches it. Consequently:
+
+- If a program declares its own `builtin` for a name, a `catch` naming the
+  standard declaration of that name is rejected.
+- The host fills nominal fields with standard values, so a field whose type is
+  nominal — `AgentRequest`'s `agent` and its `Option` fields, and the `agent`
+  field of `AgentCallError` and `AgentParseError` — must resolve to the
+  standard type. Redeclaring both such a field's type (a program's own
+  `builtin enum Agent`, or `Option` under `--no-stdlib`) and its containing
+  builtin, so that the field resolves to the redeclaration, is an error at the
+  `ask`/`ask-request` call or the `catch` clause that uses them.
+- The agent an `ask` or `ask-request` dispatches to, as argument or receiver,
+  must be the standard `Agent`.
+
+## REPL type redeclaration
+
+In the REPL, redeclaring a record, enum, or exception creates a new type that
+shares the old one's name but is unrelated to it. A failed entry changes
+nothing.
+
+**Generation spelling.** Diagnostics and displays spell an earlier generation
+of a redeclared type (or [trait](#repl-trait-and-instance-redeclaration)) as
+`Name#n`, so it reads apart from the current one. `n` counts the declarations
+of that name that took effect (not those of a failed entry), from the oldest:
+`P#1` is the first `P`. A member of a superseded enum is spelled through it, as
+in `P#1::A`.
+
+- **Later spellings.** Every later spelling of the name — constructor,
+  annotation, `catch`, pattern, `is`, bare or qualified — means the new
+  declaration. The new declaration starts with no methods.
+- **Earlier values.** A value built earlier keeps its declaration's fields,
+  members, methods, and equality; using it where the new type is expected, or
+  comparing it with a new value, is a type error. It still matches `_`,
+  renders, and matches or casts through an alias declared before the
+  redeclaration: with `type OldA = A` declared first, an earlier `A::Tint`
+  value `v` still satisfies `v is OldA::Tint`.
+- **Aliases.** An alias names its type permanently; no redeclaration or import
+  retargets it. A path beneath an alias reads the current target path: after
+  `type OldB = Base` and a redeclaration of `Base`, `OldB::h` reads whatever
+  `Base::h` currently is.
+- **Alias visibility.** While an alias's written target still selects its
+  original declaration, later `use` visibility changes apply to its
+  constructors and match-witness spellings. If that spelling becomes shadowed
+  or ambiguous, constructor visibility freezes at declaration time.
+- **Referenced members.** Redeclaring a record an existing enum references, or
+  the enum declaring a referenced member, keeps that enum's member set but
+  stops injecting the superseded member.
+- **Inline members.** Redeclaring an enum creates new inline member types, and
+  a scope nested under a superseded member becomes unspellable.
+
+## REPL trait and instance redeclaration
+
+In the REPL, redeclaring a trait creates a new trait that shares the old one's
+name but is unrelated to it; diagnostics spell an earlier one `Name#n`, as for
+a [redeclared type](#repl-type-redeclaration):
+
+- **Later spellings.** Every later spelling of the name, including a
+  constraint entry, an `extends` clause, and an instance head, means the new
+  trait. Its members, default bodies, and supertraits are those of the new
+  declaration, and the bare member names it injects are its own.
+- **Retained declarations.** A retained instance, function, or trait value
+  keeps the trait it was declared against. An instance of the old trait
+  supplies no evidence for the new one, and a function constrained by the old
+  trait still requires it. A retained trait that extends the redeclared one
+  keeps extending the old one.
+- **Redeclaring an instance.** An instance declaration supersedes an earlier
+  declaration of the same name, whatever its kind. It also supersedes an
+  earlier instance, named or unnamed, declared in the same scope for the same
+  trait and head, however the head is spelled (through an alias, a `use`, or a
+  qualified name) and whatever its type parameters are called. A more general
+  instance whose head only overlaps an earlier one is an overlap error, as in
+  a file.
+- **Superseded instances.** A superseded instance is not a candidate for
+  implicit resolution; code that already resolved to it keeps it, and a
+  superseded named instance is still usable as a value under its name.
+- **Failed entries.** Which instances a failed entry keeps depends on how they
+  are declared. A context-free instance persists only if execution reached it.
+  An instance with a context is kept wherever it is declared in the entry,
+  provided the types its head and context name are kept. An instance that is
+  not kept supersedes nothing, and a trait redeclared in the failed entry is
+  not kept either.

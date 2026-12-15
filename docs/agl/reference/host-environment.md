@@ -60,61 +60,115 @@ output is a valid empty response ([Exceptions](exceptions.md#agentcallerror)).
 
 A `program def`'s own value parameters ([Functions](functions.md#parameters))
 are its external inputs. The host supplies them as named external values at
-run start, for the **selected** program only — a program reached through an
-import keeps its parameters as ordinary function arguments, supplied by its
-caller. Binding is ordinary call semantics: the host binds only the parameters
-it has an external value for, and every other parameter uses its own default,
-evaluated exactly as an omitted call argument is — at the entry call, after
-every module's static bindings have initialized, so a default may read
-module-level state and an exception it raises is an ordinary uncaught program
-exception.
+run start:
 
-**Command-line projection.** A `program def`'s parameter list defaults to the
-named-only AgL zone. On the command line, an unzoned required parameter such
-as `name: text` is a positional slot, unless it carries `@opt-name` or
-`@opt-short` or its type is `bool`, `Option[T]`, or `Optional[T]` (whose
-negated form a positional slot cannot spell); an unzoned defaulted parameter
-is named-only. An explicit `@arg-pos`, `@arg-std`, or `@arg-named` sets both
-the AgL and the CLI zone. A positional-capable parameter takes a positional
-token; a name-addressable one takes `--name value` or `--name=value`, and a
-`bool`, `Option[T]`, or `Optional[T]` one also the negated `--no-name`. For
-`Optional[T]`, the exact value `default` reads as `Default` and any other value
-as `Some`. A positional token is read as the same parameter's `--name` value
-is; a `bool` slot takes `true` or `false`. `@opt-short` adds a one-letter
-spelling. Supplying a parameter twice, or naming no declared parameter, is a
-usage error. A parameter may be named after an [engine
-setting](#engine-settings): it claims the setting's bare flag and config leaf,
-and the setting stays reachable through its qualified spellings. Token details
-(short-flag groups, `--`): [`agm exec`](../../commands/agl.md#program-arguments).
+```agl
+@doc("Greets someone.")
+program def main(name: text, times: int = 1, shout: bool = false) -> unit =
+  let greeting = if shout => "HELLO, %{name}!" else => "Hello, %{name}."
+  for i in 1 to times do print greeting done
+```
 
-**Validation.** Supplied values are validated after type checking and
-**before any statement executes**; a default is not validated, only evaluated
-later as above. A required parameter with no external value is a **host
-invocation error** — reported as CLI usage, not catchable in-language. Each
-parameter's value resolves through the chain in [Precedence](#precedence). An
-explicitly positional-only parameter has no config key: a config entry
-naming it is ignored with a warning, and a [`@config`](attributes.md#config) key naming it
-is a static error; an unzoned required parameter keeps its
-config key even though its CLI slot is positional.
+```text
+agm exec greet.agl Ada --times 2 --shout
+```
 
-**Reading values.** A `text` parameter takes its external value verbatim. Any
-other type reads its external text as one **strict JSON value or AgL [value
-syntax](#value-syntax) literal** (external values are not chatty agent
-output, so no lenient recovery applies), validated against the declared type:
-text that parses as strict JSON and decodes into the type is read as JSON, and
-any other text as one value-syntax literal (so `{}` for a dict whose JSON form
-is an entries array, see [Dict wire forms](types.md#dict-wire-forms), is an
-empty dict literal). Text that is neither reports both reasons; text that
-parses as JSON but neither decodes nor reads as a literal of the type reports
-its JSON decode failure. A value for a plain enum — one whose every member is
-fieldless — may also be a member's bare JSON name, which takes precedence over
-another member's declared name of the same spelling. An `Agent`-typed value
-reads a JSON object, then an `Agent` member constructor call, then compact
-shorthand (`claude/opus@high`), and otherwise a verbatim command
-([host Agent syntax](../../commands/agl.md#host-agent-syntax)). A config file
-may give any structured host value — a program argument, module parameter,
-or engine setting — natively, as a table or array in the value's [JSON
-shape](agent-calls.md#the-json-wire-format)
+- **The selected program only.** The host supplies values for the
+  **selected** program only — a program reached through an import keeps its
+  parameters as ordinary function arguments, supplied by its caller.
+- **Ordinary call semantics.** The host binds only the parameters it has an
+  external value for, and every other parameter uses its own default,
+  evaluated exactly as an omitted call argument is — at the entry call, after
+  every module's static bindings have initialized, so a default may read
+  module-level state and an exception it raises is an ordinary uncaught program
+  exception.
+- **One resolution chain.** Each parameter's value resolves through the chain
+  in [Precedence](#precedence): the command line first, the declared default
+  last.
+
+### Command-line projection
+
+A `program def`'s parameter list defaults to the named-only AgL zone, so a
+call from AgL names every argument (`main(name = "Ada")`). On the command
+line, a parameter is a positional slot, a named flag, or both:
+
+| Parameter | Command line |
+|---|---|
+| unzoned and required, such as `name: text` | positional slot |
+| unzoned and required, but carrying `@opt-name` or `@opt-short`, or of type `bool`, `Option[T]`, or `Optional[T]` (whose negated form a positional slot cannot spell) | named flag |
+| unzoned and defaulted | named flag |
+| `@arg-pos` | positional slot |
+| `@arg-std` | positional slot or named flag |
+| `@arg-named` | named flag |
+
+An explicit `@arg-pos`, `@arg-std`, or `@arg-named` sets both the AgL and the
+CLI zone.
+
+A positional-capable parameter takes a positional token; a name-addressable
+one takes a flag whose form follows its type:
+
+| Type | Named form |
+|---|---|
+| `bool` | `--name` for `true`, the negated `--no-name` for `false`; neither takes a value |
+| `Option[T]` | `--name value` or `--name=value` for `Some`, with the value read as a `T`; the negated `--no-name` for `None` |
+| `Optional[T]` | as `Option[T]`; the exact value `default` reads as `Default` and any other value as `Some` |
+| any other | `--name value` or `--name=value` |
+
+- A positional token is read as the same parameter's `--name` value is; a
+  `bool` slot takes `true` or `false`.
+- `@opt-short` adds a one-letter spelling.
+- Supplying a parameter twice, or naming no declared parameter, is a usage
+  error.
+- A parameter may be named after an [engine setting](#engine-settings): it
+  claims the setting's bare flag and config leaf, and the setting stays
+  reachable through its qualified spellings.
+
+Token details (short-flag groups, `--`):
+[`agm exec`](../../commands/agl.md#program-arguments).
+
+### Validation
+
+- **Before execution.** Supplied values are validated after type checking and
+  **before any statement executes**; a default is not validated, only
+  evaluated later as above.
+- **Missing arguments.** A required parameter with no external value is a
+  **host invocation error** — reported as CLI usage, not catchable
+  in-language.
+- **Config keys.** An explicitly positional-only parameter has no config key:
+  a config entry naming it is ignored with a warning, and a
+  [`@config`](attributes.md#config) key naming it is a static error. An
+  unzoned required parameter keeps its config key even though its CLI slot is
+  positional.
+
+### Reading values
+
+An external value is text — a CLI token, an `@opt-env` variable, a config
+string. How it is read follows the declared type:
+
+| Declared type | The text is read as |
+|---|---|
+| `text` | itself, verbatim |
+| `Agent` | a JSON object, then an `Agent` member constructor call, then compact shorthand (`claude/opus@high`), and otherwise a verbatim command ([host Agent syntax](../../commands/agl.md#host-agent-syntax)) |
+| any other type | one **strict JSON value or AgL [value syntax](#value-syntax) literal**, validated against the declared type |
+
+For a type of the last row:
+
+- **JSON first.** Text that parses as strict JSON and decodes into the type is
+  read as JSON, and any other text as one value-syntax literal (so `{}` for a
+  dict whose JSON form is an entries array, see
+  [Dict wire forms](types.md#dict-wire-forms), is an empty dict literal).
+- **No lenient recovery.** External values are not chatty agent output, so no
+  lenient recovery applies.
+- **Errors.** Text that is neither reports both reasons; text that parses as
+  JSON but neither decodes nor reads as a literal of the type reports its JSON
+  decode failure.
+- **Plain enums.** A value for a plain enum — one whose every member is
+  fieldless — may also be a member's bare JSON name, which takes precedence
+  over another member's declared name of the same spelling.
+
+A config file may also give any structured host value — a program argument,
+module parameter, or engine setting — natively, as a table or array in the
+value's [JSON shape](agent-calls.md#the-json-wire-format)
 ([Configuration](../../commands/agl.md#configuration)).
 
 For example, dict parameters with `int`, plain-enum, and record keys:
@@ -155,27 +209,34 @@ by-level = { Debug = 1 }
 by-point = { "Point(x = 1, y = 2)" = "a" }
 ```
 
-**Parameter types.** The declared type must be JSON-wire-serializable, even
-for a parameter whose default is always used: `unit`, function types, and a
-type reaching a dict whose key is not `Hashable` or not decodable (an
-exception key) are rejected. A [recursive](types.md#recursive-types) record or
-enum decodes normally, subject to the
-[finite-schema boundary](generics.md#the-finite-schema-boundary). A parameter
-annotated [`path`](types.md#type-aliases) — directly, as `Option[path]` or
-`Optional[path]`, or through an alias — takes its value as the corresponding
-`text` parameter does; a host presents it as a filesystem location (value
-placeholder `PATH`, filesystem completion). A relative configured value
-resolves against its defining config file (else the invocation directory when
-that path does not exist; a package manifest's against its package root,
-likewise), a CLI or environment value against the invocation directory. A configured
-value also expands `%{VAR}` and a leading `~`, as a path-valued config field does.
+### Parameter types
 
-**Unicode.** A CLI token, an `@opt-env` variable's value, and a config string
-must be valid Unicode; a value holding a surrogate code point is a host
-invocation error naming the parameter. The process environment the host
-exposes through `std/env::environ` must be valid Unicode in names and values:
-a host finding a variable it cannot decode fails before the program runs,
-naming the variable.
+- **JSON-wire-serializable.** The declared type must be
+  JSON-wire-serializable, even for a parameter whose default is always used:
+  `unit`, function types, and a type reaching a dict whose key is not
+  `Hashable` or not decodable (an exception key) are rejected.
+- **Recursive types.** A [recursive](types.md#recursive-types) record or enum
+  decodes normally, subject to the
+  [finite-schema boundary](generics.md#the-finite-schema-boundary).
+- **`path`.** A parameter annotated [`path`](types.md#type-aliases) —
+  directly, as `Option[path]` or `Optional[path]`, or through an alias — takes
+  its value as the corresponding `text` parameter does; a host presents it as
+  a filesystem location (value placeholder `PATH`, filesystem completion).
+    - A relative configured value resolves against its defining config file
+      (else the invocation directory when that path does not exist; a package
+      manifest's against its package root, likewise), a CLI or environment
+      value against the invocation directory.
+    - A configured value also expands `%{VAR}` and a leading `~`, as a
+      path-valued config field does.
+
+### Unicode
+
+- A CLI token, an `@opt-env` variable's value, and a config string must be
+  valid Unicode; a value holding a surrogate code point is a host invocation
+  error naming the parameter.
+- The process environment the host exposes through `std/env::environ` must be
+  valid Unicode in names and values: a host finding a variable it cannot
+  decode fails before the program runs, naming the variable.
 
 ### Value syntax
 
@@ -279,6 +340,32 @@ There are four kinds:
   instead of evaluating the initializer;
 - an [engine setting](#engine-settings).
 
+```agl
+@param let verbose = false
+
+def note(message: text, @param prefix: text = "info") -> unit =
+  if verbose => print "[%{prefix}] %{message}"
+
+program def main(name: text) -> unit =
+  note("greeting %{name}")
+  print "Hello, %{name}."
+```
+
+```text
+agm exec hello.agl Ada --verbose --prefix debug
+```
+
+Here `main` has the program argument `name`, the function parameter `prefix`,
+the module parameter `verbose`, and the engine settings. The rest of this
+section specifies which parameters a program has
+([Reachability](#reachability)), how each is spelled
+([External names and spellings](#external-names-and-spellings),
+[Claim levels](#claim-levels)), and which config tables set it
+([Config routes](#config-routes)). Which source wins is in
+[Precedence](#precedence).
+
+#### Reachability
+
 A module or function parameter belongs to every selected program that
 **reaches** it, not to every program that merely imports its module. A program
 reaches a declaration when it is read, assigned or called:
@@ -293,33 +380,54 @@ listed with the selected program's own module first. A parameter the program
 does not reach has no host surface: it has no flag, appears in no help, and
 takes no configured value.
 
-A `@param` parameter of the selected `program def` is that program's argument,
-the one parameter of that command: it is bound at the entry call, and its value
-is also the default of every other call to the program that omits it. For any
-other command that reaches the program, the same parameter is a function
-parameter. A program argument without `@param` is bound at the entry call
-only.
+#### `@param` on a `program def` parameter
 
-The parameter's **external name** is its `@opt-name`, or its declared name;
-it is used in flags, config leaves, help, and completion. A root module
-parameter `verbose` in `A/logging` has a bare `--verbose` spelling when it
-resolves, plus dotted qualified spellings `--logging.verbose` and
-`--A.logging.verbose`; one in `scope debug` adds the scope path:
-`--logging.debug.trace`, `--A.logging.debug.trace`. A function parameter adds
-its function's qualified path: `max-steps` of `refine` in `devel/review` is
-`--review.refine.max-steps` and `--devel.review.refine.max-steps`, and of a
-method `review` on `Agent`, `--review.Agent.review.max-steps` — the receiver
-qualifier is part of the path. `--refine.max-steps` is no spelling. An
-anonymous entry (a loose file or `-c` source) has no module prefix: its
-parameters are spelled bare plus their scope path alone, so `n` of function `f`
-is `--n` and `--f.n`, `by` of method `bump` on `Counter` is `--by` and
-`--Counter.bump.by`, and a root module parameter `n` only `--n`. Module,
-scope and function paths are dotted in flags and TOML, never `::`. `bool`,
-`Option[T]`, and `Optional[T]` parameters also take `--no-...`; other types
-take a value read as for [program arguments](#program-arguments).
+A `@param` parameter of a `program def` plays two roles, by whether its
+program is the selected one:
 
-A long spelling is claimed by the first of these **claim levels** that has a
-claimant (a short spelling by the same levels, without level 3):
+| Parameter of program `p` | When `p` is selected | For any other command that reaches `p` |
+|---|---|---|
+| with `@param` | a program argument, the one parameter of that command: it is bound at the entry call, and its value is also the default of every other call to the program that omits it | a function parameter |
+| without `@param` | a program argument, bound at the entry call only | an ordinary function argument, supplied by its caller |
+
+#### External names and spellings
+
+The parameter's **external name** is its `@opt-name`, or its declared name; it
+is used in flags, config leaves, help, and completion. A parameter is spelled
+bare, by its external name alone, and qualified, by a dotted path ending in
+that name:
+
+| Parameter | Spellings |
+|---|---|
+| root module parameter `verbose` in `A/logging` | `--verbose`, `--logging.verbose`, `--A.logging.verbose` |
+| `trace` in `scope debug` of `A/logging` | `--trace`, `--logging.debug.trace`, `--A.logging.debug.trace` |
+| `max-steps` of function `refine` in `devel/review` | `--max-steps`, `--review.refine.max-steps`, `--devel.review.refine.max-steps` |
+| `max-steps` of method `review` on `Agent` in `devel/review` | `--max-steps`, `--review.Agent.review.max-steps`, `--devel.review.Agent.review.max-steps` |
+| root module parameter `n` of an anonymous entry | `--n` |
+| `n` of function `f` in an anonymous entry | `--n`, `--f.n` |
+| `by` of method `bump` on `Counter` in an anonymous entry | `--by`, `--Counter.bump.by` |
+
+- **Bare.** The bare spelling is usable when it resolves to the parameter
+  ([Claim levels](#claim-levels)).
+- **Module path.** A parameter of a named module is qualified by a suffix of
+  its module path (`logging.`, `A.logging.`).
+- **Scope path.** A parameter in a scope adds the scope path.
+- **Function path.** A function parameter adds its function's qualified path;
+  the receiver qualifier of a method is part of the path. `--refine.max-steps`
+  is no spelling.
+- **Anonymous entry.** An anonymous entry (a loose file or `-c` source) has no
+  module prefix: its parameters are spelled bare plus their scope path alone.
+- **Separator.** Module, scope and function paths are dotted in flags and
+  TOML, never `::`.
+- **Values.** `bool`, `Option[T]`, and `Optional[T]` parameters also take
+  `--no-...`; other types take a value read as for
+  [program arguments](#reading-values).
+
+#### Claim levels
+
+Several parameters may want one spelling. A long spelling is claimed by the
+first of these **claim levels** that has a claimant (a short spelling by the
+same levels, without level 3):
 
 1. host flags;
 2. the selected program's own value parameters;
@@ -331,23 +439,32 @@ claimant (a short spelling by the same levels, without level 3):
 6. parameters of modules with any other owner;
 7. the [engine settings](#engine-settings).
 
-A parameter's module is the one declaring it (the function's, for a function
-parameter). A module's owner is the package mounting it, or else the loose
-module root it was found through; an inline `-c` program belongs to the working
-directory's root, as a file there does. A parameter in a helper module of the
-program's own package thus shadows a same-named parameter of a dependency, and
-parameters of modules in the loose root holding the program's file shadow those
-of other roots. A shadowed parameter keeps its qualified spellings and is listed
-in help under those alone. Several parameters at one level make a spelling
-ambiguous only when it is used; the diagnostic names their declaration paths
-and the spellings each keeps. In an anonymous entry, a root `@param n` thus
-keeps `--n` while the `n` parameters of functions `f` and `g` are `--f.n` and
-`--g.n`; with only `f` and `g`, `--n` is ambiguous. An imported module `tools`
-with a root `@param n` keeps `--tools.n` even when the entry declares a scope or
-function `tools` with its own `n`. Parameters of named modules that a program
-reaches may not share a most qualified spelling (colliding routes, such as the
-module `a/refine` and the function `refine` of module `a`): the program is
-rejected, as is a file by `agm check` and a module loaded by the REPL.
+- **Module and owner.** A parameter's module is the one declaring it (the
+  function's, for a function parameter). A module's owner is the package
+  mounting it, or else the loose module root it was found through; an inline
+  `-c` program belongs to the working directory's root, as a file there does.
+- **Shadowing.** A parameter in a helper module of the program's own package
+  thus shadows a same-named parameter of a dependency, and parameters of
+  modules in the loose root holding the program's file shadow those of other
+  roots. A shadowed parameter keeps its qualified spellings and is listed in
+  help under those alone.
+- **Ambiguity.** Several parameters at one level make a spelling ambiguous
+  only when it is used; the diagnostic names their declaration paths and the
+  spellings each keeps.
+- **Collisions.** Parameters of named modules that a program reaches may not
+  share a most qualified spelling (colliding routes, such as the module
+  `a/refine` and the function `refine` of module `a`): the program is
+  rejected, as is a file by `agm check` and a module loaded by the REPL.
+
+Two consequences of level 3:
+
+- In an anonymous entry, a root `@param n` keeps `--n` while the `n`
+  parameters of functions `f` and `g` are `--f.n` and `--g.n`; with only `f`
+  and `g`, `--n` is ambiguous.
+- An imported module `tools` with a root `@param n` keeps `--tools.n` even
+  when the entry declares a scope or function `tools` with its own `n`.
+
+#### Config routes
 
 Two config routes reach a module or function parameter:
 
@@ -362,42 +479,6 @@ Two config routes reach a module or function parameter:
   [Config-file schema](#config-file-schema)). It addresses a parameter through
   any resolving spelling, the dotted ones as quoted keys, so a parameter whose
   bare name a nearer declaration claims is still configurable per program.
-
-The declaration route of a `program def` is its qualified table
-(`[A.logging.inner]`). It sets a `@param` parameter (`limit` of `inner`) both
-when `inner` is the selected program and when another command reaches it; in the
-second case only this table is read, not the command-path table of `inner`. It
-also accepts every name-addressable argument of the program without a warning.
-
-An entry module no package owns (a loose file or `-c` source) has no
-declaration route; a loose file's own parameters are configured through its
-program route.
-
-A configured key naming a parameter that a module in the program's import
-closure declares, but the program does not reach, is not an undeclared key: it
-draws no warning and has no effect.
-
-Setting two spellings of one parameter in one layer is an error, as is a
-spelling several parameters claim.
-
-One leaf addresses one parameter. A table may be a parameter's declaration
-route and a table of the selected program at once: `[dv.review]` is the program
-route of `agm dv review` and the module route of `dv/review`. A leaf set in
-such a table that would reach a different parameter through each route (a
-program argument `agent` and a module parameter `agent` of `dv/review`) is an
-error naming both; so is the same leaf in an inherited group table (`[dv]`).
-The check applies to leaves present in tables the program reads. The argument
-stays configurable through its module-suffix program table (`[main.review-main]`
-for `review-main` in `dv/main`) or `@opt-name`, which also gives either
-parameter a distinct key.
-
-A table at a leaf position is a nested route, never a value, when its path is a
-table of a command registered by any package (or a group of one) or a
-declaration or program route table: a scope region, a function, a command. `[devel.other]` is not the
-value of an `other` leaf of `[devel]`, and `[devel.review.refine]` is not the
-value of a `refine` argument of `[devel.review]`. Any other table is a native
-value of a table-typed parameter. A table-typed parameter named like a route
-table must therefore be set as a string or in a table where its name is no route.
 
 For a program `main` in `tool.agl` that imports `A/logging` and `devel/review`:
 
@@ -417,10 +498,47 @@ verbose = false                   # wins over [A.logging]
 "review.refine.max-steps" = 8     # wins over [devel.review.refine]
 ```
 
-`agm check` validates parameter declarations but supplies no values. The REPL
-has no selected program, program route, or parameter flags: every module and
-function parameter reads only its declaration route (its module's or its
-function's table) when the REPL first loads its module.
+The routes have these special cases:
+
+- **A `program def`'s declaration route** is its qualified table
+  (`[A.logging.inner]`). It sets a `@param` parameter (`limit` of `inner`) both
+  when `inner` is the selected program and when another command reaches it; in
+  the second case only this table is read, not the command-path table of
+  `inner`. It also accepts every name-addressable argument of the program
+  without a warning.
+- **Anonymous entries.** An entry module no package owns (a loose file or `-c`
+  source) has no declaration route; a loose file's own parameters are
+  configured through its program route.
+- **Unreached parameters.** A configured key naming a parameter that a module
+  in the program's import closure declares, but the program does not reach, is
+  not an undeclared key: it draws no warning and has no effect.
+- **Duplicates.** Setting two spellings of one parameter in one layer is an
+  error, as is a spelling several parameters claim.
+- **`agm check` and the REPL.** `agm check` validates parameter declarations
+  but supplies no values. The REPL has no selected program, program route, or
+  parameter flags: every module and function parameter reads only its
+  declaration route (its module's or its function's table) when the REPL first
+  loads its module.
+
+**One leaf addresses one parameter.** A table may be a parameter's declaration
+route and a table of the selected program at once: `[dv.review]` is the program
+route of `agm dv review` and the module route of `dv/review`. A leaf set in
+such a table that would reach a different parameter through each route (a
+program argument `agent` and a module parameter `agent` of `dv/review`) is an
+error naming both; so is the same leaf in an inherited group table (`[dv]`).
+The check applies to leaves present in tables the program reads. The argument
+stays configurable through its module-suffix program table (`[main.review-main]`
+for `review-main` in `dv/main`) or `@opt-name`, which also gives either
+parameter a distinct key.
+
+**A table at a leaf position** is a nested route, never a value, when its path
+is a table of a command registered by any package (or a group of one) or a
+declaration or program route table: a scope region, a function, a command.
+`[devel.other]` is not the value of an `other` leaf of `[devel]`, and
+`[devel.review.refine]` is not the value of a `refine` argument of
+`[devel.review]`. Any other table is a native value of a table-typed parameter.
+A table-typed parameter named like a route table must therefore be set as a
+string or in a table where its name is no route.
 
 ### Engine settings
 
@@ -441,50 +559,76 @@ value.
 | `parse-error-retries` | `int` | `4` | `ask` without a `parse-error-retries` option (`exec` defaults to `0`) |
 | `debug` | `bool` | `false` | whether `std/fs` temporary paths are kept |
 
+A setting's value comes from three places, each overriding the one before:
+
+1. the **initial value** the host resolves before execution
+   ([Precedence](#precedence));
+2. a **source write** to `std/config::X`, from its program point onward;
+3. a **call option** of the same name, where the call takes one, for that
+   call alone. A call option always overrides its setting, in both directions:
+   `strict-json = false` forces lenient parsing under a strict setting.
+
+With no `timeout`, the agent idle timeout is host-defined.
+
+#### Flags
+
 Every engine setting is also a host parameter of the selected program, claimed
 at the last level: its bare flag (`--timeout 30s`) and its qualified flag
-(`--std.config.timeout 30s`) set the initial value. `bool` and `Option[T]`
-settings also take `--no-...` (`--no-trace`, `--no-timeout`, `--no-debug`,
-`--no-strict-json`), except `trace-file`, which has no negation. `--trace`,
-`--trace-file`, and `--no-trace` are mutually exclusive, as are a flag and its
-negation. A program or module parameter of
-the same name claims the bare spelling first, so the setting is then set
-through the qualified spelling or `[exec]`.
+(`--std.config.timeout 30s`) set the initial value.
 
-A call option always overrides its setting, in both directions:
-`strict-json = false` forces lenient parsing under a strict setting. With no
-`timeout`, the agent idle timeout is host-defined.
+- `bool` and `Option[T]` settings also take `--no-...` (`--no-trace`,
+  `--no-timeout`, `--no-debug`, `--no-strict-json`), except `trace-file`, which
+  has no negation.
+- `--trace`, `--trace-file`, and `--no-trace` are mutually exclusive, as are a
+  flag and its negation.
+- A program or module parameter of the same name claims the bare spelling
+  first, so the setting is then set through the qualified spelling or `[exec]`.
+
+#### Host text for `agent` and `sandbox`
 
 Host text for `agent` uses the host `Agent` syntax of [Reading
-values](#program-arguments); a native agent's empty provider, model, or
+values](#reading-values); a native agent's empty provider, model, or
 `thinking` field takes its default from host configuration when the agent is
 used ([Agent defaults](../../commands/agl.md#agent-defaults)). Host text for
 `sandbox` is strict JSON or one value-syntax literal — a member name
-(`Native`, `Disabled`, `Sandbox`) or constructor call
+(`Native`, `Disabled`, `Sandbox`, or a member's `@name` spelling such as
+`native`) or constructor call
 (`Sandbox(memory = Some("8G"))`), with omitted fields filled from their
 declared defaults ([host AgentSandbox
 syntax](../../commands/agl.md#host-agentsandbox-syntax)).
 
-**Positional effect.** The host applies each initial value before execution;
-a host `trace-file` value turns `trace` on unless the CLI sets `trace` (a
-configured `trace-file` does so even beside a configured `trace = false`),
-and a `debug` initial value of `true` turns `trace` on when no host value
-sets `trace` or `trace-file`. Thereafter a write to `std/config::X` governs
-the statements that follow it in program order, and stays effective if a later
-expression fails. Writing `trace` or `trace-file` updates the trace
-destination for subsequent calls: `trace-file := Some(path)` enables tracing,
-and a later `trace := false` disables it while retaining the path. Trace
-output is best-effort: a filesystem failure disables tracing for the rest of
-the run without rolling back the assigned values. A `timeout` write changes
-only the `exec` timeout; the agent idle timeout cannot change mid-program.
-Reading `timeout` returns the exact text assigned or supplied. `debug` is read
-once, when the host session (the run, or the REPL session) ends.
+#### Initial values and writes
 
-A write the engine cannot accept raises a catchable exception and leaves the
-setting unchanged: [`RangeError`](exceptions.md#rangeerror) for a negative
-`parse-error-retries`, [`TypeError`](exceptions.md#typeerror) for a `timeout`
-whose text is not a duration or a blank `trace-file`. The same invalid values
-supplied by the host are pre-execution errors.
+**Initial values.** The host applies each initial value before execution. Two
+of them also turn `trace` on:
+
+- a host `trace-file` value, unless the CLI sets `trace` (a configured
+  `trace-file` does so even beside a configured `trace = false`);
+- a `debug` initial value of `true`, when no host value sets `trace` or
+  `trace-file`.
+
+**Positional effect.** Thereafter a write to `std/config::X` governs the
+statements that follow it in program order, and stays effective if a later
+expression fails.
+
+- **`trace`, `trace-file`.** Writing either updates the trace destination for
+  subsequent calls: `trace-file := Some(path)` enables tracing, and a later
+  `trace := false` disables it while retaining the path. Trace output is
+  best-effort: a filesystem failure disables tracing for the rest of the run
+  without rolling back the assigned values.
+- **`timeout`.** A write changes only the `exec` timeout; the agent idle
+  timeout cannot change mid-program. Reading `timeout` returns the exact text
+  assigned or supplied.
+- **`debug`** is read once, when the host session (the run, or the REPL
+  session) ends.
+
+**Rejected values.** A write the engine cannot accept raises a catchable
+exception and leaves the setting unchanged:
+[`RangeError`](exceptions.md#rangeerror) for a negative `parse-error-retries`,
+[`TypeError`](exceptions.md#typeerror) for a `timeout` whose text is not a
+duration or a blank `trace-file`. The same invalid values supplied by the host
+are pre-execution errors. An `exec` call's own `timeout` option raises the same
+`TypeError` ([Shell execution](shell-execution.md)).
 
 ### Precedence
 
@@ -495,39 +639,37 @@ or engine setting — takes the first value supplied, left to right:
 CLI  >  @opt-env  >  program route  >  @inherit  >  @config  >  manifest [config]  >  declaration route  >  default
 ```
 
-A program argument has no declaration route beyond its program route, and its
-default is its declared default (else a missing required argument is an error).
-A module parameter's declaration route is its module route and its default its
-initializer; a function parameter's is its function's table and its default the
-declared default. An engine setting has no `@opt-env` or `@inherit`; its
-declaration route is `[exec]`.
+| Tier | Supplies the value from | Absent for |
+|---|---|---|
+| CLI | a flag or positional token | |
+| `@opt-env` | an environment variable the parameter names | an engine setting |
+| Program route | the selected program's own tables (its qualified table and, for a registered command, its command-path table), then inherited group tables; see [Config-file schema](#config-file-schema) | inline `-c` source and the REPL ([below](#hosts-without-some-tiers)) |
+| `@inherit` | another command's configuration, read by [`@inherit`](attributes.md#inherit): its program tables, then its package's manifest `[config]` | an engine setting |
+| `@config` | the selected program's own [`@config`](attributes.md#config) entries | |
+| Manifest `[config]` | the package manifest's [`[config]`](../../commands/pkg.md#config) table: command table, then inherited group table, then manifest root | a program no package owns |
+| Declaration route | the parameter's own table: its module's for a module parameter, its function's for a function parameter, `[exec]` (global engine defaults) for an engine setting | a program argument, which has no declaration route beyond its program route |
+| Default | a program argument's or function parameter's declared default, a module parameter's initializer, an engine setting's portable default | |
 
-- **Program route** — the selected program's own tables (its qualified
-  table and, for a registered command, its command-path table), then inherited
-  group tables; see [Config-file schema](#config-file-schema).
-- **`@inherit`** — the value [`@inherit`](attributes.md#inherit) reads from
-  another command's configuration: its program tables, then its package's
-  manifest `[config]`. Another command's command line, environment, `@config`,
-  and `@inherit` never contribute. An address naming no registered command
-  draws a warning and supplies nothing.
-- **`@config`** — the selected program's own [`@config`](attributes.md#config)
-  entries. A program argument takes its value only when that program is the
-  selected one; a function `@param` takes it as the default of every reaching
-  call, like a host value.
-- **Manifest `[config]`** — for a package-owned program only, its package
-  manifest's [`[config]`](../../commands/pkg.md#config) table: command table,
-  then inherited group table, then manifest root. It supplies program
-  arguments, module and function parameters, and engine settings alike.
-- **Declaration route** — the parameter's own table (a module's or a
-  function's); **`[exec]`** — global engine defaults.
+- **`@inherit`.** Another command's command line, environment, `@config`, and
+  `@inherit` never contribute. An address naming no registered command draws a
+  warning and supplies nothing.
+- **`@config`.** A program argument takes its value only when that program is
+  the selected one; a function `@param` takes it as the default of every
+  reaching call, like a host value.
+- **Manifest `[config]`** supplies program arguments, module and function
+  parameters, and engine settings alike.
+- **Default.** A required program argument has no default: left unsupplied by
+  every tier, it is an error.
+- **Shadowed engine settings.** A program-route leaf with the bare name of an
+  engine setting sets a same-named parameter instead when one claims that
+  spelling; the setting is then addressed by the quoted key
+  `"std.config.NAME"`.
 
-A program-route leaf with the bare name of an engine setting sets a same-named
-parameter instead when one claims that spelling; the setting is then addressed
-by the quoted key `"std.config.NAME"`.
+#### Engine settings after the initial value
 
 These tiers choose an engine setting's **initial** value; a source write to
 `std/config::X` overrides it from its program point onward
-([positional effect](#engine-settings)). For example, `--sandbox
+([positional effect](#initial-values-and-writes)). For example, `--sandbox
 Native` overrides both `[prog.main] sandbox = "Sandbox"` and
 `[exec] sandbox = "Sandbox"`; a later
 `std/config::sandbox := AgentSandbox::Disabled` overrides the flag
@@ -535,27 +677,32 @@ from that point on. A call omitting `sandbox` uses its agent's host-configured
 sandbox mode, when one exists, in place of a `sandbox` from the declaration
 route or default ([`sandbox`](agent-calls.md#sandbox)).
 
-Hosts without some tiers skip them. Inline `-c` source has no program or
-declaration route and no manifest: all its parameters (program arguments,
-module and function parameters) resolve as CLI > `@opt-env` > `@inherit` >
-`@config` > default, while its file-backed imports keep their module routes.
-The REPL has no selected
-program: engine settings resolve as CLI > `[exec]` > declared default,
-`@inherit` and `@config` apply nothing, and a
-`program def` declared there is an ordinary function, so its named-only
-parameters are supplied as `main(x = 5)`.
+#### Hosts without some tiers
+
+Hosts without some tiers skip them.
+
+- **Inline `-c` source** has no program or declaration route and no manifest:
+  all its parameters (program arguments, module and function parameters)
+  resolve as CLI > `@opt-env` > `@inherit` > `@config` > default, while its
+  file-backed imports keep their module routes.
+- **The REPL** has no selected program: engine settings resolve as CLI >
+  `[exec]` > declared default, `@inherit` and `@config` apply nothing, and a
+  `program def` declared there is an ordinary function, so its named-only
+  parameters are supplied as `main(x = 5)`.
 
 ### Config-file schema
 
-`[exec]` holds global engine defaults under the settings' names
+**`[exec]`.** The `[exec]` table holds global engine defaults under the settings' names
 (`strict-json`, `trace-file`) beside the execution options `echo` and
 `max-call-depth`; any other `[exec]` key draws an undeclared-key warning and is
-ignored. A program's qualified table is its module
-suffix (the entry file's stem, or a package-qualified route) followed by its
-declaration path: `[prog.main]` for `main` in `prog.agl`. One table supplies
-both the program's engine-setting overrides and its value parameters. A longer
-suffix, or an exact quoted module route such as
-`["review-tools/review".review.main]`, disambiguates same-leaf modules.
+ignored.
+
+**Qualified tables.** A program's qualified table is its module suffix (the entry file's stem, or
+a package-qualified route) followed by its declaration path: `[prog.main]` for
+`main` in `prog.agl`. One table supplies both the program's engine-setting
+overrides and its value parameters. A longer suffix, or an exact quoted module
+route such as `["review-tools/review".review.main]`, disambiguates same-leaf
+modules.
 
 ```toml
 [exec]
@@ -565,44 +712,64 @@ sandbox = "Native"
 sandbox = 'Sandbox(memory = Some("8G"))'
 ```
 
-A program a package registers as a command is also addressed by that command
-path and by every [alias](../../commands/pkg.md#aliases) path naming the
-command: `agm dv review`, registered for `review-tools/review::main`, reads
-`[dv.review]` however the program is run — as the command, by installed
-reference, or by file path. Setting one leaf through two spellings of the
-same program in one config layer is an error. Every proper prefix of a command
-path is an inherited group table (`[dv]` for `dv review`): a deeper prefix
-wins over a shallower one, and the program's exact tables win over any of
-them regardless of config layer. A leaf an inherited table sets joins
-ambiguity checks but is exempt from undeclared-key warnings, since a
-descendant command may consume it.
+**Command-path tables.** A program a package registers as a command is also
+addressed by that command path and by every
+[alias](../../commands/pkg.md#aliases) path naming the command: `agm dv
+review`, registered for `review-tools/review::main`, reads `[dv.review]`
+however the program is run — as the command, by installed reference, or by
+file path. Setting one leaf through two spellings of the same program in one
+config layer is an error.
 
-AgM's own schema sections — `[agent]`, `[deps]`, `[modules]`, `[packages]`,
-`[params]`, and `[warnings]` — keep their own meaning at every depth, so no route passes
-through one: a module whose stem is `agent` has no `[agent.<program>]` route,
-and a package command whose first word is a section name is rejected.
+**Inherited group tables.** Every proper prefix of a command path is an
+inherited group table (`[dv]` for `dv review`): a deeper prefix wins over a
+shallower one, and the program's exact tables win over any of them regardless
+of config layer. A leaf an
+inherited table sets joins ambiguity checks but is exempt from undeclared-key
+warnings, since a descendant command may consume it.
+
+**Schema sections.** AgM's own schema sections — `[agent]`, `[deps]`,
+`[modules]`, `[packages]`, `[params]`, and `[warnings]` — keep their own
+meaning at every depth, so no route passes through one: a module whose stem is
+`agent` has no `[agent.<program>]` route, and a package command whose first
+word is a section name is rejected.
 
 ## Tracing
 
 While tracing is active, a conforming host writes one JSON object per line.
-Every record starts with `kind`, `ts`, `file`, `line`, `col`, and `pid`, in that
-order. `ts` is an ISO-8601 local timestamp with an offset; `file`, `line`, and
-`col` identify the source location when known and are `null` otherwise. Source
-columns are 1-based. `pid` is the id of the process that wrote the record.
+
+**Record envelope.** Every record starts with `kind`, `ts`, `file`, `line`,
+`col`, and `pid`, in that order:
+
+- `ts` is an ISO-8601 local timestamp with an offset;
+- `file`, `line`, and `col` identify the source location when known and are
+  `null` otherwise. Source columns are 1-based;
+- `pid` is the id of the process that wrote the record.
+
 Each record is written with a single append, so concurrent processes' records
-do not interleave on local filesystems. `run_start` records the invoked `command` and selected
-`function` when known. It also includes `arguments` by program parameter name,
-`parameters` for host-seeded `@param` bindings and `def` parameters of other functions
-(keyed `module::function::param`, a scope path preceding the function name), and `config`
-for other host-seeded values. Parameter and config keys use qualified names;
-enum values retain their `$case` tag, and decimal values are exact text strings.
-A non-empty dict whose keys are not text is written as an array of
-`{"key": …, "value": …}` entries; text-keyed and empty dicts are objects. Trace
-records encode values by their runtime shape, uniformly across events.
-Cycles and non-data values degrade to markers. Run boundaries delimit each
+do not interleave on local filesystems.
+
+**Run boundaries.** `run_start` records the invoked `command` and selected
+`function` when known. It also includes:
+
+- `arguments` by program parameter name;
+- `parameters` for host-seeded `@param` bindings and `def` parameters of other
+  functions (keyed `module::function::param`, a scope path preceding the
+  function name);
+- `config` for other host-seeded values.
+
+Parameter and config keys use qualified names. Run boundaries delimit each
 execution, including entries appended to a shared file. Positional source
 writes may enable or disable tracing, so records outside the active interval
 (including run start or end) can be absent.
+
+**Values.** Trace records encode values by their runtime shape, uniformly
+across events:
+
+- enum values retain their `$case` tag, and decimal values are exact text
+  strings;
+- a non-empty dict whose keys are not text is written as an array of
+  `{"key": …, "value": …}` entries; text-keyed and empty dicts are objects;
+- cycles and non-data values degrade to markers.
 
 Tracing records only observable boundaries:
 

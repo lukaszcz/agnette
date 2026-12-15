@@ -15,10 +15,13 @@ program def main(artifact: text) -> unit =
   let reviewer = AgentClaude("sonnet", "medium")
   let summary = ask "Summarize %{artifact} in one paragraph."
   let review: Review = reviewer.ask("Review this artifact:\n%{artifact}")
-  let recheck = reviewer.ask::[Review]("Review %{artifact} again.", parse-error-retries = 2)
   print(summary)
   if not review.approved => print(review.issues)
 ```
+
+The type a call must produce — `text` for `summary`, `Review` for `review` — is
+its [target type](#target-types-types-as-contracts). It decides how the reply
+is requested, parsed, and validated.
 
 ## `ask` — the agent call function
 
@@ -33,24 +36,40 @@ ask[T]{Decodable[T]}(@arg-pos prompt: text, agent: Agent = std/config::agent,
        env: Environ = std/env::environ) -> T
 ```
 
-`T` is the [target type](#target-types-types-as-contracts). `prompt` is
-positional-only; every other parameter is optional and named-only ([Built-in
-functions](functions.md#built-in-functions)). An `Agent` value also provides
-the method form `Agent::ask(self, prompt, …)`, with the same parameters except
-`agent`.
+- **`T`** is the [target type](#target-types-types-as-contracts).
+- **`prompt`** is positional-only. Every other parameter is optional and
+  named-only ([Built-in functions](functions.md#built-in-functions)); see
+  [Named parameters](#named-parameters).
+- **Two defaults are shorthand.** Omitting `agent` runs the call in the
+  [default session](#the-default-agent) instead of reading `std/config::agent`
+  at the call, and omitting `strict-json` applies the `std/config::strict-json`
+  setting instead of `false` ([`strict-json`](#strict-json)).
 
-Free `ask` without `agent` uses the lazy [default session](#the-default-agent).
-Supplying `agent`, or using the receiver form `reviewer.ask(...)`, selects an
-explicit agent for that one call: the call opens a short-lived session for
-itself and all of its parse retries, then closes it. Both forms accept a
-contextual or explicit `::[T]` target and the named parse options.
+`ask` is a built-in call name ([Keywords](lexical-structure.md#keywords)); it
+remains legal as a field or method name.
 
-`ask` is a built-in call name
-([Keywords](lexical-structure.md#keywords)); it remains legal as a field or
-method name. Referenced without a call, `ask`, `reviewer.ask`, and
-`session.ask` are `text -> T` function values with default options, `T`
-defaulting to `text` ([Built-in functions](functions.md#built-in-functions));
-to capture other options, wrap a direct call in a lambda:
+### Call forms
+
+An agent call always runs in a [session](#sessions), which holds one
+conversation with one agent. The call form selects the session:
+
+| Form | Session and conversation | `sandbox` and `env` |
+| ---- | ------------------------ | ------------------- |
+| `ask(prompt)` — free `ask` without `agent` | the [default session](#the-default-agent): one conversation shared by every such call of the run | fixed when the default session opens; passing either is a static error |
+| `ask(prompt, agent = a)` or `a.ask(prompt)` — an explicit agent | a short-lived session opened for this one call and closed after it; only the call's own [parse retries](#parse-retries) share it | per call |
+| `s.ask(prompt)` — an explicit session `s` ([`Session::ask`](#sessionask)) | the conversation of `s` | fixed when `s` opens; not parameters |
+
+`a.ask(prompt, …)` is the method `Agent::ask(self, prompt, …)`, with the
+parameters of `ask` except `agent`. Every form accepts a contextual or explicit
+`::[T]` target and the parse options `format`, `strict-json`, and
+`parse-error-retries`.
+
+### `ask` as a function value
+
+Referenced without a call, `ask`, `reviewer.ask`, and `session.ask` are
+`text -> T` function values with default options, `T` defaulting to `text`
+([Built-in functions](functions.md#built-in-functions)). To capture other
+options, wrap a direct call in a lambda:
 
 ```agl
 record Review
@@ -63,6 +82,8 @@ program def main() -> unit =
   let careful: text -> Review = fn(prompt: text) => reviewer.ask(prompt, parse-error-retries = 3)
   ()
 ```
+
+### Prompt sugar
 
 With no named arguments, the prompt may follow the callee without
 parentheses, as a quoted template or a `$` literal ([single-argument
@@ -89,8 +110,9 @@ Session::ask[T]{Decodable[T]}(self, @arg-pos prompt: text, format: text = "",
                 parse-error-retries: int = std/config::parse-error-retries) -> T
 ```
 
-`session.ask(...)` sends the prompt through that live
-[session](#sessions), so it has no `agent`, `sandbox`, or `env` argument. Targets, parse options, and output
+`session.ask(...)` sends the prompt through that live [session](#sessions).
+The session fixes the agent, sandboxing, and environment, so there is no
+`agent`, `sandbox`, or `env` argument. Targets, parse options, and output
 contracts work as for `ask`; parse retries stay in the session's conversation.
 
 ## Agents as values
@@ -101,46 +123,58 @@ contracts work as for `ask`; parse retries stay in the session's conversation.
 def review-with(agent: Agent, artifact: text) -> text =
   agent.ask("Review this artifact:\n%{artifact}")
 
-program def main() -> unit =
-  let reviewer: Agent = AgentClaude("sonnet", "medium")
-  let second-opinion = AgentCodex("o3", "high")
-  let scripted = AgentCommand("claude -p")
-  let hosted = AgentPi("openai", "gpt-5") # thinking defaults to ""
-  let configured = AgentClaude() # model and effort from [agent] at dispatch
-  let candidates: array[Agent] = [reviewer, second-opinion, scripted, hosted, configured]
-  let first-pass: text = review-with(reviewer, "the release notes")
-  let second-pass: text = review-with(second-opinion, first-pass)
-  print("%{candidates.size()} agents available")
-  print(second-pass)
+program def main(artifact: text) -> unit =
+  let reviewers: array[Agent] = [
+    AgentClaude("sonnet", "medium"),
+    AgentCodex("o3", "high"),
+    AgentPi("openai", "gpt-5"), # thinking defaults to ""
+    AgentCommand("claude -p"),
+  ]
+  for reviewer in reviewers do
+    print "%{reviewer}:\n%{review-with(reviewer, artifact)}"
+  done
 ```
 
-`AgentCommand(command)` runs a shell-like command string;
-`AgentClaude(model, thinking)`, `AgentCodex(model, thinking)`, and
-`AgentPi(provider, model, thinking)` run the respective agent CLI. Every field
-except `command` defaults to `""` (`AgentClaude()`, `AgentPi(thinking =
-"low")`). An empty field passes no setting to the agent unless the host
-configures a default ([agent defaults](../../commands/agl.md#agent-defaults));
-the value itself keeps `""`. How the host invokes each member is described
-under [Session runners](../../commands/agl.md#session-runners).
+| Member | Runs |
+| ------ | ---- |
+| `AgentCommand(command)` | a shell-like command string |
+| `AgentClaude(model, thinking)` | the Claude agent CLI |
+| `AgentCodex(model, thinking)` | the Codex agent CLI |
+| `AgentPi(provider, model, thinking)` | the Pi agent CLI |
+
+Every field except `command` defaults to `""` (`AgentClaude()`,
+`AgentPi(thinking = "low")`). An empty field passes no setting to the agent
+unless the host configures a default ([agent
+defaults](../../commands/agl.md#agent-defaults)); the value itself keeps `""`.
+How the host invokes each member is described under [Session
+runners](../../commands/agl.md#session-runners).
 
 `Agent` values are ordinary enum data: they can be stored, passed, rendered,
 compared, and JSON-encoded. A CLI or TOML value of type `Agent` also accepts
 the host's compact forms ([Host Agent
-syntax](../../commands/agl.md#host-agent-syntax)). Being data, `Agent` is also
-decodable: an `ask` whose target is `Agent`, or a cast of foreign JSON to
-`Agent`, can produce an `AgentCommand` whose command the next call through it
-spawns. Construct `Agent` values in source, or from trusted data, when that
-matters.
+syntax](../../commands/agl.md#host-agent-syntax)).
+
+**`Agent` is decodable.** An `ask` whose target is `Agent`, or a cast of
+foreign JSON to `Agent`, can produce an `AgentCommand` whose command the next
+call through it spawns. Construct `Agent` values in source, or from trusted
+data, when that matters.
 
 ### The default agent
 
-Free `ask` uses `Session::default()`, which opens one session lazily on first
-use and snapshots `std/config::agent`, its [default sandbox](#sandbox), and
-the ambient environment at that moment. Every later free `ask` in that run
-or REPL session continues the same conversation with the same agent; a later
-write to either setting does not switch it. The standard library's default is
-`AgentPi()`; the host's `--agent` and `[exec] agent` seeds
-override it, and a source write made before the first free `ask` takes effect:
+Free `ask` — `ask` without `agent` — runs in the **default session**, the
+[session](#sessions) that `Session::default()` returns:
+
+- **Opened lazily, once.** Its first use opens it and snapshots
+  `std/config::agent`, that agent's [default sandbox](#sandbox), and the
+  ambient environment at that moment.
+- **Shared.** Every later free `ask` in that run or REPL session continues the
+  same conversation with the same agent.
+- **Not switched by later writes.** A write to `std/config::agent` or
+  `std/config::sandbox` after the first use does not change it. To use another
+  agent, pass `agent` or open a session.
+- **Initial agent.** The standard library's default `std/config::agent` is
+  `AgentPi()`; the host's `--agent` and `[exec] agent` seeds override it, and
+  a source write made before the first free `ask` takes effect:
 
 ```agl
 import std/config
@@ -152,62 +186,84 @@ program def main() -> unit =
 
 ## Sessions
 
-Open an explicit conversation when several calls or lifecycle operations must
-share it:
+A `Session` is one continuing conversation with one agent. Open one explicitly
+when several calls or lifecycle operations must share it:
 
 ```agl
 program def main() -> unit =
-  let session = Session::open(AgentClaude("sonnet", "medium"), name = "review")
-  let summary: text = session.ask("Read CHANGELOG.md and summarize it.")
-  let risks: text = session.ask $ Now list the release risks.
-  let branch = session.fork()
-  let alternative: text = branch.ask("Propose a safer rollout.")
-  session.close()
-  branch.close()
-  print(risks)
+  let review = Session::open(AgentClaude("sonnet", "medium"), name = "release")
+  let summary = review.ask("Read CHANGELOG.md and summarize it.")
+  let risks = review.ask $ Now list the release risks.
+  let drafting = review.fork()
+  let notes = drafting.ask("Draft release notes that mention those risks.")
+  review.close()
+  drafting.close()
+  print "%{summary}\n\nRisks:\n%{risks}\n\n%{notes}"
 ```
 
-`Session::open(agent, transport = None, name = "", sandbox =
-default-sandbox(agent), env = std/env::environ)` opens a session, and
-`Session::default()` returns the default session that free `ask` uses. The
-session operations are `ask`, `chat(prompt = "")`, `compact(instructions =
-"")`, `reset()`, `fork()`, `stats()`, `set-name(name)`, and `close()`:
+`Session::default()` returns the [default session](#the-default-agent) that
+free `ask` uses.
 
-- `chat` hands the terminal to the agent's interactive UI on the session's
-  conversation, sending `prompt` first, and returns `unit` when the agent
-  exits; later operations continue the same conversation;
-- `reset` keeps the session value but starts a fresh conversation;
-- `fork` returns a new session whose history begins from the parent's and
-  which inherits its sandboxing and environment;
-- `close` is idempotent; any later use of the closed session raises
-  `SessionError`.
+### Opening a session
+
+```text
+Session::open(agent: Agent, transport: Option[SessionTransport] = None, name: text = "",
+              sandbox: AgentSandbox = default-sandbox(agent),
+              env: Environ = std/env::environ) -> Session
+```
+
+- **`transport`** selects how prompts reach the agent: `Some(Cli)`
+  (prompt-by-prompt command-line continuation) or `Some(Rpc)` (a persistent RPC
+  process). When omitted or `None`, `AgentPi` uses `Rpc` and every other agent
+  `Cli`; an explicit-agent `ask` uses the same default. `Rpc` is supported only
+  for `AgentPi`; selecting it for another agent raises `SessionError` at open.
+- **`name`** is a display name for the conversation. Support for a non-empty
+  `name` depends on the backend.
+- **`sandbox`** and **`env`** select the session's sandboxing mode and process
+  environment once, at open, with the same meaning as for `ask`
+  ([`sandbox`](#sandbox), [`env`](#env)); neither changes for the session's
+  lifetime.
+
+A session's `sandbox` field reports its mode. For an opened session it is the
+value given at open, and a fork has its parent's. For the default session it
+is the mode the session runs under, with a `Sandbox` `settings` path
+normalized (trailing separators and `./` segments collapse), so it may differ
+textually from the path written.
+
+### Session operations
+
+| Operation | Effect |
+| --------- | ------ |
+| `ask(prompt, …)` | sends a prompt and returns the typed reply ([`Session::ask`](#sessionask)) |
+| `chat(prompt = "")` | hands the terminal to the agent's interactive UI on the session's conversation, sending a non-empty `prompt` first, and returns `unit` when the agent exits; later operations continue the same conversation |
+| `compact(instructions = "")` | compacts the conversation, following the optional instructions |
+| `reset()` | keeps the session value but starts a fresh conversation |
+| `fork()` | returns a new session whose history begins from the parent's and which inherits its sandboxing and environment |
+| `stats()` | returns the session's token usage, cost, and context usage |
+| `set-name(name)` | sets the display name |
+| `close()` | closes the session; idempotent. Any later use of the closed session raises `SessionError` |
 
 `ask`, `reset`, and `close` always work. Support for `chat`, `compact`, `fork`,
 `stats`, `set-name`, and a non-empty `name` depends on the backend
 ([Session runners](../../commands/agl.md#session-runners)); an unsupported
 operation raises `SessionError`.
 
-`sandbox` and `env` select the session's sandboxing mode and process
-environment once, at open, with the same meaning as for `ask`; neither changes
-for the session's lifetime. The session's `.sandbox` field reports the mode,
-with a `Sandbox` `settings` path normalized (trailing separators and `./`
-segments collapse), so it may differ textually from the path written.
-
-`transport` is a `SessionTransport`: `Cli` (prompt-by-prompt command-line
-continuation) or `Rpc` (a persistent RPC process). When omitted or `None`,
-`AgentPi` uses `Rpc` and every other agent `Cli`; an explicit-agent `ask`
-uses the same default. `Rpc` is supported only for `AgentPi`; selecting it
-for another agent raises `SessionError` at open.
+### Sessions and forked processes
 
 A session belongs to the process that opened it. In a process created by
-`std/ps::fork`, the parent's sessions raise `SessionError` when used, and the
-default session is a fresh one. The `sessions` argument of `fork` lists the
-sessions to carry into the child instead: each resolves there to a snapshot of
-its conversation at the time of the call, which the child continues under the
-same handle, independently of the parent. The child's default session is a
-snapshot only if `Session::default()` is listed. A listed session that is
-closed, inherited or whose backend does not support `fork` makes `fork` raise
-`SessionError` before any child exists.
+`std/ps::fork`:
+
+- **The parent's sessions are unusable.** Using one raises `SessionError`, and
+  the default session is a fresh one.
+- **Listed sessions are carried over.** The `sessions` argument of `fork` lists
+  the sessions to carry into the child. Each resolves there to a snapshot of
+  its conversation at the time of the call, which the child continues under
+  the same handle, independently of the parent.
+- **The default session is carried only if listed.** The child's default
+  session is a snapshot only if `Session::default()` is listed.
+- **An uncarriable session fails the fork.** A listed session that is closed,
+  inherited or whose backend does not support `fork` makes `fork` raise
+  `SessionError` before any child exists.
 
 ```agl
 import std/ps
@@ -216,9 +272,10 @@ def risks(review: Session) -> text = review.ask("List the release risks.")
 
 program def main() -> unit =
   let review = Session::open(AgentClaude("sonnet", "medium"))
-  let _: text = review.ask("Read CHANGELOG.md and summarize it.")
+  review.ask("Read CHANGELOG.md.")
   let child = ps::fork(fn() => risks(review), sessions = [review])
-  print(ps::wait(child))
+  let summary = review.ask("Summarize the changes for the release notes.")
+  print "%{summary}\n\nRisks:\n%{ps::wait(child)}"
   review.close()
 ```
 
@@ -240,16 +297,20 @@ record Review
   approved: bool
   issues: array[text]
 
-def is-approved(review: Review) -> bool = review.approved
+def verdict(review: Review) -> text =
+  if review.approved => "approved" else => "rejected: %{review.issues}"
 
 program def main() -> unit =
   let reviewer = AgentClaude()
-  let summary = ask "Summarize the changes."                # text
-  let review: Review = reviewer.ask("Review the changes.")   # Review
-  var count: int = ask("How many files changed?")            # int
-  count := ask("How many tests changed?")                    # int
-  let approved = is-approved(reviewer.ask("Review again."))  # Review
-  let completed: unit = ask("Apply the fixes.")              # unit
+  let summary = ask "Summarize the changes."                # text: no context
+  let files = ask::[array[text]] "List the changed files."  # array[text]: type argument
+  print "%{summary}\nFiles: %{files}"
+  var review: Review = reviewer.ask("Review the changes.")  # Review: annotation
+  if not review.approved =>
+    ask "Fix these issues:\n%{review.issues}"               # unit: value discarded
+    review := reviewer.ask("Review the fixed changes.")     # Review: type of `review`
+  print(verdict(review))
+  print(verdict(AgentCodex().ask("Review the changes.")))   # Review: parameter type
 ```
 
 The target type drives the call's **output contract**:
@@ -261,19 +322,29 @@ The target type drives the call's **output contract**:
   success.
 
 You never write "Return JSON matching …" yourself — the type is the source of
-truth. A `text` target binds the raw output verbatim, with no parsing or
-validation.
+truth. Two targets are special: a `text` target binds the raw output verbatim,
+with no parsing or validation, and a [`unit` target](#unit-targets) ignores
+the output.
 
-A `unit` target has no output contract: the call is dispatched once, its
+### `unit` targets
+
+A `unit` target has no output contract. The call is dispatched once, its
 response is ignored, and the expression evaluates to `()`. A bare `ask` in a
 discarded-value position is therefore a fire-and-forget call (`ask "Notify the
-reviewer."`). `format`, `strict-json`, and `parse-error-retries` are static
-errors on a `unit` target, whether literal or computed, except the literal
-defaults `format = ""` and `strict-json = false`. For a target that is a
-`Decodable`-constrained type parameter instantiated at `unit`, the call is the same
-fire-and-forget form; a non-empty `format` or a true `strict-json` raises
-`RangeError` at the call instead, and `parse-error-retries` is ignored (a
-negative count still raises `RangeError`).
+reviewer."`).
+
+The parse options have nothing to act on, so they are rejected:
+
+- **Concrete `unit` target.** `format`, `strict-json`, and
+  `parse-error-retries` are static errors, whether literal or computed, except
+  the literal defaults `format = ""` and `strict-json = false`.
+- **`Decodable`-constrained type parameter instantiated at `unit`.** The call
+  is the same fire-and-forget form, checked at the call instead: a non-empty
+  `format` or a true `strict-json` raises `RangeError`, and
+  `parse-error-retries` is ignored (a negative count still raises
+  `RangeError`).
+
+### Target requirements
 
 When another part of the same enclosing expression constrains the target, AgL
 first resolves that expression's types and builds the contract from the
@@ -289,17 +360,39 @@ same holds for `ask-request`, a session's `ask` and an `exec` target.
 
 ## Named parameters
 
+| Option | Type | When omitted | Accepted by |
+| ------ | ---- | ------------ | ----------- |
+| [`agent`](#the-default-agent) | `Agent` | `ask` runs in the default session; `ask-request` reads `std/config::agent` | free `ask`, free `ask-request` |
+| [`format`](#format) | `text` | the target's codec | every form |
+| [`strict-json`](#strict-json) | `bool` | the `std/config::strict-json` setting | every form |
+| [`parse-error-retries`](#parse-error-retries) | `int` | the `std/config::parse-error-retries` setting, read at the call | every form |
+| [`sandbox`](#sandbox) | `AgentSandbox` | the agent's default sandbox | `ask` with an explicit agent, `ask-request` |
+| [`env`](#env) | `Environ` | the current ambient environment | `ask` with an explicit agent |
+
+**`sandbox` and `env` require an explicit agent.** A free `ask` without `agent`
+runs in the [default session](#the-default-agent), and `Session::ask` in its
+session; both fix sandboxing and environment when the session opens, so either
+option there is a static error. Pass `agent`, or use the receiver form.
+
 ```agl
 record Review
   approved: bool
   issues: array[text]
 
-program def main() -> unit =
+program def main(diff: text) -> unit =
   let reviewer = AgentCodex("o3", "high")
-  let a: Review = reviewer.ask("Review the diff.", format = "json", strict-json = true)
-  let b: Review = reviewer.ask("Review the diff.", parse-error-retries = 2)
-  let c: Review = reviewer.ask("Review the diff.", sandbox = Native)
-  let d: Review = ask("Review the diff.", agent = reviewer, sandbox = Sandbox(memory = Some("8G")))
+  let review: Review = reviewer.ask(
+    "Review this diff:\n%{diff}",
+    strict-json = true,
+    parse-error-retries = 2,
+    sandbox = Native,
+  )
+  if not review.approved =>
+    ask(
+      "Fix these issues:\n%{review.issues}",
+      agent = AgentClaude(),
+      sandbox = Sandbox(memory = Some("8G")),
+    )
 ```
 
 ### `format`
@@ -307,37 +400,41 @@ program def main() -> unit =
 A `text` expression naming the output codec, `"text"` or `"json"`. It is
 redundant: `text` targets use the `text` codec, and every other target —
 `json`, records, enums, arrays, dicts, numbers, and `bool` — the `json` codec.
-A literal unknown name, or a literal codec that does not support a concrete
-target type, is a static error. A computed value is checked at the call instead: any
-value other than `""` or the target's codec raises `RangeError` before
-dispatch. The default `""` equals omitting the option.
+The default `""` equals omitting the option.
+
+- **Literal value.** An unknown name, or a codec that does not support a
+  concrete target type, is a static error.
+- **Computed value.** It is checked at the call instead: any value other than
+  `""` or the target's codec raises `RangeError` before dispatch.
 
 ### `strict-json`
 
-A `bool` that opts a JSON-codec call into [strict parsing](#strict-parsing);
-`false` explicitly selects lenient parsing, overriding a host default. A
-literal `true` is a static error unless the codec is `json`; a computed `true`
-raises `RangeError` at the call in that case. `false` has no effect on a
-`text` codec. When omitted, the host default applies; the portable default is
-[lenient recovery](#lenient-recovery).
+A `bool` that selects the parsing mode of a JSON-codec call:
+
+- **`true`** opts the call into [strict parsing](#strict-parsing). A literal
+  `true` is a static error unless the codec is `json`; a computed `true`
+  raises `RangeError` at the call in that case.
+- **`false`** explicitly selects [lenient recovery](#lenient-recovery),
+  overriding a strict setting. It has no effect on a `text` codec.
+- **Omitted**, the `std/config::strict-json` [engine
+  setting](host-environment.md#engine-settings) applies, which the host may
+  set; its portable default is lenient recovery.
 
 ### `parse-error-retries`
 
 An `int`, evaluated once per call: the number of corrective retries after
-invalid structured output ([Parse retries](#parse-retries)). When omitted, it
-reads `std/config::parse-error-retries` at the call, so an earlier write to
-that setting applies. A negative count raises `RangeError` before dispatch.
-On a `text` target it draws the `noop-parse-retries` [static warning](warnings.md), since text never fails parsing.
+invalid structured output ([Parse retries](#parse-retries)).
+
+- **Omitted**, it reads `std/config::parse-error-retries` at the call, so an
+  earlier write to that setting applies.
+- **Negative**, it raises `RangeError` before dispatch.
+- **On a `text` target** it draws the `noop-parse-retries` [static
+  warning](warnings.md), since text never fails parsing.
 
 ### `sandbox`
 
 The call's sandboxing mode, an `AgentSandbox` value
-([Types](types.md#agentsandbox)); it defaults to
-`std/agent::default-sandbox(agent)`: the agent's host-configured sandbox mode
-(`[agent]` `sandbox` in AgM) while no source above the host's base
-configuration sets `std/config::sandbox`, otherwise `std/config::sandbox`.
-A source write to `std/config::sandbox` overrides the configured mode from
-then on.
+([Types](types.md#agentsandbox)):
 
 - `Sandbox(…)` (the default) — the agent process runs wrapped by the sandbox
   runtime, which applies the resource limits the record names; `AgentClaude`
@@ -350,16 +447,20 @@ then on.
 `Native` and `Disabled` are the same and `Sandbox` keeps their own default
 permissions.
 
+When omitted, the mode is `std/agent::default-sandbox(agent)`, the first of:
+
+1. `std/config::sandbox`, from the point a program write
+   (`std/config::sandbox := …`) sets it, or when a host source above the
+   host's base configuration sets it;
+2. the agent's host-configured sandbox mode (`[agent]` `sandbox` in AgM), if
+   one is configured;
+3. `std/config::sandbox` otherwise.
+
 ### `env`
 
 The complete process environment of the agent process, an `Environ` value.
 When omitted, it is the current ambient environment — the same default `exec`
 uses.
-
-`sandbox` and `env` require an explicit agent: a free `ask` without `agent`
-runs in the [default session](#the-default-agent), so either option there is
-a static error. Pass `agent`, or use the
-receiver form.
 
 ## The prompt
 
@@ -474,7 +575,8 @@ the **strict** shape, whatever the parsing mode.
 ### Lenient recovery
 
 Lenient mode, the portable default, recovers **exactly one** JSON value from a
-possibly chatty response, then validates it strictly:
+possibly chatty response, then validates it against the schema exactly as
+strict mode does:
 
 1. If the (whitespace-stripped) response is already a single valid JSON
    value, it is used as-is.
@@ -482,8 +584,9 @@ possibly chatty response, then validates it strictly:
    content is parsed, with trivial-malformation repair if needed.
 3. Otherwise the whole response undergoes the same repair, which strips
    surrounding prose such as `Here you go: {…}`.
-4. As a last resort, a single bare scalar embedded in prose is recovered —
-   but only when exactly one such token is present.
+4. As a last resort, a single bare scalar (a number, `true`, `false`, or
+   `null`) embedded in prose is recovered — but only when exactly one such
+   token is present.
 
 Two or more top-level JSON values are ambiguous, and recovery fails. Recovery
 repairs format damage but never resolves ambiguous content: an object that
@@ -500,30 +603,40 @@ plain enum nested in a record or array takes its exact string.
 
 ### Strict parsing
 
-With `strict-json = true` (or a host default of strict), the response must be
-exactly one bare JSON value with nothing but surrounding whitespace.
+With `strict-json = true`, or a strict `std/config::strict-json` setting when
+the option is omitted, the response must be exactly one bare JSON value with
+nothing but surrounding whitespace.
 
 ## Parse retries
 
-A call with `parse-error-retries = N` makes at most `N + 1` attempts. Attempt
-1 sends the rendered prompt with its format instructions; the output is then
-parsed and validated, and each failure triggers a corrective retry until the
-attempts run out. Success returns the typed value; exhaustion raises
-**`AgentParseError`** — with `N = 0`, directly on the first failure.
+A call with `parse-error-retries = N` makes at most `N + 1` attempts:
 
-Every attempt of a call shares the call's session. When that session
-continues a conversation — the default session, every explicit session, and
-every explicit-agent ask except through an `AgentCommand` without
-`%{SESSION_ID}` — a retry is a short follow-up containing only a
-category-based validation summary and a reminder to return valid JSON. When
-it cannot continue, each retry resends the complete prompt: the original
-prompt, its format instructions, the failed response, the validation summary,
-and the reminder. The summary never contains response-derived paths, keys, or
-values.
+1. Attempt 1 sends the rendered prompt with its format instructions.
+2. The output is parsed and validated. Success returns the typed value.
+3. Each failure triggers a corrective retry until the attempts run out.
+   Exhaustion raises **`AgentParseError`** — with `N = 0`, directly on the
+   first failure.
 
-A call that can never retry — `N = 0`, or a `text` or `unit` target — sends
-exactly one prompt. Transport failures are retried only on server overload.
-An `exec` retry instead reruns the command ([Retries](shell-execution.md#retries)).
+Every attempt of a call shares the call's session. What a retry sends depends
+on whether that session **continues a conversation**, that is, whether the
+agent still has the earlier prompts and replies:
+
+| The call's session | A retry sends |
+| ------------------ | ------------- |
+| continues a conversation: the default session, every explicit session, and every explicit-agent ask except through an `AgentCommand` without `%{SESSION_ID}` | a short follow-up containing only a category-based validation summary and a reminder to return valid JSON |
+| cannot continue: an explicit-agent ask through an `AgentCommand` without `%{SESSION_ID}` | the complete prompt again: the original prompt, its format instructions, the failed response, the validation summary, and the reminder |
+
+`%{SESSION_ID}` is the placeholder through which an `AgentCommand` command
+resumes its own transcript ([Session
+runners](../../commands/agl.md#session-runners)). The validation summary never
+contains response-derived paths, keys, or values.
+
+- **Single-prompt calls.** A call that can never retry — `N = 0`, or a `text`
+  or `unit` target — sends exactly one prompt.
+- **Transport failures** are not parse failures: `parse-error-retries` never
+  retries them, and the host resends a prompt only on server overload.
+- **`exec`.** An `exec` retry instead reruns the command
+  ([Retries](shell-execution.md#retries)).
 
 ## Transport and session failures
 
@@ -531,12 +644,15 @@ An `exec` retry instead reruns the command ([Retries](shell-execution.md#retries
   preparation failure, nonzero exit (of a `chat` too), idle timeout, output
   that is not valid UTF-8, or a failed RPC prompt. Its message includes the error the agent
   reported, or else the captured stderr tail, when available.
-- **`SessionError`** — a session lifecycle or capability failure: opening or
-  using a closed session, sandbox preparation at open, an unsupported
-  operation or transport, or a failed `chat` hand-over, `compact`, `fork`,
-  `reset`, `set-name`, or `stats`.
+- **`SessionError`** — a session lifecycle or capability failure: a session
+  that cannot be opened (including sandbox preparation at open), use of a
+  closed session, an unsupported operation or transport, or a failed `chat`
+  hand-over, `compact`, `fork`, `reset`, `set-name`, or `stats`.
 - **`AgentParseError`** — output arrived but could not meet the structured
   contract.
+- **`RangeError`** — a negative `parse-error-retries`, or a computed `format`
+  or `strict-json` that conflicts with the target, raised before dispatch
+  ([Named parameters](#named-parameters)).
 
 See the [exception catalog](exceptions.md#built-in-exception-catalog) for
 their fields, and [Host environment](host-environment.md#agents) for what the
@@ -560,14 +676,18 @@ ask-request[T]{Decodable[T]}(
 ) -> AgentRequest
 ```
 
-`agent` is captured in the request; `reviewer.ask-request(...)` captures its
-receiver instead. The type argument and parse options select the output
-contract exactly as for `ask`, but the target comes from the type argument
-alone — the expected type here is the request record — and defaults to
-`text`. `sandbox` is recorded unchanged and is accepted without an explicit
-`agent`, since nothing is dispatched. There is no `env` parameter, and the
-request carries no environment, so printing or inspecting it never leaks
-secrets. The builder never dispatches, retries, or parses.
+The builder never dispatches, retries, or parses. It differs from `ask` in
+these ways:
+
+- **Agent.** `agent` is captured in the request; `reviewer.ask-request(...)`
+  captures its receiver instead.
+- **Target.** The type argument and parse options select the output contract
+  exactly as for `ask`, but the target comes from the type argument alone —
+  the expected type here is the request record — and defaults to `text`.
+- **`sandbox`** is recorded unchanged and is accepted without an explicit
+  `agent`, since nothing is dispatched.
+- **No `env`.** There is no `env` parameter, and the request carries no
+  environment, so printing or inspecting it never leaks secrets.
 
 ```agl
 record Summary

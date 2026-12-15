@@ -6,11 +6,31 @@ The collected surface grammar. Names, numbers, templates, and layout rules
 are specified in [Lexical structure](lexical-structure.md); the semantics of
 each form, in the chapter linked from its section.
 
-Notation: `::=` defines a production; `|` separates alternatives; `?`, `*`,
-`+` mark optional and repeated elements, and `[ … ]` an optional group; quoted
-strings are literal source text. `NEWLINE`, `INDENT`, and `DEDENT` are
-**source-layout notation**: they describe a line break and indentation
-change, not text written in source.
+Each section gives the productions for one family of forms, then the
+restrictions the productions do not express. A `(* … *)` comment marks such a
+restriction inline.
+
+## Notation
+
+| Notation | Meaning |
+| -------- | ------- |
+| `x ::= …` | defines the production `x` |
+| `a \| b` | alternatives |
+| `a?`, `[ a ]` | optional |
+| `a*`, `a+` | repeated zero or more times, one or more times |
+| `( … )` | grouping |
+| `"let"` | literal source text |
+| `(* … *)` | comment |
+
+The upper-case names are tokens, not productions:
+
+| Token | Meaning |
+| ----- | ------- |
+| `NAME`, `OP_NAME` | the two classes of [identifier](lexical-structure.md#identifiers) |
+| `INT`, `DECIMAL` | [number](lexical-structure.md#numbers) literals |
+| `STRING` | a quoted [template](#templates) without holes |
+| `NEWLINE`, `INDENT`, `DEDENT` | **source-layout notation**: a line break and an indentation change, not text written in source ([Layout](lexical-structure.md#layout-indentation-newlines-continuation)) |
+| `EOF` | the end of the source |
 
 ## Programs and blocks
 
@@ -39,8 +59,16 @@ static_decl ::= record_def | enum_def | exception_def | type_alias | trait_def
 builtin_modifier ::= "builtin" NEWLINE?
 ```
 
-Block values, binders in final position, and discarded values:
+A `program` is a module: a sequence of items separated by newlines or `;`.
+A `block` is the same sequence inside a body, without scope regions; it is
+never empty. Block values, binders in final position, and discarded values:
 [Program structure](program-structure.md#blocks).
+
+`builtin` is a **declaration modifier**: it sits on the same line as the
+declaration it adorns (`builtin enum …`) or on the line directly above it.
+It prefixes a `record`, `enum`, `exception`, `trait`, or `type` alias.
+`builtin def` and `builtin var` are body-less declarations. The `extern`
+of an `extern def` and the `program` of a `program def` place the same way.
 
 ### Scope regions
 
@@ -55,61 +83,18 @@ scope_path   ::= NAME ("::" NAME)*
 scope_item   ::= inner_attribute | scope_region | header_decl | static_decl | let_decl | var_decl
 ```
 
-The closer repeats the header's path: `scope A::B` closes with `end A::B`. The
-items either share the header's layout level or sit in an indented block
-beneath it; the closer stands at the header's own level either way. Regions
-appear only as module-root items or as items of another region, and a
-multi-segment header is equivalent to nested single-segment regions. `scope`
-and `end` are soft keywords ([Keywords](lexical-structure.md#soft-keywords)).
+- **Closer.** The closer repeats the header's path: `scope A::B` closes with
+  `end A::B`.
+- **Layout.** The items either share the header's layout level or sit in an
+  indented block beneath it; the closer stands at the header's own level
+  either way.
+- **Nesting.** Regions appear only as module-root items or as items of
+  another region, and a multi-segment header is equivalent to nested
+  single-segment regions.
+- **Keywords.** `scope` and `end` are soft keywords
+  ([Keywords](lexical-structure.md#soft-keywords)).
+
 Semantics: [Named scopes](scopes.md).
-
-`builtin` is a **declaration modifier**: it sits on the same line as the
-declaration it adorns (`builtin enum …`) or on the line directly above it.
-It prefixes a `record`, `enum`, `exception`, `trait`, or `type` alias.
-`builtin def` and `builtin var` are body-less declarations. The `extern`
-of an `extern def` and the `program` of a `program def` place the same way.
-
-## Import and export declarations
-
-```ebnf
-import_decl ::= "import" module_path ["/*"]
-                ("as" NAME | "::" tail)? [hiding_clause]
-use_decl    ::= "use" use_target ("::" use_tail | "as" NAME) [hiding_clause]
-export_decl ::= "export" module_path ["/*"] ["::" braces] [hiding_clause]
-
-tail          ::= "*" | braces | path_atom ["as" ref_name]
-use_tail      ::= "*" | braces | (NAME "::")* ref_name ["as" ref_name]
-braces        ::= "{" brace_item ("," brace_item)* ","? "}"
-brace_item    ::= path_atom ["as" ref_name]
-use_target    ::= "/" qualifier_path | "::" scope_path | qualifier_path
-module_path   ::= NAME ("/" NAME)*    (* byte-adjacent, as is a trailing "/*" *)
-qualifier_path ::= NAME ("/" NAME)* ("::" NAME)*
-ref_name      ::= name
-hiding_clause ::= "hiding" path_atom ("," path_atom)*
-path_atom     ::= (NAME "::")* name
-```
-
-An import alias and a tail are exclusive. Braces cannot be empty or nested,
-and cannot be combined with `hiding`. `hiding` follows a plain import, an
-import glob, a module wildcard import, or a use glob. A scope or module alias
-is a `NAME`; a selected member and a rename may be operator names
-(`use S::<+>`, `use S::x as <+>`). Semantics: [Modules](modules.md).
-
-<!-- agl-check: fragment -->
-```agl
-import foo/bar
-import foo/bar as A
-import foo/bar::{x, y}
-import foo/bar::x as X
-import foo/bar::* hiding internal
-import foo/*::*
-import foo/bar/* as A
-export foo/bar::{x as X, y}
-export foo/bar/* hiding internal
-use Point::{distance as d}
-use Point::<+>
-use ::Scope::*
-```
 
 ### Suites (indented blocks)
 
@@ -143,24 +128,32 @@ inline_assign ::= assign_target ":=" or_expr
 
 A marked body allows any marked item in final position, including a `let` or
 `var` binder. A body's last item may not be a form that could consume the
-body's own terminator. Nothing consumes `)`. A loop's `until`/`done` occurs
-exactly once per loop, so even a nested loop in final position is unambiguous
-— `do … until p until q` binds the inner `until` innermost-first. `catch` is a
-repeatable clause, so a `try` body's final item excludes a nested `try`, which
-would take every following `catch` or `finally`, and a lambda, whose
-unmarked body extends rightwards; a record update is excluded there too. Each
-stays legal earlier in the sequence, and in final position once parenthesized
-—
-`try (fn(x: int) -> int => x) catch _ => …`.
+body's own terminator:
 
-An inline `def` body is exactly one expression; its enclosing block separator
-— a newline or `;` — ends the body and starts the next block item. A `=>` body
-ends at nothing at all — a following `|`, `else`, `catch`, or `finally` could
-belong either to the body or to the enclosing branch list — so it holds a single
-`closed_item`: no `;`, no binder, and none of the right-extending forms
-(`if`, `case`, `try`, a loop, a lambda) whose own branch lists or body would
-swallow the enclosing form's continuation. To write a multi-item body after
-`=>`, parenthesize it or use the suite form:
+- **`( … )`.** Nothing consumes `)`.
+- **Loop.** A loop's `until`/`done` occurs exactly once per loop, so even a
+  nested loop in final position is unambiguous — `do … until p until q` binds
+  the inner `until` innermost-first.
+- **`try`.** `catch` is a repeatable clause, so a `try` body's final item
+  excludes a nested `try`, which would take every following `catch` or
+  `finally`, and a lambda, whose unmarked body extends rightwards; a record
+  update is excluded there too. Each stays legal earlier in the sequence, and
+  in final position once parenthesized —
+  `try (fn(x: int) -> int => x) catch _ => …`.
+
+The two unmarked bodies hold a single item:
+
+- **`def`.** An inline `def` body is exactly one expression; its enclosing
+  block separator — a newline or `;` — ends the body and starts the next block
+  item.
+- **`=>`.** A `=>` body ends at nothing at all — a following `|`, `else`,
+  `catch`, or `finally` could belong either to the body or to the enclosing
+  branch list — so it holds a single `closed_item`: no `;`, no binder, and
+  none of the right-extending forms (`if`, `case`, `try`, a loop, a lambda)
+  whose own branch lists or body would swallow the enclosing form's
+  continuation.
+
+To write a multi-item body after `=>`, parenthesize it or use the suite form:
 
 ```agl
 def show(k: int) -> unit =
@@ -175,6 +168,53 @@ def show(k: int) -> unit =
 Parentheses directly after a callee are that call's argument list, so a
 parenthesized block passed as an argument carries its own parentheses:
 `print((let x = 4; x * 2))`.
+
+## Import and export declarations
+
+```ebnf
+import_decl ::= "import" module_path ["/*"]
+                ("as" NAME | "::" tail)? [hiding_clause]
+use_decl    ::= "use" use_target ("::" use_tail | "as" NAME) [hiding_clause]
+export_decl ::= "export" module_path ["/*"] ["::" braces] [hiding_clause]
+
+tail          ::= "*" | braces | path_atom ["as" ref_name]
+use_tail      ::= "*" | braces | (NAME "::")* ref_name ["as" ref_name]
+braces        ::= "{" brace_item ("," brace_item)* ","? "}"
+brace_item    ::= path_atom ["as" ref_name]
+use_target    ::= "/" qualifier_path | "::" scope_path | qualifier_path
+module_path   ::= NAME ("/" NAME)*    (* byte-adjacent, as is a trailing "/*" *)
+qualifier_path ::= NAME ("/" NAME)* ("::" NAME)*
+ref_name      ::= name
+hiding_clause ::= "hiding" path_atom ("," path_atom)*
+path_atom     ::= (NAME "::")* name
+```
+
+- **Alias or tail.** An import alias and a tail are exclusive.
+- **Braces** cannot be empty or nested, and cannot be combined with `hiding`.
+- **`hiding`** follows a plain or aliased import, an import glob, a module
+  wildcard import, a use glob, or an export without braces.
+- **Names.** A scope or module alias is a `NAME`; a selected member and a
+  rename may be operator names (`use S::<+>`, `use S::x as <+>`).
+- **Adjacency.** A `module_path` and a `qualifier_path` are byte-adjacent
+  throughout ([Qualifier chains](lexical-structure.md#qualifier-chains)).
+
+Semantics: [Modules](modules.md).
+
+<!-- agl-check: fragment -->
+```agl
+import foo/bar
+import foo/bar as A
+import foo/bar::{x, y}
+import foo/bar::x as X
+import foo/bar::* hiding internal
+import foo/*::*
+import foo/bar/* as A
+export foo/bar::{x as X, y}
+export foo/bar/* hiding internal
+use Point::{distance as d}
+use Point::<+>
+use ::Scope::*
+```
 
 ## Attributes
 
@@ -234,7 +274,7 @@ trait_def        ::= attributes? builtin_modifier? "trait" decl_head type_params
 trait_app        ::= type_expr
 trait_body       ::= NEWLINE INDENT trait_member (NEWLINE trait_member)* NEWLINE? DEDENT
 trait_member     ::= attributes? "def" name type_params? constraint_block?
-                    "(" param_list? ")" "->" type_expr ("=" func_body | suite_expr)?
+                    "(" param_list? ")" "->" type_expr ("=" func_body | suite)?
 
 instance_decl    ::= attributes? "instance" instance_head instance_body?
 instance_head    ::= type_params constraint_block? trait_app           (* unnamed *)
@@ -242,24 +282,29 @@ instance_head    ::= type_params constraint_block? trait_app           (* unname
                    | name type_params? constraint_block? ":" trait_app (* named *)
 instance_body    ::= NEWLINE INDENT instance_member (NEWLINE instance_member)* NEWLINE? DEDENT
 instance_member  ::= attributes? "def" name type_params? constraint_block?
-                    "(" param_list? ")" ("->" type_expr)? ("=" func_body | suite_expr)
+                    "(" param_list? ")" ("->" type_expr)? ("=" func_body | suite)
 instance_value_def ::= attributes? "instance" "def" decl_head type_params? constraint_block?
-                    ":" trait_app ("=" func_body | suite_expr)
+                    ":" trait_app ("=" func_body | suite)
 
 type_params      ::= "[" name ("," name)* "]"
 ```
 
-A `record` or `exception` without a body declares no fields of its own,
-exactly like an empty `()` field list; `=` always requires a body. A field's
-`=` default is a constant expression. `var` marks a mutable field of a record
-or enum-member record, never of an exception. Attribute layout on enum
-members: [Lexical structure](lexical-structure.md#attributes).
+- **Bodies.** A `record` or `exception` without a body declares no fields of
+  its own, exactly like an empty `()` field list; `=` always requires a body.
+- **Fields.** A field's `=` default is a constant expression. `var` marks a
+  mutable field of a record or enum-member record, never of an exception.
+- **Enum members.** An enum member written as a bare `name` declares a record
+  in the enum's scope; a qualified member references an existing record and
+  has no field list: `Entry(x: int)` declares `Enum::Entry`, while `::Entry`
+  references the current module's `Entry`. Attribute layout on enum members:
+  [Lexical structure](lexical-structure.md#attributes).
+- **Traits and instances.** A trait's type-parameter list is mandatory. A
+  trait member's result type is mandatory and its body optional; an instance
+  member's body is mandatory and its result type optional.
 
-An enum member written as a bare `name` declares a record in the enum's scope;
-a qualified member references an existing record and has no field list:
-`Entry(x: int)` declares `Enum::Entry`, while `::Entry` references the current
-module's `Entry`. Semantics: [Record types](types.md#record-types),
-[Enum types](types.md#enum-types), [Generics](generics.md).
+Semantics: [Record types](types.md#record-types),
+[Enum types](types.md#enum-types), [Traits](traits.md),
+[Generics](generics.md).
 
 ## Type expressions
 
@@ -278,14 +323,16 @@ qualifier_segment ::= ["/"] NAME ("/" NAME)* "::"
                     | NAME "[" type_expr ("," type_expr)* "]" "::"
 ```
 
-The built-in types `unit`, `text`, `json`, `bool`, `int`, `decimal`,
-`array[T]`, and `dict[K, V]` are names in type position. `->` is
-right-associative, and there are no parenthesized type groups: `(A) -> B`
-is a one-parameter function type. A qualifier chain is byte-adjacent through
-each `::`, and an applied segment's `[` is byte-adjacent to its name
-(`Option[int]::Some`); an ordinary applied type may be spaced
-(`Option [int]`). See [Qualifier chains](lexical-structure.md#qualifier-chains)
-and [Types](types.md).
+- **Built-in types.** `unit`, `text`, `json`, `bool`, `int`, `decimal`,
+  `array[T]`, and `dict[K, V]` are names in type position.
+- **Function types.** `->` is right-associative, and there are no
+  parenthesized type groups: `(A) -> B` is a one-parameter function type.
+- **Adjacency.** A qualifier chain is byte-adjacent through each `::`, and an
+  applied segment's `[` is byte-adjacent to its name (`Option[int]::Some`); an
+  ordinary applied type may be spaced (`Option [int]`).
+
+See [Qualifier chains](lexical-structure.md#qualifier-chains) and
+[Types](types.md).
 
 ## Function declarations
 
@@ -310,16 +357,24 @@ param_list       ::= param ("," param)* ","?
 param            ::= attributes? field_name [":" type_expr] ("=" or_expr)?
 ```
 
-Only `self` as a method's first parameter may omit its annotation; every other
-`def` parameter is annotated. The return type is optional for `def` and
-required for the body-less `builtin def` and `extern def`. Before a suite
-body, the `=` is optional. `_` is a type parameter only in a built-in method's
-receiver (`array[_]::name`), where the method leaves it unnamed. A constraint block follows the type parameters, or
-the method name when the declaration has none of its own
-(`array[E]::name{Eq[E]}`). A constraint entry is an optionally qualified and applied type name that
-scope resolves to a trait, builtin or user, over type expressions of the
-declaration's type parameters; only an entry of a user trait may be named. A `builtin trait` has no `trait_body`; a member's annotations are required except on `self`. Semantics: [Functions](functions.md),
-[Methods](functions.md#methods),
+- **Parameter annotations.** Only `self` as a method's first parameter may
+  omit its annotation; every other `def` parameter is annotated.
+- **Return type.** The return type is optional for `def` and required for the
+  body-less `builtin def` and `extern def`.
+- **Body.** Before a suite body, the `=` is optional.
+- **Receiver.** `_` is a type parameter only in a built-in method's receiver
+  (`array[_]::name`), where the method leaves it unnamed.
+- **Constraint block.** A constraint block follows the type parameters, or
+  the method name when the declaration has none of its own
+  (`array[E]::name{Eq[E]}`). A constraint entry is an optionally qualified and
+  applied type name that scope resolves to a trait, builtin or user, over type
+  expressions of the declaration's type parameters; only an entry of a user
+  trait may be named.
+- **Traits.** A `builtin trait` has no `trait_body`; a
+  [trait member's](#type-declarations) annotations are required except on
+  `self`.
+
+Semantics: [Functions](functions.md), [Methods](functions.md#methods),
 [Constraint blocks](generics.md#constraint-blocks), [Python FFI](ffi.md).
 
 ## Infix declarations
@@ -351,12 +406,17 @@ assign_target   ::= qualifier_chain? name
                   | postfix "." field_name
 ```
 
-A binder names exactly one `decl_head`; there are no destructuring binders.
-An initializer is one expression or a
-[suite](bindings-and-scope.md#suite-initializers). A `builtin var` has a mandatory type and an optional constant initializer. An
-indexing `[` in an assignment target is adjacent to the expression before it:
-`xs[0] := …` assigns an element, while `xs [0]` is no target. Semantics:
-[Bindings and scope](bindings-and-scope.md).
+- **Binders.** A binder names exactly one `decl_head`; there are no
+  destructuring binders.
+- **Initializers.** An initializer is one expression or a
+  [suite](bindings-and-scope.md#suite-initializers).
+- **`builtin var`.** A `builtin var` has a mandatory type and an optional
+  constant initializer.
+- **Assignment targets.** An indexing `[` in an assignment target is adjacent
+  to the expression before it: `xs[0] := …` assigns an element, while
+  `xs [0]` is no target.
+
+Semantics: [Bindings and scope](bindings-and-scope.md).
 
 ## Loops
 
@@ -370,10 +430,13 @@ loop_bound   ::= "[" or_expr "]"
 loop_end     ::= "until" or_expr | "done"
 ```
 
-At most one `for` and one `while` clause, in that order. Only the suite form
-may omit its terminator. The `[` after `do` always opens the bound, whatever
-its spacing, so a bound never conflicts with an array literal; the bound is
-any `int` expression (`do[n + 1]`). Semantics: [Control flow](control-flow.md).
+- **Clauses.** At most one `for` and one `while` clause, in that order.
+- **Terminator.** Only the suite form may omit its terminator.
+- **Bound.** The `[` after `do` always opens the bound, whatever its spacing,
+  so a bound never conflicts with an array literal; the bound is any `int`
+  expression (`do[n + 1]`).
+
+Semantics: [Control flow](control-flow.md).
 
 ## `if`
 
@@ -416,13 +479,15 @@ catch_pattern   ::= name ("as" name)?
 finally_clause  ::= "finally" "=>" branch_body
 ```
 
-An inline try body is a full `;` sequence. Its final item, and a final
-binder's initializer, may be an `if`, `case`, or loop, but not a nested `try`,
-a lambda, or a record update unless parenthesized (see
-[Inline bodies](#inline-bodies)). A `catch_pattern` name is an exception type
-or `_`. A `try` has at least one `catch` or a `finally`; a `finally`
-comes after every `catch`, and at most one is allowed. Semantics:
-[Exceptions](exceptions.md#try-catch-finally).
+- **Body.** An inline try body is a full `;` sequence. Its final item, and a
+  final binder's initializer, may be an `if`, `case`, or loop, but not a
+  nested `try`, a lambda, or a record update unless parenthesized (see
+  [Inline bodies](#inline-bodies)).
+- **Clauses.** A `try` has at least one `catch` or a `finally`; a `finally`
+  comes after every `catch`, and at most one is allowed.
+- **Catch pattern.** A `catch_pattern` name is an exception type or `_`.
+
+Semantics: [Exceptions](exceptions.md#try-catch-finally).
 
 ## Patterns
 
@@ -482,7 +547,7 @@ postfix_suffix ::= "." field_name                     (* member selection *)
                  | "[" expr "]"                       (* indexing; adjacent bracket only *)
                  | "::" "[" type_expr ("," type_expr)* "]"   (* explicit type arguments *)
                  | "::" "{" evidence_entry ("," evidence_entry)* ","? "}"   (* explicit evidence *)
-evidence_entry   ::= "_" | arg_expr
+evidence_entry   ::= "_" | element_expr
 leading_dot_expr ::= "." field_name postfix_suffix*
 
 atom           ::= INT | DECIMAL | "true" | "false" | "null"
@@ -505,24 +570,26 @@ raise_expr     ::= "raise" or_expr?
 return_expr    ::= "return" or_expr?
 ```
 
-An operator chain is flat in the grammar and grouped by
-[operator precedence](lexical-structure.md#operator-precedence): each binary
-operator at its priority and associativity, and each `not` as a prefix whose
-operand extends over the following operators of priority 25 or higher (`not a
-== b` is `not (a == b)`; `not a and b` is `(not a) and b`). Comparisons do not
-chain. `is` takes a constructor name, so it does not chain either.
-
-A leading-dot expression is a unary function whose omitted receiver is the
-start of its postfix chain: `.trim().size()` behaves like
-`fn(receiver: text) => receiver.trim().size()`
-([Methods](functions.md#methods)). The `::[…]` suffix gives a generic callee
-explicit type arguments (`id::[int](5)`), and the `::{…}` suffix, which follows them,
-gives it explicit [evidence](generics.md#explicit-evidence)
-(`show::{shower}(5)`, `f::[int]::{shower}`); a member selected through its owning
-generic type writes them on the type segment instead
-(`Option[int]::Some(value = 1)`) — see [Generics](generics.md). A
-`"." field_name` suffix is always member selection; constructor qualification
-uses `::`. A `return` followed by a newline is a bare `return`.
+- **Operator chains.** An operator chain is flat in the grammar and grouped
+  by [operator precedence](lexical-structure.md#operator-precedence): each
+  binary operator at its priority and associativity, and each `not` as a
+  prefix whose operand extends over the following operators of priority 25 or
+  higher (`not a == b` is `not (a == b)`; `not a and b` is `(not a) and b`).
+  Comparisons do not chain. `is` takes a constructor name, so it does not
+  chain either.
+- **Leading dot.** A leading-dot expression is a unary function whose omitted
+  receiver is the start of its postfix chain: `.trim().size()` behaves like
+  `fn(receiver: text) => receiver.trim().size()`
+  ([Methods](functions.md#methods)).
+- **Type arguments and evidence.** The `::[…]` suffix gives a generic callee
+  explicit type arguments (`id::[int](5)`), and the `::{…}` suffix, which
+  follows them, gives it explicit [evidence](generics.md#explicit-evidence)
+  (`show::{shower}(5)`, `f::[int]::{shower}`); a member selected through its
+  owning generic type writes them on the type segment instead
+  (`Option[int]::Some(value = 1)`) — see [Generics](generics.md).
+- **Member selection.** A `"." field_name` suffix is always member selection;
+  constructor qualification uses `::`.
+- **Bare `return`.** A `return` followed by a newline is a bare `return`.
 
 ## Lambda expressions
 
@@ -577,6 +644,8 @@ template      ::= '"' (text_fragment | interpolation | env_hole)* '"'
 interpolation ::= ("%{" | "%!{") expr "}"         (* single line *)
 env_hole      ::= "%${" NAME "}" | "%!${" NAME "}"
 ```
+
+`text_fragment` and `verbatim_text` are runs of literal text, not productions.
 
 Escapes and triple-quoted dedent are lexical
 ([Strings and templates](lexical-structure.md#strings-and-templates)), as is a

@@ -3,9 +3,33 @@
 [← Index](index.md)
 
 AgL has two value binders (`let` and `var`), destructive assignment (`:=`), and
-function declarations (`def`). There is no bare assignment: `x = e` as an item
-is a syntax error — use `let`/`var` to bind, `:=` to reassign, or `==` to
-compare.
+function declarations (`def`):
+
+| Form | Effect | Allowed |
+| --- | --- | --- |
+| [`let x = e`](#let-immutable-binding) | binds a new immutable name | in any block, at a module root, in a [named scope region](scopes.md) |
+| [`var x = e`](#var-mutable-binding) | binds a new mutable name | as `let` |
+| [`x := e`](#destructive-assignment) | updates an existing `var`, container element, or `var` field; never binds | in any block |
+| [`def f(…) = e`](#def-function-declarations) | declares a function, an immutable binding | at a module root and in a named scope region |
+
+```agl
+def double(n: int) -> int = n * 2
+
+program def main() -> unit =
+  let base = 3           # immutable
+  var total = 0          # mutable
+  total := double base   # reassign
+  print total            # 6
+```
+
+There is no bare assignment: `x = e` as an item is a syntax error — use
+`let`/`var` to bind, `:=` to reassign, or `==` to compare.
+
+How a name is looked up — the order of scopes, imports, and `use` declarations
+— is described in [Names and visibility](scopes.md#names-and-visibility); this
+page covers the binders themselves, [namespaces and
+constructors](#names-namespaces-and-constructors), and [lexical
+scoping](#lexical-scoping).
 
 ## `let` — immutable binding
 
@@ -13,19 +37,6 @@ compare.
 let_decl   ::= attributes? "let" decl_head (":" type_expr)? "=" init_value
 init_value ::= expr | suite
 ```
-
-`let` binds exactly **one** name; there are no destructuring binders — use
-`case` to match or destructure a value. The initializer is evaluated and
-checked against the annotation, if any, before the name becomes visible. The
-annotation also declares the binding's type; without one, the type is inferred
-from the initializer, so a bottom initializer needs an annotation.
-
-The binding is **immutable** and scopes over the **continuation** — the
-remaining items of the block and any enclosing continuation that consumes the
-block — except at the root of a module with a static root, where every binding
-is visible throughout the module regardless of declaration order ([Names and
-visibility](scopes.md#names-and-visibility)). A final binder makes its block
-`unit`-valued ([The block's value](program-structure.md#the-blocks-value)).
 
 ```agl
 enum Review
@@ -37,16 +48,40 @@ program def main(artifact: text) -> unit =
   let count = 3                                   # inferred: int
 ```
 
-`let` freezes the *name*, never the *data*: a `let`-bound array, dict, or record
-with `var` fields can still be updated in place through the name
-([Destructive assignment](#destructive-assignment)). Use `copy` for an
-independent value ([Copying values](types.md#copying-values)).
+- **One name.** `let` binds exactly **one** name; there are no destructuring
+  binders — use `case` to match or destructure a value.
+- **Type.** An annotation declares the binding's type, and the initializer is
+  checked against it. Without one, the type is inferred from the initializer,
+  so a bottom initializer (one that never yields a value, such as a `raise`)
+  needs an annotation ([Typing of bindings](#typing-of-bindings)).
+- **Initializer first.** The initializer is evaluated and checked before the
+  name becomes visible, so `let x = x + 1` in an inner scope reads the outer
+  `x`.
+- **Immutable.** The name cannot be reassigned with `:=`. `let` freezes the
+  *name*, never the *data*: a `let`-bound array, dict, or record with `var`
+  fields can still be updated in place through the name ([Destructive
+  assignment](#destructive-assignment)). Use `copy` for an independent value
+  ([Copying values](types.md#copying-values)).
+- **Scope.** In a block, the binding scopes over its **continuation**: the
+  remaining items of the block, and any enclosing continuation that evaluates
+  after the block, such as a loop's `until` condition ([Lexical
+  scoping](#lexical-scoping)). At the root of a module with a [static
+  root](modules.md#library-modules-and-cycles) — every file-backed module —
+  and in its named scope regions, a binding is instead visible throughout the
+  module regardless of declaration order ([Names and
+  visibility](scopes.md#names-and-visibility)).
+- **Block value.** A final binder makes its block `unit`-valued ([The block's
+  value](program-structure.md#the-blocks-value)).
 
-`_` is a wildcard binder. `let _ = e` and `var _ = e` evaluate `e` and discard
-its value without introducing a readable name; they may be repeated in a scope,
-and `_` is never readable, even when an outer scope binds that spelling. An
-annotation on `_` is ignored, so the initializer is checked without an expected
-type. Use `_` to discard a non-`unit` value intentionally.
+### The `_` wildcard binder
+
+`let _ = e` and `var _ = e` evaluate `e` and discard its value. Use `_` to
+discard a non-`unit` value intentionally.
+
+- `_` introduces no name: it is never readable, even when an outer scope binds
+  that spelling, and it may be repeated in a scope.
+- An annotation on `_` is ignored, so the initializer is checked without an
+  expected type.
 
 ### REPL persistence and echo
 
@@ -58,11 +93,13 @@ fails, completed bindings and function closures stay available.
 
 At the module root, `let` and `var` accept an optional scope-path prefix on the
 binder (`let A::x = 1`, `var A::count = 0`), declaring the binding at that path
-rather than in the module root namespace. The prefix is an ordinary
-declaration path, not a module route or a type-argument-applied segment; a
-prefix naming a type alias the same module declares is an error ([Type
-aliases](types.md#type-aliases)). See [Named scopes](scopes.md#binder-paths)
-for binders inside a `scope` region.
+rather than in the module root namespace; a binder in a nested block takes no
+path. The prefix is an ordinary declaration path, not a module route or a
+type-argument-applied segment; a prefix naming a type alias the same module
+declares is an error ([Type aliases](types.md#type-aliases)). See [Named
+scopes](scopes.md#binder-paths) for binders inside a `scope` region.
+
+### Host parameters
 
 A module-root or scope-region binding may be marked `@param` to admit a
 host-supplied initial value. It is an ordinary `let` or `var` in all language
@@ -74,7 +111,8 @@ semantics; see [Host parameters](host-environment.md#host-parameters).
 var_decl ::= attributes? "var" decl_head (":" type_expr)? "=" init_value
 ```
 
-Identical to `let` except that the binding is **mutable**: it may later be
+Identical to `let` — the wildcard binder, scope paths, `@param`, and REPL
+behaviour included — except that the binding is **mutable**: it may later be
 updated with `:=`.
 
 ## `:=` — destructive assignment
@@ -86,16 +124,16 @@ assign_target ::= qualifier_chain? name
                 | postfix "." field_name
 ```
 
-A bare `name := value` (no index) rebinds the nearest visible **mutable**
-binding; it never creates a binding. The right-hand side is checked against the
-binding's declared type. The assignment has type `unit` and returns `()`. The
-qualifier is the same one a read uses, so a scoped `var`'s path
-(`A::count := 1`) is a valid target; see [Named
-scopes](scopes.md#names-and-visibility) for the scoped forms. A cross-module
-target — qualified, or bare through an import tail or `use` — must be an
-exported `var` ([Modules](modules.md#re-exports-and-visibility)) or a
-[`builtin var`](#builtin-var-host-backed-bindings); an exported `let` is not
-writable.
+`:=` updates something that already exists; it never creates a binding. The
+assignment has type `unit` and returns `()`. It has three target forms:
+
+| Target | Updates | Requirement | Run-time failure |
+| --- | --- | --- | --- |
+| `name := v` | the binding `name` | the nearest visible `name` is a `var` or a [`builtin var`](#builtin-var-host-backed-bindings) | none |
+| `c[i] := v` | an array element or an existing dict key, in place | `c` has an array or dict type; how `c` is bound does not matter | `IndexError`, `KeyError` |
+| `r.f := v` | a field of a record, in place | `f` is declared `var`; how `r` is bound does not matter | none |
+
+### Rebinding a name
 
 ```agl
 program def main() -> unit =
@@ -103,6 +141,21 @@ program def main() -> unit =
   attempts := attempts + 1   # target type: int
   print attempts
 ```
+
+A bare `name := value` (no index) rebinds the nearest visible **mutable**
+binding, reaching through enclosing scopes ([Mutation across
+scopes](#mutation-across-scopes)). The right-hand side is checked against the
+binding's declared type.
+
+- **Qualified targets.** The qualifier is the same one a read uses, so a scoped
+  `var`'s path (`A::count := 1`) is a valid target; see [Named
+  scopes](scopes.md#names-and-visibility) for the scoped forms.
+- **Cross-module targets.** A target in another module — qualified, or bare
+  through an import tail or `use` — must be an exported `var`
+  ([Modules](modules.md#re-exports-and-visibility)) or a [`builtin
+  var`](#builtin-var-host-backed-bindings); an exported `let` is not writable.
+
+### Element assignment
 
 `:=` also updates an array element or an existing dictionary key:
 
@@ -117,17 +170,21 @@ program def main() -> unit =
 The opening `[` must be adjacent to the target name or the preceding index
 (`xs[0]`); `xs [0]` is not an indexed assignment target.
 
-Arrays and dicts are mutable reference values ([Types](types.md)), so an
-indexed assignment mutates the container **in place**: every binding, field,
-closure capture, or loop cursor referencing it observes the change. The
-container may be any array- or dict-typed expression — a `let` binding, a
-parameter, a record or exception field, a call result, or a qualified read; mutating
-contents is not rebinding, so `let` does not restrict it. Array assignment uses
-the negative-index and `IndexError` rules of array access. A dictionary index
-has, or coerces to, the key type ([Indexing](expressions.md#indexing)).
-Dictionary assignment updates existing keys only — a missing key raises
-`KeyError` — and replaces only the value: the stored key keeps its originally
-inserted form even when the index is an equal but differently written value:
+- **In place.** Arrays and dicts are mutable reference values
+  ([Types](types.md)), so an indexed assignment mutates the container **in
+  place**: every binding, field, closure capture, or loop cursor referencing it
+  observes the change.
+- **Any container expression.** The container may be any array- or dict-typed
+  expression — a `let` binding, a parameter, a record or exception field, a
+  call result, or a qualified read. Mutating contents is not rebinding, so
+  `let` does not restrict it.
+- **Arrays.** Array assignment uses the negative-index and `IndexError` rules
+  of array access.
+- **Dicts.** A dictionary index has, or coerces to, the key type
+  ([Indexing](expressions.md#indexing)). Assignment updates existing keys only
+  — a missing key raises `KeyError` — and replaces only the value: the stored
+  key keeps its originally inserted form even when the index is an equal but
+  differently written value.
 
 ```agl
 program def main() -> unit =
@@ -139,12 +196,10 @@ program def main() -> unit =
   counts[2] := 1  # the int index coerces to the decimal key
 ```
 
+### Field assignment
+
 `receiver.field := value` updates a field declared `var` on a record or
-enum-member record. The receiver may be any record-typed postfix expression —
-a binding (`let` included), a field, an indexed element, a parameter, or a call
-result — and the shared value is mutated in place. Exception fields and fields
-without `var` are not assignable. An enum-typed receiver has no fields: narrow
-it with a `case` pattern or cast it to its member record first.
+enum-member record:
 
 ```agl
 record Counter
@@ -157,19 +212,32 @@ program def main() -> unit =
   print(alias.hits)   # 1
 ```
 
+- **Any receiver expression.** The receiver may be any record-typed postfix
+  expression — a binding (`let` included), a field, an indexed element, a
+  parameter, or a call result — and the shared value is mutated in place.
+- **Not assignable.** Fields without `var`, and every exception field (an
+  exception cannot declare a `var` field).
+- **Enum receivers.** An enum-typed receiver has no fields: narrow it with a
+  `case` pattern or cast it to its member record first.
+
 Indexed or field assignment can close a reference cycle; see
 [Cycles](types.md#cycles). Binding and assignment never copy; see [`copy` and
 `shallow-copy`](types.md#copying-values).
 
-Evaluation order for `target[index] := value` is left to right: the container,
-the index, `value`, then the checked store. For a nested target such as
-`m["a"]["b"] := v`, the outer container is evaluated and its `"a"` entry read
-before `"b"` and `v` are evaluated, so a `KeyError` or `IndexError` while
-reaching the target aborts before `value` runs, while `value`'s side effects
-always precede the store's own check. For `receiver.field := value`: the
-receiver, `value`, then the store.
+### Evaluation order
 
-Static rules, all checked before execution:
+- **`target[index] := value`** evaluates left to right: the container, the
+  index, `value`, then the checked store.
+- **A nested target** such as `m["a"]["b"] := v` evaluates the outer container
+  and reads its `"a"` entry before `"b"` and `v` are evaluated. A `KeyError` or
+  `IndexError` while reaching the target therefore aborts before `value` runs,
+  while `value`'s side effects always precede the store's own check.
+- **`receiver.field := value`** evaluates the receiver, `value`, then the
+  store.
+
+### Static rules
+
+All checked before execution:
 
 1. Redeclaring a name in the same scope is an error.
 2. Assigning to an undeclared name is an error.
@@ -252,11 +320,23 @@ to one another regardless of order, so they may be mutually recursive. See
 
 ## Constant expressions
 
-Several positions accept only a **constant expression**: a root `let`/`var`
-initializer in a module with a [static
-root](modules.md#library-modules-and-cycles), a `builtin var` default, an
-[attribute argument](attributes.md#constant-arguments), and a
-[`@config`](attributes.md#config) value. A constant expression is one of:
+Several positions accept only a **constant expression**, one whose value is
+fixed without running the program:
+
+- a root or scope-region `let`/`var` initializer in a module with a [static
+  root](modules.md#library-modules-and-cycles);
+- a `builtin var` default;
+- an [attribute argument](attributes.md#constant-arguments);
+- a [`@config`](attributes.md#config) value.
+
+```agl
+let retries = 3
+let labels = ["draft", "ready"]
+let banner = "up to %{retries} attempts"   # template over a constant
+let fallback: Option[int] = Some(retries)
+```
+
+A constant expression is one of:
 
 - a literal, a literal container, or a constructor application;
 - a [`resource`/`resource-dir`](expressions.md#resource-and-resource-dir) call;
@@ -266,25 +346,16 @@ root](modules.md#library-modules-and-cycles), a `builtin var` default, an
 - a reference to a constant `let` or `var` declared at the root, or in a named
   scope region, of the **same module**.
 
-The value of an [`instance def`](traits.md#instances), in every module, is a constant
-expression extended with lambdas, references to functions, and references to named
-instances, including their `::[…]` and `::{…}` applications whose evidence entries are
-themselves constant in this sense. The instance's own named context entries are
-references of this kind too. A lambda's body is evaluated only when it is called, so it
-is unrestricted. Instances are static declarations: a named instance is visible
-throughout its scope, and the instances and constants of a module are initialised in
-dependency order. An instance value that reads itself, directly or through other
-instances or constants, is a static error.
+**Not constant:** other reads, calls other than constructors and resource
+lookups, binary operators (`1 + 2`), and `%${NAME}`, `%!{…}`, and `%!${NAME}`
+holes.
 
-Other reads, calls other than constructors and resource lookups, binary
-operators, and `%${NAME}`, `%!{…}`, and `%!${NAME}` holes are not constant.
-
-A constant reference resolves by the ordinary [scope
+**References.** A constant reference resolves by the ordinary [scope
 rules](scopes.md#names-and-visibility) and may name a binding declared further
-down the file; a binding defined in terms of itself, directly or through
+down the file. A binding defined in terms of itself, directly or through
 another binding, is a static error.
 
-A binding a host can override — a [module
+**Host-overridable bindings.** A binding a host can override — a [module
 parameter](attributes.md#module-parameters) or an [engine
 setting](host-environment.md#engine-settings) — is a constant too. Reading one
 at run time yields the value the host settled on, including in a root `let` or
@@ -292,30 +363,53 @@ at run time yields the value the host settled on, including in a root `let` or
 `builtin var` default, a `@config` value, or a [record field
 default](types.md#record-types) — uses the declared initializer instead.
 
+### Instance values
+
+The value of an [`instance def`](traits.md#instances), in every module, is a
+constant expression extended with:
+
+- lambdas — a lambda's body is evaluated only when it is called, so it is
+  unrestricted;
+- references to functions;
+- references to named instances, including their `::[…]` and `::{…}`
+  applications whose evidence entries are themselves constant in this sense;
+- the instance's own named context entries.
+
+Instances are static declarations: a named instance is visible throughout its
+scope, and the instances and constants of a module are initialised in
+dependency order. An instance value that reads itself, directly or through
+other instances or constants, is a static error.
+
 ## `builtin var` — host-backed bindings
 
 ```ebnf
 builtin_var_def ::= attributes? "builtin" NEWLINE? "var" name ":" type_expr ["=" expr]
 ```
 
-A `builtin var` declares a body-less, host-backed, **mutable** binding with a
-mandatory type and an optional default, which must be a [constant
-expression](#constant-expressions) of that type. The `builtin` marker may be on
-the same line as `var` or on the line directly above it. A declaration may
-appear only at the root, or in a named scope region, of a module whose path
-identity lies under `std` — whether that module is the entry program or an
-import; elsewhere it is a static error. Its host identity is its defining
-module, scope path, and name, so equal names in different scopes or modules are
-independent.
+A `builtin var` declares a body-less, host-backed, **mutable** binding: its
+initial value comes from the host rather than from an initializer. It is a
+standard-library authoring form; a program meets it as an ordinary exported
+`var`.
 
-A host seed, when supplied, is the initial value; otherwise the declared
-default is. Reading a binding with neither raises an error. Reads and writes
-name the binding exactly as for an exported `var` (a qualifier always works; an
-import tail or `use` may contribute a bare name), and a write takes effect from
-its program point onward, like any `var` mutation. The root `std/config`
-bindings are the program's [engine settings](host-environment.md#engine-settings);
-other standard-library modules use `builtin var` for their own ambient host
-values.
+- **Form.** The type is mandatory. The default is optional and must be a
+  [constant expression](#constant-expressions) of that type. The `builtin`
+  marker may be on the same line as `var` or on the line directly above it.
+- **Placement.** A declaration may appear only at the root, or in a named scope
+  region, of a module whose path identity lies under `std` — whether that
+  module is the entry program or an import; elsewhere it is a static error.
+- **Identity.** Its host identity is its defining module, scope path, and name,
+  so equal names in different scopes or modules are independent.
+- **Initial value.** A host seed, when supplied, is the initial value;
+  otherwise the declared default is. Reading a binding with neither raises an
+  error.
+- **Reads and writes** name the binding exactly as for an exported `var` (a
+  qualifier always works; an import tail or `use` may contribute a bare name),
+  and a write takes effect from its program point onward, like any `var`
+  mutation.
+
+The root `std/config` bindings are the program's [engine
+settings](host-environment.md#engine-settings); other standard-library modules
+use `builtin var` for their own ambient host values.
 
 ## Names, namespaces, and constructors
 
@@ -325,9 +419,19 @@ determines whether it denotes a type, a value, or a constructor
 how it is declared and the position it appears in.
 
 AgL keeps **two namespaces**: a *type* namespace and a *value* namespace. A
-name may exist in both at once without collision. A `record` or `exception`
-declaration introduces a type name *and* a same-spelled value binding for its
-constructor:
+name may exist in both at once without collision.
+
+| Declaration | Type namespace | Value namespace |
+| --- | --- | --- |
+| `record`, `exception` | the type | its constructor, same spelling |
+| `enum` | the type | nothing of its own; its members are its constructors |
+| `type` alias | the alias | a constructor only when its target has one |
+| `trait` | the trait | its [trait-value](traits.md#trait-values) constructor |
+| `def`, `let`, `var` | nothing | the binding |
+| `scope` region | nothing | nothing: it only prefixes the names inside it |
+
+A `record` or `exception` declaration introduces a type name *and* a
+same-spelled value binding for its constructor:
 
 ```agl
 record Box[T]
@@ -337,13 +441,17 @@ record Box[T]
 let b: Box[int] = Box(value = 1)
 ```
 
-An enum, an alias of an enum, and an alias of a structural type have no
-constructor of their own (an enum's members are its constructors); neither
-does an alias whose target is one of its own type parameters, since a type
-parameter shadows any type of the same name (in `type G[Col] = Col`, `Col`
-is the parameter). Such a name lives only in the type namespace, at the
-module root or in a named scope, so a value of the same spelling — a builtin,
-an imported function, an enclosing declaration — stays visible beside it:
+**Type-only names.** These have no constructor of their own:
+
+- an enum (its members are its constructors) and an alias of an enum;
+- an alias of a structural type;
+- an alias whose target is one of its own type parameters, since a type
+  parameter shadows any type of the same name (in `type G[Col] = Col`, `Col`
+  is the parameter).
+
+Such a name lives only in the type namespace, at the module root or in a named
+scope, so a value of the same spelling — a builtin, an imported function, an
+enclosing declaration — stays visible beside it:
 
 ```agl
 enum render
@@ -357,19 +465,23 @@ Where no value of that spelling is visible, using the name as a value,
 qualifying a constructor with it, or calling it is a static type error,
 whether the name is declared locally or imported.
 
-A named scope region occupies neither namespace: it only prefixes the names of
-the declarations inside it. Beside an own `scope Geo`, an imported type `Geo`
-stays visible in type position, and an imported value `Geo` in value position.
+**Scope regions.** A [named scope](scopes.md) region occupies neither
+namespace: it only prefixes the names of the declarations inside it. Beside an
+own `scope Geo`, an imported type `Geo` stays visible in type position, and an
+imported value `Geo` in value position.
 
 ### Constructors in the value namespace
 
-Record constructors and injected enum-member constructors are ordinary bindings
-in the value namespace. Written directly, a constructor binds its arguments
-positional-greedy ([Constructors](expressions.md#constructors)). A constructor
-with at least one required field (no `=` default) is also an **ordinary
-function value**: it can be stored, passed, and called. Reached through a
-variable, it is called **positionally**, in field declaration order, since a
-function value has no named parameters:
+Record constructors and [injected enum-member
+constructors](scopes.md#injected-enum-members) are ordinary bindings in the
+value namespace.
+
+- **Called directly**, a constructor binds its arguments positional-greedy
+  ([Constructors](expressions.md#constructors)).
+- **As a value.** A constructor with at least one required field (no `=`
+  default) is also an **ordinary function value**: it can be stored, passed,
+  and called. Reached through a variable, it is called **positionally**, in
+  field declaration order, since a function value has no named parameters.
 
 ```agl
 record Box[T]
@@ -383,43 +495,42 @@ program def main() -> unit =
   print(apply(42, mk).value)      # passed to a higher-order function
 ```
 
-A **generic** constructor used as a value needs expression-local evidence for
-its instantiation, exactly like a generic `def` used as a value: an
-annotation, or a surrounding higher-order call's other arguments or result. A
-bare `let f = Some` is a static error.
+- **Generic constructors.** A **generic** constructor used as a value needs
+  expression-local evidence for its instantiation, exactly like a generic `def`
+  used as a value: an annotation, or a surrounding higher-order call's other
+  arguments or result. A bare `let f = Some` is a static error.
+- **No required field.** A fieldless constructor reference, or one whose every
+  field has a default, constructs its value immediately instead; use
+  `fn() => Marker` where a `() -> Marker` function is required ([Fieldless and
+  all-defaulted constructor
+  references](expressions.md#fieldless-and-all-defaulted-constructor-references)).
 
-A fieldless constructor reference, or one whose every field has a default,
-constructs its value immediately instead; use `fn() => Marker` where a
-`() -> Marker` function is required ([Fieldless and all-defaulted constructor
-references](expressions.md#fieldless-and-all-defaulted-constructor-references)).
 See [Generics](generics.md) for constructor typing and inference.
 
 ### Overload sets, shadowing, and ambiguity
 
-A spelling is decided at the first [lookup
-step](scopes.md#names-and-visibility) that finds anything for it: a
-declaration of the module itself at that path wins; otherwise exactly one
-distinct declaration provided by the imports and `use` declarations there is
-selected, however many routes reach it; two or more distinct provided
-declarations are a **static scope ambiguity error**, reported at the
-reference. A spelling reached through a rename — a type alias, `import … as`,
-`use … as` — is its target, so reaching one declaration both directly and
-through a rename, or through two renames, is never an ambiguity ([Type
+This section covers what happens when one spelling could mean several
+declarations. The general rule is that of [name
+lookup](scopes.md#names-and-visibility): a spelling is decided at the first
+lookup step that finds anything for it.
+
+- A declaration of the module itself at that path wins.
+- Otherwise exactly one distinct declaration provided by the imports and `use`
+  declarations there is selected, however many routes reach it.
+- Two or more distinct provided declarations are a **static scope ambiguity
+  error**, reported at the reference.
+
+A spelling reached through a rename — a type alias, `import … as`, `use … as`
+— is its target, so reaching one declaration both directly and through a
+rename, or through two renames, is never an ambiguity ([Type
 aliases](types.md#type-aliases) covers aliases of applied types).
 
-Several visible constructors may share an unqualified member name. In ordinary
-value position, a bare reference must resolve to exactly one constructor
-candidate at the deciding lookup step — two of the module's own, or two
-contributed ones when the module declares none, are a **static scope ambiguity
-error**. This holds even when an expected enum type contains one of the
-candidates: scope resolves the name before that type checks the expression.
-**Qualify** the reference: an inline member with its owning enum
-(`Holder::Tagged`), a record with its own name (`Saved::Saved`). Enum-member patterns and `is` tests differ:
-their scrutinee's static enum type selects among the bare candidates. A
-module-qualified member spelling (`mylib::Tagged`, `::Tagged`) selects the same
-member in every position, unless a same-named declaration claims its value
-spelling as described below
-([Modules](modules.md#module-qualified-enum-members)).
+The rest of the section applies this rule to constructors, whose bare names
+are the ones most often shared.
+
+#### Constructors sharing a name
+
+Several visible constructors may share an unqualified member name:
 
 ```agl
 enum Holder[T]
@@ -432,18 +543,53 @@ enum Other
 let h: Holder[int] = Holder::Tagged(by = 7)   # bare 'Tagged' is ambiguous here
 ```
 
-A declaration of the module itself claims the spelling over any member an
-import injects, and a member of an enum the module declares claims it over an
-imported declaration. Otherwise an enum member's bare spelling, an injected
-convenience, yields at a lookup step to a record or exception constructor of
-that very name that an import or `use` declaration reaches at that step,
-whichever module declares each and whichever contributions reach them; the
-member stays reachable qualified. Where `a` declares `enum Color = Red | Green`
-and `b` declares `record Red`, after `import a`, `import b`, `use a::Color`,
-and `use b::Red`, bare `Red` is `b`'s record and `Color::Red` the member.
-Yielding applies in value position only: an enum-member pattern or `is` test
-selects among the bare candidates by its scrutinee's type
-([Constructor patterns](pattern-matching.md#constructor-patterns)).
+- **Value position.** A bare reference must resolve to exactly one constructor
+  candidate at the deciding lookup step — two of the module's own, or two
+  contributed ones when the module declares none, are a **static scope
+  ambiguity error**. This holds even when an expected enum type contains one of
+  the candidates: scope resolves the name before that type checks the
+  expression.
+- **Repair.** **Qualify** the reference: an inline member with its owning enum
+  (`Holder::Tagged`), a record with its own name (`Saved::Saved`).
+- **Patterns and `is` tests** differ: their scrutinee's static enum type
+  selects among the bare candidates ([Constructor
+  patterns](pattern-matching.md#constructor-patterns)).
+- **Module-qualified spellings.** A module-qualified member spelling
+  (`mylib::Tagged`, `::Tagged`) selects the same member in every position,
+  unless a same-named declaration claims its value spelling as described below
+  ([Modules](modules.md#module-qualified-enum-members)).
+
+#### Precedence between a member and another declaration
+
+An enum member's bare spelling is an injected convenience
+([Injected enum members](scopes.md#injected-enum-members)), so it gives way to
+a declaration that owns the name. At one lookup step, a bare name in value
+position selects the first of:
+
+1. a declaration of the module itself at that path — it claims the spelling
+   over any injected member;
+2. a member of an enum the module declares — it claims the spelling over an
+   imported declaration;
+3. a record or exception constructor of that name that an import or `use`
+   declaration reaches at that step, whichever module declares it and
+   whichever contributions reach it;
+4. a member of an imported enum.
+
+A member that yields stays reachable qualified. Where `a` declares
+`enum Color = Red | Green` and `b` declares `record Red`, after `import a`,
+`import b`, `use a::Color`, and `use b::Red`, bare `Red` is `b`'s record and
+`Color::Red` the member.
+
+Two limits apply:
+
+- **Only constructors outrank an imported member.** An imported enum member
+  and an imported declaration of another kind, such as a function of that
+  name, are two distinct provided declarations: the bare name is ambiguous.
+- **Value position only.** An enum-member pattern or `is` test selects among
+  the bare candidates by its scrutinee's type ([Constructor
+  patterns](pattern-matching.md#constructor-patterns)).
+
+#### Shadowing by a nearer binding
 
 A **nearer ordinary binding shadows** a constructor or a set of same-named
 constructors entirely: an inner `let`, `var`, or function parameter named
@@ -453,6 +599,8 @@ shadowing.
 ```agl
 def shadow(Tagged: int) -> int = Tagged * 10   # parameter hides the constructor
 ```
+
+#### Declaring over a constructor's name
 
 Whether an ordinary declaration may claim a constructor's spelling **in that
 constructor's own scope** depends on whether the constructor stays reachable:
@@ -489,9 +637,11 @@ scope Collision
 end Collision
 ```
 
-Use [`::name`](modules.md) to reach the module's own top-level declaration past
-any shadowing: it skips every nearer binding and lookup step and reads none of
-the module's imports or uses:
+#### Reaching past a shadow with `::name`
+
+Use [`::name`](modules.md#the-current-module-anchor-name) to reach the module's
+own top-level declaration past any shadowing: it skips every nearer binding
+and lookup step and reads none of the module's imports or uses:
 
 ```agl
 enum Color
@@ -507,8 +657,15 @@ program def main() -> unit =
 
 ## Lexical scoping
 
-All binding is statically scoped. The program root is a scope, and these
-constructs each introduce a nested scope:
+All binding is statically scoped: what a name refers to is fixed by where it
+is written, never by who calls. This section covers the scopes that blocks
+introduce; the module-level order of [named scopes](scopes.md), imports, and
+`use` declarations is described in [Names and
+visibility](scopes.md#names-and-visibility), and block-local bindings are
+nearer than all of it.
+
+The program root is a scope, and these constructs each introduce a nested
+scope:
 
 1. each loop iteration (a fresh scope per iteration),
 2. each `if` branch body,
@@ -516,7 +673,8 @@ constructs each introduce a nested scope:
 4. a `try` body,
 5. each `catch` body,
 6. a `finally` body,
-7. each function call (a fresh call scope with parameters bound).
+7. each function call (a fresh call scope with parameters bound),
+8. a [suite initializer](#suite-initializers) and a parenthesized block.
 
 `let` and `var` bind in the *current* scope only; bindings never escape their
 scope. A lambda closes over its definition environment but is not

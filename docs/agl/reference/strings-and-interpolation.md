@@ -3,10 +3,17 @@
 [← Index](index.md)
 
 Every string literal in AgL is a **template**: a sequence of literal text
-fragments and [holes](#interpolation). A template evaluates to `text`. The
-quoted forms, triple-quoted dedent, and the `$` literal's payload are lexical
-([Strings and templates](lexical-structure.md#strings-and-templates)); this
-chapter specifies escapes, holes, and rendering.
+fragments and [holes](#interpolation), each hole a `%`-form whose value is
+inserted as text. A template evaluates to `text`:
+
+```agl
+program def main(name: text) -> unit =
+  print "Hello, %{name}! Your home is %${HOME}."
+```
+
+The quoted forms, triple-quoted dedent, and the `$` literal's payload are
+lexical ([Strings and templates](lexical-structure.md#strings-and-templates));
+this chapter specifies escapes, holes, and rendering.
 
 ## Interpolation
 
@@ -19,30 +26,37 @@ A template has four hole forms. Each opens with `%`:
 | `%${NAME}` | the environment variable `NAME`: `%{std/prelude::getenv("NAME")}` |
 | `%!${NAME}` | the environment variable, shell-quoted: `%!{std/prelude::getenv("NAME")}` |
 
-An expression hole holds any expression, `case` and `if` included
-(`"%{if n == 1 => "one" else => "many"}"`). Its value is converted to text by
-the [uniform rendering rules](#uniform-rendering-rules), the same in every
-position: an `ask` prompt, a `print` argument, an `exec` command, or any other
-template.
+All hole forms are the same in quoted, triple-quoted, and `$` templates.
 
-An environment hole needs no import, and a local binding named `getenv` or
-`shell-quote` does not affect any hole, since the calls are qualified through
-the prelude. It reads the environment snapshot supplied to the running
-program, and a missing variable raises the same exception as that call. `NAME`
-is an AgL identifier. These holes are available wherever the prelude is.
+**Expression holes.** An expression hole holds any expression, `case` and `if`
+included (`"%{if n == 1 => "one" else => "many"}"`). Its value is converted to
+text by the [uniform rendering rules](#uniform-rendering-rules), the same in
+every position: an `ask` prompt, a `print` argument, an `exec` command, or any
+other template.
 
-All hole forms are the same in quoted, triple-quoted, and `$` templates. A `%`
-that begins no complete opener — `%$` without a complete `{NAME}`, or `%!` not
-followed by `{` or a complete `${NAME}` — is literal text, and `${…}` is always
-literal text: `"${HOME}"` is the seven characters `${HOME}`. `\%` writes a
-literal percent sign, so `\%{`, `\%!{`, `\%${`, and `\%!${` write the openers
-literally.
+**Environment holes.** `NAME` is an AgL identifier. The hole reads the
+environment snapshot supplied to the running program, and a missing variable
+raises the same exception as the `getenv` call the hole stands for.
 
-A template whose holes are all constant is itself a [constant
-expression](bindings-and-scope.md#constant-expressions), so it may fill a
-position that runs no code — an attribute argument, a `builtin var` default, a
-root binding initializer. Environment and shell-quoted holes are calls and so
-are never constant.
+**Holes that are calls.** The environment and shell-quoted holes are calls
+qualified through the prelude, so they need no import, a local binding named
+`getenv` or `shell-quote` does not affect any hole, and they are available
+wherever the prelude is.
+
+**Literal `%` and `$`.**
+
+- A `%` that begins no complete opener — `%$` without a complete `{NAME}`, or
+  `%!` not followed by `{` or a complete `${NAME}` — is literal text.
+- `${…}` is always literal text: `"${HOME}"` is the seven characters
+  `${HOME}`.
+- `\%` writes a literal percent sign, so `\%{`, `\%!{`, `\%${`, and `\%!${`
+  write the openers literally.
+
+**Constant templates.** A template whose holes are all constant is itself a
+[constant expression](bindings-and-scope.md#constant-expressions), so it may
+fill a position that runs no code — an attribute argument, a `builtin var`
+default, a root binding initializer. Environment and shell-quoted holes are
+calls and so are never constant.
 
 ### Shell-quoted holes
 
@@ -58,8 +72,8 @@ program def main() -> unit =
   # The shell sees: ls -- 'it'\''s here'
   let listing: text = exec "ls -- %!{name}"
   # The shell sees: echo '[1, 2]' '3'
-  let count: text = exec $ echo %!{[1, 2]} %!{3}
-  print(listing ++ count)
+  let echoed: text = exec $ echo %!{[1, 2]} %!{3}
+  print(listing ++ echoed)
 ```
 
 A non-text value is rendered first and the rendering is quoted, so an array
@@ -100,7 +114,7 @@ template:
 
   ```agl
   program def main() -> unit =
-    let region: text = ask $ Deploy region is %${REGION}.
+    let plan: text = ask $ Plan the rollout to the %${REGION} region.
   ```
 
 - `$VAR`, `$(cmd)`, and every other dollar form are inert payload text.
@@ -130,36 +144,44 @@ receiver (`reviewer.ask $ …`) and with explicit type arguments
 
 ## Uniform rendering rules
 
+Every conversion of a value to text — a hole, `print`, `as text` — follows one
+set of rules, which [`render`](expressions.md#render) adjusts by its two
+parameters:
+
 | Value type | Rendered as |
 | ---------- | ----------- |
 | `text` | verbatim (no quotes); nested inside another value, a quoted AgL string literal |
 | `int`, `decimal`, `bool` | plain scalar text |
+| `unit` | `()` |
 | `json` | compact, single-line JSON |
 | `array[E]` | `[e1, e2, …]` — AgL array syntax |
 | `dict[K, V]` | `{k1: value1, k2: value2}` — AgL dict syntax, each key in value syntax: a `text` key quoted (`{"a": 1}`), any other key as it renders (`{1: "one"}`, `{Color::Red: 1}`) |
-| record | `TypeName(v1, v2, f3 = value3, …)` — AgL constructor form. Fieldless: bare `TypeName` (no parens), which round-trips as written. |
+| record | `TypeName(v1, v2, f3 = value3, …)` — AgL constructor form, for an [opaque record](types.md#opaque-records) too. Fieldless: bare `TypeName` (no parens), which round-trips as written. |
 | enum | inline member: the same constructor form, qualified `TypeName::Member(…)`; fieldless inline member: `TypeName::Member`. A referenced member keeps its record's own form. |
 | exception | `TypeName(v1, v2, f3 = value3, …)` — the same constructor form, positional fields spanning the whole `extends` chain (base fields first) |
 | function | an opaque handle ([Function types](types.md#function-types)) |
+| [trait value](traits.md#trait-values) | an opaque handle naming the trait without its type arguments, such as `<Show>` |
 
-A field renders positionally (bare value) iff it is not named-only and sits at
-or before the last positional-only field in declaration order; every other
-field renders as `name = value`. Both groups keep declaration order.
-
-Interpolation, `print`, and `as text` render structured values on a **single
-line**; `render` is multi-line unless `pretty = false`
-([`render`](expressions.md#render) defines its parameters). A nested `text`
-value, and a string inside a nested `json` value, is emitted as a quoted AgL
-string literal: full JSON escaping plus `\%` for `%`, so it cannot be misread as
-interpolation syntax and the output is AgL value syntax. A
-`json` value printed or interpolated directly is pure JSON.
-
-- `bool` renders as `true` / `false`.
-- `decimal` renders in plain fixed-point notation — never scientific
+- **Fields.** A field renders positionally (bare value) iff it is not
+  named-only and sits at or before the last positional-only field in
+  declaration order; every other field renders as `name = value`. Both groups
+  keep declaration order.
+- **Single line.** Interpolation, `print`, and `as text` render structured
+  values on a **single line**; `render` is multi-line unless `pretty = false`
+  ([`render`](expressions.md#render) defines its parameters).
+- **Top level versus nested.** A `text` value rendered directly is verbatim,
+  and a `json` value printed or interpolated directly is pure JSON. A nested
+  `text` value, and a string inside a nested `json` value, is emitted as a
+  quoted AgL string literal: full JSON escaping plus `\%` for `%`, so it
+  cannot be misread as interpolation syntax and the output is AgL value
+  syntax.
+- **`bool`** renders as `true` / `false`.
+- **`decimal`** renders in plain fixed-point notation — never scientific
   notation — with trailing zeros dropped (`1.50` → `1.5`, `1E+2` → `100`).
+- **No wrappers.** No boundary tags or other wrappers are added around
+  interpolated values.
 
-No boundary tags or other wrappers are added around interpolated values. For
-when a rendered value parses back to an equal value, see
+For when a rendered value parses back to an equal value, see
 [Value syntax](host-environment.md#value-syntax).
 
 ### Container literals in interpolation

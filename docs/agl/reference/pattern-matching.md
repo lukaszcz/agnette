@@ -2,9 +2,28 @@
 
 [← Index](index.md)
 
-Patterns appear in `case` branches ([Control flow](control-flow.md#case)). The
-`|` before the first branch is optional; each further branch starts with `|`.
-`let` and `var` bind a single name, never a pattern; use `case` to destructure.
+A **pattern** tests the shape of a value and binds names to its parts.
+Patterns appear only in the branches of a `case` expression
+([Control flow](control-flow.md#case)), which tries them in order against the
+value of its **scrutinee**:
+
+```agl
+enum Review
+  | Pass
+  | Fail(issues: array[text])
+
+def summary(review: Review) -> text =
+  case review of
+    | Pass => "passed"
+    | Fail(issues) => "failed: %{issues}"
+```
+
+- The `|` before the first branch is optional; each further branch starts with
+  `|`.
+- `let` and `var` bind a single name, never a pattern; use `case` to
+  destructure.
+- A `catch` handler names an exception type and takes no pattern
+  ([`try`/`catch`/`finally`](exceptions.md#try-catch-finally)).
 
 ## Pattern forms
 
@@ -23,6 +42,16 @@ pattern_field  ::= pattern                                (* positional sub-patt
 
 `qualifier_chain` is specified in [Lexical
 structure](lexical-structure.md#qualifier-chains) and [Grammar](grammar.md#patterns).
+
+| Form | Example | Matches | Binds |
+| ---- | ------- | ------- | ----- |
+| [Wildcard](#wildcard-_) | `_` | any value | nothing |
+| [Literal](#literal-patterns) | `503`, `"stuck"`, `true`, `null` | an equal value | nothing |
+| [Constructor](#constructor-patterns) | `Pass`, `Fail(issues)`, `Review::Fail()` | a record built by that constructor whose fields match the sub-patterns | what the sub-patterns bind |
+| [As-pattern](#as-pattern-binder) | `Fail() as failure` | what the wrapped pattern matches | the name, to the whole matched value |
+
+A bare name is never a free variable binder; [Variable binders](#variable-binders)
+says what it means in each position.
 
 ### Wildcard `_`
 
@@ -44,11 +73,16 @@ def output-or-empty(result: FixResult) -> text =
 ### As-pattern binder
 
 `pattern as name` matches `pattern` and also binds `name` to the complete value
-matched at that position. It binds less tightly than every other pattern form,
-so it wraps the whole preceding pattern. Several `as` binders may be chained;
-each receives the same value. An `as` binder is always a variable binder, even
-when its spelling is also a constructor name, and `_` is not a valid binder
-name.
+matched at that position.
+
+- It binds less tightly than every other pattern form, so it wraps the whole
+  preceding pattern.
+- Several `as` binders may be chained; each receives the same value.
+- An `as` binder is always a variable binder, even when its spelling is also a
+  constructor name, and `_` is not a valid binder name.
+- The name has the static type of its position, whatever the wrapped pattern:
+  after `Rect(w, h) as rectangle` on a `Shape` scrutinee, `rectangle` is a
+  `Shape`, not a `Shape::Rect`. Reach the fields through sub-patterns.
 
 ```agl
 enum Shape
@@ -63,12 +97,24 @@ def describe(shape: Shape) -> text =
 
 ### Variable binders
 
-At a `case` branch root, a bare name is never a variable binder: it must denote
-a visible fieldless constructor. A root binder is explicit — `_ as name` is the
-catch-all binder, and a constructor or literal may be followed by `as name`.
-Inside a constructor pattern, a bare name binds a field only when it is that
-field's name ([Payload sub-patterns](#payload-sub-patterns)). Binders are
-immutable and branch-local. Ordinary value bindings do not affect
+A pattern has no free variable binder: a bare name `n` does not match
+"anything, calling it `n`". What a bare name means depends on where it stands:
+
+| Position | A bare name `n` is |
+| -------- | ------------------ |
+| `case` branch root | a constructor pattern: `n` must denote a visible fieldless constructor |
+| sub-pattern assigned to field `f` | a binder for the field when `n` is `f`; a constructor pattern when `n` is a fieldless member of `f`'s enum type; otherwise a static error |
+| after `as` | always a binder |
+
+So a name is bound in exactly two ways:
+
+- **`pattern as name`** binds at any position; `_ as name` is the catch-all
+  binder, and a constructor or literal may be followed by `as name`
+  ([As-pattern binder](#as-pattern-binder)).
+- **A field's own name** inside a constructor pattern binds that field
+  ([Payload sub-patterns](#payload-sub-patterns)).
+
+Binders are immutable and branch-local. Ordinary value bindings do not affect
 constructor lookup in patterns, and capitalization carries no meaning
 ([Lexical structure](lexical-structure.md)).
 
@@ -91,28 +137,32 @@ Restrictions:
 - The literal's type must be comparable with the scrutinee's static type
   (the same type after `int → decimal` widening): an `int` pattern against a
   `text` scrutinee — or any literal other than `null` against a `json`
-  scrutinee — is a static error, not a dead branch. A scrutinee whose static
-  type is a type parameter `T` (bare, or a field typed `T`) never admits a
-  literal pattern, constrained or not ([Constraint
+  scrutinee — is a static error, not a dead branch.
+- A scrutinee whose static type is a type parameter `T` (bare, or a field
+  typed `T`) never admits a literal pattern, constrained or not ([Constraint
   blocks](generics.md#constraint-blocks)).
-- A wildcard or binder does not need a known type. The branch body can
-  constrain the type at a binder's position, including the whole scrutinee
-  through `_ as name` (see [expected
-  types](expressions.md#expected-type-propagation)). A literal or constructor
-  pattern needs the type at the position it matches: a builtin default applies
-  if available, otherwise an annotation is needed.
+
+**Patterns and the scrutinee's type.** A wildcard or binder does not need a
+known type: the branch body can constrain the type at a binder's position,
+including the whole scrutinee through `_ as name` (see [expected
+types](expressions.md#expected-type-propagation)). A literal or constructor
+pattern needs the type at the position it matches: a builtin default applies
+if available, otherwise an annotation is needed.
 
 ### Constructor patterns
 
 A constructor pattern matches a record value, including a member record of an
-enum, and optionally destructures its fields. A pattern is a constructor
-pattern when it is one of:
+enum, and optionally destructures its fields. It has three spellings:
 
-- a **bare name at a `case` branch root that denotes a visible constructor** —
-  matches a fieldless record only (see below),
-- a **call form** `name(…)`, where the parentheses may be empty, or
-- a **qualified** `Enum::member`, `Record::Record(…)`,
-  `module::Enum::member`, or `module::Record` form.
+| Spelling | Example | Applies to |
+| -------- | ------- | ---------- |
+| **bare name** | `Pass` | a fieldless record only |
+| **call form**, parentheses possibly empty | `Fail(reason)`, `Fail()` | every member record and standalone record |
+| **qualified**, with or without parentheses | `Review::Pass`, `Review::Fail(reason)`, `Record::Record(…)`, `module::Enum::member`, `module::Record` | every member record and standalone record |
+
+A bare name is a constructor pattern at a `case` branch root, where it must
+denote a visible constructor, and in a field position that
+[selects it](#payload-sub-patterns).
 
 ```agl
 enum Review
@@ -128,32 +178,36 @@ def summarize(review: Review) -> text =
 
 The first branch could equivalently use bare `Pass` or `Pass()`.
 
-A bare constructor name matches **fieldless** records only — an enum member, a
-standalone record, or an alias leading to one. A bare name for a record with
-fields is a static error, even when every field has a default (unlike a bare
-constructor reference in value position, which constructs with the defaults;
-see [Fieldless and all-defaulted constructor
-references](expressions.md#fieldless-and-all-defaulted-constructor-references)):
-write `Fail()` to ignore every field, named-only fields included, or
-destructure them. The call and qualified forms apply to every member record and
-standalone record. A record's owner-qualified form repeats its name,
+**Bare names match fieldless records only** — an enum member, a standalone
+record, or an alias leading to one. A bare name for a record with fields is a
+static error, even when every field has a default. This differs from a bare
+constructor reference in value position, which constructs with the defaults
+([Fieldless and all-defaulted constructor
+references](expressions.md#fieldless-and-all-defaulted-constructor-references)).
+Write `Fail()` to ignore every field, named-only fields included, or
+destructure them.
+
+**Records and aliases.** A record's owner-qualified form repeats its name,
 `Record::Record(…)`, and either position may instead name an alias leading to
-the record; a pattern spelled through an alias matches the declaration the
+the record. A pattern spelled through an alias matches the declaration the
 alias denotes, at the alias's type arguments ([Type
 aliases](types.md#type-aliases)).
 
-The scrutinee's static nominal type selects the constructor among those
-visible where the pattern is written — at every [lookup
-step](scopes.md#names-and-visibility) there, not only the nearest one with the
-spelling, so a same-named member of an enum in a nearer scope never hides the
-scrutinee's own member. Candidates constructing one declaration at the
-scrutinee's type arguments, such as a member reached through two aliases, are
-one candidate. A spelling that no visible constructor of that type shares is a
-static error, even when the type has a member of that name — for instance when
-only a function returning the type was imported. When two enums contribute the
-same unqualified member spelling, or a record constructor spelling collides
-with an injected member name, the scrutinee type selects the intended
-constructor, so the pattern needs no qualification.
+**Constructor selection.** The scrutinee's static nominal type selects the
+constructor among those visible where the pattern is written:
+
+- Every [lookup step](scopes.md#names-and-visibility) there contributes, not
+  only the nearest one with the spelling, so a same-named member of an enum in
+  a nearer scope never hides the scrutinee's own member.
+- Candidates constructing one declaration at the scrutinee's type arguments,
+  such as a member reached through two aliases, are one candidate.
+- A spelling that no visible constructor of that type shares is a static
+  error, even when the type has a member of that name — for instance when only
+  a function returning the type was imported.
+- When two enums contribute the same unqualified member spelling, or a record
+  constructor spelling collides with an injected member name, the scrutinee
+  type selects the intended constructor, so the pattern needs no
+  qualification.
 
 #### Module-qualified constructor patterns
 
@@ -170,22 +224,31 @@ def color-name(value: mylib::Color) -> text =
     | mylib::Color::Blue => "blue"
 ```
 
-The prefix may name the owning enum (`Color::Red`), a module and owning type
-(`mylib::Color::Red`, `mylib::Point`), the current module (`::Color::Red`,
-`::Point`), a module alone (`mylib::Red`, `::Red`; see [Module-qualified enum
-members](modules.md#module-qualified-enum-members)), or a named scope
-(`Shapes::Point(x)`, `mylib::Shapes::Point(x)`; see [Scopes](scopes.md)). A
-module route uses slash segments (`company/colors::Color::Red`); constructor
-qualification uses `::`, never `.`. An enum owner qualifies only its inline
-members. A qualified spelling is looked up by its whole path, exactly as in
-value position ([Qualifier chains](lexical-structure.md#qualifier-chains)).
-Qualification is optional when the scrutinee type selects the constructor;
-when present, it must identify the scrutinee's exact nominal type. The
-right-hand side of `is`/`is not` takes the same qualifiers.
+The prefix may name:
+
+| Prefix | Example |
+| ------ | ------- |
+| the owning enum | `Color::Red` |
+| a module and owning type | `mylib::Color::Red`, `mylib::Point` |
+| the current module | `::Color::Red`, `::Point` |
+| a module alone ([Module-qualified enum members](modules.md#module-qualified-enum-members)) | `mylib::Red`, `::Red` |
+| a named scope ([Scopes](scopes.md)) | `Shapes::Point(x)`, `mylib::Shapes::Point(x)` |
+
+- A module route uses slash segments (`company/colors::Color::Red`);
+  constructor qualification uses `::`, never `.`.
+- An enum owner qualifies only its inline members.
+- A qualified spelling is looked up by its whole path, exactly as in value
+  position ([Qualifier chains](lexical-structure.md#qualifier-chains)).
+- Qualification is optional when the scrutinee type selects the constructor;
+  when present, it must identify the scrutinee's exact nominal type.
+- The right-hand side of `is`/`is not` takes the same qualifiers.
 
 #### Payload sub-patterns
 
-Payload sub-patterns follow the same positional-greedy binding as calls:
+The parenthesized sub-patterns of a constructor pattern are matched against
+the record's fields. **Each sub-pattern is first assigned to a field**, by the
+same positional-greedy binding as call arguments
+([Calling functions](functions.md#calling-functions)):
 
 - **Positional sub-patterns** fill positional-capable (pos-only/standard) field
   slots left to right, in declaration order.
@@ -200,13 +263,21 @@ else standard ([Record types](types.md#record-types)), so the same zones shape
 destructuring and construction: a positional-only field is reached only by
 position, a named-only field only by a named sub-pattern or the shorthand.
 
-Once a sub-pattern is assigned to a field, a bare name is interpreted by that
-field: the field's own name binds the field, while a nullary constructor of the
-field's enum type matches that constructor; any other bare name is a static
-error. A spelling that is both the field name and a constructor of its type is
+**Then a bare name is interpreted by its field.** Once a sub-pattern is
+assigned to a field:
+
+- the field's own name binds the field;
+- a nullary constructor of the field's enum type matches that constructor;
+- any other bare name is a static error.
+
+A spelling that is both the field name and a constructor of its type is
 ambiguous; write `name()` (or a qualified name) for the constructor and
-`_ as name` for the binder. A bare name never moves to another field; use a
-named sub-pattern to select it.
+`_ as name` for the binder.
+
+A bare name never moves to another field: for a member
+`Err(reason: text, fatal: bool)`, the pattern `Err(fatal)` assigns `fatal` to
+the first field, `reason`, and is a static error, not a binder for the field
+`fatal`. Use a named sub-pattern (`Err(fatal = fatal)`) to select a field.
 
 ```agl
 enum Outcome
@@ -223,9 +294,10 @@ def describe(r: Outcome) -> text =
 The fully named spelling of `Ok(value)` is `Ok(value = value)`; a binder is
 renamed with an as-pattern, as in `Ok(value = _ as v)`.
 
-Named sub-patterns nest arbitrarily — a wildcard, literal, field-directed bare
-name, explicit binder, or another constructor pattern. Here the last arm's
-binder is required because `int` is an open domain:
+A sub-pattern, positional or named, is itself any pattern — a wildcard,
+literal, field-directed bare name, explicit binder, or another constructor
+pattern — so patterns nest arbitrarily. Here the last arm's binder is required
+because `int` is an [open domain](#exhaustiveness-and-redundancy):
 
 ```agl
 enum Response
@@ -278,10 +350,13 @@ def describe-option(o: Option[int]) -> text =
     | Option::Some(value) => "found %{value}"   # value: int
 ```
 
-The `Option::` qualifier is optional, since the scrutinee's static type
-determines constructor ownership; when present, it must agree with that type.
-The type arguments come from the scrutinee; an applied qualifier
-(`Option[int]::Some(value)`) is allowed and must match them. Records follow the same rule, and a transparent record alias is also a
+- The `Option::` qualifier is optional, since the scrutinee's static type
+  determines constructor ownership; when present, it must agree with that
+  type.
+- The type arguments come from the scrutinee; an applied qualifier
+  (`Option[int]::Some(value)`) is allowed and must match them.
+
+Records follow the same rule, and a transparent record alias is also a
 constructor-pattern spelling for its target:
 
 ```agl
@@ -309,34 +384,38 @@ def unbox(box: IntBox) -> int =
 
 ## Exhaustiveness and redundancy
 
-Every `case` must be **exhaustive**: its arms together must cover every value
-of the scrutinee type. Coverage includes the complete nested pattern, not only
-the outer constructor: matching `Some(true)` and `None` does not cover
-`Some(false)`.
+Every `case` must be **exhaustive**, and every arm **non-redundant**; a
+violation of either is a static error.
 
-Enum member records, record constructors, and the two boolean values form
-closed domains, covered by listing every remaining constructor or literal. A
-record type has exactly one constructor, so its empty constructor pattern (for
-example, `Point()`) covers every `Point` value, whatever its field domains. A
-record pattern that constrains fields is exhaustive only if its nested patterns
-cover those fields; an empty record-constructor pattern can cover the
-remainder. The rule applies recursively: a payload of enum or `bool` type may
-itself be covered by a complete set of nested patterns.
+- **Exhaustive.** The arms together must cover every value of the scrutinee
+  type. Coverage includes the complete nested pattern, not only the outer
+  constructor: matching `Some(true)` and `None` does not cover `Some(false)`.
+- **Non-redundant.** An arm is redundant when every value it could match is
+  already covered by earlier arms, as with duplicate arms or arms after a
+  wildcard. Partial overlap is allowed when the later arm still matches at
+  least one new value.
 
-The domains of `int`, `decimal`, `text`, `json`, arrays, dictionaries,
-exceptions, `unit`, functions, and an unresolved type parameter are open. A
-finite set of literals cannot exhaust an open domain; the remaining values need
-an irrefutable wildcard or binder pattern, also when the open domain occurs
-inside a constructor payload.
+How a type's values can be covered depends on its **domain**:
 
-`bottom` has an empty domain: a diverging expression (`raise`, `return`,
-`break`, or `continue`) produces no value to match, so every arm of a `case`
-over `bottom` is redundant.
+| Domain | Types | Covered by |
+| ------ | ----- | ---------- |
+| closed | an enum (its member records), a record (its one constructor), `bool` (`true`, `false`) | listing every remaining constructor or literal, or an irrefutable wildcard or binder |
+| open | `int`, `decimal`, `text`, `json`, arrays, dictionaries, exceptions, `unit`, functions, an unresolved type parameter | an irrefutable wildcard or binder only |
+| empty | `bottom` | nothing: every arm is redundant |
 
-Every arm must also be **non-redundant**: an arm is redundant when every value
-it could match is already covered by earlier arms, as with duplicate arms or
-arms after a wildcard. Partial overlap is allowed when the later arm still
-matches at least one new value.
+- **Records.** A record type has exactly one constructor, so its empty
+  constructor pattern (for example, `Point()`) covers every `Point` value,
+  whatever its field domains. A record pattern that constrains fields is
+  exhaustive only if its nested patterns cover those fields; an empty
+  record-constructor pattern can cover the remainder.
+- **Nesting.** The rule applies recursively: a payload of enum or `bool` type
+  may itself be covered by a complete set of nested patterns.
+- **Open domains.** A finite set of literals cannot exhaust an open domain;
+  the remaining values need an irrefutable wildcard or binder pattern, also
+  when the open domain occurs inside a constructor payload.
+- **`bottom`.** A diverging expression (`raise`, `return`, `break`, or
+  `continue`) produces no value to match, so every arm of a `case` over
+  `bottom` is redundant.
 
 `MatchError` is an ordinary constructible exception, not an automatic `case`
 fallback. To reject part of a domain deliberately, cover it with an arm that
@@ -380,12 +459,19 @@ program def main(artifact: text) -> unit =
   until review is Pass
 ```
 
+| | `is` / `is not` | `case` |
+| --- | --------------- | ------ |
+| Result | `bool` | the selected branch's value |
+| Tests | one enum member, or one exception type | every arm, exhaustively |
+| Binds fields | no | yes |
+| Narrows the tested value's type | no | no; fields are reached through sub-pattern binders |
+
 `is` / `is not` also apply to generic enum instances, with the member qualified
 as in a pattern:
 
 ```agl
 program def main() -> unit =
-  let probe: Option[int] = Some(value = 99)
+  let probe: Option[int] = Some(99)
   if probe is Option::Some => print "probe is some"
   if probe is not Option::None => print "probe is not none"
 ```
