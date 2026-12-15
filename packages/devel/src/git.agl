@@ -26,6 +26,10 @@ def merge-with(ref: git::ref, resolve: text -> unit) -> unit =
 def Agentic::merge(self, ref: git::ref) -> unit =
   merge-with(ref, self.ask(?))
 
+@doc("Merge `ref` as `merge-with` does, resolving conflicts in a chat if `interactive`.")
+def Agent::merge(self, ref: git::ref, interactive: bool = false) -> unit =
+  merge-with(ref, self.ask-or-chat(?, interactive))
+
 def Agentic::commit(self) -> unit =
   self.ask("Commit changes on the current branch.")
 
@@ -37,7 +41,7 @@ program def merge-main(
   @opt-short("i")
   interactive: bool = false
 ) -> unit =
-  merge-with(ref, agent.ask-or-chat(?, interactive))
+  agent.merge(ref, interactive)
 
 @command("devel commit")
 @doc("Commit changes on the current branch.")
