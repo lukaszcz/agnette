@@ -102,7 +102,8 @@ builtin def ask-request[T]{Decodable[T]}(
 ) -> AgentRequest
 
 @doc("""
-  Capability to ask an agent-like value and parse its response as the requested type.
+  Capability to converse with an agent-like value: to ask it, parsing its response as the
+  requested type, and to chat with it in its interactive terminal UI.
 
   Instances exist for `Agent` and `std/session::Session`. Write `{Agentic[A]}` to accept either.
 """)
@@ -114,6 +115,9 @@ trait Agentic[A]
     @arg-named strict-json: Option[bool] = None,
     @arg-named parse-error-retries: int = std/config::parse-error-retries,
   ) -> T
+
+  @doc("Open the interactive terminal UI, sending `prompt` first, and wait for it to exit.")
+  def chat(self, @arg-pos prompt: text = "") -> unit
 
 scope AgentInternals
   # Omitting strict-json inherits the engine setting; an explicit false overrides it.
@@ -135,6 +139,8 @@ instance Agentic[Agent]
         parse-error-retries = parse-error-retries,
       ),
     )
+
+  def chat(self, prompt) = self.chat(prompt)
 
 @extern-name("default_sandbox")
 @doc("""

@@ -425,12 +425,13 @@ A session lifecycle or capability failure: opening or obtaining the default
 session, use of a closed or unknown session, an unsupported transport or
 operation, or a host failure while running a session operation. Backend
 capabilities are listed in [Session runners](../../commands/agl.md#session-runners). A prompt
-transport failure from `Session::ask` is `AgentCallError` instead, and
-output failing its contract is `AgentParseError`.
+transport failure from `Session::ask`, or an agent that cannot start or exits
+nonzero in `Session::chat`, is `AgentCallError` instead, and output failing its
+contract is `AgentParseError`.
 
 ```text
 operation: text   # the failed host operation, e.g. "open", "default",
-                  # "ask", "compact", "reset", "fork", "stats",
+                  # "ask", "chat", "compact", "reset", "fork", "stats",
                   # "set-name", or "close"
 ```
 

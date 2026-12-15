@@ -771,8 +771,9 @@ class ModuleSources(SourcesHost):
         rename included, an alias applying it as the type itself. The member is
         its own declaration -- an applied alias's arguments are inferred --
         reached the ways the type was, and in the layer of the module declaring
-        it. A trait member named like a built-in call or type is never
-        injected: the built-in outranks it, and it is reached as ``Trait::name``.
+        it. A trait member named like a built-in call or type, or like a
+        declaration beside its trait, is never injected: that one keeps the
+        bare name, and the member is reached as ``Trait::name``.
         Through a module qualifier (*via*) only the members of types
         declared at a module's root inject, and ``::`` falls back on a
         built-in enum's when none does.
@@ -782,7 +783,9 @@ class ModuleSources(SourcesHost):
             if via is not None and not injects_through_module(member):
                 continue
             if isinstance(member, TraitMemberRef) and (
-                name in BUILTIN_CALL_NAMES or name in RESERVED_BUILTIN_TYPE_NAMES
+                name in BUILTIN_CALL_NAMES
+                or name in RESERVED_BUILTIN_TYPE_NAMES
+                or self._declared_beside_trait(member)
             ):
                 continue
             for spelling in self._spellings_of(owner):
@@ -799,6 +802,12 @@ class ModuleSources(SourcesHost):
         elif via is None and not step:
             found.extend(self._seeded_constructors(name, found))
         return Reading(tuple(found))
+
+    def _declared_beside_trait(self, member: TraitMemberRef) -> bool:
+        """Whether *member*'s name is also declared beside its trait, in the trait's module."""
+        module_id, atom = member.trait
+        sibling = _bare_atom((*_bare_path(atom)[:-1], member.name))
+        return (module_id, sibling) in self._decl_info
 
     def _seeded_constructors(self, name: str, found: Sequence[Candidate]) -> Iterator[Candidate]:
         """Yield the host-seeded constructors bare *name* reaches at the root.

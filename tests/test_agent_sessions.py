@@ -53,6 +53,7 @@ class FakeBackend:
     portable_calls: int = 0
     open_requests: list[SessionOpenRequest] = field(default_factory=list)
     ask_requests: list[SessionAskRequest] = field(default_factory=list)
+    chat_prompts: list[str] = field(default_factory=list)
     compact_requests: list[str] = field(default_factory=list)
     reset_calls: int = 0
     names: list[str] = field(default_factory=list)
@@ -66,6 +67,7 @@ class FakeBackend:
             return method if operation in self.supported else None
 
         return SessionOperations(
+            chat=native(SessionOperation.CHAT, self.chat),
             compact=native(SessionOperation.COMPACT, self.compact),
             fork=native(SessionOperation.FORK, self.fork),
             set_name=native(SessionOperation.SET_NAME, self.set_name),
@@ -77,6 +79,11 @@ class FakeBackend:
         if self.ask_error is not None:
             raise self.ask_error
         return self.response
+
+    def chat(self, prompt: str) -> None:
+        self.chat_prompts.append(prompt)
+        if self.ask_error is not None:
+            raise self.ask_error
 
     def compact(self, instructions: str) -> None:
         self.compact_requests.append(instructions)
@@ -157,6 +164,7 @@ def test_agl_session_host_adapts_all_lifecycle_operations() -> None:
     agent = AgentCommand(command="worker")
     handle = host.open(agent, "Cli", name="primary", env={})
     assert host.ask(handle, "hello") == "answer"
+    host.chat(handle, "discuss")
     host.compact(handle, "retain")
     host.reset(handle)
     child_handle = host.fork(handle)
@@ -168,6 +176,7 @@ def test_agl_session_host_adapts_all_lifecycle_operations() -> None:
 
     assert created[0].transport == SessionTransport.CLI
     assert parent.ask_requests == [SessionAskRequest("hello")]
+    assert parent.chat_prompts == ["discuss"]
     assert parent.compact_requests == ["retain"]
     assert parent.reset_calls == 1
     assert child.names == ["child"]
@@ -287,6 +296,9 @@ def test_agl_session_host_translates_host_and_ask_failures() -> None:
     with pytest.raises(AglSessionAskError) as ask_error:
         host.ask(handle, "hello")
     assert ask_error.value.cause == "failed"
+    with pytest.raises(AglSessionHostError) as unsupported:
+        host.chat(handle, "hello")
+    assert unsupported.value.operation == "chat"
 
     host.close(handle)
     with pytest.raises(AglSessionHostError) as host_error:
@@ -1079,3 +1091,18 @@ def test_agl_host_portable_maps_failures_to_session_errors() -> None:
         with pytest.raises(AglSessionHostError) as raised:
             failing.portable(handles)
         assert raised.value.operation == "fork"
+
+
+def test_a_failed_chat_keeps_its_transport_failure_through_the_host() -> None:
+    failure = SessionAskError(
+        cause="nonzero_exit", exit_code=3, stderr_tail="", elapsed=0.5, call_info=None
+    )
+    backend = FakeBackend(ask_error=failure)
+    host = AglSessionHost(SessionService(lambda _request: backend))
+    handle = host.open(AgentCommand(command="worker"), "Cli", env={})
+
+    with pytest.raises(AglSessionAskError) as raised:
+        host.chat(handle, "discuss")
+
+    assert (raised.value.cause, raised.value.exit_code) == ("nonzero_exit", 3)
+    assert backend.chat_prompts == ["discuss"]

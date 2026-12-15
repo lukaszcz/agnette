@@ -111,6 +111,25 @@ class AgentClaude:
             "--",
         ]
 
+    def interactive_session_argv(
+        self,
+        session_id: str,
+        *,
+        resume: bool = False,
+        name: str = "",
+        permission_mode: PermissionMode = PermissionMode.NONE,
+    ) -> list[str]:
+        """Build the interactive argv that starts or resumes a session's conversation."""
+        return [
+            "claude",
+            "--resume" if resume else "--session-id",
+            session_id,
+            *_flag("-n", name),
+            *_claude_options(self.model, self.thinking),
+            *_CLAUDE_PERMISSION_FLAGS[permission_mode],
+            "--",
+        ]
+
     def argv(
         self,
         *,
@@ -192,6 +211,22 @@ class AgentCodex:
             "--",
         ]
 
+    def interactive_session_argv(
+        self, session_id: str, *, permission_mode: PermissionMode = PermissionMode.NONE
+    ) -> list[str]:
+        """Build the interactive argv that resumes a Codex thread.
+
+        Unlike ``codex exec resume``, the interactive form accepts the approval flags.
+        """
+        return [
+            "codex",
+            "resume",
+            session_id,
+            *_codex_options(self.model, self.thinking),
+            *_CODEX_PERMISSION_FLAGS[permission_mode],
+            "--",
+        ]
+
     def argv(
         self,
         *,
@@ -258,6 +293,24 @@ class AgentPi:
         """Build the interactive CLI argv, with a positional initial prompt."""
         del permission_mode
         return ["pi", *_pi_options(self.provider, self.model, self.thinking), "--"]
+
+    def interactive_session_argv(
+        self,
+        session_id: str,
+        *,
+        name: str = "",
+        permission_mode: PermissionMode = PermissionMode.NONE,
+    ) -> list[str]:
+        """Build the interactive argv that opens a session's conversation, creating it if new."""
+        del permission_mode
+        return [
+            "pi",
+            "--session-id",
+            session_id,
+            *_flag("--name", name),
+            *_pi_options(self.provider, self.model, self.thinking),
+            "--",
+        ]
 
     def argv(self, *, permission_mode: PermissionMode = PermissionMode.NONE) -> list[str]:
         """Build the argv for a one-shot Pi prompt invocation.

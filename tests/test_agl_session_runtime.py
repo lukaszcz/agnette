@@ -111,6 +111,10 @@ class _Host:
         self.prompts[handle].append(prompt)
         return "answer"
 
+    def chat(self, handle: str, prompt: str) -> None:
+        self._live(handle, "chat")
+        self.operations.append((handle, "chat", prompt))
+
     def compact(self, handle: str, instructions: str = "") -> None:
         self._live(handle, "compact")
         self.operations.append((handle, "compact", instructions))
@@ -312,6 +316,7 @@ def test_dispatcher_session_host_snapshots_its_default_and_preserves_requests() 
 
     unavailable_operations = (
         lambda: host.open(agent, "Cli", env={}),
+        lambda: host.chat("missing", "prompt"),
         lambda: host.compact("missing"),
         lambda: host.reset("missing"),
         lambda: host.fork("missing"),
@@ -438,6 +443,7 @@ def test_open_ask_copy_and_lifecycle_operations_reach_their_session() -> None:
         '  first.ask("first")\n'
         '  second.ask("second")\n'
         '  alias.compact("keep facts")\n'
+        "  second.chat()\n"
         "  first.reset()\n"
         "  let child = first.fork()\n"
         '  child.set-name("child")\n'
@@ -452,6 +458,7 @@ def test_open_ask_copy_and_lifecycle_operations_reach_their_session() -> None:
         ("s1", "open", ""),
         ("s2", "open", ""),
         ("s1", "compact", "keep facts"),
+        ("s2", "chat", ""),
         ("s1", "reset", ""),
         ("s3", "open", ""),
         ("s1", "fork", "s3"),
@@ -1327,3 +1334,41 @@ def test_dispatcher_session_host_snapshots_no_sessions() -> None:
     assert host.portable([]) == PortableSet()
     with pytest.raises(SessionHostError):
         host.portable([default])
+
+
+def test_a_session_chat_is_traced_and_its_failure_is_an_agent_call_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class FailingChatHost(_Host):
+        def chat(self, handle: str, prompt: str) -> None:
+            super().chat(handle, prompt)
+            if prompt == "fail":
+                raise SessionAskError(
+                    cause="nonzero_exit", exit_code=3, stderr_tail="", elapsed=1.0, call_info=None
+                )
+
+    host = FailingChatHost()
+    trace_path = tmp_path / "trace.jsonl"
+    result = PipelineDriver(
+        resolve_agent_spec=None, session_host=host, get_sandbox_context=None
+    ).run(
+        "program def main() -> unit =\n"
+        '  let session = Session::open(AgentCommand("worker"))\n'
+        '  session.chat("discuss")\n'
+        "  try\n"
+        '    session.chat("fail")\n'
+        "  catch AgentCallError as error =>\n"
+        "    print error.cause\n",
+        trace_file=trace_path,
+    )
+
+    assert result.ok, result
+    assert capsys.readouterr().out == "nonzero_exit\n"
+    assert host.operations[1:] == [("s1", "chat", "discuss"), ("s1", "chat", "fail")]
+    chats = [
+        record
+        for record in map(json.loads, trace_path.read_text().splitlines())
+        if record["kind"] == "session_chat"
+    ]
+    assert [chat["prompt"] for chat in chats] == ["discuss", "fail"]
+    assert chats[0]["agent"] == {"variant": "AgentCommand", "payload": {"command": "worker"}}

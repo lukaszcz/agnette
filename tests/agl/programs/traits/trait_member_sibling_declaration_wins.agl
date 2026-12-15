@@ -1,0 +1,13 @@
+# A declaration beside a trait keeps the bare name of a member named like it, in the trait's
+# module and wherever both are imported: the member is reached by dot notation or its trait.
+import labels
+import labels::*
+
+def describe[A]{Labelled[A]}(x: A) -> text = x.label()
+
+program def main() -> unit =
+  print(label("item", 1))
+  print(labels::label("routed", 2))
+  print(own-view())
+  print(describe(3))
+  print(Labelled::label(4))

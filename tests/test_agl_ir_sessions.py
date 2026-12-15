@@ -298,6 +298,8 @@ def test_session_methods_lower_to_session_nodes() -> None:
         "let stats = session.stats()\n"
         'session.set-name("review")\n'
         "session.close()\n"
+        "session.chat()\n"
+        'session.chat("discuss")\n'
         "()"
     )
     operations = [
@@ -312,7 +314,12 @@ def test_session_methods_lower_to_session_nodes() -> None:
         "reset",
         "set-name",
         "close",
+        "chat",
+        "chat",
     ]
+    assert operations[5].arg is None
+    assert isinstance(operations[6].arg, IrConstText)
+    assert operations[6].arg.value == "discuss"
     assert operations[0].arg is None
     assert isinstance(operations[1].arg, IrConstText)
     assert operations[1].arg.value == "retain decisions"
@@ -381,6 +388,8 @@ def test_well_formed_session_nodes_pass_deep_validation() -> None:
             for op, arg in (
                 (IrSessionOpKind.COMPACT, None),
                 (IrSessionOpKind.COMPACT, IrConstText(location=_LOC, value="instructions")),
+                (IrSessionOpKind.CHAT, None),
+                (IrSessionOpKind.CHAT, IrConstText(location=_LOC, value="prompt")),
                 (IrSessionOpKind.RESET, None),
                 (IrSessionOpKind.FORK, None),
                 (IrSessionOpKind.STATS, None),

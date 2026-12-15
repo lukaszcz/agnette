@@ -198,6 +198,13 @@ class SessionHost(Protocol):
 
     def ask(self, handle: str, prompt: str) -> str: ...
 
+    def chat(self, handle: str, prompt: str) -> None:
+        """Hand the terminal to the session's agent on its conversation, sending *prompt* first.
+
+        Raises :class:`SessionAskError` when the agent fails, as ``ask`` does.
+        """
+        ...
+
     def compact(self, handle: str, instructions: str = "") -> None: ...
 
     def reset(self, handle: str) -> None: ...
@@ -380,6 +387,9 @@ class AgentDispatcherSessionHost(SessionHost):
                 call_info=error.call_info,
                 detail=error.detail,
             ) from error
+
+    def chat(self, _handle: str, _prompt: str) -> None:
+        self._unavailable("chat")
 
     def compact(self, _handle: str, _instructions: str = "") -> None:
         self._unavailable("compact")

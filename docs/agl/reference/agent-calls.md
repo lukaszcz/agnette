@@ -170,16 +170,19 @@ program def main() -> unit =
 `Session::open(agent, transport = None, name = "", sandbox =
 default-sandbox(agent), env = std/env::environ)` opens a session, and
 `Session::default()` returns the default session that free `ask` uses. The
-session operations are `ask`, `compact(instructions = "")`, `reset()`,
-`fork()`, `stats()`, `set-name(name)`, and `close()`:
+session operations are `ask`, `chat(prompt = "")`, `compact(instructions =
+"")`, `reset()`, `fork()`, `stats()`, `set-name(name)`, and `close()`:
 
+- `chat` hands the terminal to the agent's interactive UI on the session's
+  conversation, sending `prompt` first, and returns `unit` when the agent
+  exits; later operations continue the same conversation;
 - `reset` keeps the session value but starts a fresh conversation;
 - `fork` returns a new session whose history begins from the parent's and
   which inherits its sandboxing and environment;
 - `close` is idempotent; any later use of the closed session raises
   `SessionError`.
 
-`ask`, `reset`, and `close` always work. Support for `compact`, `fork`,
+`ask`, `reset`, and `close` always work. Support for `chat`, `compact`, `fork`,
 `stats`, `set-name`, and a non-empty `name` depends on the backend
 ([Session runners](../../commands/agl.md#session-runners)); an unsupported
 operation raises `SessionError`.
@@ -525,13 +528,13 @@ An `exec` retry instead reruns the command ([Retries](shell-execution.md#retries
 ## Transport and session failures
 
 - **`AgentCallError`** — the agent could not run or answer: a spawn or sandbox
-  preparation failure, nonzero exit, idle timeout, output that is not valid
-  UTF-8, or a failed RPC prompt. Its message includes the error the agent
+  preparation failure, nonzero exit (of a `chat` too), idle timeout, output
+  that is not valid UTF-8, or a failed RPC prompt. Its message includes the error the agent
   reported, or else the captured stderr tail, when available.
 - **`SessionError`** — a session lifecycle or capability failure: opening or
   using a closed session, sandbox preparation at open, an unsupported
-  operation or transport, or a failed `compact`, `fork`, `reset`, `set-name`,
-  or `stats`.
+  operation or transport, or a failed `chat` hand-over, `compact`, `fork`,
+  `reset`, `set-name`, or `stats`.
 - **`AgentParseError`** — output arrived but could not meet the structured
   contract.
 

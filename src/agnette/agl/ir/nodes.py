@@ -1195,6 +1195,7 @@ class IrSessionAsk:
 class IrSessionOpKind(enum.StrEnum):
     """The non-ask lifecycle operations an :class:`IrSessionOp` can carry."""
 
+    CHAT = "chat"
     COMPACT = "compact"
     RESET = "reset"
     FORK = "fork"
@@ -1207,7 +1208,7 @@ class IrSessionOpKind(enum.StrEnum):
 class IrSessionOp:
     """IR host-op for a non-ask session operation.
 
-    ``arg`` is optional only for ``compact`` and required for ``set-name``.
+    ``arg`` is optional for ``chat`` and ``compact`` and required for ``set-name``.
     """
 
     location: Location

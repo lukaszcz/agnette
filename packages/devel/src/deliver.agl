@@ -51,7 +51,7 @@ def make-tasks-prompt(plan-file: path, tasks-dir: path, instructions: text = "")
   %{instructions'}
   """
 
-def Agent::make-tasks(self, plan-file: path, tasks-dir: path, instructions: text = "", interactive: bool = false) -> unit =
+def Agentic::make-tasks(self, plan-file: path, tasks-dir: path, instructions: text = "", interactive: bool = false) -> unit =
   self.ask-or-chat(make-tasks-prompt(plan-file, tasks-dir, instructions), interactive)
 
 def implement-task-prompt(task-file: path, incomplete-reason: Option[text]) -> text =
@@ -318,7 +318,7 @@ def implement-tasks-prompt(plan-file: path, tasks-dir: path, impl-model: text, r
   Keep PROGRESS.md concise.
   """
 
-def Agent::implement-tasks(self, plan-file: path, tasks-dir: path, impl-model: text, review-model: text, jobs: int, interactive: bool) -> unit =
+def Agentic::implement-tasks(self, plan-file: path, tasks-dir: path, impl-model: text, review-model: text, jobs: int, interactive: bool) -> unit =
   self.ask-or-chat(implement-tasks-prompt(plan-file, tasks-dir, impl-model, review-model, jobs), interactive)
 
 let default-tasks-dir = ".agent-files/tasks"

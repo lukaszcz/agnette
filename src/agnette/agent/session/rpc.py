@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import IO, Literal, Self, TypeVar, cast
 from uuid import uuid4
 
+from agnette.agent.session.cli_adapters import PiCliSessionBackend
 from agnette.agent.session.protocol import (
     BackendSettings,
     PortableSession,
@@ -37,7 +38,7 @@ from agnette.agent.transport import (
     AgentTransportFailureCause,
     stderr_tail,
 )
-from agnette.core.cleanup import cleanup_on_failure
+from agnette.core.cleanup import cleanup_on_failure, preserve_primary_error
 from agnette.core.process import CapturedOutput, deferred_interrupts, stop_process
 from agnette.core.signals import SignalWakeup, held_signals, signal_wakeup
 from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError
@@ -194,7 +195,11 @@ class PiRpcSessionBackend(SandboxFixture):
     def operations(self) -> SessionOperations:
         """Pi RPC implements every optional operation natively."""
         return SessionOperations(
-            compact=self.compact, fork=self.fork, set_name=self.set_name, stats=self.stats
+            chat=self.chat,
+            compact=self.compact,
+            fork=self.fork,
+            set_name=self.set_name,
+            stats=self.stats,
         )
 
     def ask(self, request: SessionAskRequest) -> SessionAskResponse:
@@ -226,6 +231,26 @@ class PiRpcSessionBackend(SandboxFixture):
                 permission_mode=self._settings.permission_mode.value,
             ),
         )
+
+    def chat(self, prompt: str) -> None:
+        """Chat in Pi's terminal UI on this session, then resume the session here.
+
+        Two processes cannot share a session, so this backend's process stops for the chat.
+        A session that cannot be resumed afterwards is left terminated.
+        """
+        operation = SessionOperation.CHAT.value
+        try:
+            session_id = self._active_session_id()
+            agent = self._live_child("get_state").agent
+            self.close()
+
+            def resume() -> None:
+                self._child = self._resume(agent, self._settings, session_id, operation)._child
+
+            with preserve_primary_error(resume, label="Pi RPC session resumption"):
+                PiCliSessionBackend.attach(agent, session_id, self._settings).chat(prompt)
+        except SessionHostError as error:
+            raise SessionHostError(error.message, operation) from error
 
     def compact(self, instructions: str) -> None:
         """Request native Pi compaction, optionally with custom instructions."""

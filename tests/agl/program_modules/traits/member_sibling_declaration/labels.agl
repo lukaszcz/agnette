@@ -1,0 +1,9 @@
+trait Labelled[A]
+  def label(self) -> text
+
+def label(prefix: text, n: int) -> text = "%{prefix}-%{n}"
+
+instance Labelled[int]
+  def label(self) = "int %{self}"
+
+def own-view() -> text = label("own", 0)

@@ -419,6 +419,16 @@ class BuiltinCallChecker:
         """Type-check ``Session.ask``: its declaration omits the receiver-owned options."""
         return self.check_ask(node, expected=expected, signature=signature)
 
+    def check_session_chat(
+        self,
+        node: CompleteCall,
+        *,
+        expected: Type | None,
+        receiver_type: Type,
+        signature: FunctionSignature,
+    ) -> Type:
+        return self._check_session_text_option(node, "Session::chat", "prompt")
+
     def check_session_compact(
         self,
         node: CompleteCall,
@@ -427,10 +437,14 @@ class BuiltinCallChecker:
         receiver_type: Type,
         signature: FunctionSignature,
     ) -> Type:
+        return self._check_session_text_option(node, "Session::compact", "instructions")
+
+    def _check_session_text_option(self, node: CompleteCall, name: str, option: str) -> Type:
+        """Check a unit session operation whose one text argument is optional."""
         return self._check_static_call(
             node,
-            "Session::compact",
-            (ParamSpec("instructions", TextType(), ParamZone.STANDARD, has_default=True),),
+            name,
+            (ParamSpec(option, TextType(), ParamZone.STANDARD, has_default=True),),
             UnitType(),
         )
 

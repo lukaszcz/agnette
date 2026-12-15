@@ -1,0 +1,342 @@
+{
+  "scenarios": [
+    {
+      "name": "claude_session_chats_directly_and_through_agentic",
+      "params": {
+        "backend": 0
+      },
+      "agents": {
+        "ask": {
+          "responses": [
+            "before",
+            "after"
+          ]
+        }
+      },
+      "expect": {
+        "stdout": "chatted\n",
+        "calls": {
+          "ask": 0
+        },
+        "sessions": [
+          {
+            "agent": "ask",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true,
+            "parent": null
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "call": 0,
+            "equals": "before chat"
+          },
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "call": 1,
+            "equals": "after chat"
+          }
+        ],
+        "session_operations": [
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 0,
+            "arg": "first topic",
+            "outcome": "success"
+          },
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 1,
+            "arg": "Discuss plans",
+            "outcome": "success"
+          },
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 2,
+            "arg": "",
+            "outcome": "success"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pi_rpc_session_chats",
+      "params": {
+        "backend": 1
+      },
+      "agents": {
+        "rpc": {
+          "responses": [
+            "before",
+            "after"
+          ]
+        }
+      },
+      "expect": {
+        "stdout": "chatted\n",
+        "calls": {
+          "rpc": 0
+        },
+        "sessions": [
+          {
+            "agent": "rpc",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true,
+            "parent": null
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "rpc",
+            "session": "session-1",
+            "call": 0,
+            "equals": "before chat"
+          },
+          {
+            "agent": "rpc",
+            "session": "session-1",
+            "call": 1,
+            "equals": "after chat"
+          }
+        ],
+        "session_operations": [
+          {
+            "agent": "rpc",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 0,
+            "arg": "first topic",
+            "outcome": "success"
+          },
+          {
+            "agent": "rpc",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 1,
+            "arg": "Discuss plans",
+            "outcome": "success"
+          },
+          {
+            "agent": "rpc",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 2,
+            "arg": "",
+            "outcome": "success"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command_session_chats",
+      "params": {
+        "backend": 2
+      },
+      "agents": {
+        "command": {
+          "responses": [
+            "before",
+            "after"
+          ]
+        }
+      },
+      "expect": {
+        "stdout": "chatted\n",
+        "calls": {
+          "command": 0
+        },
+        "sessions": [
+          {
+            "agent": "command",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true,
+            "parent": null
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "command",
+            "session": "session-1",
+            "call": 0,
+            "equals": "before chat"
+          },
+          {
+            "agent": "command",
+            "session": "session-1",
+            "call": 1,
+            "equals": "after chat"
+          }
+        ],
+        "session_operations": [
+          {
+            "agent": "command",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 0,
+            "arg": "first topic",
+            "outcome": "success"
+          },
+          {
+            "agent": "command",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 1,
+            "arg": "Discuss plans",
+            "outcome": "success"
+          },
+          {
+            "agent": "command",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 2,
+            "arg": "",
+            "outcome": "success"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a_backend_without_chat_raises_session_error",
+      "params": {
+        "backend": 0
+      },
+      "agents": {
+        "ask": {
+          "responses": [
+            "before",
+            "after"
+          ],
+          "session": {
+            "capabilities": [
+              "ask"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "stdout": "session: chat\n",
+        "calls": {
+          "ask": 0
+        },
+        "sessions": [
+          {
+            "agent": "ask",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true,
+            "parent": null
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "call": 0,
+            "equals": "before chat"
+          },
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "call": 1,
+            "equals": "after chat"
+          }
+        ],
+        "session_operations": [
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 0,
+            "arg": "first topic",
+            "outcome": "unsupported"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a_failed_chat_raises_agent_call_error_and_the_session_stays_usable",
+      "params": {
+        "backend": 0
+      },
+      "agents": {
+        "ask": {
+          "responses": [
+            "before",
+            "after"
+          ],
+          "session": {
+            "operations": {
+              "chat": [
+                "success",
+                {
+                  "outcome": "failed",
+                "cause": "nonzero_exit",
+                  "exit_code": 3
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "stdout": "agent: nonzero_exit\n",
+        "calls": {
+          "ask": 0
+        },
+        "sessions": [
+          {
+            "agent": "ask",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true,
+            "parent": null
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "call": 0,
+            "equals": "before chat"
+          },
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "call": 1,
+            "equals": "after chat"
+          }
+        ],
+        "session_operations": [
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 0,
+            "arg": "first topic",
+            "outcome": "success"
+          },
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "operation": "chat",
+            "call": 1,
+            "arg": "Discuss plans",
+            "outcome": "failed"
+          }
+        ]
+      }
+    }
+  ]
+}

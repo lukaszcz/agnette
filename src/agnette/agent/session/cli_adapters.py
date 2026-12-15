@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -135,8 +136,12 @@ class _CliPromptBackend(SandboxFixture):
 
     @property
     def operations(self) -> SessionOperations:
-        """No optional operations; backends that implement some override this."""
-        return SessionOperations()
+        """Every CLI backend chats; backends with more native operations override this."""
+        return SessionOperations(chat=self.chat)
+
+    @abstractmethod
+    def chat(self, prompt: str) -> None:
+        """Hand the terminal to the agent on this session's conversation, sending *prompt*."""
 
     def portable(self) -> PortableSession:
         """Unsupported unless the backend forks natively."""
@@ -162,11 +167,13 @@ class _CliPromptBackend(SandboxFixture):
         reported_failure: Callable[[str], _ReportedFailure | None] | None = None,
         stdout_to_file: bool = False,
         output_schema: str | None = None,
+        interactive: bool = False,
     ) -> SessionAskResponse:
         """Run one prepared prompt and translate process failures for sessions.
 
         *reported_failure* reads the failure an agent reported on stdout before
-        exiting nonzero; it replaces the stderr tail when present.
+        exiting nonzero; it replaces the stderr tail when present. *interactive*
+        hands the terminal to the agent, capturing nothing.
         """
         permission_mode = self._settings.permission_mode
         temp_files: list[Path] = []
@@ -197,10 +204,12 @@ class _CliPromptBackend(SandboxFixture):
                     sandbox=sandbox_run_for(
                         self._settings.sandbox, self._settings.get_sandbox_context
                     ),
+                    pty=interactive,
                 )
                 result = runner.run_prepared_prompt_result(
                     prepared,
                     idle_timeout=self._settings.idle_timeout,
+                    interactive=interactive,
                     stdout_callback=stdout_callback,
                     stdout_to_file=stdout_to_file,
                     stderr_callback=(
@@ -345,6 +354,19 @@ class AgentCommandSessionBackend(_CliPromptBackend):
             output_callback=request.output_callback,
         )
 
+    def chat(self, prompt: str) -> None:
+        """Run the command in the foreground with this session's id and the rendered prompt.
+
+        A command chats as it is asked: its author makes it interactive.
+        """
+        self._run_prompt(
+            prompt,
+            self._session.command,
+            delivery=PromptDelivery.FILE,
+            session_id=self._session.session_id,
+            interactive=True,
+        )
+
     def reset(self) -> None:
         """Replace the underlying id while retaining this backend instance."""
         self._session.session_id = str(uuid4())
@@ -384,9 +406,7 @@ class _SessionIdCliBackend(_CliPromptBackend, Generic[_SessionAgentT], ABC):
         stdout_stream = None
         if request.output_callback is not None and isinstance(session.agent, AgentClaude):
             stdout_stream = ClaudeOutputStream(request.output_callback)
-        was_started = session.started
-        session.started = True
-        try:
+        with self._starting_transcript():
             return self._run_prompt(
                 request.prompt,
                 command,
@@ -402,6 +422,24 @@ class _SessionIdCliBackend(_CliPromptBackend, Generic[_SessionAgentT], ABC):
                 ),
                 output_schema=request.output_schema,
             )
+
+    def chat(self, prompt: str) -> None:
+        """Start or resume this backend's transcript in the agent's terminal UI.
+
+        A transcript the UI was to start exists only once it holds a message: a later prompt
+        cannot resume one the user left empty.
+        """
+        command = self._chat_command(self._session)
+        with self._starting_transcript():
+            self._run_prompt(prompt, command, delivery=PromptDelivery.LITERAL, interactive=True)
+
+    @contextmanager
+    def _starting_transcript(self) -> Iterator[None]:
+        """Count the transcript as started, unless the process that was to start it never ran."""
+        session = self._session
+        was_started, session.started = session.started, True
+        try:
+            yield
         except SessionAskError as error:
             if not was_started and _creation_not_launched(error):
                 session.started = False
@@ -429,12 +467,18 @@ class _SessionIdCliBackend(_CliPromptBackend, Generic[_SessionAgentT], ABC):
     ) -> list[str]:
         """Build the backend-specific command for the current session state."""
 
+    @abstractmethod
+    def _chat_command(self, session: _SessionIdCliState[_SessionAgentT]) -> list[str]:
+        """Build the backend-specific interactive command for the current session state."""
+
+    @classmethod
+    def attach(cls, agent: _SessionAgentT, session_id: str, settings: BackendSettings) -> Self:
+        """Return a backend for a transcript that already exists natively."""
+        return cls(_SessionIdCliState(agent, session_id, "", False, started=True), settings)
+
     def _forked(self, session_id: str) -> Self:
         """Return a backend for an already-created native fork of this transcript."""
-        return type(self)(
-            _SessionIdCliState(self._session.agent, session_id, "", False, started=True),
-            self._settings,
-        )
+        return self.attach(self._session.agent, session_id, self._settings)
 
     def _unstarted_fork(self) -> Self:
         """Fork deferred local state before either transcript exists natively."""
@@ -452,8 +496,8 @@ class ClaudeCliSessionBackend(_SessionIdCliBackend[AgentClaude]):
 
     @property
     def operations(self) -> SessionOperations:
-        """Claude compacts and forks natively."""
-        return SessionOperations(compact=self.compact, fork=self.fork)
+        """Claude chats, compacts and forks natively."""
+        return SessionOperations(chat=self.chat, compact=self.compact, fork=self.fork)
 
     def _prompt_command(
         self,
@@ -477,6 +521,14 @@ class ClaudeCliSessionBackend(_SessionIdCliBackend[AgentClaude]):
                 verbose=stream_output,
                 stream_output=stream_output,
             )
+        )
+
+    def _chat_command(self, session: _SessionIdCliState[AgentClaude]) -> list[str]:
+        return session.agent.interactive_session_argv(
+            session.session_id,
+            resume=session.started,
+            name=session.name if not session.started else "",
+            permission_mode=self._settings.permission_mode,
         )
 
     def compact(self, instructions: str) -> None:
@@ -626,6 +678,25 @@ class CodexCliSessionBackend(_CliPromptBackend):
             reply = turn.reply
         return replace(response, content=reply)
 
+    def chat(self, prompt: str) -> None:
+        """Resume the thread in Codex's terminal UI.
+
+        Only an ask reports the id of the thread it starts, so a chat cannot start one.
+        """
+        session_id = self._session.session_id
+        if session_id is None:
+            raise SessionHostError(
+                "a Codex session can chat only after its first ask", SessionOperation.CHAT.value
+            )
+        self._run_prompt(
+            prompt,
+            self._session.agent.interactive_session_argv(
+                session_id, permission_mode=self._settings.permission_mode
+            ),
+            delivery=PromptDelivery.LITERAL,
+            interactive=True,
+        )
+
     def _settle_failed_turn(self, turn: _CodexTurn, *, starting: bool) -> _ReportedFailure | None:
         """Keep a failed starting turn's thread resumable; return the turn's failure."""
         if turn.failure is not None and starting:
@@ -646,8 +717,8 @@ class PiCliSessionBackend(_SessionIdCliBackend[AgentPi]):
 
     @property
     def operations(self) -> SessionOperations:
-        """Pi's CLI forks natively."""
-        return SessionOperations(fork=self.fork)
+        """Pi's CLI chats and forks natively."""
+        return SessionOperations(chat=self.chat, fork=self.fork)
 
     def _prompt_command(
         self,
@@ -665,6 +736,13 @@ class PiCliSessionBackend(_SessionIdCliBackend[AgentPi]):
                 name=session.name if not session.started else "",
                 permission_mode=permission_mode,
             )
+        )
+
+    def _chat_command(self, session: _SessionIdCliState[AgentPi]) -> list[str]:
+        return session.agent.interactive_session_argv(
+            session.session_id,
+            name=session.name if not session.started else "",
+            permission_mode=self._settings.permission_mode,
         )
 
     def fork(self) -> PiCliSessionBackend:

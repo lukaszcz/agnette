@@ -20,6 +20,8 @@ def test_session_methods_typecheck_with_declared_result_types() -> None:
     checked = resolve_and_check_repl_entry(
         "let session = Session::default()\n"
         'session.compact(instructions = "retain decisions")\n'
+        "session.chat()\n"
+        'session.chat("discuss")\n'
         "session.reset()\n"
         "let forked: Session = session.fork()\n"
         "let session-stats: SessionStats = session.stats()\n"
@@ -28,8 +30,8 @@ def test_session_methods_typecheck_with_declared_result_types() -> None:
         "forked"
     )
 
-    forked = checked.resolved.program.body.items[3]
-    session_stats = checked.resolved.program.body.items[4]
+    forked = checked.resolved.program.body.items[5]
+    session_stats = checked.resolved.program.body.items[6]
     assert isinstance(forked, LetDecl)
     assert isinstance(session_stats, LetDecl)
     session = checked.type_env.type_table.builtin_declaration("Session")
@@ -141,6 +143,8 @@ def test_session_ask_rejects_a_rigid_generic_target() -> None:
         "let session = Session::default()\nsession.ask(1)",
         "let session = Session::default()\nsession.compact(1)",
         'let session = Session::default()\nsession.compact("one", "two")',
+        "let session = Session::default()\nsession.chat(1)",
+        'let session = Session::default()\nsession.chat("one", "two")',
         "let session = Session::default()\nsession.reset(1)",
         "let session = Session::default()\nsession.fork(1)",
         "let session = Session::default()\nsession.stats(1)",

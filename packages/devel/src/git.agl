@@ -4,31 +4,24 @@ import std/config
 import std/git
 import devel/utils
 
-let resolve-conflicts-prompt = """
-  Fix all conflicts and finish the merge.
-  Make sure to preserve functionality from both branches.
-"""
-
 @doc("""
-  Merge `ref` into the current branch, calling `resolve` with a prompt to fix conflicts, if any.
+  Merge `ref` into the current branch, having the agent resolve conflicts: in a chat if
+  `interactive`, otherwise unattended.
 
   Merge configuration such as `merge.ff`, `merge.autoStash` and `merge.log` does not apply; see
   `std/git::merge`.
 
   Raises `GitError` when git cannot merge `ref`.
 """)
-def merge-with(ref: git::ref, resolve: text -> unit) -> unit =
+def Agentic::merge(self, ref: git::ref, interactive: bool = false) -> unit =
   case git::merge(ref) of
-    | git::Conflicted(_) => resolve(resolve-conflicts-prompt)
+    | git::Conflicted(_) =>
+      let prompt = """
+        Fix all conflicts and finish the merge.
+        Make sure to preserve functionality from both branches.
+      """
+      self.ask-or-chat(prompt, interactive)
     | _ => ()
-
-@doc("Merge `ref` as `merge-with` does, asking the agent to resolve conflicts.")
-def Agentic::merge(self, ref: git::ref) -> unit =
-  merge-with(ref, self.ask(?))
-
-@doc("Merge `ref` as `merge-with` does, resolving conflicts in a chat if `interactive`.")
-def Agent::merge(self, ref: git::ref, interactive: bool = false) -> unit =
-  merge-with(ref, self.ask-or-chat(?, interactive))
 
 def Agentic::commit(self) -> unit =
   self.ask("Commit changes on the current branch.")

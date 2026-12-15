@@ -286,6 +286,18 @@ class TraceStore:
             extra.update(call_info)
         self._emit("agent_response", extra, span)
 
+    def session_chat(
+        self,
+        *,
+        agent: dict[str, object],
+        prompt: str,
+        span: "SourceSpan | Location | None" = None,
+    ) -> None:
+        """Record a session handing the terminal to its *agent*, with the *prompt* it sends."""
+        if self._path is None:
+            return
+        self._emit("session_chat", {"agent": agent, "prompt": prompt}, span)
+
     def parse_result(
         self,
         *,

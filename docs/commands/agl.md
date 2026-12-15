@@ -372,6 +372,11 @@ ignores SIGINT and SIGQUIT while waiting, as for `std/os::edit`. There is no idl
 response capture, parsing, or retry. Launch failures and nonzero exits raise `AgentCallError`.
 `AgentCommand` keeps its command and prompt-file interpolation; supply an interactive command.
 
+`Session::chat(prompt = "")` opens the same UI on a session's conversation instead, under the
+sandboxing and environment the session opened with; asks before and after it share the
+conversation ([session runners](#session-runners)). `chat` is a member of the `Agentic` trait, so
+code generic over agents and sessions can chat with either.
+
 `AgentCommand(command)`, `AgentClaude(model = "", thinking = "")`,
 `AgentCodex(model = "", thinking = "")`, and `AgentPi(provider = "", model = "", thinking = "")`
 each build their own argv; select one with an `Agent` value or `std/config::agent`. An empty field
@@ -484,13 +489,26 @@ mode's permission flag ([sandbox](../agl/reference/agent-calls.md#sandbox)).
 
 | Agent, transport | Invocation | Native optional operations |
 | --- | --- | --- |
-| `AgentCommand`, `Cli` | the command | none |
-| `AgentClaude`, `Cli` | `claude -p --session-id <id> …`, later prompts `--resume <id>` | `compact`, `fork` |
-| `AgentCodex`, `Cli` | `codex exec --json … -` starts a thread, `codex exec resume <id> --json … -` continues it (prompt on stdin) | none |
-| `AgentPi`, `Cli` | `pi -p --session-id <id> …` | `fork` |
-| `AgentPi`, `Rpc` (the `AgentPi` default) | one persistent `pi --mode rpc …` process | `compact`, `fork`, `set-name`, `stats` |
+| `AgentCommand`, `Cli` | the command | `chat` |
+| `AgentClaude`, `Cli` | `claude -p --session-id <id> …`, later prompts `--resume <id>` | `chat`, `compact`, `fork` |
+| `AgentCodex`, `Cli` | `codex exec --json … -` starts a thread, `codex exec resume <id> --json … -` continues it (prompt on stdin) | `chat` |
+| `AgentPi`, `Cli` | `pi -p --session-id <id> …` | `chat`, `fork` |
+| `AgentPi`, `Rpc` (the `AgentPi` default) | one persistent `pi --mode rpc …` process | `chat`, `compact`, `fork`, `set-name`, `stats` |
 
-Every runner supports `ask`, `reset`, and `close`; any other operation raises `SessionError`. A
+Every runner supports `ask`, `reset`, and `close`; any other operation raises `SessionError`.
+
+A `chat` runs the same invocation without the non-interactive flag, the prompt as its last
+argument: `claude --session-id <id> …` (`--resume <id>` once the conversation has started),
+`codex resume <id> …`, `pi --session-id <id> …`; a command session runs its command with the
+terminal attached. A Pi RPC session stops its process for the chat and resumes the conversation in
+a new one afterwards. Limits:
+
+- a Codex session can chat only after its first `ask`, which starts the thread;
+- a Claude conversation that begins with a chat the user leaves without sending anything is not
+  saved, so the next operation fails;
+- Pi finds a session by the working directory, so chat from the directory the session asks from.
+
+A
 non-empty `Session::open` `name` is passed to Claude and Pi and rejected for command and Codex
 sessions. An explicit-agent ask that sends a single prompt (`parse-error-retries = 0`, or a `text`
 or `unit` target) runs Claude or Codex as a plain prompt command (`claude -p …`, `codex exec --json

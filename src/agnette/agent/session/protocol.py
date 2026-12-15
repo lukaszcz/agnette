@@ -18,6 +18,7 @@ class SessionOperation(StrEnum):
     """Session operations, as named in lifecycle errors."""
 
     ASK = "ask"
+    CHAT = "chat"
     COMPACT = "compact"
     FORK = "fork"
     SET_NAME = "set-name"
@@ -111,8 +112,13 @@ class SessionAskError(AgentTransportError):
 
 @dataclass(frozen=True, slots=True)
 class SessionOperations:
-    """The optional operations a backend implements natively; ``None`` is unsupported."""
+    """The optional operations a backend implements natively; ``None`` is unsupported.
 
+    ``chat`` hands the terminal to the agent's UI on this conversation, sending a prompt first,
+    and returns when the UI exits; it raises :class:`SessionAskError` like ``ask``.
+    """
+
+    chat: Callable[[str], None] | None = None
     compact: Callable[[str], None] | None = None
     fork: Callable[[], SessionBackend] | None = None
     set_name: Callable[[str], None] | None = None

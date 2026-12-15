@@ -80,6 +80,37 @@ def test_chat_hands_the_prompt_and_environment_to_a_foreground_agent(
     assert all(not file.exists() for file in prompt_files)
 
 
+def test_code_generic_over_agentic_values_chats_with_an_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import agnette.core.process as process
+
+    calls: list[list[str]] = []
+
+    def foreground(argv: list[str], **_: object) -> int:
+        calls.append(argv)
+        return 0
+
+    monkeypatch.setattr(process, "run_foreground_ignoring_signals", foreground)
+    source = (
+        "import std/config\n"
+        "def discuss[A]{Agentic[A]}(agent: A, topic: text) -> unit =\n"
+        '  agent.chat("Discuss " ++ topic)\n'
+        "  Agentic::chat(agent)\n"
+        "program def main() -> unit =\n"
+        "  config::sandbox := Disabled\n"
+        '  let worker: Agent = AgentClaude("sonnet", "high")\n'
+        '  discuss(worker, "plans")\n'
+    )
+    result = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).run(
+        source, roots=agl_roots()
+    )
+
+    assert result.ok, result
+    command = ["claude", "--model", "sonnet", "--effort", "high", "--"]
+    assert calls == [[*command, "Discuss plans"], [*command, ""]]
+
+
 @pytest.mark.parametrize("outcome", ["nonzero", "missing", "invalid", "interpolation"])
 def test_chat_raises_a_catchable_agent_call_error(
     monkeypatch: pytest.MonkeyPatch,

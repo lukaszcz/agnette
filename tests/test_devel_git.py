@@ -38,6 +38,7 @@ if "Fix all conflicts" in Path(sys.argv[1]).read_text():
     Path("f.txt").write_text("both\\n")
 subprocess.run(["git", "add", "-A"], check=True)
 subprocess.run(["git", "commit", "-q", "--no-edit", "-m", "by the agent"], check=True)
+print("agent output")
 """
 
 
@@ -138,9 +139,15 @@ agent-git::merge-main(
     assert ("-p" in argv) != interactive
 
 
+@pytest.mark.parametrize("interactive", [False, True])
 def test_a_session_resolves_a_conflicting_merge_and_commits(
-    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    interactive: bool,
 ) -> None:
+    """A chat gives the agent the terminal, so only then does its output reach it uncaptured."""
     repo = init_repo(tmp_path / "repo", env)
     conflicting_branches(repo, env)
     script = write_script(tmp_path, "agent", _MOCK_AGENT)
@@ -148,13 +155,14 @@ def test_a_session_resolves_a_conflicting_merge_and_commits(
 std/config::sandbox := Disabled
 {scripted_agent("agent", script)}
 let session = Session::open(agent)
-session.merge("other")
+session.merge("other", {str(interactive).lower()})
 std/fs::write("left.txt", "left")
 session.commit()
 """
 
     run_devel_program(body, repo, monkeypatch, imports=("std/config", "std/fs", "devel/git"))
 
+    assert capfd.readouterr().out.count("agent output") == (1 if interactive else 0)
     assert git_output(repo, ["show", "HEAD~1:f.txt"], env) == "both"
     assert git_output(repo, ["show", "HEAD:left.txt"], env) == "left"
     assert git_output(repo, ["status", "--porcelain"], env) == ""

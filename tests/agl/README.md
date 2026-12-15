@@ -187,12 +187,12 @@ Scripted boundaries (every script must be fully consumed; an absent key allows n
   non-command variants), consumed in order. A list is strict; the object form adds
   `repeat_last` and `interrupt_on_call` (the n-th call, 1-based, counted like `calls`,
   raises `KeyboardInterrupt`, surfacing as `AgentCancelled`). Session and ordinary asks share
-  the queue. `session.capabilities` lists supported operations (`ask`, `compact`, `fork`,
+  the queue. `session.capabilities` lists supported operations (`ask`, `chat`, `compact`, `fork`,
   `set-name`, `stats`; default all) — omit one to script a capability rejection.
   `session.operations` maps native operations
-  (`compact`, `reset`, `fork`, `stats`, `set-name`) to ordered outcomes: `success`, a
-  `stats` object, or (legacy, prefer `capabilities`) `unsupported`; `reset` cannot be
-  unsupported. `session.ask` scripts each session prompt as `success` or a transport
+  (`chat`, `compact`, `reset`, `fork`, `stats`, `set-name`) to ordered outcomes: `success`, a
+  `stats` object, a transport failure for `chat` (as for `session.ask`), or (legacy, prefer
+  `capabilities`) `unsupported`; `reset` cannot be unsupported. `session.ask` scripts each session prompt as `success` or a transport
   failure (`cause`, optional `exit_code`, `stderr_tail`, `elapsed`).
 - `shell` — ordered calls: the rendered `command` plus optional `stdout`, `stderr`
   (or `stdout_hex`/`stderr_hex` for non-UTF-8 bytes, taking precedence), `returncode`,

@@ -61,6 +61,18 @@ builtin def Session::ask[T]{Decodable[T]}(
   parse-error-retries: int = std/config::parse-error-retries,
 ) -> T
 
+@doc("""
+  Open the agent's interactive terminal UI on the session's conversation and wait for it to exit.
+
+  Sends `prompt` first unless it is empty. What is said in the UI stays in the conversation.
+  Uses the session's sandboxing and environment, inheriting stdio; while waiting, AgM ignores
+  SIGINT and SIGQUIT as for `std/os::edit`. Has no idle timeout or response parsing.
+
+  Raises `SessionError` for an unavailable session or one that cannot chat, and `AgentCallError`
+  on launch failure or nonzero exit.
+""")
+builtin def Session::chat(self, prompt: text = "") -> unit
+
 instance Agentic[Session]
   def ask[T]{Decodable[T]}(self, prompt, format, strict-json, parse-error-retries) =
     AgentInternals::forward-ask::[T](
@@ -73,6 +85,8 @@ instance Agentic[Session]
         parse-error-retries = parse-error-retries,
       ),
     )
+
+  def chat(self, prompt) = Session::chat(self, prompt)
 
 @doc("""
   Compact the session's conversation using the optional instructions.

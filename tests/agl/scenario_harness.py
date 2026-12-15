@@ -24,6 +24,7 @@ import pytest
 from agnette.agent.session.protocol import (
     PortableSet,
     SessionAgentError,
+    SessionAskError,
     SessionHostError,
     SessionOperation,
     SessionOperations,
@@ -176,6 +177,43 @@ def _outcome_name(outcome: Any) -> str:
     return str(outcome.get("outcome", "success")) if isinstance(outcome, dict) else str(outcome)
 
 
+def _transport_failure(outcome: dict[str, Any]) -> SessionAskError:
+    """The transport failure a scripted ask or chat *outcome* describes."""
+    from agnette.agent.transport import AgentCallInfo
+
+    elapsed = float(outcome.get("elapsed", 0.0))
+    exit_code = outcome.get("exit_code")
+    if not isinstance(exit_code, int | None):
+        raise ValueError("session outcome exit_code must be an integer or null")
+    return SessionAskError(
+        cause=outcome.get("cause", "timeout"),
+        exit_code=exit_code,
+        stderr_tail=str(outcome.get("stderr_tail", "")),
+        elapsed=elapsed,
+        call_info=AgentCallInfo(
+            argv=[],
+            prompt_via_stdin=False,
+            elapsed=elapsed,
+            exit_code=exit_code,
+            sandboxed=False,
+            permission_mode="none",
+        ),
+    )
+
+
+def _agl_ask_error(error: SessionAskError) -> Exception:
+    """*error* as the evaluator's host protocol reports it."""
+    from agnette.agl.runtime.sessions import SessionAskError as AglSessionAskError
+
+    return AglSessionAskError(
+        cause=error.cause,
+        exit_code=error.exit_code,
+        stderr_tail=error.stderr_tail,
+        elapsed=error.elapsed,
+        call_info=None,
+    )
+
+
 class _PromptEvent(NamedTuple):
     """One recorded prompt observation: everything a scenario's ``prompts[]`` entry checks.
 
@@ -280,18 +318,21 @@ class ScriptedAgent:
                 except (ValueError, InterpolationError) as error:
                     raise SessionAgentError(str(error), "open") from error
                 command_without_session_id = self.require_session_id and not continues_conversation
-                capabilities = frozenset({SessionOperation.ASK})
+                capabilities = frozenset({SessionOperation.ASK, SessionOperation.CHAT})
                 supports_name = False
             elif isinstance(spec, AgentClaude):
-                capabilities = frozenset(
-                    {SessionOperation.ASK, SessionOperation.COMPACT, SessionOperation.FORK}
-                )
+                capabilities = frozenset(SessionOperation) - {
+                    SessionOperation.SET_NAME,
+                    SessionOperation.STATS,
+                }
                 supports_name = True
             elif isinstance(spec, AgentCodex):
-                capabilities = frozenset({SessionOperation.ASK})
+                capabilities = frozenset({SessionOperation.ASK, SessionOperation.CHAT})
                 supports_name = False
             elif isinstance(spec, AgentPi):
-                capabilities = frozenset({SessionOperation.ASK, SessionOperation.FORK})
+                capabilities = frozenset(
+                    {SessionOperation.ASK, SessionOperation.CHAT, SessionOperation.FORK}
+                )
                 supports_name = True
             else:
                 raise SessionHostError("unsupported session agent", "open")
@@ -517,6 +558,9 @@ class _ScriptedSessionService:
     def set_name(self, handle: str, name: str) -> None:
         self._attempt(handle, "set-name", name, lambda: self._service.set_name(handle, name))
 
+    def chat(self, handle: str, prompt: str) -> None:
+        self._attempt(handle, "chat", prompt, lambda: self._service.chat(handle, prompt))
+
     def stats(self, handle: str) -> Any:
         return self._attempt(handle, "stats", None, lambda: self._service.stats(handle))
 
@@ -739,7 +783,6 @@ class ScenarioSessionHost:
 
     def ask(self, handle: str, prompt: str) -> str:
         from agnette.agent.session.protocol import SessionAskRequest
-        from agnette.agl.runtime.sessions import SessionAskError as AglSessionAskError
 
         try:
             return (
@@ -749,16 +792,8 @@ class ScenarioSessionHost:
             )
         except SessionHostError as error:
             self._raise_host_error(error)
-        except Exception as error:
-            if hasattr(error, "cause"):
-                raise AglSessionAskError(
-                    cause=error.cause,
-                    exit_code=error.exit_code,
-                    stderr_tail=error.stderr_tail,
-                    elapsed=error.elapsed,
-                    call_info=None,
-                ) from error
-            raise
+        except SessionAskError as error:
+            raise _agl_ask_error(error) from error
 
     def ask_request(self, handle: str, request: Any) -> Any:
         from agnette.agl.runtime.request import AgentResponse
@@ -793,6 +828,9 @@ class ScenarioSessionHost:
 
     def set_name(self, handle: str, name: str) -> None:
         self._operation(handle, "set_name", name)
+
+    def chat(self, handle: str, prompt: str) -> None:
+        self._operation(handle, "chat", prompt)
 
     def stats(self, handle: str) -> Any:
         try:
@@ -870,10 +908,14 @@ class ScenarioSessionHost:
                 service.compact(handle, arg)
             elif name == "set_name":
                 service.set_name(handle, arg)
+            elif name == "chat":
+                service.chat(handle, arg)
             else:
                 service.reset(handle)
         except SessionHostError as error:
             self._raise_host_error(error)
+        except SessionAskError as error:
+            raise _agl_ask_error(error) from error
 
     def _service_for(self, agent: Any) -> _ScriptedSessionService:
         from agnette.agl.runtime.sessions import SessionHostError as AglSessionHostError
@@ -936,6 +978,7 @@ class _ScriptedSessionBackend:
             fork=native(SessionOperation.FORK, self.fork),
             set_name=native(SessionOperation.SET_NAME, self.set_name),
             stats=native(SessionOperation.STATS, self.stats),
+            chat=native(SessionOperation.CHAT, self.chat),
         )
 
     def supports(self, operation: str) -> bool:
@@ -944,8 +987,7 @@ class _ScriptedSessionBackend:
         ) in self._native_capabilities and self._agent._supports_operation(operation)
 
     def ask(self, request: Any) -> Any:
-        from agnette.agent.session.protocol import SessionAskError, SessionAskResponse
-        from agnette.agent.transport import AgentCallInfo
+        from agnette.agent.session.protocol import SessionAskResponse
 
         self._session.prompts.append(request.prompt)
         self._agent.prompt_events.append(
@@ -954,24 +996,7 @@ class _ScriptedSessionBackend:
         self._agent._interrupt_if_scheduled()
         outcome = self._agent._next_session_ask_outcome()
         if isinstance(outcome, dict):
-            elapsed = float(outcome.get("elapsed", 0.0))
-            exit_code = outcome.get("exit_code")
-            if not isinstance(exit_code, int | None):
-                raise ValueError("session ask outcome exit_code must be an integer or null")
-            raise SessionAskError(
-                cause=outcome.get("cause", "timeout"),
-                exit_code=exit_code,
-                stderr_tail=str(outcome.get("stderr_tail", "")),
-                elapsed=elapsed,
-                call_info=AgentCallInfo(
-                    argv=[],
-                    prompt_via_stdin=False,
-                    elapsed=elapsed,
-                    exit_code=exit_code,
-                    sandboxed=False,
-                    permission_mode="none",
-                ),
-            )
+            raise _transport_failure(outcome)
         if outcome != "success":
             raise ValueError("session ask outcome must be 'success' or a transport failure")
         return SessionAskResponse(content=self._agent._next_response())
@@ -994,6 +1019,11 @@ class _ScriptedSessionBackend:
 
     def set_name(self, name: str) -> None:
         self._apply_operation("set-name", name)
+
+    def chat(self, prompt: str) -> None:
+        outcome = self._apply_operation("chat", prompt)
+        if isinstance(outcome, dict):
+            raise _transport_failure(outcome)
 
     def stats(self) -> Any:
         from agnette.agent.session.protocol import SessionStats

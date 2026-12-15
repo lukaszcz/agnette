@@ -949,6 +949,10 @@ def _builtin_function_signature(
                 )
             session_self = _self_param(_SESSION_PRELUDE_TYPE)
             return {
+                "chat": FunctionSignature(
+                    params=(session_self, _std_param("prompt", TextType(), has_default=True)),
+                    result=UnitType(),
+                ),
                 "compact": FunctionSignature(
                     params=(
                         session_self,
@@ -1426,6 +1430,7 @@ class _Checker:
         }
         session_method_checkers: dict[str, _BuiltinMethodChecker] = {
             "ask": self._builtins.check_session_ask,
+            "chat": self._builtins.check_session_chat,
             "compact": self._builtins.check_session_compact,
             "reset": self._builtins.check_session_reset,
             "fork": self._builtins.check_session_fork,

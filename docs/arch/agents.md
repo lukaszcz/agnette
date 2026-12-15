@@ -7,7 +7,7 @@ AgL runs native agents and custom commands through a shared subprocess and sessi
 - An agent is an immutable host *spec* (`agent/spec.py`): one per native kind, each building its own argv, plus a verbatim custom command. AgL's `Agent` enum decodes into this catalog.
 - `agent/spec.py` holds each native CLI's permission-mode flag table (`PermissionMode`: native, unrestricted, none); session adapters attach native response-schema flags, and sandbox preparation adds `--no-daemon` for Codex.
 - The runner (`agent/runner.py`) delivers rendered prompts (placeholder, `@<path>` argument, or stdin), prepares the sandbox from a `SandboxRun` ([sandbox.md](sandbox.md)), captures output, and enforces an idle timeout. Results keep streams undecoded until their text is needed. Arguments interpolate `%{name}` holes through `util/interp.py`.
-- Interactive chats are ordinary stdlib externs reusing spec-owned interactive argv builders; they inherit the terminal, with no capture or idle timeout.
+- Interactive chats are ordinary stdlib externs reusing spec-owned interactive argv builders; they inherit the terminal, with no capture or idle timeout. A session chat (`SessionOperations.chat`) runs the spec's session variant of that argv through the runner's interactive mode.
 
 ## Host Agent Values
 
@@ -25,8 +25,8 @@ Structured responses carry a per-ask schema through `AglSessionHost` and `Sessio
 
 `SessionService` (`agent/session/service.py`) gives one backend-neutral lifecycle for continuing conversations: opaque handles, backend instances, and release of every owned process at the command or interpreter boundary. `SessionService.ask` resends an ask whose `SessionAskError` is `server_overloaded` with backoff (`OVERLOAD_RETRY_DELAYS`). Permission mode, sandbox limits, and environment are fixed when a session opens, with no per-ask override. Two backend families implement it:
 
-- **CLI adapters** map the lifecycle to each agent CLI's create/continue/compact/fork flags, preparing a fresh sandboxed command per prompt. Codex always runs with `--json`; a failure it reports there replaces the stderr tail.
-- **Pi RPC** owns one persistent streaming JSONL child process (`agent/session/rpc.py`); one `poll`-driven pump on the calling thread multiplexes stdin writes with stdout/stderr reads, so the backend starts no Python thread; signals wake the pump and its stderr echo (`core.signals`), so Ctrl-C is prompt without an idle deadline, even on a stalled terminal; an interrupted start or close still terminates the child and closes its pipes at once.
+- **CLI adapters** map the lifecycle to each agent CLI's create/continue/chat/compact/fork flags, preparing a fresh sandboxed command per prompt. Codex always runs with `--json`; a failure it reports there replaces the stderr tail.
+- **Pi RPC** owns one persistent streaming JSONL child process (`agent/session/rpc.py`); one `poll`-driven pump on the calling thread multiplexes stdin writes with stdout/stderr reads, so the backend starts no Python thread; signals wake the pump and its stderr echo (`core.signals`), so Ctrl-C is prompt without an idle deadline, even on a stalled terminal; an interrupted start or close still terminates the child and closes its pipes at once. A chat closes the process, lends the session id to the Pi CLI adapter, then resumes it in a new process.
 
 Sessions are owned by the process that opened them: in a forked child every inherited session is inert (its backend drops only its descriptor copies, never the shared process), the default session reopens fresh, and sweeps close only the child's own sessions. Close and reset sweeps defer termination signals until every eligible session has had a close attempt.
 

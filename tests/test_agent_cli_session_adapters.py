@@ -1863,3 +1863,167 @@ def test_service_does_not_retry_other_ask_failures(monkeypatch: pytest.MonkeyPat
 
     assert sleeps == []
     assert len(transport.calls) == 1
+
+
+class ForegroundTransport:
+    """The terminal hand-over seam: records each chat's argv and what a command's prompt file held.
+
+    Each outcome is an exit status, or an error that keeps the agent from starting.
+    """
+
+    def __init__(self, *outcomes: int | OSError) -> None:
+        self.outcomes = list(outcomes)
+        self.calls: list[list[str]] = []
+        self.prompt_files: list[str] = []
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def run(argv: list[str], **_options: object) -> int:
+            self.calls.append(argv)
+            if Path(argv[-1]).is_file():
+                self.prompt_files.append(Path(argv[-1]).read_text())
+            outcome = self.outcomes.pop(0) if self.outcomes else 0
+            if isinstance(outcome, OSError):
+                raise outcome
+            return outcome
+
+        monkeypatch.setattr("agnette.core.process.run_foreground_ignoring_signals", run)
+
+
+def _chat(backend: SessionBackend, prompt: str) -> None:
+    chat = backend.operations.chat
+    assert chat is not None
+    chat(prompt)
+
+
+def test_claude_chat_starts_a_named_transcript_that_later_prompts_and_chats_resume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    terminal = ForegroundTransport()
+    terminal.install(monkeypatch)
+    transport = CaptureTransport([CaptureOutcome("answer")])
+    transport.install(monkeypatch)
+    backend = _open(AgentClaude("m", "t"), name="named", permission_mode=PermissionMode.NATIVE)
+
+    _chat(backend, "first")
+    backend.ask(SessionAskRequest("question"))
+    _chat(backend, "")
+
+    session_id = terminal.calls[0][2]
+    options = ["--model", "m", "--effort", "t", "--permission-mode", "auto", "--"]
+    assert terminal.calls == [
+        ["claude", "--session-id", session_id, "-n", "named", *options, "first"],
+        ["claude", "--resume", session_id, *options, ""],
+    ]
+    assert transport.calls[0][0][:4] == ["claude", "-p", "--resume", session_id]
+
+
+def test_pi_chat_opens_the_session_its_prompts_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    terminal = ForegroundTransport()
+    terminal.install(monkeypatch)
+    transport = CaptureTransport([CaptureOutcome("answer")])
+    transport.install(monkeypatch)
+    backend = _open(AgentPi("p", "m", "t"), name="named")
+
+    _chat(backend, "first")
+    backend.ask(SessionAskRequest("question"))
+    _chat(backend, "second")
+
+    session_id = terminal.calls[0][2]
+    options = ["--provider", "p", "--model", "m", "--thinking", "t", "--"]
+    assert terminal.calls == [
+        ["pi", "--session-id", session_id, "--name", "named", *options, "first"],
+        ["pi", "--session-id", session_id, *options, "second"],
+    ]
+    assert transport.calls[0][0][:4] == ["pi", "-p", "--session-id", session_id]
+
+
+def test_codex_chat_resumes_the_thread_an_ask_started_and_cannot_start_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    terminal = ForegroundTransport()
+    terminal.install(monkeypatch)
+    transport = CaptureTransport([CaptureOutcome(_codex_reply("answer", "thread"))])
+    transport.install(monkeypatch)
+    backend = _open(AgentCodex("m", "t"), permission_mode=PermissionMode.UNRESTRICTED)
+
+    with pytest.raises(SessionHostError) as unstarted:
+        _chat(backend, "too early")
+    backend.ask(SessionAskRequest("question"))
+    _chat(backend, "discuss")
+
+    assert unstarted.value.operation == SessionOperation.CHAT
+    assert terminal.calls == [
+        [
+            "codex",
+            "resume",
+            "thread",
+            "--model",
+            "m",
+            "-c",
+            "model_reasoning_effort=t",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--",
+            "discuss",
+        ]
+    ]
+
+
+def test_command_chat_runs_the_command_with_the_session_id_and_a_prompt_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    terminal = ForegroundTransport()
+    terminal.install(monkeypatch)
+    transport = CaptureTransport([CaptureOutcome("answer")])
+    transport.install(monkeypatch)
+    backend = _open(AgentCommand("worker %{SESSION_ID} %{PROMPT_FILE}"))
+
+    backend.ask(SessionAskRequest("question"))
+    _chat(backend, "discuss")
+
+    ((command, session_id, prompt_file),) = terminal.calls
+    assert (command, session_id) == ("worker", transport.calls[0][0][1])
+    assert terminal.prompt_files == ["discuss"]
+    assert not Path(prompt_file).exists()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "cause", "resumed"),
+    [(3, "nonzero_exit", True), (FileNotFoundError("no claude"), "spawn_failure", False)],
+)
+def test_a_failed_first_chat_starts_the_transcript_only_if_the_agent_ran(
+    monkeypatch: pytest.MonkeyPatch, outcome: int | OSError, cause: str, resumed: bool
+) -> None:
+    terminal = ForegroundTransport(outcome)
+    terminal.install(monkeypatch)
+    transport = CaptureTransport([CaptureOutcome("answer")])
+    transport.install(monkeypatch)
+    backend = _open(AgentClaude("m", "t"))
+
+    with pytest.raises(SessionAskError) as failure:
+        _chat(backend, "first")
+    backend.ask(SessionAskRequest("question"))
+
+    assert failure.value.cause == cause
+    assert transport.calls[0][0][2] == ("--resume" if resumed else "--session-id")
+
+
+def test_a_sandboxed_session_chat_gets_a_controlling_terminal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    write_sandbox_home(home)
+    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
+    terminal = ForegroundTransport()
+    terminal.install(monkeypatch)
+    backend = _open(
+        AgentCommand("cat %{SESSION_ID}"),
+        get_sandbox_context=session_sandbox_context(home),
+        permission_mode=PermissionMode.UNRESTRICTED,
+        sandbox=SandboxLimits(),
+    )
+
+    _chat(backend, "discuss")
+
+    ((argv,),) = (terminal.calls,)
+    _sandbox_wrapped_argv_prefix(argv, home)
+    assert "agnette.sandbox.pty" in argv

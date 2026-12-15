@@ -1,0 +1,22 @@
+# A session hands its conversation to the terminal; through `Agentic`, generic code can ask for it.
+def discuss[A]{Agentic[A]}(agent: A, topic: text) -> unit =
+  agent.chat("Discuss %{topic}")
+
+program def main(backend: int) -> unit =
+  let agent: Agent = if
+    | backend == 0 => AgentClaude("model", "high")
+    | backend == 1 => AgentPi("rpc", "model", "high")
+    | else => AgentCommand("command \%{SESSION_ID}")
+  let session = Session::open(agent)
+  session.ask("before chat")
+  try
+    session.chat("first topic")
+    discuss(session, "plans")
+    session.chat()
+    print "chatted"
+  catch SessionError as error =>
+    print "session: %{error.operation}"
+  catch AgentCallError as error =>
+    print "agent: %{error.cause}"
+  session.ask("after chat")
+  session.close()

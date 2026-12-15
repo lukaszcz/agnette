@@ -49,8 +49,10 @@ Its name follows the [function naming rule](lexical-structure.md#identifiers),
 named like a built-in call such as `ask`, or like a built-in type such as `Abort`
 or `ExecResult`, is not injected as a bare name: the bare name keeps meaning the
 built-in function or constructor, and the member is reached as `Trait::ask` or by
-dot notation. A leading `self` is positional-only. Every parameter
-and the return type must be annotated, except a leading `self`, which is the
+dot notation. Nor is a member named like a declaration beside its trait: where a
+module declares `trait Show[A]` with a member `show` and a function `show`,
+bare `show` is the function, in that module and wherever it is imported. A
+leading `self` is positional-only. Every parameter and the return type must be annotated, except a leading `self`, which is the
 trait's first type parameter; an explicit `self` annotation must equal it, and
 `self` takes no default. Parameter defaults are checked against their parameter
 types. A constraint another entry of the member, or the trait itself, provides
@@ -71,9 +73,9 @@ renamed. Injection follows the same rules as
 [enum members](scopes.md#injected-enum-members): an own declaration of the
 name wins, hiding the trait removes its members, and a trait inside a scope
 region injects only where the trait itself is bare. A built-in call or type of
-the same bare name (`print`, `Abort`) outranks an injected member, so the
-member is reached as `Trait::name` or by dot notation. The member is a function
-whose first constraint is its trait, so a bare call `show(1)` needs a `Show[int]`
+the same bare name (`print`, `Abort`), or a declaration of that name beside the
+trait, outranks an injected member, so the member is reached as `Trait::name`
+or by dot notation. The member is a function whose first constraint is its trait, so a bare call `show(1)` needs a `Show[int]`
 that a [given](generics.md#constraint-blocks) of the enclosing declaration, a visible
 instance ([instance resolution](#instance-resolution)) or
 [explicit evidence](generics.md#explicit-evidence) provides, and is a type error

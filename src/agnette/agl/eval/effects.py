@@ -198,6 +198,18 @@ class _CallOutput:
     strict_json: bool | None
 
 
+def _agent_call_host_error(error: SessionAskError) -> AgentCallHostError:
+    """The agent-call failure that a session transport failure reports."""
+    return AgentCallHostError(
+        cause=error.cause,
+        exit_code=error.exit_code,
+        stderr_tail=error.stderr_tail,
+        elapsed=error.elapsed,
+        call_info=error.call_info,
+        detail=error.detail,
+    )
+
+
 def _contract_json_schema(contract: ContractRequest) -> str | None:
     """Return *contract*'s derivation-order JSON Schema string, or ``None`` for text."""
     if isinstance(contract, JsonContractRequest):
@@ -802,17 +814,7 @@ class EffectHandlers:
                 call_info=call_info,
                 span=self._ctx._user_location(node.location),
             )
-            self._raise_agent_call_error(
-                agent_value,
-                AgentCallHostError(
-                    cause=error.cause,
-                    exit_code=error.exit_code,
-                    stderr_tail=error.stderr_tail,
-                    elapsed=error.elapsed,
-                    call_info=error.call_info,
-                    detail=error.detail,
-                ),
-            )
+            self._raise_agent_call_error(agent_value, _agent_call_host_error(error))
         except SessionHostError as error:
             self._session_error(error)
         except KeyboardInterrupt as error:
@@ -1038,6 +1040,13 @@ class EffectHandlers:
         host = self._ctx._host.sessions
         try:
             match node.op:
+                case IrSessionOpKind.CHAT:
+                    self._ctx._trace.session_chat(
+                        agent=self._agent_trace_value(agent),
+                        prompt=argument,
+                        span=self._ctx._user_location(node.location),
+                    )
+                    host.chat(handle, argument)
                 case IrSessionOpKind.COMPACT:
                     host.compact(handle, argument)
                 case IrSessionOpKind.RESET:
@@ -1065,6 +1074,8 @@ class EffectHandlers:
                 case _ as unreachable:  # pragma: no cover
                     assert_never(unreachable)
             return UNIT_VALUE
+        except SessionAskError as error:
+            self._raise_agent_call_error(agent, _agent_call_host_error(error))
         except SessionHostError as error:
             self._session_error(error)
 

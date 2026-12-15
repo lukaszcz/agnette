@@ -279,6 +279,14 @@ class AglSessionHost:
         except SessionHostError as error:
             self._raise_host_error(error)
 
+    def chat(self, handle: str, prompt: str) -> None:
+        try:
+            self._service.chat(handle, prompt)
+        except SessionAskError as error:
+            self._raise_ask_error(error)
+        except SessionHostError as error:
+            self._raise_host_error(error)
+
     def compact(self, handle: str, instructions: str = "") -> None:
         self._call_host(lambda: self._service.compact(handle, instructions))
 
@@ -547,6 +555,16 @@ class SessionService:
                     )
             self._sleep(delay)
         return self._entry_for(handle, SessionOperation.ASK).live_backend().ask(request)
+
+    def chat(self, handle: str, prompt: str) -> None:
+        """Hand the terminal to a live session's agent when its backend supports chatting.
+
+        A transport failure stays a :class:`SessionAskError`, as for ``ask``.
+        """
+        _entry, chat = self._native(
+            handle, SessionOperation.CHAT, lambda operations: operations.chat
+        )
+        chat(prompt)
 
     def compact(self, handle: str, instructions: str = "") -> None:
         """Compact a live session when its backend supports compaction."""

@@ -13,6 +13,8 @@ instance Agentic[Polite]
       parse-error-retries = parse-error-retries,
     )
 
+  def chat(self, prompt) = self.agent.chat("Please: " ++ prompt)
+
 def count[A]{Agentic[A]}(a: A) -> int = a.ask("count")
 
 program def main(mode: text) -> unit =

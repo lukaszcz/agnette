@@ -616,6 +616,7 @@ _BUILTIN_OPS: dict[str, _BuiltinOp] = {
 #: The argument name each session operation that takes one accepts. Every
 #: other session operation is receiver-only.
 _SESSION_OP_ARGUMENTS: dict[IrSessionOpKind, str] = {
+    IrSessionOpKind.CHAT: "prompt",
     IrSessionOpKind.COMPACT: "instructions",
     IrSessionOpKind.SET_NAME: "name",
 }

@@ -1479,7 +1479,7 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
             if op is IrSessionOpKind.SET_NAME and arg_expr is None:
                 raise InvalidIrError("IrSessionOp set-name requires an argument")
             if (
-                op not in {IrSessionOpKind.COMPACT, IrSessionOpKind.SET_NAME}
+                op not in {IrSessionOpKind.CHAT, IrSessionOpKind.COMPACT, IrSessionOpKind.SET_NAME}
                 and arg_expr is not None
             ):
                 raise InvalidIrError(f"IrSessionOp {op} does not accept an argument")
