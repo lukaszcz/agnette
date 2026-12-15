@@ -477,8 +477,10 @@ by name. Its annotation is optional; when written, it must be exactly the
 resolved receiver type with its receiver type parameters. Thus an orphan on
 `geometry::Point` may write either `self: Point` or `self: geometry::Point`;
 for a generic `Box` receiver, `self: Box[E]` is valid while `self: Box[int]`
-is not. Elsewhere `self` is an ordinary identifier and, as an ordinary
-parameter, requires an annotation.
+is not. A leading `self` is also a receiver in a trait's
+[self-member](traits.md#the-self-parameter) and in a
+[derived method](traits.md#derived-methods). Elsewhere `self` is an ordinary
+identifier and, as an ordinary parameter, requires an annotation.
 
 On a generic receiver type, the first type parameters of a method bind the
 receiver type parameters in positional order. Their names are the method's

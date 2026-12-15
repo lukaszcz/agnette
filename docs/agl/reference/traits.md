@@ -1,9 +1,21 @@
 # Traits
 
-A trait names a capability a type may provide. A trait declaration introduces a
-name in the type namespace and may declare members: function signatures the
-capability provides. A [trait value](#trait-values) supplies one function per member.
-Constraint blocks resolve their entries to traits by scope.
+A trait names a capability a type may provide, as a set of **members**: function
+signatures the capability supplies. An [instance](#instances) provides a trait for
+a type, a [constraint](#constraint-entries) requires one of a type parameter, and a
+[trait value](#trait-values) holds one function per member.
+
+```agl
+trait Show[A]
+  def show(self) -> text
+
+instance Show[int]
+  def show(self) = "#%{self}"
+
+def twice[A]{Show[A]}(x: A) -> text = x.show() ++ show(x)
+
+program def main() -> unit = print(twice(7))
+```
 
 ## Declarations
 
@@ -21,65 +33,128 @@ trait Kit::Weighed[A]
 ```
 
 A trait takes a mandatory, non-empty type-parameter list, an optional
-`extends` list of distinct trait applications, each mentioning one of the
-trait's own type parameters, and an optional member block. `trait` and `instance` are [reserved words](lexical-structure.md#keywords).
+[`extends`](#supertraits) list of distinct trait applications, each mentioning one
+of the trait's own type parameters, and an optional [member](#members) block.
+`trait` and `instance` are [reserved words](lexical-structure.md#keywords). `@doc`
+is the only attribute a trait accepts.
 
 A trait shares its type namespace with records, enums, exceptions, and type
 aliases, so it is declared, exported, imported (`import … hiding`, `use`),
 renamed, and qualified like them, and a name declared twice in one scope is an
-error. `@doc` is the only attribute a trait accepts. A trait opens a
-same-named scope that holds its members, its [derived methods](#derived-methods) and
-scoped functions: `def Show::describe(x: int) -> text` declares an ordinary function
-reached as `Show::describe`, and a `def` whose first parameter is `self` a derived method.
+error.
+
+A trait opens a same-named scope that holds its members and the declarations
+written at its path: `def Show::describe(x: int) -> text` declares an ordinary
+function reached as `Show::describe`, and a `def Show::f(self, …)` a
+[derived method](#derived-methods).
+
+In the REPL, redeclaring a trait or an instance follows the
+[redeclaration rules](types.md#repl-trait-and-instance-redeclaration).
 
 ## Members
 
 ```agl
 trait Show[A]
   @doc("Renders a value.")
-  def show(x: A) -> text
-  def join[B](x: A, sep: B) -> text
+  def show(self) -> text
+  def join[B](self, sep: B) -> text
 ```
 
-A member is a `def` signature in an indented block under the trait. It is
-declared at `Trait::member` and takes its own type parameters and constraint
-block beside the trait's; its own type parameters must differ from the trait's.
-Its name follows the [function naming rule](lexical-structure.md#identifiers),
-[below](#member-names). A member
-named like a built-in call such as `ask`, or like a built-in type such as `Abort`
-or `ExecResult`, is not injected as a bare name: the bare name keeps meaning the
-built-in function or constructor, and the member is reached as `Trait::ask` or by
-dot notation. Nor is a member named like a declaration beside its trait: where a
-module declares `trait Show[A]` with a member `show` and a function `show`,
-bare `show` is the function, in that module and wherever it is imported. A
-leading `self` is positional-only. Every parameter and the return type must be annotated, except a leading `self`, which is the
-trait's first type parameter; an explicit `self` annotation must equal it, and
-`self` takes no default. Parameter defaults are checked against their parameter
-types. A constraint another entry of the member, or the trait itself, provides
-as a supertrait is redundant; an entry that itself provides the trait as a
-supertrait is not. A member's name must differ from its siblings' and from every
-member of its supertraits, and a trait's supertraits must not declare members of
-the same name. One member reached along several supertrait paths at the same
-application is a single member; a trait that inherits members from two different
-applications of one trait (`extends Base[A], Base[B]`) is an error, whereas a
-supertrait without members may appear at several applications. `@doc`,
-`@arg-pos`, `@arg-std`, `@arg-named`, `@exempts` and `@shell-quoted` apply to a
-member as to any `def`; `@param` and `@extern-name` do not. A `builtin trait`
-declares no members. A member may have a [default body](#default-bodies).
+A member is a `def` signature in an indented block under the trait, declared at
+`Trait::member`. It is a function generic over the trait's type parameters, then
+its own, whose first constraint is its trait.
 
-A member name is also injected bare wherever its trait is reached: declared
-in the scope, imported (`import k::Show`, `import k::*`), brought by `use`, or
-renamed. Injection follows the same rules as
-[enum members](scopes.md#injected-enum-members): an own declaration of the
-name wins, hiding the trait removes its members, and a trait inside a scope
-region injects only where the trait itself is bare. A built-in call or type of
-the same bare name (`print`, `Abort`), or a declaration of that name beside the
-trait, outranks an injected member, so the member is reached as `Trait::name`
-or by dot notation. The member is a function whose first constraint is its trait, so a bare call `show(1)` needs a `Show[int]`
-that a [given](generics.md#constraint-blocks) of the enclosing declaration, a visible
-instance ([instance resolution](#instance-resolution)) or
+- **Parameters.** Every parameter and the result type must be annotated, except a
+  leading [`self`](#the-self-parameter). Parameter defaults are checked against
+  their parameter types.
+- **Type parameters and constraints.** A member takes its own type parameters and
+  constraint block beside the trait's; its own type parameters must differ from
+  the trait's. A constraint that another entry of the member, or the trait itself,
+  provides as a supertrait is redundant; an entry that itself provides the trait
+  as a supertrait is not.
+- **Name.** The name follows the [member naming rules](#member-names). It must
+  differ from its siblings' and from every member of the trait's
+  [supertraits](#supertraits).
+- **Attributes.** `@doc`, `@arg-pos`, `@arg-std`, `@arg-named`, `@exempts` and
+  `@shell-quoted` apply to a member as to any `def`; `@param` and `@extern-name`
+  do not.
+- **Body.** A member may have a [default body](#default-bodies).
+
+A `builtin trait` declares no members.
+
+### The `self` parameter
+
+```agl
+trait Monoid[A]
+  def empty() -> A
+  def combine(self, other: A) -> A
+  def merge(left: A, right: A) -> A
+
+instance Monoid[int]
+  def empty() = 0
+  def combine(self, other) = self + other
+  def merge(left, right) = left + right
+
+program def main() -> unit =
+  print(1.combine(2))
+  print(combine(1, 2))
+  print(merge(1, 2))
+```
+
+A member whose first parameter is named `self` is a **self-member**. That `self`
+is special:
+
+- Its type is the trait's first type parameter, so its annotation may be omitted;
+  a written one must be exactly that parameter (`self: A` in `Monoid[A]`).
+- It is positional-only and takes no default.
+- The member is a [trait method](#trait-methods): `x.combine(y)` selects it on a
+  receiver `x` of any type the trait applies to, and passes `x` as `self`.
+
+A self-member is otherwise an ordinary member: it is also called as
+`combine(1, 2)` or `Monoid::combine(1, 2)`, and instances and trait values define
+it like any other. A member that does not lead with `self` is never selected by
+dot notation, whatever its parameter types: `1.merge(2)` is an error. A `self`
+that is not the first parameter is an ordinary parameter and needs an annotation.
+
+A leading `self` marks a receiver in three kinds of declaration:
+
+| | [Method](functions.md#methods) | Self-member | [Derived method](#derived-methods) |
+| --- | --- | --- | --- |
+| Written | `def Type::f(self, …) = …` | `def f(self, …)` in the member block of `trait T[A, …]` | `def T::f(self, …) = …` |
+| Type of `self` | `Type` | `A`, the trait's first type parameter | `Self`, an implicit type parameter constrained by `T[Self, …]` |
+| Defined | once, by its body | by each instance or trait value; a default body is optional | once, by its body |
+| `x.f(…)` selects it | by the static type of `x` | when `T` applies to the type of `x` and that type has no own field or method `f` | as a self-member |
+| Bare name `f` | not injected | [injected](#calling-a-member) with `T` | not injected |
+
+### Calling a member
+
+A member is reached
+
+- by its path, `Show::show(x)`;
+- by its bare name, `show(x)`, wherever its trait is reached: declared in the
+  scope, imported (`import k::Show`, `import k::*`), brought by `use`, or renamed;
+- by dot notation: `x.show()` for a [self-member](#the-self-parameter)
+  ([Trait methods](#trait-methods)), and `s.show(x)` on a
+  [trait value](#trait-values) `s`.
+
+Whichever spelling is used, the call needs evidence of the member's trait: a call
+`show(1)` needs a `Show[int]` that a [given](generics.md#constraint-blocks) of the
+enclosing declaration, a visible instance
+([instance resolution](#instance-resolution)) or
 [explicit evidence](generics.md#explicit-evidence) provides, and is a type error
-while none does.
+while none does. On a trait value, the value itself is the evidence.
+
+The bare name is injected by the same rules as
+[enum members](scopes.md#injected-enum-members): an own declaration of the name
+wins, hiding the trait removes its members, and a trait inside a scope region
+injects only where the trait itself is bare. Two kinds of name outrank an injected
+member, which is then reached as `Trait::name` or by dot notation:
+
+- a built-in call or type (`ask`, `print`, `Abort`, `ExecResult`): the bare name
+  keeps meaning the built-in function or constructor;
+- a declaration of that name beside the trait: where a module declares
+  `trait Show[A]` with a member `show` and a function `show`, bare `show` is the
+  function, in that module and wherever it is imported.
 
 ### Member names
 
@@ -103,32 +178,64 @@ program def main() -> unit =
 A member, a [derived method](#derived-methods) and a member defined in an
 [instance block](#instance-blocks) are named under the same rules as a function
 or method of that shape ([function names](lexical-structure.md#identifiers)), so
-a name is valid for one exactly when it is valid for the other. In particular a
-member that does not lead with `self` cannot be named after a built-in type, as a
-function cannot, while one that does may, as a method may. An operator name is
-legal: it is reached as `Trait::+++`, bare where the member is
-[injected](#members), and as an infix operator when the declaring module gives
-it a fixity; an operator-named member or derived method cannot be selected with
-dot notation. A derived method is not injected; `use` brings it in bare, and then infix where its module gives it a fixity.
-A name that is a reserved token (`==`) cannot be declared.
+a name is valid for one exactly when it is valid for the other:
+
+- A member that does not lead with `self` cannot be named after a built-in type,
+  as a function cannot; a self-member may, as a method may.
+- An operator name is legal. It is reached as `Trait::+++`, bare where the member
+  is [injected](#calling-a-member), and as an infix operator when the declaring
+  module gives it a fixity. An operator-named member or derived method cannot be
+  selected with dot notation.
+- A derived method is not injected; `use` brings it in bare, and then infix where
+  its module gives it a fixity.
+- A name that is a reserved token (`==`) cannot be declared.
+
+### Default bodies
+
+```agl
+trait Show[A]
+  def show(self) -> text
+  def show-twice(self, sep: text = "|") -> text = self.show() ++ sep ++ self.show()
+
+instance Show[int]
+  def show(self) = "#%{self}"
+
+def bracket(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
+
+program def main() -> unit =
+  print(1.show-twice())
+  print(bracket("<").show-twice(1))
+```
+
+A member declared with `= body` has a default body. An
+[instance block](#instance-blocks) or a [construction](#trait-values) may omit the
+member, which then runs the default body on the value being built, or define its
+own function; omitting a member without a default body is an error. Parameter
+defaults of the member are unaffected: they apply at each call.
+
+The body is checked once, with the trait itself as a given, so it calls the
+trait's members, including those with defaults, through that given. It may use the
+member's own type parameters and constraints, and must have the declared result
+type. It is a function of the module that declares the trait, so it sees that
+module's bindings wherever the trait is constructed.
 
 ## Instances
 
 ```agl
 trait Show[A]
-  def show(x: A) -> text
+  def show(self) -> text
 
 record Box[T]
   value: T
 
 instance Show[int]
-  def show(x) = "%{x}"
+  def show(self) = "%{self}"
 
 instance[A]{Show[A]} Show[array[A]]
-  def show(x) = "[" ++ show(x[0]) ++ "]"
+  def show(self) = "[" ++ self[0].show() ++ "]"
 
 instance show-box[B]{s: Show[B]}: Show[Box[B]]
-  def show(x) = "Box(" ++ s.show(x.value) ++ ")"
+  def show(self) = "Box(" ++ s.show(self.value) ++ ")"
 
 instance def show-text: Show[text] = Show(show = fn(x: text) => x)
 
@@ -156,26 +263,32 @@ namespace of its scope; an unnamed one cannot be named. `@doc` and `@allow` are
 the only attributes an instance, an instance member, or a parameter of an
 instance member takes; parameters of instance members have no zones.
 
-The header is checked: every type parameter occurs in the head; every context
-entry is strictly smaller than the head (fewer type constructors and variables) and
-mentions no variable more often than the head does; a context entry that another
-entry provides as a supertrait is redundant; and no two instances of one module
-have heads that unify, that is, whose variables could be chosen to make the heads
-equal.
+The header is checked:
+
+- every type parameter occurs in the head;
+- every context entry is strictly smaller than the head (fewer type constructors
+  and variables) and mentions no variable more often than the head does;
+- a context entry that another entry provides as a supertrait is redundant;
+- no two instances of one module have heads that unify, that is, whose variables
+  could be chosen to make the heads equal.
 
 ### Instance blocks
 
 A block is the member form of the trait's constructor with the head's arguments
-substituted: each member is defined once, by the trait member's name, with the trait
-member's parameter names and count and no defaults. Annotations may be omitted; one
-that is written must equal the member's substituted type. A member with a default
-body in the trait may be left out, and the block itself may then be absent. A member
-the trait does not declare, a duplicate member, and a missing member without a
-default are errors; a member of a supertrait is defined by the supertrait's own
-instance, not here. A polymorphic member restates its own type parameters and
-constraints in order, after substituting the head's arguments and renaming the
-member's type parameters as needed. An entry is restated even if substitution
-makes it closed or another entry now entails it.
+substituted. Each member is defined once, by the trait member's name, with the
+trait member's parameter names, a leading `self` included, and count, and no
+defaults. Annotations may be omitted; one that is written must equal the member's
+substituted type.
+
+- A member with a [default body](#default-bodies) in the trait may be left out,
+  and the block itself may then be absent.
+- A member the trait does not declare, a duplicate member, and a missing member
+  without a default are errors.
+- A member of a supertrait is defined by the supertrait's own instance, not here.
+- A polymorphic member restates its own type parameters and constraints in order,
+  after substituting the head's arguments and renaming the member's type
+  parameters as needed. An entry is restated even if substitution makes it closed
+  or another entry now entails it.
 
 A member body sees the instance's context entries as givens, and its own constraint
 entries as givens of the member.
@@ -205,13 +318,13 @@ instance, and a `_` in explicit evidence `::{_}`. It is solved in order:
 
 ```agl
 trait Show[A]
-  def show(x: A) -> text
+  def show(self) -> text
 
 instance Show[int]
-  def show(x) = "%{x}"
+  def show(self) = "%{self}"
 
 instance[A]{Show[A]} Show[array[A]]
-  def show(x) = "[" ++ show(x[0]) ++ "]"
+  def show(self) = "[" ++ show(self[0]) ++ "]"
 
 def twice[A]{Show[A]}(x: A) -> text = show(x) ++ show(x)
 
@@ -222,13 +335,17 @@ program def main() -> unit =
 
 Here `show([[1]])` uses the array instance twice and the `int` instance once.
 
-A goal no given and no instance solves is an error that names the goal, or the context goal
-of the instance that failed. If the goal mentions a type parameter of the enclosing
-declaration, the error suggests adding it to the declaration's constraint block, so that
-callers supply it; the call is otherwise fixed with `::{…}`. Several matching instances
-are an ambiguity, and the error lists their declarations; pass the one to use with `::{…}`.
-A goal whose type is still unknown when the call is complete is an error too: annotate,
-or write the type arguments `::[…]` or the evidence `::{…}`.
+A goal that fails is an error:
+
+- No given and no instance solves it: the error names the goal, or the context
+  goal of the instance that failed. If the goal mentions a type parameter of the
+  enclosing declaration, the error suggests adding it to the declaration's
+  constraint block, so that callers supply it; the call is otherwise fixed with
+  `::{…}`.
+- Several instances match: the error lists their declarations; pass the one to
+  use with `::{…}`.
+- Its type is still unknown when the call is complete: annotate, or write the
+  type arguments `::[…]` or the evidence `::{…}`.
 
 The evidence an inner goal needs comes from the caller's givens when it mentions the
 declaration's own type parameters; a goal over closed types, or over types built from the
@@ -245,17 +362,19 @@ context is referenced like a generic function value without value parameters: it
 context entries come from the givens in scope, or from explicit evidence
 `show-box::{show-int}`, and its type parameters from the expected type or from explicit
 type arguments `show-box::[int]::{show-int}`. A reference without a providable
-context is an error.
+context is an error. An unnamed instance has no name to refer to it by.
 
 A context-free instance is built when its module initialises, after the instances and
 constants its value reads. A block instance with a context may be built once and shared by
 references that give it the same context, since building one has no effects; an
-`instance def` with a context is evaluated at each reference. The value of an `instance def`
-is a [constant expression](bindings-and-scope.md#constant-expressions) extended with lambdas,
+`instance def` with a context is evaluated at each reference.
+
+The value of an `instance def` is a
+[constant expression](bindings-and-scope.md#constant-expressions) extended with lambdas,
 function references and instance references: calls and effects are rejected, and an instance
 value that reads itself is a static error. A lambda it holds, and the member bodies of a block
 instance, are not evaluated until called, so they may name any instance or binding of the
-module, itself and later ones included. An unnamed instance has no name to refer to it by.
+module, itself and later ones included.
 
 An instance is exported with its module; [instance visibility](modules.md#instance-visibility)
 follows the import route.
@@ -271,7 +390,7 @@ errors. A trait takes its full parameter list as a type.
 
 ```agl
 trait Show[A]
-  def show(x: A, width: int = 0) -> text
+  def show(self, width: int = 0) -> text
 
 def int-shower(prefix: text) -> Show[int] =
   Show(show = fn(x: int, width: int) => prefix ++ "%{x}")
@@ -282,56 +401,55 @@ program def main() -> unit =
   print([1, 2].map(fn(i) => s.show(i)))
 ```
 
-The trait's constructor is a value like a record's, with named-only fields:
-`Trait(member = f, …)` names every member, each a function of the member's declared
-parameter types and result, by name only. The trait's parameters are inferred
-from the members and the expected type, which types a lambda's omitted
-parameters. As a value the constructor is the bare name where an expected type
-fixes the parameters (`let make: ((int) -> text) -> Show[int] = Show`), or
-`Show::[int]` with explicit type arguments; `Show(show = ?)` is a partial
-application. An alias of a trait constructs like a record alias
-(`type IntShow = Show[int]`, then `IntShow(show = …)`), and an applied owner
-(`Show[int]::Show(…)`) supplies the type arguments exactly as for a record, so it
-admits no further ones. A trait without members is built by `Marker()` or the bare
-`Marker`. A trait constructor is never a pattern or an `is` candidate. A
-built-in trait has no constructor. A member omitted from a construction takes its
-[default body](#default-bodies), and one with type parameters or constraints of its
-own is supplied as [described below](#polymorphic-members). The constructor of a trait with
-supertraits takes the evidence of each, as a constraint on the constructor:
-from the enclosing declaration's givens, or by hand,
-`Greeter::{named-int()}(greet = …)`. The constructor *value* (the bare name, or its
-partial application) captures that evidence when it is made, as a generic function
-value does.
+A trait value holds one function per member.
+An [instance](#instances-as-values) is one; the trait's constructor builds one by
+hand.
 
-`s.m(…)` calls the member `m` of a trait-typed value, or of one of its
-supertraits, with the member's declared header: named arguments, zones and parameter defaults apply, defaults run at
-each call that omits them, and `self` is an ordinary first argument. `s.m`
-without a call is an ordinary function value of the member's full parameter list
-that keeps `s`, and `s.m(1, ?)` a partial application of it. A member with
+A trait value is an opaque handle: it renders as `<Show>` wherever it occurs,
+type arguments erased, `copy` and `shallow-copy` return it as is, and it has no
+equality and no JSON form. It crosses the [extern boundary](ffi.md) as an opaque
+handle that decodes back to the identical value.
+
+### Construction
+
+The trait's constructor is a value like a record's, with named-only fields:
+`Trait(member = f, …)` names every member, each a function of the member's
+declared parameter types and result. The argument's own parameter names are free.
+The trait's parameters are inferred from the members and the expected type, which
+types a lambda's omitted parameters.
+
+- A member omitted from a construction takes its [default body](#default-bodies).
+- A member with type parameters or constraints of its own is supplied as
+  [described below](#polymorphic-members).
+- A trait without members is built by `Marker()` or the bare `Marker`.
+- An alias of a trait constructs like a record alias (`type IntShow = Show[int]`,
+  then `IntShow(show = …)`), and an applied owner (`Show[int]::Show(…)`) supplies
+  the type arguments exactly as for a record, so it admits no further ones.
+- A trait constructor is never a pattern or an `is` candidate. A built-in trait
+  has no constructor.
+
+As a value the constructor is the bare name where an expected type fixes the
+parameters (`let make: ((int) -> text) -> Show[int] = Show`), or `Show::[int]`
+with explicit type arguments; `Show(show = ?)` is a partial application.
+
+The constructor of a trait with supertraits takes the evidence of each, as a
+constraint on the constructor: from the enclosing declaration's givens, or by
+hand, `Greeter::{named-int()}(greet = …)`. The constructor *value* (the bare
+name, or its partial application) captures that evidence when it is made, as a
+generic function value does.
+
+### Member calls
+
+`s.m(…)` calls the member `m` of a trait-typed value `s`, or of one of its
+supertraits, with the member's declared header: named arguments, zones and
+parameter defaults apply, and defaults run at each call that omits them. `s` is the
+evidence, not an argument: a [self-member](#the-self-parameter) takes its `self`
+as an ordinary first argument, `s.show(1)`.
+
+`s.m` without a call is an ordinary function value of the member's full parameter
+list that keeps `s`, and `s.m(1, ?)` a partial application of it. A member with
 constraints of its own takes them as `s.m::{…}(…)`, whose entries supply only
 those: `s` is the member's trait entry.
-
-### Default bodies
-
-```agl
-trait Show[A]
-  def show(x: A) -> text
-  def show-twice(x: A, sep: text = "|") -> text = show(x) ++ sep ++ show(x)
-
-def bracket(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
-
-program def main() -> unit = print(bracket("<").show-twice(1))
-```
-
-A member declared with `= body` has a default body. The body is checked once, with
-the trait itself as a given, so it calls the trait's members, including those with
-defaults, through that given. It may use the member's own type parameters and
-constraints, and must have the declared result type. A construction may omit the
-member, which then runs the default body on the value being built, or supply its
-own function. Parameter defaults of the member are unaffected: they apply at each
-call. Omitting a member without a default body is an error. The body is a
-function of the module that declares the trait, so it sees that module's bindings
-wherever the trait is constructed.
 
 ### Polymorphic members
 
@@ -359,26 +477,23 @@ A function reference's explicit evidence is evaluated at construction, except fo
 entries that read the member's own evidence. Those entries run at each member call
 and cannot `return`, `break`, or `continue` to a target outside the entry.
 
-A trait value is an opaque handle: it renders as `<Show>` wherever it occurs,
-type arguments erased, `copy` and `shallow-copy` return it as is, and it has no
-equality and no JSON form. It crosses the [extern boundary](ffi.md) as an opaque
-handle that decodes back to the identical value.
-
 ## Trait methods
 
-A trait method is called with dot notation, `x.f(…)`. It is either a
-[member](#members) whose first parameter is `self`, or a derived method.
+A trait method is called with dot notation, `x.f(…)`, on a receiver of any type
+its trait applies to. It is either a [self-member](#the-self-parameter), which
+each instance defines, or a derived method, which is defined once for all of
+them.
 
 ### Derived methods
 
 ```agl
 trait Show[A]
-  def show(x: A) -> text
+  def show(self) -> text
 
 instance Show[int]
-  def show(x) = "#%{x}"
+  def show(self) = "#%{self}"
 
-def Show::shout(self) -> text = show(self) ++ "!"
+def Show::shout(self) -> text = self.show() ++ "!"
 
 def Show::framed(self, left: text = "<", right: text = ">") -> text =
   left ++ show(self) ++ right
@@ -396,29 +511,31 @@ program def main() -> unit =
 `def Trait::f(self, …)` declares a **derived method** of `Trait`: a function with an
 implicit type parameter `Self`, the type of `self`, and an implicit leading
 constraint `Trait[Self]`. Its body calls the trait's members, and those of its
-supertraits, through that constraint, and may name `Self`. Declaring a type parameter
-named `Self` is an error, and an annotation on `self` must be `Self`. A derived method
-may also be declared for a builtin trait (`def Eq::same(self, other: Self) -> bool =
-self == other`). A `def Trait::g(…)` without `self` is an ordinary scoped function,
-reached as `Trait::g`.
+supertraits, through that constraint, and may name `Self`. A `def Trait::g(…)`
+without `self` is an ordinary scoped function, reached as `Trait::g`.
+
+- Declaring a type parameter named `Self` is an error, and an annotation on `self`
+  must be `Self`.
+- A derived method may not reuse the name of a member of its trait.
+- A derived method may also be declared for a builtin trait
+  (`def Eq::same(self, other: Self) -> bool = self == other`).
 
 For a trait of `n` parameters, the method's first `n - 1` type parameters bind the
 trait's second to `n`-th parameters in order, and `_` binds one the method does not name.
 Further type parameters, and the constraint block, are the method's own; the block may
 name `Self`, but an entry repeating the implicit trait entry is an error, as is a
-member's entry repeating its trait. A derived method may not reuse the name of a member
-of its trait.
+member's entry repeating its trait.
 
 ```agl
 trait Convert[A, B]
-  def convert(x: A) -> B
+  def convert(self) -> B
 
 record Pair[X, Y]
   first: X
   second: Y
 
 instance Convert[int, text]
-  def convert(x) = "#%{x}"
+  def convert(self) = "#%{self}"
 
 def Convert::twice[B](self) -> array[B] = [convert(self), convert(self)]
 
@@ -442,44 +559,6 @@ is the trait. Its declaration is visible where a method's is
 
 ### Dot selection
 
-When `x.f` has no visible field or method named `f` in the own level of the type of
-`x`, the trait level is considered; on a trait-typed receiver the own level is the trait
-value's members ([Trait values](#trait-values)). For a receiver whose type is `R`, a trait
-applies when
-
-- the trait is a builtin trait (`Eq`, `Hashable`, `Decodable`) that holds for `R` by
-  derivation, by its structure or, for a type variable inside `R`, by a constraint of the
-  enclosing declaration (`1.same(1)`, or `x.same(x)` for `x: array[A]` under `{Eq[A]}`,
-  given a derived method `Eq::same`);
-- a constraint of the enclosing declaration, or a supertrait of one, has `R` as its first
-  argument, or
-- an [instance](#instances) visible from the using module has `R` as the first argument of
-  its head. A parameterised head covers every instantiation (`instance[A]{Show[A]}
-  Show[array[A]]` applies to `array[int]`).
-
-The receiver is seen first as itself; for an enum member record, when the trait does not
-apply to the record, it is then seen as each owning enum, and the receiver widens to the
-enum a trait applies to, as for the enum's own methods ([Methods](functions.md#methods)).
-A trait applying to the record itself is therefore selected there even if it also applies
-to the owning enum, so a record's own instance wins over its enum's, and one generic instance
-covering both selects the record.
-
-The candidates are the self-members and the derived methods named `f` of the applicable
-traits that are visible: a derived method where its declaration is reached by an import
-route, a self-member where its trait is. Exactly one candidate is selected, and a
-qualified call (`Show::shout(x)`) selects one. Several are ambiguous: two traits, two
-routes to differently declared methods, or one trait applying to several owning enums.
-When there are visible candidates but none of their traits applies to `R`, the call is an
-error: there is no instance of the trait for `R`, which a constraint, an instance reached
-by an import route, or a qualified call with explicit evidence supplies; if `R` is not
-known yet, it must be annotated first. A part of `R` that is not known yet (the element
-type of an empty array, an enum parameter a member does not fix) matches any type: a trait
-that could apply once it is fixed is selected, and the call's arguments or the expected
-type must then fix it, else the receiver must be annotated. When several traits could
-apply but not all certainly do, the receiver must be annotated too. A method that exists only in a declaration not
-reachable here is reported as not visible. Without visible candidates, a type variable has
-no fields or methods.
-
 ```agl
 trait Show[A]
   def show(self) -> text
@@ -502,20 +581,65 @@ program def main() -> unit =
   print(largest(3, 9))
 ```
 
-The method's trait goal is resolved like any constraint: by a given of the
-declaration, here also through a supertrait, by the visible instance matching it, or by
-explicit evidence. Every argument
-of the goal must be known: a trait argument that no call argument, expected type or
-evidence fixes is an error. Bound method values (`let f = x.shout`), leading-dot
-expressions (`xs.map(.shout())`), partial application (`x.framed("(", ?)`),
-`::[…]` and `::{…}` apply as to any method. On a dot-call, `::[…]` supplies every
-type parameter after `Self`: the trait's later parameters first (`_` slots
-included), then the method's own (`x.pair::[text, bool](true)` above); the
-qualified call `Convert::pair::[int, text, bool](x, true)` supplies `Self` too. The
-entries of `::{…}` follow the method's constraint block, led by the implicit trait entry:
-`x.framed::{d}()`.
+When `x.f` has no visible field or method named `f` in the own level of the type of
+`x`, the trait level is considered; on a trait-typed receiver the own level is the trait
+value's members ([Member calls](#member-calls)).
 
-A concrete receiver reaches the same methods through instances:
+**Applicable traits.** For a receiver whose type is `R`, a trait applies when
+
+- the trait is a builtin trait (`Eq`, `Hashable`, `Decodable`) that holds for `R` by
+  derivation, by its structure or, for a type variable inside `R`, by a constraint of the
+  enclosing declaration (`1.same(1)`, or `x.same(x)` for `x: array[A]` under `{Eq[A]}`,
+  given a derived method `Eq::same`);
+- a constraint of the enclosing declaration, or a supertrait of one, has `R` as its first
+  argument, or
+- an [instance](#instances) visible from the using module has `R` as the first argument of
+  its head. A parameterised head covers every instantiation (`instance[A]{Show[A]}
+  Show[array[A]]` applies to `array[int]`).
+
+**Candidates.** The candidates are the self-members and the derived methods named `f`
+of the applicable traits that are visible: a derived method where its declaration is
+reached by an import route, a self-member where its trait is. Exactly one candidate is
+selected, and a qualified call (`Show::shout(x)`) selects one. Several are ambiguous:
+two traits, two routes to differently declared methods, or one trait applying to several
+owning enums.
+
+**Enum member receivers.** The receiver is seen first as itself; for an enum member
+record, when the trait does not apply to the record, it is then seen as each owning enum,
+and the receiver widens to the enum a trait applies to, as for the enum's own methods
+([Methods](functions.md#methods)). A trait applying to the record itself is therefore
+selected there even if it also applies to the owning enum, so a record's own instance wins
+over its enum's, and one generic instance covering both selects the record.
+
+**No applicable trait.** When there are visible candidates but none of their traits
+applies to `R`, the call is an error: there is no instance of the trait for `R`, which a
+constraint, an instance reached by an import route, or a qualified call with explicit
+evidence supplies. A method that exists only in a declaration not reachable here is
+reported as not visible. Without visible candidates, a type variable has no fields or
+methods.
+
+**Unknown receiver types.** If `R` is not known yet, it must be annotated first. A part
+of `R` that is not known yet (the element type of an empty array, an enum parameter a
+member does not fix) matches any type: a trait that could apply once it is fixed is
+selected, and the call's arguments or the expected type must then fix it, else the
+receiver must be annotated. When several traits could apply but not all certainly do, the
+receiver must be annotated too.
+
+**The trait goal.** The method's trait goal is resolved like any constraint: by a given
+of the declaration, also through a supertrait (`y.show()` above), by the visible
+instance matching it, or by explicit evidence. Every argument of the goal must be known:
+a trait argument that no call argument, expected type or evidence fixes is an error.
+
+**Method forms.** Bound method values (`let f = x.shout`), leading-dot expressions
+(`xs.map(.shout())`), partial application (`x.framed("(", ?)`), `::[…]` and `::{…}` apply
+as to any method. On a dot-call, `::[…]` supplies every type parameter after `Self`: the
+trait's later parameters first (`_` slots included), then the method's own
+(`x.pair::[text, bool](true)` [above](#derived-methods)); the qualified call
+`Convert::pair::[int, text, bool](x, true)` supplies `Self` too. The entries of `::{…}`
+follow the method's constraint block, led by the implicit trait entry: `x.framed::{d}()`.
+
+A concrete receiver reaches the same methods through instances, and its own methods
+win:
 
 ```agl
 trait Show[A]
@@ -552,24 +676,29 @@ trait level selects `Show::shout` through the instance for `Point`.
 An `extends` entry makes a trait a *supertrait*: a declaration providing
 `Sortable[T]` also provides `Ordered[T]` and `Eq[T]`, and transitively their
 supertraits. A trait may extend traits declared in any module, and the
-declaration order does not matter. A trait cannot extend itself, directly or
-through other traits (`trait A[X] extends B[X]` with `trait B[X] extends A[X]`
-is a supertrait cycle error).
+declaration order does not matter. An `extends` entry naming a non-trait is an
+error. A trait cannot extend itself, directly or through other traits
+(`trait A[X] extends B[X]` with `trait B[X] extends A[X]` is a supertrait cycle
+error).
+
+A trait's supertraits must not declare members of the same name. One member
+reached along several supertrait paths at the same application is a single member;
+a trait that inherits members from two different applications of one trait
+(`extends Base[A], Base[B]`) is an error, whereas a supertrait without members may
+appear at several applications.
 
 Within a [constraint block](generics.md#constraint-blocks) an entry another
 entry provides as a supertrait is redundant. A value of a trait holds a value of
 each of its supertraits that carries evidence, so a given provides its supertraits
 too, reached through it; a user supertrait reachable along two paths is ambiguous
-to a goal that needs it. Selecting a member on a trait value follows the same rule:
-a member whose declaring supertrait the value reaches along two paths, which may hold
-different values, is ambiguous, as a call, a function value, a partial application
-or a leading-dot selection (`d.pair(x, x)` for `D` extending `L` and `R`, both
-extending `Base`); a value of the supertrait itself (`b.pair(x, x)`) selects it unambiguously.
+to a goal that needs it.
 
-An `extends` entry naming a non-trait is an error.
-
-In the REPL, redeclaring a trait or an instance follows the
-[redeclaration rules](types.md#repl-trait-and-instance-redeclaration).
+Selecting a member on a trait value follows the same rule: a member whose
+declaring supertrait the value reaches along two paths, which may hold different
+values, is ambiguous, as a call, a function value, a partial application or a
+leading-dot selection (`d.pair(x, x)` for `D` extending `L` and `R`, both
+extending `Base`); a value of the supertrait itself (`b.pair(x, x)`) selects it
+unambiguously.
 
 ## Builtin traits
 
@@ -587,8 +716,9 @@ time. `Decodable[T]` holds for a type with a wire form — `unit`, or a finite
 data type whose dict keys are `Hashable` and decodable — and, for a type
 parameter, where the declaration's constraint block provides it. It never holds
 for a function, an exception, a trait, an
-[`@opaque`](attributes.md#opaque) record, or a type parameter without that constraint. A
-`Decodable[T]` entry makes the function take the type's descriptor as an
+[`@opaque`](attributes.md#opaque) record, or a type parameter without that constraint.
+
+A `Decodable[T]` entry makes the function take the type's descriptor as an
 implicit leading argument; the caller supplies it at every call, and a function
 value, partial application, or bound method value captures it when made, and
 [`parse`, `try-parse` and casts](generics.md#decodable-type-parameters) read it.
@@ -601,10 +731,11 @@ Each entry of a `{…}` constraint block is resolved as a trait application by
 the same scope lookup as any type name, so every spelling that reaches the
 trait works: `Eq[T]`, `value::Eq[T]`, or a renamed import
 (`import std/value::{Hashable as Hash}`, then `{Hash[K]}`). Hiding a trait
-(`import std/prelude::* hiding Eq`) removes its bare spelling. Entries are
-rejected when they name a non-trait, have the wrong number of type arguments,
-repeat, or mention no type parameter of the declaration. A trait may be applied
-to any type over the declaration's parameters (`{Eq[array[T]]}`), and a goal is
-solved by the entry that spells it exactly. A user-trait entry may be named
-(`{shower: Show[T]}`). An
-`extern def` or `builtin def` may name builtin traits only.
+(`import std/prelude::* hiding Eq`) removes its bare spelling.
+
+Entries are rejected when they name a non-trait, have the wrong number of type
+arguments, repeat, or mention no type parameter of the declaration. A trait may be
+applied to any type over the declaration's parameters (`{Eq[array[T]]}`), and a
+goal is solved by the entry that spells it exactly. A user-trait entry may be named
+(`{shower: Show[T]}`). An `extern def` or `builtin def` may name builtin traits
+only.

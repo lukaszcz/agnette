@@ -289,7 +289,7 @@ program def main() -> unit =
 ```
 
 A trait's members are injected the same way, as bare function candidates; see
-[Trait members](traits.md#members). The trait must itself be bare at the step
+[Calling a member](traits.md#calling-a-member). The trait must itself be bare at the step
 (a trait inside a scope region injects nothing at the root), and the same
 own-declaration precedence and hiding apply.
 
