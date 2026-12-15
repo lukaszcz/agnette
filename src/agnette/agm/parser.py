@@ -118,7 +118,7 @@ _HELP_TEXTS: dict[str, str] = {
           open         Open a workspace's tmux session (also: agm open)
           close        Close a branch workspace (also: agm close)
           setup        Run the current workspace's setup scripts
-          list         List open workspaces
+          list         List the project's workspaces
           shell-regen  Regenerate a session's shell wrapper files
     """),
     "sync": textwrap.dedent("""\
@@ -207,7 +207,7 @@ _HELP_TEXTS: dict[str, str] = {
           --no-sandbox         Run COMMAND directly, without srt or settings.
           -f, --file SETTINGS  Use the SETTINGS file as-is.
           --no-patch           Do not add the project's notes/, deps/, and repo .git
-                               to filesystem.allowWrite (added when PROJ_DIR is set).
+                               to filesystem.allowWrite (added inside a project).
           --pty, --no-pty      Relay a pseudo-terminal when stdin and stdout are
                                terminals (default: on).
           --memory LIMIT       Run in a delegated systemd-run --user scope with
@@ -409,7 +409,7 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
     ("workspace", "list"): textwrap.dedent("""\
         agm workspace list [-v]
 
-        List open workspaces.
+        List the project's workspaces, whether or not their sessions run.
 
         Options:
           -v, --verbose  Show workspace directories.
@@ -417,8 +417,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
     ("workspace", "shell-regen"): textwrap.dedent("""\
         agm workspace shell-regen [--dry-run] SHELL_DIR
 
-        Regenerate the session shell wrapper and rc files in SHELL_DIR. Run by
-        the wrapper when its cache directory was deleted.
+        Regenerate the session shell wrapper and rc files in SHELL_DIR, for
+        manual recovery. PROJ_DIR and REPO_DIR supply the workspace paths.
     """),
     ("sync", "fetch"): textwrap.dedent("""\
         agm sync fetch [--dry-run]
@@ -534,6 +534,9 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
 
         Validate the package in DIR (default: the current directory) and write
         a deterministic <name>-<version>.agmpkg archive beside it, or to FILE.
+
+        Options:
+          -o, --output FILE  Write the archive to FILE.
     """),
     ("pkg", "install"): textwrap.dedent("""\
         agm pkg install [--project] [--editable] [--reinstall] [--shadow] [--dry-run] SRC
@@ -575,7 +578,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
     ("pkg", "switch"): textwrap.dedent("""\
         agm pkg switch [--project] [--dry-run] NAME@VERSION
 
-        Activate a version already in the store.
+        Activate a version already in the store, installing unsatisfied
+        [python] requirements as install does.
 
         Options:
           --project  Use the current project's store, not the global one; this
