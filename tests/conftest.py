@@ -41,6 +41,7 @@ __all__ = ["pytest_runtest_protocol", "pytest_sessionfinish", "pytest_testnodedo
 _GC_THRESHOLDS = pytest.StashKey[tuple[int, int, int]]()
 _GC_COLLECTIONS = pytest.StashKey[int]()
 _COVERAGE_METADATA = pytest.StashKey[Path]()
+_STDLIB_SNAPSHOT = pytest.StashKey[Path]()
 
 # Enable the optional invariant self-checks — match-compilation self-checks, IR
 # structural validation, and completion's re-raising of the failures it would
@@ -137,10 +138,35 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         gc.freeze()
 
 
+def _stdlib_snapshot(config: pytest.Config) -> Path:
+    """The shipped standard library's manifest and module tree, copied once per test run.
+
+    Tests that edit or relocate a standard library copy this snapshot, so only this
+    one copy reads the shipped tree and nothing else in that tree reaches them.
+    """
+    if _STDLIB_SNAPSHOT not in config.stash:
+        from agnette.packages.distribution import MANIFEST_NAME
+        from agnette.packages.layout import MODULE_TREE_DIRNAME
+        from agnette.stdlib_locator import shipped_stdlib_root
+
+        directory = tempfile.TemporaryDirectory(prefix="agm-stdlib-snapshot-")
+        config.add_cleanup(directory.cleanup)
+        shipped, snapshot = shipped_stdlib_root(), Path(directory.name)
+        shutil.copy2(shipped / MANIFEST_NAME, snapshot / MANIFEST_NAME)
+        shutil.copytree(
+            shipped / MODULE_TREE_DIRNAME,
+            snapshot / MODULE_TREE_DIRNAME,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        config.stash[_STDLIB_SNAPSHOT] = snapshot
+    return config.stash[_STDLIB_SNAPSHOT]
+
+
 @pytest.hookimpl(optionalhook=True)
 def pytest_configure_node(node: WorkerController) -> None:
-    """Start static analysis once without blocking subsequent worker creation."""
+    """Share the standard-library snapshot; start static analysis once without blocking workers."""
     config = node.config
+    node.workerinput["agm_stdlib_snapshot"] = str(_stdlib_snapshot(config))
     if os.environ.get("COVERAGE_CORE") != "sysmon" or config.getoption("no_cov", default=False):
         return
     if _COVERAGE_METADATA not in config.stash:
@@ -710,6 +736,22 @@ def config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[st
 
 
 @pytest.fixture(scope="session")
+def copy_stdlib(pytestconfig: pytest.Config) -> Callable[[Path], Path]:
+    """Return a copier of the shipped standard library into a directory a test may edit.
+
+    Copies the manifest and module tree from one snapshot shared by the whole run,
+    overwriting what the directory already holds, and returns the directory.
+    """
+    worker_input = getattr(pytestconfig, "workerinput", {})
+    snapshot = (
+        Path(worker_input["agm_stdlib_snapshot"])
+        if "agm_stdlib_snapshot" in worker_input
+        else _stdlib_snapshot(pytestconfig)
+    )
+    return lambda destination: Path(shutil.copytree(snapshot, destination, dirs_exist_ok=True))
+
+
+@pytest.fixture(scope="session")
 def _installed_stdlib_store(tmp_path_factory: pytest.TempPathFactory) -> PackageStore:
     """A store holding the shipped ``std``, installed once per session by the real installer."""
     from agnette.packages.install import refresh_managed_stdlib
@@ -727,6 +769,7 @@ def _installed_stdlib_store(tmp_path_factory: pytest.TempPathFactory) -> Package
 @pytest.fixture
 def install_store_stdlib(
     _installed_stdlib_store: PackageStore,
+    copy_stdlib: Callable[[Path], Path],
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[..., Path]:
@@ -740,15 +783,13 @@ def install_store_stdlib(
     import semver
 
     from agnette.packages.install import refresh_managed_stdlib
-    from agnette.stdlib_locator import shipped_stdlib_root
     from agnette.version import AGM_VERSION
 
     def install(store: PackageStore, *, files: Mapping[str, str] | None = None) -> Path:
         if files is None:
             shutil.copytree(_installed_stdlib_store.root, store.root, dirs_exist_ok=True)
         else:
-            source = tmp_path_factory.mktemp("custom-stdlib")
-            shutil.copytree(shipped_stdlib_root(), source, dirs_exist_ok=True)
+            source = copy_stdlib(tmp_path_factory.mktemp("custom-stdlib"))
             for relative, text in files.items():
                 (source / relative).parent.mkdir(parents=True, exist_ok=True)
                 (source / relative).write_text(text, encoding="utf-8")

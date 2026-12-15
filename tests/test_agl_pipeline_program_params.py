@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -20,7 +20,7 @@ from agnette.agl.pipeline import (
 from agnette.agl.runtime.arguments import InheritedParamValue
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind, ProgramDeclInfo
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
-from tests._agl_helpers import REPO_STDLIB_ROOT, agl_roots
+from tests._agl_helpers import agl_roots
 
 
 def _module_params(discovery: ProgramDiscovery, program: ProgramDeclInfo) -> list[HostParamInfo]:
@@ -329,10 +329,11 @@ def test_a_param_assigned_but_never_read_is_reachable(tmp_path: Path) -> None:
     assert _reachable_names(discovery) == ["v"]
 
 
-def test_a_param_read_by_a_builtin_parameter_default_is_reachable(tmp_path: Path) -> None:
+def test_a_param_read_by_a_builtin_parameter_default_is_reachable(
+    tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+) -> None:
     """A host-backed declaration's parameter defaults are AgL expressions too."""
-    stdlib = tmp_path / "stdlib"
-    shutil.copytree(REPO_STDLIB_ROOT, stdlib)
+    stdlib = copy_stdlib(tmp_path / "stdlib")
     agent = stdlib / "src" / "agent.agl"
     original = agent.read_text(encoding="utf-8")
     patched = original.replace(

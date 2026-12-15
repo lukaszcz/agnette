@@ -24,7 +24,7 @@ predicate) so they do not depend on whether the test runner has a tty either.
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NoReturn, Protocol
 
@@ -1176,18 +1176,17 @@ class TestReplRun:
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
+        copy_stdlib: Callable[[Path], Path],
         fake_plain_console: list[dict[str, object]],
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """``session.open()`` loading the initial library image can still
         fail -- e.g. a broken standard-library source -- and that exits 1
         before any front end prints its banner."""
-        from shutil import copytree
 
         _isolated_home(monkeypatch, tmp_path)
 
-        stdlib = tmp_path / "broken-stdlib"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        stdlib = copy_stdlib(tmp_path / "broken-stdlib")
         config_agl = stdlib / MODULE_TREE_DIRNAME / "config.agl"
         config_agl.write_text(
             config_agl.read_text(encoding="utf-8") + '\nlet broken: int = "text"\n',

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -84,9 +84,8 @@ def test_a_scope_region_is_no_expression_for_type_of() -> None:
 
 
 @pytest.fixture
-def broken_std(tmp_path: Path) -> tuple[Path, Path, str]:
-    std = tmp_path / "std"
-    shutil.copytree(STDLIB, std)
+def broken_std(tmp_path: Path, copy_stdlib: Callable[[Path], Path]) -> tuple[Path, Path, str]:
+    std = copy_stdlib(tmp_path / "std")
     prelude = std / "src" / "prelude.agl"
     good = prelude.read_text()
     prelude.write_text(good + '\nlet broken: int = "x"\n')

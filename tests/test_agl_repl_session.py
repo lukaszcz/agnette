@@ -14,7 +14,7 @@ import importlib
 import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from shutil import copyfile, copytree
+from shutil import copyfile
 from unittest.mock import patch
 
 import pytest
@@ -3764,9 +3764,10 @@ class TestModuleParameterSeeds:
         assert reset.ok, reset.diagnostics
         assert _int(reset.value) == 5
 
-    def test_open_defers_module_seed_decoding_until_initialization(self, tmp_path: Path) -> None:
-        stdlib = tmp_path / "stdlib"
-        copytree(REPO_STDLIB_ROOT, stdlib)
+    def test_open_defers_module_seed_decoding_until_initialization(
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> None:
+        stdlib = copy_stdlib(tmp_path / "stdlib")
         prelude = stdlib / MODULE_TREE_DIRNAME / "prelude.agl"
         prelude.write_text(
             prelude.read_text(encoding="utf-8") + "@param let configured: int = 1\n",
@@ -3793,9 +3794,10 @@ class TestModuleParameterSeeds:
         assert _int(result.value) == 12
         assert calls == [ModuleId(("std", "prelude"))]
 
-    def test_preloaded_seeded_var_survives_a_later_failed_entry(self, tmp_path: Path) -> None:
-        stdlib = tmp_path / "stdlib"
-        copytree(REPO_STDLIB_ROOT, stdlib)
+    def test_preloaded_seeded_var_survives_a_later_failed_entry(
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> None:
+        stdlib = copy_stdlib(tmp_path / "stdlib")
         prelude = stdlib / MODULE_TREE_DIRNAME / "prelude.agl"
         array = stdlib / MODULE_TREE_DIRNAME / "array.agl"
         array.write_text(
@@ -11432,10 +11434,11 @@ class TestSessionOpen:
         assert s.open() == ()
         assert s._loaded_lib_modules == {}
 
-    def test_open_rechecks_a_changed_cached_stdlib(self, tmp_path: Path) -> None:
+    def test_open_rechecks_a_changed_cached_stdlib(
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> None:
         """A fresh session never receives stale static results after an edit."""
-        stdlib = tmp_path / "stdlib"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
 
         assert ReplSession(stdlib_root=stdlib).open() == ()
         # This second fresh session can reuse the unchanged bootstrap image.
@@ -11454,11 +11457,10 @@ class TestSessionOpen:
         assert ReplSession(stdlib_root=stdlib).open()
 
     def test_open_reports_missing_extern_companion_after_a_cached_bootstrap(
-        self, tmp_path: Path
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
     ) -> None:
         """A cache hit must not bypass the loader's companion-file check."""
-        stdlib = tmp_path / "stdlib"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
 
         assert ReplSession(stdlib_root=stdlib).open() == ()
         (stdlib / MODULE_TREE_DIRNAME / "array.py").unlink()
@@ -11468,10 +11470,11 @@ class TestSessionOpen:
         assert diagnostics
         assert "companion" in diagnostics[0].message.lower()
 
-    def test_open_reports_invalid_utf8_after_a_cached_bootstrap(self, tmp_path: Path) -> None:
+    def test_open_reports_invalid_utf8_after_a_cached_bootstrap(
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> None:
         """Cache validation falls back to ordinary module-load diagnostics."""
-        stdlib = tmp_path / "stdlib"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
 
         assert ReplSession(stdlib_root=stdlib).open() == ()
         (stdlib / MODULE_TREE_DIRNAME / "config.agl").write_bytes(b"\xff")
@@ -11480,13 +11483,12 @@ class TestSessionOpen:
         assert diagnostics
 
     def test_open_rebuilds_when_a_module_resolves_to_a_new_canonical_path(
-        self, tmp_path: Path
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
     ) -> None:
         """A same-text symlink replacement must not reuse the old module image."""
         from agnette.agl.modules.ids import STD_CONFIG_ID
 
-        stdlib = tmp_path / "stdlib"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
         config = stdlib / MODULE_TREE_DIRNAME / "config.agl"
         replacement = stdlib / MODULE_TREE_DIRNAME / "replacement.agl"
         replacement.write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
@@ -11501,13 +11503,12 @@ class TestSessionOpen:
         assert refreshed._loaded_lib_modules[STD_CONFIG_ID].path == replacement.resolve()
 
     def test_open_reuses_a_crlf_bootstrap_snapshot(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Source comparison uses the loader's universal-newline representation."""
         import agnette.agl.modules.loader as loader_mod
 
-        stdlib = tmp_path / "stdlib"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
         config = stdlib / MODULE_TREE_DIRNAME / "config.agl"
         config.write_text(
             config.read_text(encoding="utf-8").replace("\n", "\r\n"), encoding="utf-8"
@@ -11529,12 +11530,12 @@ class TestSessionOpen:
 
     @pytest.mark.parametrize("change_cwd", [False, True])
     def test_open_rejects_new_root_ambiguity_after_a_cached_bootstrap(
-        self, tmp_path: Path, change_cwd: bool
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], change_cwd: bool
     ) -> None:
         """A cached image cannot bypass fresh module resolution ambiguity checks."""
         stdlib = tmp_path / "stdlib"
         workspace = tmp_path / "workspace"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        copy_stdlib(stdlib)
         workspace.mkdir()
 
         assert ReplSession(stdlib_root=stdlib, cwd=workspace).open() == ()
@@ -11579,13 +11580,12 @@ class TestSessionOpen:
         assert ModuleId.from_path("std/extra/two") in refreshed._loaded_lib_modules
 
     def test_open_reuses_an_unchanged_bootstrap_snapshot(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A second pristine session skips rebuilding the same stdlib image."""
         import agnette.agl.modules.loader as loader_mod
 
-        stdlib = tmp_path / "stdlib"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
         original = loader_mod.build_repl_graph
         new_module_counts: list[int] = []
 
@@ -11603,13 +11603,14 @@ class TestSessionOpen:
         assert new_module_counts and new_module_counts[0] > 0
         assert len(new_module_counts) == 1
 
-    def test_open_does_not_reuse_a_bootstrap_from_another_root(self, tmp_path: Path) -> None:
+    def test_open_does_not_reuse_a_bootstrap_from_another_root(
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> None:
         """The selected root is part of the bootstrap image's provenance."""
-        source_stdlib = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
         first_root = tmp_path / "first"
         second_root = tmp_path / "second"
-        copytree(source_stdlib, first_root)
-        copytree(source_stdlib, second_root)
+        copy_stdlib(first_root)
+        copy_stdlib(second_root)
         config = second_root / MODULE_TREE_DIRNAME / "config.agl"
         config.write_text(
             config.read_text(encoding="utf-8").replace("AgentPi()", 'AgentCommand("second-root")'),
@@ -11629,7 +11630,9 @@ class TestSessionOpen:
         )
         assert result.value.fields["command"] == TextValue("second-root")
 
-    def test_open_reuses_a_bootstrap_regardless_of_engine_base_seeds(self, tmp_path: Path) -> None:
+    def test_open_reuses_a_bootstrap_regardless_of_engine_base_seeds(
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> None:
         """A typed engine seed does not touch the compiled module graph.
 
         A seeded ``agent`` value is applied per entry at interpreter
@@ -11638,8 +11641,7 @@ class TestSessionOpen:
         each still sees its own seed (or the declared default, unseeded),
         never a value leaked from another session that shared the image.
         """
-        stdlib = tmp_path / "stdlib"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
         assert ReplSession(stdlib_root=stdlib).open() == ()
 
         seeded = ReplSession(
@@ -11724,7 +11726,7 @@ class TestSessionOpen:
         assert result.value.fields["command"] == TextValue("preloaded")
 
     def test_stdlib_is_loaded_exactly_once_across_open_and_two_entries(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The initial image ``open`` builds is the cache every entry reuses.
 
@@ -11741,8 +11743,7 @@ class TestSessionOpen:
         """
         import agnette.agl.modules.loader as loader_mod
 
-        stdlib = tmp_path / "stdlib"
-        copytree(Path(__file__).resolve().parent.parent / "packages" / "stdlib", stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
 
         original = loader_mod.build_repl_graph
         new_module_counts: list[int] = []
@@ -11994,9 +11995,10 @@ class TestInfoOpensTheLibraryImage:
     """``info_of`` answers from the library image however the session got there."""
 
     @staticmethod
-    def _stdlib_with(tmp_path: Path, filename: str, extra: str) -> Path:
-        stdlib = tmp_path / "stdlib"
-        copytree(REPO_STDLIB_ROOT, stdlib)
+    def _stdlib_with(
+        tmp_path: Path, copy_stdlib: Callable[[Path], Path], filename: str, extra: str
+    ) -> Path:
+        stdlib = copy_stdlib(tmp_path / "stdlib")
         module = stdlib / MODULE_TREE_DIRNAME / filename
         module.write_text(module.read_text(encoding="utf-8") + extra, encoding="utf-8")
         return stdlib
@@ -12021,9 +12023,11 @@ class TestInfoOpensTheLibraryImage:
 
     @pytest.mark.parametrize("recovery", ["type", "check-only"])
     def test_info_answers_once_a_fixed_image_serves_another_command(
-        self, tmp_path: Path, recovery: str
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], recovery: str
     ) -> None:
-        stdlib = self._stdlib_with(tmp_path, "prelude.agl", '\nlet broken: int = "x"\n')
+        stdlib = self._stdlib_with(
+            tmp_path, copy_stdlib, "prelude.agl", '\nlet broken: int = "x"\n'
+        )
         session = ReplSession(stdlib_root=stdlib)
         with pytest.raises(SessionOpenError):
             session.info_of("print")
@@ -12041,11 +12045,13 @@ class TestInfoOpensTheLibraryImage:
         assert session.info_of("print") is not None
 
     def test_info_does_not_answer_from_an_image_the_warning_policy_denies(
-        self, tmp_path: Path
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
     ) -> None:
         from agnette.agl.warning_policy import WarningPolicy
 
-        stdlib = self._stdlib_with(tmp_path, "prelude.agl", "\ndef tabbed() -> int =\n\t1\n")
+        stdlib = self._stdlib_with(
+            tmp_path, copy_stdlib, "prelude.agl", "\ndef tabbed() -> int =\n\t1\n"
+        )
         policy = WarningPolicy({"tab-indentation": "deny"})
         assert ReplSession(stdlib_root=stdlib, warning_policy=policy).open()
 
@@ -12054,13 +12060,17 @@ class TestInfoOpensTheLibraryImage:
 
         assert raised.value.to_diagnostic().severity == "error"
 
-    def test_info_remembers_a_failed_load_until_reset(self, tmp_path: Path) -> None:
-        stdlib = self._stdlib_with(tmp_path, "config.agl", '\nlet broken: int = "text"\n')
+    def test_info_remembers_a_failed_load_until_reset(
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> None:
+        stdlib = self._stdlib_with(
+            tmp_path, copy_stdlib, "config.agl", '\nlet broken: int = "text"\n'
+        )
         session = ReplSession(stdlib_root=stdlib)
         with pytest.raises(AglError) as first:
             session.info_of("print")
         # Repairing the source does not reload the graph: the failure is remembered.
-        copytree(REPO_STDLIB_ROOT, stdlib, dirs_exist_ok=True)
+        copy_stdlib(stdlib)
 
         with pytest.raises(AglError) as second:
             session.info_of("print")

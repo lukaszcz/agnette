@@ -540,10 +540,9 @@ class TestResolveStdlibRoot:
             select_stdlib_root(home=home, env={})
 
     def test_manifest_edit_during_refresh_bypasses_the_installed_copy(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        shipped = tmp_path / "shipped"
-        shutil.copytree(_REPO_ROOT / "packages" / "stdlib", shipped)
+        shipped = copy_stdlib(tmp_path / "shipped")
         monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: shipped)
         original = install_module.materialize_distribution
 
@@ -561,10 +560,9 @@ class TestResolveStdlibRoot:
         assert select_stdlib_root(home=home, env={}).root == shipped
 
     def test_manifest_edit_during_directory_install_bypasses_the_installed_copy(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        shipped = tmp_path / "shipped"
-        shutil.copytree(_REPO_ROOT / "packages" / "stdlib", shipped)
+        shipped = copy_stdlib(tmp_path / "shipped")
         monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: shipped)
         original = install_module.materialize_distribution
 
@@ -1154,10 +1152,9 @@ class TestShippedSignatureFastPath:
         assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
 
     def test_retargeting_a_shipped_symlink_to_an_identical_stamp_is_caught(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        source = tmp_path / "shipped"
-        shutil.copytree(_REPO_ROOT / "packages" / "stdlib", source)
+        source = copy_stdlib(tmp_path / "shipped")
         first, second = source / "src" / "one.txt", source / "src" / "two.txt"
         first.write_text("one\n", encoding="utf-8")
         second.write_text("two\n", encoding="utf-8")
@@ -1184,11 +1181,10 @@ class TestShippedSignatureFastPath:
         assert select_stdlib_root(home=home, env={}).root == source
 
     def test_editing_the_target_of_a_shipped_symlink_is_caught(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A symlinked shipped file is distributed by content, so its target is stamped too."""
-        source = tmp_path / "shipped"
-        shutil.copytree(_REPO_ROOT / "packages" / "stdlib", source)
+        source = copy_stdlib(tmp_path / "shipped")
         target = source / "src" / "target.txt"
         target.write_text("one\n", encoding="utf-8")
         (source / "src" / "link.txt").symlink_to("target.txt")

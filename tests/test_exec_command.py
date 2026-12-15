@@ -14,7 +14,6 @@ from __future__ import annotations
 import decimal
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -4795,6 +4794,7 @@ class TestNegatedConstantDefaults:
     def test_engine_setting_default_may_be_negated(
         self,
         tmp_path: Path,
+        copy_stdlib: Callable[[Path], Path],
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
@@ -4809,9 +4809,7 @@ class TestNegatedConstantDefaults:
             lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
         )
 
-        repo_stdlib = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
-        lib_root = tmp_path / "lib"
-        shutil.copytree(repo_stdlib, lib_root)
+        lib_root = copy_stdlib(tmp_path / "lib")
         config = lib_root / MODULE_TREE_DIRNAME / "config.agl"
         config.write_text(
             config.read_text(encoding="utf-8").replace(

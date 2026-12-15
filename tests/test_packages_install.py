@@ -917,11 +917,10 @@ def test_install_refuses_an_unmanaged_standard_library_source(tmp_path: Path) ->
 
 
 def test_install_accepts_shipped_standard_library_from_wheel_layout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, copy_stdlib: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     locator = tmp_path / "site-packages" / "agnette" / "stdlib_locator.py"
-    source = locator.parent / "stdlib"
-    shutil.copytree(_stdlib_source(), source)
+    source = copy_stdlib(locator.parent / "stdlib")
     monkeypatch.setattr(stdlib_locator, "__file__", str(locator))
     manifest = source / "package.toml"
     content = manifest.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")

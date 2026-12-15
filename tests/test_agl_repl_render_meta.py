@@ -10,6 +10,7 @@ These are pure-data modules (no terminal), so they are tested directly:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
@@ -723,19 +724,18 @@ class TestInfo:
         assert meta_mod.dispatch_meta(":info Some", ctx) == before
 
     @staticmethod
-    def _session_with_tabbed_prelude(tmp_path: Path) -> tuple[ReplSession, Path, str]:
+    def _session_with_tabbed_prelude(
+        tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> tuple[ReplSession, Path, str]:
         """A session whose library image is rejected (two denied tab diagnostics).
 
         Returns the session, the broken prelude path and its repaired text.
         """
-        from shutil import copytree
 
         from agnette.agl.warning_policy import WarningPolicy
         from agnette.packages.layout import MODULE_TREE_DIRNAME
-        from tests._agl_helpers import REPO_STDLIB_ROOT
 
-        stdlib = tmp_path / "stdlib"
-        copytree(REPO_STDLIB_ROOT, stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
         prelude = stdlib / MODULE_TREE_DIRNAME / "prelude.agl"
         good = prelude.read_text(encoding="utf-8")
         prelude.write_text(
@@ -747,8 +747,10 @@ class TestInfo:
         )
         return session, prelude, good
 
-    def test_info_shows_a_rejected_library_image_as_diagnostics(self, tmp_path: Path) -> None:
-        session, _, _ = self._session_with_tabbed_prelude(tmp_path)
+    def test_info_shows_a_rejected_library_image_as_diagnostics(
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> None:
+        session, _, _ = self._session_with_tabbed_prelude(tmp_path, copy_stdlib)
         with pytest.raises(SessionOpenError) as raised:
             session.info_of("print")
         expected = len(raised.value.diagnostics())
@@ -759,8 +761,10 @@ class TestInfo:
         assert outcome.text and not outcome.highlight_as_agl
         assert outcome.text.count("tab-indentation") == expected
 
-    def test_info_forgets_a_rejected_image_once_an_entry_succeeds(self, tmp_path: Path) -> None:
-        session, prelude, good = self._session_with_tabbed_prelude(tmp_path)
+    def test_info_forgets_a_rejected_image_once_an_entry_succeeds(
+        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    ) -> None:
+        session, prelude, good = self._session_with_tabbed_prelude(tmp_path, copy_stdlib)
         with pytest.raises(SessionOpenError):
             session.info_of("print")
         prelude.write_text(good, encoding="utf-8")

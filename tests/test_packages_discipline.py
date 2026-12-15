@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,7 +28,6 @@ from agnette.packages.manifest import (
 )
 from agnette.packages.model import PackageInfo, owning_package
 from agnette.packages.source_commands import package_with_source_commands
-from agnette.stdlib_locator import shipped_stdlib_root
 from tests._package_helpers import package_info
 from tests._timeouts import fail_if_slow
 
@@ -1617,12 +1616,15 @@ class TestInheritAddressDiscipline:
 
     @pytest.mark.parametrize("leaf", ["knob", "std.knob.knob"], ids=["bare", "qualified"])
     def test_rejects_a_param_only_the_injected_prelude_reaches(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leaf: str
+        self,
+        tmp_path: Path,
+        copy_stdlib: Callable[[Path], Path],
+        monkeypatch: pytest.MonkeyPatch,
+        leaf: str,
     ) -> None:
         # A run-time closure follows source imports only, so a std module the
         # prelude exports declares no parameter of the target program.
-        stdlib = tmp_path / "stdlib"
-        shutil.copytree(shipped_stdlib_root(), stdlib)
+        stdlib = copy_stdlib(tmp_path / "stdlib")
         modules = stdlib / MODULE_TREE_DIRNAME
         (modules / "knob.agl").write_text("@param let knob: int = 1\n", encoding="utf-8")
         prelude = modules / "prelude.agl"
