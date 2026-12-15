@@ -299,6 +299,8 @@ class ProcessHost:
         self._grace = grace
         self._participants: list[Callable[[ForkRequest], _Prepared]] = []
         self._entries: dict[str, _Entry] = {}
+        # The entries not reaped yet: a wait visits these only, however many have finished.
+        self._unfinished: dict[str, _Entry] = {}
         self._detached: list[int] = []
         self._reporter = reporter
         # In a child: the write end of the pipe it delivers its record on.
@@ -392,6 +394,7 @@ class ProcessHost:
                 self._run_child(child, prepared, read_fd, write_fd, previous)
             entry = _Entry(uuid4().hex, pid, read_fd)
             self._entries[entry.id] = entry
+            self._unfinished[entry.id] = entry
             try:
                 os.close(write_fd)
                 try:
@@ -411,6 +414,7 @@ class ProcessHost:
     def _destroy(self, entry: _Entry) -> None:
         """Kill *entry*'s child and its process group, reap it, and forget it."""
         del self._entries[entry.id]
+        del self._unfinished[entry.id]
         _signal(entry)
         _close_pipe(entry)
         os.waitpid(entry.pid, 0)
@@ -542,6 +546,7 @@ class ProcessHost:
         self._grace /= 2
         inherited = list(self._entries.values())
         self._entries.clear()
+        self._unfinished.clear()
         self._detached.clear()
         for entry in inherited:
             _close_pipe(entry)
@@ -618,6 +623,7 @@ class ProcessHost:
                 self._detached.append(entry.pid)
             _close_pipe(entry)
             del self._entries[id]
+            self._unfinished.pop(id, None)
 
     # -- termination, scopes, session end -----------------------------------
 
@@ -749,12 +755,11 @@ class ProcessHost:
         if done():
             return
         with signal_wakeup() as wakeup:
-            entries = list(self._entries.values())
-            for entry in entries:
-                if not entry.done and entry.fd < 0:
+            for entry in list(self._unfinished.values()):
+                if entry.fd < 0:
                     # At EOF, but an interrupt cut its reaping short.
                     self._reap(entry, wakeup)
-            running = {entry.fd: entry for entry in entries if not entry.done}
+            running = {entry.fd: entry for entry in self._unfinished.values()}
             poller = select.poll()
             for fd in running:
                 poller.register(fd, select.POLLIN)
@@ -773,8 +778,7 @@ class ProcessHost:
                         del running[fd]
                         self._reap(entry, wakeup)
 
-    @staticmethod
-    def _reap(entry: _Entry, wakeup: SignalWakeup) -> None:
+    def _reap(self, entry: _Entry, wakeup: SignalWakeup) -> None:
         """Reap *entry*'s child at EOF (the child closes its pipe only by exiting).
 
         Only the wait for the exit, which consumes no status, takes signals; an interrupt
@@ -784,6 +788,7 @@ class ProcessHost:
         wakeup.unheld(functools.partial(os.waitid, os.P_PID, entry.pid, os.WEXITED | os.WNOWAIT))
         _, status = os.waitpid(entry.pid, 0)
         entry.result = classify(entry.buffer, status)
+        del self._unfinished[entry.id]
         entry.buffer.clear()
         _group_exists(entry)
 
