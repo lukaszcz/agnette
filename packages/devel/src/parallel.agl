@@ -11,18 +11,18 @@ import std/time
 @doc("""
   How a job runs: a bracket split across a fork.
 
-  `acquire` turns a job into a running one and `release` ends it, both in the calling process;
+  `acquire` turns a job into a running one and `release` ends it, both in the calling process.
   `work` runs in between, in a forked child (see `std/ps::fork`). A job that was acquired is
   released, whatever becomes of its work.
 """)
 record Worker[J, W, R]
-  acquire: (J) -> W
-  work: (W) -> R
-  release: (W) -> unit
+  acquire: J -> W
+  work: W -> R
+  release: W -> unit
 
 @doc("A worker that runs `work` on the job itself, with nothing to acquire or release.")
-def worker[J, R](work: (J) -> R) -> Worker[J, J, R] =
-  Worker(acquire = fun::id, work = work, release = fn(_) => ())
+def worker[J, R](work: J -> R) -> Worker[J, J, R] =
+  Worker(fun::id, work, fn(_) => ())
 
 @doc("""
   Unfold jobs from a state and fold their results back into it, running at most `limit` at once.
@@ -46,7 +46,7 @@ def schedule[S, J, W, R](
   if limit < 1 =>
     raise RangeError(message = "limit must be positive, got %{limit}")
   var state = initial
-  # `processes` runs the leading jobs of `running`: a job is acquired before it is forked.
+  # A job is acquired before it is forked, and stays in `running` until it is released.
   var running: array[W] = []
   var processes: array[ps::Process[R]] = []
   try
@@ -58,30 +58,39 @@ def schedule[S, J, W, R](
       if running.is-empty() =>
         break
       let index = ps::settle-any(processes)
-      state := collect(state, running[index], ps::wait(processes[index]))
-      let _ = processes.remove-at(index)
+      state := collect(state, running[index], ps::wait(processes.remove-at(index)))
       worker.release(running.remove-at(index))
     state
   finally =>
     processes.each(ps::terminate)
     running.each(worker.release)
 
+@doc("Run jobs as `schedule` does, for their effects only: the final state is dropped.")
+def run[S, J, W, R](
+  limit: int,
+  worker: Worker[J, W, R],
+  initial: S,
+  next: (S, array[W]) -> array[J],
+  collect: (S, W, R) -> S
+) -> unit =
+  ignore(schedule(limit, worker, initial, next, collect))
+
 @doc("""
   Apply `f` to each element in a forked process, at most `limit` at once, keeping their order.
 
   Fails as `schedule` does.
 """)
-def map[A, B](limit: int, f: (A) -> B, xs: array[A]) -> array[B] =
+def map[A, B](limit: int, f: A -> B, xs: array[A]) -> array[B] =
+  let jobs = xs.enumerate()
+  let results: dict[int, B] = {}
   schedule(
     limit,
     worker(fn(job: Pair[int, A]) => f(job.second)),
-    [],
-    next = fn(results: array[Pair[int, B]], running) =>
-      xs.enumerate().drop(results.size() + running.size()),
-    collect = fn(results, job, result) => results.concat([Pair(job.first, result)])
+    (),
+    fn(_, running) => jobs.slice(results.size() + running.size(), results.size() + limit),
+    fn(_, job, result) => results.set(job.first, result)
   )
-    .sort(fn(a, b) => a.first - b.first)
-    .map(.second)
+  jobs.map(fn(job) => results.get(job.first))
 
 @doc("A job running in a temporary worktree, on a branch of its own.")
 record Checkout[J]
@@ -89,10 +98,22 @@ record Checkout[J]
   branch: text
   worktree: path
 
-@doc("""
-  Remove the worktree, discarding what is not committed, and the branch.
+@doc("Check out a new branch `<name>-<timestamp>` at `HEAD` in a temporary worktree, for `job`.")
+def Checkout::open[J](name: text, job: J) -> Checkout[J] =
+  let checkout = Checkout(job, "%{name}-%{time::timestamp()}", fs::temp-dir())
+  git::worktree::add(checkout.worktree, new-branch = Some(checkout.branch))
+  checkout
 
-  A branch with commits the current branch lacks is kept: it holds the only copy of that work.
+@doc("Apply `work` to the job, in the worktree.")
+def Checkout::run[J, R](self, work: J -> R) -> R =
+  os::chdir(self.worktree)
+  work(self.job)
+
+@doc("""
+  Remove the worktree, always, discarding what is not committed in it.
+
+  The branch is deleted too if the current branch has all its commits. Otherwise the job's
+  commits were never merged, and the branch is kept as their only copy.
 """)
 def Checkout::remove[J](self) -> unit =
   git::worktree::remove(self.worktree, true)
@@ -104,16 +125,8 @@ def Checkout::remove[J](self) -> unit =
 @doc("""
   A worker that runs `work` in a temporary worktree of the current repository.
 
-  Each job gets a new branch `<name>-<timestamp>` at `HEAD`, checked out in a worktree that is the
-  working directory of `work`, and is released by `Checkout::remove`.
+  A job is acquired by `Checkout::open`, worked on by `Checkout::run` and released by
+  `Checkout::remove`.
 """)
-def in-worktrees[J, R](name: text, work: (J) -> R) -> Worker[J, Checkout[J], R] =
-  Worker(
-    acquire = fn(job: J) => (
-      let checkout = Checkout(job, "%{name}-%{time::timestamp()}", fs::temp-dir());
-      git::worktree::add(checkout.worktree, new-branch = Some(checkout.branch));
-      checkout
-    ),
-    work = fn(checkout: Checkout[J]) => (os::chdir(checkout.worktree); work(checkout.job)),
-    release = Checkout::remove
-  )
+def in-worktrees[J, R](name: text, work: J -> R) -> Worker[J, Checkout[J], R] =
+  Worker(Checkout::open(name, ?), .run(work), Checkout::remove)

@@ -1,6 +1,7 @@
 @!doc("Plan delivery workflows.")
 
 import std/config
+import std/dict
 import std/session::Session
 import std/fs
 import std/git
@@ -196,9 +197,15 @@ def select-ready-tasks-prompt(task-file: Option[path], in-progress: array[path],
   Return the absolute paths of all task files that are not yet completed, not in progress, and not blocked by uncompleted tasks. A task that depends on a task in progress is blocked. Return an empty array if there are no such tasks.
   """
 
-def Agentic::select-ready-tasks(self, task-file: Option[path], in-progress: array[path], tasks-dir: path) -> array[path] =
-  let ready: array[path] = self.ask(select-ready-tasks-prompt(task-file, in-progress, tasks-dir))
-  ready.map(path::absolute)
+@doc("""
+  Ask for the tasks that can start now, marking the last of `merged` as done.
+
+  A task the agent repeats although it is merged or in progress is left out.
+""")
+def Agentic::select-ready-tasks(self, merged: array[path], in-progress: array[path], tasks-dir: path) -> array[path] =
+  let ready: array[path] = self.ask(select-ready-tasks-prompt(merged.last?(), in-progress, tasks-dir))
+  let started = dict::from-entries(merged.concat(in-progress).map(Pair(?, true)), dict::KeepFirst)
+  ready.map(path::absolute).select(fn(task-file: path) => not started.contains(task-file))
 
 # Runs in a forked worker, in the worktree of the task.
 def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agent: Agent, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, save-reviews: bool) -> unit =
@@ -206,7 +213,7 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
   exec-agent.implement-task(task-file, None)
   if verify =>
     let session = session::Session::open(verify-agent)
-    let _ = exec-agent.revise-until-complete(task-file, fn() => session.verify-worktree-task(task-file))
+    exec-agent.revise-until-complete(task-file, fn() => session.verify-worktree-task(task-file)) |> ignore
     session.close()
   refine-task(task-file, review-agent, revise-agent, max-refine-steps, save-reviews)
   for review-file in fs::glob("reviews/*", ".agent-files") do
@@ -216,15 +223,17 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
     exec-agent.commit()
 
 @doc("""
-  Merge the branch of a delivered task into the current one, resolving conflicts.
+  Merge the branch of a delivered task into the current one, resolving conflicts, and return its
+  task file.
 
   Raises `Abort` if the merge is left unfinished.
 """)
-def Agent::merge-task(self, task: parallel::Checkout[path]) -> unit =
+def Agent::merge-task(self, task: parallel::Checkout[path]) -> path =
   log::info-heading("Merging task %{task.job}")
   self.merge(task.branch)
   if not git::is-ancestor(task.branch, "HEAD") =>
     raise Abort(message = "Merge of %{task.branch} did not finish")
+  task.job
 
 @doc("""
   Deliver the tasks in `tasks-dir` like `deliver-plan`, running up to `jobs` tasks concurrently.
@@ -252,17 +261,12 @@ def Session::deliver-plan-parallel(
   let main-dir = os::cwd()
   # Task files may be ignored by git, so workers read them from the main repository.
   let tasks-path = path::absolute(tasks-dir)
-  let _ = parallel::schedule(
+  parallel::run(
     jobs,
-    parallel::in-worktrees("deliver", fn(task-file: path) =>
-      deliver-task(task-file, main-dir, self.agent, exec-agent, review-agent, revise-agent, verify, max-refine-steps, save-reviews)),
+    parallel::in-worktrees("deliver", deliver-task(?, main-dir, self.agent, exec-agent, review-agent, revise-agent, verify, max-refine-steps, save-reviews)),
     [],
-    next = fn(merged: array[path], running) => (
-      let in-progress = running.map(.job);
-      self.select-ready-tasks(merged.last?(), in-progress, tasks-path)
-        .select(fn(task-file: path) => not merged.concat(in-progress).contains(task-file))
-    ),
-    collect = fn(merged, task, _) => (exec-agent.merge-task(task); merged.concat([task.job]))
+    fn(merged: array[path], running) => self.select-ready-tasks(merged, running.map(.job), tasks-path),
+    fn(merged, task, _) => merged.concat([exec-agent.merge-task(task)])
   )
 
 def implement-tasks-prompt(plan-file: path, tasks-dir: path, impl-model: text, review-model: text, jobs: int) -> text =

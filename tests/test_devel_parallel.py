@@ -92,10 +92,10 @@ print(parallel::schedule(
   2,
   parallel::worker(fn(n: int) => n * 10),
   [],
-  next = fn(results: array[int], running: array[int]) =>
+  fn(results: array[int], running: array[int]) =>
     (if results.size() < 2 => [1, 2] else => [3]).select(fn(n: int) =>
       not (running.contains(n) or results.contains(n * 10))),
-  collect = fn(results: array[int], n: int, result: int) => results.concat([result]),
+  fn(results: array[int], n: int, result: int) => results.concat([result]),
 ))
 """
 
@@ -114,8 +114,8 @@ let collected = parallel::schedule(
   1,
   worker,
   0,
-  next = fn(collected: int, running: array[int]) => [1, 2].drop(collected),
-  collect = fn(collected: int, n: int, _: unit) => (events.push("collect %{n}"); collected + 1),
+  fn(collected: int, running: array[int]) => [1, 2].drop(collected),
+  fn(collected: int, n: int, _: unit) => (events.push("collect %{n}"); collected + 1),
 )
 print(collected)
 print(events)
@@ -153,13 +153,13 @@ def test_the_first_failure_stops_the_other_workers_and_releases_every_job(
         _TRACED_WORKER.replace("WORK", f"fn(n: int) => ({work})")
         + f"""
 try
-  let _ = parallel::schedule(
+  parallel::run(
     2,
     worker,
     0,
-    next = fn(collected: int, running: array[int]) =>
+    fn(collected: int, running: array[int]) =>
       [1, 2].select(fn(n: int) => not running.contains(n)),
-    collect = fn(collected: int, n: int, _: unit) => ({collect}),
+    fn(collected: int, n: int, _: unit) => ({collect}),
   )
 catch Abort as e =>
   print(e.message)
@@ -176,12 +176,12 @@ print(events)
 def test_a_non_positive_limit_is_rejected_before_any_job_is_offered(tmp_path: Path) -> None:
     body = """
 try
-  let _ = parallel::schedule(
+  parallel::run(
     0,
     parallel::worker(fn(n: int) => n),
     0,
-    next = fn(count: int, running: array[int]) => (print("offered"); [1]),
-    collect = fn(count: int, n: int, result: int) => count + 1,
+    fn(count: int, running: array[int]) => (print("offered"); [1]),
+    fn(count: int, n: int, result: int) => count + 1,
   )
 catch RangeError =>
   print("rejected")
@@ -206,9 +206,9 @@ print(parallel::schedule(
   2,
   worker,
   [],
-  next = fn(isolated: array[bool], running: array[parallel::Checkout[text]]) =>
+  fn(isolated: array[bool], running: array[parallel::Checkout[text]]) =>
     ["merged", "kept"].drop(isolated.size() + running.size()),
-  collect = fn(isolated: array[bool], checkout: parallel::Checkout[text], result: bool) => (
+  fn(isolated: array[bool], checkout: parallel::Checkout[text], result: bool) => (
     if checkout.job == "merged" => (let _ = git::merge(checkout.branch));
     isolated.concat([result])
   ),
