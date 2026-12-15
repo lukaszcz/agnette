@@ -1,8 +1,14 @@
-# Standard library style
+# AgL coding style
 
-These rules apply to AgL sources under `src/`. The library favors the shortest
-clear spelling: syntax should show only information needed to resolve a name or
-bind an argument.
+These rules apply to AgL sources. The coding style favors the shortest
+clear spelling: syntax should show only information needed to resolve a
+name or bind an argument.
+
+## General conventions
+
+- Do NOT use semicolons `;` when not necessary.
+- Do NOT use parentheses `(` & `)` when not necessary.
+- For unary function types, prefer `A -> B` over `(A) -> B`.
 
 ## Names
 
