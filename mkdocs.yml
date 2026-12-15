@@ -52,6 +52,7 @@ nav:
       - Functions: agl/reference/functions.md
       - Control flow: agl/reference/control-flow.md
       - Pattern matching: agl/reference/pattern-matching.md
+      - Traits: agl/reference/traits.md
       - Generics: agl/reference/generics.md
       - Agent calls: agl/reference/agent-calls.md
       - Shell execution: agl/reference/shell-execution.md

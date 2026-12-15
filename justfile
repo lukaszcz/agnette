@@ -148,7 +148,7 @@ test-sublime:
 typecheck:
     uv run mypy src/agnette/ tools/
 
-# Run type-checking, linting, dead-code checks, tests
+# Run the strict docs build, type-checking, linting, dead-code checks, and tests
 #
 # The static checks read the tree while the suite runs it, so they are
 # independent and run alongside it: on a green tree their cost disappears behind
@@ -162,7 +162,7 @@ check:
     @static_log=$(mktemp); \
     trap 'rm -f "$static_log"' EXIT; \
     kill_tree() { local kid; for kid in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$kid"; done; kill "$1" 2>/dev/null || true; }; \
-    ( just typecheck && just lint && just vulture ) > "$static_log" 2>&1 & \
+    ( just docs-build && just typecheck && just lint && just vulture ) > "$static_log" 2>&1 & \
     static=$!; \
     just test & \
     tests=$!; \
