@@ -1,0 +1,5 @@
+def first[T](xs: array[T]) -> Option[T] = None
+
+program def main() -> unit =
+  let label: text = first([1])
+  print label

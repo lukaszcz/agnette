@@ -2586,7 +2586,12 @@ class _Checker:
                     ),
                 )
             self._settle_region(region, final=True)
-            region.engine.check_requirements()
+            try:
+                region.engine.check_requirements()
+            except InferenceError:
+                if expected is not None:
+                    self._reject_unfit_result(typ, expected, expr.span)
+                raise
             for obligation in region.finalization_obligations:
                 if isinstance(obligation, PendingBuiltinObligation):
                     self._builtins.finalize(
@@ -8079,7 +8084,10 @@ class _Checker:
             return
         if is_assignable_in(self._env.type_table, value_type, target_type):
             return
-        raise AglTypeError(
+        raise self._type_mismatch(value_type, target_type, span)
+
+    def _type_mismatch(self, value_type: Type, target_type: Type, span: SourceSpan) -> AglTypeError:
+        return AglTypeError(
             f"Type mismatch: expected '{target_type!r}', got '{value_type!r}'."
             f"{json_cast_hint(value_type, target_type, self._env.type_table)}",
             span=span,
@@ -8090,9 +8098,11 @@ class _Checker:
     ) -> None:
         """Constrain a boundary whose types are not yet solved, as an argument slot does.
 
-        A mismatch reports a pending requirement in preference to spelling an unsolved part.
+        A failure is a mismatch whatever the unsolved parts become, so it is reported as one.
         """
         engine = self._active_inference_engine()
+        value_type = engine.zonk(value_type)
+        target_type = engine.zonk(target_type)
         try:
             engine.unify(
                 value_type,
@@ -8102,12 +8112,17 @@ class _Checker:
                 ),
             )
         except InferenceError:
-            engine.check_requirements(value_type)
-            engine.check_requirements(target_type)
-            raise AglTypeError(
-                f"Type mismatch: expected '{target_type!r}', got '{value_type!r}'.",
-                span=span,
-            ) from None
+            raise self._type_mismatch(value_type, target_type, span) from None
+
+    def _reject_unfit_result(self, value_type: Type, target_type: Type, span: SourceSpan) -> None:
+        """Report a result no solution of its unsolved parts fits into *target_type* as a mismatch.
+
+        Called when the result's region leaves a type argument unresolved: the shape is what
+        to fix then, not the missing argument.
+        """
+        value_type = self._active_inference_engine().zonk(value_type)
+        if not is_assignable_in(self._env.type_table, value_type, target_type):
+            self._unify_flexible_boundary(value_type, target_type, span)
 
     def _resolve_annotation(self, ann: TypeExpr | None) -> Type | None:
         if ann is None:

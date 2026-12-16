@@ -1,0 +1,5 @@
+def empty[T]() -> array[T] = []
+
+program def main() -> unit =
+  let label: text = empty()
+  print label

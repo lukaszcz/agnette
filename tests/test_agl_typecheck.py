@@ -12104,14 +12104,10 @@ class TestGenerics:
     # cannot infer type arg for generic-as-value from context
     # ------------------------------------------------------------------
 
-    def test_d5_uninferable_from_wrong_arity_context(self) -> None:
-        # id is (T) -> T but context is () -> int (arity mismatch) — T stays unsolved
+    def test_d5_wrong_arity_context_is_a_mismatch(self) -> None:
+        # id is (T) -> T but context is () -> int: no T fits, so the shape is reported.
         err = reject_type("def id[T](x: T) -> T = x\nlet f: () -> int = id\nf()")
-        assert (
-            "infer" in str(err).lower()
-            or "type argument" in str(err).lower()
-            or "annotate" in str(err).lower()
-        )
+        assert "Type mismatch" in str(err)
 
     # ------------------------------------------------------------------
     # Structural inference through dict and function types
