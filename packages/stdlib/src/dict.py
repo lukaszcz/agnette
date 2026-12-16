@@ -17,7 +17,7 @@ Pair = nominals.std.pair.Pair
 
 
 def _key_error(key: object) -> NoReturn:
-    raise_key_error(KeyError, "dictionary key not found", key)
+    raise_key_error(KeyError, "Dictionary key not found", key)
 
 
 def size(values: object) -> int:
@@ -107,7 +107,7 @@ def from_entries(values: object, on_duplicate: object) -> object:
     for pair in values:
         if pair.first in result:
             if isinstance(on_duplicate, DuplicateKeys.Raise):
-                raise_key_error(DuplicateKeyError, "duplicate dictionary key", pair.first)
+                raise_key_error(DuplicateKeyError, "Duplicate dictionary key", pair.first)
             if isinstance(on_duplicate, DuplicateKeys.KeepFirst):
                 continue
         result[pair.first] = pair.second

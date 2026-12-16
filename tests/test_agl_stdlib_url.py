@@ -426,6 +426,11 @@ def test_render_rejects_a_hand_built_record_with_an_empty_host_outside_the_file_
     with pytest.raises(AglException) as exc_info:
         companion.render(record)
     assert exc_info.value.value.nominal == _URL_PARSE_ERROR
+    # A record that cannot be rendered is not reported as a URL that failed to parse.
+    message = exc_info.value.value.fields["message"]
+    assert isinstance(message, TextValue)
+    assert "render" in message.value
+    assert "parse" not in message.value
 
 
 def test_render_accepts_a_hand_built_record_with_an_empty_host_for_the_file_scheme() -> None:
@@ -669,6 +674,11 @@ def test_decode_raises_on_a_malformed_escape_or_invalid_utf8(value: str) -> None
         companion.decode(value)
     assert exc_info.value.value.nominal == _URL_PARSE_ERROR
     assert exc_info.value.value.fields["raw"] == TextValue(value)
+    # The message names the text and which of the two defects it has.
+    message = exc_info.value.value.fields["message"]
+    assert isinstance(message, TextValue)
+    assert repr(value) in message.value
+    assert ("UTF-8" in message.value) == (value == "%c3%28")
 
 
 def test_encode_query_and_parse_query_round_trip_repeats_and_blanks() -> None:

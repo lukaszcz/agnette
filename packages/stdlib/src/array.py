@@ -18,7 +18,10 @@ class _Comparator(Protocol):
     def __call__(self, left: object, right: object, /) -> int: ...
 
 
-def _index_error(index: int, length: int, message: str = "array index out of range") -> NoReturn:
+def _index_error(index: int, length: int, message: str | None = None) -> NoReturn:
+    """Raise ``IndexError``; the default message is the one a native index failure carries."""
+    if message is None:
+        message = f"Array index {index} out of range for length {length}"
     raise_index_error(IndexError, message, index, length)
 
 
@@ -101,7 +104,7 @@ def _search(values: object, value: object) -> int:
 def index_of(values: object, value: object) -> int:
     index = _search(values, value)
     if index < 0:
-        _index_error(-1, len(values), "array value not found")
+        _index_error(-1, len(values), "Array value not found")
     return index
 
 

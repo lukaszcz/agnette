@@ -34,9 +34,9 @@ def _json_value(value: object) -> object:
 def parse(raw: str) -> object:
     try:
         parsed = cast(dict[str, object], tomllib.loads(raw, parse_float=parse_json_decimal))
-    except ValueError:
+    except ValueError as exc:
         # TOMLDecodeError, or a non-finite or unrepresentable float.
-        raise_parse_error(TomlParseError, raw, "Could not parse TOML.")
+        raise_parse_error(TomlParseError, raw, f"Could not parse TOML: {exc}")
     return json(_json_value(parsed))
 
 
@@ -47,9 +47,9 @@ _TOML_INT_MAX = 2**63 - 1
 def _validate_renderable(value: object) -> None:
     """Raise for JSON values outside TOML's value domain."""
     if value is None:
-        _render_error("TOML cannot represent null values.")
+        _render_error("TOML cannot represent null values")
     if type(value) is int and not _TOML_INT_MIN <= value <= _TOML_INT_MAX:
-        _render_error("TOML integers must fit in a signed 64-bit value.")
+        _render_error(f"TOML integers must fit in a signed 64-bit value, got {value}")
     if isinstance(value, dict):
         for item in value.values():
             _validate_renderable(item)
@@ -78,7 +78,7 @@ def _toml_value(value: object) -> object:
 def render(value: object) -> str:
     raw = value.value
     if not isinstance(raw, dict):
-        _render_error("TOML documents must have a table root.")
+        _render_error("TOML documents must have a table root")
     _validate_renderable(raw)
     return tomlkit.dumps(_toml_value(raw))
 

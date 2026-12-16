@@ -89,6 +89,10 @@ def test_toml_parse_failures_are_typed() -> None:
     with pytest.raises(AglException) as exc_info:
         companion.parse("broken = [")
     assert exc_info.value.value.fields["raw"] == TextValue("broken = [")
+    # The message says where the document stops being TOML.
+    message = exc_info.value.value.fields["message"]
+    assert isinstance(message, TextValue)
+    assert "end of document" in message.value
 
 
 def test_toml_render_round_trips_tables_and_rejects_unrepresentable_json() -> None:

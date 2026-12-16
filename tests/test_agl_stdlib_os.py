@@ -800,6 +800,8 @@ def test_os_edit_raises_launch_error_when_no_editor_is_found(tmp_path: Path) -> 
     assert result.error.type_name == "LaunchError"
     assert result.error.fields["command"] == "vi"
     assert result.error.fields["exit-code"] == NONE_FIELD
+    # The message says how to make an editor available, not only that `vi` is missing.
+    assert "EDITOR" in str(result.error.fields["message"])
 
 
 def test_os_edit_raises_launch_error_when_the_editor_exits_non_zero(tmp_path: Path) -> None:

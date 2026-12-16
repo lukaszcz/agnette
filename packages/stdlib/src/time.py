@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
+from typing import NoReturn
 
 from agl import nominals
 
@@ -14,6 +15,10 @@ TimeParseError = nominals.std.time.TimeParseError
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECONDS_PER_SECOND = Decimal(1_000_000)
 _NANOSECONDS_PER_SECOND = Decimal(1_000_000_000)
+
+
+def _parse_error(raw: str, reason: str) -> NoReturn:
+    raise_parse_error(TimeParseError, raw, f"Could not parse time {raw!r}: {reason}")
 
 
 def _seconds_from_nanoseconds(nanoseconds: int) -> Decimal:
@@ -58,7 +63,7 @@ def parse_iso(raw: str) -> Decimal:
     try:
         return _epoch_seconds(datetime.fromisoformat(raw))
     except (OverflowError, ValueError):
-        raise_parse_error(TimeParseError, raw, "Could not parse time.")
+        _parse_error(raw, "expected an ISO-8601 timestamp")
 
 
 def format_iso(epoch: Decimal) -> str:
@@ -76,7 +81,7 @@ def parse(raw: str, fmt: str) -> Decimal:
     try:
         return _epoch_seconds(datetime.strptime(raw, fmt))
     except (OverflowError, ValueError):
-        raise_parse_error(TimeParseError, raw, "Could not parse time.")
+        _parse_error(raw, f"it does not match the format {fmt!r}")
 
 
 __all__ = ["format", "format_iso", "monotonic", "now", "now_iso", "parse", "parse_iso", "sleep"]

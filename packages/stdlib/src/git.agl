@@ -255,12 +255,14 @@ scope GitInternals
   @doc("Raise `GitError` for the failed `res` of `argv`.")
   def fail[T](argv: array[text], res: ExecResult) -> T =
     let command = shell-join(argv)
+    let stderr = res.stderr.trim()
+    let detail = if stderr == "" => "" else => ": %{stderr}"
     raise GitError(
       argv,
       res.exit-code,
       res.stdout,
       res.stderr,
-      message = "git %{command} failed with exit code %{res.exit-code}: %{res.stderr.trim()}",
+      message = "git %{command} failed with exit code %{res.exit-code}%{detail}",
     )
 
   @doc("Return `res` when it succeeded; otherwise raise `GitError` for `argv`.")

@@ -76,7 +76,7 @@ def contains(value: str, substring: str) -> bool:
 def index_of(value: str, substring: str) -> int:
     index = value.find(substring)
     if index < 0:
-        raise_index_error(IndexError, "text substring not found", -1, len(value))
+        raise_index_error(IndexError, "Text substring not found", -1, len(value))
     return index
 
 

@@ -18,7 +18,7 @@
     {
       "name": "invalid_toml_raises_or_returns_err",
       "params": {"mode": 4},
-      "expect": {"stdout": "broken = [\nResult::Err(error = TomlParseError(message = \"Could not parse TOML.\", raw = \"broken = [\"))\n", "calls": {}}
+      "expect": {"stdout": "broken = [\nResult::Err(error = TomlParseError(message = \"Could not parse TOML: Invalid value (at end of document)\", raw = \"broken = [\"))\n", "calls": {}}
     },
     {
       "name": "render_valid_table",

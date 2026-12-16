@@ -12,8 +12,9 @@ Match = nominals.std.regex.Match
 RegexError = nominals.std.regex.RegexError
 
 
-def _regex_error(pattern: str) -> NoReturn:
-    raise AglException(RegexError(message="Could not compile regular expression.", pattern=pattern))
+def _regex_error(pattern: str, reason: str) -> NoReturn:
+    message = f"Could not compile regular expression {pattern!r}: {reason}"
+    raise AglException(RegexError(message=message, pattern=pattern))
 
 
 @lru_cache(maxsize=256)
@@ -21,8 +22,8 @@ def _compile(pattern: str) -> re.Pattern[str]:
     """Compile one Python ``re`` pattern, retaining a bounded companion-local cache."""
     try:
         return re.compile(pattern)
-    except re.error:
-        _regex_error(pattern)
+    except re.error as exc:
+        _regex_error(pattern, str(exc))
 
 
 def _match(match: re.Match[str]) -> object:

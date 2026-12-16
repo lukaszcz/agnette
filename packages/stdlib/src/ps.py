@@ -81,7 +81,7 @@ def _exit_error(process: _Process, text: str, code: int | None, number: int | No
     pid = process.pid
     return AglException(
         ProcessExitError(
-            message=f"process {pid} {text}",
+            message=f"Process {pid} {text}",
             pid=pid,
             **{
                 "exit-code": option_none() if code is None else option_some(code),

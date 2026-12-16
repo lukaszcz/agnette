@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
@@ -197,6 +198,11 @@ def test_time_parse_errors_are_typed_and_retain_the_raw_input(
             parse(*args)
         assert exc_info.value.value.nominal == _TIME_PARSE_ERROR
         assert exc_info.value.value.fields["raw"] == TextValue("bad")
+        # The message names the text and what it was expected to match.
+        message = exc_info.value.value.fields["message"]
+        assert isinstance(message, TextValue)
+        assert "'bad'" in message.value
+        assert ("%Y-%m-%d" in message.value) == (len(args) == 2)
 
     def overflow(*_: object) -> object:
         raise OverflowError
@@ -236,6 +242,27 @@ def test_random_choice_raises_typed_index_error_for_an_empty_array() -> None:
     assert exc_info.value.value.nominal == _INDEX_ERROR
     assert exc_info.value.value.fields["index"] == IntValue(0)
     assert exc_info.value.value.fields["length"] == IntValue(0)
+
+
+@pytest.mark.parametrize(
+    ("draw", "bounds"),
+    [
+        (lambda random: random.below(0), ["0"]),
+        (lambda random: random.below(-3), ["-3"]),
+        (lambda random: random.between(5, 1), ["5", "1"]),
+    ],
+)
+def test_random_rejects_an_empty_range_naming_the_bounds_it_was_given(
+    draw: Callable[[_RandomCompanion], int], bounds: list[str]
+) -> None:
+    companion = cast(_RandomCompanion, _companion(_RANDOM_MODULE, "random"))
+
+    with pytest.raises(ValueError) as raised:
+        draw(companion)
+
+    message = str(raised.value)
+    assert all(bound in message for bound in bounds)
+    assert "rand" not in message
 
 
 def test_random_choice_returns_an_array_element() -> None:
