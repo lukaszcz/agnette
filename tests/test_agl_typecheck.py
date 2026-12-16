@@ -12844,7 +12844,7 @@ class TestNonGenericConstructorAsValue:
     def test_dot_type_name_as_value_rejected(self) -> None:
         err = reject_any('record Box\n  item: int\nlet f = Box.item\n"x"')
         assert "type name" in str(err).lower()
-        assert "::" in str(err)
+        assert "Box::item" not in str(err), "a field is no '::' member"
 
     def test_qualified_unknown_variant_as_value_rejected(self) -> None:
         # An `EnumName::bogus` reference in value position names a variant that
