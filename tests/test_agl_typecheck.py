@@ -5517,8 +5517,8 @@ class TestLambda:
             "def invoke[T](seed: T, callback: (int) -> Option[T]) -> Option[T] = callback(1)\n"
             'invoke(1, fn(value: int) => Option::Some(value = "bad"))'
         )
-        assert "inconsistent" in str(err).lower()
-        assert "lambda return" in str(err).lower()
+        assert "lambda's result" in str(err)
+        assert "got 'std/option::Option::Some[text]'" in str(err)
 
     def test_unannotated_lambda_param_without_context_is_rejected(self) -> None:
         err = reject_type("let identity = fn value => value\nidentity")
@@ -11538,10 +11538,31 @@ class TestGenerics:
         err = reject_type("def id[T](x: T) -> T = x\nid::[int, text](1)")
         assert "type argument" in str(err).lower() or "arity" in str(err).lower()
 
+    def test_renamed_member_type_parameter_is_explained(self) -> None:
+        error = reject_type(
+            "trait Wrap[A]\n"
+            "  def wrap[T](owner: A, item: T) -> T\n"
+            "type W[X] = Wrap[X]\n"
+            "def build[T](owner: T) -> W[T] = W::[T](wrap = fn(owner, item) => owner)"
+        )
+        assert any("renamed apart" in message for message, _ in error.related)
+
+    def test_explicit_evidence_constraint_is_attributed_to_the_instantiation(self) -> None:
+        error = reject_type(
+            "trait Show[A]\n"
+            "  def show(x: A) -> text\n"
+            'def show-int() -> Show[int] = Show(show = fn(x: int) => "i")\n'
+            "def display[A]{Show[A]}(x: A) -> text = show(x)\n"
+            'display::{show-int()}("a")'
+        )
+        notes = [message for message, _ in error.related]
+        assert any("explicit instantiation 'display'" in message for message in notes)
+        assert not any("''" in message for message in notes)
+
     def test_inconsistent_binding_error(self) -> None:
         # pair[T](a: T, b: T) — T=int from first arg, T must be text from second
         err = reject_type('def pair[T](a: T, b: T) -> T = a\npair(1, "x")')
-        assert "inconsistent" in str(err).lower() or "type argument" in str(err).lower()
+        assert "expected 'int', got 'text'" in str(err)
 
     def test_uninferable_variable_error(self) -> None:
         # Result-only type var with no expected context
@@ -12135,7 +12156,7 @@ class TestGenerics:
             "def two(a: int, b: int) -> int = a + b\n"
             "Box(value = two)"
         )
-        assert "infer" in str(err).lower() or "type argument" in str(err).lower()
+        assert "got '(int, int) -> int'" in str(err)
 
 
 # ---------------------------------------------------------------------------
@@ -13656,7 +13677,7 @@ class TestCast:
             "let wide: Wide[int] = Default\n"
             "narrow(wide)"
         )
-        assert "inconsistent type argument" in str(err).lower()
+        assert "expected 'Narrow[…]', got 'Wide[int]'" in str(err)
 
     def test_enum_with_extra_constructor_is_not_assignable_to_narrower_enum(self) -> None:
         err = reject_type(

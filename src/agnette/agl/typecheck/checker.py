@@ -855,10 +855,19 @@ class _FramedCandidateEvidenceError(AglTypeError):
 
 
 class _InferenceConstraintError(AglTypeError):
-    """A checked constraint failure with its participating solver origins."""
+    """A checked constraint failure with its participating solver origins.
 
-    def __init__(self, message: str, *, original: InferenceError) -> None:
-        super().__init__(message, span=original.span, related=original.related)
+    *expected* and *got* are the constrained types as known before the failed constraint.
+    """
+
+    def __init__(
+        self, subject: str, expected: Type, got: Type, *, original: InferenceError
+    ) -> None:
+        super().__init__(
+            f"Type mismatch in {subject}: expected '{expected!r}', got '{got!r}'.",
+            span=original.span,
+            related=original.related,
+        )
         self.origins = original.origins
 
 
@@ -2695,6 +2704,7 @@ class _Checker:
             span=span,
             subject=f"'{subject}'",
             explicit=explicit,
+            callee_name=subject,
             callees=()
             if callee is None
             else tuple(
@@ -2769,6 +2779,7 @@ class _Checker:
         subject: str,
         provenance: frozenset[int] = frozenset(),
         explicit: tuple[Expr | None, ...] = (),
+        callee_name: str = "",
         callees: tuple[_GoalCallee, ...] = (),
         site: _GoalSite = _GoalSite.CALL,
     ) -> None:
@@ -2778,8 +2789,9 @@ class _Checker:
         Otherwise it is queued for the region's close, except in a candidate region:
         the definitive pass decides it. Goal *i* records its evidence
         (:meth:`_record_evidence`) at the slot after the evidence-taking goals before it.
-        An *explicit* entry for a goal is checked against the goal's trait, which it may
-        fix by inference, and is its evidence instead of a solution.
+        An *explicit* entry for a goal, given to the function *callee_name*, is checked
+        against the goal's trait, which it may fix by inference, and is its evidence instead
+        of a solution.
         """
         table = self._env.type_table
         givens = self._zonk_givens(self._current_givens)
@@ -2796,7 +2808,7 @@ class _Checker:
             )
             slot += takes_evidence(goal, table)
             if entry is not None:
-                self._record_explicit_evidence(slotted, entry, node_id, subject)
+                self._record_explicit_evidence(slotted, entry, node_id, callee_name)
             elif flexible_givens or contains_inference_var(goal):
                 deferred.append(slotted)
             else:
@@ -2833,9 +2845,9 @@ class _Checker:
         )
 
     def _record_explicit_evidence(
-        self, slotted: _SlottedGoal, entry: Expr, node_id: int, subject: str
+        self, slotted: _SlottedGoal, entry: Expr, node_id: int, callee_name: str
     ) -> None:
-        """Check *entry* as the evidence of *slotted*'s goal at *subject* and record it."""
+        """Check *entry* as the evidence of *slotted*'s goal given to *callee_name*; record it."""
         goal = slotted.goal
         if not source_names_evidence(self._env.type_table.builtin_trait_kind(goal)):
             raise AglTypeError(
@@ -2845,9 +2857,9 @@ class _Checker:
         self._constrain_argument(
             goal,
             entry,
-            role=ConstraintRole.FUNCTION_ARGUMENT,
-            subject=subject,
-            error_subject=f"the evidence of {subject}",
+            role=ConstraintRole.EXPLICIT_INSTANTIATION,
+            subject=callee_name,
+            error_subject=f"the evidence of '{callee_name}'",
         )
         self._record_evidence(node_id, slotted.slot, ExplicitEv(entry.node_id))
 
@@ -3351,6 +3363,7 @@ class _Checker:
         argument_type = self._check_expr(arg_expr, expected=slot_type)
         if contains_inference_var(slot_type) or contains_inference_var(argument_type):
             engine = self._active_inference_engine()
+            expected, got = engine.zonk(slot_type), engine.zonk(argument_type)
             try:
                 engine.unify(
                     argument_type,
@@ -3358,9 +3371,7 @@ class _Checker:
                     engine.origin(arg_expr.span, role=role, subject=subject),
                 )
             except InferenceError as exc:
-                raise _InferenceConstraintError(
-                    f"Inconsistent type argument for {error_subject}: {exc}", original=exc
-                ) from exc
+                raise _InferenceConstraintError(error_subject, expected, got, original=exc) from exc
         else:
             self._assert_assignable_from(argument_type, slot_type, arg_expr.span, arg_expr)
         return argument_type
@@ -3406,13 +3417,29 @@ class _Checker:
         with self._declaration_scope(
             (*self._current_type_vars, *rigid), (*self._current_constraints, *own)
         ):
-            self._constrain_argument(
-                checked,
-                arg_expr,
-                role=ConstraintRole.CONSTRUCTOR_FIELD,
-                subject=subject,
-                error_subject=error_subject,
-            )
+            try:
+                self._constrain_argument(
+                    checked,
+                    arg_expr,
+                    role=ConstraintRole.CONSTRUCTOR_FIELD,
+                    subject=subject,
+                    error_subject=error_subject,
+                )
+            except AglTypeError as exc:
+                # A renamed parameter is spelled as no source writes it: say what it stands for.
+                exc.related = (
+                    *exc.related,
+                    *(
+                        (
+                            f"'{skolem.name}' is the type parameter '{name}' of member "
+                            f"'{subject}', renamed apart from the '{name}' in scope.",
+                            arg_expr.span,
+                        )
+                        for name, skolem in skolems.items()
+                        if skolem.name != name
+                    ),
+                )
+                raise
         if any(rigid & free_type_vars(engine.zonk(arg)) for arg in variables.values()):
             raise AglTypeError(
                 f"A type parameter of member '{subject}' escapes into the type arguments of "
@@ -5009,6 +5036,7 @@ class _Checker:
                 # instantiation without making containers or arbitrary nested
                 # types covariant.
                 engine = self._active_inference_engine()
+                wanted, got = engine.zonk(contextual_result), engine.zonk(body_type)
                 try:
                     engine.unify(
                         body_type,
@@ -5021,7 +5049,7 @@ class _Checker:
                     )
                 except InferenceError as exc:
                     raise _InferenceConstraintError(
-                        f"Inconsistent type argument for lambda return: {exc}", original=exc
+                        "the lambda's result", wanted, got, original=exc
                     ) from exc
                 result_type = engine.zonk(contextual_result)
             else:
@@ -5590,12 +5618,12 @@ class _Checker:
                         engine.origin(
                             node.span,
                             role=ConstraintRole.EXPECTED_RESULT,
-                            subject=f"'({node.op.symbol})'",
+                            subject=f"({node.op.symbol})",
                         ),
                     )
                 except InferenceError as exc:
                     raise _InferenceConstraintError(
-                        f"Inconsistent result type for '({node.op.symbol})': {exc}", original=exc
+                        f"the result of '({node.op.symbol})'", result, op_result, original=exc
                     ) from exc
         if require and region.operator_values:
             node = region.operator_values[0][0]
