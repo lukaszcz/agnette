@@ -1,0 +1,6 @@
+# A diagnostic spells an imported type the way this module writes it.
+import tools/review
+
+program def main() -> unit =
+  let summary: text = review::first-finding()
+  print summary

@@ -503,30 +503,33 @@ def _seed_candidate_visible_bindings(
     from agnette.agl.typecheck.checker import _Checker
 
     for module in component.modules:
-        program = module.resolved.program
-        checker = _Checker(
-            env=module.env,
-            resolved=module.resolved,
-            module_id=module.module_id,
-            declaration_spans=module.declaration_spans,
-        )
-        # A value binding that reads a component candidate (directly or through
-        # an earlier such binding) cannot be typed before that candidate closes:
-        # its provisional result var is owned by this session's engine and any
-        # unification here would corrupt it. Such bindings — and their transitive
-        # dependents — are typed by the authoritative pass once every signature
-        # is concrete.
-        tainted = set(session.provisional_declaration_ids)
-        for item in static_items(program.body.items):
-            if isinstance(item, FuncDef):
-                session.visible_binding_snapshots[(module.module_id, item.node_id)] = (
-                    module.env.snapshot_binding_types()
-                )
-            elif isinstance(item, (LetDecl, VarDecl)):
-                if _references_tainted_binding(module, item, tainted, candidate_methods, checker):
-                    tainted.add(item.node_id)
-                    continue
-                checker._check_item(item, expected=None)
+        with module.env.module_spelling():
+            program = module.resolved.program
+            checker = _Checker(
+                env=module.env,
+                resolved=module.resolved,
+                module_id=module.module_id,
+                declaration_spans=module.declaration_spans,
+            )
+            # A value binding that reads a component candidate (directly or through
+            # an earlier such binding) cannot be typed before that candidate closes:
+            # its provisional result var is owned by this session's engine and any
+            # unification here would corrupt it. Such bindings — and their transitive
+            # dependents — are typed by the authoritative pass once every signature
+            # is concrete.
+            tainted = set(session.provisional_declaration_ids)
+            for item in static_items(program.body.items):
+                if isinstance(item, FuncDef):
+                    session.visible_binding_snapshots[(module.module_id, item.node_id)] = (
+                        module.env.snapshot_binding_types()
+                    )
+                elif isinstance(item, (LetDecl, VarDecl)):
+                    if _references_tainted_binding(
+                        module, item, tainted, candidate_methods, checker
+                    ):
+                        tainted.add(item.node_id)
+                        continue
+                    checker._check_item(item, expected=None)
         session.slot_resolution_snapshots[module.module_id] = dict(checker._slot_resolution)
         session.slot_constructor_ref_snapshots[module.module_id] = dict(
             checker._slot_constructor_refs
@@ -560,26 +563,27 @@ def _infer_function_component(
     # Make each member visible throughout its import SCC before traversing a
     # body. Node-id keys retain declaration identity despite matching names.
     for module, node, body in functions:
-        checker = _Checker(
-            env=module.env,
-            resolved=module.resolved,
-            module_id=module.module_id,
-            declaration_spans=module.declaration_spans,
-        )
-        receiver_owner = module.resolved.receiver_owner_for(module.module_id, node)
-        checker._validate_funcdef_header(node, is_method=receiver_owner is not None)
-        result = engine.fresh()
-        signature, function_type, receiver = resolve_function_header(
-            module.env,
-            node,
-            result_type=result,
-            attributes=module.resolved.attributes,
-            receiver_owner=receiver_owner,
-        )
-        register_method_header(module.env, node, signature, receiver, module.module_id)
-        for env in discovery_envs:
-            _register_signature(env, module, node, signature, function_type)
-        provisional.append(_ProvisionalHeader(module, node, body, result, signature, receiver))
+        with module.env.module_spelling():
+            checker = _Checker(
+                env=module.env,
+                resolved=module.resolved,
+                module_id=module.module_id,
+                declaration_spans=module.declaration_spans,
+            )
+            receiver_owner = module.resolved.receiver_owner_for(module.module_id, node)
+            checker._validate_funcdef_header(node, is_method=receiver_owner is not None)
+            result = engine.fresh()
+            signature, function_type, receiver = resolve_function_header(
+                module.env,
+                node,
+                result_type=result,
+                attributes=module.resolved.attributes,
+                receiver_owner=receiver_owner,
+            )
+            register_method_header(module.env, node, signature, receiver, module.module_id)
+            for env in discovery_envs:
+                _register_signature(env, module, node, signature, function_type)
+            provisional.append(_ProvisionalHeader(module, node, body, result, signature, receiver))
 
     session.binding_snapshots = {
         module.module_id: module.env.snapshot_binding_types() for module in component.modules
@@ -591,38 +595,41 @@ def _infer_function_component(
     try:
         _seed_candidate_visible_bindings(component, session, candidate_methods)
         for module, node, body, result, signature, _receiver in provisional:
-            module.env.restore_binding_types(
-                session.visible_binding_snapshots[(module.module_id, node.node_id)]
-            )
-            checker = _Checker(
-                env=module.env,
-                resolved=module.resolved,
-                module_id=module.module_id,
-                declaration_spans=module.declaration_spans,
-            )
-            checker._slot_resolution.update(session.slot_resolution_snapshots[module.module_id])
-            checker._slot_constructor_refs.update(
-                session.slot_constructor_ref_snapshots[module.module_id]
-            )
-            candidate_type = checker.check_candidate_funcdef_body(node, body, signature, session)
-            try:
-                engine.unify(
-                    result,
-                    candidate_type,
-                    engine.origin(
-                        node.span,
-                        role=ConstraintRole.EXPECTED_RESULT,
-                        subject=f"return type of function '{node.name}'",
-                        named=False,
-                    ),
+            with module.env.module_spelling():
+                module.env.restore_binding_types(
+                    session.visible_binding_snapshots[(module.module_id, node.node_id)]
                 )
-            except InferenceError as exc:
-                raise AglTypeError(
-                    f"Cannot infer return type of function '{node.name}': return values have "
-                    "incompatible types. Add a return type annotation.",
-                    span=node.span,
-                    related=exc.related,
-                ) from exc
+                checker = _Checker(
+                    env=module.env,
+                    resolved=module.resolved,
+                    module_id=module.module_id,
+                    declaration_spans=module.declaration_spans,
+                )
+                checker._slot_resolution.update(session.slot_resolution_snapshots[module.module_id])
+                checker._slot_constructor_refs.update(
+                    session.slot_constructor_ref_snapshots[module.module_id]
+                )
+                candidate_type = checker.check_candidate_funcdef_body(
+                    node, body, signature, session
+                )
+                try:
+                    engine.unify(
+                        result,
+                        candidate_type,
+                        engine.origin(
+                            node.span,
+                            role=ConstraintRole.EXPECTED_RESULT,
+                            subject=f"return type of function '{node.name}'",
+                            named=False,
+                        ),
+                    )
+                except InferenceError as exc:
+                    raise AglTypeError(
+                        f"Cannot infer return type of function '{node.name}': return values have "
+                        "incompatible types. Add a return type annotation.",
+                        span=node.span,
+                        related=exc.related,
+                    ) from exc
     finally:
         for module in component.modules:
             module.env.restore_binding_types(session.binding_snapshots[module.module_id])

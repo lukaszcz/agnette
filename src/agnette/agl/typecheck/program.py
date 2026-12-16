@@ -101,7 +101,7 @@ from agnette.agl.artifact_cache import (
 )
 from agnette.agl.diagnostics import AglError, CycleAlias, Diagnostic, alias_cycle_error
 from agnette.agl.modules.ids import ModuleId, rebind_diagnostic_spelling
-from agnette.agl.scope.program import ResolvedProgram, Speller
+from agnette.agl.scope.program import ResolvedProgram, Speller, TopLevelSpeller
 from agnette.agl.scope.symbols import DeclarationKey, ModuleResolution, ScopePath
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.analyses import compute_uninhabited, uninhabitable_message
@@ -964,24 +964,25 @@ def _build_program_static_binding_table(
             for item in static_items(module_resolved.program.body.items)
             if isinstance(item, (LetDecl, VarDecl)) and exported_binding_name(item) is not None
         }
-        checker: _Checker | None = None
-        for decl_node_id in _constant_dependency_order(bindings, constants):
-            item = bindings[decl_node_id]
-            if item.type_ann is not None:
-                binding_type = env.resolve_type_expr(
-                    item.type_ann, span=item.span, type_vars=frozenset()
-                )
-            else:
-                require_static_root_constant(item.value, module_resolved, constants=constants)
-                if checker is None:
-                    checker = _Checker(
-                        env=env,
-                        resolved=module_resolved,
-                        module_id=mid,
+        with env.module_spelling():
+            checker: _Checker | None = None
+            for decl_node_id in _constant_dependency_order(bindings, constants):
+                item = bindings[decl_node_id]
+                if item.type_ann is not None:
+                    binding_type = env.resolve_type_expr(
+                        item.type_ann, span=item.span, type_vars=frozenset()
                     )
-                binding_type = checker.infer_static_initializer_type(item)
-            result[decl_node_id] = binding_type
-            env.set_binding_type(decl_node_id, binding_type)
+                else:
+                    require_static_root_constant(item.value, module_resolved, constants=constants)
+                    if checker is None:
+                        checker = _Checker(
+                            env=env,
+                            resolved=module_resolved,
+                            module_id=mid,
+                        )
+                    binding_type = checker.infer_static_initializer_type(item)
+                result[decl_node_id] = binding_type
+                env.set_binding_type(decl_node_id, binding_type)
     return result
 
 
@@ -1002,26 +1003,27 @@ def _build_program_builtin_var_table(
     result: dict[int, Type] = {}
     for mid, loaded in resolved.modules.items():
         env = module_envs[mid]
-        for item in static_items(loaded.resolved.program.body.items):
-            if not isinstance(item, BuiltinVarDecl):
-                continue
-            if mid == STD_CONFIG_ID and not item.scope_path:
-                key_type = get_engine_key_type(item.name)
-                if key_type is not None:
-                    if isinstance(key_type, (RecordType, EnumType, ExceptionType)):
-                        declared = type_table.standard_builtin_declaration(key_type.name)
-                        if declared is not None:
-                            type_args = (
-                                key_type.type_args
-                                if isinstance(key_type, (RecordType, EnumType))
-                                else ()
-                            )
-                            key_type = declared.handle(type_args=type_args)
-                    result[item.node_id] = key_type
-                continue
-            result[item.node_id] = env.resolve_type_expr(
-                item.type_ann, span=item.span, type_vars=frozenset()
-            )
+        with env.module_spelling():
+            for item in static_items(loaded.resolved.program.body.items):
+                if not isinstance(item, BuiltinVarDecl):
+                    continue
+                if mid == STD_CONFIG_ID and not item.scope_path:
+                    key_type = get_engine_key_type(item.name)
+                    if key_type is not None:
+                        if isinstance(key_type, (RecordType, EnumType, ExceptionType)):
+                            declared = type_table.standard_builtin_declaration(key_type.name)
+                            if declared is not None:
+                                type_args = (
+                                    key_type.type_args
+                                    if isinstance(key_type, (RecordType, EnumType))
+                                    else ()
+                                )
+                                key_type = declared.handle(type_args=type_args)
+                        result[item.node_id] = key_type
+                    continue
+                result[item.node_id] = env.resolve_type_expr(
+                    item.type_ann, span=item.span, type_vars=frozenset()
+                )
     return result
 
 
@@ -1099,6 +1101,7 @@ def _prepare_module_environment(
     declared_func_sig_table: dict[int, FunctionSignatureRecord],
     type_table: TypeTable,
     type_speller: Speller,
+    top_level_type_speller: TopLevelSpeller,
     entry_seed_env: TypeEnvironment | None = None,
     declared_seed: DeclaredHeaderSeed | None = None,
     retired_member_scopes: frozenset[ScopePath] = frozenset(),
@@ -1140,6 +1143,7 @@ def _prepare_module_environment(
         declared_seed=declared_seed,
         owner_declarations=resolved.owner_declarations,
         type_speller=type_speller,
+        top_level_type_speller=top_level_type_speller,
     )
 
     # Seed from the REPL session type env first (for the entry module in REPL
@@ -1235,11 +1239,8 @@ def _prepare_headers(
         journaled = retainable is not None and mid in retainable
         if journaled:
             env.begin_facts()
-        prepare_module_headers(
-            resolved.modules[mid].resolved,
-            env=env,
-            module_id=mid,
-        )
+        with env.module_spelling():
+            prepare_module_headers(resolved.modules[mid].resolved, env=env, module_id=mid)
         if journaled:
             prepared[mid] = env.end_facts()
     if retainable is not None and prepared:
@@ -1494,6 +1495,7 @@ def _prepare_modules(
             declared_func_sig_table,
             shared_type_table,
             program.type_speller(mid),
+            program.top_level_type_speller(mid),
             entry_seed_env=entry_seed_env if mid == program.entry_id else None,
             declared_seed=(
                 None if entry_seed_env is not None and mid == program.entry_id else declared_seed

@@ -1081,7 +1081,7 @@ class ModuleSources(SourcesHost):
         a bare spelling is a pattern whose scrutinee selects among its candidates.
         ``None`` when no spelling selects it.
         """
-        spellings = sorted(self._spellings_reaching(decl), key=_spelling_cost)
+        spellings = sorted(self._spellings_reaching(decl, kind), key=_spelling_cost)
         for qualifier, member, anchor in spellings:
             written = (*qualifier, member) if kind is LookupKind.TYPE else qualifier
             if shadowed_by_type_parameter(anchor, written, type_params):
@@ -1115,13 +1115,15 @@ class ModuleSources(SourcesHost):
             self._selected_declaration(lookup_bare(self, name, site, kind, span=span), kind) == decl
         )
 
-    def _spellings_reaching(self, decl: DeclarationKey) -> dict[_Spelling, None]:
+    def _spellings_reaching(self, decl: DeclarationKey, kind: LookupKind) -> dict[_Spelling, None]:
         """Every spelling that may select constructor *decl*, ties in the order they settle.
 
         The name of the type *decl* is, or of the enum it is a member of --
         its own, each alias's, each rename's (:meth:`_bindings`), every import
         route to one, and the declaration's own path -- then the member under
-        it. Whether one selects *decl* is for the lookup to say.
+        it. In a type position no alias's: a type is spelled with its own type
+        arguments, which an alias's need not be. Whether one selects *decl* is
+        for the lookup to say.
         """
         module_id, path, name = decl
         qname = (module_id, _bare_atom((*path, name)))
@@ -1143,6 +1145,8 @@ class ModuleSources(SourcesHost):
                 spellings[(written, member, anchor)] = None
 
         def reaches(exposed: QName) -> bool:
+            if kind is LookupKind.TYPE:
+                return exposed == target
             return self._type_behind(exposed) == target
 
         if member is not None:

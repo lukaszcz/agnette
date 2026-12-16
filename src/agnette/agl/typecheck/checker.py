@@ -565,7 +565,7 @@ def _written_at_site(
     spelled = spell_types(types)
     if spelled is None or not all(table.is_nameable(typ) for typ in types):
         return None
-    with site_spellings(spelled):
+    with site_spellings(spelled.get):
         return [repr(typ) for typ in types]
 
 
@@ -1912,7 +1912,8 @@ class _Checker:
         self._current_constraints = constraints
         self._current_givens = givens_of(constraints, self._env.type_table)
         try:
-            yield
+            with self._env.module_spelling(self._current_type_vars):
+                yield
         finally:
             self._current_type_vars, self._current_constraints, self._current_givens = saved
 
@@ -1989,21 +1990,24 @@ class _Checker:
         old_type_vars = self._current_type_vars
         self._current_type_vars = type_vars
         try:
-            for fd in fields:
-                if fd.default is None:
-                    continue
-                assert fd.type_expr is not None
-                field_type = self._env.resolve_type_expr(
-                    fd.type_expr, span=fd.span, type_vars=type_vars
-                )
-                default_type = self._check_boundary_expr(fd.default, expected=field_type)
-                self._assert_assignable_from(default_type, field_type, fd.default.span, fd.default)
-                if not self._is_constant_expr(fd.default):
-                    raise AglTypeError(
-                        "Field default must be a constant expression "
-                        f"({_CONSTANT_EXPRESSION_SHAPE}).",
-                        span=fd.default.span,
+            with self._env.module_spelling(type_vars):
+                for fd in fields:
+                    if fd.default is None:
+                        continue
+                    assert fd.type_expr is not None
+                    field_type = self._env.resolve_type_expr(
+                        fd.type_expr, span=fd.span, type_vars=type_vars
                     )
+                    default_type = self._check_boundary_expr(fd.default, expected=field_type)
+                    self._assert_assignable_from(
+                        default_type, field_type, fd.default.span, fd.default
+                    )
+                    if not self._is_constant_expr(fd.default):
+                        raise AglTypeError(
+                            "Field default must be a constant expression "
+                            f"({_CONSTANT_EXPRESSION_SHAPE}).",
+                            span=fd.default.span,
+                        )
         finally:
             self._current_type_vars = old_type_vars
 
@@ -8227,34 +8231,35 @@ def _check_prepared_module(
     ``prepare_headers`` runs type-table and function-header preparation and
     trait-member clash rejection. The program driver disables it, rejecting
     clashes and validating shared tables once at its graph boundary instead of
-    separately for each module.
+    separately for each module. Diagnostics spell types as the module writes them.
     """
-    if prepare_headers:
-        prepare_module_headers(
-            resolved,
-            env=env,
-            module_id=module_id,
-        )
-        reject_member_name_clashes(
-            ((module_id, trait) for trait in static_trait_items(resolved.program.body.items)),
-            env.type_table,
-        )
-    if infer_candidates:
-        inferred_records = infer_module_component_candidates(
-            ModuleCandidateComponent.singleton(resolved, env, module_id)
-        )
-        candidate_records = {record.declaration_node_id: record for record in inferred_records}
+    with env.module_spelling():
+        if prepare_headers:
+            prepare_module_headers(
+                resolved,
+                env=env,
+                module_id=module_id,
+            )
+            reject_member_name_clashes(
+                ((module_id, trait) for trait in static_trait_items(resolved.program.body.items)),
+                env.type_table,
+            )
+        if infer_candidates:
+            inferred_records = infer_module_component_candidates(
+                ModuleCandidateComponent.singleton(resolved, env, module_id)
+            )
+            candidate_records = {record.declaration_node_id: record for record in inferred_records}
 
-    checker = _Checker(
-        env=env,
-        resolved=resolved,
-        module_id=module_id,
-        candidate_records=candidate_records,
-        declaration_spans=declaration_spans,
-    )
-    checker.check_body(resolved.program)
-    checked = checker.result()
-    seal_checked_module(checked)
-    if self_validation_enabled() and validate_shared_tables:
-        checked.type_env.assert_shared_tables_closed()
-    return checked
+        checker = _Checker(
+            env=env,
+            resolved=resolved,
+            module_id=module_id,
+            candidate_records=candidate_records,
+            declaration_spans=declaration_spans,
+        )
+        checker.check_body(resolved.program)
+        checked = checker.result()
+        seal_checked_module(checked)
+        if self_validation_enabled() and validate_shared_tables:
+            checked.type_env.assert_shared_tables_closed()
+        return checked

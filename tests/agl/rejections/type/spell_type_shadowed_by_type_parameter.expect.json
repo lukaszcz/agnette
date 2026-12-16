@@ -1,0 +1,7 @@
+{
+  "diagnostic": {
+    "line": 2,
+    "message_contains": ["Type mismatch", "::Option::Some[int]'"],
+    "message_excludes": ["'Option::Some[int]'"]
+  }
+}

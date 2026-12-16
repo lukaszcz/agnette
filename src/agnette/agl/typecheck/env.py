@@ -19,7 +19,7 @@ import copy
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from operator import attrgetter
 from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, Protocol, cast
 
@@ -40,8 +40,8 @@ from agnette.agl.diagnostics import (
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, require_reserved_nominal_id
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
-from agnette.agl.modules.ids import ENTRY_ID, ModuleId
-from agnette.agl.scope.program import Speller
+from agnette.agl.modules.ids import ENTRY_ID, ModuleId, SiteSpelling, site_spellings
+from agnette.agl.scope.program import Speller, TopLevelSpeller
 from agnette.agl.scope.symbols import (
     BindingRef,
     ConstructorRef,
@@ -102,6 +102,7 @@ from agnette.agl.syntax.nodes import Expr, Pattern, QualifierChain
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import AppliedT, NameT, TypeExpr, render_qualified_name
 from agnette.agl.zones import ParamZone
+from agnette.util.scoping import ScopedVar
 from agnette.util.text import counted
 
 
@@ -1160,6 +1161,36 @@ class DeclaredHeaderSeed(_Record):
     signatures_by_node_id: dict[int, FunctionSignature]
 
 
+class TopLevelSpelling:
+    """Spells declarations, by identity, as a module's top level writes them."""
+
+    __slots__ = ("_speller", "_spelled", "_table")
+
+    def __init__(self, speller: TopLevelSpeller | None, table: TypeTable) -> None:
+        self._speller = speller
+        self._table = table
+        self._spelled: dict[tuple[int, frozenset[str]], str | None] = {}
+
+    def within(self, type_params: frozenset[str] = frozenset()) -> ScopedVar[SiteSpelling]:
+        """Spell declarations so while active, with *type_params* in scope shadowing a spelling.
+
+        A declaration the top level cannot name keeps the spelling of a reader of no
+        particular module.
+        """
+        return site_spellings(partial(self._spell, type_params))
+
+    def _spell(self, type_params: frozenset[str], decl_id: int) -> str | None:
+        key = (decl_id, type_params)
+        if key not in self._spelled:
+            declaration = self._table.declaration_by_id(decl_id)
+            self._spelled[key] = (
+                None
+                if self._speller is None or declaration is None
+                else self._speller(declaration.declaration_key, type_params)
+            )
+        return self._spelled[key]
+
+
 class TypeEnvironment:
     """Mutable type environment used during the type-checking pass.
 
@@ -1192,7 +1223,8 @@ class TypeEnvironment:
       (see ``ModuleResolution.owner_declarations``). A named type resolves
       only through it; a bare name scope left unselected is a built-in.
     - ``type_speller`` spells a type as written at a call of this module
-      (:meth:`spell_types_at`); absent, none can be.
+      (:meth:`spell_types_at`), and ``top_level_type_speller`` as written at its
+      top level (:meth:`module_spelling`); absent, none can be.
 
     Every environment the checker or match compiler actually queries carries
     these fields. Absent program tables are empty: on the transient,
@@ -1214,6 +1246,7 @@ class TypeEnvironment:
         declared_seed: DeclaredHeaderSeed | None = None,
         owner_declarations: Mapping[int, TypeSelection] | None = None,
         type_speller: Speller | None = None,
+        top_level_type_speller: TopLevelSpeller | None = None,
     ) -> None:
         # Shared nominal type-declaration table (dual-write target alongside
         # ``_types``): defaults to a fresh table seeded with built-in prelude
@@ -1275,6 +1308,7 @@ class TypeEnvironment:
             {} if owner_declarations is None else owner_declarations
         )
         self._type_speller = type_speller
+        self._top_level_type_speller = top_level_type_speller
         # Mutation journal, recording from begin_facts() until end_facts() takes
         # it; seal() leaves it in place, where no further mutator can reach it,
         # so own_facts() keeps answering from it. rewind_from,
@@ -1371,10 +1405,11 @@ class TypeEnvironment:
         Validates the environment when self-validation is enabled. Shared tables
         are not transitively frozen; callers must not mutate sealed own facts.
         No journaled mutator runs afterward, so :meth:`own_facts` stays final.
-        Checking is over, so the type speller, which pins scope data a persisted
-        environment must not carry, is released.
+        Checking is over, so the type spellers, which pin scope data a persisted
+        environment must not carry, are released.
         """
         self._type_speller = None
+        self._top_level_type_speller = None
         if self_validation_enabled():
             self.assert_closed()
 
@@ -1817,6 +1852,13 @@ class TypeEnvironment:
                     return None
                 spelled[part.decl_id] = spelling
         return spelled
+
+    def module_spelling(self, type_params: frozenset[str] = frozenset()) -> ScopedVar[SiteSpelling]:
+        """Spell types in diagnostics as this module writes them at its top level, while active.
+
+        See :meth:`TopLevelSpelling.within`.
+        """
+        return TopLevelSpelling(self._top_level_type_speller, self._type_table).within(type_params)
 
     def with_owner_declarations(self, entries: Mapping[int, TypeSelection]) -> "TypeEnvironment":
         """Return a read-only view of this environment with *entries* merged in.

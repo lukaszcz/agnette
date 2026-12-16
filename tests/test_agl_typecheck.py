@@ -5555,7 +5555,7 @@ class TestLambda:
             'invoke(1, fn(value: int) => Option::Some(value = "bad"))'
         )
         assert "lambda's result" in str(err)
-        assert "got 'std/option::Option::Some[text]'" in str(err)
+        assert "got 'Option::Some[text]'" in str(err)
 
     def test_unannotated_lambda_param_without_context_is_rejected(self) -> None:
         err = reject_type("let identity = fn value => value\nidentity")
@@ -9039,7 +9039,7 @@ class TestProvisionalContainerLiterals:
         error = reject_type(
             f"let choose: bool = true\ndef none[T]() -> Option[T] = Option::None\n{source}"
         )
-        assert "'std/option::Option::Some[int]'" in str(error)
+        assert "'Option::Some[int]'" in str(error)
         assert "cannot unify" not in str(error).lower()
         assert hint in str(error).lower()
 

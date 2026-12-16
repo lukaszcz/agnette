@@ -1,0 +1,4 @@
+{
+  "module_roots": ["program_modules/type/diagnostic_type_spelling"],
+  "diagnostic": {"line": 5, "message_contains": ["Type mismatch", "'Finding'"]}
+}

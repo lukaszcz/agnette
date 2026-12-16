@@ -101,6 +101,7 @@ def _param(
         name=name,
         kind=kind,
         type=typ,
+        type_label=repr(typ),
         has_default=has_default,
         span=_SPAN,
         cli=ProgramOptionSpec(

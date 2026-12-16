@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import NamedTuple
 
 from agnette.util.scoping import ScopedVar
@@ -236,24 +236,51 @@ def rebind_diagnostic_spelling(labels_of: Callable[[int], NominalLabels]) -> Non
         active.labels_of = labels_of
 
 
-def plain_spelling() -> ScopedVar[_DiagnosticSpelling | None]:
-    """Spell declarations without labels while active, whatever labelling is installed."""
-    return ScopedVar(_SPELLING, None)
+class _PlainSpelling(AbstractContextManager[None]):
+    """Clears the labelling and the site spellings for one ``with`` block."""
+
+    __slots__ = ("_labels", "_sites")
+
+    def __init__(self) -> None:
+        self._labels = ScopedVar(_SPELLING, None)
+        self._sites = ScopedVar(_SITE_SPELLINGS, _no_site_spelling)
+
+    def __enter__(self) -> None:
+        self._labels.__enter__()
+        self._sites.__enter__()
+
+    def __exit__(self, *exc: object) -> None:
+        self._sites.__exit__(*exc)
+        self._labels.__exit__(*exc)
 
 
-_SITE_SPELLINGS: ContextVar[Mapping[int, str]] = ContextVar(
-    "agl_site_spellings", default=MappingProxyType({})
+def plain_spelling() -> AbstractContextManager[None]:
+    """Spell declarations by their own paths while active, whatever spelling is installed."""
+    return _PlainSpelling()
+
+
+type SiteSpelling = Callable[[int], str | None]
+"""Spells a declaration, by identity, as a site writes it; ``None`` when the site cannot."""
+
+
+def _no_site_spelling(_decl_id: int) -> None:
+    return None
+
+
+_SITE_SPELLINGS: ContextVar[SiteSpelling] = ContextVar(
+    "agl_site_spellings", default=_no_site_spelling
 )
 
 
-def site_spellings(spelled: Mapping[int, str]) -> ScopedVar[Mapping[int, str]]:
-    """Spell the declarations *spelled* (by identity) as given while active.
+def site_spellings(spell: SiteSpelling) -> ScopedVar[SiteSpelling]:
+    """Spell each declaration *spell* can (by identity) its way while active.
 
-    A suggestion for source to write spells a declaration the way its site can
-    (:meth:`~agnette.agl.typecheck.env.TypeEnvironment.spell_types_at`) instead of by
-    the diagnostic spelling.
+    Diagnostics spell a declaration the way the checked module writes it, and a
+    suggestion for source to write the way its site can
+    (:meth:`~agnette.agl.typecheck.env.TypeEnvironment.spell_types_at`), instead of by
+    the spelling of a reader of no particular module.
     """
-    return ScopedVar(_SITE_SPELLINGS, spelled)
+    return ScopedVar(_SITE_SPELLINGS, spell)
 
 
 def _labelled(path: Sequence[str], decl_id: int | None) -> Sequence[str]:
@@ -294,8 +321,8 @@ def spell_declaration(
     A nominal declaration passes its *decl_id*: while a labelling is installed
     (:func:`diagnostic_spelling`), a superseded one is marked in the spelling.
     """
-    if decl_id is not None and decl_id in (site := _SITE_SPELLINGS.get()):
-        return site[decl_id]
+    if decl_id is not None and (spelled := _SITE_SPELLINGS.get()(decl_id)) is not None:
+        return spelled
     scoped = spell_scope_path(_labelled(path, decl_id))
     if module_id.is_reserved or bare or (reader is not None and module_id == reader.module):
         return scoped
