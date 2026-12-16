@@ -442,8 +442,14 @@ its bare name and its `nominals` path.
 ### Constructing and reading
 
 - **Constructors** take keyword arguments only, exactly one per declared
-  field: a field's declared default is not applied. They always use the
-  original AgL field spelling.
+  field, under the original AgL field spelling.
+- **No field defaults.** A field's declared default is not applied, so
+  omitting a defaulted field raises `TypeError` like any missing field. A
+  default is an AgL expression, evaluated where AgL code constructs or decodes
+  a value; a class also constructs where no AgL code can run, as while its
+  companion is imported or on a thread the companion starts. A companion
+  supplies every field, as it supplies every argument of a
+  [callback](#callbacks).
 - **Field names.** Python-compatible field names work with ordinary keyword
   arguments and dot access. For another legal AgL spelling, pass it through
   `**` and retrieve it with `getattr`, for example

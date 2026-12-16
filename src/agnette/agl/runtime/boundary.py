@@ -259,7 +259,11 @@ def current_descriptors() -> ValueDescriptors:
 def _require_exact_fields(
     cls: "type[_AglNominal | _AglRecordView]", fields: dict[str, object]
 ) -> None:
-    """Check a companion-side construction names exactly *cls*'s declared fields."""
+    """Check a companion-side construction names exactly *cls*'s declared fields.
+
+    A field default is never applied: only the evaluator can run one, and a class
+    constructs outside every call too (companion import, companion threads).
+    """
     if fields.keys() != cls._agl_field_set:
         raise TypeError(f"expected fields {cls._agl_fields!r}")
 

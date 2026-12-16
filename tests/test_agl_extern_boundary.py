@@ -189,6 +189,28 @@ class TestValueDirectedBoundary:
         assert inner.nominal == nominal_id_for(executable, "Inner")
         assert inner.fields == {"x": IntValue(1)}
 
+    def test_companion_constructor_requires_a_defaulted_field(self, tmp_path: Path) -> None:
+        """A field default is AgL's to evaluate: a class built at import has no evaluator."""
+        source = (
+            "record Span\n  left: int\n  right: int = 0\n"
+            "extern def span() -> Span\n"
+            "let result = span()\n"
+            "result\n"
+        )
+        companion = (
+            "from agl import Span\n"
+            "COMPLETE = Span(left=1, right=2)\n"
+            "def span():\n"
+            "    try:\n"
+            "        return Span(left=3)\n"
+            "    except TypeError:\n"
+            "        return COMPLETE\n"
+        )
+        result, _ = evaluate_ir_with_externs(source, companion, tmp_path)
+        span = result["result"]
+        assert isinstance(span, RecordValue)
+        assert span.fields == {"left": IntValue(1), "right": IntValue(2)}
+
     def test_worker_thread_can_read_and_write_nominal_elements_through_a_view(
         self, tmp_path: Path
     ) -> None:
