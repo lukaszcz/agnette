@@ -75,11 +75,12 @@ def transport_failure_text(
     cause: str, exit_code: int | None, stderr_tail: str, detail: str | None = None
 ) -> str:
     """Word a transport failure: its cause, exit code and detail, then its stderr tail."""
+    tail = stderr_tail.rstrip()
     return (
         cause
         + (f" (exit {exit_code})" if exit_code is not None else "")
         + (f": {detail}" if detail else "")
-        + (f"\n{stderr_tail}" if stderr_tail else "")
+        + (f"\n{tail}" if tail else "")
     )
 
 

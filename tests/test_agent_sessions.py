@@ -985,7 +985,7 @@ def test_a_lifecycle_transport_failure_reports_its_cause_exit_code_and_stderr() 
     assert "nonzero_exit" in silent
     assert "exit 3" in silent
     assert silent == silent.rstrip(": \n")
-    assert failure("boom").endswith("boom")
+    assert failure("boom\n").endswith("\nboom")
 
 
 def test_a_materialization_failure_while_snapshotting_is_a_fork_error() -> None:
