@@ -351,6 +351,17 @@ def test_fs_error_message_names_the_operation_and_path() -> None:
     assert fs.fs_error_message("write", "/tmp/x") == "Could not write /tmp/x."
 
 
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (FileNotFoundError(2, "No such file or directory", "/tmp/x"), "No such file or directory"),
+        (ValueError("embedded null byte"), "embedded null byte"),
+    ],
+)
+def test_fs_error_message_gives_the_host_reason(error: Exception, reason: str) -> None:
+    assert fs.fs_error_message("read", "/tmp/x", error) == f"Could not read /tmp/x: {reason}."
+
+
 def test_write_all_handles_partial_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     writes: list[bytes] = []
 

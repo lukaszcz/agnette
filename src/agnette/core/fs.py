@@ -21,10 +21,16 @@ IdentityStamp = tuple[int, int, int]
 _SETTLE_WINDOW_NS = 2_000_000_000
 
 
-def fs_error_message(operation: str, path: str) -> str:
-    """The standard ``std/fs::FsError`` message for a failed *operation* on *path*."""
+def fs_error_message(operation: str, path: str, error: Exception | None = None) -> str:
+    """The standard ``std/fs::FsError`` message for a failed *operation* on *path*.
 
-    return f"Could not {operation} {path}."
+    *error*, the host exception behind the failure, supplies the reason.
+    """
+
+    if error is None:
+        return f"Could not {operation} {path}."
+    reason = os_error_reason(error) if isinstance(error, OSError) else str(error)
+    return f"Could not {operation} {path}: {reason}."
 
 
 def exists(path: Path) -> bool:
