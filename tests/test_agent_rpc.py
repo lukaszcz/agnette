@@ -610,6 +610,30 @@ def test_process_death_reports_the_stderr_it_left_in_the_pipe(
     backend.close()
 
 
+def test_a_lifecycle_failure_reports_the_stderr_pi_left_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    RpcStub(
+        tmp_path,
+        monkeypatch,
+        {
+            "compact": [{"stderr": "dying words\n"}, {"exit": True}],
+            "get_session_stats": [{"raw": "Not logged in"}],
+        },
+    )
+
+    for run, fragments in (
+        (lambda backend: backend.stats(), ["Not logged in"]),
+        (lambda backend: backend.compact(""), ["dying words"]),
+    ):
+        backend = open_backend()
+        with pytest.raises(SessionHostError) as raised:
+            run(backend)
+        backend.close()
+        for fragment in fragments:
+            assert fragment in raised.value.message
+
+
 def test_interrupting_prompt_kills_the_active_rpc_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

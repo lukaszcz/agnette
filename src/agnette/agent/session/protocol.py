@@ -125,9 +125,11 @@ class SessionOperations:
     stats: Callable[[], SessionStats] | None = None
 
 
-def unsupported_operation(operation: SessionOperation) -> SessionHostError:
-    """The error for a session operation its backend does not implement natively."""
-    return SessionHostError(f"session backend does not support {operation}", operation)
+def unsupported_operation(
+    operation: SessionOperation, sessions: str = "Sessions of this backend"
+) -> SessionHostError:
+    """The error for an *operation* that *sessions* (a plural phrase) do not implement natively."""
+    return SessionHostError(f"{sessions} do not support {operation}", operation)
 
 
 class PortableSession(Protocol):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import cast
 
-from agnette.agent.transport import AgentOutputCallback
+from agnette.agent.transport import AgentOutputCallback, output_excerpt
 from agnette.util.unicode import loads_json
 
 
@@ -148,7 +148,9 @@ def decode_claude_stream_json(output: str, *, structured: bool = False) -> str:
         try:
             decoded: object = loads_json(line)
         except json.JSONDecodeError as exc:
-            raise ValueError("Claude returned malformed stream-json") from exc
+            raise ValueError(
+                f"Claude returned malformed stream-json: {output_excerpt(line)}"
+            ) from exc
         if not isinstance(decoded, dict):
             raise ValueError("Claude stream-json event was not an object")
         event = cast(dict[str, object], decoded)

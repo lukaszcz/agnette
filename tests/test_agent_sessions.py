@@ -747,7 +747,7 @@ def test_service_passes_the_open_time_sandbox_mode_to_the_backend() -> None:
 
     service.open(
         AgentCommand("cat"),
-        "cli",
+        SessionTransport.CLI,
         permission_mode=PermissionMode.UNRESTRICTED,
         sandbox=limits,
         env={},
@@ -941,6 +941,51 @@ def test_portable_reports_unsupported_backends_and_failed_snapshots_as_fork_erro
         cause="nonzero_exit", exit_code=1, stderr_tail="boom", elapsed=0.1, call_info=None
     )
     _assert_error("fork", lambda: supported.portable([handle]))
+
+
+def test_an_unsupported_operation_names_the_agent_and_transport_of_its_session() -> None:
+    supported = ALL_OPERATIONS - {SessionOperation.COMPACT}
+    service, factory = _service(FakeBackendFactory(supported))
+    opened = service.open(AgentCommand("worker"), SessionTransport.CLI, env={})
+    factory.backends[0].fork_result = FakeBackend(supported)
+    forked = service.fork(opened)
+    unforkable = SessionService(FakeBackendFactory(ALL_OPERATIONS - {SessionOperation.FORK}))
+    plain = unforkable.open(AgentPi("", "", ""), SessionTransport.RPC, env={})
+
+    def unsupported(action: Callable[[], object]) -> str:
+        with pytest.raises(SessionHostError) as raised:
+            action()
+        return raised.value.message
+
+    messages = [unsupported(lambda: service.compact(handle)) for handle in (opened, forked)]
+    service.enter_forked_child(service.portable([opened]))
+    messages.append(unsupported(lambda: service.compact(opened)))
+
+    for message in messages:
+        assert "AgentCommand" in message
+        assert "Cli" in message
+    carried = unsupported(lambda: unforkable.portable([plain]))
+    assert "AgentPi" in carried
+    assert "Rpc" in carried
+
+
+def test_a_lifecycle_transport_failure_reports_its_cause_exit_code_and_stderr() -> None:
+    service, factory = _service()
+    handle = service.open(AgentCommand("worker"), SessionTransport.CLI, env={})
+
+    def failure(stderr_tail: str) -> str:
+        factory.backends[0].portable_error = SessionAskError(
+            cause="nonzero_exit", exit_code=3, stderr_tail=stderr_tail, elapsed=0.1, call_info=None
+        )
+        with pytest.raises(SessionHostError) as raised:
+            service.portable([handle])
+        return raised.value.message
+
+    silent = failure("")
+    assert "nonzero_exit" in silent
+    assert "exit 3" in silent
+    assert silent == silent.rstrip(": \n")
+    assert failure("boom").endswith("boom")
 
 
 def test_a_materialization_failure_while_snapshotting_is_a_fork_error() -> None:

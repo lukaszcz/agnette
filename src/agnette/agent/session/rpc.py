@@ -36,6 +36,7 @@ from agnette.agent.transport import (
     AgentCallInfo,
     AgentOutputCallback,
     AgentTransportFailureCause,
+    output_excerpt,
     stderr_tail,
 )
 from agnette.core.cleanup import cleanup_on_failure, preserve_primary_error
@@ -543,7 +544,8 @@ class PiRpcSessionBackend(SandboxFixture):
         child = self._child
         if child is None:
             raise SessionHostError(
-                "Pi RPC session process was terminated", _operation_name(operation)
+                "Pi RPC session process was terminated by an earlier failure",
+                _operation_name(operation),
             )
         if child.process.poll() is not None:
             self.close()
@@ -555,7 +557,9 @@ class PiRpcSessionBackend(SandboxFixture):
         try:
             decoded: object = loads_exact_json(line)
         except ValueError as exc:
-            raise _RpcProtocolError("Pi RPC returned malformed JSONL") from exc
+            raise _RpcProtocolError(
+                f"Pi RPC returned malformed JSONL: {output_excerpt(line)}"
+            ) from exc
         if not isinstance(decoded, dict):
             raise _RpcProtocolError("Pi RPC JSONL event was not an object")
         event = cast(dict[str, object], decoded)
@@ -610,7 +614,7 @@ class PiRpcSessionBackend(SandboxFixture):
                 child,
                 include_protocol_message=isinstance(cause, _RpcProtocolError),
             )
-        raise SessionHostError(message, _operation_name(operation))
+        raise SessionHostError(_host_failure(child, message), _operation_name(operation))
 
     def _raise_ask_error(
         self,
@@ -798,7 +802,7 @@ def _spawn(
         try:
             prepared = sandbox_run.context.prepare(command, spec, env=env, cwd=Path.cwd())
         except (SandboxUnavailableError, SandboxSettingsError, FileNotFoundError) as exc:
-            raise SessionHostError(f"could not start Pi RPC session: {exc}", operation) from exc
+            raise SessionHostError(f"Could not start Pi RPC session: {exc}", operation) from exc
         argv = prepared.argv
     started: list[_RpcChild] = []
     startup.callback(_abandon_start, started, prepared)
@@ -817,7 +821,7 @@ def _spawn(
                 cwd=prepared.cwd if prepared is not None else None,
             )
         except (OSError, ValueError) as exc:
-            raise SessionHostError(f"could not start Pi RPC session: {exc}", operation) from exc
+            raise SessionHostError(f"Could not start Pi RPC session: {exc}", operation) from exc
         stdout = cast(IO[bytes], process.stdout)
         stderr = cast(IO[bytes], process.stderr)
         started.append(
@@ -1083,7 +1087,9 @@ def _terminal_prompt_failure(event: dict[str, object]) -> str | None:
             raise _RpcProtocolError("Pi RPC terminal event had a malformed message")
         stop_reason = message.get("stopReason")
         if stop_reason in {"error", "aborted"}:
-            return _event_error_message(message, f"Pi RPC agent {stop_reason}")
+            return _event_error_message(
+                message, f"Pi ended the turn with stop reason '{stop_reason}' and no error message"
+            )
     return None
 
 
@@ -1209,6 +1215,13 @@ def _transport_cause(error: BaseException) -> AgentTransportFailureCause:
     if isinstance(error, _RpcProtocolError):
         return "protocol_failure"
     return "nonzero_exit"
+
+
+def _host_failure(child: _RpcChild, message: str) -> str:
+    """*message*, then the tail of what Pi wrote to stderr before the failure, if anything."""
+    text, note = child.stderr.captured().text_or_note("stderr")
+    tail = stderr_tail(text) or note
+    return f"{message}\n{tail}" if tail else message
 
 
 def _stderr(child: _RpcChild, fallback: str, include_fallback: bool = False) -> str:

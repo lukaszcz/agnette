@@ -200,6 +200,13 @@ def test_claude_final_response_rejects_invalid_streams(output: str) -> None:
         decode_claude_stream_json(output)
 
 
+def test_claude_final_response_quotes_the_line_that_is_not_json() -> None:
+    with pytest.raises(ValueError) as raised:
+        decode_claude_stream_json("Credit balance is too low")
+
+    assert "Credit balance is too low" in str(raised.value)
+
+
 def test_codex_stream_echoes_tool_progress_but_not_final_message() -> None:
     output: list[dict[str, str]] = []
     stream = CodexOutputStream(_output_collector(output))

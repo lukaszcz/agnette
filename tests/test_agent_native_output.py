@@ -168,6 +168,16 @@ def test_missing_or_malformed_native_envelope_fails(output: str) -> None:
         unwrap_native_output(output)
 
 
+def test_a_non_json_native_envelope_is_reported_with_the_output_received() -> None:
+    from agnette.agent.output_schema import unwrap_native_output
+
+    with pytest.raises(ValueError) as raised:
+        unwrap_native_output("I could not comply")
+
+    assert "I could not comply" in str(raised.value)
+    assert "JSON" in str(raised.value)
+
+
 @pytest.mark.parametrize("agent", ["Claude", "Codex"])
 @pytest.mark.parametrize("mode", ["free", "session", "method"])
 def test_native_schema_changes_between_asks_and_keeps_validation_retries(

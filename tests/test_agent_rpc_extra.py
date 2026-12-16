@@ -460,10 +460,11 @@ def test_helpers_and_spawn_edges(monkeypatch: pytest.MonkeyPatch) -> None:
         )
         == "Pi RPC compaction failed"
     )
-    assert (
-        rpc._terminal_prompt_failure({"type": "agent_end", "messages": [{"stopReason": "aborted"}]})
-        == "Pi RPC agent aborted"
+    aborted = rpc._terminal_prompt_failure(
+        {"type": "agent_end", "messages": [{"stopReason": "aborted"}]}
     )
+    assert aborted is not None
+    assert "aborted" in aborted
     with pytest.raises(rpc._RpcProtocolError):
         rpc._terminal_prompt_failure({"type": "agent_end", "messages": [None]})
     assert rpc._session_id({}) is None

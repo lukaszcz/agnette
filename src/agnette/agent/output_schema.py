@@ -6,6 +6,7 @@ import json
 from typing import cast
 
 from agnette.agent.spec import AgentClaude, AgentCodex, AgentSpec
+from agnette.agent.transport import output_excerpt
 from agnette.util.decimal import reject_json_constant
 from agnette.util.unicode import json_object_unique, loads_json
 
@@ -77,12 +78,17 @@ def _adapt(schema: dict[str, object]) -> dict[str, object] | None:
 def json_field(output: str, field: str) -> str:
     """Extract a top-level JSON field without rounding numbers."""
     # Leave numeric range validation to AgL so it can retry invalid answers.
-    value = loads_json(
-        output,
-        parse_float=str,
-        parse_constant=reject_json_constant,
-        object_pairs_hook=json_object_unique,
-    )
+    try:
+        value = loads_json(
+            output,
+            parse_float=str,
+            parse_constant=reject_json_constant,
+            object_pairs_hook=json_object_unique,
+        )
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"Native structured output is not valid JSON ({exc.msg}): {output_excerpt(output)}"
+        ) from exc
     if not isinstance(value, dict) or field not in value:
         raise ValueError(f"Native structured output has no {field} field")
     decoder = json.JSONDecoder()

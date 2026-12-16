@@ -1023,8 +1023,14 @@ def test_claude_lifecycle_protocol_errors_are_host_errors(
     assert raised.value.operation == method
 
 
-def test_claude_rejects_an_unsuccessful_compaction(monkeypatch: pytest.MonkeyPatch) -> None:
-    transport = CaptureTransport([CaptureOutcome("started"), CaptureOutcome('{"is_error": true}')])
+@pytest.mark.parametrize(
+    ("output", "reason"),
+    [('{"is_error": true}', ""), ('{"is_error": true, "result": "context is empty"}', "empty")],
+)
+def test_claude_rejects_an_unsuccessful_compaction(
+    monkeypatch: pytest.MonkeyPatch, output: str, reason: str
+) -> None:
+    transport = CaptureTransport([CaptureOutcome("started"), CaptureOutcome(output)])
     transport.install(monkeypatch)
     backend = _open(AgentClaude("", ""))
     backend.ask(SessionAskRequest("start"))
@@ -1033,6 +1039,31 @@ def test_claude_rejects_an_unsuccessful_compaction(monkeypatch: pytest.MonkeyPat
         backend.compact("")
 
     assert raised.value.operation == "compact"
+    assert reason in raised.value.message
+    assert not raised.value.message.endswith(":")
+
+
+def test_a_malformed_protocol_line_is_quoted_in_bounded_form(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = CaptureTransport(
+        [CaptureOutcome("Not logged in"), CaptureOutcome("x" * 5000), CaptureOutcome("oops")]
+    )
+    transport.install(monkeypatch)
+
+    with pytest.raises(SessionAskError) as short:
+        _open(AgentCodex("", "")).ask(SessionAskRequest("first"))
+    with pytest.raises(SessionAskError) as long:
+        _open(AgentCodex("", "")).ask(SessionAskRequest("first"))
+    claude = _open(AgentClaude("", ""))
+    claude._session.started = True
+    with pytest.raises(SessionHostError) as lifecycle:
+        claude.compact("")
+
+    assert "Not logged in" in short.value.stderr_tail
+    assert "xxx" in long.value.stderr_tail
+    assert len(long.value.stderr_tail) < 500
+    assert "oops" in lifecycle.value.message
 
 
 @pytest.mark.parametrize(
