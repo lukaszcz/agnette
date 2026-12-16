@@ -322,6 +322,7 @@ from agnette.agl.typecheck.trait_members import (
     trait_member_method,
     trait_receiver_method,
 )
+from agnette.agl.value_syntax.lexical import quote_text, scalar_text
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
 from agnette.util.text import counted
 
@@ -566,6 +567,19 @@ def _written_at_site(
         return None
     with site_spellings(spelled):
         return [repr(typ) for typ in types]
+
+
+def _literal_spelling(expr: Expr) -> str:
+    """*expr* as source writes it, space-led, when it is a scalar literal; else nothing."""
+    match expr:
+        case StringLit(value=value):
+            return f" {quote_text(value)}"
+        case DecimalLit(value=value):
+            return f" {format(value, 'f')}"
+        case IntLit(value=value) | BoolLit(value=value):
+            return f" {scalar_text(value)}"
+        case _:
+            return ""
 
 
 _NOT_KNOWN_YET = "is not known yet; annotate, or use '::[…]'."
@@ -6966,7 +6980,7 @@ class _Checker:
                 continue
             if signature in seen:
                 raise AglTypeError(
-                    "Duplicate key in dict literal.",
+                    f"Duplicate key{_literal_spelling(entry.key)} in dict literal.",
                     span=entry.span,
                     related=(("The key first appears here.", seen[signature]),),
                 )
