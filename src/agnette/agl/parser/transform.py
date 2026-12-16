@@ -614,7 +614,8 @@ class AstBuilder(Transformer):
             if isinstance(item, syntax.UseDecl):
                 if seen_non_header:
                     raise AglSyntaxError(
-                        "'use' declarations must precede non-header items.",
+                        "A 'use' declaration must precede every item other than 'import', "
+                        "'use' and 'export' declarations.",
                         span=item.span,
                     )
             elif not isinstance(item, (syntax.ImportDecl, syntax.ExportDecl)):
