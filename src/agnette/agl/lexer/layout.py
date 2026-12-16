@@ -418,7 +418,7 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
                 # (which sits on the line before the misaligned content).
                 error = LexError(
                     f"Misaligned dedent: indentation {indent_width} matches no enclosing "
-                    f"block; expected {indent_stack[-1]} or {deeper}.",
+                    f"block; the nearest are {indent_stack[-1]} and {deeper}.",
                     span=token_span(sig if sig is not None else tok),
                 )
                 if errors is None:
