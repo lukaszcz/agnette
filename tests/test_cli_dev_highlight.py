@@ -52,6 +52,13 @@ def test_highlight_rejects_missing_unknown_target_and_dry_run(tmp_path: Path) ->
     assert invalid_command_path("dev custom") is not None
 
 
+def test_highlight_reports_an_unwritable_output_and_exits_1(tmp_path: Path) -> None:
+    result = CliRunner().invoke(app, ["dev", "highlight", "kde", "--output", str(tmp_path)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "cannot write" in result.stderr
+
+
 def test_cli_startup_does_not_construct_highlight_grammar() -> None:
     result = subprocess.run(
         [
