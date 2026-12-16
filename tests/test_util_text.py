@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 
 import click
 import pytest
@@ -56,6 +57,11 @@ def test_quoted_tail_quotes_the_end_of_text_on_one_line() -> None:
     long = quoted_tail("x" * 300 + "end", limit=10)
     assert long.endswith('"xxxxxxxend"')
     assert "293" in long
+
+
+@pytest.mark.parametrize("excerpt", [bounded, quoted_excerpt, quoted_tail])
+def test_an_excerpt_spells_out_a_lone_surrogate(excerpt: Callable[[str], str]) -> None:
+    assert excerpt("a\udc00b").encode("utf-8")
 
 
 class TestNormalizeNewlines:

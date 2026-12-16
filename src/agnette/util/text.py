@@ -16,6 +16,8 @@ import json
 import textwrap
 from collections.abc import Iterable
 
+from agnette.util.unicode import visible_text
+
 __all__ = [
     "first_paragraph",
     "format_description_column",
@@ -145,12 +147,12 @@ def _omitted(text: str, limit: int) -> str:
 
 def bounded(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
     """Return *text* cut to *limit* characters, with the omitted count."""
-    return text[:limit] + _omitted(text, limit)
+    return visible_text(text[:limit]) + _omitted(text, limit)
 
 
 def quoted_excerpt(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
     """Return *text* as one JSON string, cut to *limit* characters with the omitted count."""
-    return json.dumps(text[:limit], ensure_ascii=False) + _omitted(text, limit)
+    return visible_text(json.dumps(text[:limit], ensure_ascii=False)) + _omitted(text, limit)
 
 
 def quoted_tail(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
@@ -163,4 +165,4 @@ def quoted_tail(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
         return ""
     earlier = len(text) - limit
     cut = "" if earlier <= 0 else f"({earlier} characters before) "
-    return f"{cut}{json.dumps(text[-limit:], ensure_ascii=False)}"
+    return f"{cut}{visible_text(json.dumps(text[-limit:], ensure_ascii=False))}"
