@@ -280,7 +280,8 @@ record has one constructor, so both readings match the same values.
 A bare name never moves to another field: for a member
 `Err(reason: text, fatal: bool)`, the pattern `Err(fatal)` assigns `fatal` to
 the first field, `reason`, and is a static error, not a binder for the field
-`fatal`. Use a named sub-pattern (`Err(fatal = fatal)`) to select a field.
+`fatal`. Use a named sub-pattern (`Err(fatal = fatal)`) to select a field, or
+`_ as fatal` to bind the first field under that name.
 
 ```agl
 enum Outcome

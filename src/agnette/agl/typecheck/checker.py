@@ -7742,7 +7742,7 @@ class _Checker:
         if pattern.name in field_names:
             raise AglTypeError(
                 f"'{pattern.name}' names a different field, not matched field '{field_name}'. "
-                f"Use '{field_name} as {pattern.name}' to rename the binding.",
+                f"Write '_ as {pattern.name}' to bind '{field_name}' under that name.",
                 span=pattern.span,
             )
         raise AglTypeError(
