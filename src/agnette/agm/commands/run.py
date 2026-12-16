@@ -14,7 +14,7 @@ from agnette.config.general import load_run_config
 from agnette.core import dry_run
 from agnette.core.env import clone_env
 from agnette.core.path import display_path
-from agnette.core.process import run_foreground
+from agnette.core.process import run_foreground, spawn_error_message
 from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError, default_backend
 from agnette.sandbox.prepare import (
     ResolvedLimits,
@@ -97,30 +97,10 @@ def _print_sandbox_settings_detail(request: SandboxRequest) -> None:
     )
 
 
-def _report_settings_error(error: SandboxSettingsError, *, cwd: Path) -> None:
-    if error.path is not None:
-        print(
-            f"Error: settings file not found: {display_path(error.path, cwd=cwd)}", file=sys.stderr
-        )
-    elif error.candidates:
-        print("Error: no sandbox settings file found.", file=sys.stderr)
-        print(
-            "Checked: " + ", ".join(display_path(path, cwd=cwd) for path in error.candidates),
-            file=sys.stderr,
-        )
-    else:
-        print(f"Error: {error}", file=sys.stderr)
-
-
-def _fail_sandbox_error(
-    error: SandboxUnavailableError | SandboxSettingsError, *, cwd: Path
-) -> NoReturn:
-    if isinstance(error, SandboxSettingsError):
-        _report_settings_error(error, cwd=cwd)
-    else:
-        print(f"Error: {error}", file=sys.stderr)
-        if error.detail is not None:
-            print(error.detail, file=sys.stderr)
+def _fail_sandbox_error(error: SandboxUnavailableError | SandboxSettingsError) -> NoReturn:
+    print(f"error: {error}", file=sys.stderr)
+    if isinstance(error, SandboxUnavailableError) and error.detail is not None:
+        print(error.detail, file=sys.stderr)
     raise SystemExit(1) from error
 
 
@@ -130,7 +110,7 @@ def run(args: RunArgs) -> None:
     context = current_config_context(cwd=current, env=resolved_env)
     run_command = normalize_run_command(list(args.run_command))
     if not run_command:
-        print("Error: command is required.", file=sys.stderr)
+        print("error: command is required", file=sys.stderr)
         raise SystemExit(1)
 
     run_config = load_run_config(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
@@ -178,7 +158,7 @@ def run(args: RunArgs) -> None:
         try:
             limits = resolve_limits(spec, run_config)
         except SandboxSettingsError as error:
-            _fail_sandbox_error(error, cwd=current)
+            _fail_sandbox_error(error)
         _print_run_configuration(
             request=request,
             command_name=command_name,
@@ -192,7 +172,7 @@ def run(args: RunArgs) -> None:
         try:
             prepared = prepare(request, run_config=run_config, resolve_settings=False)
         except (SandboxUnavailableError, SandboxSettingsError) as error:
-            _fail_sandbox_error(error, cwd=current)
+            _fail_sandbox_error(error)
         print_dry_run(prepared, label="sandbox" if request.sandboxed else "run")
         prepared.close()
         return
@@ -200,7 +180,7 @@ def run(args: RunArgs) -> None:
     try:
         prepared = prepare(request, run_config=run_config)
     except (SandboxUnavailableError, SandboxSettingsError) as error:
-        _fail_sandbox_error(error, cwd=current)
+        _fail_sandbox_error(error)
 
     try:
         exit_code = run_foreground(
@@ -211,8 +191,12 @@ def run(args: RunArgs) -> None:
             isolate_process_group=True,
         )
     except KeyboardInterrupt:
-        print("\nInterrupted")
+        print("\nInterrupted", file=sys.stderr)
         exit_code = 130
+    except OSError as error:
+        # The statuses a shell gives a command it cannot find or cannot execute.
+        print(f"error: {spawn_error_message(prepared.argv, error)}", file=sys.stderr)
+        exit_code = 127 if isinstance(error, FileNotFoundError) else 126
     finally:
         prepared.close()
     raise SystemExit(exit_code)

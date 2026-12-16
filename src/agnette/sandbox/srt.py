@@ -16,7 +16,7 @@ from agnette.config.sandbox.srt import (
     sandbox_settings_candidates,
     track_bwrap_artifacts,
 )
-from agnette.core.fs import is_file
+from agnette.core.fs import is_file, os_error_reason, os_error_text
 from agnette.core.path import display_path
 from agnette.sandbox.backend import ResolvedSettings, SandboxSettingsError, SandboxUnavailableError
 from agnette.sandbox.request import DRY_RUN_SETTINGS_PLACEHOLDER, SandboxRequest, cleanup_artifacts
@@ -30,13 +30,16 @@ def _write_json_temp(data: JsonDict, temp_files: list[Path]) -> Path:
     return path
 
 
-def _load_settings_or_raise(path: Path) -> JsonDict:
+def _load_settings_or_raise(path: Path, *, cwd: Path) -> JsonDict:
     """`load_settings`, wrapped so a malformed or unreadable file raises SandboxSettingsError."""
 
     try:
         return load_settings(path)
     except (OSError, json.JSONDecodeError) as error:
-        raise SandboxSettingsError(f"failed to load sandbox settings {path}: {error}") from error
+        reason = os_error_reason(error) if isinstance(error, OSError) else str(error)
+        raise SandboxSettingsError(
+            f"failed to load sandbox settings {display_path(path, cwd=cwd)}: {reason}"
+        ) from error
 
 
 class SrtBackend:
@@ -46,7 +49,7 @@ class SrtBackend:
         if shutil.which("srt", path=env.get("PATH")) is not None:
             return
         raise SandboxUnavailableError(
-            "srt is not installed or not in PATH.",
+            "srt is not installed or not in PATH",
             detail="Install it with: npm install -g @anthropic-ai/sandbox-runtime",
         )
 
@@ -72,34 +75,37 @@ class SrtBackend:
                     selected = request.config_cwd / selected
                 if not is_file(selected):
                     raise SandboxSettingsError(
-                        f"settings file not found: "
-                        f"{display_path(selected, cwd=request.config_cwd)}",
-                        path=selected,
+                        f"settings file not found: {display_path(selected, cwd=request.config_cwd)}"
                     )
             else:
                 candidates = self.settings_candidates(request)
                 found = [path for path in candidates if is_file(path)]
                 if not found:
                     raise SandboxSettingsError(
-                        "no sandbox settings file found. Checked: "
+                        "no sandbox settings file found; checked: "
                         + ", ".join(
                             display_path(path, cwd=request.config_cwd) for path in candidates
-                        ),
-                        candidates=tuple(candidates),
+                        )
                     )
                 selected = found[0]
                 if len(found) > 1:
-                    settings_data = [_load_settings_or_raise(path) for path in found]
+                    settings_data = [
+                        _load_settings_or_raise(path, cwd=request.config_cwd) for path in found
+                    ]
                     data = merge_settings_chain(settings_data)
                     write_settings = True
 
             if spec.patch and request.proj_dir is not None:
-                selected_data = data if data is not None else _load_settings_or_raise(selected)
+                selected_data = (
+                    data
+                    if data is not None
+                    else _load_settings_or_raise(selected, cwd=request.config_cwd)
+                )
                 data = patch_for_proj_dir(selected_data, request.proj_dir)
                 write_settings = True
 
             if data is None:
-                data = _load_settings_or_raise(selected)
+                data = _load_settings_or_raise(selected, cwd=request.config_cwd)
             if write_settings:
                 selected = _write_json_temp(data, temp_files)
 
@@ -108,7 +114,9 @@ class SrtBackend:
             # A temp-settings write failure (disk full, permissions) is a
             # reachable settings-resolution failure, not a host crash.
             cleanup_artifacts(temp_files, [])
-            raise SandboxSettingsError(f"failed to write sandbox settings: {error}") from error
+            raise SandboxSettingsError(
+                f"failed to write sandbox settings: {os_error_text(error)}"
+            ) from error
         except Exception:
             # Clean up a merge/patch temp file already written before the
             # failure, so a partial preparation never leaks it.

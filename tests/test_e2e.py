@@ -647,7 +647,8 @@ def _interrupt_agm_process(process: subprocess.Popen[str], *, child_pid: int) ->
     stdout, stderr = process.communicate(timeout=60)
 
     assert process.returncode == 130
-    assert "Interrupted" in stdout
+    assert "Interrupted" in stderr
+    assert "Interrupted" not in stdout
     assert "Traceback" not in stderr
     _assert_pid_gone(child_pid)
 
