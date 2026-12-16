@@ -32,6 +32,7 @@ from agnette.agl.value_syntax.nodes import (
     ValueArg,
     ValueNode,
 )
+from agnette.util.text import character_name
 
 __all__ = ["read_ctor_head", "read_value"]
 
@@ -60,7 +61,7 @@ def read_value(source: str) -> ValueNode:
 
 def _got(source: str, pos: int) -> str:
     """Name what stands at *pos* where something else was expected."""
-    return repr(source[pos]) if pos < len(source) else "end of input"
+    return character_name(source[pos]) if pos < len(source) else "end of input"
 
 
 def _skip_ws(source: str, pos: int) -> int:
@@ -86,7 +87,7 @@ def _parse_value(source: str, pos: int) -> tuple[ValueNode, int]:
         return _parse_dict(source, pos)
     end = lexical.scan_name(source, pos)
     if end is None:
-        raise ValueSyntaxError(f"unexpected character {ch!r}", pos, pos + 1)
+        raise ValueSyntaxError(f"unexpected character {character_name(ch)}", pos, pos + 1)
     word = source[pos:end]
     if word == "true":
         return BoolNode(True, pos, end), end
@@ -182,7 +183,7 @@ def _parse_delimited[T](
         if source[scan_pos] == close:
             return tuple(items), scan_pos + 1
         raise ValueSyntaxError(
-            f"expected ',' or {close!r}, got {_got(source, scan_pos)}", scan_pos, scan_pos + 1
+            f"expected ',' or '{close}', got {_got(source, scan_pos)}", scan_pos, scan_pos + 1
         )
 
 
@@ -222,7 +223,7 @@ def _read_ctor_qualifier(
     name, on either side of ``::``.
     """
     if not is_plain_name(word):
-        raise ValueSyntaxError(f"{word!r} is not a valid constructor name", start, pos)
+        raise ValueSyntaxError(f"'{word}' is not a valid constructor name", start, pos)
     dcolon_pos = _skip_ws(source, pos)
     if not source.startswith("::", dcolon_pos):
         return None, word, pos
@@ -237,7 +238,7 @@ def _read_ctor_qualifier(
     member_word = source[member_start:member_end]
     if not is_plain_name(member_word):
         raise ValueSyntaxError(
-            f"{member_word!r} is not a valid constructor name", member_start, member_end
+            f"'{member_word}' is not a valid constructor name", member_start, member_end
         )
     return word, member_word, member_end
 
@@ -290,7 +291,7 @@ def _parse_arg(source: str, pos: int) -> tuple[ValueArg, int]:
         ws = _skip_ws(source, after_name)
         if ws < len(source) and source[ws] == "=" and not source.startswith("==", ws):
             if not is_plain_name(word):
-                raise ValueSyntaxError(f"{word!r} is not a valid argument name", start, after_name)
+                raise ValueSyntaxError(f"'{word}' is not a valid argument name", start, after_name)
             value, end = _parse_value(source, _skip_ws(source, ws + 1))
             return ValueArg(word, value, start, end), end
     value, end = _parse_value(source, pos)

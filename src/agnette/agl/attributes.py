@@ -420,7 +420,7 @@ def invalid_json_name(text: str) -> str | None:
     if not text:
         return "must not be empty"
     if text == _RESERVED_JSON_NAME:
-        return f"cannot be {_RESERVED_JSON_NAME!r}, the reserved enum discriminator tag"
+        return f"cannot be '{_RESERVED_JSON_NAME}', the reserved enum discriminator tag"
     return None
 
 

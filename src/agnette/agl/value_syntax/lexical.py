@@ -20,6 +20,7 @@ from agnette.agl.value_syntax.errors import ValueSyntaxError
 from agnette.util.decimal import strip_trailing_zeros
 from agnette.util.ident import IDENT_STOP, is_identifier_start
 from agnette.util.interp import INTERP_TRIGGER
+from agnette.util.text import character_name
 
 # Each pair is (escape character, decoded literal character).  The pairs are
 # bijective, so the encoder below can be derived from the same declaration.
@@ -106,7 +107,9 @@ def _read_hex4(source: str, offset: int, pos: int) -> tuple[int, int]:
         digit = source[pos]
         pos += 1
         if digit not in _HEX_DIGITS:
-            raise ValueSyntaxError(f"invalid hex digit {digit!r} in \\uXXXX escape", offset, pos)
+            raise ValueSyntaxError(
+                f"invalid hex digit {character_name(digit)} in \\uXXXX escape", offset, pos
+            )
         digits += digit
     return int(digits, 16), pos
 

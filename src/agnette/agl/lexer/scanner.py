@@ -103,7 +103,7 @@ from agnette.agl.value_syntax.errors import ValueSyntaxError
 from agnette.agl.warnings import TAB_INDENTATION
 from agnette.util.ident import is_identifier_start
 from agnette.util.interp import INTERP_TRIGGER
-from agnette.util.text import normalize_newlines
+from agnette.util.text import character_name, normalize_newlines
 from agnette.util.unicode import SURROGATE, surrogate_index
 
 # ---------------------------------------------------------------------------
@@ -183,11 +183,6 @@ RESERVED_OPERATOR_SPELLINGS: frozenset[str] = frozenset(_RESERVED_OPERATOR_NAMES
 OPERATOR_TOKEN_SPELLINGS: Mapping[str, str] = MappingProxyType(
     {token_type: spelling for spelling, token_type in _RESERVED_OPERATOR_NAMES.items()}
 )
-
-
-def _character_name(ch: str) -> str:
-    """Name *ch* for a diagnostic: quoted if it prints as itself, else by code point."""
-    return f"'{ch}'" if ch.isprintable() and not ch.isspace() else f"U+{ord(ch):04X}"
 
 
 def tab_warning(line: int, col: int) -> Diagnostic:
@@ -1254,7 +1249,7 @@ class _Scanner:
 
         # Unknown character
         span = SourceSpan(start_line, start_col, self._line, self._col, start_pos, self._pos)
-        error = LexError(f"Unexpected character {_character_name(ch)}.", span=span)
+        error = LexError(f"Unexpected character {character_name(ch)}.", span=span)
         if self._recover:
             self._record_recovery_error(error)
             yield self._make_token(ERROR, ch, start_pos, start_line, start_col)
