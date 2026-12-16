@@ -24,7 +24,7 @@ from agnette.agl.semantics.type_table import (
 )
 from agnette.agl.semantics.types import Type, TypeVarType, spell_bounded
 
-__all__ = ["ObstacleKind", "WireObstacle"]
+__all__ = ["ObstacleKind", "WireObstacle", "reached_through"]
 
 
 class ObstacleKind(enum.Enum):
@@ -89,9 +89,12 @@ class WireObstacle:
                 text = f"'{spell_bounded(self.leaf)}' has no JSON representation"
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
-        if not self.through:
-            return text
-        path = ", ".join(
-            f"field '{name}' of '{spell_bounded(owner)}'" for name, owner in self.through
-        )
-        return f"{text} (reached through {path})"
+        return reached_through(text, self.through)
+
+
+def reached_through(text: str, through: Through) -> str:
+    """Append to the clause *text* the declaration fields *through* that reach its subject."""
+    if not through:
+        return text
+    path = ", ".join(f"field '{name}' of '{spell_bounded(owner)}'" for name, owner in through)
+    return f"{text} (reached through {path})"

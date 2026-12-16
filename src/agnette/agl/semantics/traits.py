@@ -15,8 +15,8 @@ needs, and :func:`solve_goal` resolves it in the order below:
    dictionary key's ``Hashable`` goal directly.
    ``Decodable`` adds three predicates (:func:`_derives`) around it: a whole
    ``unit`` is accepted, every free type variable must be ``Decodable``, and the schema must
-   be finite. A failed ``Decodable`` goal is explained by the checker through
-   :func:`decoding_obstacle`;
+   be finite. The checker explains a failed builtin goal through
+   :func:`builtin_goal_obstacle`;
 3. the givens, by exact match on the arguments. A builtin trait's evidence is
    erased or determined by the type, so any path to it solves the goal; two
    distinct paths to a user trait (a supertrait diamond) are an ambiguity;
@@ -49,10 +49,14 @@ from agnette.agl.semantics.type_table import (
     DeclId,
     DeclKey,
     InstanceDef,
+    MutableField,
+    NonDataField,
+    NonDataLeaf,
     SuperStep,
     TraitDef,
     TraitMember,
     TypeTable,
+    qualified_decl_name,
     satisfies,
 )
 from agnette.agl.semantics.types import (
@@ -67,10 +71,11 @@ from agnette.agl.semantics.types import (
     contains_inference_var,
     free_type_vars,
     match_type_template,
+    spell_bounded,
     substitute,
     types_can_unify,
 )
-from agnette.agl.semantics.wire import WireObstacle
+from agnette.agl.semantics.wire import WireObstacle, reached_through
 from agnette.util.graph import is_cycle, reachable_from, sccs
 
 __all__ = [
@@ -86,6 +91,7 @@ __all__ = [
     "Solved",
     "SuperStep",
     "Unsolved",
+    "builtin_goal_obstacle",
     "entailed_entries",
     "fixing_type_vars",
     "find_trait_member",
@@ -463,15 +469,42 @@ def _given_oracle(givens: Givens, table: TypeTable) -> BuiltinGiven:
 
 
 @dataclass(frozen=True, slots=True)
-class DecodingObstacle:
-    """What keeps a type from being ``Decodable``: a diagnostic clause, and the constraint
+class GoalObstacle:
+    """What keeps a builtin-trait goal from holding: a diagnostic clause, and the constraint
     entries on type variables that would remove it."""
 
     clause: str
     missing: tuple[tuple[BuiltinTrait, str], ...] = ()
 
 
-def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingObstacle | None:
+def builtin_goal_obstacle(goal: TraitType, table: TypeTable, givens: Givens) -> GoalObstacle | None:
+    """Return what keeps the builtin-trait *goal* from holding under *givens*, if it can say.
+
+    ``Decodable`` per :func:`decoding_obstacle`. For ``Eq`` and ``Hashable``, the component
+    that never has the trait, or a ``var`` field; ``None`` for a type variable lacking it,
+    which a constraint on it repairs (:func:`fixing_type_vars`).
+    """
+    kind = cast(BuiltinTrait, table.builtin_trait_kind(goal))
+    typ = goal.type_args[0]
+    if kind is BuiltinTrait.DECODABLE:
+        return decoding_obstacle(typ, table, givens)
+    match table.trait_culprit(typ, kind, _given_oracle(givens, table)):
+        case MutableField(typedef=typedef, field_name=name, through=through):
+            clause = f"field '{name}' of '{qualified_decl_name(typedef)}' is declared 'var'"
+        case NonDataField(leaf=leaf, through=through) if not isinstance(leaf, TypeVarType):
+            clause = _never(leaf, kind)
+        case NonDataLeaf(leaf=leaf) if not isinstance(leaf, TypeVarType):
+            clause, through = _never(leaf, kind), ()
+        case _:
+            return None
+    return GoalObstacle(reached_through(clause, through))
+
+
+def _never(leaf: Type, kind: BuiltinTrait) -> str:
+    return f"'{spell_bounded(leaf)}' is never {kind.value}"
+
+
+def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> GoalObstacle | None:
     """Return what keeps *typ* from being ``Decodable`` under *givens*; ``None`` if it is.
 
     ``unit`` is, as the whole type. Otherwise *typ* needs a finite JSON schema
@@ -485,20 +518,20 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> DecodingOb
     oracle = _given_oracle(givens, table)
     message = table.no_finite_schema_message(typ, use="a decoding target")
     if message is not None:
-        return DecodingObstacle(message.removesuffix("."))
+        return GoalObstacle(message.removesuffix("."))
     culprit = table.representation_culprit(typ, DataProperty.DECODABLE, oracle)
     if culprit is None:
         return None
     wire = WireObstacle.of(culprit)
     trait = wire.missing_trait
     if trait is None:
-        return DecodingObstacle(wire.describe())
+        return GoalObstacle(wire.describe())
     name = cast(TypeVarType, wire.leaf).name
     missing: tuple[tuple[BuiltinTrait, str], ...] = ((trait, name),)
     # A key variable must also be decodable, which a constraint on it alone would leave unsolved.
     if trait is BuiltinTrait.HASHABLE and not oracle(TypeVarType(name), BuiltinTrait.DECODABLE):
         missing += ((BuiltinTrait.DECODABLE, name),)
-    return DecodingObstacle(wire.describe(), missing)
+    return GoalObstacle(wire.describe(), missing)
 
 
 def _derives(

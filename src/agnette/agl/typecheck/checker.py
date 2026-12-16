@@ -106,7 +106,7 @@ from agnette.agl.semantics.traits import (
     Givens,
     GoalFailure,
     Unsolved,
-    decoding_obstacle,
+    builtin_goal_obstacle,
     find_trait_member,
     fixing_type_vars,
     givens_of,
@@ -579,11 +579,7 @@ def _builtin_goal_detail(
     unknown = failure is GoalFailure.UNKNOWN
     detail = f"but a type in it {_NOT_KNOWN_YET}" if unknown else "which does not hold."
     hints = [f"{failed.name}[{name}]" for name in fixing_type_vars(failed, table, givens)]
-    if (
-        not unknown
-        and table.builtin_trait_kind(failed) is BuiltinTrait.DECODABLE
-        and (obstacle := decoding_obstacle(failed.type_args[0], table, givens)) is not None
-    ):
+    if not unknown and (obstacle := builtin_goal_obstacle(failed, table, givens)) is not None:
         detail = f"{detail[:-1]}: {obstacle.clause}."
         hints.extend(f"{trait.value}[{name}]" for trait, name in obstacle.missing)
     return f"{detail} {_constraint_hint(hints)}." if hints else detail

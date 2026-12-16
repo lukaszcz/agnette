@@ -1,0 +1,7 @@
+# The reason names the field that keeps the record from being Eq.
+record Q
+  f: int -> int
+
+program def main() -> unit =
+  let q = Q(f = fn (x: int) => x)
+  print(q == q)
