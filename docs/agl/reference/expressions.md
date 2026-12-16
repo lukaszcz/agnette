@@ -525,8 +525,8 @@ operators](lexical-structure.md#user-defined-operators)).
   a trait type or an opaque record has no equality; a type parameter is
   comparable only under an `Eq` or `Hashable` constraint ([Constraint
   blocks](generics.md#constraint-blocks)).
-- **No chaining.** Comparisons are non-associative: `x == y == z` is a parse
-  error.
+- **No chaining.** Comparisons are non-associative: `x == y == z` is a static
+  error ([Operator precedence](lexical-structure.md#operator-precedence)).
 
 ### Ordering: `<` `<=` `>` `>=`
 
