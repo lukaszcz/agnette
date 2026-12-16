@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import tomlkit
+from tomlkit.items import InlineTable, Table
 
 import agnette.vcs.git as git_helpers
 from agnette.agm.project.dependency_checkout import find_main_dep_repo
@@ -18,7 +21,13 @@ from agnette.agm.project.layout import (
     project_repo_dir,
 )
 from agnette.core.fs import exists, is_dir, is_file, iterdir, mkdir, read_text, rglob, write_text
-from agnette.core.toml import load_toml_file, parse_toml_doc, set_toml_table_value, toml_dict
+from agnette.core.toml import (
+    load_toml_doc,
+    load_toml_file,
+    parse_toml_doc,
+    set_toml_table_value,
+    toml_dict,
+)
 
 
 def current_config_branch(
@@ -58,7 +67,7 @@ def read_deps_table(config_file: Path) -> dict[str, str]:
     Returns a dict mapping dep name to dep branch (checkout name).
     Returns an empty dict if the file does not exist or has no [deps] table.
     Raises ``OSError`` or ``tomlkit.exceptions.ParseError`` if the file is
-    unreadable or malformed, consistent with ``load_dependency_toml_env``.
+    unreadable or malformed.
     """
     if not config_file.is_file():
         return {}
@@ -70,25 +79,44 @@ def read_deps_table(config_file: Path) -> dict[str, str]:
     return result
 
 
-def load_dependency_toml_env(
+@dataclass(frozen=True)
+class WorkspaceDependency:
+    """A workspace's selected checkout of a dependency."""
+
+    checkout: str
+    # Declared by the main config only, not by the branch workspace's own.
+    inherited: bool
+
+
+def workspace_dependencies(project_dir: Path, branch: str | None) -> dict[str, WorkspaceDependency]:
+    """Return the dependencies of the main or *branch* workspace, by name.
+
+    Only ``[deps]`` tables declare dependencies. A branch workspace has its own
+    entries and the main config's, its own overriding them.
+    """
+
+    dependencies: dict[str, WorkspaceDependency] = {}
+    if branch is not None:
+        for dep_name, checkout in read_deps_table(config_toml_file(project_dir, None)).items():
+            dependencies[dep_name] = WorkspaceDependency(checkout, inherited=True)
+    for dep_name, checkout in read_deps_table(config_toml_file(project_dir, branch)).items():
+        dependencies[dep_name] = WorkspaceDependency(checkout, inherited=False)
+    return dependencies
+
+
+def load_dependency_env(
     *,
     project_dir: Path,
-    config_files: list[Path],
+    branch: str | None,
     env: dict[str, str],
 ) -> dict[str, str]:
-    """Return *env* updated from dependency branches in config TOML files."""
+    """Return *env* with a ``_DIR`` path variable per dependency of the workspace."""
 
     resolved_env = dict(env)
     deps_dir = project_deps_dir(project_dir)
-    for config_file in config_files:
-        if not config_file.is_file():
-            continue
-        deps_table = toml_dict(load_toml_file(config_file).get("deps"))
-        for dep_name, dep_branch in deps_table.items():
-            if not isinstance(dep_branch, str) or not dep_branch:
-                continue
-            dep_path = deps_dir / dep_name / dep_branch
-            resolved_env[dep_env_var_name(dep_name)] = str(dep_path)
+    for dep_name, dependency in workspace_dependencies(project_dir, branch).items():
+        dep_path = deps_dir / dep_name / dependency.checkout
+        resolved_env[dep_env_var_name(dep_name)] = str(dep_path)
     return resolved_env
 
 
@@ -209,31 +237,83 @@ def _select_default_checkouts(
 def update_dependency_configs(
     project_dir: Path, config_branch: str | None, *, adopt: bool = False
 ) -> None:
-    """Select a checkout for every dependency of the main or *config_branch* config.
+    """Select a checkout for every dependency of the main or *config_branch* workspace.
 
-    Its dependencies are those it declares and, for a workspace, those the main
-    config declares. The deps directory is scanned for undeclared ones only
-    with *adopt*, which project initialization uses. An entry naming an
-    existing checkout of its dependency is kept, so a ``dep switch`` selection
-    survives; a missing or dangling entry gets the config's default checkout.
+    An entry naming an existing checkout of its dependency is kept, so a
+    ``dep switch`` selection survives; a missing (inherited) or dangling entry
+    gets the config's default checkout. With *adopt*, used by project
+    initialization, the dependencies under the deps directory are declared too.
     """
 
     deps_dir = project_deps_dir(project_dir)
-    selected = read_deps_table(config_toml_file(project_dir, config_branch))
-    dep_names = set(selected)
-    if config_branch is not None:
-        dep_names.update(read_deps_table(config_toml_file(project_dir, None)))
+    dep_names = {
+        dep_name
+        for dep_name, dependency in workspace_dependencies(project_dir, config_branch).items()
+        if dependency.inherited
+        or not _is_dependency_checkout(deps_dir / dep_name, dependency.checkout)
+    }
     if adopt and is_dir(deps_dir):
         dep_names.update(path.name for path in iterdir(deps_dir))
-    _select_default_checkouts(
+    _select_default_checkouts(project_dir, config_branch, dep_names)
+
+
+def _declaring_configs(project_dir: Path) -> dict[Path, dict[str, str]]:
+    """Return the non-empty ``[deps]`` table of every config, by config file."""
+
+    tables: dict[Path, dict[str, str]] = {}
+    for config_file in sorted(rglob(project_config_dir(project_dir), "config.toml")):
+        table = read_deps_table(config_file)
+        if table:
+            tables[config_file] = table
+    return tables
+
+
+def _edit_dependency_entries(
+    project_dir: Path, dep_name: str, matches: Callable[[str], bool], replacement: str | None
+) -> list[Path]:
+    """Set each *dep_name* entry whose checkout *matches* to *replacement*, or delete it.
+
+    Returns the changed config files.
+    """
+
+    changed: list[Path] = []
+    for config_file, table in _declaring_configs(project_dir).items():
+        checkout = table.get(dep_name)
+        if checkout is None or not matches(checkout):
+            continue
+        doc = load_toml_doc(config_file)
+        # A non-empty table was read from it, so ``deps`` is a (possibly inline) table.
+        deps_table = cast(Table | InlineTable, doc["deps"])
+        if replacement is None:
+            del deps_table[dep_name]
+        else:
+            deps_table[dep_name] = replacement
+        write_text(config_file, tomlkit.dumps(doc), encoding="utf-8")
+        changed.append(config_file)
+    return changed
+
+
+def remove_dependency_entries(project_dir: Path, dep_name: str) -> list[Path]:
+    """Delete *dep_name* from every ``[deps]`` table; return the changed config files."""
+
+    return _edit_dependency_entries(project_dir, dep_name, lambda _checkout: True, None)
+
+
+def reselect_dependency_checkout(
+    project_dir: Path, dep_name: str, checkout_path: Path, replacement: str
+) -> list[Path]:
+    """Point every *dep_name* entry selecting *checkout_path* at *replacement*.
+
+    Returns the changed config files.
+    """
+
+    dep_dir = project_deps_dir(project_dir) / dep_name
+    target = checkout_path.resolve(strict=False)
+    return _edit_dependency_entries(
         project_dir,
-        config_branch,
-        (
-            dep_name
-            for dep_name in dep_names
-            if dep_name not in selected
-            or not _is_dependency_checkout(deps_dir / dep_name, selected[dep_name])
-        ),
+        dep_name,
+        lambda checkout: (dep_dir / checkout).resolve(strict=False) == target,
+        replacement,
     )
 
 
@@ -310,7 +390,11 @@ def ensure_dependency_configs_for_branch(
     branch: str,
     parent_branch: str | None = None,
 ) -> None:
-    """Create missing workspace config TOML values for inherited dependencies."""
+    """Give the *branch* config the dependencies of its parent workspace that it lacks.
+
+    The parent is the main workspace by default; a branch parent's config files
+    are copied first. Each added entry selects the branch's default checkout.
+    """
 
     if not is_dir(project_deps_dir(project_dir)):
         return
@@ -320,9 +404,9 @@ def ensure_dependency_configs_for_branch(
             project_dir=project_dir, parent_branch=parent_branch, branch=branch
         )
 
-    inherited_deps = read_deps_table(config_toml_file(project_dir, parent_branch))
-    existing_deps = read_deps_table(config_toml_file(project_dir, branch))
-    _select_default_checkouts(project_dir, branch, inherited_deps.keys() - existing_deps.keys())
+    own_deps = read_deps_table(config_toml_file(project_dir, branch))
+    inherited_deps = workspace_dependencies(project_dir, parent_branch).keys() - own_deps.keys()
+    _select_default_checkouts(project_dir, branch, inherited_deps)
 
 
 def ensure_project_name_in_config(

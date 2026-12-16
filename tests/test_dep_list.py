@@ -96,42 +96,6 @@ class TestReadDepsFromToml:
 
 
 # ---------------------------------------------------------------------------
-# _deps_for_branch
-# ---------------------------------------------------------------------------
-
-
-class TestDepsForBranch:
-    def test_main_branch_reads_config_toml(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
-        config_file = config_dir / "config.toml"
-        config_file.write_text(
-            "[deps]" + "\n" + 'mylib = "main"' + "\n",
-            encoding="utf-8",
-        )
-
-        result = dep_list_cmd._deps_for_branch(tmp_path, None)
-        assert result == {"mylib": "main"}
-
-    def test_feature_branch_reads_workspace_config(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
-        branch_dir = config_dir / "feature"
-        branch_dir.mkdir(parents=True)
-        config_file = branch_dir / "config.toml"
-        config_file.write_text(
-            "[deps]" + "\n" + 'mylib = "feature"' + "\n",
-            encoding="utf-8",
-        )
-
-        result = dep_list_cmd._deps_for_branch(tmp_path, "feature")
-        assert result == {"mylib": "feature"}
-
-    def test_returns_empty_when_no_config_dir(self, tmp_path: Path) -> None:
-        result = dep_list_cmd._deps_for_branch(tmp_path, None)
-        assert result == {}
-
-
-# ---------------------------------------------------------------------------
 # _list_all_dep_checkouts
 # ---------------------------------------------------------------------------
 
@@ -242,15 +206,6 @@ class TestListDepsCurrentWorkspace:
 
         monkeypatch.setattr(dep_list_cmd, "require_current_project_dir", lambda: project_dir)
         monkeypatch.setattr(dep_list_cmd, "project_deps_dir", lambda pd: project_dir / "deps")
-        monkeypatch.setattr(
-            dep_list_cmd,
-            "config_toml_file",
-            lambda pd, branch=None: (
-                project_dir / "config" / branch / "config.toml"
-                if branch
-                else project_dir / "config" / "config.toml"
-            ),
-        )
         monkeypatch.setattr(dep_list_cmd, "current_config_branch", lambda pd: "feature")
 
         dep_list_cmd.list_deps()
@@ -281,15 +236,6 @@ class TestListDepsCurrentWorkspace:
 
         monkeypatch.setattr(dep_list_cmd, "require_current_project_dir", lambda: project_dir)
         monkeypatch.setattr(dep_list_cmd, "project_deps_dir", lambda pd: project_dir / "deps")
-        monkeypatch.setattr(
-            dep_list_cmd,
-            "config_toml_file",
-            lambda pd, branch=None: (
-                project_dir / "config" / branch / "config.toml"
-                if branch
-                else project_dir / "config" / "config.toml"
-            ),
-        )
         monkeypatch.setattr(dep_list_cmd, "current_config_branch", lambda pd: None)
 
         dep_list_cmd.list_deps()
@@ -319,15 +265,6 @@ class TestListDepsCurrentWorkspace:
 
         monkeypatch.setattr(dep_list_cmd, "require_current_project_dir", lambda: project_dir)
         monkeypatch.setattr(dep_list_cmd, "project_deps_dir", lambda pd: project_dir / "deps")
-        monkeypatch.setattr(
-            dep_list_cmd,
-            "config_toml_file",
-            lambda pd, branch=None: (
-                project_dir / "config" / branch / "config.toml"
-                if branch
-                else project_dir / "config" / "config.toml"
-            ),
-        )
         monkeypatch.setattr(dep_list_cmd, "current_config_branch", lambda pd: None)
 
         dep_list_cmd.list_deps(verbose=True)
@@ -337,6 +274,47 @@ class TestListDepsCurrentWorkspace:
         assert len(lines) == 1
         assert "mylib/main" in lines[0]
         assert str(deps_dir / "mylib" / "main") in lines[0]
+
+    @pytest.mark.parametrize(
+        ("verbose", "expected"),
+        [
+            (False, ["inherited/main", "own/feature", "shared/feature"]),
+            (
+                True,
+                [
+                    "inherited/main  {deps}/inherited/main  (inherited)",
+                    "own/feature  {deps}/own/feature",
+                    "shared/feature  {deps}/shared/feature",
+                ],
+            ),
+        ],
+    )
+    def test_branch_workspace_lists_the_main_workspaces_dependencies_too(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        verbose: bool,
+        expected: list[str],
+    ) -> None:
+        """Regression: only the workspace's own entries were listed, unlike its environment."""
+        project_dir = tmp_path / "project"
+        (project_dir / "config" / "feature").mkdir(parents=True)
+        (project_dir / "config" / "config.toml").write_text(
+            '[deps]\ninherited = "main"\nshared = "main"\n', encoding="utf-8"
+        )
+        (project_dir / "config" / "feature" / "config.toml").write_text(
+            '[deps]\nown = "feature"\nshared = "feature"\n', encoding="utf-8"
+        )
+        monkeypatch.setattr(dep_list_cmd, "require_current_project_dir", lambda: project_dir)
+        monkeypatch.setattr(dep_list_cmd, "current_config_branch", lambda pd: "feature")
+
+        dep_list_cmd.list_deps(verbose=verbose)
+
+        deps_dir = str(project_dir / "deps")
+        assert capsys.readouterr().out.splitlines() == [
+            line.format(deps=deps_dir) for line in expected
+        ]
 
     def test_no_deps_produces_no_output(
         self,
@@ -353,15 +331,6 @@ class TestListDepsCurrentWorkspace:
 
         monkeypatch.setattr(dep_list_cmd, "require_current_project_dir", lambda: project_dir)
         monkeypatch.setattr(dep_list_cmd, "project_deps_dir", lambda pd: project_dir / "deps")
-        monkeypatch.setattr(
-            dep_list_cmd,
-            "config_toml_file",
-            lambda pd, branch=None: (
-                project_dir / "config" / branch / "config.toml"
-                if branch
-                else project_dir / "config" / "config.toml"
-            ),
-        )
         monkeypatch.setattr(dep_list_cmd, "current_config_branch", lambda pd: None)
 
         dep_list_cmd.list_deps()
@@ -490,15 +459,6 @@ class TestRun:
 
         monkeypatch.setattr(dep_list_cmd, "require_current_project_dir", lambda: project_dir)
         monkeypatch.setattr(dep_list_cmd, "project_deps_dir", lambda pd: project_dir / "deps")
-        monkeypatch.setattr(
-            dep_list_cmd,
-            "config_toml_file",
-            lambda pd, branch=None: (
-                project_dir / "config" / branch / "config.toml"
-                if branch
-                else project_dir / "config" / "config.toml"
-            ),
-        )
         monkeypatch.setattr(dep_list_cmd, "current_config_branch", lambda pd: None)
 
         dep_list_cmd.run()

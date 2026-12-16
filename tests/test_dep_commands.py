@@ -368,6 +368,78 @@ class TestDepRemoveRun:
         }
         assert (attached / "README.md").is_file()
 
+    def _declare(self, project_dir: Path, env: dict[str, str], tables: dict[str, str]) -> Path:
+        """Commit each ``[deps]`` body of *tables*, keyed by config path, in a config repo."""
+        config_dir = init_repo(project_dir / "config", env)
+        for config_path, table in tables.items():
+            (config_dir / config_path).parent.mkdir(parents=True, exist_ok=True)
+            commit_file(config_dir, env, name=config_path, content=f"[deps]\n{table}")
+        return config_dir
+
+    def _deps(self, config_dir: Path, config_path: str) -> object:
+        with (config_dir / config_path).open("rb") as handle:
+            return tomllib.load(handle).get("deps")
+
+    @pytest.mark.parametrize(
+        ("remove_all", "target"), [(True, "mylib"), (False, "mylib/repo")], ids=["all", "repo"]
+    )
+    def test_removing_a_dependency_removes_its_config_entries(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        remove_all: bool,
+        target: str,
+    ) -> None:
+        """Regression: every config kept selecting the removed dependency."""
+        project_dir, _dep_dir, _repo = self._dep_project(tmp_path, env)
+        config_dir = self._declare(
+            project_dir,
+            env,
+            {
+                "config.toml": 'mylib = "main"\nother = "main"\n',
+                "feat/config.toml": 'mylib = "main"\n',
+            },
+        )
+
+        monkeypatch.chdir(project_dir)
+        dep_remove.run(DepRemoveArgs(all=remove_all, target=target))
+
+        assert self._deps(config_dir, "config.toml") == {"other": "main"}
+        assert self._deps(config_dir, "feat/config.toml") == {}
+        assert git_output(config_dir, ["status", "--porcelain"], env) == ""
+        out = capsys.readouterr().out
+        assert "config/config.toml" in out
+        assert "config/feat/config.toml" in out
+
+    def test_removing_a_selected_worktree_selects_the_main_checkout(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Regression: a workspace kept selecting the removed checkout."""
+        project_dir, dep_dir, repo = self._dep_project(tmp_path, env)
+        add_linked_worktree(repo, dep_dir / "feature", env, branch="feature")
+        add_linked_worktree(repo, dep_dir / "kept", env, branch="kept")
+        config_dir = self._declare(
+            project_dir,
+            env,
+            {"config.toml": 'mylib = "kept"\n', "feat/config.toml": 'mylib = "feature"\n'},
+        )
+
+        monkeypatch.chdir(project_dir)
+        dep_remove.run(DepRemoveArgs(all=False, target="mylib/feature"))
+
+        assert self._deps(config_dir, "config.toml") == {"mylib": "kept"}
+        assert self._deps(config_dir, "feat/config.toml") == {"mylib": "main"}
+        assert git_output(config_dir, ["status", "--porcelain"], env) == ""
+        out = capsys.readouterr().out
+        assert "config/config.toml" not in out
+        assert "config/feat/config.toml" in out
+
     def test_exits_when_dep_dir_does_not_exist(
         self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
     ) -> None:

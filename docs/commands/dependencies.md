@@ -40,9 +40,12 @@ vyper-automation = "feat/app"
 Environment loading turns each entry into a `_DIR` path variable before `.env` and `env.sh`
 load: the entry above provides
 `VYPER_AUTOMATION_DIR=/path/to/proj/deps/vyper-automation/feat/app`. The variable name is
-the dependency name in upper case, with each run of other characters replaced by `_`. A
-branch workspace's environment also holds the main workspace's entries, each overridden by
-the workspace's own entry for that dependency.
+the dependency name in upper case, with each run of other characters replaced by `_`.
+
+A branch workspace also inherits the main workspace's entries: its dependencies are its own
+entries and the main workspace's, its own entry for a dependency overriding the main one.
+[`agm dep list`](#agm-dep-list), the environment, and every command below use these same
+dependencies.
 
 Only these commands add an entry, so a directory under `deps/` is not by itself a dependency
 of any workspace:
@@ -52,21 +55,24 @@ of any workspace:
 - [`agm init`](workspaces.md#agm-init) declares the dependencies already under `deps/` for
   the main workspace.
 - Opening a branch workspace gives it the dependencies of its parent workspace (the main
-  workspace by default): for each, the checkout named after the new branch when it exists,
-  else the dependency's main checkout. With a branch workspace as parent, the parent's
-  selections are copied instead.
+  workspace by default; a branch parent's include the main workspace's): for each, the
+  checkout named after the new branch when it exists, else the dependency's main checkout.
+  A branch parent's config files are copied first, so its own selections carry over.
 - [`agm config update`](config.md#agm-config-update) gives every branch workspace the
   dependencies of the main workspace that it lacks, and repairs entries that name no
   existing checkout.
 
 A dependency that one branch workspace declares therefore stays out of the main workspace
-and of unrelated branch workspaces.
+and of unrelated branch workspaces. [`agm dep rm`](#agm-dep-rm) removes or repoints the
+entries of what it removes.
 
 ## `agm dep list`
 
-Lists the dependency checkouts selected by the current workspace, as `DEP/CHECKOUT`.
+Lists the dependencies of the current workspace, its own and inherited ones, as
+`DEP/CHECKOUT` with the checkout it selects.
 
-- `-v`, `--verbose`: show the checkout path after each entry.
+- `-v`, `--verbose`: show the checkout path after each entry, and mark an entry inherited
+  from the main workspace with `(inherited)`.
 - `--all`: list all dependency checkouts on disk instead of only the current workspace's
   dependencies.
 
@@ -80,7 +86,9 @@ that checkout for the current workspace. An existing `deps/DEP` is an error.
 
 ## `agm dep switch`
 
-Selects `DEP`'s checkout for `BRANCH` in the current workspace's `[deps]` table.
+Selects `DEP`'s checkout for `BRANCH` in the current workspace's `[deps]` table. In a branch
+workspace this entry overrides one inherited from the main workspace, which is left
+unchanged.
 
 - A checkout at `deps/DEP/BRANCH`, or one that has `BRANCH` checked out, is selected as is.
 - Otherwise AgM adds a worktree of `BRANCH` at `deps/DEP/BRANCH` and selects it.
@@ -103,6 +111,10 @@ Targets:
 - `DEP/MAIN_CHECKOUT`: remove the main dependency checkout by directory name.
 - `--all DEP`: remove the entire dependency directory, including the main checkout and any
   linked worktrees.
+
+Removing a whole dependency (`--all`, or its main checkout) deletes its entry from every
+`[deps]` table. Removing a worktree makes every entry that selected it select the main
+checkout instead. Each changed config file is reported.
 
 Removal targets must be relative paths without `.` or `..` components. A dependency must
 resolve below `deps/`, and its worktrees below that dependency's directory. With `--all`,

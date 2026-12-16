@@ -7,7 +7,12 @@ from pathlib import Path
 
 import agnette.vcs.git as git_helpers
 from agnette.agm.cli_support.args import DepRemoveArgs
+from agnette.agm.project.config_git import commit_config_dir_changes
 from agnette.agm.project.dependency_checkout import main_dep_repo
+from agnette.agm.project.dependency_env import (
+    remove_dependency_entries,
+    reselect_dependency_checkout,
+)
 from agnette.agm.project.layout import project_deps_dir, require_current_project_dir
 from agnette.core import dry_run
 from agnette.core.fs import is_dir, rmtree
@@ -69,10 +74,6 @@ def _linked_worktrees(
     ]
 
 
-def _remove_dep_dir(dep_dir: Path) -> None:
-    rmtree(dep_dir)
-
-
 def _worktree_at_path(
     worktrees: list[git_helpers.WorktreeInfo],
     path: Path,
@@ -105,6 +106,30 @@ def _remove_dep_worktree_by_path(
         git_helpers.branch_delete(repo_path, worktree.branch)
 
 
+def _commit_config_changes(
+    project_dir: Path, changed: list[Path], *, done: str, planned: str, message: str
+) -> None:
+    """Report each changed config file, *done* and *planned* naming it, and commit them."""
+
+    for config_file in changed:
+        path = display_path(config_file)
+        dry_run.print_result(f"{done} in {path}", f"{planned} in {path}")
+    commit_config_dir_changes(project_dir, message, add_paths=changed)
+
+
+def _remove_dependency(project_dir: Path, dep: str, dep_dir: Path) -> None:
+    """Remove *dep_dir* and every config entry declaring *dep*."""
+
+    rmtree(dep_dir)
+    _commit_config_changes(
+        project_dir,
+        remove_dependency_entries(project_dir, dep),
+        done=f"Removed {dep} from [deps]",
+        planned=f"would remove {dep} from [deps]",
+        message=f"chore: remove dependency {dep}",
+    )
+
+
 def run(args: DepRemoveArgs) -> None:
     dep, ref = _parse_target(args.target, remove_all=args.all)
     project_dir = require_current_project_dir()
@@ -132,7 +157,7 @@ def run(args: DepRemoveArgs) -> None:
                 raise SystemExit(1)
         for worktree in linked_worktrees:
             _remove_dep_worktree_by_path(repo_path=repo_path, worktree=worktree)
-        _remove_dep_dir(dep_dir)
+        _remove_dependency(project_dir, dep, dep_dir)
         return
 
     target_path = _resolve_dependency_path(dep_dir, ref)
@@ -143,7 +168,7 @@ def run(args: DepRemoveArgs) -> None:
                 file=sys.stderr,
             )
             raise SystemExit(1)
-        _remove_dep_dir(dep_dir)
+        _remove_dependency(project_dir, dep, dep_dir)
         return
 
     selected_worktree = _worktree_at_path(linked_worktrees, target_path)
@@ -158,3 +183,11 @@ def run(args: DepRemoveArgs) -> None:
         description="dependency worktree",
     )
     _remove_dep_worktree_by_path(repo_path=repo_path, worktree=selected_worktree)
+    main_checkout = repo_path.relative_to(dep_dir).as_posix()
+    _commit_config_changes(
+        project_dir,
+        reselect_dependency_checkout(project_dir, dep, selected_worktree.path, main_checkout),
+        done=f"Selected {dep}/{main_checkout}",
+        planned=f"would select {dep}/{main_checkout}",
+        message=f"chore: remove dependency checkout {dep}/{ref}",
+    )

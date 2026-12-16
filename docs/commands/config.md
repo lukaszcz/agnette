@@ -134,7 +134,7 @@ directory when that path does not exist there.
 
 When the config directory is a git repository, AgM commits the changes it makes there. This
 covers `agm config update`, `agm init`, `agm open`, `agm close`, `agm dep new`,
-`agm dep switch`, and `agm worktree new`, each committing the config it adds, updates, or
+`agm dep switch`, `agm dep rm`, and `agm worktree new`, each committing the config it adds, updates, or
 removes for the affected workspace.
 
 `agm init --no-git-init` (or `--no-config-git`) creates no config git repository, which

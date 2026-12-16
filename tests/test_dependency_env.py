@@ -11,6 +11,7 @@ from tomlkit.exceptions import ParseError
 
 import agnette.agm.project.dependency_env as dep_env_module
 from agnette.agm.project.dependency_env import (
+    WorkspaceDependency,
     _dependency_config_checkout_name,
     _ensure_config_toml_file,
     _seed_from_parent_config,
@@ -18,12 +19,15 @@ from agnette.agm.project.dependency_env import (
     config_toml_file,
     dep_env_var_name,
     ensure_dependency_configs_for_branch,
-    load_dependency_toml_env,
+    load_dependency_env,
     read_deps_table,
+    remove_dependency_entries,
+    reselect_dependency_checkout,
     update_all_project_dependency_configs,
     update_dependency_config,
     update_dependency_configs,
     update_dependency_toml_config,
+    workspace_dependencies,
 )
 from agnette.vcs.git import WorktreeInfo
 from tests._git_helpers import add_linked_worktree, init_repo
@@ -257,170 +261,52 @@ class TestSetTomlDepsValue:
 
 
 # ---------------------------------------------------------------------------
-# load_dependency_toml_env
+# workspace_dependencies / load_dependency_env
 # ---------------------------------------------------------------------------
 
 
-class TestLoadDependencyTomlEnv:
-    def _workspace_project(self, tmp_path: Path) -> Path:
-        project_dir = tmp_path / "proj"
-        project_dir.mkdir()
-        (project_dir / "repo").mkdir()
-        return project_dir
+def _write_deps(project_dir: Path, config_branch: str | None, table: str) -> None:
+    """Write *table* as the ``[deps]`` body of the main or *config_branch* config."""
+    config_file = config_toml_file(project_dir, config_branch)
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_file.write_text(f"[deps]\n{table}", encoding="utf-8")
 
-    def test_returns_env_unchanged_when_no_config_files(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        env: dict[str, str] = {"EXISTING": "value"}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[],
-            env=env,
-        )
-        assert result == {"EXISTING": "value"}
 
-    def test_returns_env_unchanged_when_config_file_missing(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        missing = project_dir / "config" / "config.toml"
-        env: dict[str, str] = {}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[missing],
-            env=env,
-        )
-        assert result == {}
+class TestWorkspaceDependencies:
+    def test_main_workspace_has_the_main_configs_entries(self, tmp_path: Path) -> None:
+        _write_deps(tmp_path, None, 'mylib = "main"\n')
+        _write_deps(tmp_path, "feat", 'other = "feat"\n')
+        assert workspace_dependencies(tmp_path, None) == {
+            "mylib": WorkspaceDependency("main", inherited=False)
+        }
 
-    def test_loads_dep_branch_from_config_file(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
-        config_file = config_dir / "config.toml"
-        config_file.write_text('[deps]\nmylib = "main"\n', encoding="utf-8")
-        env: dict[str, str] = {}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[config_file],
-            env=env,
-        )
-        expected_path = str(project_dir / "deps" / "mylib" / "main")
-        assert result["MYLIB_DIR"] == expected_path
+    def test_branch_workspace_inherits_the_main_configs_entries(self, tmp_path: Path) -> None:
+        _write_deps(tmp_path, None, 'mylib = "main"\nshared = "main"\n')
+        _write_deps(tmp_path, "feat", 'shared = "feat"\nown = "dev"\n')
+        _write_deps(tmp_path, "unrelated", 'theirs = "main"\n')
+        assert workspace_dependencies(tmp_path, "feat") == {
+            "mylib": WorkspaceDependency("main", inherited=True),
+            "shared": WorkspaceDependency("feat", inherited=False),
+            "own": WorkspaceDependency("dev", inherited=False),
+        }
 
-    def test_skips_empty_dep_branch(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
-        config_file = config_dir / "config.toml"
-        config_file.write_text('[deps]\nmylib = ""\n', encoding="utf-8")
-        env: dict[str, str] = {}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[config_file],
-            env=env,
-        )
-        assert "MYLIB_DIR" not in result
+    def test_no_configs_declare_nothing(self, tmp_path: Path) -> None:
+        assert workspace_dependencies(tmp_path, "feat") == {}
 
-    def test_skips_non_string_dep_branch(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
-        config_file = config_dir / "config.toml"
-        config_file.write_text("[deps]\nmylib = 42\n", encoding="utf-8")
-        env: dict[str, str] = {}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[config_file],
-            env=env,
-        )
-        assert "MYLIB_DIR" not in result
 
-    def test_multiple_config_files_later_wins(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
-        workspace_config_dir = config_dir / "feat"
-        workspace_config_dir.mkdir()
-        main_file = config_dir / "config.toml"
-        main_file.write_text('[deps]\nmylib = "main"\n', encoding="utf-8")
-        workspace_config_file = workspace_config_dir / "config.toml"
-        workspace_config_file.write_text('[deps]\nmylib = "feat"\n', encoding="utf-8")
-        env: dict[str, str] = {}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[main_file, workspace_config_file],
-            env=env,
-        )
-        expected_path = str(project_dir / "deps" / "mylib" / "feat")
-        assert result["MYLIB_DIR"] == expected_path
-
-    def test_multiple_deps_loaded(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
-        config_file = config_dir / "config.toml"
-        config_file.write_text('[deps]\nlib-a = "main"\nlib-b = "dev"\n', encoding="utf-8")
-        env: dict[str, str] = {}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[config_file],
-            env=env,
-        )
-        assert result["LIB_A_DIR"] == str(project_dir / "deps" / "lib-a" / "main")
-        assert result["LIB_B_DIR"] == str(project_dir / "deps" / "lib-b" / "dev")
-
-    def test_preserves_existing_env_vars(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
-        config_file = config_dir / "config.toml"
-        config_file.write_text('[deps]\nmylib = "main"\n', encoding="utf-8")
+class TestLoadDependencyEnv:
+    def test_sets_a_dir_variable_per_dependency_of_the_workspace(self, tmp_path: Path) -> None:
+        _write_deps(tmp_path, None, '"my-dep" = "main"\nshared = "main"\n')
+        _write_deps(tmp_path, "feat", 'shared = "feat"\n')
+        _write_deps(tmp_path, "unrelated", 'theirs = "main"\n')
         env = {"EXISTING": "preserved"}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[config_file],
-            env=env,
-        )
-        assert result["EXISTING"] == "preserved"
-
-    def test_does_not_mutate_original_env(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
-        config_file = config_dir / "config.toml"
-        config_file.write_text('[deps]\nmylib = "main"\n', encoding="utf-8")
-        env: dict[str, str] = {}
-        load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[config_file],
-            env=env,
-        )
-        assert env == {}
-
-    def test_dep_with_special_name_creates_correct_env_var(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
-        config_file = config_dir / "config.toml"
-        config_file.write_text('[deps]\n"my-dep" = "main"\n', encoding="utf-8")
-        env: dict[str, str] = {}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[config_file],
-            env=env,
-        )
-        assert result["MY_DEP_DIR"] == str(project_dir / "deps" / "my-dep" / "main")
-
-    def test_no_deps_table_in_config(self, tmp_path: Path) -> None:
-        project_dir = self._workspace_project(tmp_path)
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
-        config_file = config_dir / "config.toml"
-        config_file.write_text('[other]\nkey = "value"\n', encoding="utf-8")
-        env: dict[str, str] = {}
-        result = load_dependency_toml_env(
-            project_dir=project_dir,
-            config_files=[config_file],
-            env=env,
-        )
-        assert result == {}
+        result = load_dependency_env(project_dir=tmp_path, branch="feat", env=env)
+        assert result == {
+            "EXISTING": "preserved",
+            "MY_DEP_DIR": str(tmp_path / "deps" / "my-dep" / "main"),
+            "SHARED_DIR": str(tmp_path / "deps" / "shared" / "feat"),
+        }
+        assert env == {"EXISTING": "preserved"}
 
 
 # ---------------------------------------------------------------------------
@@ -804,6 +690,25 @@ class TestEnsureDependencyConfigsForBranch:
         content = config_file.read_text(encoding="utf-8")
         assert "declared" in content
         assert "undeclared" not in content
+
+    def test_parent_branch_child_also_gets_the_main_workspaces_dependencies(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """The child has its parent's dependencies, which include the main workspace's."""
+        project_dir = self._workspace_project(tmp_path)
+        for dep_name in ("from-main", "from-parent"):
+            init_repo(project_dir / "deps" / dep_name / "main", env)
+        _declare(project_dir, None, **{"from-main": "main"})
+        _declare(project_dir, "parent", **{"from-parent": "main"})
+
+        ensure_dependency_configs_for_branch(
+            project_dir=project_dir, branch="child", parent_branch="parent"
+        )
+
+        assert read_deps_table(config_toml_file(project_dir, "child")) == {
+            "from-main": "main",
+            "from-parent": "main",
+        }
 
     def test_parent_branch_copies_env_file(self, tmp_path: Path) -> None:
         project_dir = self._workspace_project(tmp_path)
@@ -1506,3 +1411,41 @@ class TestEnsureProjectNameInConfig:
         content = (config_dir / "config.toml").read_text(encoding="utf-8")
         assert 'name = "hello"' in content
         assert 'foo = "bar"' in content
+
+
+# ---------------------------------------------------------------------------
+# remove_dependency_entries / reselect_dependency_checkout
+# ---------------------------------------------------------------------------
+
+
+class TestDependencyEntriesOfRemovedCheckouts:
+    def _declare_everywhere(self, project_dir: Path) -> None:
+        _write_deps(project_dir, None, 'mylib = "main"\nother = "main"\n')
+        _write_deps(project_dir, "feat/a", 'mylib = "./feat"\n')
+        _write_deps(project_dir, "feat/b", 'other = "feat"\n')
+        _write_deps(project_dir, "feat/c", "")
+
+    def test_removing_a_dependency_deletes_its_entry_from_every_config(
+        self, tmp_path: Path
+    ) -> None:
+        self._declare_everywhere(tmp_path)
+
+        changed = remove_dependency_entries(tmp_path, "mylib")
+
+        assert changed == [config_toml_file(tmp_path, None), config_toml_file(tmp_path, "feat/a")]
+        assert read_deps_table(config_toml_file(tmp_path, None)) == {"other": "main"}
+        assert read_deps_table(config_toml_file(tmp_path, "feat/a")) == {}
+        assert read_deps_table(config_toml_file(tmp_path, "feat/b")) == {"other": "feat"}
+
+    def test_reselecting_points_only_the_entries_of_the_removed_checkout_elsewhere(
+        self, tmp_path: Path
+    ) -> None:
+        self._declare_everywhere(tmp_path)
+
+        changed = reselect_dependency_checkout(
+            tmp_path, "mylib", tmp_path / "deps" / "mylib" / "feat", "main"
+        )
+
+        assert changed == [config_toml_file(tmp_path, "feat/a")]
+        assert read_deps_table(config_toml_file(tmp_path, "feat/a")) == {"mylib": "main"}
+        assert read_deps_table(config_toml_file(tmp_path, "feat/b")) == {"other": "feat"}

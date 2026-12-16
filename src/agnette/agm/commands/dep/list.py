@@ -5,11 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from agnette.agm.project.dependency_env import (
-    config_toml_file,
     current_config_branch,
     dependency_repo_paths,
     dependency_repo_sort_key,
-    read_deps_table,
+    workspace_dependencies,
 )
 from agnette.agm.project.layout import (
     project_deps_dir,
@@ -17,14 +16,6 @@ from agnette.agm.project.layout import (
 )
 from agnette.core.fs import is_dir
 from agnette.core.path import display_path
-
-
-def _deps_for_branch(
-    project_dir: Path,
-    branch: str | None,
-) -> dict[str, str]:
-    """Return the dependency checkouts configured for *branch* (or main)."""
-    return read_deps_table(config_toml_file(project_dir, branch))
 
 
 def _list_all_dep_checkouts(deps_dir: Path) -> dict[str, list[tuple[str, Path]]]:
@@ -63,12 +54,13 @@ def list_deps(
 ) -> None:
     """Print dependency checkouts for the current workspace (or all).
 
-    Without --all, only the deps for the current workspace's config branch are
-    listed.  With --all, every checkout under deps/ is listed grouped by
+    Without --all, the current workspace's dependencies are listed: its own
+    ``[deps]`` entries and, in a branch workspace, the main workspace's ones it
+    inherits. With --all, every checkout under deps/ is listed grouped by
     dependency name.
 
-    Output format is ``dep/branch``.  With -v/--verbose the checkout path is
-    appended after the name.
+    Output format is ``dep/branch``. With -v/--verbose the checkout path is
+    appended after the name, followed by ``(inherited)`` for an inherited entry.
     """
     project_dir = require_current_project_dir()
     deps_dir = project_deps_dir(project_dir)
@@ -84,13 +76,14 @@ def list_deps(
         return
 
     config_branch = current_config_branch(project_dir)
-    deps = _deps_for_branch(project_dir, config_branch)
-    for dep_name, dep_branch in sorted(deps.items()):
-        dep_path = deps_dir / dep_name / dep_branch
+    deps = workspace_dependencies(project_dir, config_branch)
+    for dep_name, dependency in sorted(deps.items()):
+        entry = f"{dep_name}/{dependency.checkout}"
         if verbose:
-            print(f"{dep_name}/{dep_branch}  {display_path(dep_path)}")
-        else:
-            print(f"{dep_name}/{dep_branch}")
+            entry += f"  {display_path(deps_dir / dep_name / dependency.checkout)}"
+            if dependency.inherited:
+                entry += "  (inherited)"
+        print(entry)
 
 
 def run(*, verbose: bool = False, all_checkouts: bool = False) -> None:

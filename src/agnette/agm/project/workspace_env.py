@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from agnette.agm.project.dependency_env import load_dependency_toml_env
+from agnette.agm.project.dependency_env import load_dependency_env
 from agnette.agm.project.layout import (
     current_workspace,
     project_config_dir,
@@ -31,11 +31,7 @@ def load_config_env(
     if branch is not None:
         config_dirs.append(config_dir / branch)
 
-    resolved_env = load_dependency_toml_env(
-        project_dir=project_dir,
-        config_files=[env_dir / "config.toml" for env_dir in config_dirs],
-        env=resolved_env,
-    )
+    resolved_env = load_dependency_env(project_dir=project_dir, branch=branch, env=resolved_env)
     for env_dir in config_dirs:
         resolved_env = load_config_dotenv_files([env_dir], resolved_env)
         resolved_env = source_env_file(env_dir / "env.sh", resolved_env, cwd=workspace_dir)

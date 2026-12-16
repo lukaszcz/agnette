@@ -8563,6 +8563,42 @@ class TestDepListCommand:
         assert "lib/main" in lines
         assert "lib/feat/api" in lines
 
+    def test_branch_workspace_agrees_with_its_environment_on_inherited_dependencies(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: dep list showed only a branch workspace's own [deps] entries."""
+        bare_main = make_bare_repo(tmp_path / "main.git", env)
+        bare_dep = make_bare_repo(tmp_path / "lib.git", env)
+        dep_clone = tmp_path / "dep-clone"
+        _git("clone", str(bare_dep), str(dep_clone), cwd=str(tmp_path), env=env)
+        _push_branch(dep_clone, bare_dep, "feat/api", "api.txt", env)
+        project = _make_project(tmp_path, bare_main, env)
+        workspace = project / "worktrees" / "feat"
+        _git("worktree", "add", "-b", "feat", str(workspace), cwd=project / "repo", env=env)
+        run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project / "repo"))
+        main_config = (project / "config" / "config.toml").read_text(encoding="utf-8")
+
+        def listed() -> list[str]:
+            return run_agm(["dep", "list"], env=env, cwd=str(workspace)).stdout.splitlines()
+
+        def lib_dir() -> str:
+            exports = run_agm(["config", "env"], env=env, cwd=str(workspace)).stdout
+            return next(line for line in exports.splitlines() if "LIB_DIR=" in line)
+
+        assert listed() == ["lib/main"]
+        assert lib_dir().endswith(str(project / "deps" / "lib" / "main"))
+
+        run_agm(["dep", "switch", "--fetch", "lib", "feat/api"], env=env, cwd=str(workspace))
+
+        assert listed() == ["lib/feat/api"]
+        assert lib_dir().endswith(str(project / "deps" / "lib" / "feat" / "api"))
+        assert (project / "config" / "config.toml").read_text(encoding="utf-8") == main_config
+
+        run_agm(["dep", "rm", "lib/feat/api"], env=env, cwd=str(workspace))
+
+        assert listed() == ["lib/main"]
+        assert lib_dir().endswith(str(project / "deps" / "lib" / "main"))
+
     def test_empty_project_prints_nothing(self, tmp_path: Path, env: dict[str, str]) -> None:
         project = _make_workspace_project(tmp_path, env)
 
