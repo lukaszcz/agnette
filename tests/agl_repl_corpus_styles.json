@@ -1342,6 +1342,7 @@
   "tests/agl/rejections/scope/scope_name_claimed_by_var.agl": "9982d2f786cc2e91052a2220679c887f28af229e48cf5f4a45517d3ac9d958c6",
   "tests/agl/rejections/scope/scope_paths_are_not_suffixes.agl": "f0af25008cd778f7c6977918afbf483b25204dc5369c8e582d283eba41f61d60",
   "tests/agl/rejections/scope/scoped_binding_duplicate.agl": "d7930f8bf94c2c9774b97808f64809637a66eb5ead73f5bc29a0c335a7f09bfc",
+  "tests/agl/rejections/scope/scoped_def_nested_block.agl": "e7296e03fca001a0e1b17199c14ccd2499371b5094a0448c8e3a88053e186620",
   "tests/agl/rejections/scope/scoped_extern_python_symbol_collision.agl": "f8244df9a1f20c6491a96f26d86587edcba9f0a72ae2a113433399e2d0ecd6ed",
   "tests/agl/rejections/scope/scoped_let_binder_path_nested_block.agl": "137fae8bbd119eee82c7d213d0891d0bb86f3ff3a976ca08da963772aeeddb16",
   "tests/agl/rejections/scope/scoped_referenced_member_does_not_inject_root_constructor.agl": "35c3c9dd03cd212e176fec2f5ad5251889cb6e157a8eb22aa0311ed5636454c8",

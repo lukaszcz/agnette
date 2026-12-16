@@ -323,55 +323,50 @@ def _root_items_as_written(items: tuple[Item, ...]) -> tuple[tuple[Item, ...], t
     return tuple(sorted((*declarations, *statements), key=_start_offset)), statements
 
 
+#: Keyword of each declaration only a module root or a scope region holds, by node type.
+_PLACED_DECLARATION_KEYWORDS: tuple[tuple[type[Item], str], ...] = (
+    (ImportDecl, "import"),
+    (ExportDecl, "export"),
+    (InfixDecl, "infix"),
+    (FuncDef, "def"),
+    (RecordDef, "record"),
+    (EnumDef, "enum"),
+    (ExceptionDef, "exception"),
+    (TraitDef, "trait"),
+    (TypeAlias, "type"),
+    (InstanceDef, "instance"),
+    (InstanceValueDef, "instance def"),
+    (BuiltinVarDecl, "builtin var"),
+)
+
+
 def _nested_misplacement(item: Item) -> AglScopeError | None:
-    """Why a nested block may not hold *item*, or ``None``: these declare at a module root."""
-    if isinstance(item, (ImportDecl, ExportDecl)):
-        kind = "import" if isinstance(item, ImportDecl) else "export"
-        message = (
-            f"'{kind}' declarations are only allowed at the program root, "
-            "not inside a nested block."
-        )
-    elif isinstance(item, InfixDecl):
-        message = "infix declarations are only allowed at the program root."
-    elif isinstance(item, FuncDef) and not item.scope_path:
-        message = (
-            "'def' declarations are only allowed at the program root, "
-            f"not inside a nested block (found 'def {item.name}' here)."
-        )
-    elif isinstance(item, TypeNamespaceDeclaration):
-        kind_word = (
-            "record"
-            if isinstance(item, RecordDef)
-            else "enum"
-            if isinstance(item, EnumDef)
-            else "exception"
-            if isinstance(item, ExceptionDef)
-            else "trait"
-            if isinstance(item, TraitDef)
-            else "type"
-        )
-        message = (
-            "Type declarations are only allowed at the top level of the program, "
-            f"not inside a nested block (found '{kind_word}' here)."
-        )
-    elif isinstance(item, InstanceDeclaration):
-        message = (
-            "Instance declarations are only allowed at the program root, not inside a nested block."
-        )
-    elif isinstance(item, (LetDecl, VarDecl)) and item.scope_path:
+    """Why a nested block may not hold *item*, or ``None``.
+
+    These declare at a module root or -- all but ``infix`` -- in a scope region.
+    """
+    if isinstance(item, (LetDecl, VarDecl)):
+        if not item.scope_path:
+            return None
         keyword = "let" if isinstance(item, LetDecl) else "var"
-        message = (
-            f"A scoped '{keyword}' binder path is only allowed at the program root, "
-            "not inside a nested block."
-        )
-    elif isinstance(item, BuiltinVarDecl):
-        message = (
-            "'builtin var' declarations are only allowed at the module root, "
-            f"not inside a nested block (found 'builtin var {item.name}' here)."
-        )
+        subject = f"A scoped '{keyword}' binder path is"
     else:
-        return None
-    return AglScopeError(message, span=item.span)
+        keyword = next(
+            (word for kind, word in _PLACED_DECLARATION_KEYWORDS if isinstance(item, kind)), ""
+        )
+        if not keyword:
+            return None
+        subject = f"'{keyword}' declarations are"
+    places = (
+        "at the module root"
+        if isinstance(item, InfixDecl)
+        else "at the module root or in a scope region"
+    )
+    name = item.name if isinstance(item, (ScopedDeclaration, BuiltinVarDecl)) else None
+    found = f" (found '{keyword} {name}' here)" if name is not None else ""
+    return AglScopeError(
+        f"{subject} only allowed {places}, not inside a nested block{found}.", span=item.span
+    )
 
 
 def _config_function_prefix(chain: QualifierChain) -> VarRef:

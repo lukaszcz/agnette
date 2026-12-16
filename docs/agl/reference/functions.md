@@ -50,7 +50,7 @@ def incremented() -> int = (let x = 0; x + 1)
   separator — a newline or `;` — ends it and starts the next block item. Write
   a multi-item body as a parenthesized block or as a suite — see
   [Inline bodies](grammar.md#inline-bodies).
-- **Placement.** `def` is valid only at the program root and in named scope
+- **Placement.** `def` is valid only at the module root and in named scope
   regions; a `def` nested in a block (a loop body, an `if` branch, …) is a
   static error.
 

@@ -2975,27 +2975,27 @@ class TestDirectASTConstruction:
         line, msg = diag(err)
         assert line == 2
         assert "'record'" in msg, "the diagnostic names the misplaced declaration kind"
-        assert "top level" in msg.lower()
+        assert "nested block" in msg.lower()
 
     def test_enum_not_at_root_rejected(self) -> None:
         err = reject_scope("do[2]\n  enum E\n    | A\nuntil true\n")
         line, msg = diag(err)
         assert line == 2
         assert "'enum'" in msg, "the diagnostic names the misplaced declaration kind"
-        assert "top level" in msg.lower()
+        assert "nested block" in msg.lower()
 
     def test_type_alias_not_at_root_rejected(self) -> None:
         err = reject_scope("try\n  type T = text\ncatch _ =>\n  ()\n")
         line, msg = diag(err)
         assert line == 2
         assert "'type'" in msg, "the diagnostic names the misplaced declaration kind"
-        assert "top level" in msg.lower()
+        assert "nested block" in msg.lower()
 
     def test_program_inside_if_rejected(self) -> None:
         err = reject_scope("if true =>\n  program def nested() = ()\n| else =>\n  ()\n")
         line, msg = diag(err)
         assert line == 2
-        assert "program" in msg.lower()
+        assert "'def'" in msg
         assert "root" in msg.lower()
 
     def test_infix_decl_inside_if_rejected(self) -> None:

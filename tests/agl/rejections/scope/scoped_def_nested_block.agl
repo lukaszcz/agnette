@@ -1,0 +1,7 @@
+record Point
+  x: int
+
+program def main() -> unit =
+  if true =>
+    def Point::norm(self) -> int = self.x
+    ()

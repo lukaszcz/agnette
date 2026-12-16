@@ -1484,6 +1484,7 @@ class TestPlacementIsCheckedBeforeNames:
             "export tl",
             "infixl |> at 12",
             "def h() -> int = 1",
+            "def A::h() -> int = 1",
             "record R",
             "let A::x = 1",
             "var A::x = 1",
