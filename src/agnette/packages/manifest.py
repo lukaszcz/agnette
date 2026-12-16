@@ -19,7 +19,7 @@ from agnette.command_catalog import (
     is_subcommand_path,
 )
 from agnette.core.path import display_path
-from agnette.core.toml import TomlDict, parse_toml_doc, toml_data, toml_dict
+from agnette.core.toml import TomlDict, parse_toml_doc, toml_data, toml_dict, toml_error_detail
 from agnette.packages.errors import error_detail
 from agnette.packages.record import is_sha256_hex
 from agnette.util.text import normalize_newlines
@@ -292,7 +292,9 @@ def load_manifest_with_bytes(
             allow_legacy_dev_aliases=allow_legacy_dev_aliases,
         )
     except TOMLKitError as exc:
-        raise ManifestError(f"cannot parse package manifest {shown}: {exc}") from exc
+        raise ManifestError(
+            f"cannot parse package manifest {shown}: {toml_error_detail(exc)}"
+        ) from exc
     except ManifestError as exc:
         raise ManifestError(f"invalid package manifest {shown}: {exc}") from exc
     return manifest, content
@@ -304,7 +306,7 @@ def load_manifest_text(content: str, *, commands_complete: bool = True) -> Packa
     try:
         return _parse_manifest(content, commands_complete=commands_complete)
     except TOMLKitError as exc:
-        raise ManifestError(f"cannot parse package manifest: {exc}") from exc
+        raise ManifestError(f"cannot parse package manifest: {toml_error_detail(exc)}") from exc
 
 
 def _parse_manifest(
