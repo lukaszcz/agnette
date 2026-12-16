@@ -30,6 +30,7 @@ from agnette.agent.session.protocol import (
     SessionOperation,
     SessionOperations,
     SessionStats,
+    UnsupportedOperationError,
     unsupported_operation,
 )
 from agnette.agent.session.protocol import (
@@ -643,9 +644,10 @@ class SessionService:
                 backend = entry.live_backend()
             except SessionHostError as error:
                 raise SessionHostError(error.message, SessionOperation.FORK) from error
-            if backend.operations.fork is None:
-                raise unsupported_operation(SessionOperation.FORK, entry.kind)
-            return backend.portable()
+            try:
+                return backend.portable()
+            except UnsupportedOperationError as error:
+                raise unsupported_operation(SessionOperation.FORK, entry.kind) from error
 
         return self._run_lifecycle(SessionOperation.FORK, snapshot)
 

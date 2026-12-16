@@ -101,6 +101,10 @@ class SessionAgentError(SessionHostError):
     """An invalid agent configuration rejected while opening a session."""
 
 
+class UnsupportedOperationError(SessionHostError):
+    """A session operation the backend does not implement natively."""
+
+
 class SessionAskError(AgentTransportError):
     """A backend-neutral transport failure from one session ``ask`` call.
 
@@ -131,9 +135,9 @@ UNNAMED_SESSIONS = "Sessions of this backend"
 
 def unsupported_operation(
     operation: SessionOperation, sessions: str = UNNAMED_SESSIONS
-) -> SessionHostError:
+) -> UnsupportedOperationError:
     """The error for an *operation* that *sessions* (a plural phrase) do not implement natively."""
-    return SessionHostError(f"{sessions} do not support {operation}", operation)
+    return UnsupportedOperationError(f"{sessions} do not support {operation}", operation)
 
 
 class PortableSession(Protocol):
