@@ -22,6 +22,7 @@ from agnette.config.general import (
     load_merged_config,
 )
 from agnette.core.fs import mkdir, write_text_atomic
+from agnette.core.path import display_path
 from agnette.core.toml import TomlDict, dumps_toml, empty_toml_doc, load_toml_file, toml_dict
 from agnette.packages.errors import error_detail
 from agnette.packages.layout import MODULE_TREE_DIRNAME, StoreScope
@@ -138,12 +139,15 @@ def _read_activation_index(path: Path) -> ActivationIndex:
         raw = load_toml_file(path)
     except (OSError, TOMLKitError, UnicodeDecodeError) as exc:
         raise PackageActivationError(
-            f"cannot load package activation index {path}: {error_detail(exc, at=path)}"
+            f"cannot load package activation index {display_path(path)}: "
+            f"{error_detail(exc, at=path)}"
         ) from exc
     try:
         return _parse_activation_index(raw)
     except PackageActivationError as exc:
-        raise PackageActivationError(f"invalid package activation index {path}: {exc}") from exc
+        raise PackageActivationError(
+            f"invalid package activation index {display_path(path)}: {exc}"
+        ) from exc
 
 
 def activating_store(layers: StoreLayers, package: PackageInfo) -> PackageStore | None:
@@ -203,7 +207,8 @@ def write_activation_index(store: PackageStore, index: ActivationIndex) -> Path:
         write_text_atomic(path, dumps_toml(doc))
     except OSError as exc:
         raise PackageActivationError(
-            f"cannot write package activation index {path}: {error_detail(exc, at=path)}"
+            f"cannot write package activation index {display_path(path)}: "
+            f"{error_detail(exc, at=path)}"
         ) from exc
     invalidate_context_cache()
     return path
@@ -236,7 +241,7 @@ def load_package_provenance(
         raw = load_toml_file(path)
     except (OSError, TOMLKitError, UnicodeDecodeError) as exc:
         raise PackageActivationError(
-            f"cannot load package provenance {path}: {error_detail(exc, at=path)}"
+            f"cannot load package provenance {display_path(path)}: {error_detail(exc, at=path)}"
         ) from exc
     return _parse_package_provenance(raw, path)
 
@@ -258,7 +263,7 @@ def write_package_provenance(store: PackageStore, name: str, active: ActivePacka
         write_text_atomic(path, dumps_toml(doc))
     except OSError as exc:
         raise PackageActivationError(
-            f"cannot write package provenance {path}: {error_detail(exc, at=path)}"
+            f"cannot write package provenance {display_path(path)}: {error_detail(exc, at=path)}"
         ) from exc
     invalidate_context_cache()
     return path
@@ -809,13 +814,19 @@ def _command_shadow_path(shadow: CommandShadow) -> str:
 
 def _parse_package_provenance(raw: TomlDict, path: Path) -> PackageProvenance:
     if set(raw) != {"activation"}:
-        raise PackageActivationError(f"package provenance {path} has unsupported sections")
+        raise PackageActivationError(
+            f"package provenance {display_path(path)} has unsupported sections"
+        )
     activation = raw.get("activation")
     if not isinstance(activation, dict):
-        raise PackageActivationError(f"package provenance {path} has an invalid activation table")
+        raise PackageActivationError(
+            f"package provenance {display_path(path)} has an invalid activation table"
+        )
     table = toml_dict(activation)
     if set(table) != {"registration-order", "shadow"}:
-        raise PackageActivationError(f"package provenance {path} has unsupported fields")
+        raise PackageActivationError(
+            f"package provenance {display_path(path)} has unsupported fields"
+        )
     registration_order = table.get("registration-order")
     shadow = table.get("shadow")
     if (
@@ -824,7 +835,9 @@ def _parse_package_provenance(raw: TomlDict, path: Path) -> PackageProvenance:
         or registration_order < 1
         or not isinstance(shadow, bool)
     ):
-        raise PackageActivationError(f"package provenance {path} has invalid activation metadata")
+        raise PackageActivationError(
+            f"package provenance {display_path(path)} has invalid activation metadata"
+        )
     return PackageProvenance(registration_order, shadow)
 
 
