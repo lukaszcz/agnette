@@ -58,6 +58,14 @@ class TestLevelSetting:
         with pytest.raises(ValueError, match="allow, warn or deny"):
             warning_level_setting(_NAME, level)
 
+    @pytest.mark.parametrize(("level", "shown"), [("loud", "'loud'"), (True, "true"), (1, "1")])
+    def test_a_non_level_is_shown_as_configuration_spells_it(
+        self, level: object, shown: str
+    ) -> None:
+        with pytest.raises(ValueError) as exc_info:
+            warning_level_setting(_NAME, level)
+        assert str(exc_info.value).endswith(f"got {shown}")
+
 
 class TestFlagParsing:
     def test_flags_set_levels_by_name(self) -> None:

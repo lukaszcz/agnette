@@ -9,8 +9,8 @@ just the entry's name. ``WARNING_CATALOG`` is the one lookup (a name is valid
 iff it is a key); ``EXEMPTABLE_WARNINGS`` is the derived view ``@exempts``
 validation reads.
 
-It is a top-level leaf importing nothing under ``agnette``, so any layer may
-name a warning without pulling a pass in with it.
+It is a top-level leaf importing only the dependency-free text helpers, so any
+layer may name a warning without pulling a pass in with it.
 """
 
 from __future__ import annotations
@@ -83,4 +83,13 @@ def warning_level_setting(name: str, level: object) -> WarningLevel:
     for known in WARNING_LEVELS:
         if known == level:
             return known
-    raise ValueError(f"{name}: expected level {one_of(WARNING_LEVELS)}, got {level!r}")
+    raise ValueError(f"{name}: expected level {one_of(WARNING_LEVELS)}, got {_shown(level)}")
+
+
+def _shown(level: object) -> str:
+    """Spell a configured *level* as TOML or the command line does."""
+    if isinstance(level, str):
+        return f"'{level}'"
+    if isinstance(level, bool):
+        return str(level).lower()
+    return str(level)
