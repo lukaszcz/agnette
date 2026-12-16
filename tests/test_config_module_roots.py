@@ -836,8 +836,9 @@ def _clock_at(monkeypatch: pytest.MonkeyPatch, offset_ns: int) -> None:
     )
 
 
-_SETTLED = 10**10  # past every stamp of a just-written tree
-_UNSETTLED = -(10**10)  # before every stamp of a just-written tree
+# An hour either way: no fixture, however slow the machine, takes long enough to cross it.
+_SETTLED = 3600 * 10**9  # past every stamp of a just-written tree
+_UNSETTLED = -_SETTLED  # before every stamp of a just-written tree
 
 
 def _prime(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
