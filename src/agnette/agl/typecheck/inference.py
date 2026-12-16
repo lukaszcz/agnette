@@ -571,7 +571,7 @@ class InferenceEngine:
         evidence: _Evidence,
     ) -> None:
         self._raise_error(
-            f"Cannot unify {left!r} with {right!r}.",
+            f"Cannot unify '{left!r}' with '{right!r}'.",
             origin,
             evidence,
         )
@@ -605,7 +605,9 @@ class InferenceEngine:
         if earlier:
             bindings = [origin_ for origin_ in earlier if evidence[origin_]]
             first = bindings[0] if bindings else earlier[0]
-            cause = f"constrained by {first.role.value} '{first.subject}'"
+            # A caller may hand over a subject it already quoted.
+            subject = first.subject if first.subject.startswith("'") else f"'{first.subject}'"
+            cause = f"constrained by {first.role.value} {subject}"
             related_message = (
                 f"First {cause}."
                 if first.type_param is None
