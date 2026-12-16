@@ -181,6 +181,7 @@ def _max_call_depth_option() -> int | None:
     return typer.Option(
         None,
         *option.declarations,
+        min=1,
         metavar=option.metavar,
         help="Maximum call depth.",
     )

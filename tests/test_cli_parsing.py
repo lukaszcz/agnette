@@ -1779,6 +1779,28 @@ class TestMaxCallDepthOption:
         assert len(calls) == 1
         assert getattr(calls[0], "max_call_depth") is None
 
+    @pytest.mark.parametrize("argv", [["exec", "-c", "let x = 1"], ["repl"]])
+    def test_max_call_depth_must_be_positive(
+        self,
+        argv: list[str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Regression: 0 was accepted and failed every call; config already rejects it."""
+        import agnette.agm.commands.exec as exec_mod
+        import agnette.agm.commands.repl as repl_mod
+
+        calls: list[object] = []
+        monkeypatch.setattr(exec_mod, "run", lambda a, **_: calls.append(a))
+        monkeypatch.setattr(repl_mod, "run", lambda a, **_: calls.append(a))
+
+        monkeypatch.setattr("sys.argv", ["agm", *argv, "--max-call-depth", "0"])
+        with pytest.raises(SystemExit) as exc_info:
+            cli.main()
+        assert exc_info.value.code == 1
+        assert "--max-call-depth" in capsys.readouterr().err
+        assert calls == []
+
     def test_repl_max_call_depth_passed_to_args(
         self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch
     ) -> None:
