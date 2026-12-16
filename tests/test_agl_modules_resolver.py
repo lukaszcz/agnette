@@ -262,6 +262,14 @@ class TestResolveModuleNotFound:
         with pytest.raises(ModuleNotFound) as exc_info:
             resolve_module(ModuleId.from_path("foo"), empty_roots)
         assert exc_info.value.tried == ()
+        # Only a package module is reachable, so the package-qualified form is advised.
+        assert "/foo'" in str(exc_info.value)
+
+    def test_no_root_and_no_such_package_names_the_package(self) -> None:
+        with pytest.raises(ModuleNotFound) as exc_info:
+            resolve_module(ModuleId.from_path("other/x"), RootSet(roots=frozenset()))
+        assert "package" in str(exc_info.value)
+        assert "'other'" in str(exc_info.value)
 
 
 class TestResolveModuleAmbiguous:

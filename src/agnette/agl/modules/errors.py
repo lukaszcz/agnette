@@ -20,6 +20,16 @@ def _paths(paths: tuple[Path, ...]) -> str:
     return ", ".join(display_path(path) for path in paths)
 
 
+def _not_found_reason(module_id: ModuleId, tried: tuple[Path, ...]) -> str:
+    """Why *module_id* names no file: the files *tried*, else what alone is reachable."""
+    if tried:
+        return f"no file at {_paths(tried)}"
+    package, *rest = module_id.segments
+    if rest:
+        return f"no available package is named '{package}'"
+    return f"only package modules are reachable here, as 'PACKAGE/{package}'"
+
+
 class ModuleNotFound(AglError):
     """A module id could not be found in any searched root.
 
@@ -39,8 +49,10 @@ class ModuleNotFound(AglError):
         *,
         span: SourceSpan | None = None,
     ) -> None:
-        looked = f"no file at {_paths(tried)}" if tried else "there is no module root to search"
-        super().__init__(f"Module '{module_id.display()}' not found: {looked}.", span=span)
+        super().__init__(
+            f"Module '{module_id.display()}' not found: {_not_found_reason(module_id, tried)}.",
+            span=span,
+        )
         self.module_id = module_id
         self.searched_roots = searched_roots
         self.tried = tried
