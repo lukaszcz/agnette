@@ -182,6 +182,20 @@ class TestPackageMounts:
             (tmp_path / "package" / MODULE_TREE_DIRNAME).resolve(),
         )
 
+    def test_not_found_names_the_file_tried_under_each_root(self, tmp_path: Path) -> None:
+        """A mount is searched for the path below its name, a loose root for the whole id."""
+        roots = _mounted_package_roots(tmp_path)
+
+        with pytest.raises(ModuleNotFound) as exc_info:
+            resolve_module(ModuleId.from_path("demo/absent"), roots)
+
+        tried = (
+            (tmp_path / "invocation").resolve() / "demo" / "absent.agl",
+            (tmp_path / "package" / MODULE_TREE_DIRNAME).resolve() / "absent.agl",
+        )
+        assert exc_info.value.tried == tried
+        assert all(str(path) in str(exc_info.value) for path in tried)
+
     def test_not_found_lists_only_the_roots_that_were_searched(self, tmp_path: Path) -> None:
         # Nothing mounts "assets", so only the loose invocation root is
         # searched -- and no module tree may be named as if it had been.
@@ -245,8 +259,9 @@ class TestResolveModuleNotFound:
 
     def test_empty_roots_raises_module_not_found(self, tmp_path: Path) -> None:
         empty_roots = RootSet(roots=frozenset())
-        with pytest.raises(ModuleNotFound):
+        with pytest.raises(ModuleNotFound) as exc_info:
             resolve_module(ModuleId.from_path("foo"), empty_roots)
+        assert exc_info.value.tried == ()
 
 
 class TestResolveModuleAmbiguous:

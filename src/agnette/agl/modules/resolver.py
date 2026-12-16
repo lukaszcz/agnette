@@ -67,9 +67,11 @@ def resolve_module(
 
     search_roots = roots.sorted_roots()
     searched: list[Path] = list(search_roots)
+    tried: list[Path] = []
     rel = module_id.relpath().replace("/", os.sep)
     for root in search_roots:
         candidate = root / rel
+        tried.append(candidate)
         if fs.exists(candidate):
             canonical_hits[candidate.resolve()] = root
 
@@ -78,15 +80,12 @@ def resolve_module(
         for tree in roots.module_tree_roots(module_id.segments[0]):
             searched.append(tree)
             candidate = tree / mounted_rel
+            tried.append(candidate)
             if fs.exists(candidate):
                 canonical_hits[candidate.resolve()] = tree
 
     if not canonical_hits:
-        raise ModuleNotFound(
-            module_id,
-            tuple(searched),
-            span=span,
-        )
+        raise ModuleNotFound(module_id, tuple(searched), tuple(tried), span=span)
 
     if len(canonical_hits) > 1:
         candidates = tuple(sorted(canonical_hits.keys()))

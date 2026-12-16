@@ -3413,14 +3413,16 @@ class TestPrepareProgramFailures:
     def test_prepare_program_reports_an_unreadable_module_file(
         self, tmp_path: pathlib.Path, make_unreadable: Callable[[pathlib.Path], object]
     ) -> None:
-        """A module file that cannot be read as text is a load diagnostic."""
+        """A module file that cannot be read as text is a load diagnostic at its import."""
         make_unreadable(tmp_path / "broken.agl")
         roots = agl_roots(tmp_path.resolve())
 
-        prepared = prepare_inline_code("import broken\n()", entry_path=None, roots=roots)
+        prepared = prepare_inline_code("# c\nimport broken\n()", entry_path=None, roots=roots)
 
         assert prepared.resolved is None
-        assert prepared.diagnostics
+        (diagnostic,) = prepared.diagnostics
+        assert "broken.agl" in diagnostic.message
+        assert (diagnostic.line, diagnostic.column) == (2, 1)
 
     @pytest.mark.parametrize(
         "stage",
