@@ -21,11 +21,14 @@ from typing import TYPE_CHECKING
 
 from agnette.agl.warning_policy import WarningPolicy
 from agnette.agl.warnings import WarningLevel, warning_level_setting
+from agnette.agm.cli_support.agl_errors import exit_for_config_key_error
 from agnette.agm.parser import exit_with_usage_error
 from agnette.config.context import current_config_context
 from agnette.config.general import (
     ConfigFileError,
-    load_merged_config,
+    ConfigKeyError,
+    GeneralConfig,
+    load_general_config,
     warning_levels_from_merged,
 )
 
@@ -67,7 +70,7 @@ def parse_warning_flags(values: Iterable[str]) -> dict[str, WarningLevel]:
 def resolve_warning_policy(merged: TomlDict, flags: Iterable[str] = ()) -> WarningPolicy:
     """Resolve *flags* over *merged*'s ``[warnings]`` table over the catalog defaults.
 
-    Raises :class:`WarningFlagError` for an invalid flag and :class:`ValueError`
+    Raises :class:`WarningFlagError` for an invalid flag and :class:`ConfigKeyError`
     for an invalid table.
     """
     flag_levels = parse_warning_flags(flags)
@@ -75,9 +78,9 @@ def resolve_warning_policy(merged: TomlDict, flags: Iterable[str] = ()) -> Warni
     return WarningPolicy(overrides)
 
 
-def _merged_config(context: ConfigContext | None) -> TomlDict:
+def _general_config(context: ConfigContext | None) -> GeneralConfig:
     context = current_config_context() if context is None else context
-    return load_merged_config(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
+    return load_general_config(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
 
 
 def command_warning_policy(
@@ -88,17 +91,16 @@ def command_warning_policy(
 ) -> WarningPolicy:
     """Return the policy *command_path* runs under, or exit 1 on an invalid flag or table."""
     try:
-        merged = _merged_config(context)
+        config = _general_config(context)
     except ConfigFileError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     try:
-        return resolve_warning_policy(merged, flags)
+        return resolve_warning_policy(config.merged, flags)
     except WarningFlagError as exc:
         exit_with_usage_error(command_path, f"error: {exc}")
-    except ValueError as exc:
-        print(f"error: invalid configuration: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(config, exc)
 
 
 def advisory_warning_policy(
@@ -109,6 +111,6 @@ def advisory_warning_policy(
     The command itself reports an invalid flag or table when it runs.
     """
     try:
-        return resolve_warning_policy(_merged_config(context), flags)
+        return resolve_warning_policy(_general_config(context).merged, flags)
     except ValueError:
         return WarningPolicy()

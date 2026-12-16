@@ -36,6 +36,18 @@ class ConfigFileError(ValueError):
     """A config file cannot be read, parsed, or written; the message names the file."""
 
 
+class ConfigKeyError(ValueError):
+    """An invalid configured value; ``str()`` is the reason alone.
+
+    ``key`` is the dotted path of the offending key, its table's segments then its own,
+    for :func:`agnette.config.claims.config_key_error_message` to name with its file.
+    """
+
+    def __init__(self, key: tuple[str, ...], reason: str) -> None:
+        super().__init__(reason)
+        self.key = key
+
+
 @contextmanager
 def config_file_access(path: Path, action: str) -> Iterator[None]:
     """Raise a failure to *action* (``read`` or ``write``) *path* as :class:`ConfigFileError`."""
@@ -303,17 +315,15 @@ class ExecOptions:
     max_call_depth: int | None
 
 
-def _invalid_exec_option(key: str, expected: str, value: object) -> ValueError:
-    return ValueError(
-        f"invalid {key} value from configuration key {EXEC_CONFIG_SECTION}.{key}: "
-        f"expected {expected}, got {str(value).lower() if isinstance(value, bool) else repr(value)}"
-    )
+def _invalid_exec_option(key: str, expected: str, value: object) -> ConfigKeyError:
+    shown = str(value).lower() if isinstance(value, bool) else repr(value)
+    return ConfigKeyError((EXEC_CONFIG_SECTION, key), f"expected {expected}, got {shown}")
 
 
 def exec_options_from_merged(merged: TomlDict) -> ExecOptions:
     """Read the non-engine ``[exec]`` options of an already-merged config dict.
 
-    Raises :class:`ValueError` naming the key when ``echo`` is no boolean or
+    Raises :class:`ConfigKeyError` when ``echo`` is no boolean or
     ``max-call-depth`` no positive integer. An engine setting is validated where it
     is decoded, with every other host parameter, so a malformed one does not surface here.
     """
@@ -331,17 +341,17 @@ def warning_levels_from_merged(merged: TomlDict) -> dict[str, WarningLevel]:
     """Read the ``[warnings]`` table of *merged*: static-warning levels by name.
 
     Layers have merged key by key already. An unknown warning name, or a level
-    other than ``allow``/``warn``/``deny``, raises :class:`ValueError`.
+    other than ``allow``/``warn``/``deny``, raises :class:`ConfigKeyError`.
     """
     table = merged.get("warnings", {})
     if not isinstance(table, dict):
-        raise ValueError("[warnings] must be a table of warning names to levels")
+        raise ConfigKeyError(("warnings",), "expected a table of warning names to levels")
     levels: dict[str, WarningLevel] = {}
     for name, value in table.items():
         try:
             levels[name] = warning_level_setting(name, value)
         except ValueError as exc:
-            raise ValueError(f"[warnings] {name}: {exc}") from exc
+            raise ConfigKeyError(("warnings", name), str(exc)) from exc
     return levels
 
 

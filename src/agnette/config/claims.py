@@ -19,7 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from agnette.config.general import GeneralConfig, PathAnchor
+from agnette.config.general import ConfigKeyError, GeneralConfig, PathAnchor
+from agnette.core.path import display_path
 from agnette.core.toml import TomlDict
 
 __all__ = [
@@ -29,7 +30,9 @@ __all__ = [
     "ConfiguredValue",
     "QualifiedConfigLookupError",
     "Table",
+    "config_key_error_message",
     "display_table_path",
+    "key_origin",
     "resolve_leaf",
 ]
 
@@ -120,6 +123,18 @@ def display_table_path(path: Table) -> str:
     if "/" in first:
         return ".".join((f'["{first}"]', *rest))
     return ".".join(path)
+
+
+def key_origin(key: str, file: Path | None, domain: str = "configuration key") -> str:
+    """Name the dotted config *key*, and the *file* it is written in when known."""
+    return f"{domain} {key}" if file is None else f"{domain} {key} in {display_path(file)}"
+
+
+def config_key_error_message(config: GeneralConfig, error: ConfigKeyError) -> str:
+    """Word *error* naming its key and the most specific layer of *config* that sets it."""
+    *table, leaf = error.key
+    file = ConfigSource.from_config(config, frozenset()).defining_file(tuple(table), leaf)
+    return f"invalid {key_origin('.'.join(error.key), file)}: {error}"
 
 
 @dataclass(frozen=True)

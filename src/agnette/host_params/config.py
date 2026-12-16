@@ -41,6 +41,7 @@ from agnette.config.claims import (
     ConfiguredValue,
     Table,
     display_table_path,
+    key_origin,
 )
 from agnette.config.general import (
     EXEC_CONFIG_SECTION,
@@ -591,7 +592,7 @@ class _Claims:
         """Return what set each of :meth:`values`, as diagnostics name it."""
         domain = "manifest configuration key" if kind is RouteKind.MANIFEST else "configuration key"
         return {
-            key: f"{domain} {configured.key}{_file_suffix('in', configured.file)}"
+            key: key_origin(configured.key, configured.file, domain)
             for key, _param, configured in self._configured(resolved, kind)
         }
 

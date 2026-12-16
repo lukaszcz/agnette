@@ -69,7 +69,11 @@ from agnette.agl.runtime.host_settings import HostSettingsPolicy
 from agnette.agl.runtime.types import ProgramDeclInfo
 from agnette.agl.syntax.nodes import FuncDef, scope_names, static_items
 from agnette.agl.warning_policy import WarningPolicy
-from agnette.agm.cli_support.agl_errors import exit_for_agl_exception, fail_with_diagnostics
+from agnette.agm.cli_support.agl_errors import (
+    exit_for_agl_exception,
+    exit_for_config_key_error,
+    fail_with_diagnostics,
+)
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.cli_support.engine_seeds import (
     engine_seed_values,
@@ -108,6 +112,7 @@ from agnette.agm.cli_support.program_options import (
 from agnette.config.claims import QualifiedConfigLookupError
 from agnette.config.context import ConfigContext, current_config_context
 from agnette.config.general import (
+    ConfigKeyError,
     PathAnchor,
     exec_options_from_merged,
     load_general_config,
@@ -526,10 +531,9 @@ def run(
     # are resolved with every other host parameter once the program is selected.
     try:
         options = exec_options_from_merged(merged_config)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
-    resolve_agent_spec = host_agent_spec_resolver(merged_config)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(config_view, exc)
+    resolve_agent_spec = host_agent_spec_resolver(config_view)
 
     # Resolve max call depth: CLI > config.  ``None`` (nothing set at
     # any layer) lets the driver apply its canonical default.
@@ -676,7 +680,7 @@ def run(
         get_sandbox_context=get_sandbox_context,
         resolve_agent_spec=resolve_agent_spec,
         resolve_agent_sandbox=host_agent_sandbox_resolver(
-            merged_config,
+            config_view,
             argument_preflight.engine,
             argument_preflight.engine_decoders,
             from_manifest=param_tiers.from_manifest,

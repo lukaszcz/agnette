@@ -56,16 +56,17 @@ def agent_sandbox_resolver(
 ) -> AgentSandboxResolver:
     """Decode *config*'s ``sandbox`` settings through the ``sandbox`` decoder into their resolver.
 
-    Raises ``ValueError`` naming the first invalid key.
+    Raises :class:`~agnette.config.general.ConfigKeyError` for the first invalid key.
     """
     from agnette.agent.spec_defaults import configured_sandbox
+    from agnette.config.general import ConfigKeyError
 
     decoded: dict[str, Value] = {}
     for key, text in config.sandbox_settings().items():
         try:
             decoded[text] = decode_engine_raw("sandbox", text, decoders["sandbox"])
         except ValueError as exc:
-            raise ValueError(f"{key}: {exc}") from exc
+            raise ConfigKeyError(key, str(exc)) from exc
 
     def resolve(spec: "AgentSpec") -> "Value | None":
         text = configured_sandbox(spec, config)
