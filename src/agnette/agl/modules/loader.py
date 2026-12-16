@@ -248,14 +248,28 @@ class ModuleGraph:
         self._source_closures[module_id] = closure
         return closure
 
-    def module_file(self, module_id: ModuleId) -> Path | None:
-        """The file of *module_id*: a module of this graph, or one its roots resolve uniquely."""
+    def import_target(self, module_id: ModuleId, *, importer: Path | None) -> Path | None:
+        """The file an ``import`` of *module_id* in *importer* would load, or ``None`` if it fails.
+
+        *importer* is the importing module's canonical file, ``None`` for a source without one.
+        The import fails when no single file is *module_id* (a module of this graph, or one its
+        roots resolve uniquely), when that file is the entry program, or when package
+        visibility forbids the edge.
+        """
         if module_id in self.modules:
-            return self.modules[module_id].path
-        try:
-            return resolve_module(module_id, self.roots)
-        except (AmbiguousModule, ModuleNotFound):
+            path = self.modules[module_id].path
+        else:
+            try:
+                path = resolve_module(module_id, self.roots)
+            except (AmbiguousModule, ModuleNotFound):
+                return None
+        if path is None or path == self.modules[self.entry_id].path:
             return None
+        try:
+            _check_package_import_visibility(importer, path, module_id, roots=self.roots, span=None)
+        except PackageImportVisibilityError:
+            return None
+        return path
 
     def owner_of(self, module_id: ModuleId) -> Path | None:
         """Return the owner of a loaded module (:meth:`RootSet.owner_of`)."""

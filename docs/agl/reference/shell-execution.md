@@ -161,9 +161,10 @@ anchored at the hole. An environment hole `%${NAME}` is reported. Exempt are:
 - holes of type `int`, `decimal` or `bool`;
 - [constant expressions](bindings-and-scope.md#constant-expressions), such as
   literals, constructors, templates of those, and references to root or
-  scope-region `let` constants of the same module. A `var`, an `@param let`,
-  and a function-local binding are never constant here, so a hole that refers
-  to one is reported, directly or through other bindings;
+  scope-region `let` constants of the same module. A `var`, an `@param let`
+  ([static comparison](bindings-and-scope.md#static-comparison)), and a
+  function-local binding are never constant here, so a hole that refers to
+  one is reported, directly or through other bindings;
 - direct calls of a function or method declared
   [`@shell-quoted`](attributes.md#shell-quoted), which includes every `%!{…}`
   and `%!${NAME}` hole and `shell-quote` and `shell-join`;

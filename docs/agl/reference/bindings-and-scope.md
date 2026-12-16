@@ -327,7 +327,8 @@ fixed without running the program:
   root](modules.md#library-modules-and-cycles);
 - a `builtin var` default;
 - an [attribute argument](attributes.md#constant-arguments);
-- a [`@config`](attributes.md#config) value.
+- a [`@config`](attributes.md#config) value;
+- a [record field default](types.md#record-types).
 
 ```agl
 let retries = 3
@@ -343,8 +344,8 @@ A constant expression is one of:
 - a unary operator over a constant expression (`-1`, `not true`);
 - a [template](strings-and-interpolation.md) whose holes are all constant
   expressions;
-- a reference to a constant `let` or `var` declared at the root, or in a named
-  scope region, of the **same module**.
+- a reference to a `let` or `var` with a constant initializer, declared at the
+  root, or in a named scope region, of the **same module**.
 
 **Not constant:** other reads, calls other than constructors and resource
 lookups, binary operators (`1 + 2`), and `%${NAME}`, `%!{…}`, and `%!${NAME}`
@@ -355,13 +356,44 @@ rules](scopes.md#names-and-visibility) and may name a binding declared further
 down the file. A binding defined in terms of itself, directly or through
 another binding, is a static error.
 
-**Host-overridable bindings.** A binding a host can override — a [module
-parameter](attributes.md#module-parameters) or an [engine
-setting](host-environment.md#engine-settings) — is a constant too. Reading one
-at run time yields the value the host settled on, including in a root `let` or
-`var` initializer. A position folded before any binding initializes — a
-`builtin var` default, a `@config` value, or a [record field
-default](types.md#record-types) — uses the declared initializer instead.
+**Module parameters.** A [module parameter](attributes.md#module-parameters)
+is a constant like any other binding. Reading one at run time yields the value
+the host settled on, including in a root `let` or `var` initializer.
+
+### Folded positions
+
+An attribute argument, a `@config` value, a `builtin var` default, and a
+record field default are **folded**: their value is fixed before any binding
+initializes.
+
+- **No `var`.** A folded position never reads a `var` — a plain `var`, an
+  `@param var`, or a `builtin var` such as an [engine
+  setting](host-environment.md#engine-settings) — directly or through a
+  binding whose initializer reads one, since the program may reassign it
+  before the folded value is used. Reading one is a static error at the
+  reference; declare the value with `let` instead.
+- **`@param let`.** A folded position may read an `@param let`, and uses its
+  declared initializer, whatever value the host supplies.
+- **Initializers.** A root or scope-region initializer runs when the module
+  starts, before any code can assign a `var`, so it may read one.
+
+<!-- agl-check: error -->
+```agl
+var label = "audit"
+
+@doc("Runs %{label}.")   # error: 'label' is a 'var'
+program def main() -> unit =
+  label := "changed"
+```
+
+### Static comparison
+
+Where the compiler compares or inspects the value of an expression that runs —
+duplicate [dict-literal keys](expressions.md#duplicate-keys) and [`exec`
+hole](shell-execution.md#hole-warnings) quoting — a reference is followed
+through `let` bindings only: a `var` and an `@param let`, whose values are
+settled at run time, are not constant there, directly or through other
+bindings.
 
 ### Instance values
 

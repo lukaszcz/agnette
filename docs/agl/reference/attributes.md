@@ -122,13 +122,13 @@ let default-command = "devel review"
   particular spelling — `@name`, `@json-name`, `@command`, `@extern-name`, the
   `@opt-*` attributes, `@inherit`, and the names of `@allow` and `@exempts` —
   checks the folded result.
-- **Host-overridable bindings.** A binding a host can override — a
-  [module parameter](#module-parameters) or an
-  [engine setting](host-environment.md#engine-settings) — may be named too,
-  and folds to the value its declaration writes. Attribute text is fixed when
-  the program is compiled, so it states the declared default, while a
-  reference to that same binding in an expression reads whatever value the
-  host bound.
+- **No `var`.** An attribute argument is a [folded
+  position](bindings-and-scope.md#folded-positions): naming a `var`, directly
+  or through another binding, is a static error. An `@param let`
+  [module parameter](#module-parameters) folds to the value its declaration
+  writes: attribute text is fixed when the program is compiled, so it states
+  the declared default, while a reference to that same binding in an
+  expression reads whatever value the host bound.
 
 ## Catalog
 
@@ -502,7 +502,8 @@ These are static errors:
 
 Each `value` is a [constant expression](bindings-and-scope.md#constant-expressions),
 checked against the target's declared type — the module or function
-parameter's own type, or the engine setting's type.
+parameter's own type, or the engine setting's type. It is a [folded
+position](bindings-and-scope.md#folded-positions), so it reads no `var`.
 
 ### When `@config` applies
 

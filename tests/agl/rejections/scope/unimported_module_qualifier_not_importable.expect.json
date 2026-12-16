@@ -1,0 +1,8 @@
+{
+  "packages": ["packages/peer_undeclared", "packages/judge"],
+  "diagnostic": {
+    "line": 2,
+    "message_contains": ["Unknown qualifier 'judge/main'"],
+    "message_excludes": ["'import"]
+  }
+}

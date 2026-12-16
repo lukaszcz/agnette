@@ -1,0 +1,4 @@
+@param var mode = "fast"
+
+@doc("Runs in %{mode} mode.")
+program def main() -> unit = print mode

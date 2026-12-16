@@ -95,8 +95,9 @@ constant value:
   compares by constructor identity with its arguments normalized to field
   names (`Point(1, 2)` collides with `Point(x = 1, y = 2)`).
 
-Folding never crosses a `var`, whose value can change, or a module parameter,
-whose value the host settles at run time. A template hole folds only a
+A key reference is followed through `let` bindings only ([static
+comparison](bindings-and-scope.md#static-comparison)), never through a `var`
+or an `@param let`. A template hole folds only a
 reference of scalar type (`text`, `int`, `decimal`, `bool`), so a `json`
 constant in a hole is not compared.
 

@@ -1,6 +1,7 @@
-@param var p: int = 1
+@param let p: int = 1
 
 record R
   x: int = p
+  y: int = p
 
 let q: int = p

@@ -1,0 +1,4 @@
+{
+  "stdlib_root": "program_modules/builtin_var_default_var_stdlib",
+  "diagnostic": {"line": 3, "message_contains": ["builtin var", "'fallback'", "var", "let"]}
+}

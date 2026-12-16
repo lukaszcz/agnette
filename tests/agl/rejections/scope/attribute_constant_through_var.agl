@@ -1,0 +1,6 @@
+# Folding never crosses a `var`, even through a `let` that reads one.
+var label = "audit"
+let title = label
+
+@doc("Runs %{title}.")
+program def main() -> unit = print title

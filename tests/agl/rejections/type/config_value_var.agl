@@ -1,0 +1,4 @@
+var retries = 3
+
+@config(main::count = retries)
+program def main(count: int) -> unit = print count

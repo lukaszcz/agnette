@@ -168,7 +168,7 @@ from agnette.agl.semantics.types import (
     substitute,
     transform_type,
 )
-from agnette.agl.syntax.module_constants import constant_key
+from agnette.agl.syntax.module_constants import constant_key, var_not_constant
 from agnette.agl.syntax.nodes import (
     ArrayLit,
     AsPattern,
@@ -1998,12 +1998,7 @@ class _Checker:
                 )
                 default_type = self._check_boundary_expr(fd.default, expected=field_type)
                 self._assert_assignable_from(default_type, field_type, fd.default.span, fd.default)
-                if not self._is_constant_expr(fd.default):
-                    raise AglTypeError(
-                        "Field default must be a constant expression "
-                        f"({_CONSTANT_EXPRESSION_SHAPE}).",
-                        span=fd.default.span,
-                    )
+                self._require_folded_constant(fd.default, "Field default")
         finally:
             self._current_type_vars = old_type_vars
 
@@ -2031,12 +2026,7 @@ class _Checker:
             self._program_config_targets[entry.key.node_id] = target_key
             value_type = self._check_boundary_expr(entry.value, expected=key_type)
             self._assert_assignable_from(value_type, key_type, entry.value.span, entry.value)
-            if not self._is_constant_expr(entry.value):
-                raise AglTypeError(
-                    "'@config' value must be a constant expression "
-                    f"({_CONSTANT_EXPRESSION_SHAPE}).",
-                    span=entry.value.span,
-                )
+            self._require_folded_constant(entry.value, "'@config' value")
 
     def _config_target(self, key: VarRef) -> tuple[HostParamKey, str, Type]:
         """Return the target a ``@config`` *key* names, its name, and its type.
@@ -2171,12 +2161,7 @@ class _Checker:
         if node.default is not None:
             default_type = self._check_boundary_expr(node.default, expected=key_type)
             self._assert_assignable_from(default_type, key_type, node.default.span, node.default)
-            if not self._is_constant_expr(node.default):
-                raise AglTypeError(
-                    "Builtin var initializer must be a constant expression "
-                    f"({_CONSTANT_EXPRESSION_SHAPE}).",
-                    span=node.default.span,
-                )
+            self._require_folded_constant(node.default, "Builtin var initializer")
 
     @property
     def _constant_bindings(self) -> ModuleConstantBindings:
@@ -2200,12 +2185,27 @@ class _Checker:
         return self._module_constants
 
     def _is_constant_expr(self, expr: Expr) -> bool:
-        """Whether *expr* is a constant expression (see ``_CONSTANT_EXPRESSION_SHAPE``).
-
-        Shared by a ``builtin var`` initializer and a ``@config`` value: both
-        require a value that a host can compute without running arbitrary code.
-        """
+        """Whether *expr* is a constant expression (see ``_CONSTANT_EXPRESSION_SHAPE``)."""
         return self._constant_bindings.is_constant(expr)
+
+    def _require_folded_constant(self, expr: Expr, subject: str) -> None:
+        """Raise unless *expr* is a constant expression that reads no ``var``.
+
+        A field default, ``@config`` value and ``builtin var`` default fold before any
+        binding initializes, so a ``var`` read there, directly or through another
+        binding, would fold to a value the program may since have reassigned.
+        """
+        if not self._is_constant_expr(expr):
+            raise AglTypeError(
+                f"{subject} must be a constant expression ({_CONSTANT_EXPRESSION_SHAPE}).",
+                span=expr.span,
+            )
+        var_ref = self._constant_bindings.var_read(expr)
+        if var_ref is not None:
+            failure = var_not_constant(var_ref)
+            raise AglTypeError(
+                f"{subject} must be a constant expression: {failure.message}.", span=failure.span
+            )
 
     def _is_fixed_constant_expr(self, expr: Expr) -> bool:
         """Whether *expr* is constant through fixed bindings only: never a ``var`` or ``@param``."""

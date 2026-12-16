@@ -1,0 +1,5 @@
+# An unknown qualifier naming a module the package may not import gets no
+# import advice.
+import peer_undeclared/lib
+
+program def main() -> unit = peer_undeclared/lib::judged()

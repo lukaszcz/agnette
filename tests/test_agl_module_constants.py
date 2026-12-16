@@ -235,7 +235,7 @@ class TestStaticScopePaths:
 
         assert constants.static_scope_path_of(-1) is None
 
-    def test_a_builtin_var_is_a_static_item_but_not_a_constant(self) -> None:
+    def test_a_builtin_var_is_a_static_item_but_never_folds(self) -> None:
         program = parse_program(
             "builtin var level: int\nprogram def main() -> unit = print level\n"
         )
@@ -250,7 +250,7 @@ class TestStaticScopePaths:
         folded = constants.fold_text(binding.value, scope_path=())
 
         assert isinstance(folded, FoldFailure)
-        assert "no constant of this module" in folded.message
+        assert "builtin var" in folded.message
 
 
 def test_a_decimal_constant_never_folds_to_scientific_notation() -> None:
