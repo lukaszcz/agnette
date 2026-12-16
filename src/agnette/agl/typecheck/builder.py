@@ -109,6 +109,7 @@ from agnette.agl.typecheck.builtin_contracts import (
     BUILTIN_RECORD_CONTRACTS,
     BuiltinTypeContract,
     contract_for_typedef,
+    expected_shape,
 )
 from agnette.agl.typecheck.env import (
     AglTypeError,
@@ -148,6 +149,13 @@ _DERIVED_BUILTIN_SHAPES: frozenset[str] = frozenset({"Optional"})
 def _mutable_field_names(fields: Sequence[Param]) -> frozenset[str]:
     """Return the names of the ``var`` fields among a declaration's *fields*."""
     return frozenset(field.name for field in fields if field.mutable)
+
+
+def _invalid_builtin(name: str, shape: str, span: SourceSpan) -> AglTypeError:
+    """The error for builtin type *name* declared otherwise than *shape* describes."""
+    return AglTypeError(
+        f"Builtin type '{name}' has an invalid definition; expected {shape}.", span=span
+    )
 
 
 def _bare_name(name: str) -> str:
@@ -698,9 +706,9 @@ class _TypeBuilder:
                 target = self._env.resolve_type_expr(alias.type_expr, span=alias.span)
                 if target == BUILTIN_ALIAS_TARGETS[_bare_name(alias.name)]:
                     continue
-            raise AglTypeError(
-                f"Builtin type '{alias.name}' has an invalid definition.",
-                span=alias.span,
+            target = BUILTIN_ALIAS_TARGETS[_bare_name(alias.name)]
+            raise _invalid_builtin(
+                alias.name, f"'builtin type {_bare_name(alias.name)} = {target!r}'", alias.span
             )
 
     def _register_name(
@@ -1149,6 +1157,8 @@ class _TypeBuilder:
         own frame.
         """
         bare_name = _bare_name(stmt.name)
+        expected = expected_contracts[bare_name]
+        invalid = _invalid_builtin(stmt.name, expected_shape(expected), stmt.span)
         if isinstance(stmt, EnumDef):
             referenced = any(isinstance(member, VariantRef) for member in stmt.members)
             if bare_name == "Optional":
@@ -1166,10 +1176,7 @@ class _TypeBuilder:
                     for member in stmt.members
                 )
                 if not shares_option or not default_is_inline:
-                    raise AglTypeError(
-                        f"Builtin type '{stmt.name}' has an invalid definition.",
-                        span=stmt.span,
-                    )
+                    raise invalid
             elif bare_name == "AgentSandbox":
                 sandbox = self._env.type_table.builtin_declaration("Sandbox")
                 actual_members = {member.name: member for member in typedef.members}
@@ -1184,22 +1191,12 @@ class _TypeBuilder:
                     if not (isinstance(member, VariantRef) and member.chain.member == "Sandbox")
                 )
                 if not shares_sandbox or not other_members_inline:
-                    raise AglTypeError(
-                        f"Builtin type '{stmt.name}' has an invalid definition.",
-                        span=stmt.span,
-                    )
+                    raise invalid
             elif referenced:
-                raise AglTypeError(
-                    f"Builtin type '{stmt.name}' has an invalid definition.",
-                    span=stmt.span,
-                )
-        expected = expected_contracts[bare_name]
+                raise invalid
         actual = contract_for_typedef(typedef, self._env.type_table, base_type=base_type)
         if actual != expected:
-            raise AglTypeError(
-                f"Builtin type '{stmt.name}' has an invalid definition.",
-                span=stmt.span,
-            )
+            raise invalid
 
     def _resolve_field_type(self, fd: Param, type_vars: frozenset[str] = frozenset()) -> Type:
         """Resolve a field's TypeExpr to a semantic Type.

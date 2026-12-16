@@ -82,6 +82,69 @@ class BuiltinTypeContract:
     opaque: bool
 
 
+_ZONE_ATTRIBUTES: Mapping[ParamZone, str] = {
+    ParamZone.POSITIONAL_ONLY: "@arg-pos ",
+    ParamZone.STANDARD: "",
+    ParamZone.NAMED_ONLY: "@arg-named ",
+}
+
+#: The members a builtin enum references rather than declares inline, as it spells them.
+_REFERENCED_MEMBERS: Mapping[str, Mapping[str, str]] = {
+    "Optional": {"Some": "Option::Some[T]", "None": "Option::None"},
+    "AgentSandbox": {"Sandbox": "std/sandbox::Sandbox"},
+}
+
+
+def _field_list(
+    fields: tuple[tuple[str, Type], ...],
+    mutable: frozenset[str],
+    zones: tuple[ParamZone, ...],
+) -> str:
+    """Spell *fields* as a parenthesized field list; empty for none."""
+    if not fields:
+        return ""
+    spelled = (
+        f"{_ZONE_ATTRIBUTES[zone]}{'var ' if name in mutable else ''}{name}: {field_type!r}"
+        for (name, field_type), zone in zip(fields, zones, strict=True)
+    )
+    return f"({', '.join(spelled)})"
+
+
+def expected_shape(contract: BuiltinTypeContract) -> str:
+    """Describe the declaration *contract* requires: one line of source and its defaults."""
+    head = contract.name + (f"[{', '.join(contract.type_params)}]" if contract.type_params else "")
+    defaulted = [
+        f"'{name}'"
+        for (name, _type), default in zip(contract.fields, contract.field_has_default, strict=True)
+        if default
+    ]
+    own = _field_list(contract.fields, contract.mutable_fields, contract.field_kinds)
+    if contract.kind == "enum":
+        referenced = _REFERENCED_MEMBERS.get(contract.name, {})
+        members = []
+        for member in contract.members:
+            if member.name in referenced:
+                members.append(referenced[member.name])
+                continue
+            members.append(
+                member.name + _field_list(member.fields, member.mutable_fields, member.field_kinds)
+            )
+            defaulted.extend(
+                f"'{name}' of '{member.name}'"
+                for (name, _type), default in zip(
+                    member.fields, member.field_has_default, strict=True
+                )
+                if default
+            )
+        source = f"builtin enum {head} = {' | '.join(members)}"
+    elif contract.kind == "exception":
+        base = "" if contract.base is None else f" extends {contract.base!r}"
+        source = f"builtin exception {head}{base}{own}"
+    else:
+        source = f"{'@opaque ' if contract.opaque else ''}builtin record {head}{own}"
+    return f"'{source}'" + (f" with a default for {', '.join(defaulted)}" if defaulted else "")
+
+
 def contract_for_typedef(
     typedef: TypeDef,
     table: TypeTable,

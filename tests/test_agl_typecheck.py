@@ -1635,7 +1635,9 @@ class TestScopedBuiltinTypes:
             default_stdlib=False,
         )
 
-        assert "Agent" in err.to_diagnostic().message
+        message = err.to_diagnostic().message
+        assert "AgentCommand(command: text)" in message
+        assert "'model' of 'AgentClaude'" in message
 
     def test_builtin_enum_rejects_an_inline_member_with_the_wrong_field_zone(self) -> None:
         """Field types and names may match the canonical member shape while a
@@ -1740,7 +1742,7 @@ class TestScopedBuiltinTypes:
         err = reject_type(
             "scope A\n  builtin\n  record ExecResult\n    x: int\nend A\n\n()", default_stdlib=False
         )
-        assert "ExecResult" in err.to_diagnostic().message
+        assert "'builtin record ExecResult(stdout: text," in err.to_diagnostic().message
 
     def test_root_generic_builtin_record_is_rejected_too(self) -> None:
         """Regression: at the root, a generic ``builtin record`` was
@@ -1782,6 +1784,24 @@ class TestScopedBuiltinTypes:
             "scope A\n  builtin\n  record RangeError\n    x: int\nend A\n\n()", default_stdlib=False
         )
         assert "RangeError" in err.to_diagnostic().message
+
+    @pytest.mark.parametrize(
+        ("source", "shape"),
+        [
+            ("builtin record Session\n  id: text\n\n()", "'@opaque builtin record Session("),
+            (
+                "builtin enum Optional[T] = Some(value: T) | None | Default\n\n()",
+                "Option::Some[T] | Option::None | Default'",
+            ),
+            ("builtin exception Abort\n  x: int\n\n()", "'builtin exception Abort extends"),
+            ("builtin type path = int\n\n()", "'builtin type path = text'"),
+        ],
+    )
+    def test_builtin_shape_check_states_the_expected_declaration(
+        self, source: str, shape: str
+    ) -> None:
+        err = reject_type(source, default_stdlib=False)
+        assert shape in err.to_diagnostic().message
 
     def test_builtin_shape_check_reports_a_proper_diagnostic_at_the_root_too(self) -> None:
         err = reject_type("builtin\nrecord RangeError\n  x: int\n\n()", default_stdlib=False)
