@@ -148,10 +148,11 @@ def raise_key_error(exc_cls: AglExceptionClass, message: str, key: object) -> No
     """Raise the key-carrying AgL exception *exc_cls* (``KeyError``, ``DuplicateKeyError``).
 
     The exception's ``key`` field is the host *key* rendered in AgL value syntax
-    (text quoted), exactly as a missing-key index failure renders it.
+    (text quoted), exactly as a missing-key index failure renders it; the message
+    ends with it, as ``<message>: <key>``.
     """
     rendered = render_key_value_syntax(decode_boundary_value(key), current_descriptors())
-    raise AglException(exc_cls(message=message, key=rendered))
+    raise AglException(exc_cls(message=f"{message}: {rendered}", key=rendered))
 
 
 def raise_parse_error(exc_cls: AglExceptionClass, raw: str, message: str) -> NoReturn:
