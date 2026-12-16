@@ -1407,6 +1407,8 @@ finalizing the entry's trace. SIGTERM and SIGHUP end it with `128+N` after the s
 |------|---------|
 | `0` | The session ended normally (`:quit`/`:exit` or Ctrl-D) |
 | `1` | Pre-loop setup failure, reported before the prompt appears: an unknown or malformed option; an invalid engine setting from the CLI or `[exec]` (such as a blank or unreadable `agent`/`sandbox`, a negative `parse-error-retries`, or a non-bool `strict-json`, `trace`, or `debug`); another invalid `[exec]` value; an invalid `[agent]` section or `[warnings]` table; an unwritable `--trace-file`; or a standard library or package selection that cannot be resolved or loaded |
+| `0`–`255` | Requested by `std/os::exit(code)` in an entry |
+| `128+N` | Terminated by signal `N` (SIGTERM → `143`, SIGHUP → `129`), after the session's cleanup |
 
 **`agent` and `sandbox`.** `--agent`/`[exec] agent` and `--sandbox`/`[exec] sandbox` are decoded
 before the loop, before the session is even built: a blank value, or text that fails to read or

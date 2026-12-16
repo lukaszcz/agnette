@@ -415,6 +415,7 @@ An active package's commands run as `agm COMMAND ...` (longest matching path win
   `--std.config.NAME` always addresses the setting.
 - There is no `--warning` flag: warning levels come from the
   [`[warnings]`](config.md#warnings) config table only.
+- Exit codes are [`agm exec`'s](agl.md#exit-codes); the command's `--help` does not list them.
 
 ### Command config tables
 

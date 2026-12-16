@@ -270,6 +270,12 @@ _HELP_TEXTS: dict[str, str] = {
     """),
 }
 
+# Exit-code rows shared by the commands that run AgL code.
+_TERMINATION_EXIT_CODE_ROWS = """\
+  128+N  Terminated by signal N (SIGTERM: 143, SIGHUP: 129), after cleanup.
+  0-255  The code passed to std/os::exit.
+"""
+
 # Help for commands that take the shared execution options: the text before and after
 # their ``Execution options`` section.
 _EXECUTION_HELP_TEXTS: dict[str, tuple[str, str]] = {
@@ -314,11 +320,13 @@ _EXECUTION_HELP_TEXTS: dict[str, tuple[str, str]] = {
             an uncaught error, or std/os::exit terminate them (detached ones excepted).
 
             Exit codes:
-              0  Success.
-              1  Failure before execution: unreadable source, static error, or
-                 invalid config or arguments, or a denied warning.
-              2  Uncaught AgL exception.
-        """),
+              0      Success.
+              1      Failure before execution: unreadable source, static error,
+                     invalid config or arguments, or a denied warning.
+              2      Uncaught AgL exception.
+              130    Interrupted by Ctrl-C.
+            """)
+        + _TERMINATION_EXIT_CODE_ROWS,
     ),
     "repl": (
         textwrap.dedent("""\
@@ -346,10 +354,11 @@ _EXECUTION_HELP_TEXTS: dict[str, tuple[str, str]] = {
             terminates the entry's; exit and :reset terminate all (detached ones excepted).
 
             Exit codes:
-              0  Normal exit.
-              1  Setup failure before the prompt: invalid [exec] or [warnings]
-                 config, invalid option, or an unwritable --trace-file.
-        """),
+              0      Normal exit.
+              1      Setup failure before the prompt: invalid [exec] or [warnings]
+                     config, invalid option, or an unwritable --trace-file.
+            """)
+        + _TERMINATION_EXIT_CODE_ROWS,
     ),
 }
 
