@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agnette.core import fs
-from agnette.core.path import is_portable_relative_path
+from agnette.core.path import display_path, is_portable_relative_path
 from agnette.packages.errors import error_detail
 
 RECORD_NAME = "RECORD"
@@ -220,7 +220,9 @@ def _package_tree(root: Path) -> tuple[Path, ...]:
     """
 
     def wrap(_path: Path, exc: OSError) -> RecordError:
-        return RecordError(f"cannot inspect package tree {root}: {error_detail(exc, at=root)}")
+        return RecordError(
+            f"cannot inspect package tree {display_path(root)}: {error_detail(exc, at=root)}"
+        )
 
     def accept(child: Path, mode: int) -> None:
         if stat.S_ISLNK(mode):
