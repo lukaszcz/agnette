@@ -535,7 +535,7 @@ def find_first_git_repo(parent_dir: Path, *, main_only: bool = False) -> Path:
     if repo_root is not None:
         return repo_root
     print(
-        f"error: {parent_dir} must contain at least one checked out branch",
+        f"error: {display_path(parent_dir)} must contain at least one checked out branch",
         file=sys.stderr,
     )
     raise SystemExit(1)

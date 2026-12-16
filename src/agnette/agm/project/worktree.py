@@ -17,7 +17,6 @@ from agnette.agm.project.layout import (
 )
 from agnette.core import dry_run
 from agnette.core.path import display_path
-from agnette.core.process import require_success
 
 
 def sync_remote_tracking_branches(repo_dir: Path, *, env: dict[str, str] | None = None) -> None:
@@ -114,7 +113,7 @@ def ensure_worktree(
             and worktree.path.resolve(strict=False) == resolved_dirname
         ):
             if not existing_ok:
-                print(f"error: worktree already exists for branch '{branch_name}'")
+                print(f"error: worktree already exists for branch '{branch_name}'", file=sys.stderr)
                 raise SystemExit(1)
             return dirname
 
@@ -169,9 +168,11 @@ def remove_worktree(
             worktree_path = worktree.path
             break
     if worktree_path is None:
-        print(f"Error: No worktree found for branch '{branch}'")
-        print("Available worktrees:")
-        require_success(["git", "-C", str(repo_dir), "worktree", "list"], env=env)
+        branches = ", ".join(wt.branch for wt in worktrees if wt.branch is not None)
+        print(
+            f"error: no worktree for branch '{branch}'; branches with worktrees: {branches}",
+            file=sys.stderr,
+        )
         raise SystemExit(1)
 
     remove_worktree_at(

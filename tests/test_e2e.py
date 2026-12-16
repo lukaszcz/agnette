@@ -2027,8 +2027,9 @@ class TestRmWt:
             check=False,
         )
         assert result.returncode != 0
-        output = (result.stdout + result.stderr).lower()
-        assert "no-such-branch" in output
+        assert result.stdout == ""
+        assert result.stderr.startswith("error: ")
+        assert "no-such-branch" in result.stderr
 
     def test_from_project_root_with_repo_subdir(self, tmp_path: Path, env: dict[str, str]) -> None:
         """agm wt rm should find repo/ when run from the project root."""
