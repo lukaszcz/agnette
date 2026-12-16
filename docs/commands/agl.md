@@ -1014,6 +1014,9 @@ cleanup. Detached processes are left alone. See
 - **Errors.** Error diagnostics (static errors, including non-exhaustive or redundant `case`
   arms, host configuration errors, program-argument failures) and uncaught AgL exceptions go to
   stderr and set the exit code.
+- **Uncaught exceptions.** Reported as `AgL exception: Type(field = value, ...): message: at
+  path:line:col`. A standard-library exception with a message omits its fields, which the
+  message already words.
 - **Agent failures.** Agent transport failures include the captured stderr tail in the exception
   message, even when agent output echo and tracing are disabled.
 - **Warnings.** Advisory warnings go to stderr as `path:line:col: warning: message [NAME]`,

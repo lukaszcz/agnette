@@ -33,6 +33,7 @@ from agnette.agl.ir.nodes import UseDefault
 from agnette.agl.ir.static_keys import FunctionParamKey
 from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.runtime.agents import AgentFn
+from agnette.agl.runtime.convert import json_excerpt
 from agnette.agl.runtime.engine_config import EngineSettings, engine_setting_params
 from agnette.agl.runtime.types import (
     HostEnvironment,
@@ -44,6 +45,7 @@ from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.warning_policy import WarningOutcome, WarningPolicy, apply_program_policy
 from agnette.core.cleanup import notes_of
 from agnette.util.graph import reachable_nodes
+from agnette.util.text import quoted_excerpt
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -367,6 +369,7 @@ class RunError:
     same case.
     ``notes`` are cleanup-failure notes attached to the raise (e.g. a companion
     state closer failing while this exception was already propagating).
+    ``standard`` marks a standard-library exception, whose message words its fields.
     """
 
     type_name: str
@@ -375,19 +378,31 @@ class RunError:
     line: int | None = None
     col: int | None = None
     notes: tuple[str, ...] = ()
+    standard: bool = False
 
     def to_message(self) -> str:
-        """Render the ``AgL exception: ...`` report, then each note on its own line.
+        """Render the ``AgL exception: Type[(fields)][: message][: at loc]`` report, then notes.
 
-        The location, when known, is rendered the same ``path:line:col`` way
-        static diagnostics are (:func:`format_diagnostic_location`) when its
-        source file is known, falling back to the bare ``at line N[, col C]``
-        form otherwise.
+        Fields other than ``message`` are shown on one line unless the exception is
+        standard and has a message. The location, when known, is rendered the same
+        ``path:line:col`` way static diagnostics are (:func:`format_diagnostic_location`)
+        when its source file is known, falling back to the bare ``at line N[, col C]``
+        form otherwise; with no message it follows the type, unseparated.
         """
-        parts: list[str] = [f"AgL exception: {self.type_name}"]
         message = self.fields.get("message")
-        if isinstance(message, str) and message:
-            parts.append(message)
+        if not isinstance(message, str):
+            message = ""
+        head = f"AgL exception: {self.type_name}"
+        if not (self.standard and message):
+            shown = [
+                f"{name} = {_field_excerpt(value)}"
+                for name, value in self.fields.items()
+                if name != "message"
+            ]
+            if shown:
+                head += f"({', '.join(shown)})"
+        if message:
+            head += f": {message}"
         if self.line is not None:
             if self.source is not None:
                 location = format_diagnostic_location(
@@ -395,12 +410,17 @@ class RunError:
                         message="", line=self.line, column=self.col, source_label=self.source
                     )
                 )
-                parts.append(f"at {location}")
             elif self.col is not None:
-                parts.append(f"at line {self.line}, col {self.col}")
+                location = f"line {self.line}, col {self.col}"
             else:
-                parts.append(f"at line {self.line}")
-        return "\n".join([": ".join(parts), *self.notes])
+                location = f"line {self.line}"
+            head += f"{':' if message else ''} at {location}"
+        return "\n".join([head, *self.notes])
+
+
+def _field_excerpt(value: object) -> str:
+    """Render one JSON-shaped exception field on one bounded line."""
+    return quoted_excerpt(value) if isinstance(value, str) else json_excerpt(value)
 
 
 @dataclass(slots=True)
@@ -2322,11 +2342,13 @@ def exception_value_to_run_error(
         line = span.start_line
         col = span.start_col
         source = _location_source_name(span, sources)
+    descriptor = nominals[exc.nominal]
     return RunError(
-        type_name=nominals[exc.nominal].display_name,
+        type_name=descriptor.display_name,
         fields=fields,
         source=source,
         line=line,
         col=col,
         notes=notes,
+        standard=descriptor.module_id.owns_standard_builtins,
     )

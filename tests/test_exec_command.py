@@ -5023,6 +5023,43 @@ class TestProgramOptionCollisionLocation:
         assert capsys.readouterr().err.startswith(f"{agl_file}:2:")
 
 
+class TestUncaughtExceptionReport:
+    """An uncaught exception's report shows a user exception's fields."""
+
+    def test_the_fields_of_a_user_exception_are_shown(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(
+            agl_file,
+            "exception AppError extends Exception\n"
+            "  code: int\n"
+            "\n"
+            'program def main() -> unit = raise AppError(3, message = "")\n',
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(_exec_args_no_trace(agl_file))
+
+        err = capsys.readouterr().err
+        assert exc_info.value.code == 2
+        assert "code = 3" in err
+        assert ": at" not in err
+
+    def test_a_standard_exception_is_reported_by_its_message(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, "program def main() -> unit = print [1][5]\n")
+
+        with pytest.raises(SystemExit):
+            exec_command.run(_exec_args_no_trace(agl_file))
+
+        err = capsys.readouterr().err
+        assert "IndexError" in err
+        assert "index =" not in err
+
+
 class TestUndispatchableAgentOrigin:
     """An ``agent`` whose command cannot be split is rejected naming where it was set."""
 

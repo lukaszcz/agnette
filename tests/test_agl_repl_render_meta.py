@@ -345,7 +345,7 @@ class TestRenderEntryResult:
             error=RunError(type_name="MyError", fields={}, line=4, col=None),
         )
         rendered = render_mod.render_entry_result(result, echo=True)
-        assert rendered == "AgL exception: MyError: at line 4"
+        assert rendered == "AgL exception: MyError at line 4"
 
     def test_runtime_error_no_location(self) -> None:
         result = _result(
