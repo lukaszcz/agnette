@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -385,6 +386,14 @@ def session_exists(
         env=env,
     )
     return returncode == 0
+
+
+def session_running(session_name: str, *, env: dict[str, str], cwd: Path | None = None) -> bool:
+    """:func:`session_exists`, answering no when tmux is not installed."""
+
+    if shutil.which("tmux", path=env.get("PATH")) is None:
+        return False
+    return session_exists(session_name, env=env, cwd=cwd)
 
 
 def require_session_absent(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -149,6 +150,28 @@ class TestCloseSession:
         assert not worktree_dir.exists()
         assert not _branch_exists(repo_dir, "feature", env)
         assert "kill-session" not in tmux_log.read_text(encoding="utf-8")
+        assert "error" not in capsys.readouterr().err
+
+    def test_closes_a_workspace_without_tmux_installed(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Regression: the close succeeded, then failed as tmux was not installed."""
+        project_dir, repo_dir, worktree_dir = _make_git_close_project(tmp_path, env)
+        git_only = tmp_path / "git-only"
+        git_only.mkdir()
+        git = shutil.which("git", path=env["PATH"])
+        assert git is not None
+        (git_only / "git").symlink_to(git)
+        monkeypatch.setenv("PATH", str(git_only))
+
+        close_workspace(branch="feature", cwd=project_dir)
+
+        assert not worktree_dir.exists()
+        assert not _branch_exists(repo_dir, "feature", env)
         assert "error" not in capsys.readouterr().err
 
     def test_closes_sanitized_tmux_session_for_dotted_branch(

@@ -19,7 +19,7 @@ from agnette.agm.project.layout import (
 from agnette.agm.project.workspace_env import load_workspace_env
 from agnette.agm.project.workspace_shell import remove_workspace_shell
 from agnette.agm.project.worktree import remove_worktree_at
-from agnette.agm.tmux.session import close_tmux_session, session_exists
+from agnette.agm.tmux.session import close_tmux_session, session_running
 from agnette.core import dry_run, fs
 from agnette.core.path import display_path
 
@@ -101,7 +101,7 @@ def close_workspace(
         _remove_workspace_config(proj_dir=proj_dir, branch=branch, env=env)
     session_name = branch_session_name(proj_dir, branch)
     # A workspace need not have a running session; a dry run plans without consulting tmux.
-    if dry_run.enabled() or session_exists(session_name, cwd=repo_dir, env=env):
+    if dry_run.enabled() or session_running(session_name, cwd=repo_dir, env=env):
         close_tmux_session(session_name=session_name, cwd=repo_dir, env=env)
     remove_workspace_shell(session_name)
 
