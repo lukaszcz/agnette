@@ -535,6 +535,54 @@ class TestPackageEntryConfigRoute:
         assert capsys.readouterr().out == "bare\n"
 
 
+def _two_kinds_of_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, source: str, config: str
+) -> Path:
+    """Write *source* as the ``tools/main`` package module or a loose ``main.agl``.
+
+    *config* is the config file, ``{module}`` standing for the file's table prefix.
+    """
+    home = tmp_path / "home"
+    if kind == "package":
+        entry = write_installed_package(home, "tools", source=source)
+        module = "tools.main"
+    else:
+        (home / ".agm").mkdir(parents=True)
+        entry = tmp_path / "main.agl"
+        entry.write_text(source, encoding="utf-8")
+        module = "main"
+    (home / ".agm" / "config.toml").write_text(config.format(module=module))
+    monkeypatch.setattr(
+        exec_engine,
+        "current_config_context",
+        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
+    )
+    return entry
+
+
+@pytest.mark.parametrize("kind", ["package", "loose"])
+def test_a_key_in_the_scope_table_enclosing_a_program_is_reported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+) -> None:
+    entry = _two_kinds_of_entry(
+        tmp_path,
+        monkeypatch,
+        kind,
+        "scope s\n\n  program def p(level: int = 0) -> unit = print level\nend s\n",
+        "[{module}.s]\nstray = 1\n\n[{module}.s.p]\nlevel = 7\n",
+    )
+
+    exec_engine.run(ExecArgs(file=str(entry)))
+
+    captured = capsys.readouterr()
+    assert captured.out == "7\n"
+    assert "'stray'" in captured.err
+    assert "'level'" not in captured.err
+
+
 class TestSiblingProgramTable:
     """Another program's table is validated as that program reads it, whichever one runs."""
 
@@ -551,25 +599,6 @@ class TestSiblingProgramTable:
         "depth = 2\nstray = 1\n"
     )
 
-    def _entry(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> Path:
-        """Write the two-program file as a package module or a loose file, and configure it."""
-        home = tmp_path / "home"
-        if kind == "package":
-            entry = write_installed_package(home, "tools", source=self._SOURCE)
-            table = "[tools.main.other]"
-        else:
-            (home / ".agm").mkdir(parents=True)
-            entry = tmp_path / "main.agl"
-            entry.write_text(self._SOURCE, encoding="utf-8")
-            table = "[main.other]"
-        (home / ".agm" / "config.toml").write_text(f"{table}\n{self._KEYS}")
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-        return entry
-
     @pytest.mark.parametrize("kind", ["package", "loose"])
     def test_its_keys_warn_alike_for_the_sibling_and_for_the_program_itself(
         self,
@@ -578,7 +607,9 @@ class TestSiblingProgramTable:
         capsys: pytest.CaptureFixture[str],
         kind: str,
     ) -> None:
-        entry = self._entry(tmp_path, monkeypatch, kind)
+        entry = _two_kinds_of_entry(
+            tmp_path, monkeypatch, kind, self._SOURCE, f"[{{module}}.other]\n{self._KEYS}"
+        )
 
         exec_engine.run(ExecArgs(file=str(entry), program="other"))
         own = capsys.readouterr()

@@ -512,10 +512,18 @@ The routes have these special cases:
   override) draws no warning, and any other key draws the warning it draws
   when that program is selected. Only the program's `@param` parameters take
   a value from it.
+- **Enclosing tables.** Every table between a module's table and a
+  declaration's table is the table of the scope at that depth, or of a
+  method's receiver type: `[A.logging.debug]` encloses
+  `[A.logging.debug.flush]`, and `[review.Agent]` encloses
+  `[review.Agent.review]`. Such a table sets the `@param` bindings of its
+  scope and nothing else: any other key set there draws a warning and has no
+  effect, whether or not the scope declares a parameter.
 - **Anonymous entries.** An entry module no package owns (a loose file or `-c`
   source) has no declaration route; a loose file's own parameters are
   configured through its program route. The table named for the file alone
-  (`[tool]` for `tool.agl`) is no route of it: a key set there, other than the
+  (`[tool]` for `tool.agl`) and the tables of its scopes (`[tool.debug]`) are
+  no routes of it: a key set there, other than a nested scope's table or the
   table of one of the file's programs, draws a warning and has no effect,
   unless an imported module routed to the same table declares it.
 - **Unreached parameters.** A configured key naming a parameter that a module

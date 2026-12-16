@@ -853,9 +853,14 @@ The qualified table of another program the run loads (a sibling in the same file
 an imported module) is checked as that program's own: each key draws the warning it would draw
 with that program selected, so settings meant for it are not reported.
 
-A key set in a loose entry file's stem table (`[prog] own = 11` for `prog.agl`) is reported and
-ignored likewise, since that table is no route of the file: only a table of one of the file's
-programs, or a key an imported module routed to that table declares, is read there.
+A key in a table that encloses a declaration's table is reported and ignored likewise unless it
+names a `@param` binding of that scope: a scope's table (`[A.logging.debug]`, enclosing
+`[A.logging.debug.flush]`) or a method receiver's (`[review.Agent]`).
+
+A key set in a loose entry file's stem table (`[prog] own = 11` for `prog.agl`) or in the table of
+one of its scopes (`[prog.debug]`) is reported and ignored too, since those tables are no routes
+of the file: only a table of one of the file's programs, or a key an imported module routed to
+that table declares, is read there.
 
 Two kinds of key are exempt from this warning, since either may be another command's default
 rather than this one's typo:

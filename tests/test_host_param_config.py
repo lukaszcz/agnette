@@ -99,11 +99,12 @@ def _program(
     name: str = "run",
     closure: tuple[ModuleId, ...] = (),
     parameters: tuple[ProgramParamInfo, ...] = (),
+    scope_path: tuple[str, ...] = (),
 ) -> ProgramDeclInfo:
     module_id = ModuleId.from_path(module) if isinstance(module, str) else module
     return ProgramDeclInfo(
         module=module_id,
-        scope_path=(),
+        scope_path=scope_path,
         name=name,
         node_id=1,
         span=_SPAN,
@@ -734,6 +735,90 @@ def test_a_loose_entry_named_after_a_config_section_leaves_that_section_alone(
     _loose_entry_tiers(_config({"run": {"memory": "1G"}}), stem="run")
 
     assert capsys.readouterr().err == ""
+
+
+class TestTablesEnclosingADeclaration:
+    """A table between a module's root table and a declaration's is read: its keys set or warn."""
+
+    def test_a_loose_entrys_scope_table_holding_its_program(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        program = _program(module=ENTRY_ID, scope_path=("s",))
+
+        resolve_param_values(
+            _config({"tool": {"s": {"stray": 1, "run": {"timeout": "5s"}}}}),
+            program,
+            {},
+            entry_segments=("tool",),
+            command_paths=(),
+            surface=_surface(program, ()),
+            declared_params=(),
+        )
+
+        _assert_warned(capsys, ("stray", "tool.s"))
+
+    def test_a_scope_table_holding_only_another_program(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        other = _program(name="other", scope_path=("s",))
+        program = _program()
+
+        resolve_param_values(
+            _config({"app": {"main": {"s": {"stray": 1, "other": {"timeout": "5s"}}}}}),
+            program,
+            {},
+            entry_segments=("app", "main"),
+            command_paths=(),
+            surface=_surface(program, ()),
+            declared_params=(),
+            declared_programs=(_declared(other),),
+        )
+
+        _assert_warned(capsys, ("stray", "app.main.s"))
+
+    def test_nested_scope_tables_holding_only_a_function(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        steps = _function_binding("app/lib", "f", "steps", IntType(), scope_path=("s", "t"))
+        program = _program(closure=(ModuleId.from_path("app/main"), steps.module))
+
+        tiers = _resolve_tiers(
+            _config({"lib": {"s": {"outer": 1, "t": {"inner": 2, "f": {"steps": 3}}}}}),
+            program,
+            (steps,),
+        )
+
+        assert tiers.lower == {steps.key: 3}
+        _assert_warned(capsys, ("outer", "lib.s"), ("inner", "lib.s.t"))
+
+    def test_a_methods_receiver_table(self, capsys: pytest.CaptureFixture[str]) -> None:
+        steps = _function_binding("devel/review", "review", "steps", scope_path=("Agent",))
+        program = _program(closure=(ModuleId.from_path("app/main"), steps.module))
+
+        tiers = _resolve_tiers(
+            _config({"review": {"Agent": {"stray": 1, "review": {"steps": True}}}}),
+            program,
+            (steps,),
+        )
+
+        assert tiers.lower == {steps.key: True}
+        _assert_warned(capsys, ("stray", "review.Agent"))
+
+    def test_a_scopes_own_parameter_is_still_set_there(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        trace = _binding("app/lib", "trace", scope_path=("s",))
+        steps = _function_binding("app/lib", "f", "steps", IntType(), scope_path=("s",))
+        program = _program(closure=(ModuleId.from_path("app/main"), trace.module))
+
+        tiers = _resolve_tiers(
+            _config({"lib": {"s": {"trace": True, "stray": 1, "f": {"steps": 3}}}}),
+            program,
+            (trace, steps),
+        )
+
+        assert tiers.lower == {trace.key: True, steps.key: 3}
+        _assert_warned(capsys, ("stray", "lib.s"))
 
 
 @pytest.mark.parametrize("stem", ["dv", "tool"], ids=["stem-table", "module-table"])

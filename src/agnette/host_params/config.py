@@ -159,7 +159,7 @@ _POSITIONAL_ONLY = (
     "names a positional-only program argument, which can only be supplied positionally"
 )
 _LOOSE_ENTRY = (
-    "sets nothing (a loose entry file has no module table: "
+    "sets nothing (a loose entry file has no module or scope table: "
     "its parameters are set in its program tables)"
 )
 
@@ -183,7 +183,7 @@ def _report_undeclared_config_keys(
     routes: Mapping[ConfigRoute, frozenset[str]],
     command_tables: frozenset[Table],
     other_command_paths: frozenset[Table],
-    loose_entry: ConfigRoute | None = None,
+    loose_entry: Collection[ConfigRoute] = (),
 ) -> None:
     """Warn for each leaf *source* sets in the exact tables of *routes* that no claim consumes.
 
@@ -193,8 +193,8 @@ def _report_undeclared_config_keys(
     program's) inherits from may hold defaults for that command, whichever route
     reads it: a command's, a module's or a loose entry's stem table. Claims
     of any route reading a table consume its leaves, so overlapping routes warn
-    once, each key for the first route reading it. *loose_entry* is the route among
-    them standing for a loose entry file's module table, which sets nothing.
+    once, each key for the first route reading it. *loose_entry* are the routes among
+    them standing for a loose entry file's module and scope tables, which set nothing.
     """
     reported: set[tuple[Table, str]] = set()
     for route, positional_only in routes.items():
@@ -207,7 +207,7 @@ def _report_undeclared_config_keys(
             if (table, leaf) in reported or index.consumed(source, table, leaf):
                 continue
             reported.add((table, leaf))
-            if route == loose_entry:
+            if route in loose_entry:
                 reason = _LOOSE_ENTRY
             else:
                 reason = _POSITIONAL_ONLY if leaf in positional_only else _UNDECLARED
@@ -291,7 +291,8 @@ def resolve_param_values(
     at *manifest_anchor*, the package root.
 
     Configured leaves on those routes that no host input consumes are reported
-    as warnings here, where the routes are known. *package_command_paths* is
+    as warnings here, where the routes are known; so are the leaves of every table
+    between a module's root table and one of those routes. *package_command_paths* is
     every command path the owning package registers (aliases expanded), used
     to exempt a command's own table from that warning when one of its leaves
     is really an inherited default for a registered descendant command.
@@ -342,14 +343,13 @@ def resolve_param_values(
         positional_only,
         with_manifest=bool(package_config),
     )
+    enclosing = claims.read_enclosing()
+    # An entry file no package owns has no module route: its enclosing tables set nothing.
     loose_entry = (
-        ConfigRoute(program_route.module_segments)
-        if program_route is not None and program.module.is_entry
-        else None
+        frozenset(route for route in enclosing if route.module_segments == entry_segments)
+        if program.module.is_entry
+        else frozenset()
     )
-    if loose_entry is not None:
-        # Read last, so a key of a module route sharing the table is that route's to report.
-        claims.read(loose_entry)
     nested_routes = known_route_tables(claims.routes, (*package_command_paths, *command_paths))
     files = ConfigSource.from_config(config, nested_routes)
     claims.index.reject_ambiguities(files)
@@ -516,6 +516,22 @@ class _Claims:
     def read(self, route: ConfigRoute, positional_only: frozenset[str] = frozenset()) -> None:
         """Record *route* as read, with the *positional_only* argument names it reports."""
         self.routes[route] = self.routes.get(route, frozenset()) | positional_only
+
+    def read_enclosing(self) -> tuple[ConfigRoute, ...]:
+        """Read the route of each scope or receiver type enclosing a read route, up to its module.
+
+        A table between a module's root table and a declaration's is such a route, read
+        though nothing may declare there, so its keys warn. Returns the routes newly read:
+        read last, so a key of another route sharing a table is that route's to report.
+        """
+        enclosing: list[ConfigRoute] = []
+        for route in tuple(self.routes):
+            for depth in range(len(route.scope_path)):
+                outer = ConfigRoute(route.module_segments, route.scope_path[:depth])
+                if outer not in self.routes:
+                    self.read(outer)
+                    enclosing.append(outer)
+        return tuple(enclosing)
 
     def route(
         self,
