@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 3, "message_contains": ["allow", "no-such-warning", "unknown warning"]}}
+{"diagnostic": {"line": 3, "message_contains": ["allow", "no-such-warning", "unknown warning", "unquoted-exec-hole"]}}

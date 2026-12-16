@@ -91,6 +91,7 @@ from agnette.agl.syntax.nodes import (
     TypeAlias,
     VarDecl,
     VariantDef,
+    VarRef,
     static_binding_name,
     static_binding_node_id,
     static_instance_items,
@@ -100,6 +101,7 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.zones import ParamZone
+from agnette.util.text import one_of
 
 __all__ = [
     "module_allow_regions",
@@ -949,8 +951,10 @@ def _check_list_elements(attribute: Attribute, spec: AttributeSpec, texts: tuple
             )
         seen.add(text)
         if spec.known is not None and text not in spec.known:
+            expected = one_of(f"'{name}'" for name in sorted(spec.known))
             raise AglScopeError(
-                f"Attribute '{attribute.spelling}' names unknown {spec.element} {text!r}.",
+                f"Attribute '{attribute.spelling}' names unknown {spec.element} '{text}'; "
+                f"expected {expected}.",
                 span=argument.span,
             )
         if spec.admitted is not None and text not in spec.admitted:
@@ -966,13 +970,24 @@ def _fold_text(
     argument: Expr,
     constants: ModuleConstants,
     scope_path: tuple[str, ...],
+    *,
+    names_text: bool = False,
 ) -> str:
-    """Fold one attribute argument to its constant text, or reject it."""
+    """Fold one attribute argument to its constant text, or reject it.
+
+    *names_text* marks an argument that spells a name as text, so an unqualified
+    bare name that folds to nothing is shown as the text literal it likely meant.
+    """
     folded = constants.fold_text(argument, scope_path=scope_path)
     if isinstance(folded, FoldFailure):
+        hint = (
+            f" Write the name as text: '\"{argument.name}\"'."
+            if names_text and isinstance(argument, VarRef) and argument.qualifier is None
+            else ""
+        )
         raise AglScopeError(
             f"Attribute '{attribute.spelling}' requires a constant text argument: "
-            f"{folded.message}.",
+            f"{folded.message}.{hint}",
             span=folded.span,
         )
     return folded
@@ -1022,7 +1037,10 @@ def _check_arguments(
                 f"Attribute '{attribute.spelling}' takes at least one text argument.",
                 span=attribute.span,
             )
-        texts = tuple(_fold_text(attribute, arg, constants, scope_path) for arg in attribute.args)
+        texts = tuple(
+            _fold_text(attribute, arg, constants, scope_path, names_text=spec.known is not None)
+            for arg in attribute.args
+        )
         _check_list_elements(attribute, spec, texts)
         return texts
     if len(attribute.args) != 1:
