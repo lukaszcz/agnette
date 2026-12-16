@@ -3686,11 +3686,19 @@ class _Resolver(ModuleSources):
         if (
             found is None or (isinstance(found, QualifiedTarget) and found.constructor is not None)
         ) and isinstance(self._bare_lookup(obj.name, LookupKind.TYPE, obj.span), QualifiedTarget):
-            raise AglScopeError(
-                f"'{obj.name}' is a type name, not a value; use '::' for "
-                f"constructor qualification (for example, '{obj.name}::{expr.field}').",
-                span=obj.span,
+            member = QualifierChain(
+                None,
+                (QualifierSegment(obj.name, None, obj.span, obj.node_id),),
+                expr.field,
+                expr.span,
+                obj.node_id,
             )
+            selects = isinstance(
+                self._qualified_lookup(member, expr.field, LookupKind.VALUE, expr.span),
+                QualifiedTarget,
+            )
+            repair = f"; its member is written '{obj.name}::{expr.field}'" if selects else ""
+            raise AglScopeError(f"'{obj.name}' is a type name, not a value{repair}.", span=obj.span)
         self._record_bare_value(obj, found, is_call_target=False)
 
     def _resolve_template(self, node: Template) -> None:

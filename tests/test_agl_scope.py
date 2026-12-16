@@ -3512,13 +3512,20 @@ class TestConstructorBindings:
         ref = r.constructor_refs[last.node_id]
         assert (ref.owner_path, ref.owner_name) == (("Option",), "none")
 
-    def test_dot_access_with_type_name_is_rejected(self) -> None:
-        err = reject_scope("record Box\n  value: int\nBox.value\n")
-        line, message = diag(err)
+    @pytest.mark.parametrize(
+        ("source", "repair"),
+        [
+            pytest.param("record Box\n  value: int\nBox.value\n", None, id="field"),
+            pytest.param("enum Box\n  | value\nBox.value\n", "Box::value", id="member"),
+        ],
+    )
+    def test_dot_access_with_type_name_is_rejected(self, source: str, repair: str | None) -> None:
+        """Only a member the type has is offered as the '::' repair; a field is none."""
+        line, message = diag(reject_scope(source))
         names = quoted_names(message)
         assert names[0] == "Box", "the offending object is named first"
         assert "type name" in message.lower()
-        assert "::" in message, "the repair names the qualification operator"
+        assert names[1:] == ([] if repair is None else [repair])
         assert line == 3
 
     # --- Collision rules (non-constructor vs constructor) ---
