@@ -2526,6 +2526,24 @@ class TestTypedCalls:
         assert not isinstance(call.args[0], VarRef)
         assert call == first(parse(f"f({argument})"))
 
+    @pytest.mark.parametrize("argument", ["a.b[0].c(1)", "g::[int].x::{d}(1).y", "a"])
+    def test_juxt_argument_nodes_span_what_the_parenthesized_ones_do(self, argument: str) -> None:
+        """Each node of the chain ends at its own suffix, not at the argument's end."""
+
+        def spans(source: str) -> list[tuple[str, int, int]]:
+            call = first(parse(source))
+            assert isinstance(call, Call)
+            found: list[tuple[str, int, int]] = []
+            walk(
+                call.args[0],
+                lambda node: found.append(
+                    (type(node).__name__, node.span.start_col, node.span.end_col)
+                ),
+            )
+            return found
+
+        assert spans(f"f {argument}") == spans(f"f({argument})")
+
     @pytest.mark.parametrize("argument", ["g::{d}::[int](1)", "g::{d}::{e}(1)"])
     def test_misordered_applications_rejected_in_a_juxt_argument(self, argument: str) -> None:
         with pytest.raises(AglSyntaxError):

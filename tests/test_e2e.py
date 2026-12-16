@@ -31,7 +31,7 @@ import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import NamedTuple, TypedDict, cast
 
 import pytest
 
@@ -43,7 +43,7 @@ from tests._agl_helpers import (
     write_sandbox_home,
     write_transparent_sandbox_shims,
 )
-from tests._command_coverage import EVIDENCE_FD_ENV, invocation_evidence
+from tests._command_coverage import EVIDENCE_FD_ENV, dry_run_commands, invocation_evidence
 from tests._dry_run_helpers import unplanned_lines
 from tests._external_agent_clis import EXTERNAL_AGENT_CLIS
 from tests._git_helpers import clone_with_fork_remote
@@ -1363,6 +1363,36 @@ class TestConfigUpdate:
         assert workspace_config.get("deps") == {"vyper-automation": "main"}
         assert (project / "deps" / "vyper-automation" / "main").is_dir()
         assert not (project / "config" / "feat" / "not-checked-out" / "config.toml").exists()
+
+    def test_keeps_a_workspaces_dependency_out_of_the_other_configs(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: the update declared every dependency on disk in every config."""
+        bare_main = make_bare_repo(tmp_path / "main.git", env)
+        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        project = _make_project(tmp_path, bare_main, env)
+        for branch in ("dep-owner", "unrelated"):
+            _git(
+                "worktree",
+                "add",
+                "-b",
+                branch,
+                str(project / "worktrees" / branch),
+                cwd=project / "repo",
+                env=env,
+            )
+        run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project / "worktrees/dep-owner"))
+
+        run_agm(["config", "update"], env=env, cwd=str(project / "repo"))
+
+        def deps(config_file: Path) -> object:
+            with config_file.open("rb") as handle:
+                return tomllib.load(handle).get("deps")
+
+        config = project / "config"
+        assert deps(config / "dep-owner" / "config.toml") == {"vyper-automation": "main"}
+        assert deps(config / "config.toml") is None
+        assert deps(config / "unrelated" / "config.toml") is None
 
     def test_commits_updated_configs_when_config_is_versioned(
         self, tmp_path: Path, env: dict[str, str]
@@ -3702,6 +3732,7 @@ class TestInit:
     def test_init_updates_existing_dependency_toml_config(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
+        """A first init declares the dependencies already checked out for main."""
         project = tmp_path / "proj"
         dep_bare = make_bare_repo(tmp_path / "vyper-automation.git", env)
         dep = project / "deps" / "vyper-automation" / "main"
@@ -3713,6 +3744,30 @@ class TestInit:
         with (project / "config" / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
         assert parsed.get("deps") == {"vyper-automation": "main"}
+
+    def test_reinit_keeps_a_branch_workspaces_dependency_out_of_the_other_configs(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: re-running init declared every dependency on disk for main."""
+        bare = make_bare_repo(tmp_path / "proj.git", env)
+        bare_dep = make_bare_repo(tmp_path / "lib.git", env)
+        run_agm(["init", "proj", str(bare)], env=env, cwd=str(tmp_path))
+        project = tmp_path / "proj"
+        for branch in ("dep-owner", "unrelated"):
+            run_agm(["wt", "new", branch], env=env, cwd=str(project / "repo"))
+        run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project / "worktrees/dep-owner"))
+
+        def configs() -> dict[Path, str]:
+            return {
+                path: path.read_text(encoding="utf-8")
+                for path in (project / "config").rglob("config.toml")
+            }
+
+        before = configs()
+
+        run_agm(["init", "proj"], env=env, cwd=str(tmp_path))
+
+        assert configs() == before
 
     def test_init_with_branch(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "proj.git", env)
@@ -3843,6 +3898,7 @@ class TestInit:
         assert "dry-run: agm mkdir" in result.stdout
         assert "dry-run: agm write-file" in result.stdout
         assert "dry-run: agm chmod" in result.stdout
+        assert unplanned_lines(result.stdout) == []
 
     def test_init_auto_detects_embedded_layout_for_existing_git_repo(
         self, tmp_path: Path, env: dict[str, str]
@@ -4580,6 +4636,7 @@ class TestSandbox:
         assert ".sandbox/printf.json" in result.stdout
         assert f"dry-run:   patch proj dir path: {proj_dir}" in result.stdout
         assert "dry-run: command [sandbox]:" in result.stdout
+        assert unplanned_lines(result.stdout) == []
         assert "systemd-run --user --scope -q -p MemoryMax=5G" in result.stdout
         assert "srt --settings" in result.stdout
         assert "-- printf hi" in result.stdout
@@ -4607,6 +4664,7 @@ class TestSandbox:
         assert "dry-run:   alias command: printf" in result.stdout
         assert "dry-run:   memory limit: disabled" in result.stdout
         assert "dry-run: command [run]:" in result.stdout
+        assert unplanned_lines(result.stdout) == []
         assert "(cd " in result.stdout
         assert "printf hi" in result.stdout
 
@@ -5276,6 +5334,7 @@ class TestOpen:
         assert "worktree add -b feat/test" in result.stdout
         assert "tmux new-session" in result.stdout
         assert "tmux send-keys" in result.stdout
+        assert unplanned_lines(result.stdout) == []
 
     def test_open_missing_branch_detached_keeps_current_session(
         self, tmp_path: Path, env: dict[str, str]
@@ -6447,6 +6506,7 @@ class TestPackageSync:
         assert result.returncode == 0
         assert "dry-run:" in result.stdout
         assert "agm-test-absent-alpha>=1" in result.stdout
+        assert unplanned_lines(result.stdout) == []
         assert not log.exists()
 
     def test_exec_of_a_companion_with_an_unsatisfied_requirement_points_to_sync(
@@ -7030,6 +7090,7 @@ class TestPackageInstall:
         )
         assert created.returncode == 0
         assert "dry-run: agm create-package-archive" in created.stdout
+        assert unplanned_lines(created.stdout) == []
         assert not archive.exists()
         assert not (tmp_path / "agm-home").exists()
 
@@ -7044,6 +7105,7 @@ class TestPackageInstall:
         assert archive.read_bytes() == archive_before
         assert installed.returncode == 0
         assert "dry-run: agm install-package-archive" in installed.stdout
+        assert unplanned_lines(installed.stdout) == []
         assert not (tmp_path / "agm-home").exists()
 
     def test_check_accepts_a_path_dependency_but_create_requires_a_portable_source(
@@ -8621,6 +8683,42 @@ class TestDepListCommand:
         assert "lib/main" in lines
         assert "lib/feat/api" in lines
 
+    def test_branch_workspace_agrees_with_its_environment_on_inherited_dependencies(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: dep list showed only a branch workspace's own [deps] entries."""
+        bare_main = make_bare_repo(tmp_path / "main.git", env)
+        bare_dep = make_bare_repo(tmp_path / "lib.git", env)
+        dep_clone = tmp_path / "dep-clone"
+        _git("clone", str(bare_dep), str(dep_clone), cwd=str(tmp_path), env=env)
+        _push_branch(dep_clone, bare_dep, "feat/api", "api.txt", env)
+        project = _make_project(tmp_path, bare_main, env)
+        workspace = project / "worktrees" / "feat"
+        _git("worktree", "add", "-b", "feat", str(workspace), cwd=project / "repo", env=env)
+        run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project / "repo"))
+        main_config = (project / "config" / "config.toml").read_text(encoding="utf-8")
+
+        def listed() -> list[str]:
+            return run_agm(["dep", "list"], env=env, cwd=str(workspace)).stdout.splitlines()
+
+        def lib_dir() -> str:
+            exports = run_agm(["config", "env"], env=env, cwd=str(workspace)).stdout
+            return next(line for line in exports.splitlines() if "LIB_DIR=" in line)
+
+        assert listed() == ["lib/main"]
+        assert lib_dir().endswith(str(project / "deps" / "lib" / "main"))
+
+        run_agm(["dep", "switch", "--fetch", "lib", "feat/api"], env=env, cwd=str(workspace))
+
+        assert listed() == ["lib/feat/api"]
+        assert lib_dir().endswith(str(project / "deps" / "lib" / "feat" / "api"))
+        assert (project / "config" / "config.toml").read_text(encoding="utf-8") == main_config
+
+        run_agm(["dep", "rm", "lib/feat/api"], env=env, cwd=str(workspace))
+
+        assert listed() == ["lib/main"]
+        assert lib_dir().endswith(str(project / "deps" / "lib" / "main"))
+
     def test_empty_project_prints_nothing(self, tmp_path: Path, env: dict[str, str]) -> None:
         project = _make_workspace_project(tmp_path, env)
 
@@ -10101,6 +10199,158 @@ class TestDevDefinition:
 
         assert result.returncode == 0, result.stderr
         assert result.stdout.startswith(f"{library.resolve()}:1:5: def double")
+
+
+# ── --dry-run ───────────────────────────────────────────────────────────────
+
+
+class _DryRun(NamedTuple):
+    """A dry run of *command* with *args*, in *cwd* below the test's directory.
+
+    ``{tmp}`` in an argument stands for the test's directory.
+    """
+
+    command: str
+    args: tuple[str, ...] = ()
+    cwd: str = "."
+    succeeds: bool = True
+
+
+# Commands of a project "proj" with a setup script, the branch workspace "feat/a", and the
+# dependency "mylib" with the checkouts "main" and "feat/keep"; in two halves, to keep each
+# test cheap.
+_WORKSPACE_DRY_RUNS = (
+    _DryRun("open", ("feat/new",), "proj"),
+    _DryRun("open", ("feat/a",), "proj"),
+    _DryRun("close", ("feat/a",), "proj"),
+    _DryRun("workspace open", ("feat/new",), "proj"),
+    _DryRun("workspace close", ("feat/a",), "proj"),
+    _DryRun("workspace setup", (), "proj/worktrees/feat/a"),
+    _DryRun("workspace shell-regen", ("{tmp}/shell",), "proj"),
+    _DryRun("config cp", ("{tmp}/target",), "proj/worktrees/feat/a"),
+    _DryRun("config copy", ("{tmp}/target",), "proj/repo"),
+    _DryRun("config update", (), "proj/repo"),
+)
+_REPOSITORY_DRY_RUNS = (
+    _DryRun("worktree new", ("feat/b",), "proj/repo"),
+    _DryRun("worktree rm", ("feat/a",), "proj/repo"),
+    _DryRun("worktree rm", ("feat/none",), "proj/repo", succeeds=False),
+    _DryRun("worktree remove", ("feat/a",), "proj/repo"),
+    _DryRun("sync fetch", (), "proj/repo"),
+    _DryRun("sync pull", (), "proj/repo"),
+    _DryRun("dep new", ("{tmp}/otherlib.git",), "proj/repo"),
+    _DryRun("dep switch", ("-b", "mylib", "feat/b"), "proj/repo"),
+    _DryRun("dep rm", ("mylib/feat/keep",), "proj/repo"),
+    _DryRun("dep remove", ("--all", "mylib"), "proj/repo"),
+)
+
+# Commands of a package store holding "alpha" 1.0.0 and 1.0.1, beside the package sources.
+_PACKAGE_DRY_RUNS = (
+    _DryRun("pkg init", (), "fresh"),
+    _DryRun("pkg create", ("alpha", "-o", "alpha.agp")),
+    _DryRun("pkg install", ("beta",)),
+    _DryRun("pkg uninstall", ("alpha",)),
+    _DryRun("pkg switch", ("alpha@1.0.0",)),
+    _DryRun("pkg sync", ()),
+)
+
+# Commands that need no project: "bare" is one without setup scripts, "cloned" a git checkout.
+_STANDALONE_DRY_RUNS = (
+    _DryRun("init", ("sample",)),
+    _DryRun("init", (), "cloned"),
+    _DryRun("workspace setup", (), "bare/repo"),
+    _DryRun("run", ("--no-sandbox", "echo", "hi")),
+    _DryRun("tmux open", ("-d",)),
+    _DryRun("tmux close", ("absent",)),
+    _DryRun("tmux layout", ("4",)),
+)
+
+
+def _tree(root: Path) -> list[str]:
+    """Every path below *root* outside git's own directories."""
+    return sorted(str(path) for path in root.rglob("*") if ".git" not in path.parts)
+
+
+class TestDryRun:
+    """``--dry-run``: stdout holds the plan only, and nothing changes."""
+
+    @staticmethod
+    def _assert_only_plans(
+        dry_runs: tuple[_DryRun, ...], tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        before = _tree(tmp_path)
+        for dry_run in dry_runs:
+            args = [arg.replace("{tmp}", str(tmp_path)) for arg in dry_run.args]
+            result = run_agm(
+                [*dry_run.command.split(), "--dry-run", *args],
+                env=env,
+                cwd=tmp_path / dry_run.cwd,
+                check=False,
+            )
+            assert (result.returncode == 0) == dry_run.succeeds, (dry_run, result.stderr)
+            assert unplanned_lines(result.stdout) == [], dry_run
+        assert _tree(tmp_path) == before
+
+    def test_every_command_accepting_dry_run_is_run_dry(self) -> None:
+        dry_runs = (
+            *_WORKSPACE_DRY_RUNS,
+            *_REPOSITORY_DRY_RUNS,
+            *_PACKAGE_DRY_RUNS,
+            *_STANDALONE_DRY_RUNS,
+        )
+        assert {tuple(dry_run.command.split()) for dry_run in dry_runs} == dry_run_commands()
+
+    @pytest.mark.parametrize(
+        "dry_runs", [_WORKSPACE_DRY_RUNS, _REPOSITORY_DRY_RUNS], ids=["workspace", "repository"]
+    )
+    def test_project_commands_report_only_their_plans(
+        self, tmp_path: Path, env: dict[str, str], dry_runs: tuple[_DryRun, ...]
+    ) -> None:
+        bare = make_bare_repo(tmp_path / "origin.git", env)
+        bare_dep = make_bare_repo(tmp_path / "mylib.git", env)
+        make_bare_repo(tmp_path / "otherlib.git", env)
+        clone = make_working_repo(tmp_path / "mylib-clone", bare_dep, env)
+        _push_branch(clone, bare_dep, "feat/keep", "keep.txt", env)
+        project = _make_project(tmp_path, bare, env)
+        _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+        setup = project / "config" / "setup.sh"
+        setup.write_text("#!/bin/sh\n", encoding="utf-8")
+        setup.chmod(0o755)
+        for name in ("shell", "target"):
+            (tmp_path / name).mkdir()
+        run_agm(["dep", "new", str(bare_dep)], env=env, cwd=project / "repo")
+        run_agm(["dep", "switch", "mylib", "feat/keep"], env=env, cwd=project / "repo")
+        run_agm(["worktree", "new", "feat/a"], env=env, cwd=project / "repo")
+        # The fake tmux logs the queries a dry run makes.
+        run_agm(["tmux", "close", "absent"], env=env, cwd=project)
+
+        self._assert_only_plans(dry_runs, tmp_path, env)
+
+    def test_package_commands_report_only_their_plans(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        env["AGM_HOME"] = str(tmp_path / "agm-home")
+        (tmp_path / "fresh").mkdir()
+        _write_store_test_package(tmp_path / "beta", "beta", "1.0.0")
+        _write_store_test_package(tmp_path / "alpha", "alpha", "1.0.0")
+        run_agm(["pkg", "install", "alpha"], env=env, cwd=tmp_path)
+        (tmp_path / "alpha" / "package.toml").write_text(
+            '[package]\nname = "alpha"\nversion = "1.0.1"\n', encoding="utf-8"
+        )
+        run_agm(["pkg", "install", "alpha"], env=env, cwd=tmp_path)
+
+        self._assert_only_plans(_PACKAGE_DRY_RUNS, tmp_path, env)
+
+    def test_standalone_commands_report_only_their_plans(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        bare = make_bare_repo(tmp_path / "origin.git", env)
+        make_working_repo(tmp_path / "cloned", bare, env)
+        _make_project(tmp_path, bare, env, name="bare")
+        _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+        run_agm(["tmux", "close", "absent"], env=env, cwd=tmp_path)
+
+        self._assert_only_plans(_STANDALONE_DRY_RUNS, tmp_path, env)
 
 
 # ── the e2e command-coverage gate ────────────────────────────────────────────

@@ -3849,8 +3849,7 @@ class TestProgramValueArguments:
         positional_warning = next(line for line in reported if "'name'" in line)
         undeclared_warning = next(line for line in reported if "'bogus'" in line)
         assert "positional-only" in positional_warning
-        assert "is not a declared" not in positional_warning
-        assert "is not a declared parameter" in undeclared_warning
+        assert "positional-only" not in undeclared_warning
 
     def test_option_type_argument_from_config_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

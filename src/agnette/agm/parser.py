@@ -91,6 +91,8 @@ _HELP_TEXTS: dict[str, str] = {
 
         Initialize a project in the current directory, or in PROJECT_NAME/. With
         REPO_URL, clone it into repo/ (split) or the project root (embedded).
+        While no config.toml declares a dependency, the ones already under
+        deps/ are recorded in the main config.toml [deps].
 
         The layout defaults to embedded when the project directory is already a
         git repo, else split. An embedded repo without commits gets an initial
@@ -139,7 +141,7 @@ _HELP_TEXTS: dict[str, str] = {
         Commands:
           copy    Copy the project's dot config files into a directory (alias: cp)
           env     Print shell statements that set the workspace environment
-          update  Create missing config.toml files and fill in [deps] tables
+          update  Create missing config.toml files and complete [deps] tables
 
         Config files, later ones overriding earlier:
           <install-prefix>/.agm/config.toml
@@ -459,7 +461,10 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         agm config update [--dry-run]
 
         Create missing project and workspace config.toml files in the project
-        config directory and give every dependency a [deps] entry in each.
+        config directory and complete the [deps] table of each for the
+        dependencies its workspace declares: its own entries and, in a branch
+        workspace, the main workspace's. Dependencies that are only on disk or
+        only in another branch workspace's table are not added.
 
         An entry naming an existing checkout of its dependency is kept, so an
         agm dep switch selection survives. A missing or dangling entry is set to
@@ -488,10 +493,12 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
     ("dep", "list"): textwrap.dedent("""\
         agm dep list [-v] [--all]
 
-        List the current workspace's dependency checkouts as DEP/BRANCH.
+        List the current workspace's dependencies as DEP/BRANCH: its own
+        config.toml [deps] entries and, in a branch workspace, those it
+        inherits from the main workspace.
 
         Options:
-          -v, --verbose  Show checkout paths.
+          -v, --verbose  Show checkout paths and mark inherited entries.
           --all          List every dependency checkout on disk.
     """),
     ("dep", "new"): textwrap.dedent("""\
@@ -507,7 +514,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
 
         Use DEP's checkout named BRANCH (directory name or checked-out branch),
         adding a worktree at deps/DEP/BRANCH for an existing branch if none
-        exists, and record it in config.toml [deps].
+        exists, and record it in the current workspace's config.toml [deps],
+        overriding an entry inherited from the main workspace.
 
         Options:
           -b, --branch  Create BRANCH from DEP's default branch first.
@@ -521,6 +529,10 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         Remove a dependency worktree (by directory name under deps/DEP/ or
         checked-out branch), the main checkout (DEP/repo or its directory
         name), or with --all the whole deps/DEP/ directory. Alias: remove.
+
+        Removing a whole dependency deletes its config.toml [deps] entries;
+        removing a worktree makes the entries selecting it select the main
+        checkout. Each changed config file is reported.
 
         A target is a relative path without . or .. components, resolving below
         deps/ (a worktree below its dependency). With --all, a detached or

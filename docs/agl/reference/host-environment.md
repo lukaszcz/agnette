@@ -504,14 +504,35 @@ The routes have these special cases:
   (`[A.logging.inner]`). It sets a `@param` parameter (`limit` of `inner`) both
   when `inner` is the selected program and when another command reaches it; in
   the second case only this table is read, not the command-path table of
-  `inner`. It also accepts every name-addressable argument of the program
-  without a warning.
+  `inner`.
+- **Another program's table.** The qualified table of a program other than
+  the selected one, declared by the entry file or a module in its import
+  closure, is checked as that program's program route: a key the program
+  reads there when selected (an argument, an engine setting, a parameter
+  override) draws no warning, and any other key draws the warning it draws
+  when that program is selected. Only the program's `@param` parameters take
+  a value from it.
+- **Enclosing tables.** Every table between a module's table and a
+  declaration's table is the table of the scope at that depth, or of a
+  method's receiver type: `[A.logging.debug]` encloses
+  `[A.logging.debug.flush]`, and `[review.Agent]` encloses
+  `[review.Agent.review]`. Such a table sets the `@param` bindings of its
+  scope and nothing else: any other key set there draws a warning and has no
+  effect, whether or not the scope declares a parameter.
 - **Anonymous entries.** An entry module no package owns (a loose file or `-c`
   source) has no declaration route; a loose file's own parameters are
   configured through its program route. The table named for the file alone
-  (`[tool]` for `tool.agl`) is no route of it: a key set there, other than the
+  (`[tool]` for `tool.agl`) and the tables of its scopes (`[tool.debug]`) are
+  no routes of it: a key set there, other than a nested scope's table or the
   table of one of the file's programs, draws a warning and has no effect,
   unless an imported module routed to the same table declares it.
+- **Tables are judged per run.** A key is checked against the declarations
+  of the modules the run loads. A table names a module by suffix, so one
+  table may also address a module the run does not load: a key meant for
+  that module draws the warning too, which states only that this run reads
+  nothing under that key. A table no loaded declaration is routed to
+  (another module's, or one named for a package or directory alone, such as
+  `[A]` for `A/logging`) is not examined.
 - **Unreached parameters.** A configured key naming a parameter that a module
   in the program's import closure declares, but the program does not reach, is
   not an undeclared key: it draws no warning and has no effect.
@@ -730,7 +751,9 @@ inherited group table (`[dv]` for `dv review`): a deeper prefix wins over a
 shallower one, and the program's exact tables win over any of them regardless
 of config layer. A leaf an
 inherited table sets joins ambiguity checks but is exempt from undeclared-key
-warnings, since a descendant command may consume it.
+warnings, since a descendant command may consume it. So is a leaf of a group
+table of other registered commands where that table is also a module's table
+or a loose entry file's stem table.
 
 **Schema sections.** AgM's own schema sections — `[agent]`, `[deps]`,
 `[modules]`, `[packages]`, `[params]`, and `[warnings]` — keep their own

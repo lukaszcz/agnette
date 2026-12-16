@@ -851,14 +851,29 @@ setting (typically a misspelling) is reported on stderr and ignored; one naming 
 parameter is reported with a distinct message (supply it positionally). Either way the program
 runs on its declared defaults.
 
-A key set in a loose entry file's stem table (`[prog] own = 11` for `prog.agl`) is reported and
-ignored likewise, since that table is no route of the file: only a table of one of the file's
-programs, or a key an imported module routed to that table declares, is read there.
+The qualified table of another program the run loads (a sibling in the same file, or a program of
+an imported module) is checked as that program's own: each key draws the warning it would draw
+with that program selected, so settings meant for it are not reported.
+
+A key in a table that encloses a declaration's table is reported and ignored likewise unless it
+names a `@param` binding of that scope: a scope's table (`[A.logging.debug]`, enclosing
+`[A.logging.debug.flush]`) or a method receiver's (`[review.Agent]`).
+
+A key set in a loose entry file's stem table (`[prog] own = 11` for `prog.agl`) or in the table of
+one of its scopes (`[prog.debug]`) is reported and ignored too, since those tables are no routes
+of the file: only a table of one of the file's programs, or a key an imported module routed to
+that table declares, is read there.
+
+The check is per run: a table is judged against the modules the run loads. A table names a
+module by suffix, so a key meant for a module this run does not load, in a table that also
+matches a loaded module or the entry file's stem, is reported as well; the warning says only that
+this run reads nothing under that key. A table no loaded declaration is routed to is not examined.
 
 Two kinds of key are exempt from this warning, since either may be another command's default
 rather than this one's typo:
 
-- a key an inherited group table sets;
+- a key an inherited group table sets, and a key in a group table of other registered commands
+  that is also a loaded module's table or a loose entry file's stem table;
 - a key in a registered command's own table that a registered descendant command consumes
   instead.
 

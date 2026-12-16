@@ -18,7 +18,7 @@ def run(args: PkgSyncArgs) -> None:
     except PackageInstallError as exc:
         fail(exc)
     if not installed:
-        print("python requirements satisfied")
+        dry_run.print_status("python requirements satisfied")
     for spec in installed:
         requirement = f"python requirement {spec}"
         dry_run.print_result(f"installed {requirement}", f"would install {requirement}")

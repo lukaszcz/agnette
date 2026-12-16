@@ -43,14 +43,10 @@ from lark.lexer import Lexer, LexerState, Token
 from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.keywords import (
     KW_AS,
-    KW_END,
-    KW_EXPORT,
+    KW_DO,
     KW_EXTENDS,
     KW_HIDING,
-    KW_IMPORT,
-    KW_SCOPE,
     KW_TYPE,
-    KW_USE,
     OPERATOR_SOFT_KEYWORDS,
 )
 from agnette.agl.lexer.errors import LexError, ModuleRouteError
@@ -59,9 +55,10 @@ from agnette.agl.lexer.operators import (
     EXPRESSION_END_TYPES,
     INFIX_OPERAND_START_TYPES,
     SLASH_LEFT_OPERAND_TYPES,
-    promotes_as_operator,
+    promoted_type,
     scanner_token_type,
 )
+from agnette.agl.lexer.path_items import PATH_ITEM_WORDS, OpenRegions
 from agnette.agl.lexer.positions import (
     LineIndex,
     Rebase,
@@ -398,14 +395,19 @@ def _remap(tokens: Iterator[Token]) -> Iterator[Token]:
 # The three header keywords whose clause a hiding promotion can terminate.
 _HEADER_TYPES = frozenset({IMPORT, USE, EXPORT})
 
+# Keywords whose item spells a path rather than an expression: no operator stands in one.
+_PATH_ITEM_TYPES = _HEADER_TYPES | {SCOPE, END}
 
-def _header_after(header: str | None, token_type: str) -> str | None:
+
+def _header_after(
+    header: str | None, token_type: str, openers: frozenset[str] = _HEADER_TYPES
+) -> str | None:
     """Return the header keyword still open after a token of *token_type*, else ``None``.
 
-    A header runs from its keyword to the next item boundary; *header* is the one open before
-    the token.
+    A header runs from its keyword, one of *openers*, to the next item boundary; *header* is
+    the one open before the token.
     """
-    if token_type in _HEADER_TYPES:
+    if token_type in openers:
         return token_type
     if token_type in ITEM_BOUNDARY_TOKENS:
         return None
@@ -426,108 +428,39 @@ def _retype(tok: Token, new_type: str) -> Token:
     )
 
 
-def _scope_path_end(tokens: list[Token], index: int) -> int | None:
-    """Return the index after a NAME (DCOLON NAME)* scope path, if present."""
-    if index >= len(tokens) or tokens[index].type != NAME:
-        return None
-    index += 1
-    while index < len(tokens) and tokens[index].type == DCOLON:
-        if index + 1 >= len(tokens) or tokens[index + 1].type != NAME:
-            return None
-        index += 2
-    return index
-
-
-def _is_scope_path(tokens: list[Token], index: int) -> bool:
-    """Whether ``tokens[index:]`` begins with a complete scope path."""
-    return _scope_path_end(tokens, index) is not None
-
-
-def _is_scope_closer(tokens: list[Token], index: int) -> bool:
-    """Whether ``tokens[index]`` is followed by a complete, line-ending scope path.
-
-    An indented region body dedents before its closer, so a ``_DEDENT`` ends
-    the path exactly as a newline does.
-    """
-    path_end = _scope_path_end(tokens, index + 1)
-    return path_end is not None and (
-        path_end == len(tokens) or tokens[path_end].type in {"_NEWLINE", "SEMICOLON", "_DEDENT"}
-    )
-
-
 def _is_as(token: Token) -> bool:
     """Whether *token* is ``as`` before or after parser keyword remapping."""
     return scanner_token_type(token.type) == KW_AS
 
 
-# Token types that can spell one selected member of a ``use`` header.
-_MEMBER_TYPES = frozenset({NAME, OP_NAME})
-_USE_HEADER_END_TYPES = _MEMBER_TYPES | {STAR, "RBRACE"}
+def _following(tokens: list[Token], index: int) -> Token | None:
+    """The token after ``tokens[index]``, ``None`` when no source text follows it.
 
-
-def _is_use_declaration(tokens: list[Token], index: int) -> bool:
-    """Whether an item-start ``use`` has a declaration-shaped token header."""
-
-    end = index + 1
-    while end < len(tokens) and tokens[end].type not in ITEM_BOUNDARY_TOKENS:
-        end += 1
-    header = tokens[index + 1 : end]
-    if not header:
-        return False
-    if header[0].type == SLASH and (
-        len(header) < 2 or header[1].type != NAME or header[0].end_pos != header[1].start_pos
-    ):
-        return False
-    if header[0].type == SLASH and not any(
-        token.type == DCOLON or _is_as(token) for token in header
-    ):
-        return False
-    # ``hiding`` atoms and ``as`` targets both spell a member name, which the
-    # grammar admits as an ordinary name or an operator.
-    for hiding_index, token in enumerate(header):
-        if not (
-            token.type == NAME
-            and str(token) == "hiding"
-            and hiding_index > 0
-            and header[hiding_index - 1].type in {STAR, "RBRACE"}
-        ):
-            continue
-        if hiding_index + 1 >= len(header) or header[hiding_index + 1].type not in _MEMBER_TYPES:
-            return False
-    if any(
-        _is_as(token)
-        and (position + 1 >= len(header) or header[position + 1].type not in _MEMBER_TYPES)
-        for position, token in enumerate(header)
-    ):
-        return False
-    for position in range(index + 1, end):
-        if tokens[position].type != DCOLON:
-            continue
-        if (
-            position + 1 >= end
-            or tokens[position].end_pos != tokens[position + 1].start_pos
-            or (position > index + 1 and tokens[position - 1].end_pos != tokens[position].start_pos)
-        ):
-            return False
-    current_module = header[0].type == DCOLON
-    if current_module and sum(token.type == DCOLON for token in header) == 1:
-        return any(_is_as(token) for token in header)
-    return header[-1].type in _USE_HEADER_END_TYPES
+    The layout's closing tokens (``_DEDENT``, a loop's synthetic ``done``) are zero-width.
+    """
+    for position in range(index + 1, len(tokens)):
+        if tokens[position].start_pos != tokens[position].end_pos:
+            return tokens[index + 1]
+    return None
 
 
 def _promote_soft_keywords(tokens: list[Token]) -> list[Token]:
     """Contextually promote soft keywords in the post-layout token stream.
 
     Rules:
-    - 'import' → IMPORT, 'use' → USE, and 'export' → EXPORT at item-start.
-    - 'scope' → SCOPE at item-start before a scope path.
-    - 'end' → END only for a complete closer at its region's layout level.
-    - an operator word → its upper-cased type in operator position only.
+    - 'import', 'use', 'export', 'scope' and 'end' at item start → their
+      keyword type where the item has its header shape
+      (:class:`~agnette.agl.lexer.path_items.OpenRegions`).
+    - an operator word → its upper-cased type in operator position only, and
+      nowhere in the item one of the keywords above opens.
     """
     result: list[Token] = []
-    scope_layouts: list[int] = []
+    regions = OpenRegions()
     layout_depth = 0
     prev_type: str | None = None  # None means start-of-stream
+    path_item: str | None = None
+    # Per open `[`, the `do` whose loop bound it opens: its `]` closes no operand.
+    bound_openers: list[str | None] = []
 
     for index, tok in enumerate(tokens):
         tt = tok.type
@@ -540,33 +473,39 @@ def _promote_soft_keywords(tokens: list[Token]) -> list[Token]:
 
         if tt == NAME:
             at_item_start = prev_type is None or prev_type in ITEM_BOUNDARY_TOKENS
-            if tv == KW_IMPORT and at_item_start:
-                tok = _retype(tok, IMPORT)
-            elif tv == KW_USE and at_item_start and _is_use_declaration(tokens, index):
-                tok = _retype(tok, USE)
-            elif tv == KW_EXPORT and at_item_start:
-                tok = _retype(tok, EXPORT)
-            elif tv == KW_SCOPE and at_item_start and _is_scope_path(tokens, index + 1):
-                tok = _retype(tok, SCOPE)
-                scope_layouts.append(layout_depth)
-            elif (
-                tv == KW_END
-                and at_item_start
-                and scope_layouts
-                and layout_depth == scope_layouts[-1]
-                and _is_scope_closer(tokens, index)
-            ):
-                tok = _retype(tok, END)
-                scope_layouts.pop()
-            elif tv in OPERATOR_SOFT_KEYWORDS and promotes_as_operator(
-                tv, prev_type, tokens[index + 1].type if index + 1 < len(tokens) else None
-            ):
-                tok = _retype(tok, tv.upper())
+            if at_item_start and tv in PATH_ITEM_WORDS:
+                item = tokens[index : _item_end(tokens, index)]
+                header = regions.item_type(item, layout_depth)
+                regions.close_item(header, layout_depth)
+                if header is not None:
+                    tok = _retype(tok, header)
+            elif tv in OPERATOR_SOFT_KEYWORDS and path_item is None:
+                tok = _retype(tok, promoted_type(tok, prev_type, _following(tokens, index)))
+
+        bound_opener = None
+        if tt == LSQB:
+            is_bound = prev_type is not None and scanner_token_type(prev_type) == KW_DO
+            bound_openers.append(prev_type if is_bound else None)
+        elif tt == RSQB and bound_openers:
+            bound_opener = bound_openers.pop()
 
         result.append(tok)
-        prev_type = tok.type
+        prev_type = bound_opener or tok.type
+        path_item = _header_after(path_item, tok.type, _PATH_ITEM_TYPES)
 
     return result
+
+
+def _item_end(tokens: list[Token], index: int) -> int:
+    """The index of the boundary ending the item that holds ``tokens[index]``."""
+    return next(
+        (
+            position
+            for position in range(index, len(tokens))
+            if tokens[position].type in ITEM_BOUNDARY_TOKENS
+        ),
+        len(tokens),
+    )
 
 
 def _promote_hiding(tokens: list[Token]) -> list[Token]:

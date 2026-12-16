@@ -23,20 +23,17 @@ from agnette.core import dry_run, process
 from agnette.core.process import CapturedOutput
 from agnette.packages import python_deps
 from agnette.packages.store import PackageStore
-from tests import _command_coverage, _coverage_metadata, _coverage_reports, _isolation, _zygote
-from tests._coverage_signals import make_coverage_signal_safe
-from tests._durations import (
-    pytest_runtest_protocol,
-    pytest_sessionfinish,
-    pytest_testnodedown,
+from tests import (
+    _command_coverage,
+    _coverage_metadata,
+    _coverage_reports,
+    _durations,
+    _isolation,
+    _zygote,
 )
+from tests._coverage_signals import make_coverage_signal_safe
 from tests._package_helpers import PythonInstaller
 from tests.agl import isolated_runner
-
-# Re-exported so pytest picks the per-test cost accounting up as conftest hooks.
-# Registering the module with ``-p`` instead would break every invocation that
-# does not put the repository root on ``sys.path`` (plain ``uv run pytest``).
-__all__ = ["pytest_runtest_protocol", "pytest_sessionfinish", "pytest_testnodedown"]
 
 _GC_THRESHOLDS = pytest.StashKey[tuple[int, int, int]]()
 _GC_COLLECTIONS = pytest.StashKey[int]()
@@ -87,11 +84,15 @@ def pytest_configure(config: pytest.Config) -> None:
     tests, so the controller stays attached (it owns terminal reporting); each
     worker detaches.  Without xdist the single process runs tests and detaches.
 
-    Also registers the e2e command-coverage gate as a plugin in its own right.
-    It declares ``pytest_sessionfinish``/``pytest_testnodedown`` hooks of its
-    own, which a conftest re-export (the mechanism used above for the duration
-    hooks) cannot express twice under one name.
+    Also registers the per-test cost accounting and the e2e command-coverage
+    gate as plugins in their own right. As conftest hooks they would miss
+    session-scoped fixture setup, whose hooks run for the session node, above
+    this directory; and both declare ``pytest_sessionfinish`` and
+    ``pytest_testnodedown``, which one module cannot define twice. Registering
+    them with ``-p`` would break every invocation that does not put the
+    repository root on ``sys.path`` (plain ``uv run pytest``).
     """
+    config.pluginmanager.register(_durations, "agm_test_cost")
     config.pluginmanager.register(_command_coverage, "agm_command_coverage")
     worker_input = getattr(config, "workerinput", {})
     if "agm_coverage_metadata" in worker_input:

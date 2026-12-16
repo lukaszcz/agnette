@@ -29,7 +29,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from inspect import isfunction
 from itertools import count
-from typing import Iterable, TypeAlias, TypeGuard, TypeVar, cast
+from typing import TypeAlias, TypeGuard, TypeVar, cast
 
 from lark import Transformer, v_args
 from lark.lexer import Token
@@ -1743,12 +1743,14 @@ class AstBuilder(Transformer):
 
         Builds the postfix chain over the restricted atom of single-arg call
         sugar, such as ``print res.stdout``, ``print xs[0]``,
-        ``f Opt::Some(x = 1)`` and ``print show::{d}(x)``.
+        ``f Opt::Some(x = 1)`` and ``print show::{d}(x)``.  Each node spans its
+        receiver and its own suffix, as in a parenthesized argument.
         """
-        base, suffixes = args
-        return self._apply_juxt_suffixes(
-            cast(syntax.Expr, base), cast(tuple[_JuxtSuffix, ...], suffixes), meta
-        )
+        del meta
+        result, suffixes = cast(tuple[syntax.Expr, tuple[_JuxtSuffix, ...]], tuple(args))
+        for suffix in suffixes:
+            result = suffix.apply(result, span_covering(result.span, suffix.span))
+        return result
 
     def juxt_suffixes_empty(self, meta: Meta, args: _Args) -> tuple[_JuxtSuffix, ...]:
         """Represent the end of a juxtaposition postfix chain."""
@@ -1783,24 +1785,6 @@ class AstBuilder(Transformer):
             ),
             *cast(tuple[_JuxtSuffix, ...], tail),
         )
-
-    def _apply_juxt_suffixes(
-        self, result: syntax.Expr, suffixes: Iterable[_JuxtSuffix], meta: Meta | None = None
-    ) -> syntax.Expr:
-        """Apply deferred juxtaposition postfix operations to ``result``.
-
-        A supplied *meta* spans the whole juxtaposition chain.  Omitting it
-        selects source-ordered spans covering only the receiver and the applied
-        suffix, which is what a raw-member receiver needs.
-        """
-        for suffix in suffixes:
-            span = (
-                self._span_from_meta(meta)
-                if meta is not None
-                else span_covering(result.span, suffix.span)
-            )
-            result = suffix.apply(result, span)
-        return result
 
     def _juxt_suffix(
         self, meta: Meta, build: Callable[[syntax.Expr, SourceSpan, int], syntax.Expr]

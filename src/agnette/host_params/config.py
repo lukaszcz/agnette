@@ -67,6 +67,7 @@ from agnette.host_params.projection import config_raw_value
 from agnette.host_params.surface import ParamSurface, ParamSurfaceEntry
 
 __all__ = [
+    "DeclaredProgram",
     "ParamValueTiers",
     "colliding_declarations",
     "declaration_route_tables",
@@ -112,6 +113,19 @@ class ParamValueTiers:
     origins: Mapping[HostParamKey, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class DeclaredProgram:
+    """A program the selected one's closure declares, with what selecting it would resolve by.
+
+    ``surface`` and ``declared_params`` are :func:`resolve_param_values`'s own for
+    ``program``: they tell which keys the program's table accepts.
+    """
+
+    program: ProgramDeclInfo
+    surface: ParamSurface
+    declared_params: Sequence[HostParamInfo]
+
+
 class RouteKind(Enum):
     """How a claim reaches its tables."""
 
@@ -121,20 +135,20 @@ class RouteKind(Enum):
 
 
 def _tables_with_registered_descendants(
-    command_paths: tuple[tuple[str, ...], ...],
+    tables: tuple[tuple[str, ...], ...],
     package_command_paths: frozenset[tuple[str, ...]],
 ) -> frozenset[tuple[str, ...]]:
-    """Return which of *command_paths* is a proper prefix of another registered command.
+    """Return which of *tables* is a proper prefix of a registered command.
 
     Such a table's own leaves may be inherited defaults meant for that
     descendant command (see the group-table inheritance in
     :meth:`agnette.config.qualified_keys.ConfigRoute.table_tiers`), so a warning
-    on this command must leave them alone — a sibling command may be the one
-    that actually consumes them.
+    on a route reading the table must leave them alone — another command may be
+    the one that actually consumes them.
     """
     return frozenset(
         path
-        for path in command_paths
+        for path in tables
         if any(
             len(other) > len(path) and other[: len(path)] == path for other in package_command_paths
         )
@@ -142,12 +156,12 @@ def _tables_with_registered_descendants(
 
 
 _NOT_A_PARAMETER = "is not a parameter of the program"
-_UNDECLARED = "is not a declared parameter of its route"
+_UNDECLARED = "names nothing this run reads there"
 _POSITIONAL_ONLY = (
     "names a positional-only program argument, which can only be supplied positionally"
 )
 _LOOSE_ENTRY = (
-    "sets nothing (a loose entry file has no module table: "
+    "sets nothing for this run (a loose entry file has no module or scope table: "
     "its parameters are set in its program tables)"
 )
 
@@ -177,29 +191,35 @@ def _report_undeclared_config_keys(
     index: ClaimsIndex,
     routes: Mapping[ConfigRoute, frozenset[str]],
     command_tables: frozenset[Table],
-    package_command_paths: frozenset[Table],
-    loose_entry: ConfigRoute | None = None,
+    other_command_paths: frozenset[Table],
+    loose_entry: Collection[ConfigRoute] = (),
 ) -> None:
     """Warn for each leaf *source* sets in the exact tables of *routes* that no claim consumes.
 
     *routes* map to their positional-only argument names. Another command's own
-    table is validated only against its program, and a table a registered
-    descendant command inherits from may hold defaults for that command. Claims
+    table is validated only against its program, and a table one of
+    *other_command_paths* (the registered commands that are not the selected
+    program's) inherits from may hold defaults for that command, whichever route
+    reads it: a command's, a module's or a loose entry's stem table. Claims
     of any route reading a table consume its leaves, so overlapping routes warn
-    once, each key for the first route reading it. *loose_entry* is the route among
-    them standing for a loose entry file's module table, which sets nothing.
+    once, each key for the first route reading it. *loose_entry* are the routes among
+    them standing for a loose entry file's module and scope tables, which set nothing.
+
+    A table is judged against the routes of this run alone: the reasons say what the
+    run reads, never that a key is valid for no program.
     """
     reported: set[tuple[Table, str]] = set()
     for route, positional_only in routes.items():
+        exact = route.exact_table_paths()
         exempt = (command_tables - frozenset(route.command_paths)) | (
-            _tables_with_registered_descendants(route.command_paths, package_command_paths)
+            _tables_with_registered_descendants(exact, other_command_paths)
         )
-        tables = [path for path in route.exact_table_paths() if path not in exempt]
+        tables = [path for path in exact if path not in exempt]
         for leaf, table in sorted(source.first_tables(tables).items()):
             if (table, leaf) in reported or index.consumed(source, table, leaf):
                 continue
             reported.add((table, leaf))
-            if route == loose_entry:
+            if route in loose_entry:
                 reason = _LOOSE_ENTRY
             else:
                 reason = _POSITIONAL_ONLY if leaf in positional_only else _UNDECLARED
@@ -245,7 +265,7 @@ def resolve_param_values(
     declared_params: Sequence[HostParamInfo],
     package_command_paths: frozenset[tuple[str, ...]] = frozenset(),
     package_config: TomlDict | None = None,
-    declared_programs: Sequence[ProgramDeclInfo] = (),
+    declared_programs: Sequence[DeclaredProgram] = (),
     positional: frozenset[FunctionParamKey] = frozenset(),
     manifest_anchor: PathAnchor | None = None,
     inherit_scope: InheritScope | None = None,
@@ -279,7 +299,8 @@ def resolve_param_values(
     at *manifest_anchor*, the package root.
 
     Configured leaves on those routes that no host input consumes are reported
-    as warnings here, where the routes are known. *package_command_paths* is
+    as warnings here, where the routes are known; so are the leaves of every table
+    between a module's root table and one of those routes. *package_command_paths* is
     every command path the owning package registers (aliases expanded), used
     to exempt a command's own table from that warning when one of its leaves
     is really an inherited default for a registered descendant command.
@@ -293,8 +314,10 @@ def resolve_param_values(
     *declared_params* are the parameters the program's closure declares, reached
     or not, and never an engine setting; a configured key addressing one of them is not
     undeclared, so it draws no warning. *declared_programs*
-    are the other programs the closure declares: the declaration route of each is
-    also that program's route, so it declares all its name-addressable arguments.
+    are the other programs the closure declares: the qualified table of each is
+    that program's route, so it declares every leaf the program would read there
+    and only its other keys warn. An entry file's programs are routed by
+    *entry_segments*.
 
     A table at a leaf position is a nested route, not a value, when it is a
     command table (``package_command_paths`` and the program's own) or a route
@@ -318,6 +341,7 @@ def resolve_param_values(
     claims = _build_claims(
         program,
         program_route,
+        entry_segments,
         command_paths,
         command_tables,
         targets,
@@ -327,24 +351,14 @@ def resolve_param_values(
         positional_only,
         with_manifest=bool(package_config),
     )
+    enclosing = claims.read_enclosing()
+    # An entry file no package owns has no module route: its enclosing tables set nothing.
     loose_entry = (
-        ConfigRoute(program_route.module_segments)
-        if program_route is not None and program.module.is_entry
-        else None
+        frozenset(route for route in enclosing if route.module_segments == entry_segments)
+        if program.module.is_entry
+        else frozenset()
     )
-    entry_program_tables: tuple[Table, ...] = ()
-    if loose_entry is not None:
-        # Read last, so a key of a module route sharing the table is that route's to report.
-        claims.read(loose_entry)
-        entry_program_tables = tuple(
-            path
-            for other in declared_programs
-            if other.module.is_entry
-            for path in ConfigRoute(entry_segments, other.route_path).exact_table_paths()
-        )
-    nested_routes = known_route_tables(
-        claims.routes, (*package_command_paths, *command_paths, *entry_program_tables)
-    )
+    nested_routes = known_route_tables(claims.routes, (*package_command_paths, *command_paths))
     files = ConfigSource.from_config(config, nested_routes)
     claims.index.reject_ambiguities(files)
     manifest = (
@@ -381,7 +395,12 @@ def resolve_param_values(
         )
 
     _report_undeclared_config_keys(
-        files, claims.index, claims.routes, command_tables, package_command_paths, loose_entry
+        files,
+        claims.index,
+        claims.routes,
+        command_tables,
+        package_command_paths - frozenset(command_paths),
+        loose_entry,
     )
     inherited = (
         {}
@@ -506,6 +525,22 @@ class _Claims:
         """Record *route* as read, with the *positional_only* argument names it reports."""
         self.routes[route] = self.routes.get(route, frozenset()) | positional_only
 
+    def read_enclosing(self) -> tuple[ConfigRoute, ...]:
+        """Read the route of each scope or receiver type enclosing a read route, up to its module.
+
+        A table between a module's root table and a declaration's is such a route, read
+        though nothing may declare there, so its keys warn. Returns the routes newly read:
+        read last, so a key of another route sharing a table is that route's to report.
+        """
+        enclosing: list[ConfigRoute] = []
+        for route in tuple(self.routes):
+            for depth in range(len(route.scope_path)):
+                outer = ConfigRoute(route.module_segments, route.scope_path[:depth])
+                if outer not in self.routes:
+                    self.read(outer)
+                    enclosing.append(outer)
+        return tuple(enclosing)
+
     def route(
         self,
         kind: RouteKind,
@@ -581,15 +616,44 @@ class _Claims:
         self.index.claim(None, tiers, tuple(declared), foreign=foreign, manifest=manifest)
 
 
+def _unreached(
+    surface: ParamSurface, declared_params: Sequence[HostParamInfo]
+) -> tuple[HostParamInfo, ...]:
+    """Return the *declared_params* absent from *surface*: declared, never reached."""
+    reached = frozenset(entry.param.key for entry in surface.entries)
+    return tuple(param for param in declared_params if param.key not in reached)
+
+
+def _program_table_claims(
+    targets: Sequence[_Target], surface: ParamSurface, unreached: Sequence[HostParamInfo]
+) -> tuple[list[_Target], list[str]]:
+    """Return what a program's own tables claim: the feeding targets, the declare-only leaves.
+
+    *targets* are the program's (:func:`_targets`). A spelling several *surface*
+    parameters claim is claimed by all of them, so setting it is ambiguous; the
+    spellings of the *unreached* parameters are only declared.
+    """
+    feeding = [
+        *targets,
+        *(
+            _Target(param.declaration_path, param.key, param, (spelling,))
+            for spelling, peers in surface.ambiguous.items()
+            for param in peers
+        ),
+    ]
+    return feeding, [spelling for param in unreached for spelling in param.declared_spellings]
+
+
 def _build_claims(
     program: ProgramDeclInfo,
     program_route: ConfigRoute | None,
+    entry_segments: tuple[str, ...],
     command_paths: tuple[Table, ...],
     command_tables: frozenset[Table],
     targets: Sequence[_Target],
     surface: ParamSurface,
     declared_params: Sequence[HostParamInfo],
-    declared_programs: Sequence[ProgramDeclInfo],
+    declared_programs: Sequence[DeclaredProgram],
     positional_only: frozenset[str],
     *,
     with_manifest: bool,
@@ -603,42 +667,41 @@ def _build_claims(
     Declaration routes claim each declared parameter's bare name; only the
     *surface* parameters feed values, the rest only declare. The selected
     program's routes (its tables, and its manifest tables when *with_manifest*)
-    claim each target's won spellings; a spelling several surface parameters
-    claim is claimed by all of them, so setting it is ambiguous. The
-    declaration route of each of *declared_programs* is also that program's
-    route, so it declares every name-addressable argument. *command_tables* are
-    the registered commands' tables: one a route reads as its exact table
-    without owning it is claimed for values only, not as a declaration.
+    claim what :func:`_program_table_claims` returns. The qualified table of each
+    of *declared_programs* declares those same claims of that program, feeding
+    none: an entry file's program is routed by *entry_segments*, and has no table
+    without them. *command_tables* are the registered commands' tables: one a
+    route reads as its exact table without owning it is claimed for values only,
+    not as a declaration.
     """
     claims = _Claims(command_tables)
     for module in _report_modules(program, declared_params):
         if not module.is_entry:
             claims.read(ConfigRoute(module.segments))
     module_params = tuple(entry.param for entry in surface.entries)
-    reached = frozenset(param.key for param in module_params)
-    unreached = tuple(param for param in declared_params if param.key not in reached)
-    claims.declare((*module_params, *unreached), reached)
+    unreached = _unreached(surface, declared_params)
+    claims.declare((*module_params, *unreached), frozenset(param.key for param in module_params))
     for other in declared_programs:
-        if not other.module.is_entry:
-            claims.route(
-                RouteKind.DECLARATION,
-                ConfigRoute(other.module.segments, other.route_path),
-                (),
-                _program_leaves(other),
-                _positional_only_leaves(other),
-            )
+        segments = (
+            entry_segments if other.program.module.is_entry else other.program.module.segments
+        )
+        if not segments:
+            continue
+        other_feeding, other_declared = _program_table_claims(
+            _targets(other.program, other.surface.entries),
+            other.surface,
+            _unreached(other.surface, other.declared_params),
+        )
+        claims.route(
+            RouteKind.DECLARATION,
+            ConfigRoute(segments, other.program.route_path),
+            (),
+            (*other_declared, *(leaf for target in other_feeding for leaf in target.spellings)),
+            _positional_only_leaves(other.program),
+        )
 
-    declared = [spelling for param in unreached for spelling in param.declared_spellings]
-    feeding: list[_Target] = []
+    feeding, declared = _program_table_claims(targets, surface, unreached)
     if program_route is not None:
-        feeding = [
-            *targets,
-            *(
-                _Target(param.declaration_path, param.key, param, (spelling,))
-                for spelling, peers in surface.ambiguous.items()
-                for param in peers
-            ),
-        ]
         claims.route(RouteKind.PROGRAM, program_route, feeding, declared, positional_only)
     if with_manifest:
         claims.manifest(command_paths, feeding, declared)
@@ -815,13 +878,6 @@ def _addressable_arguments(program: ProgramDeclInfo) -> Iterator[ProgramParamInf
     """Yield *program*'s name-addressable arguments."""
     return (
         parameter for parameter in program.parameters if parameter.kind in NAME_ADDRESSABLE_ZONES
-    )
-
-
-def _program_leaves(program: ProgramDeclInfo) -> frozenset[str]:
-    """Return the config spellings of *program*'s name-addressable arguments."""
-    return frozenset(
-        name for parameter in _addressable_arguments(program) for name in parameter.cli.names
     )
 
 

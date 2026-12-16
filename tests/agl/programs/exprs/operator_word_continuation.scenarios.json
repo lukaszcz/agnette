@@ -1,0 +1,18 @@
+{
+  "scenarios": [
+    {
+      "name": "ready",
+      "params": {"ready": true, "blocked": false},
+      "expect": {
+        "stdout": "true\ntrue\n-2\n-1\ntrue\n0\n"
+      }
+    },
+    {
+      "name": "blocked",
+      "params": {"ready": false, "blocked": true},
+      "expect": {
+        "stdout": "false\nfalse\n-2\n-1\nfalse\n0\n"
+      }
+    }
+  ]
+}

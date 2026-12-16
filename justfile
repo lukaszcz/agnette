@@ -39,9 +39,10 @@ check_coverage := "100"
 # records those lines as one-sided so the gate stays at a real 100%.
 coverage_core := "sysmon"
 
-# Ceiling on any one test's CPU cost, in the configuration below. The most
-# expensive test today costs about 12 CPU seconds, so this fails a test that
-# regresses well past today's worst without tripping on scheduling noise.
+# Ceiling on any one test's CPU cost, in the configuration below. With every core
+# busy the same test costs up to about twice the CPU seconds it costs on a quiet
+# machine, so keep the ceiling at least twice the quiet cost of the most expensive
+# test: it then fails a real regression without tripping on a busy machine.
 # Run `just test-budget` to see the ranking this number is calibrated against.
 check_cpu_budget := "15"
 
@@ -60,9 +61,10 @@ test_cpu_budget := ""
 test_report_top := "25"
 
 # Cost is CPU seconds — this process plus the subprocesses it reaped — not wall
-# clock, so a number means the same thing on a busy machine as on an idle one
-# and is safe to enforce. Coverage measurement still shifts it, so a budget is
-# only meaningful against this recipe's configuration; see tests/_durations.py.
+# clock, so it excludes time spent descheduled and is safe to enforce with
+# headroom: a busy machine still raises it, up to about twofold. Coverage
+# measurement shifts it too, so a budget is only meaningful against this recipe's
+# configuration; see tests/_durations.py.
 #
 # Report the most expensive tests, or fail any that overrun a CPU budget
 test-budget:

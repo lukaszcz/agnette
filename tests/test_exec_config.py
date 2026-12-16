@@ -535,6 +535,23 @@ class TestPackageEntryConfigRoute:
 
         assert capsys.readouterr().out == "stem\n"
 
+    def test_loose_file_named_as_a_command_group_leaves_the_group_table_alone(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """``[dv]`` holds defaults of ``agm dv review``; it is also ``dv.agl``'s stem table."""
+        home, _module = self._install_registered(tmp_path, '[dv]\nlevel = "group"\n')
+        loose = tmp_path / "dv.agl"
+        loose.write_text(self._SOURCE, encoding="utf-8")
+        self._use_home(monkeypatch, home, tmp_path)
+
+        exec_engine.run(ExecArgs(file=str(loose)))
+
+        captured = capsys.readouterr()
+        assert (captured.out, captured.err) == ("unset\n", "")
+
     def test_package_entry_program_parameter_keeps_its_bare_cli_spelling(
         self,
         tmp_path: Path,
@@ -551,3 +568,92 @@ class TestPackageEntryConfigRoute:
 
         exec_engine.run(ExecArgs(file=str(module), argument_tokens=["--level", "bare"]))
         assert capsys.readouterr().out == "bare\n"
+
+
+def _two_kinds_of_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, source: str, config: str
+) -> Path:
+    """Write *source* as the ``tools/main`` package module or a loose ``main.agl``.
+
+    *config* is the config file, ``{module}`` standing for the file's table prefix.
+    """
+    home = tmp_path / "home"
+    if kind == "package":
+        entry = write_installed_package(home, "tools", source=source)
+        module = "tools.main"
+    else:
+        (home / ".agm").mkdir(parents=True)
+        entry = tmp_path / "main.agl"
+        entry.write_text(source, encoding="utf-8")
+        module = "main"
+    (home / ".agm" / "config.toml").write_text(config.format(module=module))
+    monkeypatch.setattr(
+        exec_engine,
+        "current_config_context",
+        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
+    )
+    return entry
+
+
+@pytest.mark.parametrize("kind", ["package", "loose"])
+def test_a_key_in_the_scope_table_enclosing_a_program_is_reported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+) -> None:
+    entry = _two_kinds_of_entry(
+        tmp_path,
+        monkeypatch,
+        kind,
+        "scope s\n\n  program def p(level: int = 0) -> unit = print level\nend s\n",
+        "[{module}.s]\nstray = 1\n\n[{module}.s.p]\nlevel = 7\n",
+    )
+
+    exec_engine.run(ExecArgs(file=str(entry)))
+
+    captured = capsys.readouterr()
+    assert captured.out == "7\n"
+    assert "'stray'" in captured.err
+    assert "'level'" not in captured.err
+
+
+class TestSiblingProgramTable:
+    """Another program's table is validated as that program reads it, whichever one runs."""
+
+    _SOURCE = (
+        "@param let own: int = 1\n"
+        "@param let quiet: bool = false\n"
+        "program def main() -> unit = print 0\n"
+        'program def other(@arg-pos depth: int = 1, mode: text = "m") -> unit = print own\n'
+    )
+    # Valid for `other`: an engine setting by either spelling, an argument, a module
+    # parameter it reaches and one it does not. Not valid: the last two keys.
+    _KEYS = (
+        'timeout = "5m"\n"std.config.trace" = false\nmode = "x"\nown = 3\nquiet = true\n'
+        "depth = 2\nstray = 1\n"
+    )
+
+    @pytest.mark.parametrize("kind", ["package", "loose"])
+    def test_its_keys_warn_alike_for_the_sibling_and_for_the_program_itself(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        kind: str,
+    ) -> None:
+        entry = _two_kinds_of_entry(
+            tmp_path, monkeypatch, kind, self._SOURCE, f"[{{module}}.other]\n{self._KEYS}"
+        )
+
+        exec_engine.run(ExecArgs(file=str(entry), program="other"))
+        own = capsys.readouterr()
+        exec_engine.run(ExecArgs(file=str(entry), program="main"))
+        sibling = capsys.readouterr()
+
+        assert (own.out, sibling.out) == ("3\n", "0\n")
+        assert sibling.err == own.err
+        assert "'stray'" in own.err
+        assert "'depth'" in own.err
+        for valid in ("timeout", "trace", "mode", "own", "quiet"):
+            assert f"'{valid}'" not in own.err

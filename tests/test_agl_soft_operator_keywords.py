@@ -94,10 +94,87 @@ def test_not_after_an_operand_is_a_name(source: str) -> None:
     assert ("NAME", "not") in _non_layout_tokens(source)
 
 
+@pytest.mark.parametrize(
+    "source", ["not x", "not(x)", "not[0]", "not - 1", "not.size", "not and x", "not |> f"]
+)
+def test_not_before_an_operand_start_is_the_operator_whatever_it_names(source: str) -> None:
+    """Both readings parse, so the neighbouring token decides for the operator."""
+    assert _non_layout_tokens(source)[0] == ("NOT", "not")
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["(not)(x)", "(not)[0]", "(not) - 1", "(not).size", "(not) and x", "(not) |> f", "f(step)"],
+)
+def test_parentheses_make_an_operator_word_a_name(source: str) -> None:
+    assert {("NAME", "not"), ("NAME", "step")} & set(_non_layout_tokens(source))
+
+
+def test_operator_words_after_a_loop_bound_open_the_body() -> None:
+    """The `]` of a loop bound closes no operand, unlike an index's or a list's."""
+    assert ("NOT", "not") in _non_layout_tokens("do[3] not ready until done")
+    assert ("NAME", "step") in _non_layout_tokens("do[retries[0]] step until done")
+    assert ("AND", "and") in _non_layout_tokens("do[3] flags[0] and ready until done")
+    assert ("AND", "and") in _non_layout_tokens("] and ready")
+
+
 @pytest.mark.parametrize("source", ["not", "let ok = ready and not"])
 def test_not_ending_the_input_awaits_its_operand(source: str) -> None:
     assert _non_layout_tokens(source)[-1] == ("NOT", "not")
     assert is_incomplete(source)
+
+
+@pytest.mark.parametrize("word", OPERATOR_WORDS)
+@pytest.mark.parametrize(
+    "header",
+    [
+        "import lib/{word}",
+        "import {word}",
+        "import {word}/lib",
+        "use {word}::member",
+        "use lib/{word}::member",
+        "use lib::{{member, {word}}}",
+        "use lib::* hiding {word}",
+        "use lib::member as {word}",
+        "export {word}",
+        "export lib/{word}",
+        "scope {word}",
+        "scope {word}::inner",
+        "scope outer::{word}",
+        "scope {word}\nend {word}",
+        "scope {word}::inner\nend {word}::inner",
+    ],
+)
+def test_operator_word_in_a_header_or_region_path_is_a_name(header: str, word: str) -> None:
+    """A header spells a path, where no operator can stand."""
+    assert word.upper() not in [token.type for token in tokenize(header.format(word=word))]
+
+
+@pytest.mark.parametrize("word", OPERATOR_WORDS)
+def test_operator_word_names_a_scope_region(word: str) -> None:
+    resolve_and_check_entry(
+        f"scope {word}\n  def one() -> int = 1\nend {word}\ndef two() -> int = {word}::one() + 1",
+        default_stdlib=False,
+    )
+
+
+@pytest.mark.parametrize("word", OPERATOR_WORDS)
+@pytest.mark.parametrize("source", ["{word}::member", "print {word}::member", "a + {word}::member"])
+def test_operator_word_attached_to_a_qualifier_separator_is_a_name(source: str, word: str) -> None:
+    """`word::member` is a qualifier chain; a detached `::` anchors the current module."""
+    assert word.upper() not in [token.type for token in tokenize(source.format(word=word))]
+
+
+def test_operator_word_before_a_detached_anchor_is_an_operator() -> None:
+    tokens = _non_layout_tokens("not ::ready and ::set")
+
+    assert ("NOT", "not") in tokens
+    assert ("AND", "and") in tokens
+
+
+def test_operator_words_apply_on_a_line_opening_with_an_undeclared_use() -> None:
+    """`use` before no declaration form is a name, so its line is an expression."""
+    assert ("AND", "and") in _non_layout_tokens("use and (ready)")
 
 
 @pytest.mark.parametrize(

@@ -45,6 +45,15 @@ def print_detail(label: str, value: str) -> None:
     print(f"dry-run:   {label}: {value}")
 
 
+def print_status(line: str) -> None:
+    """Print a line about the work under way: a heading or a finding.
+
+    A dry run marks it like the rest of its plan, so its stdout holds nothing else.
+    """
+
+    print(f"dry-run: {line}" if _ENABLED else line, flush=True)
+
+
 def print_result(done: str, planned: str | None = None) -> None:
     """Print a command's result line: *done* after a real run, *planned* (if any) in a dry run.
 

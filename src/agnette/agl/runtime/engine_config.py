@@ -13,7 +13,7 @@ from agnette.agl.ir.reserved_nominals import AGENT_SANDBOX_MEMBERS
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.messages import invalid_value_message
-from agnette.agl.semantics.values import IntValue, RecordValue
+from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
 from agnette.config.engine_keys import ENGINE_KEYS, NON_NEGATIVE_ENGINE_KEYS, EngineKeyKind
 
 if TYPE_CHECKING:
@@ -41,6 +41,8 @@ __all__ = [
     "prepare_engine_config",
     "restamp_engine_setting",
     "split_engine_values",
+    "timeout_seconds",
+    "timeout_value",
     "validate_engine_value",
 ]
 
@@ -389,6 +391,35 @@ class EngineRangeError(ValueError):
     """A decoded engine value outside its key's accepted range."""
 
 
+def timeout_seconds(
+    value: "Value | None", *, nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
+) -> float | None:
+    """Return the seconds an ``Option[text]`` timeout *value* carries.
+
+    ``None`` for an absent value or the ``None`` member; raises ``ValueError`` for text
+    that is no positive duration. The one reading of a timeout, the ``timeout`` setting's
+    and an ``exec`` call option's alike. *nominals* is the table that stamped *value*'s
+    ``Option`` identity.
+    """
+    from agnette.agl.runtime.option import option_text
+    from agnette.core.parse import parse_positive_timeout
+
+    if not isinstance(value, RecordValue):
+        return None
+    text = option_text(value, nominals=nominals)
+    return None if text is None else parse_positive_timeout(text)
+
+
+def timeout_value(
+    seconds: float, *, nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
+) -> RecordValue:
+    """Return the ``Option[text]`` timeout value of *seconds*: :func:`timeout_seconds`'s inverse."""
+    from agnette.agl.runtime.option import some_value
+    from agnette.core.parse import format_timeout
+
+    return some_value(TextValue(format_timeout(seconds)), nominals=nominals)
+
+
 def validate_engine_value(
     name: str, value: "Value", *, nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
 ) -> None:
@@ -399,7 +430,7 @@ def validate_engine_value(
     The one post-decode rule shared by host decoding (CLI, config tables,
     manifest, ``@config``) and a runtime source write: a present
     ``Option[text]`` must not be blank, ``timeout`` must be a positive duration
-    (:func:`~agnette.core.parse.parse_positive_timeout`), and a non-negative key must not be
+    (:func:`timeout_seconds`), and a non-negative key must not be
     negative (:class:`EngineRangeError`). *nominals* is the table that stamped
     *value*'s ``Option`` identity.
     """
@@ -407,12 +438,11 @@ def validate_engine_value(
         value, RecordValue
     ):
         from agnette.agl.runtime.option import option_text
-        from agnette.core.parse import parse_positive_timeout
 
         text = option_text(value, nominals=nominals)
         if text is not None and not text.strip():
             raise ValueError("must not be blank")
-        if text is not None and name == "timeout":
-            parse_positive_timeout(text)
+        if name == "timeout":
+            timeout_seconds(value, nominals=nominals)
     if name in NON_NEGATIVE_ENGINE_KEYS and isinstance(value, IntValue) and value.value < 0:
         raise EngineRangeError(f"must not be negative, got {value.value}")

@@ -155,6 +155,36 @@ def test_nested_constructor_and_binder_clashes_are_field_directed() -> None:
     )
 
 
+_MEMBER_WITH_FIELDS = (
+    "enum Flag\n  | on(level: int)\n  | off\n"
+    "enum Packet\n  | packet(on: Flag)\n"
+    "def probe(value: Packet) -> int =\n"
+    "  case value of | packet({pattern}) => 1{rest}\n"
+    "let result = [probe(packet(on(3))), probe(packet(off))]\n"
+    "result"
+)
+
+
+@pytest.mark.parametrize("pattern", ["on", "on = on"])
+def test_a_field_named_like_a_member_with_fields_is_ambiguous(pattern: str) -> None:
+    """Bare, the spelling is a binder or a constructor pattern short of its parentheses."""
+    _reject_type(_MEMBER_WITH_FIELDS.format(pattern=pattern, rest=""))
+
+
+@pytest.mark.parametrize(
+    ("pattern", "matched"),
+    [("on()", [1, 0]), ("Flag::on", [1, 0]), ("_ as on", [1, 1])],
+    ids=["constructor", "qualified-constructor", "binder"],
+)
+def test_a_field_named_like_a_member_with_fields_takes_either_explicit_spelling(
+    pattern: str, matched: list[int]
+) -> None:
+    rest = "" if matched[1] else " | packet(_) => 0"
+    result = evaluate_ir(_MEMBER_WITH_FIELDS.format(pattern=pattern, rest=rest))
+
+    assert [item.value for item in result["result"].elements] == matched
+
+
 def test_constructor_candidate_after_explicit_binder_is_field_directed() -> None:
     result = evaluate_ir(
         "enum Flag\n  | on\n"

@@ -1,4 +1,4 @@
-"""agm config update: create missing config files and complete their ``[deps]`` tables."""
+"""agm config update: create missing config files, complete declared ``[deps]`` entries."""
 
 from __future__ import annotations
 

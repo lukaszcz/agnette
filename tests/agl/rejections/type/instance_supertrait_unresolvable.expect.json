@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 7, "message_contains": ["Named"]}}
+{"diagnostic": {"line": 7, "message_contains": ["Named", "declare an instance"], "message_excludes": ["::{"]}}

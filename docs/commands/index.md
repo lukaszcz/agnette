@@ -60,9 +60,9 @@ Each workspace has its own tmux session, named after the project (the main works
 the [workspace environment](#environment-variables) loaded; a newly created workspace also
 runs its [setup scripts](#setup-scripts) once.
 
-A **dependency** is another repository checked out under `deps/`. Each workspace selects one
-checkout per dependency, so two branches can build against different dependency branches at
-the same time; see [Dependencies](dependencies.md).
+A **dependency** is another repository checked out under `deps/`. Each workspace declares
+its dependencies and selects one checkout of each, so two branches can build against
+different dependency branches at the same time; see [Dependencies](dependencies.md).
 
 ## Environment variables
 
@@ -113,7 +113,7 @@ Settings are layered TOML files, merged by key, later layers overriding earlier 
 | Table | Configures | Reference |
 | --- | --- | --- |
 | `[project]` | `name`: the project name, used for tmux session names | [Workspaces](workspaces.md) |
-| `[deps]` | The dependency checkout each workspace selects; maintained by `agm dep` | [Dependencies](dependencies.md) |
+| `[deps]` | The dependencies of each workspace and the checkout it selects for each; maintained by `agm dep` | [Dependencies](dependencies.md) |
 | `[run]`, `[run.<command>]` | Sandbox memory and swap limits, pseudo-terminal, command aliases | [Sandboxing](run.md) |
 | `[exec]`, `[repl]`, `[agent]`, `[modules]` | AgL engine settings, REPL settings, agent defaults, module roots | [AgL workflow DSL](agl.md) |
 | `[warnings]` | Levels of AgL static warnings | [Configuration](config.md#warnings) |
@@ -212,7 +212,8 @@ agm <command> [options] [args]
 - `agm help` prints the command overview, and `agm help <command>` a command's or group's
   help; every command also accepts `-h`/`--help`.
 - `--dry-run`, on the commands whose usage lists it, prints the planned actions as `dry-run:`
-  lines instead of performing them, and no result line.
+  lines instead of performing them. Its standard output holds nothing else: progress headings
+  are marked `dry-run:` too, and result lines are omitted.
 - `agm --version` prints the AgM and AgL standard-library versions.
 - `agm --install-completion` installs shell completion for the current shell, and
   `agm --show-completion` prints the completion script.

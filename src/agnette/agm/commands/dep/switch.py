@@ -15,7 +15,7 @@ from agnette.agm.project.dependency_env import (
     update_dependency_config,
 )
 from agnette.agm.project.layout import project_deps_dir, require_current_project_dir
-from agnette.core.fs import exists, is_dir, mkdir
+from agnette.core.fs import exists, is_dir
 
 
 def _checkout_name(dep_dir: Path, path: Path) -> str | None:
@@ -78,7 +78,7 @@ def run(args: DepSwitchArgs) -> None:
         print(f"error: deps/{args.dep}/{args.branch} already exists", file=sys.stderr)
         raise SystemExit(1)
 
-    mkdir(target_dir.parent)
+    # git creates the target's leading directories, and none when the add fails.
     if not args.no_fetch:
         git_helpers.fetch(repo_path)
     if args.create_branch:

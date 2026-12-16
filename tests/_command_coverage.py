@@ -33,15 +33,16 @@ and each needs its own end-to-end proof.
 Aggregation across ``pytest-xdist`` workers reuses the pattern established by
 :mod:`tests._durations`: each worker ships its recorded set up through
 ``config.workeroutput`` at session finish and the controller merges the shipped
-sets in ``pytest_testnodedown`` before judging.  The module is registered as a
-plugin by ``tests/conftest.py`` so its hooks live beside — not on top of — the
-duration hooks that share those names.
+sets in ``pytest_testnodedown`` before judging.  Both modules are registered as
+plugins by ``tests/conftest.py``, so their hooks of the same names live side by
+side.
 
 The gate only fires on a full-suite run; see :func:`gate_enabled`.
 """
 
 from __future__ import annotations
 
+import inspect
 import os
 import sys
 import tempfile
@@ -121,6 +122,21 @@ def leaf_commands(root: typer.Typer = app) -> frozenset[tuple[str, ...]]:
     """Return every canonical leaf-command path AgM registers."""
     aliases = group_alias_map(root)
     return frozenset((aliases.get(path[0], path[0]), *path[1:]) for path, _info in _walk(root, ()))
+
+
+def dry_run_commands(root: typer.Typer = app) -> frozenset[tuple[str, ...]]:
+    """Return the canonical path of every leaf command that accepts ``--dry-run``."""
+    aliases = group_alias_map(root)
+    return frozenset(
+        (aliases.get(path[0], path[0]), *path[1:])
+        for path, info in _walk(root, ())
+        if info.callback is not None
+        and any(
+            isinstance(parameter.default, typer.models.OptionInfo)
+            and "--dry-run" in (parameter.default.param_decls or ())
+            for parameter in inspect.signature(info.callback).parameters.values()
+        )
+    )
 
 
 # ---------------------------------------------------------------------------

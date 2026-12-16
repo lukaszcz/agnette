@@ -9,9 +9,10 @@ everywhere else.
 The operator words are soft. An operator's spelling only has to be unambiguous
 where an operand could stand instead: `INFIX_SOFT_KEYWORDS` are operators when
 they follow an operand, `PREFIX_SOFT_KEYWORDS` when they precede one without
-following another. After a `.` or `::`, or before the `=` of a named argument
-or the `:` of a field declaration, they are ordinary names, so `Option::or` and
-`flag.not()` name members the way any other spelling does.
+following another. After a `.` or `::`, before the `=` of a named argument,
+the `:` of a field declaration or an attached `::`, and in a module header or a
+`scope`/`end` line, they are ordinary names, so `Option::or`, `flag.not()` and
+`scope step` name members and regions the way any other spelling does.
 
 The exact lexical highlighter, portable highlight grammar, and generated Emacs
 lists derive from these inventories. Only `config/micro/agl.yaml` is mirrored

@@ -1812,6 +1812,63 @@ class TestDanglingOperatorContinuation:
         assert layout_tokens(source) == []
         assert ("AND", "and") in tok(source)
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "let ok = a and not\nb",
+            "let ok = a or not\n  b",
+            "let ok = not not\nb",
+            "let a = 1\nnot\nb",
+            "let a = 1; not\nb",
+        ],
+    )
+    def test_prefix_word_joins_the_next_line_wherever_it_is_an_operator(self, source: str) -> None:
+        # Whether `not` is an operator depends on the token before it as promotion reads it:
+        # an operator word, or the line break that opened its line.
+        assert tok(source)[-2:] == [("NOT", "not"), ("NAME", "b")]
+
+    @pytest.mark.parametrize("word", ["and", "or", "is", "in", "to", "downto", "step", "with"])
+    def test_every_infix_word_continues_its_line_in_each_direction(self, word: str) -> None:
+        for source in (
+            f"let v = a {word}\nb",
+            f"let v = a\n  {word} b",
+            f"let v = a {word} not\nb",
+        ):
+            assert layout_tokens(source) == []
+            assert (word.upper(), word) in tok(source)
+
+    def test_prefix_word_ending_the_source_awaits_its_operand_in_a_suite(self) -> None:
+        for source in (
+            "def f() =\n  a and not",
+            "def f() =\n  a and not\n",
+            "let ok = a and not\n",
+        ):
+            assert [t for t in tok(source) if t[0] != "_DEDENT"][-1] == ("NOT", "not")
+        assert tok("for x in xs do\n  not")[-3:] == [
+            ("NOT", "not"),
+            ("_DEDENT", ""),
+            ("done", "done"),
+        ]
+
+    def test_prefix_word_naming_a_value_ends_its_line(self) -> None:
+        # Before the loop's own `done` nothing follows for `not` to negate.
+        assert ("NAME", "not") in tok("for x in xs do\n  not\ndone")
+        assert layout_tokens("let a = not\nlet b = 1") == ["_NEWLINE"]
+
+    @pytest.mark.parametrize("source", ["let a = not and\nlet b = 1", "f()\nand\nb"])
+    def test_operator_word_naming_a_value_ends_its_line(self, source: str) -> None:
+        # After a prefix word, or opening a line, `and` follows no operand: it is a name.
+        assert layout_tokens(source)[-1] == "_NEWLINE"
+        assert ("NAME", "and") in tok(source)
+
+    @pytest.mark.parametrize("source", ["let a = -\n5", "let a = 1\n-\nb", "-\nb"])
+    def test_prefix_minus_joins_the_next_line(self, source: str) -> None:
+        assert tok(source)[-2][0] == "MINUS"
+
+    def test_operator_name_opening_a_line_is_a_value(self) -> None:
+        # No operand precedes `|>` on its own line, whatever ended the line before.
+        assert layout_tokens("f()\n|>\nb") == ["_NEWLINE", "_NEWLINE"]
+
     def test_dot_joins_the_next_line(self) -> None:
         assert layout_tokens("let a = xs.\n  map(f)") == []
 
@@ -1841,6 +1898,60 @@ class TestDanglingOperatorContinuation:
     def test_wildcard_import_ends_its_line(self) -> None:
         # The `*` of a wildcard header is not an operator: its `/` closes no operand.
         assert layout_tokens("import foo/*\nlet a = 1") == ["_NEWLINE"]
+
+    def test_header_after_an_item_separator_ends_its_line(self) -> None:
+        assert layout_tokens("let a = 1; import foo/*\nlet b = 2") == ["_NEWLINE"]
+
+    def test_item_after_a_header_continues_like_any_other(self) -> None:
+        assert layout_tokens("import foo; let a = 1 +\n2") == []
+
+    @pytest.mark.parametrize("word", ["and", "step", "not"])
+    def test_region_named_as_an_operator_word_ends_its_lines(self, word: str) -> None:
+        # A region line spells a path, so its last segment awaits no operand.
+        source = f"scope lib::{word}\nlet x = 1\nend lib::{word}\nlet y = 2"
+        assert layout_tokens(source) == ["_NEWLINE", "_NEWLINE", "_NEWLINE"]
+        source = f"scope {word}\n  -x\nend {word}"
+        assert layout_tokens(source) == ["_INDENT", "_DEDENT", "_NEWLINE"]
+
+    def test_name_spelled_as_a_region_word_continues_its_line(self) -> None:
+        assert layout_tokens("let x = end -\nstart") == []
+        assert layout_tokens("end -\nstart") == []
+        assert layout_tokens("end.size +\n1") == []
+        assert layout_tokens("scope::x +\n1") == []
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "let end = true\nend and\nfalse",
+            "scope r\n  def f(end: bool) -> bool =\n    end and\n      true\nend r",
+            "scope r\nend r\n\nend and\nfalse",
+        ],
+    )
+    def test_end_line_continues_where_no_region_is_open_at_its_level(self, source: str) -> None:
+        # `end PATH` closes a region only where one is open at its own layout level.
+        tokens = tok(source)
+        after = tokens[tokens.index(("AND", "and")) + 1]
+        assert after[0] in ("true", "false")
+
+    @pytest.mark.parametrize("word", ["use", "import", "export"])
+    def test_header_word_naming_a_value_continues_its_line(self, word: str) -> None:
+        source = f"let {word} = 1\n{word} +\n1"
+        assert layout_tokens(source) == ["_NEWLINE"]
+        assert (word.upper(), word) not in tok(source)
+
+    def test_use_header_split_after_an_operator_is_one_declaration(self) -> None:
+        # Layout and promotion read the same item: joined, it is a whole declaration.
+        assert layout_tokens("use a as\nb") == []
+        assert tok("use a as\nb")[0] == ("USE", "use")
+
+    @pytest.mark.parametrize("source", ["use a::b\n  + c", "use x\n  + 1", "import\n  - 1"])
+    def test_more_indented_operator_continues_a_header_shaped_line(self, source: str) -> None:
+        # A module header owns no block, so the line can only continue an expression.
+        assert layout_tokens(source) == []
+        assert tok(source)[0][0] == "NAME"
+
+    def test_more_indented_operator_opens_the_block_of_a_region(self) -> None:
+        assert layout_tokens("scope x\n  - 1\nend x") == ["_INDENT", "_DEDENT", "_NEWLINE"]
 
     def test_trailing_comma_of_an_inline_record_body_ends_its_line(self) -> None:
         assert layout_tokens("record R = a: int,\nlet x = 1") == ["_NEWLINE"]
@@ -1891,6 +2002,26 @@ class TestLeadingOperatorContinuation:
         source = "let ok = not\n  b"
         assert layout_tokens(source) == []
         assert ("NOT", "not") in tok(source)
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "do[5]\n  -x\n  y\nuntil c",
+            "do[5]\n  .send()\n  y\nuntil c",
+            "do[5]\n  and\n  y\nuntil c",
+            "def f(x: int) -> int\n  -x\n  y",
+            "def f(x: int = 1) -> (int) -> int\n  .scale(x)\n  y",
+            "def f(and: bool)\n  and\n  y",
+            "instance def negated: Show[int]\n  -x\n  y",
+        ],
+    )
+    def test_suite_opens_whatever_its_first_token(self, source: str) -> None:
+        # A loop bound's `]` and a signature end no operand a suite could continue.
+        assert layout_tokens(source)[:2] == ["_INDENT", "_NEWLINE"]
+
+    def test_more_indented_operator_continues_a_body_after_its_equals(self) -> None:
+        assert layout_tokens("def f(x: int) -> int = x\n  + 1") == []
+        assert layout_tokens("let f = fn (x) => do[5] x until c\n  |> g") == []
 
     def test_more_indented_field_named_as_an_operator_word_opens_a_record_body(self) -> None:
         source = "record R\n  and: int"

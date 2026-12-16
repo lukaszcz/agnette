@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 8, "message_contains": ["display", "Cannot unify 'text' with 'int'"]}}
+{"diagnostic": {"line": 8, "message_contains": ["display", "expected 'int', got 'text'"]}}

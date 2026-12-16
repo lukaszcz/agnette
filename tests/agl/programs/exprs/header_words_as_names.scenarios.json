@@ -1,0 +1,18 @@
+{
+  "scenarios": [
+    {
+      "name": "set",
+      "params": {"scope": 2, "end": true},
+      "expect": {
+        "stdout": "[2, 3]\n5\n10\n5\n3\ntrue\ntrue\n"
+      }
+    },
+    {
+      "name": "clear",
+      "params": {"scope": 0, "end": false},
+      "expect": {
+        "stdout": "[0, 1]\n1\n2\n1\n1\nfalse\nfalse\n"
+      }
+    }
+  ]
+}
