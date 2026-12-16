@@ -43,6 +43,7 @@ from lark.lexer import Lexer, LexerState, Token
 from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.keywords import (
     KW_AS,
+    KW_DO,
     KW_END,
     KW_EXPORT,
     KW_EXTENDS,
@@ -59,7 +60,7 @@ from agnette.agl.lexer.operators import (
     EXPRESSION_END_TYPES,
     INFIX_OPERAND_START_TYPES,
     SLASH_LEFT_OPERAND_TYPES,
-    promotes_as_operator,
+    promoted_type,
     scanner_token_type,
 )
 from agnette.agl.lexer.positions import (
@@ -398,14 +399,19 @@ def _remap(tokens: Iterator[Token]) -> Iterator[Token]:
 # The three header keywords whose clause a hiding promotion can terminate.
 _HEADER_TYPES = frozenset({IMPORT, USE, EXPORT})
 
+# Keywords whose item spells a path rather than an expression: no operator stands in one.
+_PATH_ITEM_TYPES = _HEADER_TYPES | {SCOPE, END}
 
-def _header_after(header: str | None, token_type: str) -> str | None:
+
+def _header_after(
+    header: str | None, token_type: str, openers: frozenset[str] = _HEADER_TYPES
+) -> str | None:
     """Return the header keyword still open after a token of *token_type*, else ``None``.
 
-    A header runs from its keyword to the next item boundary; *header* is the one open before
-    the token.
+    A header runs from its keyword, one of *openers*, to the next item boundary; *header* is
+    the one open before the token.
     """
-    if token_type in _HEADER_TYPES:
+    if token_type in openers:
         return token_type
     if token_type in ITEM_BOUNDARY_TOKENS:
         return None
@@ -515,6 +521,17 @@ def _is_use_declaration(tokens: list[Token], index: int) -> bool:
     return header[-1].type in _USE_HEADER_END_TYPES
 
 
+def _following(tokens: list[Token], index: int) -> Token | None:
+    """The token after ``tokens[index]``, ``None`` when no source text follows it.
+
+    The layout's closing tokens (``_DEDENT``, a loop's synthetic ``done``) are zero-width.
+    """
+    for position in range(index + 1, len(tokens)):
+        if tokens[position].start_pos != tokens[position].end_pos:
+            return tokens[index + 1]
+    return None
+
+
 def _promote_soft_keywords(tokens: list[Token]) -> list[Token]:
     """Contextually promote soft keywords in the post-layout token stream.
 
@@ -522,12 +539,16 @@ def _promote_soft_keywords(tokens: list[Token]) -> list[Token]:
     - 'import' → IMPORT, 'use' → USE, and 'export' → EXPORT at item-start.
     - 'scope' → SCOPE at item-start before a scope path.
     - 'end' → END only for a complete closer at its region's layout level.
-    - an operator word → its upper-cased type in operator position only.
+    - an operator word → its upper-cased type in operator position only, and
+      nowhere in the item one of the keywords above opens.
     """
     result: list[Token] = []
     scope_layouts: list[int] = []
     layout_depth = 0
     prev_type: str | None = None  # None means start-of-stream
+    path_item: str | None = None
+    # Per open `[`, the `do` whose loop bound it opens: its `]` closes no operand.
+    bound_openers: list[str | None] = []
 
     for index, tok in enumerate(tokens):
         tt = tok.type
@@ -558,13 +579,19 @@ def _promote_soft_keywords(tokens: list[Token]) -> list[Token]:
             ):
                 tok = _retype(tok, END)
                 scope_layouts.pop()
-            elif tv in OPERATOR_SOFT_KEYWORDS and promotes_as_operator(
-                tv, prev_type, tokens[index + 1].type if index + 1 < len(tokens) else None
-            ):
-                tok = _retype(tok, tv.upper())
+            elif tv in OPERATOR_SOFT_KEYWORDS and path_item is None:
+                tok = _retype(tok, promoted_type(tok, prev_type, _following(tokens, index)))
+
+        bound_opener = None
+        if tt == LSQB:
+            is_bound = prev_type is not None and scanner_token_type(prev_type) == KW_DO
+            bound_openers.append(prev_type if is_bound else None)
+        elif tt == RSQB and bound_openers:
+            bound_opener = bound_openers.pop()
 
         result.append(tok)
-        prev_type = tok.type
+        prev_type = bound_opener or tok.type
+        path_item = _header_after(path_item, tok.type, _PATH_ITEM_TYPES)
 
     return result
 

@@ -1,0 +1,29 @@
+# A line break never separates an operator word from its operand, and neither a
+# path nor the first line of a suite is read as a continuation.
+
+scope step
+  def first() -> int = 1
+end step
+
+def negate(n: int) -> int
+  -n
+
+def both(ready: bool, blocked: bool) -> bool =
+  ready and not
+    blocked
+
+def either(ready: bool, blocked: bool) -> bool =
+  not
+  blocked
+    or ready
+
+program def main(ready: bool, blocked: bool) -> unit =
+  print both(ready, blocked)
+  print either(ready, blocked)
+  var left = 2
+  do[3]
+    -left |> print
+    left := left - 1
+  until left == 0
+  do[1] not blocked |> print until true
+  print (step::first() + negate 1)

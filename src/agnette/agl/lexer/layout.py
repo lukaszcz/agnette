@@ -34,9 +34,14 @@ Key rules
   rather than continuing the line.  The indentation requirement on the second
   form is what keeps a block's own item — ``-x``, ``.map(f)`` — a statement of
   its own; a prefix word (``not ready``) takes no left operand, so it opens an
-  item at any indentation.  Operator position is decided by
-  :func:`agnette.agl.lexer.operators.stands_as_operator`, the predicate soft-keyword
-  promotion later reads, so the two passes cannot disagree.
+  item at any indentation.  Neither form applies to an item that spells a path
+  rather than an expression: a module header, or a region's ``scope`` or ``end``
+  line.  A suite's first line is no continuation either: the ``]`` of a loop
+  bound closes no operand, and after a ``def`` signature without its ``=`` only
+  the suite can open.  Operator position is decided by
+  :mod:`agnette.agl.lexer.operators` from the neighbours soft-keyword promotion
+  later reads -- the promoted type of the token before, none where an item
+  starts -- so the two passes cannot disagree.
 - At EOF: unwind remaining indent levels with ``_DEDENT`` s.
 - Template tokens never produce ``_NEWLINE`` s (the scanner does not emit them
   inside templates).
@@ -63,29 +68,40 @@ from lark.lexer import Token
 
 from agnette.agl.keywords import (
     KW_CATCH,
+    KW_DEF,
     KW_DO,
     KW_DONE,
     KW_ELSE,
+    KW_END,
     KW_EXPORT,
     KW_FINALLY,
     KW_IMPORT,
+    KW_SCOPE,
     KW_UNTIL,
     KW_USE,
 )
 from agnette.agl.lexer.errors import LexError
-from agnette.agl.lexer.operators import continues_operand, opens_suite, stands_as_operator
+from agnette.agl.lexer.operators import (
+    continues_operand,
+    opens_suite,
+    promoted_type,
+    stands_as_operator,
+)
 from agnette.agl.lexer.positions import token_span
 from agnette.agl.lexer.tokens import (
     ARROW,
+    DCOLON,
     DEDENT,
     EQ,
     ERROR,
     INDENT,
     LAYOUT_DELIMITERS,
     LSQB,
+    NAME,
     NEWLINE,
     PIPE,
     RSQB,
+    SEMICOLON,
     THIN_ARROW,
 )
 
@@ -113,6 +129,10 @@ _CONTINUATION = {
 # a wildcard header is an operator name that closes an operand, and would
 # otherwise read as a dangling operator.
 _HEADER_WORDS = frozenset({KW_IMPORT, KW_USE, KW_EXPORT})
+
+# Words that open a region line, which spells a `::` path the same way: the
+# path's last segment may be an operator word, and awaits no operand.
+_REGION_WORDS = frozenset({KW_SCOPE, KW_END})
 
 
 def _closing_position(last: Token) -> Token:
@@ -262,13 +282,46 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             if not is_explicit_terminator:
                 yield _synthetic(KW_DONE, KW_DONE, closing)
 
-    # Anchor of every closing `_DEDENT`/`done`, and its predecessor: the operator-position
-    # test reads the token on either side of a line break.
+    # Anchor of every closing `_DEDENT`/`done`.
     last_real: Token | None = None
-    prev_real: Token | None = None
-    # First significant token of the current logical line, kept across every
-    # suppressed newline and cleared when a line break is actually emitted.
-    line_start: Token | None = None
+    # Promoted type of the token before `last_real` in its item, None when
+    # `last_real` opens it: the left neighbour promotion gives `last_real`.
+    left_type: str | None = None
+    # First token of the current item, kept across every suppressed newline and
+    # cleared when a line break is emitted or a `;` ends the item.
+    item_start: Token | None = None
+    # How the item reads as a region line, `scope`/`end` and a `::` path: None
+    # when it is none, else whether the path so far is complete.
+    region_path: bool | None = None
+    # Whether the item is a `def` signature still awaiting its `=` or suite.
+    in_signature = False
+    # Whether `last_real` is the `]` of a loop bound, which closes no operand.
+    bound_closed = False
+
+    def _last_type(following: Token | None) -> str:
+        """The promoted type `last_real` shows *following*; a loop bound's `]` shows its `do`."""
+        if bound_closed:
+            return KW_DO
+        return promoted_type(cast(Token, last_real), left_type, following)
+
+    def _advance(token: Token, *, closes_bound: bool = False) -> None:
+        """Record *token* as the last real token of its item."""
+        nonlocal last_real, left_type, item_start, region_path, in_signature, bound_closed
+        if item_start is None:
+            item_start, left_type, in_signature = token, None, False
+            region_path = False if token.type == NAME and str(token) in _REGION_WORDS else None
+        else:
+            left_type = _last_type(token)
+            if region_path is not None:
+                segment_due = DCOLON if region_path else NAME
+                region_path = not region_path if token.type == segment_due else None
+        if token.type == KW_DEF:
+            in_signature = True
+        elif token.type == EQ and paren_level == 0:
+            in_signature = False
+        last_real, bound_closed = token, closes_bound
+        if token.type == SEMICOLON:
+            item_start = None
 
     while True:
         tok = _next()
@@ -278,8 +331,7 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
         # Track bracket/template depth
         if tok.type in _OPEN_BRACKETS:
             paren_level += 1
-            prev_real, last_real = last_real, tok
-            line_start = line_start if line_start is not None else tok
+            _advance(tok)
             if _pending_loop_body and _do_bound_paren_level == -1:
                 # First open bracket on the `do` line (before any body token).
                 if tok.type == LSQB:
@@ -294,14 +346,14 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             continue
 
         if tok.type in _CLOSE_BRACKETS:
+            closes_bound = _do_bound_paren_level == paren_level and tok.type == RSQB
             if paren_level > 0:
-                if _do_bound_paren_level == paren_level and tok.type == RSQB:
+                if closes_bound:
                     # Closing the loop-bound bracket.  The bound is done;
                     # the next significant token determines inline vs suite.
                     _do_bound_paren_level = -1
                 paren_level -= 1
-            prev_real, last_real = last_real, tok
-            line_start = line_start if line_start is not None else tok
+            _advance(tok, closes_bound=closes_bound)
             yield tok
             continue
 
@@ -317,8 +369,7 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
                 # A significant token appeared on the `do` line after the bound
                 # (or without a bound) → body is inline, clear pending.
                 _pending_loop_body = False
-            prev_real, last_real = last_real, tok
-            line_start = line_start if line_start is not None else tok
+            _advance(tok)
             yield tok
             continue
 
@@ -338,7 +389,9 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
         # second for the operator-position test the leading one applies to it.
         sig, after_sig = _peek_pair()
 
-        in_header = line_start is not None and str(line_start) in _HEADER_WORDS
+        in_header = item_start is not None and (
+            str(item_start) in _HEADER_WORDS or region_path is True
+        )
         current_level = indent_stack[-1]
 
         # Dangling-operator rule: the line ended with an operator still awaiting
@@ -350,11 +403,7 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             not in_header
             and last_real is not None
             and not (indent_width - base > current_level and opens_suite(last_real))
-            and stands_as_operator(
-                last_real,
-                prev_real.type if prev_real is not None else None,
-                sig.type if sig is not None else None,
-            )
+            and stands_as_operator(last_real, left_type, sig)
         ):
             continue
 
@@ -380,15 +429,12 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             # operator on the operand the line before closed continues that
             # line instead of opening a block.  Requiring the indentation is
             # what keeps a block's own item — `-x`, `.map(f)` — a statement of
-            # its own.
+            # its own.  After a signature only its suite can open.
             if (
                 not in_header
+                and not in_signature
                 and sig is not None
-                and continues_operand(
-                    sig,
-                    last_real.type if last_real is not None else None,
-                    after_sig.type if after_sig is not None else None,
-                )
+                and continues_operand(sig, _last_type(sig), after_sig)
             ):
                 continue
             # Indent: push new level, emit _INDENT.
@@ -397,12 +443,12 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             tag = current_level if _pending_loop_body else None
             loop_body_enclosing.append(tag)
             _pending_loop_body = False
-            line_start = None
+            item_start = None
             yield _synthetic(INDENT, "", tok)
         elif indent_width == current_level:
             # Same level: emit _NEWLINE as-is
             _pending_loop_body = False
-            line_start = None
+            item_start = None
             yield tok
         else:
             # Dedent: pop levels and emit _DEDENT for each
@@ -426,7 +472,7 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
                 errors.append(error)
             # Emit _NEWLINE at the restored level
             _pending_loop_body = False
-            line_start = None
+            item_start = None
             yield tok
 
     # EOF: unwind remaining indent levels with _DEDENT tokens anchored at the

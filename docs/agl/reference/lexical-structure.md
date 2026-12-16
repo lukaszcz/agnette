@@ -138,7 +138,8 @@ as for `.`, `:=`, and a signature's `->`.
 
 **Trailing operator.** A line ending with an operator that still awaits its
 operand is unfinished, so the next line continues it whatever its
-indentation:
+indentation. A prefix operator awaits one as well: a line may end in `not` or
+a negating `-`.
 
 ```agl
 program def main() -> unit =
@@ -183,10 +184,29 @@ The prefix operator `not` takes no operand from the line before, so a line
 opening with it never continues that line: it is an item at any indentation,
 and a suite may begin with `not ready`.
 
-Two exceptions:
+The first line of a suite is never a continuation, whatever it opens with. The
+line before a suite ends no operand: neither the `]` of a loop bound nor a
+function signature written without `=` does.
+
+```agl
+def negate(n: int) -> int
+  -n
+
+program def main() -> unit =
+  var n = 3
+  do[2]
+    -n |> print
+    n := n - 1
+  until n == 1
+  print (negate n)
+```
+
+Three exceptions:
 
 - **Module headers.** Neither form applies to a module header, which spells a
   path rather than an expression.
+- **Region lines.** Neither form applies to a line that consists of `scope` or
+  `end` and a `::` path, for the same reason.
 - **`:=`** is the one continuation operator that also opens an indented suite
   ([Bindings and scope](bindings-and-scope.md#suite-initializers)), so a line
   more indented than a trailing `:=` opens the assignment's block rather than
@@ -426,39 +446,57 @@ in operator position alone:
 
 A token closes an operand when it ends a value: a `NAME`, a number, `true`,
 `false`, `null`, a template's closing quote, or a closing `)`, `]`, or `}`.
-A token can start one when it begins a value: a `NAME` or a qualifier, a
-number, `true`, `false`, `null`, a template's opening quote, a `$` literal, an
-opening `(`, `[`, or `{`, a `-`, a leading `.`, an operator name, `break`, or
-`continue`. A `not` that ends the source still awaits its operand, so it is
+The `]` of a loop bound closes none: a loop body follows it. The first token
+of a line that continues no other follows no operand either.
+A token can start an operand when it begins a value: a `NAME` or a qualifier,
+a number, `true`, `false`, `null`, a template's opening quote, a `$` literal,
+an opening `(`, `[`, or `{`, a `-`, a leading `.`, an operator name, `break`,
+or `continue`. A `not` that ends the source still awaits its operand, so it is
 the operator. So `a or b`, `not ready`, and `1 to 9 step 2` read as operators.
-Within those windows, two positions still spell a name:
+Within those windows, three positions still spell a name:
 
-- **Before `=` or `:`.** A following `=` or `:` marks a name: `R(step = 2)`
-  names an argument and `with: int` a field.
+- **Before `=`, `:`, or an attached `::`.** A following `=` or `:` marks a
+  name: `R(step = 2)` names an argument and `with: int` a field. A `::` written
+  directly after the word makes it a qualifier, so `step::first` selects a
+  member of a scope or type named `step`, while `not ::ready` negates a member
+  of the current module.
 - **After `.`, `::`, a declaration keyword, `for`, or `as`.** Only a name can
   stand there, so `Option::or` and `flag.not()` name members, and
   `for not in flags` binds a loop variable. The declaration keywords are
   `def`, `record`, `enum`, `exception`, `type`, `trait`, and `instance`.
+- **In a module header or a region line.** `import`, `use`, `export`, `scope`,
+  and `end` each spell a path, so `import lib/not`, `use lib::* hiding and`,
+  and `scope step` name a module, a member, and a region.
 
 At an unqualified type head, `not` is a name too, including in
 `extends not[T]` and `{not[T]}`.
 
 Because the window is decided by the neighbouring tokens alone, an operator
-word used as a value name reads as intended only where its window is closed:
+word that names a value is read as the operator wherever its window is open.
+Parentheses close the window: `(step)` and `(not)` are names everywhere.
 
-- Directly after an operand, an infix word is the operator and `not` is a
-  name. With a binding `step`, `print step` is a syntax error: write
-  `print(step)`. With a binding `not`, `print not` passes it. The argument of
-  a [single-argument call](functions.md#calling-functions) is never a prefix
-  operation, so `print not ready` is a syntax error: write
+- **An infix word directly after an operand is the operator.** A value's name
+  stands there only as the argument of a
+  [single-argument call](functions.md#calling-functions): with a binding
+  `step`, `print step` is a syntax error, so write `print(step)`.
+- **`not` before a token that can start an operand is the operator**, unless
+  it follows an operand itself. With a binding `not`:
+
+  | Written | Read as | Write instead |
+  | ------- | ------- | ------------- |
+  | `not x`, `not(x)`, `not[0]` | the negation of `x`, `(x)`, `[0]` | `(not)(x)`, `(not)[0]` |
+  | `not - 1`, `not.size` | the negation of `-1`, of `.size` | `(not) - 1`, `(not).size` |
+  | `not and x`, `not \|> f` | the negation of `and x`, of `\|> f` | `(not) and x`, `(not) \|> f` |
+  | `not` ending a line before a line that opens with such a token | the negation of that line | `(not)` |
+  | `not` ending the source | an unfinished negation | `(not)` |
+
+  An enum member with a payload cannot be named `not`: a branch after `|` may
+  legitimately begin with `not (`.
+- **Elsewhere `not` is a name.** `[not]`, `f(not)`, `not == flag`,
+  `fn not => not`, an enum member `| not`, and the argument in `print not` all
+  read a binding or declare one. The argument of a single-argument call is
+  never a prefix operation, so `print not ready` is a syntax error: write
   `print(not ready)`.
-- Elsewhere a `not` with nothing after it to negate is a name: `[not]`,
-  `f(not)`, `not == flag`, `fn not => not`, and an enum member `| not` all
-  read a binding or declare one.
-- Before a token that can start an operand `not` is the operator, so an enum
-  member with a payload cannot be named `not` — a branch after `|` may
-  legitimately begin with `not (` — and a binding `not` cannot stand directly
-  before a word operator: `not and x` negates `and`.
 
 ## Qualifier chains
 
