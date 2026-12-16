@@ -1,0 +1,6 @@
+# A type this module cannot name keeps its full path.
+import tools/audit
+
+program def main() -> unit =
+  let summary: text = audit::latest()
+  print summary

@@ -1,0 +1,1 @@
+{"diagnostic": {"line": 10, "message_contains": ["Type mismatch", "expected 'Option'", "'option::Option[int]'"]}}

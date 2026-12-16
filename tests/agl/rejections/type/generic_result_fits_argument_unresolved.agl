@@ -1,0 +1,7 @@
+def empty[T]() -> array[T] = []
+
+def count[T](items: array[T]) -> int = 0
+
+program def main() -> unit =
+  let total: int = count(empty())
+  print "%{total}"

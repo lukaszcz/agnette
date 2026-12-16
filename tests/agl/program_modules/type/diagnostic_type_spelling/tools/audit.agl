@@ -1,0 +1,3 @@
+import tools/review
+
+def latest() -> review::Finding = review::first-finding()

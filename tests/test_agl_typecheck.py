@@ -5555,7 +5555,7 @@ class TestLambda:
             'invoke(1, fn(value: int) => Option::Some(value = "bad"))'
         )
         assert "lambda's result" in str(err)
-        assert "got 'std/option::Option::Some[text]'" in str(err)
+        assert "got 'Option::Some[text]'" in str(err)
 
     def test_unannotated_lambda_param_without_context_is_rejected(self) -> None:
         err = reject_type("let identity = fn value => value\nidentity")
@@ -9039,7 +9039,7 @@ class TestProvisionalContainerLiterals:
         error = reject_type(
             f"let choose: bool = true\ndef none[T]() -> Option[T] = Option::None\n{source}"
         )
-        assert "'std/option::Option::Some[int]'" in str(error)
+        assert "'Option::Some[int]'" in str(error)
         assert "cannot unify" not in str(error).lower()
         assert hint in str(error).lower()
 
@@ -12104,14 +12104,10 @@ class TestGenerics:
     # cannot infer type arg for generic-as-value from context
     # ------------------------------------------------------------------
 
-    def test_d5_uninferable_from_wrong_arity_context(self) -> None:
-        # id is (T) -> T but context is () -> int (arity mismatch) — T stays unsolved
+    def test_d5_wrong_arity_context_is_a_mismatch(self) -> None:
+        # id is (T) -> T but context is () -> int: no T fits, so the shape is reported.
         err = reject_type("def id[T](x: T) -> T = x\nlet f: () -> int = id\nf()")
-        assert (
-            "infer" in str(err).lower()
-            or "type argument" in str(err).lower()
-            or "annotate" in str(err).lower()
-        )
+        assert "Type mismatch" in str(err)
 
     # ------------------------------------------------------------------
     # Structural inference through dict and function types

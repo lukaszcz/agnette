@@ -87,6 +87,7 @@ from agnette.agl.scope.symbols import (
     ReceiverOwner,
     ScopeNode,
     ScopePath,
+    SiteRegion,
     TypeOwner,
     TypeSelection,
     UnknownMemberError,
@@ -213,6 +214,10 @@ type Speller = Callable[[DeclarationKey, int], str | None]
 ``None`` where none does, or the node is neither.
 """
 
+type TopLevelSpeller = Callable[[DeclarationKey, frozenset[str]], str | None]
+"""Spells a declaration as a module's top level writes it, with the type parameters given in
+scope; ``None`` when it cannot."""
+
 
 @dataclass(frozen=True, slots=True)
 class ResolvedProgram:
@@ -263,22 +268,27 @@ class ResolvedProgram:
         """
         return self._speller(module_id, LookupKind.TYPE)
 
+    def top_level_type_speller(self, module_id: ModuleId) -> TopLevelSpeller:
+        """Return the speller of types as written at *module_id*'s top level.
+
+        Like :meth:`type_speller`, verified against the real type lookup there.
+        """
+        sources = self.sources(module_id)
+        span = self.modules[module_id].resolved.program.span
+
+        def spell(declaration: DeclarationKey, type_params: frozenset[str]) -> str | None:
+            region = SiteRegion((), type_params, span)
+            return _spell_in(sources, region, LookupKind.TYPE, declaration)
+
+        return spell
+
     def _speller(self, module_id: ModuleId, kind: LookupKind) -> Speller:
         sources = self.sources(module_id)
         regions = self.modules[module_id].resolved.site_regions
 
         def spell(declaration: DeclarationKey, node_id: int) -> str | None:
             region = regions.get(node_id)
-            if region is None:
-                return None
-            return sources.spell_constructor(
-                declaration,
-                region.scope_path,
-                region.span,
-                type_params=region.type_params,
-                by_scrutinee=kind is LookupKind.CONSTRUCTOR,
-                kind=kind,
-            )
+            return None if region is None else _spell_in(sources, region, kind, declaration)
 
         return spell
 
@@ -296,6 +306,20 @@ class ResolvedProgram:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _spell_in(
+    sources: ModuleSources, region: SiteRegion, kind: LookupKind, declaration: DeclarationKey
+) -> str | None:
+    """Spell *declaration* as written in *region* in a *kind* position, if it can be."""
+    return sources.spell_constructor(
+        declaration,
+        region.scope_path,
+        region.span,
+        type_params=region.type_params,
+        by_scrutinee=kind is LookupKind.CONSTRUCTOR,
+        kind=kind,
+    )
 
 
 def _item_atom(item: ScopedDeclaration | BuiltinVarDecl, scope_path: ScopePath) -> NameAtom:

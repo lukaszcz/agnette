@@ -1,0 +1,11 @@
+# A prelude type whose name this module redeclares is spelled through its module.
+import std/option
+
+record Option
+  label: text
+
+def first[T](items: array[T]) -> option::Option[T] = option::None
+
+program def main() -> unit =
+  let picked: Option = first([1])
+  print picked.label

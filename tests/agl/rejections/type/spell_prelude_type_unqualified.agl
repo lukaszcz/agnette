@@ -1,0 +1,4 @@
+# A prelude type is spelled as this module writes it, without its module path.
+program def main() -> unit =
+  let label: text = Some(1)
+  print label

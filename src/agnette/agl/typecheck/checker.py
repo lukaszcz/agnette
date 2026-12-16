@@ -566,7 +566,7 @@ def _written_at_site(
     spelled = spell_types(types)
     if spelled is None or not all(table.is_nameable(typ) for typ in types):
         return None
-    with site_spellings(spelled):
+    with site_spellings(spelled.get):
         return [repr(typ) for typ in types]
 
 
@@ -1930,7 +1930,8 @@ class _Checker:
         self._current_constraints = constraints
         self._current_givens = givens_of(constraints, self._env.type_table)
         try:
-            yield
+            with self._env.module_spelling(self._current_type_vars):
+                yield
         finally:
             self._current_type_vars, self._current_constraints, self._current_givens = saved
 
@@ -2007,16 +2008,19 @@ class _Checker:
         old_type_vars = self._current_type_vars
         self._current_type_vars = type_vars
         try:
-            for fd in fields:
-                if fd.default is None:
-                    continue
-                assert fd.type_expr is not None
-                field_type = self._env.resolve_type_expr(
-                    fd.type_expr, span=fd.span, type_vars=type_vars
-                )
-                default_type = self._check_boundary_expr(fd.default, expected=field_type)
-                self._assert_assignable_from(default_type, field_type, fd.default.span, fd.default)
-                self._require_folded_constant(fd.default, "Field default")
+            with self._env.module_spelling(type_vars):
+                for fd in fields:
+                    if fd.default is None:
+                        continue
+                    assert fd.type_expr is not None
+                    field_type = self._env.resolve_type_expr(
+                        fd.type_expr, span=fd.span, type_vars=type_vars
+                    )
+                    default_type = self._check_boundary_expr(fd.default, expected=field_type)
+                    self._assert_assignable_from(
+                        default_type, field_type, fd.default.span, fd.default
+                    )
+                    self._require_folded_constant(fd.default, "Field default")
         finally:
             self._current_type_vars = old_type_vars
 
@@ -2604,7 +2608,12 @@ class _Checker:
                     ),
                 )
             self._settle_region(region, final=True)
-            region.engine.check_requirements()
+            try:
+                region.engine.check_requirements()
+            except InferenceError:
+                if expected is not None:
+                    self._reject_unfit_result(typ, expected, expr.span)
+                raise
             for obligation in region.finalization_obligations:
                 if isinstance(obligation, PendingBuiltinObligation):
                     self._builtins.finalize(
@@ -8097,7 +8106,10 @@ class _Checker:
             return
         if is_assignable_in(self._env.type_table, value_type, target_type):
             return
-        raise AglTypeError(
+        raise self._type_mismatch(value_type, target_type, span)
+
+    def _type_mismatch(self, value_type: Type, target_type: Type, span: SourceSpan) -> AglTypeError:
+        return AglTypeError(
             f"Type mismatch: expected '{target_type!r}', got '{value_type!r}'."
             f"{json_cast_hint(value_type, target_type, self._env.type_table)}",
             span=span,
@@ -8108,9 +8120,11 @@ class _Checker:
     ) -> None:
         """Constrain a boundary whose types are not yet solved, as an argument slot does.
 
-        A mismatch reports a pending requirement in preference to spelling an unsolved part.
+        A failure is a mismatch whatever the unsolved parts become, so it is reported as one.
         """
         engine = self._active_inference_engine()
+        value_type = engine.zonk(value_type)
+        target_type = engine.zonk(target_type)
         try:
             engine.unify(
                 value_type,
@@ -8120,12 +8134,17 @@ class _Checker:
                 ),
             )
         except InferenceError:
-            engine.check_requirements(value_type)
-            engine.check_requirements(target_type)
-            raise AglTypeError(
-                f"Type mismatch: expected '{target_type!r}', got '{value_type!r}'.",
-                span=span,
-            ) from None
+            raise self._type_mismatch(value_type, target_type, span) from None
+
+    def _reject_unfit_result(self, value_type: Type, target_type: Type, span: SourceSpan) -> None:
+        """Report a result no solution of its unsolved parts fits into *target_type* as a mismatch.
+
+        Called when the result's region leaves a type argument unresolved: the shape is what
+        to fix then, not the missing argument.
+        """
+        value_type = self._active_inference_engine().zonk(value_type)
+        if not is_assignable_in(self._env.type_table, value_type, target_type):
+            self._unify_flexible_boundary(value_type, target_type, span)
 
     def _resolve_annotation(self, ann: TypeExpr | None) -> Type | None:
         if ann is None:
@@ -8230,34 +8249,35 @@ def _check_prepared_module(
     ``prepare_headers`` runs type-table and function-header preparation and
     trait-member clash rejection. The program driver disables it, rejecting
     clashes and validating shared tables once at its graph boundary instead of
-    separately for each module.
+    separately for each module. Diagnostics spell types as the module writes them.
     """
-    if prepare_headers:
-        prepare_module_headers(
-            resolved,
-            env=env,
-            module_id=module_id,
-        )
-        reject_member_name_clashes(
-            ((module_id, trait) for trait in static_trait_items(resolved.program.body.items)),
-            env.type_table,
-        )
-    if infer_candidates:
-        inferred_records = infer_module_component_candidates(
-            ModuleCandidateComponent.singleton(resolved, env, module_id)
-        )
-        candidate_records = {record.declaration_node_id: record for record in inferred_records}
+    with env.module_spelling():
+        if prepare_headers:
+            prepare_module_headers(
+                resolved,
+                env=env,
+                module_id=module_id,
+            )
+            reject_member_name_clashes(
+                ((module_id, trait) for trait in static_trait_items(resolved.program.body.items)),
+                env.type_table,
+            )
+        if infer_candidates:
+            inferred_records = infer_module_component_candidates(
+                ModuleCandidateComponent.singleton(resolved, env, module_id)
+            )
+            candidate_records = {record.declaration_node_id: record for record in inferred_records}
 
-    checker = _Checker(
-        env=env,
-        resolved=resolved,
-        module_id=module_id,
-        candidate_records=candidate_records,
-        declaration_spans=declaration_spans,
-    )
-    checker.check_body(resolved.program)
-    checked = checker.result()
-    seal_checked_module(checked)
-    if self_validation_enabled() and validate_shared_tables:
-        checked.type_env.assert_shared_tables_closed()
-    return checked
+        checker = _Checker(
+            env=env,
+            resolved=resolved,
+            module_id=module_id,
+            candidate_records=candidate_records,
+            declaration_spans=declaration_spans,
+        )
+        checker.check_body(resolved.program)
+        checked = checker.result()
+        seal_checked_module(checked)
+        if self_validation_enabled() and validate_shared_tables:
+            checked.type_env.assert_shared_tables_closed()
+        return checked

@@ -1,0 +1,4 @@
+record Finding
+  summary: text
+
+def first-finding() -> Finding = Finding(summary = "ok")

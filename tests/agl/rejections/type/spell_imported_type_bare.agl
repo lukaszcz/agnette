@@ -1,0 +1,6 @@
+# A type imported by name is spelled by that name.
+import tools/review::{Finding, first-finding}
+
+program def main() -> unit =
+  let summary: text = first-finding()
+  print summary

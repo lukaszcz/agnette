@@ -90,6 +90,7 @@ def _signature(
         name=name,
         kind=kind,
         type=TextType(),
+        type_label="text",
         has_default=False,
         span=_SPAN,
         cli=_option(name, short=short),

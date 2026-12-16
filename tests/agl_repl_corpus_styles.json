@@ -2442,5 +2442,18 @@
   "tests/agl/rejections/type/field_default_param_var.agl": "a6a90c970ad6f45fb80b6ce96d5d35967ea4a42a8651e79af7dd8eefd6385eff",
   "tests/agl/rejections/type/field_default_through_var.agl": "4cf85a6138e026e5de3714a70d589b65df89fb74802f758787936c7d4f92ef34",
   "tests/agl/rejections/type/field_default_var.agl": "c8a730bc13bde13b17066ef279c2169fe83ed508dc33cd3917934c5bf035f119",
-  "tests/agl/programs/attributes/builtin_zones.agl": "20c43092a8f5a653ea823c549add8c053d7393bcade0a436785c8c4627f8f9b4"
+  "tests/agl/programs/attributes/builtin_zones.agl": "20c43092a8f5a653ea823c549add8c053d7393bcade0a436785c8c4627f8f9b4",
+  "tests/agl/program_modules/type/diagnostic_type_spelling/tools/audit.agl": "52e2d01da398e71a8fd1e521f16d734f8c517ac011fc74fd48e75b82659e53a7",
+  "tests/agl/program_modules/type/diagnostic_type_spelling/tools/review.agl": "4b3f9120e7a6180a054d4ed8dec3c8d29951f68e94da3b4585e8d9b289aa9ecf",
+  "tests/agl/rejections/type/generic_result_array_never_fits.agl": "a98f946eb2e9e240745ef2eb0c33267c5939fbe1c2dd951819b4cb069767ad93",
+  "tests/agl/rejections/type/generic_result_fits_argument_unresolved.agl": "d21bb3475fbf95ce16e40c5bcc0cb590d8c0f1e0002a6506d7d001a4beaf12a7",
+  "tests/agl/rejections/type/generic_result_option_never_fits.agl": "b4be112916e367a19df34d9544fdb3481b4c4789e6f19022401861d8e164e1bc",
+  "tests/agl/rejections/type/generic_result_solved_mismatch.agl": "39a906f11edbacd59b8ce0b9000f8a51ac27d5a965c3a4f1e92c240169548ccd",
+  "tests/agl/rejections/type/generic_result_unresolved_argument.agl": "1b7a5851b07c6936f5577158921f469ba4ca32c7713acf3c274ab284b2e2eca7",
+  "tests/agl/rejections/type/spell_imported_type_bare.agl": "8887bd7c4b46322389046c66c8f64cf4edf7be5f86ce3e9469f4b61e6c2aef88",
+  "tests/agl/rejections/type/spell_imported_type_by_module.agl": "0dc8536fcec5f3188d9ea3897347eeb93090f12e348424047b3992b8cf89c795",
+  "tests/agl/rejections/type/spell_prelude_type_unqualified.agl": "df9ecc8ddf81be919f64c2553b04a47d37b1668c73eaad4ac6b00590b4faa3ce",
+  "tests/agl/rejections/type/spell_shadowed_prelude_type_by_path.agl": "11b76af2331b46839f7ac4fd09597d41a2758ee99efd6cb268def2ed4a5a9234",
+  "tests/agl/rejections/type/spell_type_shadowed_by_type_parameter.agl": "4b7c9958f54993241f4f8d0cec52b89bbba90064bc07bd608bd363b538008e58",
+  "tests/agl/rejections/type/spell_unimported_type_by_path.agl": "040515454dce62e67f48cff31e16ce1cb34e8129068d27180e2a2a6e546f6e46"
 }

@@ -1,0 +1,5 @@
+# A type whose name a type parameter in scope shadows keeps its full path.
+def wrap[Option](label: Option) -> text = Some(1)
+
+program def main() -> unit =
+  print wrap("a")

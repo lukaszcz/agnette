@@ -1,0 +1,5 @@
+def empty[T]() -> Option[T] = None
+
+program def main() -> unit =
+  let found = empty()
+  print "%{found is None}"
