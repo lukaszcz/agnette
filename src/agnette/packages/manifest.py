@@ -329,7 +329,9 @@ def _parse_manifest(
     _validate_alias_syntax(alias_map, allow_legacy_dev_aliases=allow_legacy_dev_aliases)
     manifest = PackageManifest(
         name=name,
-        version=_version(_required_str(package, "version", "[package]"), "[package] version"),
+        version=parse_package_version(
+            _required_str(package, "version", "[package]"), "[package] version"
+        ),
         description=_optional_str(package, "description", "[package]"),
         license=_optional_str(package, "license", "[package]"),
         authors=_optional_str_list(package, "authors", "[package]"),
@@ -498,7 +500,8 @@ def _collect_commands(
         _collect_commands(children, prefix=path, commands=commands, unknown=unknown)
 
 
-def _version(value: str, label: str) -> semver.Version:
+def parse_package_version(value: str, label: str) -> semver.Version:
+    """Parse a complete package version; an error names it as *label*."""
     try:
         return semver.Version.parse(value)
     except ValueError as exc:

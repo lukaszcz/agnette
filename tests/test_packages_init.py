@@ -178,6 +178,16 @@ class TestPackageInit:
         assert result.stderr
         assert list(tmp_path.iterdir()) == []
 
+    def test_names_the_version_option_it_refuses(
+        self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+
+        result = invoke(runner, ["pkg", "init", "demo", "--version", "1"])
+
+        assert result.exit_code == 1
+        assert "--version" in result.stderr
+
     def test_reports_a_directory_that_cannot_be_created(
         self, runner: CliRunner, tmp_path: Path
     ) -> None:
