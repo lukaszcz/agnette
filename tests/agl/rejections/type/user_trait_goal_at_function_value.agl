@@ -1,0 +1,10 @@
+# A generic function passed as a value names no call site that could write the
+# missing constraint, so the advice names it without spelling it.
+trait Show[A]
+  def show(x: A) -> text
+
+def display[A]{Show[A]}(x: A) -> text = show(x)
+
+def apply[T](f: T -> text, x: T) -> text = f(x)
+
+def wrapper[B](x: B) -> text = apply(display, x)
