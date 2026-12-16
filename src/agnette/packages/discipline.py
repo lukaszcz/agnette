@@ -32,6 +32,7 @@ from agnette.agl.syntax.nodes import (
     static_function_items,
 )
 from agnette.agl.syntax.resources import ResourceError, resolve_resource, resource_path
+from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import UnitT
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES
@@ -87,10 +88,10 @@ def located(exc: AglError) -> str:
     return "\n".join(lines)
 
 
-def _call_site(module_path: object, call: Call) -> str:
-    """Render the source location of *call* in the module at *module_path*."""
+def _source_site(module_path: object, span: SourceSpan) -> str:
+    """Render the location of *span* in the module at *module_path*."""
 
-    return f"{display_path(Path(str(module_path)))}:{call.span.start_line}:{call.span.start_col}"
+    return f"{display_path(Path(str(module_path)))}:{span.start_line}:{span.start_col}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,11 +130,11 @@ def validate_package(
     this package's distribution reuses it.
     """
 
-    _validate_manifest_schema(package.manifest)
+    _validate_manifest_schema(package)
     modules = validate_package_structure(package)
     dependencies = tuple(dependency_packages)
     resolution = _resolve_package_modules(package, modules, dependency_packages=dependencies)
-    _validate_inherit_addresses(resolution, dependency_packages=dependencies)
+    _validate_inherit_addresses(resolution, modules, dependency_packages=dependencies)
     _validate_resolved_package(
         package.manifest,
         modules,
@@ -239,7 +240,7 @@ def validate_distribution_view(
     )
 
 
-def _validate_manifest_schema(manifest: PackageManifest) -> None:
+def _validate_manifest_schema(package: PackageInfo) -> None:
     """Reject manifest keys the schema does not define.
 
     Loading tolerates them so that a store AgM itself baked stays readable
@@ -248,9 +249,11 @@ def _validate_manifest_schema(manifest: PackageManifest) -> None:
     to fix and refusing it strands nothing.
     """
 
-    if manifest.unknown_fields:
+    unknown = package.manifest.unknown_fields
+    if unknown:
+        shown = display_path(package.root / MANIFEST_NAME)
         raise DisciplineError(
-            f"invalid package manifest: {describe_unknown_fields(manifest.unknown_fields)}"
+            f"invalid package manifest {shown}: {describe_unknown_fields(unknown)}"
         )
 
 
@@ -421,7 +424,9 @@ def _validate_archive_content(
             resolution = _resolve_package_modules(
                 package, materialized, dependency_packages=dependency_packages
             )
-            _validate_inherit_addresses(resolution, dependency_packages=dependency_packages)
+            _validate_inherit_addresses(
+                resolution, modules, dependency_packages=dependency_packages
+            )
     except (OSError, UnicodeDecodeError) as exc:
         raise DisciplineError(
             f"cannot load archive package {manifest.name!r}: {error_detail(exc)}"
@@ -467,11 +472,11 @@ def _validate_resources(
                 relative = resource_path(call, is_directory=kind is BuiltinKind.RESOURCE_DIR)
             except ResourceError as exc:
                 raise DisciplineError(
-                    f"invalid resource call at {_call_site(module_path, call)}: {exc}"
+                    f"invalid resource call at {_source_site(module_path, call.span)}: {exc}"
                 ) from exc
             if relative is not None and not exists(relative):
                 raise DisciplineError(
-                    f"resource {relative!r} referenced at {_call_site(module_path, call)} "
+                    f"resource {relative!r} referenced at {_source_site(module_path, call.span)} "
                     "does not exist in the package"
                 )
 
@@ -845,7 +850,10 @@ def _engine_spellings(*, excluding: frozenset[str] = frozenset()) -> dict[str, s
 
 
 def _validate_inherit_addresses(
-    package: PackageResolution, *, dependency_packages: tuple[PackageInfo, ...]
+    package: PackageResolution,
+    modules: Mapping[ModuleId, object],
+    *,
+    dependency_packages: tuple[PackageInfo, ...],
 ) -> None:
     """Validate each ``@inherit`` address in the package's modules at scope level.
 
@@ -854,13 +862,14 @@ def _validate_inherit_addresses(
     or a declared dependency registers (the packages its imports may name, not
     every installed one); its leaf must then be in the target program's
     spelling superset: its arguments, the ``@param`` spellings of its module
-    closure, and the engine settings.
+    closure, and the engine settings. A rejection is located at the address in
+    the module file *modules* maps its module to.
     """
     addresses = [
-        (module_id, address)
+        (_source_site(modules[module_id], span), address)
         for module_id, resolution in package.resolutions.items()
-        for written in resolution.attributes.inherits.values()
-        for address in written
+        for node_id, written in resolution.attributes.inherits.items()
+        for address, span in zip(written, resolution.attributes.inherit_spans[node_id], strict=True)
     ]
     if not addresses:
         return
@@ -870,21 +879,21 @@ def _validate_inherit_addresses(
     manifest = package.package.manifest
     declared = (dep for dep in dependency_packages if dep.manifest.name in manifest.dependencies)
     registry = command_registry(complete_packages((package.package, *declared)))
-    targets: list[tuple[ModuleId, str, ProgramTarget, str]] = []
-    for module_id, address in addresses:
+    targets: list[tuple[str, str, ProgramTarget, str]] = []
+    for site, address in addresses:
         split = split_command_address(address, registry)
         if split is None:
             reason = _unsplit_reason(address, registry)
-            raise DisciplineError(f"{module_id.path_str()}: @inherit address {address!r} {reason}")
-        targets.append((module_id, address, *split))
+            raise DisciplineError(f"{site}: @inherit address {address!r} {reason}")
+        targets.append((site, address, *split))
     resolutions, adjacency = _target_resolutions(
         package, dependency_packages, {_target_module(target) for _, _, target, _ in targets}
     )
     engine = frozenset(_engine_spellings())
     # Each program's spellings are computed once, however many addresses name it.
     spellings: dict[tuple[tuple[str, ...], tuple[str, ...]], frozenset[str] | None] = {}
-    for module_id, address, target, leaf in targets:
-        where = f"{module_id.path_str()}: @inherit address {address!r}"
+    for site, address, target, leaf in targets:
+        where = f"{site}: @inherit address {address!r}"
         key = (target.module_segments, target.declaration_path)
         if key not in spellings:
             spellings[key] = _target_spellings(target, resolutions, adjacency, engine)

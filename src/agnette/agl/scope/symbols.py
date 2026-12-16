@@ -1056,6 +1056,8 @@ class AttributeFacts:
         ``@param`` binding carrying them, keyed like ``params`` (binding node id
         or ``Param.node_id``; a program parameter's own entry too). Addresses are
         validated and distinct.
+    ``inherit_spans``
+        The source span of each ``inherits`` address's argument, aligned with it.
     ``docs``
         The ``@doc`` text of every declaration carrying one, parameters and
         fields included, keyed by that declaration's node id.
@@ -1095,6 +1097,7 @@ class AttributeFacts:
     program_options: dict[int, ProgramOptionSpec] = field(default_factory=dict)
     params: dict[int, ProgramOptionSpec] = field(default_factory=dict)
     inherits: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    inherit_spans: dict[int, tuple[SourceSpan, ...]] = field(default_factory=dict)
     docs: dict[int, str] = field(default_factory=dict)
     external_names: dict[int, ExternalName] = field(default_factory=dict)
     program_configs: dict[int, tuple[AttributeKeyedArg, ...]] = field(default_factory=dict)

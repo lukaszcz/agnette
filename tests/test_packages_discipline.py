@@ -13,6 +13,7 @@ import agnette.agm.commands.pkg.check as check_command
 import agnette.stdlib_locator as stdlib_locator
 from agnette.agm.cli_support.args import PkgCheckArgs
 from agnette.config.context import ConfigContext
+from agnette.core.path import display_path
 from agnette.packages.discipline import (
     DisciplineError,
     validate_archive_package,
@@ -1649,6 +1650,21 @@ class TestInheritAddressDiscipline:
         with pytest.raises(DisciplineError):
             validate_package(self._own(tmp_path, address))
 
+    @pytest.mark.parametrize(
+        "address",
+        ["nope.limit", "tools.review.bogus"],
+        ids=["unregistered_command", "unknown_leaf"],
+    )
+    def test_locates_a_rejected_address_at_its_argument(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+
+        with pytest.raises(DisciplineError) as error:
+            validate_package(self._own(tmp_path, address))
+
+        assert str(error.value).startswith(f"custom/{MODULE_TREE_DIRNAME}/main.agl:1:28: ")
+
     def test_accepts_an_alias_path_prefix(self, tmp_path: Path) -> None:
         package = self._own(tmp_path, "rev.limit")
         manifest = replace(package.manifest, aliases={"rev": "tools review"})
@@ -1693,7 +1709,8 @@ class TestInheritAddressDiscipline:
         with pytest.raises(DisciplineError, match="tools-pkg") as error:
             validate_package(consumer, dependency_packages=(dependency,))
 
-        assert "consumer/main" in str(error.value)
+        main = consumer.module_root / "main.agl"
+        assert str(error.value).startswith(f"{display_path(main)}:1:28: ")
         assert "tools.review.limit" in str(error.value)
 
     def test_attributes_an_unresolvable_dependency_target_to_the_dependency(
@@ -1745,10 +1762,11 @@ class TestInheritAddressDiscipline:
             )
 
         validate("tools.review.depth")
-        with pytest.raises(DisciplineError):
-            validate("tools.review.bogus")
-        with pytest.raises(DisciplineError):
-            validate("nope.limit")
+        for address in ("tools.review.bogus", "nope.limit"):
+            with pytest.raises(DisciplineError) as error:
+                validate(address)
+            # Located in the archive, not in the temporary tree it is checked from.
+            assert str(error.value).startswith(f"{MODULE_TREE_DIRNAME}/main.agl:1:28: ")
 
     def test_pkg_check_rejects_an_unregistered_address(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1842,3 +1860,20 @@ class TestManifestConfigCheckCommand:
             check_command.run(PkgCheckArgs(directory=str(root)))
 
         assert exc_info.value.code == 1
+
+
+def test_an_unknown_manifest_field_names_the_manifest(tmp_path: Path) -> None:
+    root = tmp_path / "package"
+    (root / MODULE_TREE_DIRNAME).mkdir(parents=True)
+    (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
+        "program def main() -> unit = ()\n", encoding="utf-8"
+    )
+    manifest = root / "package.toml"
+    manifest.write_text(
+        '[package]\nname = "custom"\nversion = "1.0.0"\nbogus = 1\n', encoding="utf-8"
+    )
+
+    with pytest.raises(DisciplineError) as error:
+        validate_package(package_info(root))
+
+    assert display_path(manifest) in str(error.value)

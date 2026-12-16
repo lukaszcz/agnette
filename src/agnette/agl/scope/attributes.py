@@ -280,6 +280,7 @@ def recognize_attributes(
         program_options=recognizer.program_options,
         params=recognizer.params,
         inherits=recognizer.inherits,
+        inherit_spans=recognizer.inherit_spans,
         docs=recognizer.docs,
         external_names=recognizer.external_names,
         program_configs=recognizer.program_configs,
@@ -377,6 +378,7 @@ class _Recognizer:
         self.program_options: dict[int, ProgramOptionSpec] = {}
         self.params: dict[int, ProgramOptionSpec] = {}
         self.inherits: dict[int, tuple[str, ...]] = {}
+        self.inherit_spans: dict[int, tuple[SourceSpan, ...]] = {}
         self.docs: dict[int, str] = {}
         self.external_names: dict[int, ExternalName] = {}
         self.program_configs: dict[int, tuple[AttributeKeyedArg, ...]] = {}
@@ -497,6 +499,9 @@ class _Recognizer:
         inherited = recognized.lists.get(INHERIT_ATTRIBUTE)
         if inherited is not None:
             self.inherits[node_id] = inherited
+            self.inherit_spans[node_id] = tuple(
+                arg.span for arg in recognized.nodes[INHERIT_ATTRIBUTE].args
+            )
         return recognized
 
     def _inner(self, node: Program | ScopeRegion) -> None:
