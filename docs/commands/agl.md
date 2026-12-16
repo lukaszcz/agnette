@@ -1353,8 +1353,10 @@ and draws the `unused-module-doc` warning. A region's `@!doc` is unaffected, and
 
 #### `:load` and `:save`
 
-`:save FILE` writes a transcript; `:load FILE` replays a transcript entry by entry, or runs an
-ordinary `.agl` file one item per entry.
+`:save FILE` writes a transcript: the entries that succeeded since the last `:reset`, each
+framed by a `# agm:entry:` comment line that keeps its boundaries. `:load FILE` replays a
+transcript entry by entry, or runs any other AgL source file one top-level item per entry,
+whatever its extension.
 
 **Inner attributes and warnings.**
 

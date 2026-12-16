@@ -230,12 +230,13 @@ def _handle_set(arg: str, ctx: MetaContext) -> MetaOutcome:
 
 
 def _handle_load(arg: str, ctx: MetaContext) -> MetaOutcome:
-    """``:load FILE`` — run a file's statements into the session, one per entry.
+    """``:load FILE`` — run a file into the session, entry by entry.
 
-    The file is evaluated incrementally (one top-level statement per entry, as if
-    typed at the prompt), so each statement's echo / errors / warnings surface via
-    ``render_entry_result`` exactly as an interactive entry would; the rendered
-    texts are joined with newlines.  The load halts at the first failing statement.
+    A ``:save`` transcript replays its recorded entries; any other file runs one
+    top-level item per entry, as if typed at the prompt. Each entry's echo / errors /
+    warnings surface via ``render_entry_result`` exactly as an interactive entry's
+    would; the rendered texts are joined with newlines.  The load halts at the first
+    failing entry.
     A file-not-found, undecodable, or read error is caught and returned as a clean error; an
     empty / comment-only file (no statements) produces a terse note.
     """
@@ -260,7 +261,10 @@ def _handle_load(arg: str, ctx: MetaContext) -> MetaOutcome:
 
 
 def _handle_save(arg: str, ctx: MetaContext) -> MetaOutcome:
-    """``:save FILE`` — write the accumulated session source to FILE.
+    """``:save FILE`` — write the session's transcript to FILE.
+
+    The transcript holds the entries that succeeded since the last ``:reset``,
+    framed so ``:load`` replays them with their boundaries (``dump_source``).
 
     A write / OS error is caught and returned as a clean error.
     """
@@ -272,7 +276,7 @@ def _handle_save(arg: str, ctx: MetaContext) -> MetaOutcome:
         write_text(Path(arg), ctx.session.dump_source())
     except OSError as exc:
         return MetaOutcome(text=f"Error: cannot write {arg}: {exc.strerror or exc}")
-    return MetaOutcome(text=f"Saved session source to {arg}")
+    return MetaOutcome(text=f"Saved session transcript to {arg}")
 
 
 def _handle_theme(arg: str, ctx: MetaContext) -> MetaOutcome:
@@ -344,13 +348,13 @@ _COMMANDS: list[MetaCommand] = [
     MetaCommand(
         names=("load",),
         usage=":load FILE",
-        summary="Parse and run an .agl file's statements into the session.",
+        summary="Replay a :save transcript, or run a file one item per entry.",
         handler=_handle_load,
     ),
     MetaCommand(
         names=("save",),
         usage=":save FILE",
-        summary="Write the accumulated session source to a file.",
+        summary="Write the session's successful entries to a transcript for :load.",
         handler=_handle_save,
     ),
     MetaCommand(
