@@ -9022,6 +9022,23 @@ class TestExecCommand:
         assert result.returncode == 0
         assert result.stdout.splitlines() == ["hi ", "world"]
 
+    @pytest.mark.parametrize(
+        "tokens", [[], ["--count", "x"], ["--other", "1"]], ids=["missing", "invalid", "unknown"]
+    )
+    def test_exec_program_argument_errors_show_the_program_usage(
+        self, tmp_path: Path, env: dict[str, str], tokens: list[str]
+    ) -> None:
+        program = tmp_path / "count.agl"
+        program.write_text(
+            "program def main(@arg-named count: int) -> unit = print count\n", encoding="utf-8"
+        )
+
+        result = run_agm(["exec", str(program), *tokens], env=env, cwd=tmp_path, check=False)
+
+        assert result.returncode == 1
+        assert result.stderr.startswith("error: ")
+        assert "--count" in result.stderr.split("\n", 1)[1]
+
     def test_exec_missing_file_argument_errors(self, tmp_path: Path, env: dict[str, str]) -> None:
         work = tmp_path / "work"
         work.mkdir()

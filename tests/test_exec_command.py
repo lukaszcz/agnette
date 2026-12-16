@@ -916,6 +916,18 @@ class TestExecCommandInline:
         assert exc_info.value.code == 1
         assert "error:" in capsys.readouterr().err
 
+    def test_a_usage_error_without_a_program_shows_the_exec_usage(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        def fail(*_args: object, **_kwargs: object) -> None:
+            raise exec_engine.CommandUsageError("bad")
+
+        monkeypatch.setattr(exec_engine, "run", fail)
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(self._command_args('print "hi"'))
+        assert exc_info.value.code == 1
+        assert "agm help exec" in capsys.readouterr().err
+
 
 class TestInlineSourceDiagnostics:
     """Diagnostics that only inline (`-c`) source can trigger explain themselves.
