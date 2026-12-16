@@ -862,6 +862,11 @@ one of its scopes (`[prog.debug]`) is reported and ignored too, since those tabl
 of the file: only a table of one of the file's programs, or a key an imported module routed to
 that table declares, is read there.
 
+The check is per run: a table is judged against the modules the run loads. A table names a
+module by suffix, so a key meant for a module this run does not load, in a table that also
+matches a loaded module or the entry file's stem, is reported as well; the warning says only that
+this run reads nothing under that key. A table no loaded declaration is routed to is not examined.
+
 Two kinds of key are exempt from this warning, since either may be another command's default
 rather than this one's typo:
 

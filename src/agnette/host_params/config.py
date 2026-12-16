@@ -154,12 +154,12 @@ def _tables_with_registered_descendants(
 
 
 _NOT_A_PARAMETER = "is not a parameter of the program"
-_UNDECLARED = "is not a declared parameter of its route"
+_UNDECLARED = "names nothing this run reads there"
 _POSITIONAL_ONLY = (
     "names a positional-only program argument, which can only be supplied positionally"
 )
 _LOOSE_ENTRY = (
-    "sets nothing (a loose entry file has no module or scope table: "
+    "sets nothing for this run (a loose entry file has no module or scope table: "
     "its parameters are set in its program tables)"
 )
 
@@ -195,6 +195,9 @@ def _report_undeclared_config_keys(
     of any route reading a table consume its leaves, so overlapping routes warn
     once, each key for the first route reading it. *loose_entry* are the routes among
     them standing for a loose entry file's module and scope tables, which set nothing.
+
+    A table is judged against the routes of this run alone: the reasons say what the
+    run reads, never that a key is valid for no program.
     """
     reported: set[tuple[Table, str]] = set()
     for route, positional_only in routes.items():

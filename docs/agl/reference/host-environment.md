@@ -526,6 +526,13 @@ The routes have these special cases:
   no routes of it: a key set there, other than a nested scope's table or the
   table of one of the file's programs, draws a warning and has no effect,
   unless an imported module routed to the same table declares it.
+- **Tables are judged per run.** A key is checked against the declarations
+  of the modules the run loads. A table names a module by suffix, so one
+  table may also address a module the run does not load: a key meant for
+  that module draws the warning too, which states only that this run reads
+  nothing under that key. A table no loaded declaration is routed to
+  (another module's, or one named for a package or directory alone, such as
+  `[A]` for `A/logging`) is not examined.
 - **Unreached parameters.** A configured key naming a parameter that a module
   in the program's import closure declares, but the program does not reach, is
   not an undeclared key: it draws no warning and has no effect.

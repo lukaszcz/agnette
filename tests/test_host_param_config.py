@@ -991,11 +991,12 @@ def test_a_positional_only_signature_leaf_gets_its_distinct_warning(
     positional = _argument("input", ParamZone.POSITIONAL_ONLY, TextType(), has_default=False)
     program = _program(parameters=(positional,))
 
-    _resolve(_config({"workflow": {"run": {"input": "value"}}}), program, ())
+    _resolve(_config({"workflow": {"run": {"input": "value", "typo": 1}}}), program, ())
 
-    reported = capsys.readouterr().err
-    assert "positional-only" in reported
-    assert "is not a declared" not in reported
+    positional_warning, undeclared_warning = capsys.readouterr().err.splitlines()
+    assert "'input'" in positional_warning
+    assert "positional-only" in positional_warning
+    assert "positional-only" not in undeclared_warning
 
 
 def test_undeclared_key_reporting_uses_every_returned_route(
