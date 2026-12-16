@@ -191,7 +191,10 @@ def _run(
 
     assert _session is not None, "the isolated runner needs a pytest session"
     invocation_dir, temp_root = _session
-    environment = {k: v for k, v in os.environ.items() if k != "COVERAGE_PROCESS_START"}
+    # An inherited COVERAGE_FILE would override the data file the configuration names.
+    environment = {
+        k: v for k, v in os.environ.items() if k not in ("COVERAGE_PROCESS_START", "COVERAGE_FILE")
+    }
     coverage_environment = _coverage_environment(invocation_dir, coverage_data)
     environment.update(coverage_environment)
     with tempfile.TemporaryDirectory(prefix="isolated-") as scratch_name:

@@ -253,6 +253,17 @@ def test_lines_run_only_by_a_forked_child_are_recorded(tmp_path: Path) -> None:
     _assert_child_only_lines_recorded(data_file)
 
 
+def test_an_inherited_coverage_data_file_does_not_redirect_the_runs_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: `COVERAGE_FILE` in the suite's environment overrode the run's data file."""
+    monkeypatch.setenv("COVERAGE_FILE", str(tmp_path / "elsewhere" / ".coverage"))
+    data_file = tmp_path / "cov" / ".coverage"
+    run_callable(_parent_pid, tmp_path, coverage_data=data_file)
+    assert list(data_file.parent.glob(".coverage.*"))
+    assert not (tmp_path / "elsewhere").exists()
+
+
 def test_a_zygotes_children_and_grandchildren_save_their_coverage(
     tmp_path: Path, private_zygote: Path
 ) -> None:
