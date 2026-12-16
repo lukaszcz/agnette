@@ -32,13 +32,13 @@ from agnette.agl.modules.roots import root_path
 from agnette.config.claims import key_origin
 from agnette.config.general import (
     ConfigKeyError,
+    closed_table,
     config_file_candidates,
     invalid_config_value,
     load_config_file,
 )
 from agnette.config.home import agm_home_dir, expand_env_root
 from agnette.core.env import resolve_env
-from agnette.core.toml import toml_dict
 from agnette.packages.stdlib import StdlibResolutionError as StdlibResolutionError
 from agnette.packages.stdlib import StdlibSelection, select_std_package
 from agnette.packages.stdlib import StdlibVersionMismatchError as StdlibVersionMismatchError
@@ -87,7 +87,7 @@ def load_module_roots(
 
     Each path retains the directory of the config file that declared it as its
     *origin_dir*, enabling the assembler to resolve relative paths correctly.
-    A wrong-typed value raises :class:`ConfigKeyError` naming its file.
+    A wrong-typed value or unknown key raises :class:`ConfigKeyError` naming its file.
     """
     lib_root: tuple[str, Path] | None = None
     lib_root_file: Path | None = None
@@ -99,11 +99,8 @@ def load_module_roots(
             continue
         origin_dir = config_path.parent
         raw = load_config_file(config_path)
-        modules_section = raw.get("modules")
-        if not isinstance(modules_section, dict):
-            continue
-        table = toml_dict(modules_section)
         try:
+            table = closed_table(raw.get("modules"), ("modules",), ("lib_root", "roots"))
             lib_root_raw = _text_entry(table.get("lib_root"), "lib_root")
             roots_raw = table.get("roots", [])
             if not isinstance(roots_raw, list):

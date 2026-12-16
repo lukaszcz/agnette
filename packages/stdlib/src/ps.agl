@@ -75,11 +75,12 @@ enum OnFailure
   an interrupt of the terminal reaches the parent only: the parent then terminates its children.
 
   Children that nobody waited for are awaited when a program run ends normally, and their results
-  are discarded; a failure nobody consumed is reported as a warning. After an uncaught exception,
-  an interrupt or `std/os::exit`, the children are terminated. In the REPL, children outlive the
-  entry that forked them until `:quit` or `:reset` terminates them; an entry that fails
-  terminates its own children. Surviving members of attached children's process groups are
-  terminated at run or session end, even if their leaders have already finished.
+  are discarded; a failure nobody consumed is reported as a warning naming the call to `fork`
+  that started the child. After an uncaught exception, an interrupt or `std/os::exit`, the
+  children are terminated. In the REPL, children outlive the entry that forked them until `:quit`
+  or `:reset` terminates them; an entry that fails terminates its own children. Surviving
+  members of attached children's process groups are terminated at run or session end, even if
+  their leaders have already finished.
 
   Raises `ProcessError` if the process cannot fork, for instance because the program has other
   threads, and `SessionError`, before any child exists, if a listed session is closed or cannot be

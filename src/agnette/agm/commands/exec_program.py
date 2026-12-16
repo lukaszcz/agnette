@@ -179,7 +179,7 @@ def _bind_host_inputs(
     manifest_anchor: PathAnchor | None = None,
     inherit_scope: InheritScope | None = None,
     source_name: str | None,
-) -> tuple[tuple[object, ...], ParamValueTiers]:
+) -> tuple[ProgramCommand, tuple[object, ...], ParamValueTiers]:
     """Bind one selected program's CLI, environment, and config host inputs.
 
     *params* are the host parameters the program reaches, engine settings
@@ -194,8 +194,8 @@ def _bind_host_inputs(
     :func:`run`, retaining their smaller reserved-flag inventory while sharing
     parsing, config precedence, warning reports, and preflight input shape.
 
-    The returned :class:`ParamValueTiers` carries every named value (program
-    arguments included); the returned tuple only the positional ones. They are
+    Returns the program's command, its positional values, and the
+    :class:`ParamValueTiers` carrying every named value (program arguments included). They are
     handed to ``PipelineDriver.preflight_arguments`` unmerged: it, not this
     function, ranks the ``lower`` tier —
     the declaration route, with a package-owned program's manifest ``[config]``
@@ -250,7 +250,7 @@ def _bind_host_inputs(
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
 
-    return parsed_tail.arguments.positional, param_tiers
+    return program_command, parsed_tail.arguments.positional, param_tiers
 
 
 def _package_entry_segments(entry_path: Path | None, roots: RootSet) -> tuple[str, ...] | None:
@@ -610,7 +610,7 @@ def run(
             )
         raise SystemExit(1)
 
-    positional, param_tiers = _bind_host_inputs(
+    program_command, positional, param_tiers = _bind_host_inputs(
         tokens=args.argument_tokens,
         program=selected_program,
         params=discovery.params_for(selected_program),
@@ -657,6 +657,7 @@ def run(
             argument_preflight.usage_diagnostics,
             source_name=diagnostic_source_name,
             program=selected_program,
+            command=program_command,
         )
     executable = argument_preflight.executable
     program_symbol = executable.program_symbols[selected_program.node_id]

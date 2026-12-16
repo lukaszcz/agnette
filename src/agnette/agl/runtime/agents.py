@@ -88,7 +88,7 @@ def _run_request(
         )
     except InterpolationError as exc:
         raise AgentCallHostError(
-            cause="interpolation_failure" if interactive else "spawn_failure",
+            cause="interpolation_failure",
             exit_code=None,
             stderr_tail=str(exc),
             elapsed=0.0,

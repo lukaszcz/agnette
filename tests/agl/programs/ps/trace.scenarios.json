@@ -8,7 +8,7 @@
       "filesystem": {},
       "expect": {
         "stdout": "parent\nchild\ngrandchild\n42\ncaught second\nterminated\n",
-        "stderr": "warning: process ${4} failed: Boom: failed unconsumed\n",
+        "stderr": "warning: process forked at <code>:38:11 failed: Boom: failed unconsumed\n",
         "trace": [
           {"pid": "${root}", "kind": "print", "rendered": "parent"},
           {"pid": "${root}", "kind": "fork", "child_pid": "${1}"},

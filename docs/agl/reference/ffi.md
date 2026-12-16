@@ -280,7 +280,8 @@ pairs with `agl.transfer`:
 - `end(disposition)` ends the attached processes. `Disposition.SETTLE` (an
   attribute of `runtime.processes`) waits for all of them and warns on stderr,
   one line each, about every outcome `outcome` has not returned that is not a
-  clean delivery (a `Failed`, an `Ended`, a `Delivered` with a `failure`);
+  clean delivery (a `Failed`, an `Ended`, a `Delivered` with a `failure`),
+  naming the process by the AgL call site of the extern call that forked it;
   `TERMINATE` terminates them without warning. A companion marks a delivered
   payload as a failure with `failure`; that summary is what the warning shows.
   When tracing is on, each warning is also written to the trace.

@@ -38,6 +38,7 @@ from agnette.agl.ir.contracts import JsonContractRequest
 from agnette.agl.modules.ids import STD_CONFIG_ID
 from agnette.agl.pipeline import PreparedProgram, ProgramDiscovery
 from agnette.agl.runtime import host_session
+from agnette.agl.runtime.externs import active_call_site
 from agnette.agl.runtime.fork_participants import register_built_ins
 from agnette.agl.runtime.processes import (
     Disposition,
@@ -1598,7 +1599,9 @@ def _run_program(
     scripted = ScriptedForks(active, sections, child_boundaries, unscripted, reports, session_host)
 
     def build_scripted_host(**built_ins: Any) -> ProcessHost:
-        host = ProcessHost(grace=_SCENARIO_GRACE, reporter=built_ins.pop("reporter"))
+        host = ProcessHost(
+            grace=_SCENARIO_GRACE, reporter=built_ins.pop("reporter"), locator=active_call_site
+        )
         # First: its `child` hook runs before the built-ins', its `child_exit` after theirs.
         host.register(scripted)
         register_built_ins(host, **built_ins)
@@ -2093,7 +2096,7 @@ def assert_program_scenario(
     compilations: CompilationCache | None,
     read_stderr: Callable[[], str] | None = None,
 ) -> None:
-    # Pinned so a sandboxed exec's ``cwd or Path.cwd()`` fallback never picks
+    # Pinned so a sandboxed exec's process-cwd fallback never picks
     # up the real process cwd -- a checkout with a real ``.sandbox/`` would
     # otherwise merge in extra settings candidates non-hermetically.
     monkeypatch.chdir(tmp_path)

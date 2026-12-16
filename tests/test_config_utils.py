@@ -369,9 +369,13 @@ class TestConfigFileErrors:
         ('[run]\npty = "yes"\n', ("run", "pty")),
         ("[run.echo]\nalias = 1\n", ("run", "echo", "alias")),
         ('[run.echo]\npty = "no"\n', ("run", "echo", "pty")),
+        ("run = 1\n", ("run",)),
+        ("[run]\nbogus = 1\n", ("run", "bogus")),
+        ('[run]\nalias = "x"\n', ("run", "alias")),
+        ("[run.echo]\nbogus = 1\n", ("run", "echo", "bogus")),
     ],
 )
-def test_load_run_config_rejects_a_wrong_typed_value_naming_its_file(
+def test_load_run_config_rejects_a_wrong_typed_or_unknown_key_naming_its_file(
     tmp_path: Path, toml: str, key: tuple[str, ...]
 ) -> None:
     home = tmp_path / "home"

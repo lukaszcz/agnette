@@ -217,6 +217,8 @@ class _Entry:
     id: str
     pid: int
     fd: int
+    # How the stderr warning names the process: its fork site, else its pid.
+    label: str
     buffer: bytearray = field(default_factory=bytearray)
     result: Outcome | None = None
     consumed: bool = False
@@ -283,6 +285,8 @@ class ProcessHost:
     through the host a companion holds. *grace* is the seconds between SIGTERM and SIGKILL when
     terminating processes (halved in each forked child). *reporter*, if given, is called with
     the one-line problem text of each outcome :meth:`end` reports, after its stderr warning.
+    *locator*, if given, names the code forking a process (``path:line:col``, or ``None`` if
+    unknown); the warning names a process by that site, else by its pid.
     """
 
     Delivered: ClassVar[type[Delivered]] = Delivered
@@ -295,8 +299,10 @@ class ProcessHost:
         *,
         grace: float = TERMINATION_GRACE,
         reporter: Callable[[ProcessInfo, str], None] | None = None,
+        locator: Callable[[], str | None] = lambda: None,
     ) -> None:
         self._grace = grace
+        self._locator = locator
         self._participants: list[Callable[[ForkRequest], _Prepared]] = []
         self._entries: dict[str, _Entry] = {}
         # The entries not reaped yet: a wait visits these only, however many have finished.
@@ -353,7 +359,7 @@ class ProcessHost:
         ):
             for prepare in self._participants:
                 prepared.append(prepare(request))
-            with self._forked(child, prepared) as info:
+            with self._forked(child, prepared, self._locator()) as info:
                 run_cleanup_steps([hooks.parent for hooks in prepared])
             return info
 
@@ -377,7 +383,7 @@ class ProcessHost:
 
     @contextmanager
     def _forked(
-        self, child: Callable[[], ChildResult], prepared: list[_Prepared]
+        self, child: Callable[[], ChildResult], prepared: list[_Prepared], site: str | None
     ) -> Iterator[ProcessInfo]:
         """Fork and attach the child with signals held; the block runs with the mask restored.
 
@@ -392,7 +398,8 @@ class ProcessHost:
             if pid == 0:
                 # Never returns: the restoring exit of ``held_signals`` is the parent's alone.
                 self._run_child(child, prepared, read_fd, write_fd, previous)
-            entry = _Entry(uuid4().hex, pid, read_fd)
+            label = str(pid) if site is None else f"forked at {site}"
+            entry = _Entry(uuid4().hex, pid, read_fd, label)
             self._entries[entry.id] = entry
             self._unfinished[entry.id] = entry
             try:
@@ -684,7 +691,7 @@ class ProcessHost:
         assert entry.result is not None
         text = _problem(entry.result)
         if text is not None:
-            sys.stderr.write(f"warning: process {entry.pid} {text}\n")
+            sys.stderr.write(f"warning: process {entry.label} {text}\n")
             if self._reporter is not None:
                 self._reporter(ProcessInfo(entry.id, entry.pid), text)
 

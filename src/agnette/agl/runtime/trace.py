@@ -136,6 +136,21 @@ class TraceStore:
         """Whether an I/O failure, rather than settings, disabled this store."""
         return self._disabled
 
+    def locate(
+        self, span: "SourceSpan | Location | None"
+    ) -> tuple[str | None, int | None, int | None]:
+        """*span*'s record ``(file, line, col)``, after *place*; all ``None`` without a span."""
+        if isinstance(span, SourceSpan):
+            file: str | None = span.source.label
+        elif isinstance(span, Location):
+            source = self._sources.get(span.source_id)
+            file = None if source is None else source.display_name
+        else:
+            return None, None, None
+        if self._place is not None:
+            return self._place(file, span.start_line, span.start_col)
+        return file, span.start_line, span.start_col
+
     def _emit(
         self,
         kind: str,
@@ -155,21 +170,7 @@ class TraceStore:
         if timestamp < self._last_timestamp:
             timestamp = self._last_timestamp
         self._last_timestamp = timestamp
-        file: str | None = None
-        line: int | None = None
-        col: int | None = None
-        if isinstance(span, SourceSpan):
-            file = span.source.label
-            line = span.start_line
-            col = span.start_col
-        elif isinstance(span, Location):
-            source = self._sources.get(span.source_id)
-            if source is not None:
-                file = source.display_name
-            line = span.start_line
-            col = span.start_col
-        if self._place is not None and line is not None:
-            file, line, col = self._place(file, line, col)
+        file, line, col = self.locate(span)
         record: dict[str, object] = {
             "kind": kind,
             "ts": timestamp,

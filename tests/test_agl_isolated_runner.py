@@ -614,9 +614,9 @@ program def main() -> unit =
 
 _UNCONSUMED = {"kind": "process_unconsumed", "pid": "${root}", "child_pid": "${2}"}
 _PROCESS_EXPECT: dict[str, Any] = {
-    "stderr": "warning: process ${2} failed: Boom: m\n",
-    "stderr_contains": ["process ${2} failed"],
-    "stderr_not_contains": ["process ${1}"],
+    "stderr": "warning: process forked at <code>:10:13 failed: Boom: m\n",
+    "stderr_contains": ["forked at <code>:10:13 failed"],
+    "stderr_not_contains": [":9:", "${1}"],
     "trace": [
         {"pid": "${root}", "kind": "print", "rendered": "first"},
         {"pid": "${root}", "kind": "fork", "child_pid": "${1}"},
@@ -633,8 +633,8 @@ _PROCESS_FORKS: dict[str, Any] = {
 # Each variant changes the expectations or the forks of the valid scenario above, and the
 # harness must reject it. Only the last one cannot observe stderr.
 _BROKEN_PROCESS_VARIANTS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
-    "stderr-differs": ({"stderr": "warning: process ${1} failed: Boom: m\n"}, {}),
-    "stderr-misses-fragment": ({"stderr_contains": ["process ${1} failed"]}, {}),
+    "stderr-differs": ({"stderr": "warning: process forked at <code>:9:12 failed: Boom: m\n"}, {}),
+    "stderr-misses-fragment": ({"stderr_contains": ["forked at <code>:9:12 failed"]}, {}),
     "stderr-has-fragment": ({"stderr_not_contains": ["Boom"]}, {}),
     "trace-entry-missing": ({"trace": [{**_UNCONSUMED, "problem": "other"}]}, {}),
     "trace-entry-of-other-process": (

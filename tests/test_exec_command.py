@@ -3778,6 +3778,21 @@ class TestProgramValueArguments:
         assert exc_info.value.code == 1
         assert "bogus" in capsys.readouterr().err
 
+    @pytest.mark.parametrize("tokens", [["abc"], []], ids=["bad-value", "missing"])
+    def test_a_program_argument_error_shows_the_help_page_a_help_request_shows(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], tokens: list[str]
+    ) -> None:
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, "program def main(count: int) -> unit = print count\n")
+        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
+        help_page = capsys.readouterr().out
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=tokens))
+
+        assert exc_info.value.code == 1
+        assert capsys.readouterr().err.endswith(f"\n\n{help_page}")
+
     def test_an_end_of_options_marker_ends_program_option_parsing(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

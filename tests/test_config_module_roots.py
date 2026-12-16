@@ -1606,9 +1606,11 @@ class TestModuleRootsConfigChecks:
             ('[modules]\nroots = "lib"\n', ("modules", "roots")),
             ("[modules]\nroots = [1]\n", ("modules", "roots")),
             ("[modules]\nlib_root = 1\n", ("modules", "lib_root")),
+            ("modules = 1\n", ("modules",)),
+            ("[modules]\nbogus = 1\n", ("modules", "bogus")),
         ],
     )
-    def test_a_wrong_typed_value_is_rejected_naming_its_file(
+    def test_a_wrong_typed_or_unknown_key_is_rejected_naming_its_file(
         self, tmp_path: Path, toml: str, key: tuple[str, ...]
     ) -> None:
         home = tmp_path / "home"

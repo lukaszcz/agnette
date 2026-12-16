@@ -14,7 +14,7 @@ from tempfile import NamedTemporaryFile
 
 from agnette.agent.transport import AgentTransportFailureCause, stderr_tail
 from agnette.core.process import CapturedOutput, ProcessCaptureResult, run_capture_result
-from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError
+from agnette.sandbox.backend import SANDBOX_PREPARATION_ERRORS
 from agnette.sandbox.prepare import SandboxRun
 from agnette.sandbox.profile import profile_name
 from agnette.sandbox.request import PreparedSandboxCommand
@@ -319,8 +319,8 @@ def _prepare_sandboxed_argv(
         return argv, None
     spec = sandbox.limits.for_command(profile_name(argv[0]) if argv else None)
     try:
-        prepared = sandbox.context.prepare(argv, spec, env=env, cwd=Path.cwd(), pty=pty)
-    except (SandboxUnavailableError, SandboxSettingsError, FileNotFoundError) as exc:
+        prepared = sandbox.context.prepare(argv, spec, env=env, pty=pty)
+    except SANDBOX_PREPARATION_ERRORS as exc:
         return argv, SandboxPreparationFailure(str(exc))
     return prepared.argv, prepared
 

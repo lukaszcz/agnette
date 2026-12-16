@@ -36,6 +36,10 @@ class SandboxSettingsError(Exception):
     """
 
 
+# What a failed preparation of a sandboxed command raises; callers report it, never a traceback.
+SANDBOX_PREPARATION_ERRORS = (SandboxUnavailableError, SandboxSettingsError, FileNotFoundError)
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedSettings:
     """A backend's selected settings and the artifacts preparing it created."""

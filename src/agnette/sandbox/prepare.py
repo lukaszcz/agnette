@@ -77,7 +77,7 @@ class SandboxContext:
         spec: SandboxSpec,
         *,
         env: Mapping[str, str],
-        cwd: Path,
+        cwd: Path | None = None,
         pty: bool = False,
     ) -> PreparedSandboxCommand:
         """Build a `SandboxRequest` from this context and prepare it.
@@ -89,8 +89,14 @@ class SandboxContext:
         but never the directory sandbox configuration resolves from: that
         stays this context's own `cwd` (`SandboxRequest.config_cwd`)
         regardless of *cwd*, so a per-call working directory can never supply
-        the settings that confine the command running in it.
+        the settings that confine the command running in it. ``None`` is the process working
+        directory; if it has been removed, raises :class:`SandboxUnavailableError`.
         """
+        if cwd is None:
+            try:
+                cwd = Path.cwd()
+            except FileNotFoundError as exc:
+                raise SandboxUnavailableError("the working directory has been removed") from exc
         request = SandboxRequest(
             command=command,
             cwd=cwd,
