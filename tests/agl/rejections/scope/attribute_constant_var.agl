@@ -1,0 +1,7 @@
+# A `var` may be reassigned before the program reads its attribute, so it is
+# never a constant argument.
+var label = "audit"
+
+@command(label)
+program def main() -> unit =
+  label := "changed"

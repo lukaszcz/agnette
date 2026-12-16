@@ -4,4 +4,5 @@ import knob
 
 program def main() -> unit =
   print knob::R().x
+  print knob::R().y
   print knob::q

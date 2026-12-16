@@ -1,0 +1,3 @@
+var fallback = 1
+
+builtin var setting: int = fallback

@@ -1,0 +1,7 @@
+var limit = 3
+let steps = limit
+
+record Budget
+  steps: int = steps
+
+program def main() -> unit = print Budget().steps

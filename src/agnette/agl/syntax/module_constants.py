@@ -26,6 +26,11 @@ declaration wins over them in ordinary resolution too, so the two agree
 wherever this leaf answers at all. A local binding inside a function body never
 participates: a reference in a constant position names a static binding.
 
+A ``var`` never folds, directly or through a binding whose initializer reads
+one: the program may reassign it before anything reads the folded text, and
+a ``builtin var`` or ``@param var`` takes its value from the host. An
+``@param let`` folds to its declared initializer.
+
 Only scalars fold. Rendering an array, dict, or constructor needs the value
 descriptors of a linked program, which this leaf has no access to, so naming
 one in a hole is a fold failure rather than a second renderer.
@@ -103,7 +108,13 @@ from agnette.agl.syntax.types import (
 from agnette.agl.value_syntax.lexical import scalar_text
 from agnette.util.text import quoted
 
-__all__ = ["FoldFailure", "ModuleConstants", "constant_key", "fold_hole_text"]
+__all__ = [
+    "FoldFailure",
+    "ModuleConstants",
+    "constant_key",
+    "fold_hole_text",
+    "var_not_constant",
+]
 
 #: What a hole may fold to: the value kinds AgL spells as plain text.
 Scalar = str | int | decimal.Decimal | bool
@@ -152,6 +163,18 @@ class FoldFailure:
 
     message: str
     span: SourceSpan
+
+
+def var_not_constant(ref: VarRef, *, builtin: bool = False) -> FoldFailure:
+    """The failure for *ref*, a reference to a ``var`` (a ``builtin var`` when *builtin*)."""
+    if builtin:
+        return FoldFailure(
+            f"{_spelling(ref)} is a 'builtin var', whose value can change at run time", ref.span
+        )
+    return FoldFailure(
+        f"{_spelling(ref)} is a 'var', whose value can change at run time; declare it with 'let'",
+        ref.span,
+    )
 
 
 def fold_scalar(
@@ -358,7 +381,7 @@ def _call_key(
 
 
 class ModuleConstants:
-    """One module's static bindings, folded on demand.
+    """One module's static bindings, folded on demand; a ``var`` never folds.
 
     Built once per module AST and queried per constant position. Folding is
     memo-free: a constant position is rare and each fold is shallow, so a
@@ -366,14 +389,14 @@ class ModuleConstants:
     """
 
     def __init__(self, program: Program) -> None:
-        self._bindings: dict[_BindingKey, LetDecl | VarDecl] = {}
+        self._bindings: dict[_BindingKey, LetDecl | VarDecl | BuiltinVarDecl] = {}
         self._item_scopes: dict[int, tuple[str, ...]] = {}
         for item in static_items(program.body.items):
             if not isinstance(item, _SCOPED_ITEMS):
                 continue
             path = scope_names(item.scope_path)
             self._item_scopes[item.node_id] = path
-            if isinstance(item, (LetDecl, VarDecl)):
+            if isinstance(item, (LetDecl, VarDecl, BuiltinVarDecl)):
                 self._bindings[(path, item.name)] = item
 
     def static_scope_path_of(self, node_id: int) -> tuple[str, ...] | None:
@@ -428,6 +451,8 @@ class ModuleConstants:
             if key in pending:
                 return FoldFailure(f"{_spelling(expr)} is defined in terms of itself", expr.span)
             binding = self._bindings[key]
+            if not isinstance(binding, LetDecl):
+                return var_not_constant(expr, builtin=isinstance(binding, BuiltinVarDecl))
             annotation = binding.type_ann
             if (failure := _annotation_failure(expr, annotation)) is not None:
                 return failure

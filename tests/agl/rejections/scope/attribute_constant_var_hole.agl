@@ -1,0 +1,5 @@
+var label = "audit"
+
+@doc("Runs %{label}.")
+program def main() -> unit =
+  label := "changed"

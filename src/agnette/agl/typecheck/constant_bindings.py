@@ -26,9 +26,11 @@ from agnette.agl.syntax.constants import is_constant_expression
 from agnette.agl.syntax.nodes import (
     Expr,
     VarDecl,
+    VarRef,
     static_binding_node_id,
 )
 from agnette.agl.syntax.types import TypeExpr
+from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.env import AglTypeError
 
 __all__ = ["ModuleConstantBindings"]
@@ -60,6 +62,7 @@ class ModuleConstantBindings:
         self._is_constant_builtin = is_constant_builtin
         self._constant: dict[int, bool] = {}
         self._fixed: dict[int, bool] = {}
+        self._var_reads: dict[int, VarRef | None] = {}
         self._folding: list[int] = []
 
     def is_constant_reference(self, node_id: int) -> bool:
@@ -81,6 +84,31 @@ class ModuleConstantBindings:
         fixed = self._is_constant(expr, self._is_fixed_reference)
         self._fixed[expr.node_id] = fixed
         return fixed
+
+    def var_read(self, expr: Expr) -> VarRef | None:
+        """Return the reference through which constant *expr* reads a ``var``, if any.
+
+        Follows each binding *expr* names into its initializer, so a ``let`` reading a
+        ``var`` counts; the reference returned names the ``var`` itself. *expr* must be
+        known constant (``is_constant``), so the chain is acyclic.
+        """
+        found: list[VarRef] = []
+
+        def visit(node: object) -> None:
+            if found or not isinstance(node, VarRef):
+                return
+            declaration = self._references.declaration_for(node.node_id)
+            if isinstance(declaration, VarDecl):
+                found.append(node)
+            elif declaration is not None:
+                if declaration.node_id not in self._var_reads:
+                    self._var_reads[declaration.node_id] = self.var_read(declaration.value)
+                inner = self._var_reads[declaration.node_id]
+                if inner is not None:
+                    found.append(inner)
+
+        walk(expr, visit)
+        return found[0] if found else None
 
     def is_constant_instance_value(self, expr: Expr) -> bool:
         """Whether *expr* is a constant expression that may also hold deferred reads.
