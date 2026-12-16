@@ -1,0 +1,1 @@
+{"module_roots": ["multi_file"], "diagnostic": {"line": 3, "message_contains": ["Unknown qualifier 'utils/mth'"], "message_excludes": ["'import"]}}

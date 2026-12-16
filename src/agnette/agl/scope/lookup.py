@@ -677,7 +677,14 @@ def unknown_member(
 
 def unknown_qualifier(chain: QualifierChain) -> UnknownQualifierError:
     """Return the verdict for *chain*, as written, naming nothing that qualifies."""
-    return UnknownQualifierError(render_qualifier_path(chain), span=chain.span)
+    return UnknownQualifierError(
+        render_qualifier_path(chain), span=chain.span, route=_module_route(chain)
+    )
+
+
+def _module_route(chain: QualifierChain) -> tuple[str, ...]:
+    """The module route *chain* leads with; none under the current-module anchor."""
+    return () if chain.anchor is QualifierAnchor.CURRENT_MODULE else chain.leading_route
 
 
 def hidden_member(chain: QualifierChain, member: str) -> HiddenMemberError:
@@ -1356,7 +1363,7 @@ def _unknown(
             LookupKind.VALUE, None, keep_removed=True
         ):
             break
-    return UnknownQualifierError(render_qualifier_path(chain), span=chain.span)
+    return unknown_qualifier(chain)
 
 
 def _reached_as(reading: Reading, owner: Candidate, names: DeclarationNames) -> Reading:

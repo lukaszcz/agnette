@@ -90,6 +90,7 @@ from agnette.agl.scope.symbols import (
     TypeOwner,
     TypeSelection,
     UnknownMemberError,
+    UnknownQualifierError,
     builtin_type_static_kind,
     host_params_of,
     import_item_spellings,
@@ -1097,6 +1098,39 @@ def _reusable(
 
 
 def resolve_program(
+    graph: ModuleGraph,
+    *,
+    entry_repl_session_scope: ScopeNode | None = None,
+    entry_repl_session_scope_nodes: Mapping[ScopePath, ScopeNode] | None = None,
+    entry_repl_session_type_paths: Mapping[ScopePath, TypeOwner] | None = None,
+    entry_repl_session_fixities: Mapping[str, Fixity] | None = None,
+    cached_modules: Mapping[ModuleId, ResolvedModule] | None = None,
+    resolutions: dict[ModuleId, ResolvedModule] | None = None,
+) -> ResolvedProgram:
+    """Run the full scope-resolution pass (:func:`_resolve_program`).
+
+    An unknown qualifier whose module route names a module *graph* locates, other than the
+    module it is written in, is reported with the advice to import it.
+    """
+    try:
+        return _resolve_program(
+            graph,
+            entry_repl_session_scope=entry_repl_session_scope,
+            entry_repl_session_scope_nodes=entry_repl_session_scope_nodes,
+            entry_repl_session_type_paths=entry_repl_session_type_paths,
+            entry_repl_session_fixities=entry_repl_session_fixities,
+            cached_modules=cached_modules,
+            resolutions=resolutions,
+        )
+    except UnknownQualifierError as error:
+        found = graph.module_file(ModuleId(error.route)) if error.route else None
+        # A module's source is labelled by its file's canonical path.
+        if found is not None and str(found) != error.span.source.label:
+            raise error.importing() from None
+        raise
+
+
+def _resolve_program(
     graph: ModuleGraph,
     *,
     entry_repl_session_scope: ScopeNode | None = None,

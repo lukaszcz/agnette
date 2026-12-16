@@ -1752,18 +1752,39 @@ class UnknownQualifierError(AglScopeError):
 
     *qualifier* is spelled as written; every miss shares this one message,
     with *repair* when the decision knows one, and :func:`_spelling_hint`.
+    *route* is the module route the qualifier leads with, if it can name a
+    module; *importable* advises importing that module, which exists.
     """
 
     def __init__(
-        self, qualifier: str, *, span: SourceSpan, repair: MissRepair | None = None
+        self,
+        qualifier: str,
+        *,
+        span: SourceSpan,
+        repair: MissRepair | None = None,
+        route: tuple[str, ...] = (),
+        importable: bool = False,
     ) -> None:
+        module = "/".join(route)
+        advice = (
+            f" Module '{module}' exists but is not imported here; add 'import {module}'."
+            if importable
+            else ""
+        )
         super().__init__(
             f"Unknown qualifier '{qualifier}': no imported module route, scope, or type "
-            f"is named so here.{_repair_text(repair)}{_spelling_hint(qualifier)}",
+            f"is named so here.{_repair_text(repair)}{advice}{_spelling_hint(qualifier)}",
             span=span,
         )
         self.qualifier = qualifier
         self.repair = repair
+        self.route = route
+
+    def importing(self) -> UnknownQualifierError:
+        """This error, advising to import the module its route names."""
+        return UnknownQualifierError(
+            self.qualifier, span=self.span, repair=self.repair, route=self.route, importable=True
+        )
 
 
 class UnknownMemberError(AglScopeError):

@@ -1536,3 +1536,51 @@ class TestScopedExecutionFixtures:
 
         assert result.ok is True
         assert capsys.readouterr().out == expected
+
+
+def _scope_message(tmp_path: Path, files: dict[str, str]) -> str:
+    """The one diagnostic preparing ``main.agl`` among *files* in *tmp_path* reports."""
+    from agnette.agl import PipelineDriver
+
+    for name, source in files.items():
+        (tmp_path / f"{name}.agl").write_text(source, encoding="utf-8")
+    entry = tmp_path / "main.agl"
+    prepared = PipelineDriver.prepare_program(
+        entry.read_text(encoding="utf-8"), entry_path=entry, roots=agl_roots(tmp_path)
+    )
+    (diagnostic,) = prepared.diagnostics
+    return diagnostic.message
+
+
+class TestUnknownQualifierNamingAModule:
+    """An unknown qualifier naming a module another module loads, or its own file."""
+
+    def test_a_module_another_module_loads_is_advised(self, tmp_path: Path) -> None:
+        message = _scope_message(
+            tmp_path,
+            {
+                "main": "import a\n\nprogram def main() -> unit =\n  print(b::g())\n",
+                "a": "import b\n\ndef f() -> int = b::g()\n",
+                "b": "def g() -> int = 1\n",
+            },
+        )
+        assert "'import b'" in message
+
+    def test_its_own_file_is_not_advised(self, tmp_path: Path) -> None:
+        message = _scope_message(
+            tmp_path,
+            {"main": "def f() -> int = 1\n\nprogram def main() -> unit =\n  print(main::f())\n"},
+        )
+        assert "Unknown qualifier 'main'" in message
+        assert "'import" not in message
+
+    def test_a_current_module_anchor_is_not_advised(self, tmp_path: Path) -> None:
+        message = _scope_message(
+            tmp_path,
+            {
+                "main": "program def main() -> unit =\n  print(::b::g())\n",
+                "b": "def g() -> int = 1\n",
+            },
+        )
+        assert "Unknown qualifier '::b'" in message
+        assert "'import" not in message

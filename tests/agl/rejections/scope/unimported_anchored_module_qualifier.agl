@@ -1,0 +1,3 @@
+# An anchored qualifier naming a module on the search path that is not imported.
+program def main() -> unit =
+  print(/utils/math::add(1, 2))
