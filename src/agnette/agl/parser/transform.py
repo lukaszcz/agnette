@@ -2934,7 +2934,11 @@ class AstBuilder(Transformer):
         if alias is not None and tail is not None:
             raise AglSyntaxError("An import alias cannot be combined with a tail.", span=span)
         if hidden_paths and tail is not None and not tail.glob:
-            raise AglSyntaxError("Hiding is only valid with a plain or glob import.", span=span)
+            raise AglSyntaxError(
+                "Hiding cannot be combined with a selection tail; it follows a plain, "
+                "aliased, or '::*' import.",
+                span=span,
+            )
         tail_atoms = () if tail is None else self._selection_atoms(tail, span)
         return syntax.ImportDecl(
             module_path=module_path,
