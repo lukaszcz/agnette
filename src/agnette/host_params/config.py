@@ -133,20 +133,20 @@ class RouteKind(Enum):
 
 
 def _tables_with_registered_descendants(
-    command_paths: tuple[tuple[str, ...], ...],
+    tables: tuple[tuple[str, ...], ...],
     package_command_paths: frozenset[tuple[str, ...]],
 ) -> frozenset[tuple[str, ...]]:
-    """Return which of *command_paths* is a proper prefix of another registered command.
+    """Return which of *tables* is a proper prefix of a registered command.
 
     Such a table's own leaves may be inherited defaults meant for that
     descendant command (see the group-table inheritance in
     :meth:`agnette.config.qualified_keys.ConfigRoute.table_tiers`), so a warning
-    on this command must leave them alone — a sibling command may be the one
-    that actually consumes them.
+    on a route reading the table must leave them alone — another command may be
+    the one that actually consumes them.
     """
     return frozenset(
         path
-        for path in command_paths
+        for path in tables
         if any(
             len(other) > len(path) and other[: len(path)] == path for other in package_command_paths
         )
@@ -182,24 +182,27 @@ def _report_undeclared_config_keys(
     index: ClaimsIndex,
     routes: Mapping[ConfigRoute, frozenset[str]],
     command_tables: frozenset[Table],
-    package_command_paths: frozenset[Table],
+    other_command_paths: frozenset[Table],
     loose_entry: ConfigRoute | None = None,
 ) -> None:
     """Warn for each leaf *source* sets in the exact tables of *routes* that no claim consumes.
 
     *routes* map to their positional-only argument names. Another command's own
-    table is validated only against its program, and a table a registered
-    descendant command inherits from may hold defaults for that command. Claims
+    table is validated only against its program, and a table one of
+    *other_command_paths* (the registered commands that are not the selected
+    program's) inherits from may hold defaults for that command, whichever route
+    reads it: a command's, a module's or a loose entry's stem table. Claims
     of any route reading a table consume its leaves, so overlapping routes warn
     once, each key for the first route reading it. *loose_entry* is the route among
     them standing for a loose entry file's module table, which sets nothing.
     """
     reported: set[tuple[Table, str]] = set()
     for route, positional_only in routes.items():
+        exact = route.exact_table_paths()
         exempt = (command_tables - frozenset(route.command_paths)) | (
-            _tables_with_registered_descendants(route.command_paths, package_command_paths)
+            _tables_with_registered_descendants(exact, other_command_paths)
         )
-        tables = [path for path in route.exact_table_paths() if path not in exempt]
+        tables = [path for path in exact if path not in exempt]
         for leaf, table in sorted(source.first_tables(tables).items()):
             if (table, leaf) in reported or index.consumed(source, table, leaf):
                 continue
@@ -384,7 +387,12 @@ def resolve_param_values(
         )
 
     _report_undeclared_config_keys(
-        files, claims.index, claims.routes, command_tables, package_command_paths, loose_entry
+        files,
+        claims.index,
+        claims.routes,
+        command_tables,
+        package_command_paths - frozenset(command_paths),
+        loose_entry,
     )
     inherited = (
         {}

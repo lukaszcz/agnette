@@ -736,7 +736,9 @@ inherited group table (`[dv]` for `dv review`): a deeper prefix wins over a
 shallower one, and the program's exact tables win over any of them regardless
 of config layer. A leaf an
 inherited table sets joins ambiguity checks but is exempt from undeclared-key
-warnings, since a descendant command may consume it.
+warnings, since a descendant command may consume it. So is a leaf of a group
+table of other registered commands where that table is also a module's table
+or a loose entry file's stem table.
 
 **Schema sections.** AgM's own schema sections — `[agent]`, `[deps]`,
 `[modules]`, `[packages]`, `[params]`, and `[warnings]` — keep their own

@@ -736,6 +736,29 @@ def test_a_loose_entry_named_after_a_config_section_leaves_that_section_alone(
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize("stem", ["dv", "tool"], ids=["stem-table", "module-table"])
+def test_a_registered_command_group_table_is_left_alone_by_a_route_sharing_it(
+    stem: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``[dv]`` may hold defaults of the ``agm dv ...`` commands, whoever else reads it."""
+    imported = _binding("lib/dv", "depth", IntType())
+    program = _program(module=ENTRY_ID, closure=(ENTRY_ID, imported.module))
+
+    tiers = resolve_param_values(
+        _config({"dv": {"level": 1, "depth": 7}}),
+        program,
+        {},
+        entry_segments=(stem,),
+        command_paths=(),
+        surface=_surface(program, (imported,)),
+        declared_params=(imported,),
+        package_command_paths=frozenset({("dv", "review")}),
+    )
+
+    assert tiers.lower == {imported.key: 7}
+    assert capsys.readouterr().err == ""
+
+
 def test_cli_or_environment_values_are_not_overwritten() -> None:
     binding = _binding("A/logging", "verbose")
     program = _program(closure=(ModuleId.from_path("app/main"), binding.module))

@@ -500,6 +500,23 @@ class TestPackageEntryConfigRoute:
 
         assert capsys.readouterr().out == "stem\n"
 
+    def test_loose_file_named_as_a_command_group_leaves_the_group_table_alone(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """``[dv]`` holds defaults of ``agm dv review``; it is also ``dv.agl``'s stem table."""
+        home, _module = self._install_registered(tmp_path, '[dv]\nlevel = "group"\n')
+        loose = tmp_path / "dv.agl"
+        loose.write_text(self._SOURCE, encoding="utf-8")
+        self._use_home(monkeypatch, home, tmp_path)
+
+        exec_engine.run(ExecArgs(file=str(loose)))
+
+        captured = capsys.readouterr()
+        assert (captured.out, captured.err) == ("unset\n", "")
+
     def test_package_entry_program_parameter_keeps_its_bare_cli_spelling(
         self,
         tmp_path: Path,

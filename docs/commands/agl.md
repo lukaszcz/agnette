@@ -860,7 +860,8 @@ programs, or a key an imported module routed to that table declares, is read the
 Two kinds of key are exempt from this warning, since either may be another command's default
 rather than this one's typo:
 
-- a key an inherited group table sets;
+- a key an inherited group table sets, and a key in a group table of other registered commands
+  that is also a loaded module's table or a loose entry file's stem table;
 - a key in a registered command's own table that a registered descendant command consumes
   instead.
 
