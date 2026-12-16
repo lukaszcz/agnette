@@ -252,3 +252,44 @@ def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.warns(RuntimeWarning, match="found in sys.modules"):
         with pytest.raises(SystemExit, match="command is required"):
             runpy.run_module("agnette.sandbox.pty", run_name="__main__")
+
+
+def test_a_command_that_cannot_start_is_reported_without_a_traceback() -> None:
+    """Regression: the forked child's failed exec printed a traceback and ran on."""
+    result = subprocess.run(
+        [sys.executable, "-m", "agnette.sandbox.pty", "--", "agm-test-no-such-program"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 127
+    output = result.stdout + result.stderr
+    assert "error: agm-test-no-such-program is not installed" in output
+    assert "Traceback" not in output
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (FileNotFoundError(2, "No such file", "tool"), 127),
+        (PermissionError(13, "Denied", "tool"), 126),
+    ],
+)
+def test_exec_failure_exits_with_the_shell_status(
+    error: OSError, status: int, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    def fail_exec(_file: str, _args: list[str]) -> None:
+        raise error
+
+    def exit_now(code: int) -> None:
+        raise SystemExit(code)
+
+    monkeypatch.setattr(sandbox_pty.os, "execvp", fail_exec)
+    monkeypatch.setattr(sandbox_pty.os, "_exit", exit_now)
+
+    with pytest.raises(SystemExit) as exc_info:
+        sandbox_pty.exec_command(["tool"])
+
+    assert exc_info.value.code == status
+    assert capfd.readouterr().err.startswith("error: ")

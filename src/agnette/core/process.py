@@ -37,12 +37,19 @@ def spawn_error_message(cmd: Sequence[str], error: OSError) -> str:
 
     program = cmd[0]
     filename: object = error.filename
-    if filename != program:
+    # ``os.exec*`` names no file; ``subprocess`` names the program or the failing path.
+    if filename is not None and filename != program:
         # The failing path is not the program: typically the working directory.
         return f"cannot run {program}: {os_error_text(error)}"
     if isinstance(error, FileNotFoundError) and "/" not in program:
         return f"{program} is not installed or not in PATH"
     return f"cannot run {program}: {os_error_reason(error)}"
+
+
+def spawn_failure_status(error: OSError) -> int:
+    """The status a shell gives a command that *error* kept from starting: 127 or 126."""
+
+    return 127 if isinstance(error, FileNotFoundError) else 126
 
 
 def exit_for_spawn_error(cmd: Sequence[str], error: OSError) -> NoReturn:

@@ -224,6 +224,10 @@ class TestSpawnErrorMessage:
             "tmux is not installed or not in PATH"
         )
 
+    def test_an_exec_error_naming_no_file_blames_the_program(self) -> None:
+        error = FileNotFoundError(2, "No such file or directory")
+        assert spawn_error_message(["tmux"], error) == "tmux is not installed or not in PATH"
+
     def test_a_program_path_keeps_the_os_reason_without_repeating_the_path(self) -> None:
         error = PermissionError(13, "Permission denied", "./tool")
         assert spawn_error_message(["./tool"], error) == "cannot run ./tool: Permission denied"

@@ -14,7 +14,7 @@ from agnette.config.general import load_run_config
 from agnette.core import dry_run
 from agnette.core.env import clone_env
 from agnette.core.path import display_path
-from agnette.core.process import run_foreground, spawn_error_message
+from agnette.core.process import run_foreground, spawn_error_message, spawn_failure_status
 from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError, default_backend
 from agnette.sandbox.prepare import (
     ResolvedLimits,
@@ -194,9 +194,8 @@ def run(args: RunArgs) -> None:
         print("\nInterrupted", file=sys.stderr)
         exit_code = 130
     except OSError as error:
-        # The statuses a shell gives a command it cannot find or cannot execute.
         print(f"error: {spawn_error_message(prepared.argv, error)}", file=sys.stderr)
-        exit_code = 127 if isinstance(error, FileNotFoundError) else 126
+        exit_code = spawn_failure_status(error)
     finally:
         prepared.close()
     raise SystemExit(exit_code)

@@ -12,8 +12,10 @@ import termios
 import tty
 from collections.abc import Sequence
 from types import FrameType
+from typing import NoReturn
 
 from agnette.core.fs import write_all
+from agnette.core.process import spawn_error_message, spawn_failure_status
 
 
 def copy_terminal_size(source_fd: int, target_fd: int) -> None:
@@ -52,12 +54,22 @@ def _wait_exit_code(pid: int) -> int:
     return exit_code if exit_code >= 0 else 128 - exit_code
 
 
+def exec_command(command: Sequence[str]) -> NoReturn:
+    """Replace this forked child with *command*, or report why it cannot start and exit."""
+
+    try:
+        os.execvp(command[0], list(command))
+    except OSError as error:
+        write_all(2, f"error: {spawn_error_message(command, error)}\n".encode())
+        os._exit(spawn_failure_status(error))
+
+
 def run(command: Sequence[str]) -> int:
     """Run *command* on a new controlling pseudo-terminal."""
 
     pid, master_fd = os.forkpty()
     if pid == 0:
-        os.execvp(command[0], list(command))
+        exec_command(command)
 
     copy_terminal_size(0, master_fd)
     previous_winch = signal.getsignal(signal.SIGWINCH)
