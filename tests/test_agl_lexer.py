@@ -1913,6 +1913,40 @@ class TestDanglingOperatorContinuation:
         assert layout_tokens("end.size +\n1") == []
         assert layout_tokens("scope::x +\n1") == []
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "let end = true\nend and\nfalse",
+            "scope r\n  def f(end: bool) -> bool =\n    end and\n      true\nend r",
+            "scope r\nend r\n\nend and\nfalse",
+        ],
+    )
+    def test_end_line_continues_where_no_region_is_open_at_its_level(self, source: str) -> None:
+        # `end PATH` closes a region only where one is open at its own layout level.
+        tokens = tok(source)
+        after = tokens[tokens.index(("AND", "and")) + 1]
+        assert after[0] in ("true", "false")
+
+    @pytest.mark.parametrize("word", ["use", "import", "export"])
+    def test_header_word_naming_a_value_continues_its_line(self, word: str) -> None:
+        source = f"let {word} = 1\n{word} +\n1"
+        assert layout_tokens(source) == ["_NEWLINE"]
+        assert (word.upper(), word) not in tok(source)
+
+    def test_use_header_split_after_an_operator_is_one_declaration(self) -> None:
+        # Layout and promotion read the same item: joined, it is a whole declaration.
+        assert layout_tokens("use a as\nb") == []
+        assert tok("use a as\nb")[0] == ("USE", "use")
+
+    @pytest.mark.parametrize("source", ["use a::b\n  + c", "use x\n  + 1", "import\n  - 1"])
+    def test_more_indented_operator_continues_a_header_shaped_line(self, source: str) -> None:
+        # A module header owns no block, so the line can only continue an expression.
+        assert layout_tokens(source) == []
+        assert tok(source)[0][0] == "NAME"
+
+    def test_more_indented_operator_opens_the_block_of_a_region(self) -> None:
+        assert layout_tokens("scope x\n  - 1\nend x") == ["_INDENT", "_DEDENT", "_NEWLINE"]
+
     def test_trailing_comma_of_an_inline_record_body_ends_its_line(self) -> None:
         assert layout_tokens("record R = a: int,\nlet x = 1") == ["_NEWLINE"]
 

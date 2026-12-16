@@ -1,0 +1,38 @@
+# `import`, `use`, `export`, `scope` and `end` open a header only where one can
+# stand, so each is an ordinary name elsewhere, at the start of an item too.
+
+scope tally
+  def sum(use: int, end: int) -> int =
+    use +
+      end
+
+  def both(end: bool, scope: bool) -> bool =
+    end and
+      scope
+end tally
+
+def next(use: int) -> int =
+  use +
+    1
+
+def shifted(import: int) -> int =
+  import
+    - 1
+
+def either(end: bool, export: bool) -> bool =
+  end or
+    export
+
+program def main(scope: int, end: bool) -> unit =
+  let use = [scope, next scope]
+  use |> print
+  use[0] +
+    use[1] |> print
+  let export = tally::sum(use[0], use[1])
+  export * 2 |> print
+  var import = export
+  import := import + 1
+  print (shifted import)
+  scope + 1 |> print
+  print (tally::both(end, scope > 0))
+  print (either(end, scope > 1))

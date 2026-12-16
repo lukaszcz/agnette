@@ -203,10 +203,12 @@ program def main() -> unit =
 
 Three exceptions:
 
-- **Module headers.** Neither form applies to a module header, which spells a
-  path rather than an expression.
-- **Region lines.** Neither form applies to a line that consists of `scope` or
-  `end` and a `::` path, for the same reason.
+- **Module headers.** A trailing operator never continues a module header,
+  which spells a path rather than an expression. A header owns no block, so a
+  more indented line opening with an operator still continues it; the joined
+  item then decides whether it is a header ([Soft keywords](#soft-keywords)).
+- **Region lines.** Neither form applies to a region line: one that consists of
+  `scope` and a `::` path, or of `end` and a `::` path closing an open region.
 - **`:=`** is the one continuation operator that also opens an indented suite
   ([Bindings and scope](bindings-and-scope.md#suite-initializers)), so a line
   more indented than a trailing `:=` opens the assignment's block rather than
@@ -415,12 +417,12 @@ are valid names everywhere else.
 
 | Keyword | Window |
 |---------|--------|
-| `import` | At item-start |
-| `use` | At item-start when followed by a use declaration form |
-| `export` | At item-start |
+| `import` | At item-start, before a name |
+| `use` | At item-start, when the item is a use declaration, or `use` and a bare module route |
+| `export` | At item-start, before a name |
 | `hiding` | Within an import, use, or export declaration |
-| `scope` | At item-start, before a complete `NAME (:: NAME)*` scope path |
-| `end` | At a region's layout level, while that region is open, before a complete closer path ending the item |
+| `scope` | At item-start, when the item is `scope` and a `NAME (:: NAME)*` scope path |
+| `end` | At a region's layout level, while that region is open, when the item is `end` and a scope path |
 
 A scope closer must repeat exactly the path of the region it closes. At other
 layout levels `end` is a name; for example it can be a record field or the
@@ -433,6 +435,22 @@ let use = "hello"       # 'use' without a declaration form: a name
 record R
   end: int              # 'end' is a field name, not a closer
 ```
+
+Each window is decided by the item alone, and for `end` by the regions open
+around it. Where the item could also read as an expression, a binding of that
+name is read as the keyword; parenthesize the argument to call it:
+
+| Written at item-start | Read as | Write instead |
+| --------------------- | ------- | ------------- |
+| `import x …`, `export x …` | a module header | `import(x) …` |
+| `use x` | a use declaration lacking its target | `use(x)` |
+| `use a::b`, `use a as b`, `use ::a::b` | a use declaration | `use(a::b)`, `use(a) as b` |
+| `scope x` | a region header | `scope(x)` |
+| `end x` at the level of an open region | that region's closer | `end(x)` |
+
+Elsewhere the word is a name, at item-start too: `use + 1`, `use[0]`,
+`use x + y`, `import.size`, `export := 2`, `scope x + 1`, and `end and`
+continued on the next line outside a region all read a binding.
 
 **Operator soft keywords** — `and`, `or`, `not`, `is`, `in`, `to`, `downto`,
 `step`, and `with` spell the built-in operators. An operator's spelling only

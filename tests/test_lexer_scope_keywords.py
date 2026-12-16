@@ -61,9 +61,46 @@ def test_use_in_expression_position_remains_an_identifier() -> None:
     ]
 
 
-@pytest.mark.parametrize("source", ("use()", "use + 1", "use(1)"))
+@pytest.mark.parametrize(
+    "source",
+    (
+        "use()",
+        "use + 1",
+        "use(1)",
+        "use + x",
+        "use.size",
+        "use[0]",
+        "use := 2",
+        "use |> print",
+        "use x + y",
+        "use a::b + c",
+        "use a::b.c",
+        "use a::{b + c}",
+        "use a as b + c",
+        "use a::b hiding c d",
+        "use a / b::c",
+    ),
+)
 def test_use_at_item_start_remains_an_identifier_without_a_declaration_form(source: str) -> None:
     assert _non_layout_tokens(source)[0] == ("NAME", "use")
+
+
+@pytest.mark.parametrize("word", ("import", "export"))
+@pytest.mark.parametrize("tail", ("", " + 1", ".size", "(1)", "[0]", " := 2", " * 2", " |> print"))
+def test_import_and_export_read_a_name_unless_a_route_follows(word: str, tail: str) -> None:
+    assert _non_layout_tokens(word + tail)[0] == ("NAME", word)
+
+
+@pytest.mark.parametrize("word", ("import", "export"))
+@pytest.mark.parametrize("tail", (" lib", " lib.path", " lib + 1"))
+def test_import_and_export_before_a_name_open_a_header(word: str, tail: str) -> None:
+    # A misspelt header is diagnosed as one: a name after the word begins its route.
+    assert _non_layout_tokens(word + tail)[0] == (word.upper(), word)
+
+
+@pytest.mark.parametrize("source", ("scope x + 1", "scope x.y", "scope x y", "scope x := 1"))
+def test_scope_reads_a_name_unless_its_item_is_exactly_a_path(source: str) -> None:
+    assert _non_layout_tokens(source)[0] == ("NAME", "scope")
 
 
 @pytest.mark.parametrize(

@@ -34,9 +34,12 @@ Key rules
   rather than continuing the line.  The indentation requirement on the second
   form is what keeps a block's own item — ``-x``, ``.map(f)`` — a statement of
   its own; a prefix word (``not ready``) takes no left operand, so it opens an
-  item at any indentation.  Neither form applies to an item that spells a path
-  rather than an expression: a module header, or a region's ``scope`` or ``end``
-  line.  A suite's first line is no continuation either: the ``]`` of a loop
+  item at any indentation.  A path item -- a module header, or a region's
+  ``scope`` or ``end`` line, as :mod:`agnette.agl.lexer.path_items` decides
+  from the item's tokens -- ends in a path segment awaiting no operand, so the
+  first form never applies to it, nor the second to a region line, so a region's
+  block may open with ``-x``; a module header owns no block and takes it.
+  A suite's first line is no continuation either: the ``]`` of a loop
   bound closes no operand, and after a ``def`` signature without its ``=`` only
   the suite can open.  Operator position is decided by
   :mod:`agnette.agl.lexer.operators` from the neighbours soft-keyword promotion
@@ -72,13 +75,8 @@ from agnette.agl.keywords import (
     KW_DO,
     KW_DONE,
     KW_ELSE,
-    KW_END,
-    KW_EXPORT,
     KW_FINALLY,
-    KW_IMPORT,
-    KW_SCOPE,
     KW_UNTIL,
-    KW_USE,
 )
 from agnette.agl.lexer.errors import LexError
 from agnette.agl.lexer.operators import (
@@ -87,11 +85,12 @@ from agnette.agl.lexer.operators import (
     promoted_type,
     stands_as_operator,
 )
+from agnette.agl.lexer.path_items import PATH_ITEM_WORDS, OpenRegions
 from agnette.agl.lexer.positions import token_span
 from agnette.agl.lexer.tokens import (
     ARROW,
-    DCOLON,
     DEDENT,
+    END,
     EQ,
     ERROR,
     INDENT,
@@ -101,6 +100,7 @@ from agnette.agl.lexer.tokens import (
     NEWLINE,
     PIPE,
     RSQB,
+    SCOPE,
     SEMICOLON,
     THIN_ARROW,
 )
@@ -122,17 +122,6 @@ _CONTINUATION = {
     ARROW,
     EQ,
 }
-
-
-# Words that open a module header.  A header spells a path, not an expression,
-# so the operator-continuation rules below leave its line alone: the `/*` tail of
-# a wildcard header is an operator name that closes an operand, and would
-# otherwise read as a dangling operator.
-_HEADER_WORDS = frozenset({KW_IMPORT, KW_USE, KW_EXPORT})
-
-# Words that open a region line, which spells a `::` path the same way: the
-# path's last segment may be an operator word, and awaits no operand.
-_REGION_WORDS = frozenset({KW_SCOPE, KW_END})
 
 
 def _closing_position(last: Token) -> Token:
@@ -290,9 +279,10 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
     # First token of the current item, kept across every suppressed newline and
     # cleared when a line break is emitted or a `;` ends the item.
     item_start: Token | None = None
-    # How the item reads as a region line, `scope`/`end` and a `::` path: None
-    # when it is none, else whether the path so far is complete.
-    region_path: bool | None = None
+    # The tokens so far of an item opening with a word that may spell a path,
+    # else None; the regions such items open, read as promotion reads them.
+    path_item: list[Token] | None = None
+    regions = OpenRegions()
     # Whether the item is a `def` signature still awaiting its `=` or suite.
     in_signature = False
     # Whether `last_real` is the `]` of a loop bound, which closes no operand.
@@ -304,17 +294,31 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             return KW_DO
         return promoted_type(cast(Token, last_real), left_type, following)
 
+    def _path_item_type() -> str | None:
+        """The type promotion gives the first token of the item ending here."""
+        if path_item is None:
+            return None
+        return regions.item_type(path_item, len(indent_stack))
+
+    def _end_item(item_type: str | None) -> None:
+        """End the current item, of *item_type*, before any layout token for its boundary."""
+        nonlocal path_item
+        regions.close_item(item_type, len(indent_stack))
+        path_item = None
+
     def _advance(token: Token, *, closes_bound: bool = False) -> None:
         """Record *token* as the last real token of its item."""
-        nonlocal last_real, left_type, item_start, region_path, in_signature, bound_closed
+        nonlocal last_real, left_type, item_start, path_item, in_signature, bound_closed
+        if token.type == SEMICOLON:
+            _end_item(_path_item_type())
+        elif item_start is None:
+            path_item = [token] if token.type == NAME and str(token) in PATH_ITEM_WORDS else None
+        elif path_item is not None:
+            path_item.append(token)
         if item_start is None:
             item_start, left_type, in_signature = token, None, False
-            region_path = False if token.type == NAME and str(token) in _REGION_WORDS else None
         else:
             left_type = _last_type(token)
-            if region_path is not None:
-                segment_due = DCOLON if region_path else NAME
-                region_path = not region_path if token.type == segment_due else None
         if token.type == KW_DEF:
             in_signature = True
         elif token.type == EQ and paren_level == 0:
@@ -389,9 +393,9 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
         # second for the operator-position test the leading one applies to it.
         sig, after_sig = _peek_pair()
 
-        in_header = item_start is not None and (
-            str(item_start) in _HEADER_WORDS or region_path is True
-        )
+        # A path item's last segment awaits no operand, whatever it is spelled.
+        item_type = _path_item_type()
+        in_header = item_type is not None
         current_level = indent_stack[-1]
 
         # Dangling-operator rule: the line ended with an operator still awaiting
@@ -413,6 +417,9 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             # token's column.  These lines never push an indent.
             kw_col = _relative(token_span(sig).start_col - 1, sig)
 
+            if len(indent_stack) > 1 and indent_stack[-1] > kw_col:
+                # The dedent ends the item for promotion.
+                _end_item(item_type)
             while len(indent_stack) > 1 and indent_stack[-1] > kw_col:
                 yield from _pop_level(sig)
 
@@ -429,14 +436,15 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             # operator on the operand the line before closed continues that
             # line instead of opening a block.  Requiring the indentation is
             # what keeps a block's own item — `-x`, `.map(f)` — a statement of
-            # its own.  After a signature only its suite can open.
+            # its own.  After a signature or a region line only its block can open.
             if (
-                not in_header
+                item_type not in (SCOPE, END)
                 and not in_signature
                 and sig is not None
                 and continues_operand(sig, _last_type(sig), after_sig)
             ):
                 continue
+            _end_item(item_type)
             # Indent: push new level, emit _INDENT.
             # Tag this level with the enclosing indent level if a loop body is being opened.
             indent_stack.append(indent_width)
@@ -447,11 +455,13 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             yield _synthetic(INDENT, "", tok)
         elif indent_width == current_level:
             # Same level: emit _NEWLINE as-is
+            _end_item(item_type)
             _pending_loop_body = False
             item_start = None
             yield tok
         else:
             # Dedent: pop levels and emit _DEDENT for each
+            _end_item(item_type)
             while len(indent_stack) > 1 and indent_stack[-1] > indent_width:
                 yield from _pop_level(sig)
 

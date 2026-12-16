@@ -8,7 +8,8 @@ A hand-written lexer handles layout (INDENT/DEDENT), string templates (`%{}`, `%
 
 - **Literal scanning** — escape, number, identifier, and hole-opener rules live in `agl/value_syntax/lexical.py`, shared by the lexer and the host value-syntax reader; it also spells values back as literals so runtime rendering and constant folding cannot diverge. Every hole opener starts at `%` (`%!` quotes), and one recognizer (`hole_opener`) classifies it. All template forms share one hole scanner and one `template` grammar rule.
 - **Keywords** — `keywords.py` is the single inventory of reserved and soft keywords (soft keywords are ordinary names outside their promotion window). The lexer, shared highlighter, portable grammar and generated Emacs inventory import it; the parser grammar's literals and micro mode mirror it by hand.
-- **Operator position** — layout continuation and soft-keyword promotion share `lexer/operators.py` and read it with the same neighbours: the promoted type of the token before (none where an item starts) and the token after. A leading-operator continuation additionally requires the operator's left operand on the line before; a loop bound's `]` and a `def` signature without `=` end none, so a suite always opens. Path items (module headers, `scope`/`end` lines) hold no operator. The grammar accepts a promoted `not` as a name at an unqualified type head (`not[T]`).
+- **Operator position** — layout continuation and soft-keyword promotion share `lexer/operators.py` and read it with the same neighbours: the promoted type of the token before (none where an item starts) and the token after. A leading-operator continuation additionally requires the operator's left operand on the line before; a loop bound's `]` and a `def` signature without `=` end none, so a suite always opens. The grammar accepts a promoted `not` as a name at an unqualified type head (`not[T]`).
+- **Path items** — `lexer/path_items.py` decides whether an item opening with `import`, `use`, `export`, `scope` or `end` is a header (a module header or region line) from the item's tokens and, for `end`, the open regions; layout and promotion both ask it per item, so they agree on which lines a trailing operator cannot continue. Path items hold no operator.
 - **Spans** — a construct's span ends at its last real token: closing layout tokens (`_DEDENT`, a loop's synthetic `done`) are zero-width there, so whitespace and comments after it are outside that construct's span.
 
 ## Constant Folding
@@ -32,7 +33,7 @@ Inline `agm exec -c` sources parse through `PipelineDriver.parse_entry(inline_co
 
 ## Code Entry Points
 
-- `src/agnette/agl/keywords.py`, `lexer/` — keyword inventory and lexing; `lexer/operators.py` operator position, `lexer/layout.py` INDENT/DEDENT and continuation.
+- `src/agnette/agl/keywords.py`, `lexer/` — keyword inventory and lexing; `lexer/operators.py` operator position, `lexer/path_items.py` header items, `lexer/layout.py` INDENT/DEDENT and continuation.
 - `src/agnette/agl/value_syntax/` — shared literal scanning and the host value-syntax reader.
 - `src/agnette/agl/grammar/agl.lark`, `parser/` — grammar, AST construction, inline-source wrapping.
 - `src/agnette/agl/syntax/` — AST nodes, spans, the generic visitor, constant predicate and module-constant folding, resource-call classification.
