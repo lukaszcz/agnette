@@ -508,7 +508,10 @@ The routes have these special cases:
   without a warning.
 - **Anonymous entries.** An entry module no package owns (a loose file or `-c`
   source) has no declaration route; a loose file's own parameters are
-  configured through its program route.
+  configured through its program route. The table named for the file alone
+  (`[tool]` for `tool.agl`) is no route of it: a key set there, other than the
+  table of one of the file's programs, draws a warning and has no effect,
+  unless an imported module routed to the same table declares it.
 - **Unreached parameters.** A configured key naming a parameter that a module
   in the program's import closure declares, but the program does not reach, is
   not an undeclared key: it draws no warning and has no effect.

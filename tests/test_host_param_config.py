@@ -592,6 +592,74 @@ def test_anonymous_entry_params_do_not_read_a_module_route() -> None:
     assert {**tiers.lower, **tiers.upper} == {}
 
 
+def _loose_entry_tiers(
+    config: GeneralConfig,
+    bindings: tuple[HostParamInfo, ...] = (),
+    declared_programs: tuple[ProgramDeclInfo, ...] = (),
+    stem: str = "tool",
+) -> ParamValueTiers:
+    """Resolve for the program ``run`` of a loose entry file named *stem*."""
+    program = _program(module=ENTRY_ID, closure=(ENTRY_ID, *(b.module for b in bindings)))
+    return resolve_param_values(
+        config,
+        program,
+        {},
+        entry_segments=(stem,),
+        command_paths=(),
+        surface=_surface(program, bindings),
+        declared_params=bindings,
+        declared_programs=declared_programs,
+    )
+
+
+def test_a_loose_entrys_stem_table_sets_nothing_and_warns_for_each_key(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    own = _binding(ENTRY_ID, "own", IntType())
+
+    tiers = _loose_entry_tiers(
+        _config({"tool": {"own": 11, "stray": 1, "refine": {"max-steps": 3}}}), (own,)
+    )
+
+    assert {**tiers.lower, **tiers.upper} == {}
+    _assert_warned(capsys, ("own", "tool"), ("refine", "tool"), ("stray", "tool"))
+
+
+def test_a_loose_entrys_program_tables_are_not_keys_of_its_stem_table(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    own = _binding(ENTRY_ID, "own", IntType())
+    other = _program(module=ENTRY_ID, name="other")
+
+    tiers = _loose_entry_tiers(
+        _config({"tool": {"run": {"own": 11}, "other": {"own": 12, "timeout": "5s"}}}),
+        (own,),
+        (other,),
+    )
+
+    assert tiers.upper == {own.key: 11}
+    assert capsys.readouterr().err == ""
+
+
+def test_a_loose_entrys_stem_table_shared_with_a_module_route_warns_once_per_key(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    imported = _binding("lib/tool", "depth", IntType())
+
+    tiers = _loose_entry_tiers(_config({"tool": {"depth": 7, "stray": 1}}), (imported,))
+
+    assert tiers.lower == {imported.key: 7}
+    _assert_warned(capsys, ("stray", "tool"))
+
+
+def test_a_loose_entry_named_after_a_config_section_leaves_that_section_alone(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _loose_entry_tiers(_config({"run": {"memory": "1G"}}), stem="run")
+
+    assert capsys.readouterr().err == ""
+
+
 def test_cli_or_environment_values_are_not_overwritten() -> None:
     binding = _binding("A/logging", "verbose")
     program = _program(closure=(ModuleId.from_path("app/main"), binding.module))

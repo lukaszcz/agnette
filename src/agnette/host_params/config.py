@@ -144,6 +144,10 @@ _UNDECLARED = "is not a declared parameter of its route"
 _POSITIONAL_ONLY = (
     "names a positional-only program argument, which can only be supplied positionally"
 )
+_LOOSE_ENTRY = (
+    "sets nothing (a loose entry file has no module table: "
+    "its parameters are set in its program tables)"
+)
 
 
 # The engine settings' declaration route; its execution options are declared beside them.
@@ -165,6 +169,7 @@ def _report_undeclared_config_keys(
     routes: Mapping[ConfigRoute, frozenset[str]],
     command_tables: frozenset[Table],
     package_command_paths: frozenset[Table],
+    loose_entry: ConfigRoute | None = None,
 ) -> None:
     """Warn for each leaf *source* sets in the exact tables of *routes* that no claim consumes.
 
@@ -172,17 +177,23 @@ def _report_undeclared_config_keys(
     table is validated only against its program, and a table a registered
     descendant command inherits from may hold defaults for that command. Claims
     of any route reading a table consume its leaves, so overlapping routes warn
-    once.
+    once, each key for the first route reading it. *loose_entry* is the route among
+    them standing for a loose entry file's module table, which sets nothing.
     """
+    reported: set[tuple[Table, str]] = set()
     for route, positional_only in routes.items():
         exempt = (command_tables - frozenset(route.command_paths)) | (
             _tables_with_registered_descendants(route.command_paths, package_command_paths)
         )
         tables = [path for path in route.exact_table_paths() if path not in exempt]
         for leaf, table in sorted(source.first_tables(tables).items()):
-            if index.consumed(source, table, leaf):
+            if (table, leaf) in reported or index.consumed(source, table, leaf):
                 continue
-            reason = _POSITIONAL_ONLY if leaf in positional_only else _UNDECLARED
+            reported.add((table, leaf))
+            if route == loose_entry:
+                reason = _LOOSE_ENTRY
+            else:
+                reason = _POSITIONAL_ONLY if leaf in positional_only else _UNDECLARED
             _warn_ignored_config_key(leaf, display_table_path(table), reason)
 
 
@@ -311,7 +322,24 @@ def resolve_param_values(
         positional_only,
         with_manifest=bool(package_config),
     )
-    nested_routes = known_route_tables(claims.routes, (*package_command_paths, *command_paths))
+    loose_entry = (
+        ConfigRoute(program_route.module_segments)
+        if program_route is not None and program.module.is_entry
+        else None
+    )
+    entry_program_tables: tuple[Table, ...] = ()
+    if loose_entry is not None:
+        # Read last, so a key of a module route sharing the table is that route's to report.
+        claims.read(loose_entry)
+        entry_program_tables = tuple(
+            path
+            for other in declared_programs
+            if other.module.is_entry
+            for path in ConfigRoute(entry_segments, other.route_path).exact_table_paths()
+        )
+    nested_routes = known_route_tables(
+        claims.routes, (*package_command_paths, *command_paths, *entry_program_tables)
+    )
     files = ConfigSource.from_config(config, nested_routes)
     claims.index.reject_ambiguities(files)
     manifest = (
@@ -348,7 +376,7 @@ def resolve_param_values(
         )
 
     _report_undeclared_config_keys(
-        files, claims.index, claims.routes, command_tables, package_command_paths
+        files, claims.index, claims.routes, command_tables, package_command_paths, loose_entry
     )
     inherited = (
         {}
