@@ -25,6 +25,7 @@ from agnette.agm.project.dependency_env import (
     update_dependency_configs,
     update_dependency_toml_config,
 )
+from agnette.core.toml import TomlFileError
 from agnette.vcs.git import WorktreeInfo
 from tests._git_helpers import add_linked_worktree, init_repo
 
@@ -434,6 +435,20 @@ class TestUpdateDependencyTomlConfig:
         project_dir.mkdir()
         (project_dir / "repo").mkdir()
         return project_dir
+
+    def test_unparsable_config_names_the_file_and_is_left_alone(self, tmp_path: Path) -> None:
+        project_dir = self._workspace_project(tmp_path)
+        config_file = project_dir / "config" / "config.toml"
+        config_file.parent.mkdir()
+        config_file.write_text("deps = [", encoding="utf-8")
+
+        with pytest.raises(TomlFileError) as raised:
+            update_dependency_toml_config(
+                project_dir=project_dir, dep_name="mylib", dep_branch="main", config_branch=None
+            )
+
+        assert raised.value.path == config_file
+        assert config_file.read_text(encoding="utf-8") == "deps = ["
 
     def test_creates_config_toml_for_main(self, tmp_path: Path) -> None:
         project_dir = self._workspace_project(tmp_path)

@@ -519,7 +519,8 @@ def complete_run_command(ctx: click.Context, incomplete: str) -> list[str]:
             proj_dir=context.proj_dir,
             cwd=context.cwd,
         )
-    except (OSError, SystemExit):
+    except (OSError, SystemExit, ValueError):
+        # An unreadable or malformed config file contributes no aliases.
         run_config = None
     if run_config is not None:
         candidates.update(

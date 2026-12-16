@@ -100,15 +100,46 @@ def toml_dict(value: object) -> TomlDict:
     return {}
 
 
-def load_toml_file(path: Path) -> TomlDict:
-    with path.open("r", encoding="utf-8") as handle:
-        doc = parse_toml_doc(handle.read())
-    return toml_dict(toml_data(doc))
+class TomlFileError(ValueError, TOMLKitError):
+    """A TOML file that is not UTF-8 text or does not parse.
+
+    ``str()`` is the parser's detail alone, for a caller that names the file itself;
+    ``path`` serves a caller that does not.
+    """
+
+    def __init__(self, path: Path, detail: str) -> None:
+        super().__init__(detail)
+        self.path = path
+
+
+def toml_file_error(path: Path, error: TOMLKitError) -> TomlFileError:
+    """*error* as a failure to parse *path*.
+
+    tomlkit's end-of-input sentinel is spelled as what it means.
+    """
+    detail = str(error).replace("Unexpected character: '\\x00'", "Unexpected end of file")
+    return TomlFileError(path, detail)
 
 
 def load_toml_doc(path: Path) -> TOMLDocument:
-    with path.open("r", encoding="utf-8") as handle:
-        return parse_toml_doc(handle.read())
+    """Parse the TOML file at *path*; raises :exc:`TomlFileError` or ``OSError``."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise TomlFileError(path, "file is not valid UTF-8 text") from exc
+    try:
+        return parse_toml_doc(text)
+    except TOMLKitError as exc:
+        raise toml_file_error(path, exc) from exc
+
+
+def load_toml_file(path: Path) -> TomlDict:
+    """Load the TOML file at *path* as plain data; raises like :func:`load_toml_doc`."""
+    doc = load_toml_doc(path)
+    try:
+        return toml_dict(toml_data(doc))
+    except TomlNumberError as exc:
+        raise toml_file_error(path, exc) from exc
 
 
 def _get_or_create_table(doc: TOMLDocument, table_name: str) -> Table:

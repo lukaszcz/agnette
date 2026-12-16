@@ -13,6 +13,7 @@ import agnette.agm.cli as cli
 import agnette.agm.commands.dep.list as dep_list_cmd
 import agnette.agm.commands.dep.list as dep_list_command
 from agnette.agm.project.dependency_env import read_deps_table
+from agnette.core.toml import TomlFileError
 
 
 def _invoke(runner: CliRunner, argv: list[str]) -> Result:
@@ -79,10 +80,9 @@ class TestReadDepsFromToml:
     def test_raises_on_corrupt_toml(self, tmp_path: Path) -> None:
         config_file = tmp_path / "config.toml"
         config_file.write_text("this is not valid toml {{{", encoding="utf-8")
-        import tomlkit.exceptions
-
-        with pytest.raises(tomlkit.exceptions.ParseError):
+        with pytest.raises(TomlFileError) as raised:
             read_deps_table(config_file)
+        assert raised.value.path == config_file
 
     def test_raises_on_unreadable_file(self, tmp_path: Path) -> None:
         config_file = tmp_path / "config.toml"
