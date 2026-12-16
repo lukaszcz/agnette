@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 import tomlkit
@@ -184,31 +185,56 @@ def _dependency_config_checkout_name(dep_dir: Path, config_branch: str | None) -
     return _main_dependency_checkout_name(dep_dir)
 
 
-def update_dependency_configs(project_dir: Path, config_branch: str | None) -> None:
-    """Select a checkout for every project dependency in the main or *config_branch* config.
-
-    An entry naming an existing checkout of its dependency is kept, so a
-    ``dep switch`` selection survives; a missing or dangling entry gets the
-    config's default checkout.
-    """
+def _select_default_checkouts(
+    project_dir: Path, config_branch: str | None, dep_names: Iterable[str]
+) -> None:
+    """Set each of *dep_names* that has a checkout to the config's default one."""
 
     deps_dir = project_deps_dir(project_dir)
-    if not is_dir(deps_dir):
-        return
-    selected = read_deps_table(config_toml_file(project_dir, config_branch))
-    for dep_dir in sorted(path for path in iterdir(deps_dir) if is_dir(path)):
-        current = selected.get(dep_dir.name)
-        if current is not None and _is_dependency_checkout(dep_dir, current):
+    for dep_name in sorted(dep_names):
+        dep_dir = deps_dir / dep_name
+        if not is_dir(dep_dir):
             continue
         checkout_name = _dependency_config_checkout_name(dep_dir, config_branch)
         if checkout_name is None:
             continue
         update_dependency_toml_config(
             project_dir=project_dir,
-            dep_name=dep_dir.name,
+            dep_name=dep_name,
             dep_branch=checkout_name,
             config_branch=config_branch,
         )
+
+
+def update_dependency_configs(
+    project_dir: Path, config_branch: str | None, *, adopt: bool = False
+) -> None:
+    """Select a checkout for every dependency of the main or *config_branch* config.
+
+    Its dependencies are those it declares and, for a workspace, those the main
+    config declares. The deps directory is scanned for undeclared ones only
+    with *adopt*, which project initialization uses. An entry naming an
+    existing checkout of its dependency is kept, so a ``dep switch`` selection
+    survives; a missing or dangling entry gets the config's default checkout.
+    """
+
+    deps_dir = project_deps_dir(project_dir)
+    selected = read_deps_table(config_toml_file(project_dir, config_branch))
+    dep_names = set(selected)
+    if config_branch is not None:
+        dep_names.update(read_deps_table(config_toml_file(project_dir, None)))
+    if adopt and is_dir(deps_dir):
+        dep_names.update(path.name for path in iterdir(deps_dir))
+    _select_default_checkouts(
+        project_dir,
+        config_branch,
+        (
+            dep_name
+            for dep_name in dep_names
+            if dep_name not in selected
+            or not _is_dependency_checkout(deps_dir / dep_name, selected[dep_name])
+        ),
+    )
 
 
 def _ensure_config_toml_file(project_dir: Path, branch: str | None) -> None:
@@ -286,8 +312,7 @@ def ensure_dependency_configs_for_branch(
 ) -> None:
     """Create missing workspace config TOML values for inherited dependencies."""
 
-    deps_dir = project_deps_dir(project_dir)
-    if not is_dir(deps_dir):
+    if not is_dir(project_deps_dir(project_dir)):
         return
 
     if parent_branch is not None:
@@ -297,22 +322,7 @@ def ensure_dependency_configs_for_branch(
 
     inherited_deps = read_deps_table(config_toml_file(project_dir, parent_branch))
     existing_deps = read_deps_table(config_toml_file(project_dir, branch))
-
-    for dep_name in sorted(inherited_deps):
-        if existing_deps.get(dep_name):
-            continue
-        dep_dir = deps_dir / dep_name
-        if not is_dir(dep_dir):
-            continue
-        checkout_name = _dependency_config_checkout_name(dep_dir, branch)
-        if checkout_name is None:
-            continue
-        update_dependency_toml_config(
-            project_dir=project_dir,
-            dep_name=dep_name,
-            dep_branch=checkout_name,
-            config_branch=branch,
-        )
+    _select_default_checkouts(project_dir, branch, inherited_deps.keys() - existing_deps.keys())
 
 
 def ensure_project_name_in_config(

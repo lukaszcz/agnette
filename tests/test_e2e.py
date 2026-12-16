@@ -1336,6 +1336,36 @@ class TestConfigUpdate:
         assert (project / "deps" / "vyper-automation" / "main").is_dir()
         assert not (project / "config" / "feat" / "not-checked-out" / "config.toml").exists()
 
+    def test_keeps_a_workspaces_dependency_out_of_the_other_configs(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: the update declared every dependency on disk in every config."""
+        bare_main = make_bare_repo(tmp_path / "main.git", env)
+        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        project = _make_project(tmp_path, bare_main, env)
+        for branch in ("dep-owner", "unrelated"):
+            _git(
+                "worktree",
+                "add",
+                "-b",
+                branch,
+                str(project / "worktrees" / branch),
+                cwd=project / "repo",
+                env=env,
+            )
+        run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project / "worktrees/dep-owner"))
+
+        run_agm(["config", "update"], env=env, cwd=str(project / "repo"))
+
+        def deps(config_file: Path) -> object:
+            with config_file.open("rb") as handle:
+                return tomllib.load(handle).get("deps")
+
+        config = project / "config"
+        assert deps(config / "dep-owner" / "config.toml") == {"vyper-automation": "main"}
+        assert deps(config / "config.toml") is None
+        assert deps(config / "unrelated" / "config.toml") is None
+
     def test_commits_updated_configs_when_config_is_versioned(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:

@@ -7,7 +7,7 @@ specifies the `agm config` commands and the settings shared by all commands.
 |---|---|
 | [`agm config copy DIRNAME`](#agm-config-copy) | Copy the project's dot config files into an existing directory |
 | [`agm config env`](#agm-config-env) | Print shell statements that set the current workspace environment |
-| [`agm config update`](#agm-config-update) | Create missing `config.toml` files, fill in their `[deps]` tables, and commit the changes |
+| [`agm config update`](#agm-config-update) | Create missing `config.toml` files, complete their `[deps]` tables, and commit the changes |
 
 `agm config cp` is an alias of `agm config copy`.
 
@@ -76,20 +76,25 @@ agm config update [--dry-run]
 ```
 
 Creates the missing `config.toml` of the project and of every branch workspace under the
-project config directory, fills in their `[deps]` tables, and commits the result to the
+project config directory, completes their `[deps]` tables, and commits the result to the
 config repository with the message `chore: update config`. The commit includes every
 `config.toml` and any other modification of tracked files there.
 
-Each dependency found on disk gets a `[deps]` entry in every one of those files:
+A `[deps]` table is completed for the dependencies its workspace
+[declares](dependencies.md#dependency-environment): its own entries and, in a branch
+workspace, those of the main workspace. A dependency that only exists under `deps/`, or
+that only another branch workspace declares, is not added.
 
 - An entry that names an existing checkout of its dependency (a git checkout at
   `deps/DEP/ENTRY`) is kept, so a checkout selected with
   [`agm dep switch`](dependencies.md#agm-dep-switch) survives the update.
 - A missing entry, or one naming no such checkout, is set to the default: the dependency's
   main checkout for the main workspace, and for a branch workspace the checkout named after
-  its branch, else the main checkout.
+  its branch, else the main checkout. An entry of a dependency without any checkout is left
+  as it is.
 
-To move a workspace back to a default checkout, select it with `agm dep switch`.
+To move a workspace back to a default checkout, or to declare a dependency that is only on
+disk, select the checkout with `agm dep switch`.
 
 ## Warnings
 

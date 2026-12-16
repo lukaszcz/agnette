@@ -89,3 +89,34 @@ def test_config_update_keeps_a_switched_dependency_checkout(
     assert result.exit_code == 0, result.output
     for config_file in (config / "config.toml", config / "feat" / "app" / "config.toml"):
         assert tomllib.loads(config_file.read_text())["deps"] == {"mylib": "other"}
+
+
+def test_config_update_declares_no_dependency_for_a_workspace(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: every dependency directory on disk was added to every workspace config."""
+
+    project = tmp_path / "project"
+    repo = init_repo(project / "repo", env)
+    for branch in ("owner", "unrelated"):
+        add_linked_worktree(repo, project / "worktrees" / branch, env, branch=branch)
+    for dep in ("shared", "owned", "orphan"):
+        init_repo(project / "deps" / dep / "main", env)
+    config = project / "config"
+    (config / "owner").mkdir(parents=True)
+    (config / "config.toml").write_text('[deps]\nshared = "main"\n', encoding="utf-8")
+    (config / "owner" / "config.toml").write_text('[deps]\nowned = "main"\n', encoding="utf-8")
+    monkeypatch.chdir(repo)
+
+    result = CliRunner().invoke(app, ["config", "update"], env=env, catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    selected = {
+        workspace: tomllib.loads((config / workspace / "config.toml").read_text()).get("deps")
+        for workspace in ("", "owner", "unrelated")
+    }
+    assert selected == {
+        "": {"shared": "main"},
+        "owner": {"owned": "main", "shared": "main"},
+        "unrelated": {"shared": "main"},
+    }

@@ -12,7 +12,7 @@ A *workspace* is the main repository or a linked worktree in the project's workt
 
 ## Dependencies
 
-Dependencies are sibling repositories under the deps directory, managed by `agm dep`. Each dependency directory holds a main checkout plus per-branch checkouts; a workspace's config `[deps]` table selects one per dependency, exported as `<NAME>_DIR`, and `dep switch` rewrites it; `config update` sets only missing or dangling entries. A new branch's dependency config inherits from its parent workspace's (main by default).
+Dependencies are sibling repositories under the deps directory, managed by `agm dep`. Each dependency directory holds a main checkout plus per-branch checkouts; a workspace's config `[deps]` table declares its dependencies and selects one checkout of each, exported as `<NAME>_DIR`. Only declarations make a dependency: `dep new` and `dep switch` write the current workspace's, a new branch inherits its parent workspace's (main by default), and `config update` completes existing workspaces from main's, setting only missing or dangling entries; only `init` adopts undeclared directories from disk, for main.
 
 ## Sync
 

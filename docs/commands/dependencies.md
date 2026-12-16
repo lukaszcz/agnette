@@ -28,9 +28,9 @@ linked to it. A checkout is named by its path under `deps/DEP/`.
 
 ## Dependency environment
 
-A workspace selects one checkout per dependency in the `[deps]` table of its `config.toml`:
-`config/config.toml` for the main workspace, `config/<branch>/config.toml` for a branch
-workspace.
+A workspace declares its dependencies, and selects one checkout of each, in the `[deps]`
+table of its `config.toml`: `config/config.toml` for the main workspace,
+`config/<branch>/config.toml` for a branch workspace.
 
 ```toml
 [deps]
@@ -40,17 +40,27 @@ vyper-automation = "feat/app"
 Environment loading turns each entry into a `_DIR` path variable before `.env` and `env.sh`
 load: the entry above provides
 `VYPER_AUTOMATION_DIR=/path/to/proj/deps/vyper-automation/feat/app`. The variable name is
-the dependency name in upper case, with each run of other characters replaced by `_`.
+the dependency name in upper case, with each run of other characters replaced by `_`. A
+branch workspace's environment also holds the main workspace's entries, each overridden by
+the workspace's own entry for that dependency.
 
-Opening a branch workspace materializes only the dependencies inherited from that branch's
-parent or the main config: for each, the checkout named after the new branch when it
-exists, else the dependency's main checkout. Checkouts present on disk are not added to
-unrelated branch configs unless declared there.
+Only these commands add an entry, so a directory under `deps/` is not by itself a dependency
+of any workspace:
 
-[`agm config update`](config.md#agm-config-update) gives every dependency on disk an entry
-in every workspace config. It keeps an entry that names an existing checkout, so a selection
-made with `agm dep switch` survives it, and sets only a missing or dangling entry to the
-default checkout.
+- [`agm dep new`](#agm-dep-new) and [`agm dep switch`](#agm-dep-switch) declare a dependency
+  for the current workspace.
+- [`agm init`](workspaces.md#agm-init) declares the dependencies already under `deps/` for
+  the main workspace.
+- Opening a branch workspace gives it the dependencies of its parent workspace (the main
+  workspace by default): for each, the checkout named after the new branch when it exists,
+  else the dependency's main checkout. With a branch workspace as parent, the parent's
+  selections are copied instead.
+- [`agm config update`](config.md#agm-config-update) gives every branch workspace the
+  dependencies of the main workspace that it lacks, and repairs entries that name no
+  existing checkout.
+
+A dependency that one branch workspace declares therefore stays out of the main workspace
+and of unrelated branch workspaces.
 
 ## `agm dep list`
 

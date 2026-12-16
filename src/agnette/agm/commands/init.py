@@ -146,7 +146,7 @@ def configure_project_dir(
         ensure_git_repo(config_dir)
     if not skip_notes_git:
         ensure_git_repo(notes_dir)
-    update_dependency_configs(project_dir, None)
+    update_dependency_configs(project_dir, None, adopt=True)
     ensure_project_name_in_config(project_dir=project_dir, name=project_root(project_dir).name)
 
     write_file_if_missing(
