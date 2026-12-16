@@ -1215,7 +1215,7 @@ class TestWildcardBinders:
         err = reject_scope("let _ = 1\n_")
         _, msg = diag(err)
         assert "_" in msg
-        assert "not defined" in msg
+        assert "cannot be read" in msg
 
     @pytest.mark.parametrize(
         "source",
@@ -1230,7 +1230,7 @@ class TestWildcardBinders:
         err = reject_scope(source)
         _, msg = diag(err)
         assert "_" in msg
-        assert "not defined" in msg
+        assert "cannot be read" in msg
 
 
 # ---------------------------------------------------------------------------
@@ -1244,6 +1244,10 @@ class TestAssignErrors:
         line, msg = diag(err)
         assert line == 1
         assert "ghost" in msg
+
+    def test_assign_to_a_qualified_type_names_the_whole_target(self) -> None:
+        err = reject_scope("scope S\n  enum G[T]\n    | A(v: T)\nend S\n\nS::G := 1")
+        assert "S::G" in quoted_names(diag(err)[1])
 
     @pytest.mark.parametrize(
         "source",
@@ -1427,7 +1431,7 @@ class TestReservedNames:
         err = reject_scope("try\n  ()\ncatch _ as ask =>\n  ()\n")
         _, msg = diag(err)
         assert "ask" in msg
-        assert "reserved" in msg.lower()
+        assert "built-in" in msg.lower()
 
     def test_reserve_exec_catch_binder(self) -> None:
         err = reject_scope("try\n  ()\ncatch _ as exec =>\n  ()\n")

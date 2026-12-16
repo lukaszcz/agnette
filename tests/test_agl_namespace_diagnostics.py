@@ -478,7 +478,7 @@ def test_qualified_ambiguity_lists_sorted_candidates_and_repairs(tmp_path: Path)
 
     diagnostic = str(raised.value)
     assert diagnostic.index("a/config") < diagnostic.index("z/config")
-    assert all(term in diagnostic for term in ("hiding", "longer suffix", "/-anchored", "as"))
+    assert all(term in diagnostic for term in ("hiding", "longer suffix", "'/'-anchored", "as"))
 
 
 def test_wildcard_tail_identifies_the_module_missing_the_selected_name(tmp_path: Path) -> None:

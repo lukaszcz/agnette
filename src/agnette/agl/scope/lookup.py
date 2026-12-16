@@ -1272,7 +1272,9 @@ class _Walk:
             if selected is None or selected.target.key != owner:
                 arity = None
             if arity is None or arity != len(arguments):
-                return TypeArgumentsError(segment.name, arity, span=segment.span)
+                return TypeArgumentsError(
+                    segment.name, arity, given=len(arguments), span=segment.span
+                )
         return (
             target
             if owner is None

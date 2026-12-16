@@ -672,7 +672,11 @@ def _converge(step: Callable[[], SourceSpan | None], declarations: int) -> None:
         changed = step()
         if changed is None:
             return
-    raise AglScopeError("cyclic re-export expansion does not converge", span=changed)
+    raise AglScopeError(
+        "Cyclic re-exports never settle: following this 'export' around its module cycle "
+        "keeps adding declarations.",
+        span=changed,
+    )
 
 
 @dataclass(frozen=True, slots=True)
