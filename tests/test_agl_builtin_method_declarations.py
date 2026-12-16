@@ -201,10 +201,20 @@ def test_unknown_applied_receiver_is_rejected_at_its_head(tmp_path: Path) -> Non
     assert (diagnostic.line, diagnostic.column, diagnostic.end_column) == (1, 5, 13)
 
 
-def test_a_method_beneath_an_own_alias_named_as_a_builtin_type_is_rejected() -> None:
-    """The module declares ``array`` as an alias: nothing is declared beneath that name."""
+@pytest.mark.parametrize(
+    ("alias", "rejected_at"),
+    [("  type array[T] = int\n\n", [(4, 7, 15)]), ("", [])],
+    ids=["beside-an-own-alias", "alone"],
+)
+def test_a_method_beneath_an_own_alias_named_as_a_builtin_type_is_rejected(
+    alias: str, rejected_at: list[tuple[int, int, int]]
+) -> None:
+    """A region's own alias named ``array`` takes a sibling head: nothing is declared beneath it.
+
+    Alone, the same head is the builtin receiver.
+    """
     prepared = PipelineDriver.prepare_program(
-        "type array[T] = int\n\ndef array[E]::constant(self) -> int = 1\n",
+        f"scope region\n{alias}  def array[E]::constant(self) -> int = 1\nend region\n",
         default_stdlib=False,
     )
 
@@ -212,8 +222,8 @@ def test_a_method_beneath_an_own_alias_named_as_a_builtin_type_is_rejected() -> 
         prepared
     )
 
-    assert discovery.checked is None
-    assert [(d.line, d.column, d.end_column) for d in discovery.diagnostics] == [(3, 5, 13)]
+    assert (discovery.checked is None) == bool(rejected_at)
+    assert [(d.line, d.column, d.end_column) for d in discovery.diagnostics] == rejected_at
 
 
 def test_generic_builtin_receiver_binds_its_receiver_slot(tmp_path: Path) -> None:
