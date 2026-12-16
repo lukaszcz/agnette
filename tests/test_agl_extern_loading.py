@@ -351,6 +351,7 @@ class TestExternRegistryLoadAndResolve:
             registry.resolve(mid, "f")
         assert "lib/mod" in str(excinfo.value)
         assert "'f'" in str(excinfo.value)
+        assert str(py_path) in str(excinfo.value)
 
     def test_non_callable_attribute_raises_resolution_error(self, tmp_path: Path) -> None:
         py_path = tmp_path / "mod.py"
@@ -386,6 +387,7 @@ class TestExternRegistryLoadAndResolve:
         with pytest.raises(ExternImportError) as excinfo:
             registry.load_companion(mid, py_path)
         assert "lib/mod" in str(excinfo.value)
+        assert "RuntimeError" in str(excinfo.value)
 
     def test_companion_importing_option_helpers_without_std_option_fails_to_load(
         self, tmp_path: Path

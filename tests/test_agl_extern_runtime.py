@@ -248,6 +248,45 @@ def test_an_extern_error_names_the_extern_as_declared(tmp_path: Path) -> None:
     assert exc.fields["function"] == "fail-it!"
 
 
+@pytest.mark.parametrize("raised", ["KeyError('a')", "ValueError()"])
+def test_an_extern_error_message_names_the_extern_and_the_python_exception(
+    tmp_path: Path, raised: str
+) -> None:
+    """A Python exception's own text (``'a'`` for a ``KeyError``, or none) says too little."""
+    source = "extern def fail() -> int\nlet _ = fail()\n()\n"
+    exc = evaluate_ir_raises_with_externs(source, f"def fail(): raise {raised}\n", tmp_path)
+    message = str(exc.fields["message"])
+    assert "fail" in message
+    assert raised.partition("(")[0] in message
+
+
+@pytest.mark.parametrize(
+    ("returned", "python_type", "substitute"),
+    [
+        ("[1]", "list", "agl.array"),
+        ("(1,)", "tuple", "agl.array"),
+        ("{'a': 1}", "dict", "agl.dict"),
+        ("1.5", "float", "Decimal"),
+    ],
+)
+def test_an_unrepresentable_return_names_its_python_type_and_the_substitute(
+    tmp_path: Path, returned: str, python_type: str, substitute: str
+) -> None:
+    source = "extern def make() -> json\nlet _ = make()\n()\n"
+    exc = evaluate_ir_raises_with_externs(source, f"def make(): return {returned}\n", tmp_path)
+    message = str(exc.fields["message"])
+    assert python_type in message
+    assert substitute in message
+
+
+def test_an_unrepresentable_return_without_a_substitute_names_its_python_type(
+    tmp_path: Path,
+) -> None:
+    source = "extern def make() -> json\nlet _ = make()\n()\n"
+    exc = evaluate_ir_raises_with_externs(source, "def make(): return {1}\n", tmp_path)
+    assert "set" in str(exc.fields["message"])
+
+
 def test_extern_error_message_escapes_a_surrogate_from_a_companion_exception(
     tmp_path: Path,
 ) -> None:
@@ -257,7 +296,7 @@ def test_extern_error_message_escapes_a_surrogate_from_a_companion_exception(
     source = "extern def fail() -> int\nlet _ = fail()\n()\n"
     companion = "import os\ndef fail(): raise ValueError(os.fsdecode(b'\\xff'))\n"
     exc = evaluate_ir_raises_with_externs(source, companion, tmp_path)
-    assert exc.fields["message"] == "\\udcff"
+    assert str(exc.fields["message"]).endswith("\\udcff")
 
 
 def test_extern_defaults_work_for_direct_calls(tmp_path: Path) -> None:

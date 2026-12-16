@@ -50,6 +50,7 @@ from agnette.agl.runtime.boundary import (
     store_dict_entry,
     synthesize_nominal_classes,
 )
+from agnette.agl.runtime.messages import counted
 from agnette.agl.runtime.processes import ProcessHost, ProcessHostError
 from agnette.agl.runtime.return_check import ExpectedReturn, ReturnMismatch, check_return
 from agnette.agl.runtime.sessions import SessionHostError, session_error_value
@@ -374,9 +375,9 @@ class ExternResolutionError(AglError):
     load-time diagnostic naming the AgL module and the extern function.
     """
 
-    def __init__(self, module_id: ModuleId, name: str) -> None:
+    def __init__(self, module_id: ModuleId, name: str, companion: str) -> None:
         super().__init__(
-            f"module {module_id.display()!r} extern {name!r}: companion has no "
+            f"module {module_id.display()!r} extern {name!r}: companion {companion} has no "
             "callable attribute of that name"
         )
 
@@ -528,7 +529,8 @@ class AglCallableProxy:
         self._require_active_window()
         if len(args) != self._arity:
             raise TypeError(
-                f"AgL callback expected {self._arity} positional arguments, got {len(args)}"
+                f"AgL callback expected {counted(self._arity, 'positional argument')}, "
+                f"got {len(args)}"
             )
         try:
             values = tuple(decode_boundary_value(arg) for arg in args)
@@ -812,7 +814,8 @@ class ExternRegistry:
 
     @staticmethod
     def _import_error(module_id: ModuleId, canonical: Path, cause: Exception) -> ExternImportError:
-        return ExternImportError(module_id, f"companion {canonical} failed to import: {cause}")
+        reason = _python_error_text(cause, visible_text(str(cause)))
+        return ExternImportError(module_id, f"companion {canonical} failed to import: {reason}")
 
     def _bind_module(self, module_id: ModuleId, module: ModuleType) -> None:
         """Bind *module_id* to *module*, dropping stale resolved callables."""
@@ -846,11 +849,10 @@ class ExternRegistry:
 
         # load_companion is always called for module_id before resolve.
         module = self._by_module[module_id]
-        if not hasattr(module, name):
-            raise ExternResolutionError(module_id, name)
-        value: object = cast(object, getattr(module, name))
+        value: object = cast(object, getattr(module, name, None))
         if not callable(value):
-            raise ExternResolutionError(module_id, name)
+            # A companion is always loaded from a file.
+            raise ExternResolutionError(module_id, name, str(module.__file__))
         self._resolved[cache_key] = value
         return value
 
@@ -928,7 +930,8 @@ class ExternRegistry:
             except BoundaryViolation as exc:
                 raise _extern_error(
                     function_name,
-                    f"argument cannot cross the boundary: {exc}",
+                    f"Extern '{function_name}' was passed an argument that cannot reach "
+                    f"Python: {exc}",
                     python_type="",
                     nominals=nominals,
                 ) from exc
@@ -947,12 +950,12 @@ class ExternRegistry:
                 raise cyclic_value_raise(nominals=nominals) from exc
             except Exception as exc:
                 try:
-                    message = visible_text(str(exc)) or type(exc).__name__
+                    detail = visible_text(str(exc))
                 except AglCyclicValue as cyclic_exc:
                     raise cyclic_value_raise(nominals=nominals) from cyclic_exc
                 raise _extern_error(
                     function_name,
-                    message,
+                    f"Extern '{function_name}' raised {_python_error_text(exc, detail)}",
                     python_type=type(exc).__name__,
                     nominals=nominals,
                 ) from exc
@@ -965,21 +968,21 @@ class ExternRegistry:
             except ReturnMismatch as exc:
                 raise _extern_error(
                     function_name,
-                    f"return value does not have the declared type: {exc}",
+                    f"Extern '{function_name}' returned a value of the wrong type: {exc}",
                     python_type="",
                     nominals=nominals,
                 ) from exc
             except BoundaryViolation as exc:
                 raise _extern_error(
                     function_name,
-                    f"return value cannot cross the boundary: {exc}",
+                    f"Extern '{function_name}' returned a value that cannot reach AgL: {exc}",
                     python_type="",
                     nominals=nominals,
                 ) from exc
             except Exception as exc:
                 raise _extern_error(
                     function_name,
-                    f"return value validation failed: {exc}",
+                    f"Extern '{function_name}' return value validation failed: {exc}",
                     python_type=type(exc).__name__,
                     nominals=nominals,
                 ) from exc
@@ -1045,6 +1048,12 @@ def _build_nominal_namespace(root: ModuleType, leaves: dict[tuple[str, ...], typ
 
     for path in leaves:
         container_for(path)
+
+
+def _python_error_text(exc: Exception, detail: str) -> str:
+    """The class of the Python *exc*, then its message *detail* when it has one."""
+    name = type(exc).__name__
+    return f"{name}: {detail}" if detail else name
 
 
 def _extern_error(
