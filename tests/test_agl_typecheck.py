@@ -6289,6 +6289,21 @@ class TestTemplate:
 
 
 class TestBinaryOps:
+    @pytest.mark.parametrize(
+        "operation",
+        ("a == none()", "none() == Option::Some(1)", "1 in mk()", "mk() in [[1]]"),
+    )
+    def test_operand_with_unsolved_type_reports_the_missing_type_argument(
+        self, operation: str
+    ) -> None:
+        error = reject_type(
+            "def none[T]() -> Option[T] = Option::None\n"
+            "def mk[T]() -> array[T] = []\n"
+            "let a: Option[int] = Option::None\n"
+            f"{operation}"
+        )
+        assert "cannot infer type arguments" in str(error).lower()
+
     def test_add_int(self) -> None:
         r = resolve_and_check_repl_entry("1 + 2")
         node = r.resolved.program.body.items[0]

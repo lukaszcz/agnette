@@ -5731,9 +5731,9 @@ class _Checker:
         left_type = self._known_operand_type(left_type)
         right_type = self._known_operand_type(right_type)
         if not comparable_shape(left_type, right_type, self._env.type_table):
+            left, right = map(self._describe_failed_operand, operands)
             raise AglTypeError(
-                f"Equality operands must have the same type; "
-                f"got '{left_type!r}' and '{right_type!r}'.",
+                f"Equality operands must have the same type; got '{left}' and '{right}'.",
                 span=span,
             )
         self._require_builtin_trait(
@@ -5824,9 +5824,9 @@ class _Checker:
             return BoolType()
         if isinstance(right_type, ArrayType):
             if not is_assignable_in(self._env.type_table, left_type, right_type.elem):
+                left, right = map(self._describe_failed_operand, operands)
                 raise AglTypeError(
-                    f"'in' element type mismatch: '{left_type!r}' "
-                    f"in 'array[{right_type.elem!r}]'."
+                    f"'in' element type mismatch: '{left}' in '{right}'."
                     f"{json_cast_hint(left_type, right_type.elem, self._env.type_table)}",
                     span=span,
                 )
@@ -5841,8 +5841,9 @@ class _Checker:
             return BoolType()
         if isinstance(right_type, DictType):
             if not is_assignable_in(self._env.type_table, left_type, right_type.key):
+                left, right = map(self._describe_failed_operand, operands)
                 raise AglTypeError(
-                    f"'in' key type mismatch: '{left_type!r}' in '{right_type!r}'."
+                    f"'in' key type mismatch: '{left}' in '{right}'."
                     f"{json_cast_hint(left_type, right_type.key, self._env.type_table)}",
                     span=span,
                 )
@@ -5857,9 +5858,10 @@ class _Checker:
             return BoolType()
         if isinstance(right_type, BottomType):
             return BoolType()
+        left, right = map(self._describe_failed_operand, operands)
         raise AglTypeError(
             f"'in' requires (text in text), (K in array[K]), or (K in dict[K, V]); "
-            f"got '{left_type!r}' in '{right_type!r}'.",
+            f"got '{left}' in '{right}'.",
             span=span,
         )
 
