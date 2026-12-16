@@ -20,6 +20,7 @@ __all__ = [
     "format_description_column",
     "keep_indented_paragraphs",
     "normalize_newlines",
+    "one_of",
 ]
 
 #: Columns of blank left margin every listed entry carries, and the gap
@@ -37,6 +38,12 @@ def normalize_newlines(text: str) -> str:
     source by offset.
     """
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def one_of(alternatives: Iterable[str]) -> str:
+    """Spell the non-empty *alternatives* of an expectation: ``a``, ``a or b``, ``a, b or c``."""
+    *rest, last = alternatives
+    return " or ".join(filter(None, (", ".join(rest), last)))
 
 
 def first_paragraph(text: str) -> str:

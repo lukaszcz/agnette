@@ -49,12 +49,13 @@ class TestLevelSetting:
 
     @pytest.mark.parametrize("name", ["no-such-warning", ""])
     def test_an_unknown_name_is_rejected(self, name: str) -> None:
-        with pytest.raises(ValueError, match="unknown warning"):
+        with pytest.raises(ValueError, match="unknown warning") as exc_info:
             warning_level_setting(name, "deny")
+        assert all(known in str(exc_info.value) for known in WARNING_CATALOG)
 
     @pytest.mark.parametrize("level", ["loud", "", 1, True, None])
     def test_a_non_level_is_rejected_listing_the_levels(self, level: object) -> None:
-        with pytest.raises(ValueError, match="allow, warn, deny"):
+        with pytest.raises(ValueError, match="allow, warn or deny"):
             warning_level_setting(_NAME, level)
 
 

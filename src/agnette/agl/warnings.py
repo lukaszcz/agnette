@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
 
+from agnette.util.text import one_of
+
 __all__ = [
     "EXEMPTABLE_WARNINGS",
     "NOOP_PARSE_RETRIES",
@@ -77,8 +79,8 @@ def warning_level_setting(name: str, level: object) -> WarningLevel:
     The one validator behind ``[warnings]`` and ``--warning``; raises :class:`ValueError`.
     """
     if name not in WARNING_CATALOG:
-        raise ValueError(f"unknown warning {name!r}")
+        raise ValueError(f"unknown warning {name!r}; expected {one_of(WARNING_CATALOG)}")
     for known in WARNING_LEVELS:
         if known == level:
             return known
-    raise ValueError(f"{name}: level must be one of {', '.join(WARNING_LEVELS)}")
+    raise ValueError(f"{name}: expected level {one_of(WARNING_LEVELS)}, got {level!r}")

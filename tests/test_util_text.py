@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import click
+import pytest
 
 from agnette.util.text import (
     first_paragraph,
     format_description_column,
     keep_indented_paragraphs,
     normalize_newlines,
+    one_of,
 )
+
+
+@pytest.mark.parametrize(
+    ("alternatives", "spelled"),
+    [(["a"], "a"), (["a", "b"], "a or b"), (["a", "b", "c"], "a, b or c")],
+)
+def test_one_of_spells_alternatives(alternatives: list[str], spelled: str) -> None:
+    assert one_of(alternatives) == spelled
 
 
 class TestNormalizeNewlines:
