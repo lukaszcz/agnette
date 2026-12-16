@@ -25,6 +25,7 @@ from agnette.agm.tmux.session import (
     session_exists,
 )
 from agnette.core import dry_run
+from tests._dry_run_helpers import unplanned_lines
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -269,6 +270,7 @@ class TestCloseTmuxSession:
         close_tmux_session(session_name="dryses", cwd=tmp_path, env={})
         out = capsys.readouterr().out
         assert "kill-session" in out
+        assert unplanned_lines(out) == []
 
 
 # ===========================================================================

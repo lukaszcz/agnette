@@ -7,6 +7,7 @@ import sys
 from agnette.agm.cli_support.args import PkgUninstallArgs
 from agnette.agm.cli_support.pkg_store import pkg_target, warn_if_project_selection_broken
 from agnette.config.context import current_config_context
+from agnette.core import dry_run
 from agnette.packages.install import PackageInstallError, uninstall_package
 
 
@@ -21,4 +22,4 @@ def run(args: PkgUninstallArgs) -> None:
         print(f"pkg uninstall: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     warn_if_project_selection_broken(context, project=args.project)
-    print(f"uninstalled {args.name}")
+    dry_run.print_result(f"uninstalled {args.name}")

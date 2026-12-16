@@ -15,6 +15,7 @@ from agnette.agm.project.layout import (
     expected_branch_worktree_path,
     project_repo_dir,
 )
+from agnette.core import dry_run
 from agnette.core.path import display_path
 from agnette.core.process import require_success
 
@@ -195,6 +196,6 @@ def remove_worktree_at(
     """Remove the worktree at *worktree_path* and optionally delete *branch*."""
 
     git_helpers.worktree_remove(repo_dir, worktree_path, force=force, env=env)
-    print(f"Removed worktree for branch '{branch}': {display_path(worktree_path)}")
+    dry_run.print_result(f"Removed worktree for branch '{branch}': {display_path(worktree_path)}")
     if delete_branch:
         git_helpers.branch_delete(repo_dir, branch, force=force_delete, env=env)

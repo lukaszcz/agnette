@@ -144,6 +144,20 @@ class TestPrintFunctions:
         captured = capsys.readouterr()
         assert captured.out == f"dry-run: command [build]: (cd {tmp_path} && make)\n"
 
+    def test_print_result_reports_a_real_run_as_done(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        dry_run.print_result("removed it", "would remove it")
+        assert capsys.readouterr().out == "removed it\n"
+
+    def test_print_result_never_claims_a_dry_run_did_anything(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        dry_run.set_enabled(True)
+        dry_run.print_result("removed it")
+        dry_run.print_result("removed it", "would remove it")
+        assert capsys.readouterr().out == "dry-run: would remove it\n"
+
 
 # ===========================================================================
 # agnette.core.fs — read-only wrappers

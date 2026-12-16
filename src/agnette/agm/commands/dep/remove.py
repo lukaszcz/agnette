@@ -9,6 +9,7 @@ import agnette.vcs.git as git_helpers
 from agnette.agm.cli_support.args import DepRemoveArgs
 from agnette.agm.project.dependency_checkout import main_dep_repo
 from agnette.agm.project.layout import project_deps_dir, require_current_project_dir
+from agnette.core import dry_run
 from agnette.core.fs import is_dir, rmtree
 from agnette.core.path import display_path, is_portable_relative_path
 
@@ -99,7 +100,7 @@ def _remove_dep_worktree_by_path(
     worktree: git_helpers.WorktreeInfo,
 ) -> None:
     git_helpers.worktree_remove(repo_path, worktree.path)
-    print(f"Removed dependency worktree: {display_path(worktree.path)}")
+    dry_run.print_result(f"Removed dependency worktree: {display_path(worktree.path)}")
     if worktree.branch is not None:
         git_helpers.branch_delete(repo_path, worktree.branch)
 

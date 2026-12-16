@@ -199,7 +199,6 @@ def create_tmux_session(
                     ["tmux", "switch-client", "-t", planned_session],
                     cwd=current,
                 )
-            print(f"Detached tmux session {planned_session} created")
             return planned_session
         returncode, stdout, stderr = _tmux_capture(
             [
@@ -458,4 +457,4 @@ def close_tmux_session(
     status = kill_tmux_session(session_name=session_name, cwd=cwd, env=env)
     if status != 0:
         raise SystemExit(status)
-    print(f"Closed session {session_name}")
+    dry_run.print_result(f"Closed session {session_name}")

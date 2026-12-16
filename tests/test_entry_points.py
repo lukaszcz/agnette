@@ -31,6 +31,7 @@ from agnette.agm.cli_support.args import (
     WorktreeRemoveArgs,
 )
 from agnette.core import dry_run as dry_run_module
+from tests._dry_run_helpers import unplanned_lines
 from tests._git_helpers import init_repo
 
 # ---------------------------------------------------------------------------
@@ -46,7 +47,7 @@ class TestTmuxCloseRun:
 
         out = capsys.readouterr().out
         assert "tmux kill-session -t =mysession" in out
-        assert "Closed session mysession" in out
+        assert unplanned_lines(out) == []
 
 
 # ---------------------------------------------------------------------------
@@ -67,7 +68,7 @@ class TestTmuxOpenRun:
         assert "tmux new-session -dP" in out
         assert "-s s" in out
         assert out.count("tmux split-window") == 3
-        assert "Detached tmux session s created" in out
+        assert unplanned_lines(out) == []
 
 
 # ---------------------------------------------------------------------------

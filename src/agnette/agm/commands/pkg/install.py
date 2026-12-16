@@ -8,6 +8,7 @@ from pathlib import Path
 from agnette.agm.cli_support.args import PkgInstallArgs
 from agnette.agm.cli_support.pkg_store import pkg_target, warn_if_project_selection_broken
 from agnette.config.context import current_config_context
+from agnette.core import dry_run
 from agnette.packages.install import (
     PackageInstallError,
     install_archive_with_plan,
@@ -42,11 +43,15 @@ def run(args: PkgInstallArgs) -> None:
         print(f"pkg install: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     warn_if_project_selection_broken(context, project=args.project)
-    package = plan.package
+    manifest = plan.package.manifest
+    identity = f"{manifest.name} {manifest.version}"
     kind = "editable" if args.editable else "installed"
-    print(f"{kind} {package.manifest.name} {package.manifest.version}")
+    dry_run.print_result(f"{kind} {identity}", f"would install {identity}")
     for shadow in plan.command_shadows:
-        owners = ", ".join(shadow.displaced_packages)
-        print(f"shadowed command {shadow.path_name} from {owners}")
+        command = f"command {shadow.path_name} from {', '.join(shadow.displaced_packages)}"
+        dry_run.print_result(f"shadowed {command}", f"would shadow {command}")
     if args.shadow and not plan.command_shadows:
-        print("shadow requested; no active package commands were displaced")
+        dry_run.print_result(
+            "shadow requested; no active package commands were displaced",
+            "shadow requested; no active package commands would be displaced",
+        )

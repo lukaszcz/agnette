@@ -22,6 +22,6 @@ def run(args: PkgSyncArgs) -> None:
         raise SystemExit(1) from exc
     if not installed:
         print("python requirements satisfied")
-    verb = "would install" if dry_run.enabled() else "installed"
     for spec in installed:
-        print(f"{verb} python requirement {spec}")
+        requirement = f"python requirement {spec}"
+        dry_run.print_result(f"installed {requirement}", f"would install {requirement}")

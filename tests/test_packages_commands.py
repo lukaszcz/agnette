@@ -40,6 +40,7 @@ from agnette.packages.model import PackageInfo
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
+from tests._dry_run_helpers import unplanned_lines
 from tests._package_helpers import (
     PythonInstaller,
     install_archive,
@@ -217,8 +218,39 @@ def test_dry_run_shadow_install_reports_the_planned_displacement_without_changin
 
     install_command.run(PkgInstallArgs(str(candidate), editable=False, shadow=True))
 
-    assert "shadowed command launch from alpha" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert unplanned_lines(out) == []
+    assert any("launch" in line and "alpha" in line for line in out.splitlines())
     assert load_activation_index(global_store(home=context.home)) == persisted
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["install", "2.0.0/alpha"],
+        ["install", "--editable", "2.0.0/alpha"],
+        ["install", "--shadow", "2.0.0/alpha"],
+        ["switch", "alpha@1.0.0"],
+        ["uninstall", "alpha"],
+        ["create", "2.0.0/alpha"],
+        ["init", "fresh"],
+    ],
+    ids=lambda argv: "-".join(argv[:-1]),
+)
+def test_a_dry_run_reports_only_its_plan(tmp_path: Path, argv: list[str]) -> None:
+    """Regression: dry runs ended with the real run's result line (``uninstalled alpha``)."""
+
+    home = _context(tmp_path).home
+    install_directory(_versioned_package(tmp_path, "1.0.0"), home=home, env={})
+    _versioned_package(tmp_path, "2.0.0")
+    persisted = load_activation_index(global_store(home=home))
+
+    result = _invoke(["pkg", *argv, "--dry-run"])
+
+    assert result.exit_code == 0
+    assert result.stdout
+    assert unplanned_lines(result.stdout) == []
+    assert load_activation_index(global_store(home=home)) == persisted
 
 
 @pytest.mark.parametrize("operation", ["install", "uninstall"])
@@ -636,7 +668,7 @@ def test_dry_run_sync_command_reports_without_installing(
     result = _invoke(["pkg", "sync", "--dry-run"])
 
     assert result.exit_code == 0
-    assert "dry-run:" in result.stdout
+    assert unplanned_lines(result.stdout) == []
     assert "agm-test-absent-alpha>=1" in result.stdout
     assert python_installer.runs == []
 

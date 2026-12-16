@@ -46,4 +46,4 @@ def run(args: PkgCreateArgs) -> None:
     except (ArchiveError, DependencyError, DisciplineError, OSError) as exc:
         print(f"pkg create: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
-    print(destination)
+    dry_run.print_result(str(destination))

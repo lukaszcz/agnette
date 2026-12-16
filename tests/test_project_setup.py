@@ -103,6 +103,20 @@ def test_setup_does_not_execute_an_unrunnable_or_dry_run_script(
     assert capsys.readouterr().out
 
 
+def test_a_dry_run_setup_does_not_report_completion(
+    tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    project, repo = _project(tmp_path, env)
+    _script(project / "config" / "setup.sh", "true\n")
+    run_setup(cwd=repo, env=env)
+    completion = capsys.readouterr().out.splitlines()[-1]
+    dry_run.set_enabled(True)
+
+    run_setup(cwd=repo, env=env)
+
+    assert completion not in capsys.readouterr().out.splitlines()
+
+
 def test_setup_still_runs_when_the_display_path_cannot_be_made_relative(
     tmp_path: Path,
     env: dict[str, str],

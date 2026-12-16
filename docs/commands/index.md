@@ -211,8 +211,8 @@ agm <command> [options] [args]
 
 - `agm help` prints the command overview, and `agm help <command>` a command's or group's
   help; every command also accepts `-h`/`--help`.
-- `--dry-run`, on the commands whose usage lists it, prints the planned actions instead of
-  performing them.
+- `--dry-run`, on the commands whose usage lists it, prints the planned actions as `dry-run:`
+  lines instead of performing them, and no result line.
 - `agm --version` prints the AgM and AgL standard-library versions.
 - `agm --install-completion` installs shell completion for the current shell, and
   `agm --show-completion` prints the completion script.

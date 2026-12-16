@@ -35,7 +35,8 @@ Conventions shared by these commands:
   given `--project` (see [Project store](#project-store)).
 - **`--dry-run`** is available on commands that report planned operations (`init`, `create`,
   `install`, `switch`, `uninstall`, `sync`); read-only `check`, `list`, and `info` do not accept
-  it.
+  it. A dry run prints its plan as `dry-run:` lines and never a result line such as
+  `installed NAME VERSION`.
 - **Failure.** A command that fails reports the reason on stderr and exits with status 1.
 
 ## Concepts

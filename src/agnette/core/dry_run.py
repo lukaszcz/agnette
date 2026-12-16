@@ -45,5 +45,18 @@ def print_detail(label: str, value: str) -> None:
     print(f"dry-run:   {label}: {value}")
 
 
+def print_result(done: str, planned: str | None = None) -> None:
+    """Print a command's result line: *done* after a real run, *planned* (if any) in a dry run.
+
+    A dry run performed nothing, so it never prints *done*. *planned* states what
+    the operation lines do not show.
+    """
+
+    if not _ENABLED:
+        print(done)
+    elif planned is not None:
+        print(f"dry-run: {planned}")
+
+
 def print_labeled_command(label: str, cmd: list[str], *, cwd: Path | None = None) -> None:
     print(f"dry-run: command [{label}]: {format_command_with_cwd(cmd, cwd=cwd)}")

@@ -44,6 +44,7 @@ from tests._agl_helpers import (
     write_transparent_sandbox_shims,
 )
 from tests._command_coverage import EVIDENCE_FD_ENV, invocation_evidence
+from tests._dry_run_helpers import unplanned_lines
 from tests._external_agent_clis import EXTERNAL_AGENT_CLIS
 from tests._git_helpers import clone_with_fork_remote
 from tests._help_helpers import assert_lists_execution_options, execution_options_is_last
@@ -2269,6 +2270,22 @@ class TestClose:
         assert (project / "repo" / "README.md").read_text() == "initial\n"
         assert not Path(env["AGM_CLOSE_SIDE_EFFECT"]).exists()
 
+    def test_close_dry_run_reports_only_its_plan(self, tmp_path: Path, env: dict[str, str]) -> None:
+        """Regression: the dry run claimed the worktree was removed and the session closed."""
+
+        bare = make_bare_repo(tmp_path / "origin.git", env)
+        project = _make_project(tmp_path, bare, env, name="proj")
+        tmux_log = tmp_path / "tmux.log"
+        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        run_agm(["wt", "new", "feat/keep-me"], env=env, cwd=str(project / "repo"))
+
+        result = run_agm(["close", "--dry-run", "feat/keep-me"], env=env, cwd=str(project))
+
+        assert (project / "worktrees" / "feat/keep-me").is_dir()
+        assert not tmux_log.exists()
+        assert "worktree remove" in result.stdout
+        assert unplanned_lines(result.stdout) == []
+
     def test_removes_worktree_and_kills_tmux_session(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -2900,6 +2917,24 @@ class TestDepRemove:
         assert (dep_dir / "main").is_dir()
         branches = _git("branch", cwd=str(dep_dir / "main"), env=env).stdout
         assert "feat/remove" not in branches
+
+    def test_dry_run_keeps_the_dependency_and_reports_only_its_plan(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: the dry run claimed each dependency worktree was removed."""
+
+        bare = make_bare_repo(tmp_path / "mylib.git", env)
+        clone = tmp_path / "tmp-clone"
+        _git("clone", str(bare), str(clone), cwd=str(tmp_path), env=env)
+        _push_branch(clone, bare, "feat/keep", "keep.txt", env)
+        project = TestDepSwitch._setup_dep(tmp_path, bare, env)
+        run_agm(["dep", "switch", "mylib", "feat/keep"], env=env, cwd=str(project))
+
+        result = run_agm(["dep", "rm", "--all", "--dry-run", "mylib"], env=env, cwd=str(project))
+
+        assert (project / "deps" / "mylib" / "feat/keep").is_dir()
+        assert "worktree remove" in result.stdout
+        assert unplanned_lines(result.stdout) == []
 
     def test_removes_dependency_worktree_by_directory_name(
         self, tmp_path: Path, env: dict[str, str]

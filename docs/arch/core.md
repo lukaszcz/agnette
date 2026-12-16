@@ -38,7 +38,7 @@ Package companions run in AgM's own interpreter. `core/pyenv.py` classifies PEP 
 
 ## Dry Run and Cleanup
 
-`--dry-run` sets an invocation mode consulted by the process and filesystem primitives, so planned and real operations share one implementation. Project-management, `pkg`, and `agm run` commands support it; AgL hosts never enable it. `core/cleanup.py` releases resources without masking an in-flight exception.
+`--dry-run` sets an invocation mode consulted by the process and filesystem primitives, so planned and real operations share one implementation. Commands print result lines through `dry_run.print_result`, so a dry run reports plans, never outcomes. Project-management, `pkg`, and `agm run` commands support it; AgL hosts never enable it. `core/cleanup.py` releases resources without masking an in-flight exception.
 
 ## Generic Utilities
 

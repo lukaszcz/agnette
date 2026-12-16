@@ -26,6 +26,7 @@ from agnette.agm.commands.workspace.open import (
 from agnette.agm.project import workspace_shell
 from agnette.agm.project.workspace_shell import ensure_workspace_shell
 from agnette.core import dry_run, process
+from tests._dry_run_helpers import unplanned_lines
 from tests._git_helpers import clone_with_fork_remote, git_output, git_run, init_repo
 
 
@@ -389,7 +390,7 @@ class TestOpenSession:
         repo_dir = project / "repo"
         assert "tmux new-session -dP" in out
         assert f"-c {repo_dir}" in out
-        assert "Detached tmux session proj created" in out
+        assert unplanned_lines(out) == []
 
     def test_exits_when_worktree_not_at_expected_path(
         self, tmp_path: Path, env: dict[str, str]
@@ -423,7 +424,7 @@ class TestOpenSession:
         out = capsys.readouterr().out
         assert "tmux new-session -dP" in out
         assert f"-c {feat_path}" in out
-        assert "Detached tmux session proj/feature created" in out
+        assert unplanned_lines(out) == []
 
     def test_commits_config_with_worktree_env(
         self,
@@ -802,7 +803,7 @@ class TestOpenRun:
         repo_dir = project / "repo"
         assert "tmux new-session -dP" in out
         assert f"-c {repo_dir}" in out
-        assert "Detached tmux session proj created" in out
+        assert unplanned_lines(out) == []
 
 
 # ===========================================================================

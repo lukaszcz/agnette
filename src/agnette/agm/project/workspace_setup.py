@@ -67,4 +67,4 @@ def run_setup(*, cwd: Path | None = None, env: dict[str, str] | None = None) -> 
         if dry_run.enabled():
             dry_run.print_operation("run-setup", display_path(setup_path))
         require_success(["bash", str(setup_path)], cwd=workspace_dir, env=setup_env)
-    print(f"Setup complete for {target_name}.")
+    dry_run.print_result(f"Setup complete for {target_name}.")
