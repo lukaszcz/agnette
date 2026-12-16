@@ -197,7 +197,7 @@ def test_constructor_ambiguity_without_a_repair_stays_a_constructor_ambiguity() 
     module = ModuleId.from_path("lib")
     origins = (ImportedModuleOrigin((module, to_bare_atom(("A", "Red")))),)
     error = AmbiguousConstructorError.for_constructor_origins(
-        "Red", origins, repair=None, span=_SPAN, reader=Reader(module)
+        "Red", origins, repair=None, sites=(), span=_SPAN, reader=Reader(module)
     )
     assert error.repair is None
     kept = Ambiguity.of(error).error("Red", _SPAN, reader=Reader(module))
@@ -267,3 +267,61 @@ class TestAmbiguousOwnerProjection:
             ),
             part=part,
         )
+
+
+def _notes(error: AmbiguousQualificationError) -> list[tuple[str, str, int]]:
+    """Each note as ``(file name, its first quoted spelling, line)``."""
+    return [
+        (Path(span.source.label).name, message.split("'")[1], span.start_line)
+        for message, span in error.related
+    ]
+
+
+def test_each_imported_candidate_is_noted_where_its_module_declares_it(tmp_path: Path) -> None:
+    files = {
+        "entry": "import b::*\nimport c::*\n\nf()\n",
+        "b": "def f() -> int = 1\n",
+        "c": "\ndef f() -> int = 2\n",
+    }
+    with pytest.raises(AmbiguousQualificationError) as excinfo:
+        resolve_program(make_graph_from_files(tmp_path, files))
+    assert _notes(excinfo.value) == [("b.agl", "b::f", 1), ("c.agl", "c::f", 2)]
+
+
+def test_each_constructor_candidate_is_noted_once(tmp_path: Path) -> None:
+    files = {
+        "entry": "import a/lib::*\nimport b/lib::*\nuse b/lib::*\n\nRed\n",
+        "a/lib": "enum A\n  | Red\n",
+        "b/lib": "enum B\n  | Blue\n  | Red\n",
+    }
+    with pytest.raises(AmbiguousConstructorError) as excinfo:
+        resolve_program(make_graph_from_files(tmp_path, files))
+    assert _notes(excinfo.value) == [
+        ("lib.agl", "a/lib::A::Red", 2),
+        ("lib.agl", "b/lib::B::Red", 3),
+    ]
+
+
+def test_a_pattern_slot_reference_keeps_the_notes(tmp_path: Path) -> None:
+    entry = (
+        "enum Color\n  | Red\n  | Blue\nenum Signal\n  | Red\n"
+        "enum Wrap\n  | wrap(shade: Color)\n\n"
+        "case wrap(Color::Blue) of\n  | wrap(Red) => Red()\n  | wrap(Blue) => Blue()\n"
+    )
+    session = ReplSession(cwd=tmp_path, default_stdlib=False)
+    session.open()
+    failure = session.eval_entry(entry).failure
+    assert isinstance(failure, AmbiguousConstructorError)
+    assert [(note.split("'")[1], span.start_line) for note, span in failure.related] == [
+        ("Color::Red", 2),
+        ("Signal::Red", 5),
+    ]
+
+
+def test_a_repl_entry_notes_only_the_candidates_it_declares(tmp_path: Path) -> None:
+    session = ReplSession(cwd=tmp_path, default_stdlib=False)
+    session.open()
+    assert session.eval_entry("enum A\n  | Red\n").ok
+    failure = session.eval_entry("enum B\n  | Red\nRed").failure
+    assert isinstance(failure, AmbiguousConstructorError)
+    assert [note.split("'")[1] for note, _span in failure.related] == ["B::Red"]

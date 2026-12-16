@@ -384,12 +384,28 @@ def test_lone_surrogate_escape_error_offsets_span_only_that_escape() -> None:
         ("A::(", "'('"),
         ("1 x", "'x'"),
         ("", "end of input"),
+        ("[1\x0b2]", "U+000B"),
+        ("[1 '2]", "'''"),
     ),
 )
 def test_error_names_what_stood_where_something_else_was_expected(source: str, got: str) -> None:
     with pytest.raises(ValueSyntaxError) as exc_info:
         read_value(source)
     assert got in exc_info.value.message
+
+
+@pytest.mark.parametrize(
+    ("source", "name"),
+    (("\x0b5", "U+000B"), ('"\\u12 4"', "U+0020")),
+    ids=("unexpected", "hex-digit"),
+)
+def test_an_offending_character_is_named_by_code_point_when_it_does_not_print(
+    source: str, name: str
+) -> None:
+    with pytest.raises(ValueSyntaxError) as exc_info:
+        read_value(source)
+    assert name in exc_info.value.message
+    assert "\\x" not in exc_info.value.message
 
 
 def test_trailing_garbage_error_offsets_point_past_the_value() -> None:

@@ -45,6 +45,7 @@ from agnette.agl.scope.symbols import (
     ContributionLayer,
     DeclarationKey,
     DeclarationSelection,
+    DeclarationSites,
     Layers,
     OwnerMemberSelection,
     QName,
@@ -348,6 +349,10 @@ class PathSources(DeclarationNames, Protocol):
 
     def reader(self) -> Reader:
         """The module spellings are written in, as an ambiguity spells its declarations."""
+        ...
+
+    def declaration_sites(self, origins: Iterable[QualificationOrigin]) -> DeclarationSites:
+        """Where each of *origins*' declarations is written, for those this lookup can locate."""
         ...
 
 
@@ -677,7 +682,14 @@ def unknown_member(
 
 def unknown_qualifier(chain: QualifierChain) -> UnknownQualifierError:
     """Return the verdict for *chain*, as written, naming nothing that qualifies."""
-    return UnknownQualifierError(render_qualifier_path(chain), span=chain.span)
+    return UnknownQualifierError(
+        render_qualifier_path(chain), span=chain.span, route=_module_route(chain)
+    )
+
+
+def _module_route(chain: QualifierChain) -> tuple[str, ...]:
+    """The module route *chain* leads with; none under the current-module anchor."""
+    return () if chain.anchor is QualifierAnchor.CURRENT_MODULE else chain.leading_route
 
 
 def hidden_member(chain: QualifierChain, member: str) -> HiddenMemberError:
@@ -1317,11 +1329,13 @@ class _Walk:
     ) -> AmbiguousQualificationError:
         """Return the error for spelling *names*, at *span*, selecting several *candidates*."""
         chain = self._chain
+        origins = tuple(candidate.origin for candidate in candidates)
         return AmbiguousQualificationError.for_origins(
             self._route,
             names,
-            (candidate.origin for candidate in candidates),
+            origins,
             anchored=chain is not None and chain.anchored,
+            sites=self._sources.declaration_sites(origins),
             span=span,
             reader=self._sources.reader(),
         )
@@ -1354,7 +1368,7 @@ def _unknown(
             LookupKind.VALUE, None, keep_removed=True
         ):
             break
-    return UnknownQualifierError(render_qualifier_path(chain), span=chain.span)
+    return unknown_qualifier(chain)
 
 
 def _reached_as(reading: Reading, owner: Candidate, names: DeclarationNames) -> Reading:

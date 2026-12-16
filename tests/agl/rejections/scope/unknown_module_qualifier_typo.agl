@@ -1,0 +1,3 @@
+# A qualifier naming no module on the search path gets no import advice.
+program def main() -> unit =
+  print(utils/mth::add(1, 2))

@@ -248,6 +248,15 @@ class ModuleGraph:
         self._source_closures[module_id] = closure
         return closure
 
+    def module_file(self, module_id: ModuleId) -> Path | None:
+        """The file of *module_id*: a module of this graph, or one its roots resolve uniquely."""
+        if module_id in self.modules:
+            return self.modules[module_id].path
+        try:
+            return resolve_module(module_id, self.roots)
+        except (AmbiguousModule, ModuleNotFound):
+            return None
+
     def owner_of(self, module_id: ModuleId) -> Path | None:
         """Return the owner of a loaded module (:meth:`RootSet.owner_of`)."""
         return self.roots.owner_of(module_id, self.modules[module_id].path)

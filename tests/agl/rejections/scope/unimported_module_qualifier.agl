@@ -1,0 +1,3 @@
+# A qualifier naming a module on the search path that this module does not import.
+program def main() -> unit =
+  print(utils/math::add(1, 2))

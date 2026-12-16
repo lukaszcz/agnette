@@ -19,11 +19,13 @@ from collections.abc import Iterable
 from agnette.util.unicode import visible_text
 
 __all__ = [
+    "character_name",
     "first_paragraph",
     "format_description_column",
     "keep_indented_paragraphs",
     "normalize_newlines",
     "one_of",
+    "quoted",
 ]
 
 #: Columns of blank left margin every listed entry carries, and the gap
@@ -57,6 +59,16 @@ def one_of(alternatives: Iterable[str]) -> str:
     """Spell the non-empty *alternatives* of an expectation: ``a``, ``a or b``, ``a, b or c``."""
     *rest, last = alternatives
     return " or ".join(filter(None, (", ".join(rest), last)))
+
+
+def character_name(ch: str) -> str:
+    """Name *ch* for a diagnostic: quoted if it prints as itself, else by code point."""
+    return f"'{ch}'" if ch.isprintable() and not ch.isspace() else f"U+{ord(ch):04X}"
+
+
+def quoted(text: str) -> str:
+    """Single-quote *text* for a diagnostic, spelling each unprintable character ``<U+XXXX>``."""
+    return "'" + "".join(ch if ch.isprintable() else f"<U+{ord(ch):04X}>" for ch in text) + "'"
 
 
 def first_paragraph(text: str) -> str:

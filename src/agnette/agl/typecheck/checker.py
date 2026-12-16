@@ -106,7 +106,7 @@ from agnette.agl.semantics.traits import (
     Givens,
     GoalFailure,
     Unsolved,
-    decoding_obstacle,
+    builtin_goal_obstacle,
     find_trait_member,
     fixing_type_vars,
     givens_of,
@@ -322,6 +322,7 @@ from agnette.agl.typecheck.trait_members import (
     trait_member_method,
     trait_receiver_method,
 )
+from agnette.agl.value_syntax.lexical import quote_text, scalar_text
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
 from agnette.util.text import counted
 
@@ -568,6 +569,19 @@ def _written_at_site(
         return [repr(typ) for typ in types]
 
 
+def _literal_spelling(expr: Expr) -> str:
+    """*expr* as source writes it, space-led, when it is a scalar literal; else nothing."""
+    match expr:
+        case StringLit(value=value):
+            return f" {quote_text(value)}"
+        case DecimalLit(value=value):
+            return f" {format(value, 'f')}"
+        case IntLit(value=value) | BoolLit(value=value):
+            return f" {scalar_text(value)}"
+        case _:
+            return ""
+
+
 _NOT_KNOWN_YET = "is not known yet; annotate, or use '::[…]'."
 _RECEIVER_NOT_KNOWN_YET = "is not known yet; annotate the receiver."
 
@@ -579,11 +593,7 @@ def _builtin_goal_detail(
     unknown = failure is GoalFailure.UNKNOWN
     detail = f"but a type in it {_NOT_KNOWN_YET}" if unknown else "which does not hold."
     hints = [f"{failed.name}[{name}]" for name in fixing_type_vars(failed, table, givens)]
-    if (
-        not unknown
-        and table.builtin_trait_kind(failed) is BuiltinTrait.DECODABLE
-        and (obstacle := decoding_obstacle(failed.type_args[0], table, givens)) is not None
-    ):
+    if not unknown and (obstacle := builtin_goal_obstacle(failed, table, givens)) is not None:
         detail = f"{detail[:-1]}: {obstacle.clause}."
         hints.extend(f"{trait.value}[{name}]" for trait, name in obstacle.missing)
     return f"{detail} {_constraint_hint(hints)}." if hints else detail
@@ -2252,7 +2262,7 @@ class _Checker:
         """Check an intentionally single-name binding form."""
         if stmt.name == "_":
             return self._binder_result(self._check_boundary_expr(stmt.value, expected=None))
-        ann_type = self._resolve_annotation(stmt.type_ann, stmt.span)
+        ann_type = self._resolve_annotation(stmt.type_ann)
         value_type = self._check_boundary_expr(stmt.value, expected=ann_type)
         declared_type = self._binding_declared_type(stmt, value_type, ann_type)
         self._install_binding_metadata(stmt.node_id, stmt.value, declared_type, ann_type)
@@ -4985,7 +4995,7 @@ class _Checker:
                 # An omitted annotation requires a matching function context (checked above).
                 pt = cast(FunctionType, expected).params[index]
             else:
-                pt = self._env.resolve_type_expr(p.type_expr, span=p.span, type_vars=type_vars)
+                pt = self._env.resolve_type_expr(p.type_expr, type_vars=type_vars)
             param_types.append(pt)
             self._env.set_binding_type(p.node_id, pt)
 
@@ -6970,7 +6980,7 @@ class _Checker:
                 continue
             if signature in seen:
                 raise AglTypeError(
-                    "Duplicate key in dict literal.",
+                    f"Duplicate key{_literal_spelling(entry.key)} in dict literal.",
                     span=entry.span,
                     related=(("The key first appears here.", seen[signature]),),
                 )
@@ -8099,12 +8109,12 @@ class _Checker:
                 span=span,
             ) from None
 
-    def _resolve_annotation(self, ann: TypeExpr | None, span: SourceSpan) -> Type | None:
+    def _resolve_annotation(self, ann: TypeExpr | None) -> Type | None:
         if ann is None:
             return None
         # Annotations inside a generic ``def`` body (e.g. ``let x: T = …``) may
         # reference the def's rigid type variables.
-        return self._env.resolve_type_expr(ann, span=span, type_vars=self._current_type_vars)
+        return self._env.resolve_type_expr(ann, type_vars=self._current_type_vars)
 
     # ------------------------------------------------------------------
     # Result

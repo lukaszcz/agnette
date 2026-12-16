@@ -1,0 +1,13 @@
+# A 'var' field of an enum member, reached through another record's field.
+enum Slot
+  | Empty
+  | Full
+    var count: int
+
+record Shelf
+  slot: Slot
+
+def h[T]{Hashable[T]}(x: T) -> unit = ()
+
+program def main() -> unit =
+  h(Shelf(slot = Empty))

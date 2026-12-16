@@ -394,6 +394,11 @@ def _json_convertible(t: Type, table: "TypeTable", _oracle: "BuiltinGiven") -> b
     return is_json_convertible(t, table)
 
 
+def _deciding(kind: BuiltinTrait) -> Callable[[Type, "TypeTable", "BuiltinGiven"], bool]:
+    """The culprit search's decision for ``Eq`` or ``Hashable``: :func:`satisfies` *kind*."""
+    return lambda t, table, oracle: satisfies(t, kind, table, oracle)
+
+
 def _decodable(t: Type, table: "TypeTable", oracle: "BuiltinGiven") -> bool:
     """``Decodable`` of *t*, which also demands every type variable it mentions be."""
     return satisfies(t, BuiltinTrait.DECODABLE, table, oracle) and all(
@@ -447,12 +452,18 @@ LEAF_POLICIES: Mapping[DataProperty, LeafPolicy] = MappingProxyType(
             var_fields_bad=False,
             non_data_bad=True,
             dict_key_ok=None,
+            decide=_deciding(BuiltinTrait.EQ),
+            var_trait=BuiltinTrait.EQ,
+            names_open_leaves=True,
         ),
         DataProperty.HASHABLE: LeafPolicy(
             recurse_containers=False,
             var_fields_bad=True,
             non_data_bad=True,
             dict_key_ok=None,
+            decide=_deciding(BuiltinTrait.HASHABLE),
+            var_trait=BuiltinTrait.HASHABLE,
+            names_open_leaves=True,
         ),
         DataProperty.DECODABLE: LeafPolicy(
             recurse_containers=True,
@@ -754,6 +765,22 @@ class BadKeyArgument:
 JsonRepresentationCulprit = (
     NonDataLeaf | NonDataField | BadDictKey | BadDictKeyField | BadKeyArgument
 )
+
+
+@dataclass(frozen=True, slots=True)
+class MutableField:
+    """A ``var`` field, which keeps its owner from being ``Hashable``.
+
+    *typedef* declares it (an enum's member record, for an enum); *through* reaches its owner.
+    """
+
+    typedef: TypeDef
+    field_name: str
+    through: Through
+
+
+#: Why a type lacks a builtin trait — see :meth:`TypeTable.trait_culprit`.
+TraitCulprit = JsonRepresentationCulprit | MutableField
 
 
 @dataclass(frozen=True, slots=True)
@@ -2761,6 +2788,22 @@ class TypeTable:
         that lacks *prop*. A culprit inside a declaration carries the ``(field, owner)`` path
         that reaches it. :meth:`json_representation_obstacle` formats the result.
         """
+        culprit = self._culprit(t, prop, has_given)
+        # Only ``Hashable`` flags a ``var`` field.
+        assert not isinstance(culprit, MutableField)
+        return culprit
+
+    def trait_culprit(
+        self, t: Type, kind: BuiltinTrait, has_given: BuiltinGiven
+    ) -> TraitCulprit | None:
+        """Return why *t* lacks the builtin trait *kind* under *has_given*.
+
+        :meth:`representation_culprit` under *kind*'s :class:`LeafPolicy`: for ``Hashable``,
+        a ``var`` field is a culprit too, and an ``array`` or ``dict`` is itself the bad leaf.
+        """
+        return self._culprit(t, _trait_data_property(kind), has_given)
+
+    def _culprit(self, t: Type, prop: DataProperty, has_given: BuiltinGiven) -> TraitCulprit | None:
         with self.shared_nominal_verdicts():
             search = _CulpritSearch(self, prop, has_given, t)
             return None if search.holds(t) else search.culprit(t)
@@ -2997,6 +3040,8 @@ class _CulpritSearch:
         *deferred* overrides the type variables a key may stand for.
         """
         match t:
+            case ArrayType() | DictType() if not self.policy.recurse_containers:
+                return _Found(t, False)
             case ArrayType(elem=elem):
                 return self.structural(elem, deferred)
             case DictType(key=key, value=value):
@@ -3006,14 +3051,14 @@ class _CulpritSearch:
             case _:
                 return _Found(t, False) if self.leaf_is_bad(t) else None
 
-    def culprit(self, t: Type) -> JsonRepresentationCulprit | None:
+    def culprit(self, t: Type) -> TraitCulprit | None:
         found = self.structural(t)
         if found is not None:
             return BadDictKey(found.typ) if found.is_key else NonDataLeaf(found.typ)
         seeds = [self.visit(self.owner(ref)) for ref in self.failing_references(t)]
         # mypy joins the culprit union's members to ``object`` when solving ``bfs_first``.
         blamed = cast(
-            JsonRepresentationCulprit | None,
+            TraitCulprit | None,
             bfs_first(seeds, self.successors, self.blame, key=self.order),
         )
         return blamed or next(
@@ -3033,13 +3078,24 @@ class _CulpritSearch:
             interned.decl_id if literal else self.pool.identity(interned), interned, parent, via
         )
 
-    def blame(self, visit: _Visit) -> JsonRepresentationCulprit | None:
+    def blame(self, visit: _Visit) -> TraitCulprit | None:
         """The culprit in the fields of *visit*, if its own structure holds one."""
         for owned in self.fields(visit.ref).values():
+            declaring = self.declaring_var(visit.ref, owned.name)
+            if declaring is not None:
+                return MutableField(declaring, owned.name, self.path(visit))
             found = self.structural(owned.instance)
             if found is not None:
                 return self.at_field(visit, owned, found)
         return None
+
+    def declaring_var(self, ref: _Nominal, name: str) -> TypeDef | None:
+        """The declaration of *ref*'s field *name* when it is a ``var`` field the policy flags."""
+        if not self.policy.var_fields_bad:
+            return None
+        typedef = self.table.typedef_of(ref.decl_id)
+        members = [self.table.typedef_of(member.decl_id) for member in typedef.members]
+        return next((owner for owner in [typedef, *members] if name in owner.mutable_fields), None)
 
     def order(self, visit: _Visit) -> tuple[tuple[str, ...], tuple[str, ...], str]:
         return self.table._decl_id_sort_key(visit.ref.decl_id)
@@ -3105,10 +3161,7 @@ class _CulpritSearch:
     ) -> JsonRepresentationCulprit:
         """The culprit *found* in field *owned* of *visit*."""
         typedef = self.table.typedef_of(visit.ref.decl_id)
-        through: Through = ((owned.name, visit.ref),)
-        for link in self.chain(visit):
-            if link.parent is not None and link.via is not None:
-                through = (*through, (link.via, link.parent.ref))
+        through: Through = ((owned.name, visit.ref), *self.path(visit))
         if found.is_key:
             # A key bad whatever the declaration's parameters stand for is shown as declared,
             # so the text does not grow with the instantiation.
@@ -3124,6 +3177,14 @@ class _CulpritSearch:
         closed = substitute(owned.declared, {param: IntType() for param in typedef.type_params})
         field_type = owned.declared if self.structural(closed) is not None else owned.instance
         return NonDataField(typedef, owned.name, field_type, found.typ, through)
+
+    def path(self, visit: _Visit) -> Through:
+        """The fields that reach *visit*'s owner, innermost first."""
+        return tuple(
+            (link.via, link.parent.ref)
+            for link in self.chain(visit)
+            if link.parent is not None and link.via is not None
+        )
 
     def chain(self, visit: _Visit) -> list[_Visit]:
         """*visit* and its ancestors, innermost first."""

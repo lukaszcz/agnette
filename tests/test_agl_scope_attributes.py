@@ -218,6 +218,11 @@ class TestAttributeDiagnostics:
         with pytest.raises(AglScopeError, match="opt-name"):
             resolve_entry('@opt-name("x")\nrecord R\n  x: int\n')
 
+    def test_a_primed_parameter_name_is_quoted_like_any_other(self) -> None:
+        with pytest.raises(AglScopeError) as exc_info:
+            resolve_entry("def f(@param x': int) -> int = x'\n")
+        assert "parameter 'x''" in str(exc_info.value)
+
     def test_a_qualified_keyed_argument_on_a_built_in_attribute_is_rejected(self) -> None:
         with pytest.raises(AglScopeError):
             resolve_entry('@doc(a::b = "x")\ndef f() -> int = 1\n')
@@ -979,6 +984,11 @@ class TestCommandRegistrations:
     def test_a_path_that_is_not_space_separated_words_is_rejected(self, path: str) -> None:
         with pytest.raises(AglScopeError, match="Command path"):
             resolve_entry(f'@command("{path}")\nprogram def main() -> unit = ()\n')
+
+    def test_a_rejected_path_spells_an_unprintable_character_by_code_point(self) -> None:
+        with pytest.raises(AglScopeError) as exc_info:
+            resolve_entry('@command("a\\tb")\nprogram def main() -> unit = ()\n')
+        assert "'a<U+0009>b'" in str(exc_info.value)
 
     def test_a_path_beginning_with_a_reserved_command_is_rejected(self) -> None:
         with pytest.raises(AglScopeError, match="reserved"):

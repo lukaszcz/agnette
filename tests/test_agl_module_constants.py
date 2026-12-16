@@ -5,7 +5,12 @@ from __future__ import annotations
 import pytest
 
 from agnette.agl.parser.parser import parse_program
-from agnette.agl.syntax.module_constants import FoldFailure, ModuleConstants, constant_key
+from agnette.agl.syntax.module_constants import (
+    FoldFailure,
+    ModuleConstants,
+    constant_key,
+    fold_hole_text,
+)
 from agnette.agl.syntax.nodes import Expr, FuncDef, LetDecl, static_items
 
 
@@ -182,6 +187,18 @@ class TestFoldFailures:
         assert isinstance(inverted, FoldFailure)
         assert "no constant of this module" in negated.message
         assert "no constant of this module" in inverted.message
+
+    def test_a_primed_name_is_quoted_like_any_other(self) -> None:
+        folded = _fold("", '"%{missing\'}"')
+
+        assert isinstance(folded, FoldFailure)
+        assert "'missing''" in folded.message
+
+    def test_a_reference_to_no_fixed_binding_is_quoted_in_its_failure(self) -> None:
+        folded = fold_hole_text(_probe_expr("counter'"), initializer_for=lambda _node_id: None)
+
+        assert isinstance(folded, FoldFailure)
+        assert "'counter''" in folded.message
 
     def test_negation_of_a_non_number_does_not_fold(self) -> None:
         folded = _fold("let flag = true\n", '"%{-flag}"')

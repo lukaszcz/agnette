@@ -1,0 +1,4 @@
+# A duplicate integer key is named as written.
+program def main() -> unit =
+  let m = {2: "a", 3: "b", 2: "c"}
+  print m

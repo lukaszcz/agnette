@@ -101,7 +101,7 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.zones import ParamZone
-from agnette.util.text import one_of
+from agnette.util.text import one_of, quoted
 
 __all__ = [
     "module_allow_regions",
@@ -596,7 +596,7 @@ class _Recognizer:
                 invalid = invalid_text(text)
                 if invalid is not None:
                     raise AglScopeError(
-                        f"Attribute '@{attribute}' argument {text!r} {invalid}.",
+                        f"Attribute '@{attribute}' argument {quoted(text)} {invalid}.",
                         span=recognized.nodes[attribute].span,
                     )
         if names or json_name is not None:
@@ -727,7 +727,7 @@ class _Recognizer:
                 entry.node_id,
                 entry.span,
                 param_rejection=(
-                    f"cannot be attached to receiver {entry.name!r}, which a host cannot set"
+                    f"cannot be attached to receiver {quoted(entry.name)}, which a host cannot set"
                     if is_receiver
                     else param_rejection
                 ),
@@ -745,7 +745,7 @@ class _Recognizer:
                 zone = list_default if declared is None else declared
             if ordered and _ZONE_SEQUENCE.index(zone) < _ZONE_SEQUENCE.index(highest):
                 raise AglScopeError(
-                    f"{entry.name!r} is {_ZONE_LABEL[zone]} but follows a "
+                    f"{quoted(entry.name)} is {_ZONE_LABEL[zone]} but follows a "
                     f"{_ZONE_LABEL[highest]} entry; entries are ordered "
                     "positional-only, then standard, then named-only.",
                     span=entry.span,
@@ -787,7 +787,7 @@ class _Recognizer:
             )
         if entry.default is None:
             raise AglScopeError(
-                f"Attribute '@param' requires parameter {entry.name!r} to have a default.",
+                f"Attribute '@param' requires parameter {quoted(entry.name)} to have a default.",
                 span=recognized.nodes[PARAM_ATTRIBUTE].span,
             )
         spec = _option_spec(entry.name, recognized)
@@ -818,7 +818,8 @@ class _Recognizer:
                 if attribute is not None:
                     raise AglScopeError(
                         f"Attribute '@{name}' cannot be attached to positional-only parameter "
-                        f"{entry.name!r}, which a host addresses by position and never by name.",
+                        f"{quoted(entry.name)}, which a host addresses by position and never by "
+                        "name.",
                         span=attribute.span,
                     )
         self.program_options[entry.node_id] = _option_spec(
@@ -912,8 +913,9 @@ def _claim_param_name(
         owner = claimed.setdefault(name, declared)
         if owner != declared:
             raise AglScopeError(
-                f"Attribute '@param' parameter {declared!r} has external name {name!r}, "
-                f"which parameter {owner!r} of the same declaration route already has.",
+                f"Attribute '@param' parameter {quoted(declared)} has external name "
+                f"{quoted(name)}, which parameter {quoted(owner)} of the same declaration route "
+                "already has.",
                 span=span,
             )
 
@@ -925,7 +927,8 @@ def _program_command_paths(recognized: _Recognized) -> tuple[str, ...]:
         invalid = invalid_program_command_path(path)
         if invalid is not None:
             raise AglScopeError(
-                f"Command path {path!r} {invalid}.", span=recognized.nodes[COMMAND_ATTRIBUTE].span
+                f"Command path {quoted(path)} {invalid}.",
+                span=recognized.nodes[COMMAND_ATTRIBUTE].span,
             )
     return paths
 
@@ -936,7 +939,7 @@ def _check_text_pattern(
     """Reject *text* unless it has the shape *spec* requires of a text argument."""
     if spec.pattern is not None and spec.pattern.fullmatch(text) is None:
         raise AglScopeError(
-            f"Attribute '{attribute.spelling}' {spec.expected} {text!r}.", span=span
+            f"Attribute '{attribute.spelling}' {spec.expected} {quoted(text)}.", span=span
         )
 
 
@@ -950,21 +953,21 @@ def _check_list_elements(attribute: Attribute, spec: AttributeSpec, texts: tuple
         _check_text_pattern(attribute, spec, text, argument.span)
         if text in seen:
             raise AglScopeError(
-                f"Attribute '{attribute.spelling}' lists {spec.element} {text!r} more than once; "
-                "an element cannot be repeated.",
+                f"Attribute '{attribute.spelling}' lists {spec.element} {quoted(text)} more than "
+                "once; an element cannot be repeated.",
                 span=argument.span,
             )
         seen.add(text)
         if spec.known is not None and text not in spec.known:
             expected = one_of(f"'{name}'" for name in sorted(spec.known))
             raise AglScopeError(
-                f"Attribute '{attribute.spelling}' names unknown {spec.element} '{text}'; "
+                f"Attribute '{attribute.spelling}' names unknown {spec.element} {quoted(text)}; "
                 f"expected {expected}.",
                 span=argument.span,
             )
         if spec.admitted is not None and text not in spec.admitted:
             raise AglScopeError(
-                f"Attribute '{attribute.spelling}' does not admit {spec.element} {text!r}; "
+                f"Attribute '{attribute.spelling}' does not admit {spec.element} {quoted(text)}; "
                 f"it admits only {', '.join(f"'{name}'" for name in sorted(spec.admitted))}.",
                 span=argument.span,
             )

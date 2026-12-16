@@ -1498,6 +1498,25 @@ def _join_list(items: Sequence[str], *, comma_pair: bool) -> str:
     return ", ".join(items[:-1]) + f", and {items[-1]}"
 
 
+#: Where the program declares declarations, as ``(declaration, span)`` pairs.
+DeclarationSites: TypingTypeAlias = tuple[tuple[QName, SourceSpan], ...]
+
+
+def _declaration_notes(
+    ordered: Sequence[QualificationOrigin], sites: DeclarationSites, *, reader: Reader
+) -> tuple[tuple[str, SourceSpan], ...]:
+    """A note at each of *ordered*'s distinct declarations that *sites* locates."""
+    spans = dict(sites)
+    firsts: dict[QName, QualificationOrigin] = {}
+    for origin in ordered:
+        firsts.setdefault(origin.declaration, origin)
+    return tuple(
+        (f"'{_origin_spelling(origin, reader=reader)}' is declared here", span)
+        for declaration, origin in firsts.items()
+        if (span := spans.get(declaration)) is not None
+    )
+
+
 def _render_ambiguity(
     spelling: str, origins: Iterable[QualificationOrigin], *, reader: Reader
 ) -> tuple[tuple[QualificationOrigin, ...], str]:
@@ -1542,7 +1561,7 @@ class AmbiguousQualificationError(AglScopeError):
     message text -- so a caller can tell one kind of collision from another.
     Built through :meth:`for_origins`, which renders the verdict with
     :func:`_render_ambiguity`, as :class:`AmbiguousConstructorError`'s
-    builder does.
+    builder does, and notes each declaration *sites* locates.
     """
 
     def __init__(
@@ -1551,11 +1570,16 @@ class AmbiguousQualificationError(AglScopeError):
         *,
         spelling: str,
         origins: tuple[QualificationOrigin, ...],
+        sites: DeclarationSites,
         span: SourceSpan,
+        reader: Reader,
     ) -> None:
-        super().__init__(message, span=span)
+        super().__init__(
+            message, span=span, related=_declaration_notes(origins, sites, reader=reader)
+        )
         self.spelling = spelling
         self.origins = origins
+        self.sites = sites
 
     @staticmethod
     def for_origins(
@@ -1564,6 +1588,7 @@ class AmbiguousQualificationError(AglScopeError):
         origins: Iterable[QualificationOrigin],
         *,
         anchored: bool = False,
+        sites: DeclarationSites,
         span: SourceSpan,
         reader: Reader,
     ) -> AmbiguousQualificationError:
@@ -1584,7 +1609,9 @@ class AmbiguousQualificationError(AglScopeError):
             f"{statement} {qualification_repair_guidance()}",
             spelling=spelling,
             origins=ordered,
+            sites=sites,
             span=span,
+            reader=reader,
         )
 
 
@@ -1605,10 +1632,14 @@ class AmbiguousConstructorError(AmbiguousQualificationError):
         *,
         spelling: str,
         origins: tuple[QualificationOrigin, ...],
+        sites: DeclarationSites,
         repair: str | None,
         span: SourceSpan,
+        reader: Reader,
     ) -> None:
-        super().__init__(message, spelling=spelling, origins=origins, span=span)
+        super().__init__(
+            message, spelling=spelling, origins=origins, sites=sites, span=span, reader=reader
+        )
         self.repair = repair
 
     @staticmethod
@@ -1617,6 +1648,7 @@ class AmbiguousConstructorError(AmbiguousQualificationError):
         origins: Iterable[QualificationOrigin],
         *,
         repair: str | None,
+        sites: DeclarationSites,
         span: SourceSpan,
         reader: Reader,
     ) -> AmbiguousConstructorError:
@@ -1631,8 +1663,10 @@ class AmbiguousConstructorError(AmbiguousQualificationError):
             f"{statement} {advice}",
             spelling=spelling,
             origins=ordered,
+            sites=sites,
             repair=repair,
             span=span,
+            reader=reader,
         )
 
 
@@ -1640,12 +1674,13 @@ class AmbiguousConstructorError(AmbiguousQualificationError):
 class Ambiguity:
     """An ambiguous bare spelling's verdict kept as data, to report wherever it is read.
 
-    ``origins`` are what it selects; ``constructors`` holds when they are all
-    constructors (:class:`AmbiguousConstructorError`), with a ``repair`` if
-    some spelling selects one.
+    ``origins`` are what it selects, declared at ``sites``; ``constructors`` holds
+    when they are all constructors (:class:`AmbiguousConstructorError`), with a
+    ``repair`` if some spelling selects one.
     """
 
     origins: tuple[QualificationOrigin, ...]
+    sites: DeclarationSites
     repair: str | None
     constructors: bool = False
 
@@ -1653,17 +1688,17 @@ class Ambiguity:
     def of(error: AmbiguousQualificationError) -> Ambiguity:
         """The verdict *error* reports."""
         if isinstance(error, AmbiguousConstructorError):
-            return Ambiguity(error.origins, error.repair, True)
-        return Ambiguity(error.origins, None)
+            return Ambiguity(error.origins, error.sites, error.repair, True)
+        return Ambiguity(error.origins, error.sites, None)
 
     def error(self, name: str, span: SourceSpan, *, reader: Reader) -> AmbiguousQualificationError:
         """The error for bare *name*, read at *span*, selecting these origins."""
         if not self.constructors:
             return AmbiguousQualificationError.for_origins(
-                (), (name,), self.origins, span=span, reader=reader
+                (), (name,), self.origins, sites=self.sites, span=span, reader=reader
             )
         return AmbiguousConstructorError.for_constructor_origins(
-            name, self.origins, repair=self.repair, span=span, reader=reader
+            name, self.origins, repair=self.repair, sites=self.sites, span=span, reader=reader
         )
 
 
@@ -1722,18 +1757,40 @@ class UnknownQualifierError(AglScopeError):
 
     *qualifier* is spelled as written; every miss shares this one message,
     with *repair* when the decision knows one, and :func:`_spelling_hint`.
+    *route* is the module route the qualifier leads with, if it can name a
+    module; *importable* advises importing that module, which exists.
     """
 
     def __init__(
-        self, qualifier: str, *, span: SourceSpan, repair: MissRepair | None = None
+        self,
+        qualifier: str,
+        *,
+        span: SourceSpan,
+        repair: MissRepair | None = None,
+        route: tuple[str, ...] = (),
+        importable: bool = False,
     ) -> None:
+        module = "/".join(route)
+        advice = (
+            f" Module '{module}' exists but is not imported here; add 'import {module}'."
+            if importable
+            else ""
+        )
         super().__init__(
             f"Unknown qualifier '{qualifier}': no imported module route, scope, or type "
-            f"is named so here.{_repair_text(repair)}{_spelling_hint(qualifier)}",
+            f"is named so here.{_repair_text(repair)}{advice}{_spelling_hint(qualifier)}",
             span=span,
         )
         self.qualifier = qualifier
         self.repair = repair
+        self.route = route
+        self.site = span
+
+    def importing(self) -> UnknownQualifierError:
+        """This error, advising to import the module its route names."""
+        return UnknownQualifierError(
+            self.qualifier, span=self.site, repair=self.repair, route=self.route, importable=True
+        )
 
 
 class UnknownMemberError(AglScopeError):
