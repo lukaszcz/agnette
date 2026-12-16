@@ -30,6 +30,7 @@ from agnette.agl.matchcompile.diagnostics import (
     RedundantArmIssue,
     WildcardWitness,
     WitnessField,
+    open_remainders,
     render_witness,
 )
 from agnette.agl.matchcompile.matrix import (
@@ -82,6 +83,10 @@ def _by_own_name(decl: DeclKey, _case_node_id: int) -> str:
 
 def _render(witness: MatchWitness) -> str:
     return render_witness(witness, _by_own_name)
+
+
+def _remainders(witness: MatchWitness) -> tuple[str, ...]:
+    return open_remainders(witness, _by_own_name)
 
 
 def _compiled_cases(
@@ -599,7 +604,8 @@ def test_open_domains_require_catch_all_with_symbolic_complement(
     assert [constructor.kind for constructor in issue.witness.excluded] == [kind] * len(
         issue.witness.excluded
     )
-    assert "other than" in _render(issue.witness)
+    assert _render(issue.witness) == "_"
+    assert "other than" in _remainders(issue.witness)[0]
 
 
 def test_every_arm_on_a_bottom_scrutinee_is_redundant() -> None:
@@ -1272,7 +1278,8 @@ def test_polymorphic_recursive_enum_discovers_enum_in_growing_type_argument() ->
     )
     issue = cast(NonExhaustiveIssue, compiled.issues[0])
 
-    assert "box(value = a int value other than 0)" in _render(issue.witness)
+    assert "box(value = _)" in _render(issue.witness)
+    assert _remainders(issue.witness) == ("'value.item.value' is any 'int' value other than 0",)
 
 
 def test_whole_boolean_domain_uses_first_signature_constructor() -> None:
@@ -1291,15 +1298,15 @@ def test_whole_boolean_domain_uses_first_signature_constructor() -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "rendered"),
+    ("source", "remainder"),
     [
-        ("let value: int = 1\ncase value of | 1.5 => 0", "a int value"),
-        ("let value: decimal = 1.5\ncase value of | 1.5 => 0", "a decimal value"),
-        ('let value = "x"\ncase value of | "x" => 0', "a text value"),
-        ("let value: json = null\ncase value of | null => 0", "a json value"),
+        ("let value: int = 1\ncase value of | 1.5 => 0", "any 'int' value"),
+        ("let value: decimal = 1.5\ncase value of | 1.5 => 0", "any 'decimal' value"),
+        ('let value = "x"\ncase value of | "x" => 0', "any 'text' value"),
+        ("let value: json = null\ncase value of | null => 0", "any 'json' value"),
     ],
 )
-def test_whole_open_domain_uses_empty_exclusion_complement(source: str, rendered: str) -> None:
+def test_whole_open_domain_uses_empty_exclusion_complement(source: str, remainder: str) -> None:
     case, compiled = _compile_without_normalized_rows(source)
 
     assert [type(issue) for issue in compiled.issues] == [
@@ -1309,7 +1316,28 @@ def test_whole_open_domain_uses_empty_exclusion_complement(source: str, rendered
     assert cast(RedundantArmIssue, compiled.issues[1]).action_id == case.branches[0].node_id
     witness = cast(NonExhaustiveIssue, compiled.issues[0]).witness
     assert witness == OpenComplementWitness(compiled.normalized.root.type, ())
-    assert _render(witness) == rendered
+    assert _render(witness) == "_"
+    assert _remainders(witness) == (remainder,)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "let value: int = 1\ncase value of | 1 => 0 | 2 => 0",
+        "let value: decimal = 1.5\ncase value of | 1.5 => 0",
+        'let value = "x"\ncase value of | "x" => 0',
+        "let value: json = null\ncase value of | null => 0",
+        "record Box\n  value: int\nlet value = Box(value = 1)\ncase value of | Box(value = 1) => 0",
+    ],
+)
+def test_an_open_remainder_witness_is_a_pattern_completing_its_case(source: str) -> None:
+    _, _, compiled = _compile(source)
+    (issue,) = compiled.issues
+    assert isinstance(issue, NonExhaustiveIssue)
+
+    _, _, completed = _compile(f"{source} | {_render(issue.witness)} => 9")
+
+    assert completed.issues == ()
 
 
 def test_nested_failure_path_can_contain_a_concrete_literal_witness() -> None:
@@ -1329,7 +1357,7 @@ def test_nested_failure_path_can_contain_a_concrete_literal_witness() -> None:
 def test_witness_renderer_covers_atomic_and_empty_complement_forms() -> None:
     _, _, compiled = _compile("let value: json = null\ncase value of | null => 0")
     issue = cast(NonExhaustiveIssue, compiled.issues[0])
-    assert "null" in _render(issue.witness)
+    assert "null" in _remainders(issue.witness)[0]
     assert _render(WildcardWitness()) == "_"
     assert _render(BoolWitness(False)) == "false"
     assert _render(LiteralWitness(LiteralKind.TEXT, "x")) == '"x"'
@@ -1340,7 +1368,12 @@ def test_witness_renderer_covers_atomic_and_empty_complement_forms() -> None:
     empty_enum = ConstructorWitness((STD_PRELUDE_ID, (), "empty"), 0, ())
     assert _render(empty_enum) == "empty"
     empty_complement = OpenComplementWitness(IntType(), ())
-    assert _render(empty_complement) == "a int value"
+    assert _render(empty_complement) == "_"
+    assert _remainders(empty_complement) == ("any 'int' value",)
+    unspelled = ConstructorWitness(
+        (STD_PRELUDE_ID, (), "box"), 0, (WitnessField("value", empty_complement),)
+    )
+    assert open_remainders(unspelled, lambda _decl, _node: None) == ()
 
 
 def test_leaf_free_interface_deduplicates_an_occurrence() -> None:
