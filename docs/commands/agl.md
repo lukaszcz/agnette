@@ -1086,7 +1086,7 @@ path:line:col-endline:endcol: error: message
 ```
 
 Related notes are indented two spaces under their diagnostic. A diagnostic from an imported
-module carries that module's path. **Warnings** (e.g. a TAB-indented line) do not affect the
+module carries that module's path. **Warnings** (e.g. a TAB character in code) do not affect the
 exit code unless denied (`--warning NAME=deny` or `[warnings]`), which turns one into an error; each
 ends in its name in brackets:
 
