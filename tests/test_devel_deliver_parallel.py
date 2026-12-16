@@ -31,6 +31,7 @@ from pathlib import Path
 scenario, prompt = Path(sys.argv[1]), Path(sys.argv[2]).read_text()
 tasks = json.loads((scenario / "tasks.json").read_text())
 log = scenario / "log"
+(log / "called").touch()
 
 
 def git(*args):
@@ -124,12 +125,17 @@ def _deliver(
     verify: bool = True,
     max_refine_steps: int = 0,
     save_reviews: bool = False,
+    planned: bool = True,
 ) -> str:
-    """Run ``devel deliver`` with *jobs* on *tasks* in ``tmp_path/repo``; return its outcome."""
+    """Run ``devel deliver`` with *jobs* on *tasks* in ``tmp_path/repo``; return its outcome.
+
+    Unless *planned*, the tasks directory has no PROGRESS.md, so the agent is asked to make tasks.
+    """
     scenario = tmp_path / "scenario"
     (scenario / "log").mkdir(parents=True, exist_ok=True)
     (scenario / "tasks").mkdir()
-    (scenario / "tasks" / "PROGRESS.md").touch()
+    if planned:
+        (scenario / "tasks" / "PROGRESS.md").touch()
     (scenario / "tasks.json").write_text(json.dumps(tasks))
     body = f"""
 std/config::sandbox := Disabled
@@ -289,6 +295,7 @@ def test_a_non_positive_job_count_is_rejected_before_any_work(
     init_repo(tmp_path / "repo", env)
     tasks: Tasks = {"one": {"files": {"one.txt": "x\n"}}}
 
-    assert _deliver(tmp_path, tasks, jobs=0) == "raised"
+    assert _deliver(tmp_path, tasks, jobs=0, planned=False) == "raised"
 
-    assert not _log(tmp_path, "base-one").exists()
+    # Not even the tasks are made from the plan.
+    assert not _log(tmp_path, "called").exists()

@@ -245,6 +245,11 @@ def Agentic::merge-task(self, task: parallel::Checkout[path]) -> path =
     raise Abort(message = "Merge of %{task.branch} did not finish")
   task.job
 
+@doc("Raise `RangeError` unless `jobs` is positive.")
+def require-positive-jobs(jobs: int) -> unit =
+  if jobs < 1 =>
+    raise RangeError(message = "Jobs must be positive, got %{jobs}")
+
 @doc("""
   Deliver the tasks in `tasks-dir` like `deliver-plan`, running up to `jobs` tasks concurrently.
 
@@ -268,6 +273,7 @@ def Session::deliver-plan-parallel(
   save-reviews: bool,
   jobs: int
 ) -> unit =
+  require-positive-jobs(jobs)
   let main-dir = os::cwd()
   # Task files may be ignored by git, so workers read them from the main repository.
   let tasks-path = path::absolute(tasks-dir)
@@ -360,6 +366,8 @@ program def deliver-main(
   @doc("Tasks delivered at once. Above 1, each runs in a temporary worktree and is merged when done. Default: 1")
   jobs: int = 1
 ) -> unit =
+  # Before any agent works on the plan.
+  require-positive-jobs(jobs)
   log::info-heading("Plan delivery")
   log::info("plan: %{plan-file}")
   log::info("tasks-dir: %{tasks-dir}")
@@ -370,7 +378,6 @@ program def deliver-main(
     log::info-heading("Preparing task files")
     agent.make-tasks(plan-file, tasks-dir)
   let session = session::Session::open(agent)
-  # The parallel delivery rejects a job count below one.
   if jobs == 1 =>
     session.deliver-plan(plan-file, tasks-dir, exec-agent, review-agent, revise-agent, verify, max-refine-steps, save-reviews)
   else =>
