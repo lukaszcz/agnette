@@ -120,7 +120,9 @@ def test_package_provenance_is_a_record_external_sidecar(tmp_path: Path) -> None
         "[activation]\nregistration-order = 0\nshadow = true\n",
     ),
 )
-def test_package_provenance_rejects_invalid_state(tmp_path: Path, content: str) -> None:
+def test_package_provenance_rejects_invalid_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
     home = tmp_path / "agm-home"
     _write_package(home, "alpha", "1.0.0")
     path = checked_provenance_path(
@@ -130,13 +132,31 @@ def test_package_provenance_rejects_invalid_state(tmp_path: Path, content: str) 
     )
     path.parent.mkdir()
     path.write_text(content, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
 
-    with pytest.raises(PackageActivationError, match="provenance"):
+    with pytest.raises(PackageActivationError, match="provenance") as raised:
         load_package_provenance(
             global_store(home=home, env={"AGM_HOME": str(home)}),
             "alpha",
             semver.Version.parse("1.0.0"),
         )
+    # The file is named relative to the working directory.
+    assert f" {path.relative_to(tmp_path)}" in str(raised.value)
+    assert str(tmp_path) not in str(raised.value)
+
+
+def test_an_invalid_activation_index_is_named_relative_to_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = global_store(home=tmp_path / "agm-home", env={"AGM_HOME": str(tmp_path / "agm-home")})
+    store.index_path.parent.mkdir(parents=True)
+    store.index_path.write_text("not valid = [\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(PackageActivationError) as raised:
+        load_activation_index(store)
+    assert f" {store.index_path.relative_to(tmp_path)}" in str(raised.value)
+    assert f" {tmp_path}" not in str(raised.value)
 
 
 def test_package_provenance_refuses_escaped_store_sidecars(tmp_path: Path) -> None:
