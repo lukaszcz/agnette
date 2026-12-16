@@ -757,6 +757,27 @@ class TestFinalizationAndProvenance:
         )
         assert "inference-var" not in str(error)
 
+    @pytest.mark.parametrize(
+        ("role", "named", "note"),
+        [
+            (ConstraintRole.EXPECTED_RESULT, False, "First constrained by expected result value."),
+            (ConstraintRole.LITERAL_ELEMENT, True, "First constrained by literal element value."),
+            (ConstraintRole.EXPECTED_RESULT, True, "First constrained by expected result 'value'."),
+        ],
+    )
+    def test_a_related_note_quotes_only_a_named_subject(
+        self, role: ConstraintRole, named: bool, note: str
+    ) -> None:
+        engine = InferenceEngine()
+        variable = engine.fresh()
+        first = engine.origin(_span(1), role=role, subject="value", named=named)
+        engine.unify(variable, IntType(), first)
+
+        with pytest.raises(InferenceError) as raised:
+            engine.unify(variable, TextType(), _origin(engine, 2))
+
+        assert raised.value.related == ((note, first.span),)
+
     def test_conflict_related_note_prefers_a_binding_over_an_earlier_structural_merge(
         self,
     ) -> None:

@@ -613,6 +613,7 @@ def _infer_function_component(
                         node.span,
                         role=ConstraintRole.EXPECTED_RESULT,
                         subject=f"return type of function '{node.name}'",
+                        named=False,
                     ),
                 )
             except InferenceError as exc:
@@ -724,6 +725,7 @@ def _close_generic_candidate_edges(
                     edge.span,
                     role=ConstraintRole.EXPECTED_RESULT,
                     subject=f"recursive call to '{callee.name}'",
+                    named=False,
                 ),
             )
         except InferenceError as exc:

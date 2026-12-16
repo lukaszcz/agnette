@@ -2569,7 +2569,10 @@ class _Checker:
                     typ,
                     expected,
                     region.engine.origin(
-                        expr.span, role=ConstraintRole.EXPECTED_RESULT, subject="expression"
+                        expr.span,
+                        role=ConstraintRole.EXPECTED_RESULT,
+                        subject="expression",
+                        named=False,
                     ),
                 )
             self._settle_region(region, final=True)
@@ -3352,11 +3355,13 @@ class _Checker:
         role: ConstraintRole,
         subject: str,
         error_subject: str,
+        named: bool = True,
     ) -> Type:
         """Check ``arg_expr`` against ``slot_type`` and register the right constraint.
 
         A flexible slot or argument type is unified into the active inference region;
-        a fully concrete position falls back to ordinary assignability.
+        a fully concrete position falls back to ordinary assignability. *named* says
+        *subject* is a name rather than a description.
         """
         argument_type = self._check_expr(arg_expr, expected=slot_type)
         if contains_inference_var(slot_type) or contains_inference_var(argument_type):
@@ -3366,7 +3371,7 @@ class _Checker:
                 engine.unify(
                     argument_type,
                     slot_type,
-                    engine.origin(arg_expr.span, role=role, subject=subject),
+                    engine.origin(arg_expr.span, role=role, subject=subject, named=named),
                 )
             except InferenceError as exc:
                 raise _InferenceConstraintError(error_subject, expected, got, original=exc) from exc
@@ -4473,6 +4478,7 @@ class _Checker:
         *,
         subject: str,
         error_subject: str,
+        named: bool = True,
     ) -> None:
         """Constrain every supplied argument against its parameter, in check order.
 
@@ -4491,6 +4497,7 @@ class _Checker:
                 role=ConstraintRole.FUNCTION_ARGUMENT,
                 subject=subject,
                 error_subject=error_subject,
+                named=named,
             )
 
     def _check_bound_call_args(
@@ -4899,6 +4906,7 @@ class _Checker:
             node.args,
             subject="function value",
             error_subject="function value call",
+            named=False,
         )
         self._resolve_operator_values(self._active_region())
         params = tuple(
@@ -4920,6 +4928,7 @@ class _Checker:
                     node.span,
                     role=ConstraintRole.EXPECTED_RESULT,
                     subject="function value",
+                    named=False,
                 ),
             )
         dependencies = self._generic_function_expr_result_dependencies.get(node.callee.node_id, ())
@@ -5042,7 +5051,8 @@ class _Checker:
                         engine.origin(
                             node.body.span,
                             role=ConstraintRole.EXPECTED_RESULT,
-                            subject="lambda return",
+                            subject="the lambda's result",
+                            named=False,
                         ),
                     )
                 except InferenceError as exc:
@@ -8077,7 +8087,9 @@ class _Checker:
             engine.unify(
                 value_type,
                 target_type,
-                engine.origin(span, role=ConstraintRole.VALUE_BOUNDARY, subject="expected type"),
+                engine.origin(
+                    span, role=ConstraintRole.VALUE_BOUNDARY, subject="expected type", named=False
+                ),
             )
         except InferenceError:
             engine.check_requirements(value_type)

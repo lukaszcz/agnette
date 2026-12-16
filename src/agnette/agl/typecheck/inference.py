@@ -76,6 +76,8 @@ class ConstraintOrigin:
     evidence_entries: bool = False
     """The subject's constraint block has an entry mentioning ``type_param`` whose evidence
     source may name, so the diagnostic offers explicit evidence."""
+    named: bool = True
+    """The subject is a name, quoted when cited, rather than a description cited verbatim."""
 
 
 # Constraint origins that touched a variable, mapped to whether each one was
@@ -146,10 +148,20 @@ class InferenceEngine:
         subject: str,
         type_param: str | None = None,
         evidence_entries: bool = False,
+        named: bool = True,
     ) -> ConstraintOrigin:
-        """Create the next stable origin in this inference region."""
+        """Create the next stable origin in this inference region.
+
+        *named* says *subject* is a name; a literal element's subject never is.
+        """
         origin = ConstraintOrigin(
-            span, self._next_origin, role, subject, type_param, evidence_entries
+            span,
+            self._next_origin,
+            role,
+            subject,
+            type_param,
+            evidence_entries,
+            named and role is not ConstraintRole.LITERAL_ELEMENT,
         )
         self._next_origin += 1
         return origin
@@ -605,8 +617,7 @@ class InferenceEngine:
         if earlier:
             bindings = [origin_ for origin_ in earlier if evidence[origin_]]
             first = bindings[0] if bindings else earlier[0]
-            # A caller may hand over a subject it already quoted.
-            subject = first.subject if first.subject.startswith("'") else f"'{first.subject}'"
+            subject = f"'{first.subject}'" if first.named else first.subject
             cause = f"constrained by {first.role.value} {subject}"
             related_message = (
                 f"First {cause}."
