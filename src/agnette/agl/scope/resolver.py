@@ -268,6 +268,7 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.spans import SourceSpan, span_covering
 from agnette.agl.syntax.types import (
+    BUILTIN_TYPE_NAMES,
     SELF_TYPE_PARAM,
     TYPE_PARAMETER_WILDCARD,
     AppliedT,
@@ -1726,8 +1727,10 @@ class _Resolver(ModuleSources):
     def _validate_type_params(
         self, decl: ScopedDeclaration, outer_slots: tuple[str, ...] = ()
     ) -> None:
-        """Raise AglScopeError if *decl* repeats a binding type-parameter name.
+        """Raise AglScopeError if *decl* repeats a type-parameter name or reuses a built-in type's.
 
+        A built-in type name always denotes the built-in in type position, so a
+        parameter spelled like one could never be referenced.
         *outer_slots* are the enclosing trait's, which a member's own must not repeat.
 
         A type declaration (record/enum/exception/alias) can never carry a
@@ -1744,6 +1747,12 @@ class _Resolver(ModuleSources):
         for tp in (*outer_slots, *decl.type_param_slots):
             if tp == TYPE_PARAMETER_WILDCARD:
                 continue
+            if tp in BUILTIN_TYPE_NAMES:
+                raise AglScopeError(
+                    f"'{tp}' is a built-in type name and cannot name a type parameter "
+                    f"of '{display_name(decl)}'.",
+                    span=decl.span,
+                )
             if tp in seen:
                 raise AglScopeError(
                     f"Duplicate type parameter '{tp}' in '{display_name(decl)}'.",

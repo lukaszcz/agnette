@@ -382,6 +382,8 @@ class _TypeBuilder:
                     raise AglTypeError(f"Unknown builtin trait '{trait.name}'.", span=trait.span)
                 self._env.bind_builtin_trait(TraitBinding(trait.node_id, key, kind))
                 continue
+            if not scope_path:
+                self._reject_reserved_name(trait.name, trait.span)
             self._env.register_trait(
                 TraitDef(
                     name=trait.name,
@@ -720,17 +722,26 @@ class _TypeBuilder:
                 f"Unknown builtin type '{name}'.",
                 span=span,
             )
-        if name in RESERVED_BUILTIN_TYPE_NAMES and not is_builtin:
-            raise AglTypeError(
-                f"'{name}' is a built-in type name and cannot be redeclared.",
-                span=span,
-            )
+        if not is_builtin:
+            self._reject_reserved_name(name, span)
         if name in self._declared:
             raise AglTypeError(
                 f"Type '{name}' is already declared.",
                 span=span,
             )
         self._declared[name] = span
+
+    @staticmethod
+    def _reject_reserved_name(name: str, span: SourceSpan) -> None:
+        """Reject a type or trait declared at the module root under a built-in type name.
+
+        *name* carries its scope path, so a scoped declaration never matches.
+        """
+        if name in RESERVED_BUILTIN_TYPE_NAMES:
+            raise AglTypeError(
+                f"'{name}' is a built-in type name and cannot be redeclared.",
+                span=span,
+            )
 
     def _field_zones(self, fields: tuple[Param, ...]) -> tuple[ParamZone, ...]:
         """Each field's own declared ``@arg-*`` zone, in declaration order.

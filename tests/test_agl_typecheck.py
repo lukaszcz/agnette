@@ -2253,6 +2253,52 @@ class TestBuiltinPreludeTypes:
             assert isinstance(name, str)
 
 
+_ROOT_TYPE_NAME_DECLARATIONS = {
+    "record": "record NAME\n  x: int",
+    "generic-record": "record NAME[T]\n  x: T",
+    "enum": "enum NAME\n  | Only",
+    "exception": "exception NAME extends Exception",
+    "alias": "type NAME = text",
+    "generic-alias": "type NAME[K, V] = text",
+    "trait": "trait NAME[A]\n  def describe(self) -> text",
+    "function": "def NAME(x: int) -> int = x",
+    "function-type-parameter": "def same[NAME](x: bool) -> bool = x",
+    "record-type-parameter": "record Box[NAME]\n  x: bool",
+    "trait-type-parameter": "trait Shown[NAME]\n  def describe(x: bool) -> text",
+    "trait-member-type-parameter": "trait Shown[A]\n  def describe[NAME](self) -> text",
+}
+
+
+class TestBuiltinTypeNamesAreReserved:
+    """A built-in type name, container or not, names nothing a module root declares."""
+
+    @pytest.mark.parametrize("name", ["int", "unit", "array", "dict"])
+    @pytest.mark.parametrize(
+        "declaration",
+        _ROOT_TYPE_NAME_DECLARATIONS.values(),
+        ids=_ROOT_TYPE_NAME_DECLARATIONS.keys(),
+    )
+    def test_root_declaration_and_type_parameter_are_rejected(
+        self, declaration: str, name: str
+    ) -> None:
+        error = reject_type(f"{declaration.replace('NAME', name)}\n()")
+
+        assert f"'{name}'" in str(error)
+
+    @pytest.mark.parametrize("name", ["int", "array", "dict"])
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "scope region\n  record NAME\n    x: int\nend region\n\nregion::NAME(1).x",
+            "enum Shape\n  | NAME(x: int)\n  | Other\n\nShape::NAME(1).x",
+            "record Holder\n  x: int\n\ndef Holder::NAME(self) -> int = self.x\n\nHolder(1).NAME()",
+        ],
+        ids=["region-record", "enum-member", "method"],
+    )
+    def test_scoped_declaration_is_accepted(self, source: str, name: str) -> None:
+        resolve_and_check_repl_entry(source.replace("NAME", name))
+
+
 class TestBuiltinOptionShape:
     """``Option`` is the generic prelude template (``OPTION_TYPE_DEF``,
     ``semantics/type_table.py``), seeded separately from the non-generic

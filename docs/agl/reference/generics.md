@@ -43,6 +43,9 @@ type Transform[A, B] = A -> B
 - **Several parameters.** A declaration may have several parameters
   (`def apply[A, B](…)`, `enum Outcome[T, E]`), and each must be a distinct
   name.
+- **Built-in type names.** A type parameter of any declaration cannot be named
+  like a built-in type (`int`, `array`, …), which a type position always reads
+  as the built-in.
 - **`_` in place of a name** is accepted only in a slot a method does not
   declare itself: a receiver slot (see [Generic methods](#generic-methods)) or
   a trait-parameter slot of a [derived method](traits.md#derived-methods).

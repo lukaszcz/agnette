@@ -40,8 +40,9 @@ and `@allow` are the only attributes a trait accepts.
 
 A trait shares its type namespace with records, enums, exceptions, and type
 aliases, so it is declared, exported, imported (`import … hiding`, `use`),
-renamed, and qualified like them, and a name declared twice in one scope is an
-error.
+renamed, and qualified like them, a name declared twice in one scope is an
+error, and a trait at the module root cannot take a [reserved type
+name](types.md#declaration-validity).
 
 A trait opens a same-named scope that holds its members and the declarations
 written at its path: `def Show::describe(x: int) -> text` declares an ordinary

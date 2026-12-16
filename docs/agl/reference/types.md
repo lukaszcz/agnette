@@ -986,9 +986,10 @@ filesystem location, so `Box[path]` and `Box[text]` are one type.
 The following are static errors:
 
 1. A type declared at a path where the module already declares a type. At the
-   module root, also a type named like a built-in scalar type (`text`, `int`,
-   …), a built-in exception ([Exceptions](exceptions.md)), or a library type
-   the host produces, such as `ExecResult` or `Agent` — except as a
+   module root, also a type or [trait](traits.md) named like a built-in type
+   (`text`, `int`, `array`, …), a built-in exception
+   ([Exceptions](exceptions.md)), or a library type the host produces, such
+   as `ExecResult` or `Agent` — except as a
    [builtin declaration](#builtin-type-declarations).
 2. Duplicate record fields, duplicate enum member declarations or terminal
    names, or duplicate fields within one inline member.

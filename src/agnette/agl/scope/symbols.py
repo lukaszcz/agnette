@@ -68,7 +68,7 @@ from agnette.agl.syntax.nodes import (
     static_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.syntax.types import NULLARY_BUILTIN_TYPE_NAMES, AppliedT, NameT, TypeExpr
+from agnette.agl.syntax.types import BUILTIN_TYPE_NAMES, AppliedT, NameT, TypeExpr
 from agnette.agl.zones import ParamZone
 
 ScopePath = tuple[str, ...]
@@ -238,10 +238,11 @@ class BuiltinStaticKind(enum.Enum):
     SESSION_DEFAULT = "SESSION_DEFAULT"
 
 
-# The single source of truth for the built-in type names a user declaration or bare
-# function name may not take: the nullary built-in types, built-in exceptions and prelude types.
+# The single source of truth for the built-in type names a root type declaration or a
+# function that is not a method may not take: the built-in types, built-in exceptions and
+# prelude types.
 RESERVED_BUILTIN_TYPE_NAMES: frozenset[str] = (
-    NULLARY_BUILTIN_TYPE_NAMES | BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES
+    BUILTIN_TYPE_NAMES | BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES
 )
 
 # The single source of truth for the built-in call names and their kinds.
