@@ -29,6 +29,15 @@ def normalize_option_text(value: object) -> str | None:
     return None
 
 
+class InvalidTimeoutError(ValueError):
+    """Text that is no timeout; ``problem`` says why, for a caller naming the subject itself."""
+
+    def __init__(self, value: str, problem: str) -> None:
+        super().__init__(f"invalid timeout {value!r}: {problem}")
+        self.value = value
+        self.problem = problem
+
+
 def parse_timeout(value: str) -> float:
     """Parse a human-readable timeout string into seconds.
 
@@ -44,9 +53,9 @@ def parse_timeout(value: str) -> float:
     """
     match = re.fullmatch(r"(\d+(?:\.\d+)?)(s|m|h)?", value.strip())
     if match is None:
-        raise ValueError(
-            f"invalid timeout {value!r}: expected a number of seconds, "
-            "or a number with unit s, m or h, such as 30, 10m or 2h"
+        raise InvalidTimeoutError(
+            value,
+            "expected a number of seconds, or a number with unit s, m or h, such as 30, 10m or 2h",
         )
     amount = float(match.group(1))
     unit: str = match.group(2) or ""
@@ -62,5 +71,5 @@ def parse_positive_timeout(value: str) -> float:
     seconds = parse_timeout(value)
     if not 0 < seconds <= TIMEOUT_MAX:
         problem = "expected a positive duration" if seconds <= 0 else "duration is too long"
-        raise ValueError(f"invalid timeout {value!r}: {problem}")
+        raise InvalidTimeoutError(value, problem)
     return seconds

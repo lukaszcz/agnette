@@ -22,6 +22,7 @@ from agnette.agl.runtime.engine_config import (
     split_engine_values,
     timeout_seconds,
     timeout_value,
+    validate_engine_value,
 )
 from agnette.agl.runtime.option import none_value, some_value
 from agnette.agl.runtime.param_resolution import resolve_host_params
@@ -126,6 +127,19 @@ class TestFailures:
         assert settings == EngineSettings({}, {})
         assert len(usage) == 1
         assert len(configured) == 1
+
+
+class TestValidateEngineValue:
+    @pytest.mark.parametrize("text", ["forever", "0s"])
+    def test_an_invalid_timeout_is_rejected_by_its_reason_alone(self, text: str) -> None:
+        """The caller names the setting, so the reason does not."""
+        value = some_value(TextValue(text), nominals=NO_BUILTIN_DECLARATIONS)
+
+        with pytest.raises(ValueError) as raised:
+            validate_engine_value("timeout", value)
+
+        assert "timeout" not in str(raised.value)
+        assert repr(text) in str(raised.value)
 
 
 class TestTimeoutSeconds:

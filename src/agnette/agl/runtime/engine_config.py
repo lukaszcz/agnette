@@ -458,6 +458,11 @@ def validate_engine_value(
         if text is not None and not text.strip():
             raise ValueError("must not be blank")
         if name == "timeout":
-            timeout_seconds(value, nominals=nominals)
+            from agnette.core.parse import InvalidTimeoutError
+
+            try:
+                timeout_seconds(value, nominals=nominals)
+            except InvalidTimeoutError as exc:
+                raise ValueError(f"{exc.problem}, got {exc.value!r}") from exc
     if name in NON_NEGATIVE_ENGINE_KEYS and isinstance(value, IntValue) and value.value < 0:
         raise EngineRangeError(f"must not be negative, got {value.value}")
