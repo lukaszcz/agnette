@@ -2946,6 +2946,45 @@ class TestRunErrorToMessage:
         msg = err.to_message()
         assert "at line 2" in msg
 
+    def test_an_empty_message_leaves_no_dangling_separator(self) -> None:
+        from agnette.agl.pipeline import RunError
+
+        msg = RunError(type_name="AppError", fields={"message": ""}, line=2).to_message()
+        assert ": at" not in msg
+        assert msg.endswith(" at line 2")
+
+    def test_a_user_exceptions_fields_are_shown(self) -> None:
+        from agnette.agl.pipeline import RunError
+
+        msg = RunError(
+            type_name="AppError",
+            fields={"message": "failed", "code": 3, "detail": "multi\nline"},
+            line=2,
+        ).to_message()
+        assert msg.count("\n") == 0
+        assert "code = 3" in msg
+        assert 'detail = "multi\\nline"' in msg
+
+    def test_a_standard_exceptions_fields_are_left_to_its_message(self) -> None:
+        from agnette.agl.pipeline import RunError
+
+        msg = RunError(
+            type_name="IndexError",
+            fields={"message": "index 5 out of range", "index": 5, "length": 2},
+            standard=True,
+        ).to_message()
+        assert "index = 5" not in msg
+
+    def test_a_standard_exception_without_a_message_shows_its_fields(self) -> None:
+        from agnette.agl.pipeline import RunError
+
+        msg = RunError(
+            type_name="IndexError",
+            fields={"message": "", "index": 5, "length": 2},
+            standard=True,
+        ).to_message()
+        assert "index = 5" in msg
+
 
 class TestHostEnvironmentCache:
     """PipelineDriver.host_environment() caches and is invalidated on registration."""

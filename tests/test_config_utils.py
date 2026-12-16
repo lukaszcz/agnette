@@ -10,7 +10,7 @@ from agnette.agl.runtime.arguments import option_none_raw
 from agnette.config import general
 from agnette.config.general import (
     ConfigFileError,
-    _optional_bool,
+    ConfigKeyError,
     load_merged_config,
     load_run_config,
     save_repl_setting,
@@ -207,27 +207,6 @@ def test_sandbox_settings_candidates_fall_back_to_alias_command(tmp_path: Path) 
     ]
 
 
-class TestOptionalBool:
-    def test_returns_bool_value(self) -> None:
-        assert _optional_bool({"flag": True}, "flag") is True
-        assert _optional_bool({"flag": False}, "flag") is False
-
-    def test_defaults_to_false(self) -> None:
-        assert _optional_bool({}, "flag") is False
-
-    def test_defaults_to_false_for_malformed_value(self) -> None:
-        assert _optional_bool({"flag": "yes"}, "flag") is False
-
-    def test_custom_default_true(self) -> None:
-        assert _optional_bool({}, "flag", default=True) is True
-
-    def test_custom_default_false(self) -> None:
-        assert _optional_bool({}, "flag", default=False) is False
-
-    def test_custom_default_ignored_when_value_is_bool(self) -> None:
-        assert _optional_bool({"flag": False}, "flag", default=True) is False
-
-
 def _exec_values(home: Path, cwd: Path) -> dict[str, object]:
     """Resolve the ``[exec]`` engine settings of the config under *home* by name."""
     from agnette.agl.runtime.arguments import OptionSome
@@ -380,3 +359,30 @@ class TestConfigFileErrors:
 
         with pytest.raises(ConfigFileError, match="cannot write config file"):
             save_repl_setting("theme", "dark", home=home)
+
+
+@pytest.mark.parametrize(
+    ("toml", "key"),
+    [
+        ("[run]\nmemory = 4096\n", ("run", "memory")),
+        ("[run]\nswap = true\n", ("run", "swap")),
+        ('[run]\npty = "yes"\n', ("run", "pty")),
+        ("[run.echo]\nalias = 1\n", ("run", "echo", "alias")),
+        ('[run.echo]\npty = "no"\n', ("run", "echo", "pty")),
+    ],
+)
+def test_load_run_config_rejects_a_wrong_typed_value_naming_its_file(
+    tmp_path: Path, toml: str, key: tuple[str, ...]
+) -> None:
+    home = tmp_path / "home"
+    (home / ".agm").mkdir(parents=True)
+    (home / ".agm" / "config.toml").write_text('[run]\nmemory = "1G"\n')
+    work = tmp_path / "work"
+    (work / ".agm").mkdir(parents=True)
+    (work / ".agm" / "config.toml").write_text(toml)
+
+    with pytest.raises(ConfigKeyError) as raised:
+        load_run_config(home=home, proj_dir=None, cwd=work)
+
+    assert raised.value.key == key
+    assert raised.value.file == work / ".agm" / "config.toml"

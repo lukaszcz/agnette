@@ -2115,7 +2115,8 @@ class IrInterpreter:
         here is cheap and can never fail — reusing
         :func:`~agnette.agl.runtime.agents.decode_agent_value` keeps this in sync
         with the variant shapes dispatch itself relies on, rather than
-        duplicating them.
+        duplicating them. Host decoding rejects such a value first, naming its
+        origin (``engine_config.decode_engine_raw``); this covers any other seed.
         """
         from agnette.agl.runtime.agents import decode_agent_value
 

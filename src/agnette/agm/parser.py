@@ -19,8 +19,8 @@ class _Writeable(Protocol):
 
 # Option rows shared by the AgL commands' help pages.
 _MODULE_PATH_ROW = (
-    "  -I, --module-path DIR  Add a module search root (repeatable; relative to the\n"
-    "                         working directory).\n"
+    "  -I, --module-path DIR  Add a module search root: an existing directory\n"
+    "                         (repeatable; relative to the working directory).\n"
 )
 _NO_STDLIB_ROW = "  --no-stdlib            Disable the automatic `import std/prelude::*`.\n"
 _WARNING_ROW = (

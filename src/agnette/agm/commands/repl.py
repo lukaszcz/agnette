@@ -45,7 +45,7 @@ from agnette.agl.runtime.host_settings import HostSettingsPolicy
 from agnette.agl.runtime.types import HostParamInfo
 from agnette.agl.type_schema import engine_setting_decoders
 from agnette.agl.warning_policy import WarningPolicy
-from agnette.agm.cli_support.agl_errors import fail_with_diagnostics
+from agnette.agm.cli_support.agl_errors import exit_for_config_key_error, fail_with_diagnostics
 from agnette.agm.cli_support.args import ReplArgs
 from agnette.agm.cli_support.engine_seeds import (
     engine_seed_values,
@@ -56,12 +56,15 @@ from agnette.agm.cli_support.engine_seeds import (
     resolve_timeout,
     trace_decision,
 )
+from agnette.agm.cli_support.exec_roots import print_warnings
 from agnette.agm.cli_support.program_options import CommandUsageError
 from agnette.agm.parser import exit_with_usage_error
 from agnette.config.claims import QualifiedConfigLookupError
 from agnette.config.context import current_config_context
 from agnette.config.engine_keys import DECLARATION_VALUED_ENGINE_KEYS, ENGINE_KEY_NAMES
 from agnette.config.general import (
+    ConfigFileError,
+    ConfigKeyError,
     GeneralConfig,
     exec_options_from_merged,
     load_general_config,
@@ -143,13 +146,18 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
     ctx = current_config_context()
     try:
         general_config = load_general_config(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
-        merged_config = general_config.merged
-        options = exec_options_from_merged(merged_config)
-    except ValueError as exc:
+    except ConfigFileError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
-    resolve_agent_spec = host_agent_spec_resolver(merged_config)
-    repl_config = load_repl_config(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
+    try:
+        options = exec_options_from_merged(general_config.merged)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(general_config.locate(exc))
+    resolve_agent_spec = host_agent_spec_resolver(general_config)
+    try:
+        repl_config = load_repl_config(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(exc)
 
     # Resolve max call depth: CLI > [exec] config (config pragmas are not applied
     # in the REPL).  ``None`` lets the session apply the canonical default.
@@ -199,7 +207,11 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
         resolve_trace_path=LiveTracePathResolver(command_name="repl", auto_path=trace_path),
     )
 
-    mod_roots_cfg = load_module_roots(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
+    try:
+        mod_roots_cfg = load_module_roots(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(exc)
+    print_warnings(mod_roots_cfg.warnings)
     try:
         stdlib = select_stdlib_root(home=ctx.home, anchor=ctx.cwd)
     except StdlibResolutionError as exc:
@@ -261,7 +273,7 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
             session.seed_engine_settings(
                 declaration_valued.values,
                 resolve_agent_sandbox=host_agent_sandbox_resolver(
-                    merged_config, declaration_valued, decoders
+                    general_config, declaration_valued, decoders
                 ),
             )
 

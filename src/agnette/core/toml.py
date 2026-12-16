@@ -28,7 +28,11 @@ _TOML_SURROGATE_ESCAPE = re.compile(r"\\U0000[dD][89a-fA-F]")
 
 
 def _toml_linecol(text: str, index: int) -> tuple[int, int]:
-    """Return the 1-based (line, col) of *index* in *text*, tomlkit's own convention."""
+    """Locate the escape whose backslash is at *index* in *text* as tomlkit does.
+
+    That is the 1-based line and the 0-based column of the escape letter after the
+    backslash, which equals the backslash's 1-based column.
+    """
     line = text.count("\n", 0, index) + 1
     col = index - text.rfind("\n", 0, index)
     return line, col
@@ -116,8 +120,8 @@ class TomlFileError(ValueError, TOMLKitError):
 _PARSE_ERROR_LOCATION = re.compile(r"\.? at line \d+ col \d+$")
 
 
-def toml_file_error(path: Path, error: TOMLKitError) -> TomlFileError:
-    """*error* as a failure to parse *path*.
+def toml_error_detail(error: TOMLKitError) -> str:
+    """Describe a TOML parse *error*.
 
     A syntax error is located by 1-based line and column (tomlkit counts columns from 0),
     and tomlkit's end-of-input sentinel is spelled as what it means.
@@ -126,7 +130,12 @@ def toml_file_error(path: Path, error: TOMLKitError) -> TomlFileError:
     if isinstance(error, ParseError):
         detail = _PARSE_ERROR_LOCATION.sub("", detail)
         detail = f"{detail} at line {error.line}, column {error.col + 1}"
-    return TomlFileError(path, detail[:1].lower() + detail[1:])
+    return detail[:1].lower() + detail[1:]
+
+
+def toml_file_error(path: Path, error: TOMLKitError) -> TomlFileError:
+    """*error* as a failure to parse *path* (:func:`toml_error_detail`)."""
+    return TomlFileError(path, toml_error_detail(error))
 
 
 def load_toml_doc(path: Path) -> TOMLDocument:

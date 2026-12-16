@@ -61,7 +61,7 @@ from typing import TYPE_CHECKING, NoReturn, assert_never
 
 from agnette.agent.session.service import create_agl_session_host
 from agnette.agl import ArgumentPreflightFailure, PipelineDriver
-from agnette.agl.diagnostics import format_diagnostic
+from agnette.agl.diagnostics import diagnostic_from_span, format_diagnostic
 from agnette.agl.ir.static_keys import HostParamKey
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.runtime.agents import value_driven_agent_factory
@@ -69,7 +69,11 @@ from agnette.agl.runtime.host_settings import HostSettingsPolicy
 from agnette.agl.runtime.types import ProgramDeclInfo
 from agnette.agl.syntax.nodes import FuncDef, scope_names, static_items
 from agnette.agl.warning_policy import WarningPolicy
-from agnette.agm.cli_support.agl_errors import exit_for_agl_exception, fail_with_diagnostics
+from agnette.agm.cli_support.agl_errors import (
+    exit_for_agl_exception,
+    exit_for_config_key_error,
+    fail_with_diagnostics,
+)
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.cli_support.engine_seeds import (
     engine_seed_values,
@@ -108,6 +112,7 @@ from agnette.agm.cli_support.program_options import (
 from agnette.config.claims import QualifiedConfigLookupError
 from agnette.config.context import ConfigContext, current_config_context
 from agnette.config.general import (
+    ConfigKeyError,
     PathAnchor,
     exec_options_from_merged,
     load_general_config,
@@ -173,6 +178,7 @@ def _bind_host_inputs(
     package_config: TomlDict | None = None,
     manifest_anchor: PathAnchor | None = None,
     inherit_scope: InheritScope | None = None,
+    source_name: str | None,
 ) -> tuple[tuple[object, ...], ParamValueTiers]:
     """Bind one selected program's CLI, environment, and config host inputs.
 
@@ -180,7 +186,8 @@ def _bind_host_inputs(
     included; *declared_params* and *declared_programs* additionally hold the
     module and function parameters and the other programs its closure merely
     declares, which only exempt their config keys from the undeclared-key warnings
-    (a program's: the keys of its own table).
+    (a program's: the keys of its own table). *source_name* names an unlabeled
+    entry source in a located diagnostic.
 
     This is the only execution-host path that combines the signature and
     host-parameter surfaces.  Registered commands reach it through
@@ -200,7 +207,10 @@ def _bind_host_inputs(
         raise SystemExit(1)
     command_result = build_program_command(program, reserved_flags, params)
     if not isinstance(command_result, ProgramCommand):
-        print(f"error: {_program_option_error_message(command_result)}", file=sys.stderr)
+        diagnostic = diagnostic_from_span(
+            _program_option_error_message(command_result), command_result.span
+        )
+        print(format_diagnostic(diagnostic, source_name=source_name), file=sys.stderr)
         raise SystemExit(1)
     program_command = command_result
     try:
@@ -231,7 +241,10 @@ def _bind_host_inputs(
             positional=frozenset(
                 program.param_key(name) for name in parsed_tail.positionally_filled
             ),
-            flags=parsed_tail.flags,
+            flags={
+                **parsed_tail.flags,
+                **{program.param_key(n): flag for n, flag in parsed_tail.argument_flags.items()},
+            },
         )
     except QualifiedConfigLookupError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -337,11 +350,11 @@ def _program_option_error_message(error: ProgramOptionError) -> str:
     match error:
         case ReservedFlagError(parameter=parameter, flag=flag):
             return (
-                f"program parameter {parameter!r} cannot take the option {flag!r}: "
-                "the command reserves it"
+                f"Program parameter {parameter!r} cannot take the option {flag!r}: "
+                "the command reserves it."
             )
         case DuplicateOptionFlagError(first_parameter=first, second_parameter=second, flag=flag):
-            return f"program parameters {first!r} and {second!r} both take the option {flag!r}"
+            return f"Program parameters {first!r} and {second!r} both take the option {flag!r}."
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 
@@ -526,10 +539,9 @@ def run(
     # are resolved with every other host parameter once the program is selected.
     try:
         options = exec_options_from_merged(merged_config)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
-    resolve_agent_spec = host_agent_spec_resolver(merged_config)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(config_view.locate(exc))
+    resolve_agent_spec = host_agent_spec_resolver(config_view)
 
     # Resolve max call depth: CLI > config.  ``None`` (nothing set at
     # any layer) lets the driver apply its canonical default.
@@ -618,6 +630,7 @@ def run(
             else None
         ),
         inherit_scope=InheritScope(partial(_inherit_registry, packages, ctx), ctx.cwd),
+        source_name=diagnostic_source_name,
     )
     # Program arguments are validated against the lowered program, so this
     # preflight lowers the graph.  It must report a failure (exit 1) BEFORE
@@ -676,7 +689,7 @@ def run(
         get_sandbox_context=get_sandbox_context,
         resolve_agent_spec=resolve_agent_spec,
         resolve_agent_sandbox=host_agent_sandbox_resolver(
-            merged_config,
+            config_view,
             argument_preflight.engine,
             argument_preflight.engine_decoders,
             from_manifest=param_tiers.from_manifest,

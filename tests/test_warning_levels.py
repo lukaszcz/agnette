@@ -23,7 +23,11 @@ from agnette.agm.cli_support.warning_levels import (
     resolve_warning_policy,
 )
 from agnette.config.context import ConfigContext
-from agnette.config.general import load_merged_config, warning_levels_from_merged
+from agnette.config.general import (
+    ConfigKeyError,
+    load_merged_config,
+    warning_levels_from_merged,
+)
 
 _NAME = "tab-indentation"
 _OTHER = "noop-parse-retries"
@@ -110,9 +114,10 @@ class TestConfigReading:
         "table",
         [{"no-such-warning": "deny"}, {_NAME: "loud"}, {_NAME: 1}, {_NAME: True}, "deny"],
     )
-    def test_invalid_tables_are_errors(self, table: object) -> None:
-        with pytest.raises(ValueError, match="warnings"):
+    def test_invalid_tables_are_errors_naming_the_key(self, table: object) -> None:
+        with pytest.raises(ConfigKeyError) as raised:
             warning_levels_from_merged({"warnings": table})
+        assert raised.value.key[0] == "warnings"
 
     def test_layers_merge_by_key_with_the_more_specific_layer_winning(self, tmp_path: Path) -> None:
         context = _context(
@@ -182,6 +187,27 @@ class TestHostPolicies:
 
         assert raised.value.code == 1
         assert "bogus" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("toml", "key"),
+        [
+            ('[warnings]\nbogus = "deny"\n', "warnings.bogus"),
+            (f'[warnings]\n{_NAME} = "loud"\n', f"warnings.{_NAME}"),
+            ('warnings = "deny"\n', "warnings"),
+        ],
+    )
+    def test_an_invalid_configuration_names_its_key_and_the_file_setting_it(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], toml: str, key: str
+    ) -> None:
+        context = _context(tmp_path, home_toml=f'[warnings]\n{_OTHER} = "deny"\n', cwd_toml=toml)
+
+        with pytest.raises(SystemExit):
+            command_warning_policy(["exec"], context=context)
+
+        err = capsys.readouterr().err
+        assert key in err
+        assert str(context.cwd / ".agm" / "config.toml") in err
+        assert str(context.home) not in err
 
     def test_a_malformed_config_file_is_a_host_error_not_a_crash(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

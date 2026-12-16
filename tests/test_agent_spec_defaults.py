@@ -292,7 +292,7 @@ def test_the_sandbox_settings_are_listed_by_key() -> None:
     config = AgentConfig.from_merged({"agent": _SANDBOX_TABLE})
 
     assert config.sandbox_settings() == {
-        "agent.claude.sandbox": "Native",
-        "agent.claude.opus.sandbox": "Disabled",
-        "agent.pi.anthropic.sandbox": 'Sandbox(memory = Some("8G"))',
+        ("agent", "claude", "sandbox"): "Native",
+        ("agent", "claude", "opus", "sandbox"): "Disabled",
+        ("agent", "pi", "anthropic", "sandbox"): 'Sandbox(memory = Some("8G"))',
     }

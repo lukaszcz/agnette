@@ -146,6 +146,12 @@ def _canonicalize(path: Path) -> Path:
     return expanded.resolve()
 
 
+def root_path(raw: str, base: Path) -> Path:
+    """Return the configured or ``-I`` root *raw*, user-expanded and anchored at *base*."""
+    path = Path(os.path.expanduser(raw))
+    return path if path.is_absolute() else base / path
+
+
 def assemble_roots(
     *,
     invocation_root: Path | None,
@@ -195,15 +201,15 @@ def assemble_roots(
         library) rather than live source; see :meth:`RootSet.is_installed`.
 
     Loose roots are user-expanded, made absolute, and canonicalized before
-    de-duplication.  Non-existent roots and packages are dropped silently
-    (resolution errors are reported later by the resolver, which lists the
-    searched set).
+    de-duplication.  Roots that are no directory and packages that do not exist
+    are dropped silently (hosts report a missing configured or CLI root; resolution
+    errors are reported later by the resolver, which lists the searched set).
     """
     canonical_roots: set[Path] = set()
 
     def _add(path: Path) -> None:
         canonical_path = _canonicalize(path)
-        if canonical_path.exists():
+        if canonical_path.is_dir():
             canonical_roots.add(canonical_path)
 
     # 1. Invocation root
@@ -220,19 +226,11 @@ def assemble_roots(
 
     # 3. Configured roots — relative paths resolve against their origin dir
     for raw, origin_dir in configured:
-        raw_path = Path(os.path.expanduser(raw))
-        if raw_path.is_absolute():
-            _add(raw_path)
-        else:
-            _add(origin_dir / raw_path)
+        _add(root_path(raw, origin_dir))
 
     # 4. CLI roots — relative paths resolve against cwd
     for raw in cli:
-        raw_path = Path(os.path.expanduser(raw))
-        if raw_path.is_absolute():
-            _add(raw_path)
-        else:
-            _add(cwd / raw_path)
+        _add(root_path(raw, cwd))
 
     # 5. Standard-library root. Keep its distinct identity so package
     # visibility can admit host-provided modules without admitting loose roots.

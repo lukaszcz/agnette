@@ -6,7 +6,8 @@ import sys
 from typing import TYPE_CHECKING, NoReturn
 
 from agnette.agm.cli_support.program_options import CommandUsageError
-from agnette.config.general import ConfigFileError
+from agnette.config.claims import config_key_error_message
+from agnette.config.general import ConfigFileError, ConfigKeyError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -39,6 +40,12 @@ def exit_for_agl_exception(error: BaseException) -> None:
 
     print(message, file=sys.stderr)
     raise SystemExit(exit_code) from None
+
+
+def exit_for_config_key_error(error: ConfigKeyError) -> NoReturn:
+    """Report *error*, an invalid config key, naming its file once located; exit 1."""
+    print(f"error: {config_key_error_message(error)}", file=sys.stderr)
+    raise SystemExit(1) from error
 
 
 def fail_with_diagnostics(

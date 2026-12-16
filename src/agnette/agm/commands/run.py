@@ -8,9 +8,10 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
+from agnette.agm.cli_support.agl_errors import exit_for_config_key_error
 from agnette.agm.cli_support.args import RunArgs
 from agnette.config.context import current_config_context
-from agnette.config.general import load_run_config
+from agnette.config.general import ConfigKeyError, load_run_config
 from agnette.core import dry_run
 from agnette.core.env import clone_env
 from agnette.core.path import display_path
@@ -113,7 +114,10 @@ def run(args: RunArgs) -> None:
         print("error: command is required", file=sys.stderr)
         raise SystemExit(1)
 
-    run_config = load_run_config(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
+    try:
+        run_config = load_run_config(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(exc)
     command_name = profile_name(run_command[0])
     command_alias = run_config.alias_for(command_name)
 

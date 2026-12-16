@@ -101,6 +101,17 @@ class TestSourceEnvFiles:
         assert lines[0] == "from-the-script"
         assert lines[-1].startswith("error: cannot source")
 
+    def test_a_failing_files_output_is_a_diagnostic_on_stderr(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        env_file = tmp_path / "env.sh"
+        env_file.write_text("echo printed-out\nfalse\n", encoding="utf-8")
+        with pytest.raises(SystemExit):
+            source_env_files([env_file], env={})
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.splitlines()[0] == "printed-out"
+
     def test_an_absent_bash_is_reported(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

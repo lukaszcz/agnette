@@ -7,14 +7,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agnette.agl.modules.roots import RootSet, assemble_roots
+from agnette.agl.modules.roots import RootSet, assemble_roots, root_path
+from agnette.config.claims import config_key_error_message
 from agnette.config.context import current_config_context
+from agnette.config.general import ConfigKeyError
 from agnette.config.module_roots import (
     StdlibResolutionError,
     load_module_roots,
     resolve_lib_root,
     select_stdlib_root,
 )
+from agnette.core.path import display_path
 from agnette.packages.activation import select_package_roots
 from agnette.packages.development import discover_development_packages
 from agnette.packages.manifest import ManifestError, load_manifest
@@ -37,10 +40,25 @@ class ExecRoots:
     checkout or an installed store tree. The selected standard library joins
     that selection only when it owns the entry file, so every invocation that
     is not compiling a standard-library module sees the same packages it would
-    have seen without the standard library's own mount.
+    have seen without the standard library's own mount. ``warnings`` report
+    configured roots naming no directory.
     """
 
     roots: RootSet
+    warnings: tuple[str, ...] = ()
+
+
+class ModulePathError(ValueError):
+    """A ``-I`` root that is no directory."""
+
+
+def _check_module_paths(module_paths: list[str], cwd: Path) -> None:
+    """Raise :class:`ModulePathError` for the first of *module_paths* naming no directory."""
+    for raw in module_paths:
+        path = root_path(raw, cwd)
+        if not path.is_dir():
+            problem = "is not a directory" if path.exists() else "does not exist"
+            raise ModulePathError(f"module search root {display_path(path)} from -I {problem}")
 
 
 def effective_exec_roots(
@@ -55,8 +73,10 @@ def effective_exec_roots(
 
     Development packages reachable from *entry_path* (or *cwd*) are discovered
     here and mounted alongside the selected store packages, so a caller supplies
-    only the invocation's own paths.
+    only the invocation's own paths. A *module_paths* entry naming no directory
+    raises :class:`ModulePathError`; a wrong-typed ``[modules]`` value, ``ConfigKeyError``.
     """
+    _check_module_paths(module_paths, cwd)
     anchor = entry_path if entry_path is not None else cwd
     stores = context_layers(home=home, proj_dir=proj_dir)
     development_packages = discover_development_packages(stores, anchor)
@@ -89,7 +109,7 @@ def effective_exec_roots(
         cwd=cwd,
         package_roots=mounted_packages,
     )
-    return ExecRoots(roots=roots)
+    return ExecRoots(roots=roots, warnings=module_config.warnings)
 
 
 def _mounted_stdlib_package(
@@ -136,23 +156,34 @@ def effective_exec_roots_or_none(
 ) -> ExecRoots | None:
     """Build the effective module roots, reporting an invalid configuration.
 
-    Same parameters as :func:`effective_exec_roots`. Catches
-    ``StdlibResolutionError``/``ValueError`` (a config file, package, or
-    standard-library failure, each naming its own cause), prints it as one
-    ``error: {exc}`` line to stderr, and returns ``None`` instead of raising — so
-    every caller of this helper reports the same message the same way.
+    Same parameters as :func:`effective_exec_roots`. Prints each configured-root
+    warning. Catches ``StdlibResolutionError``/``ValueError`` (a config file, key,
+    ``-I`` root, package, or standard-library failure, each naming its own cause),
+    prints it as one ``error:`` line to stderr, and returns ``None`` instead of
+    raising — so every caller of this helper reports the same message the same way.
     """
     try:
-        return effective_exec_roots(
+        exec_roots = effective_exec_roots(
             entry_path=entry_path,
             module_paths=module_paths,
             cwd=cwd,
             home=home,
             proj_dir=proj_dir,
         )
+    except ConfigKeyError as exc:
+        print(f"error: {config_key_error_message(exc)}", file=sys.stderr)
     except (StdlibResolutionError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+    else:
+        print_warnings(exec_roots.warnings)
+        return exec_roots
     return None
+
+
+def print_warnings(warnings: tuple[str, ...]) -> None:
+    """Report each configured-root warning on stderr."""
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
 
 
 def prepare_entry_file(

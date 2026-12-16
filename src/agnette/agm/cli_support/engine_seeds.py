@@ -14,8 +14,7 @@ dispatch-time agent defaults both hosts apply from ``[agent]``.
 
 from __future__ import annotations
 
-import sys
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING
 
 from agnette.agent.spec_defaults import (
     AgentConfig,
@@ -35,12 +34,14 @@ from agnette.agl.runtime.engine_config import (
 )
 from agnette.agl.runtime.option import option_text
 from agnette.agl.semantics.values import BoolValue, RecordValue
+from agnette.agm.cli_support.agl_errors import exit_for_config_key_error
 from agnette.agm.cli_support.program_options import engine_command
 from agnette.config.engine_keys import (
     ENGINE_REGISTERS,
     engine_keys_for_register,
     trace_write_implies_enabled,
 )
+from agnette.config.general import ConfigKeyError, GeneralConfig
 from agnette.core.log import TraceDecision
 
 if TYPE_CHECKING:
@@ -49,7 +50,6 @@ if TYPE_CHECKING:
 
     from agnette.agl.ir.contracts import ParamDecoder
     from agnette.agl.semantics.values import Value
-    from agnette.core.toml import TomlDict
 
 __all__ = [
     "engine_seed_values",
@@ -115,16 +115,16 @@ def resolve_strict_json(engine_seeds: "Mapping[str, Value]") -> bool:
     return _is_true(engine_seeds.get("strict-json"))
 
 
-def host_agent_spec_resolver(merged_config: "TomlDict") -> AgentSpecResolver:
+def host_agent_spec_resolver(config: GeneralConfig) -> AgentSpecResolver:
     """Build the ``[agent]`` dispatch defaults; exit 1 naming the key when it is invalid."""
     try:
-        return configured_defaults_resolver(merged_config)
-    except ValueError as exc:
-        _invalid_agent_configuration(exc)
+        return configured_defaults_resolver(config.merged)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(config.locate(exc))
 
 
 def host_agent_sandbox_resolver(
-    merged_config: "TomlDict",
+    config: GeneralConfig,
     settings: EngineSettings,
     decoders: "Mapping[str, ParamDecoder]",
     *,
@@ -137,9 +137,9 @@ def host_agent_sandbox_resolver(
     validated regardless; exit 1 naming the key when one is invalid.
     """
     try:
-        resolver = agent_sandbox_resolver(AgentConfig.from_merged(merged_config), decoders)
-    except ValueError as exc:
-        _invalid_agent_configuration(exc)
+        resolver = agent_sandbox_resolver(AgentConfig.from_merged(config.merged), decoders)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(config.locate(exc))
     rank = settings.ranks.get("sandbox")
     if rank is None or (
         rank is ParamTier.DECLARED
@@ -147,11 +147,6 @@ def host_agent_sandbox_resolver(
     ):
         return resolver
     return None
-
-
-def _invalid_agent_configuration(error: ValueError) -> NoReturn:
-    print(f"error: invalid agent configuration: {error}", file=sys.stderr)
-    raise SystemExit(1) from error
 
 
 def _trace_file_text(values: "Mapping[str, Value]") -> str | None:

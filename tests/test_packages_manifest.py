@@ -94,6 +94,18 @@ charlie = { version = "3", url = "https://example.test/charlie.agmpkg", hash = "
         with pytest.raises(ManifestError):
             load_manifest(path)
 
+    def test_a_syntax_error_is_located_by_1_based_column(self, tmp_path: Path) -> None:
+        text = '[package]\nname = = "x"\n'
+        path = _write_manifest(tmp_path, text)
+
+        with pytest.raises(ManifestError) as from_file:
+            load_manifest(path)
+        with pytest.raises(ManifestError) as from_text:
+            load_manifest_text(text)
+
+        for raised in (from_file, from_text):
+            assert "line 2, column 8" in str(raised.value)
+
     @pytest.mark.parametrize("name", sorted(KEYWORDS))
     def test_rejects_reserved_keyword_package_names(self, tmp_path: Path, name: str) -> None:
         path = _write_manifest(tmp_path, f'[package]\nname = "{name}"\nversion = "1.2.3"\n')

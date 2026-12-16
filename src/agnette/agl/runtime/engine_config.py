@@ -56,16 +56,17 @@ def agent_sandbox_resolver(
 ) -> AgentSandboxResolver:
     """Decode *config*'s ``sandbox`` settings through the ``sandbox`` decoder into their resolver.
 
-    Raises ``ValueError`` naming the first invalid key.
+    Raises :class:`~agnette.config.general.ConfigKeyError` for the first invalid key.
     """
     from agnette.agent.spec_defaults import configured_sandbox
+    from agnette.config.general import ConfigKeyError
 
     decoded: dict[str, Value] = {}
     for key, text in config.sandbox_settings().items():
         try:
             decoded[text] = decode_engine_raw("sandbox", text, decoders["sandbox"])
         except ValueError as exc:
-            raise ValueError(f"{key}: {exc}") from exc
+            raise ConfigKeyError(key, str(exc)) from exc
 
     def resolve(spec: "AgentSpec") -> "Value | None":
         text = configured_sandbox(spec, config)
@@ -286,7 +287,7 @@ def prepare_engine_config(
             name, value, from_table=nominals, to_table=NO_BUILTIN_DECLARATIONS
         )
         try:
-            validate_engine_value(name, value)
+            _validate_host_engine_value(name, value)
         except ValueError as exc:
             diagnostics.append(
                 diagnostic_from_span(_invalid_engine_message(name, "@config", exc), span)
@@ -383,8 +384,22 @@ def decode_engine_raw(name: str, raw: object, decoder: "ParamDecoder") -> "Value
     setting's (:func:`~agnette.agl.type_schema.engine_setting_decoders`).
     """
     value = _decode_host_value(raw, decoder)
-    validate_engine_value(name, value)
+    _validate_host_engine_value(name, value)
     return value
+
+
+def _validate_host_engine_value(name: str, value: "Value") -> None:
+    """:func:`validate_engine_value`, then reject an ``agent`` that cannot be dispatched.
+
+    A host-supplied initial value on the standard identity, which a caller can still
+    trace to its origin; an ``AgentCommand`` whose text does not shell-split is rejected
+    here rather than when the run starts.
+    """
+    validate_engine_value(name, value)
+    if name == "agent":
+        from agnette.agl.runtime.agents import decode_agent_value
+
+        decode_agent_value(cast(RecordValue, value), NO_BUILTIN_DECLARATIONS).argv()
 
 
 class EngineRangeError(ValueError):
@@ -443,6 +458,11 @@ def validate_engine_value(
         if text is not None and not text.strip():
             raise ValueError("must not be blank")
         if name == "timeout":
-            timeout_seconds(value, nominals=nominals)
+            from agnette.core.parse import InvalidTimeoutError
+
+            try:
+                timeout_seconds(value, nominals=nominals)
+            except InvalidTimeoutError as exc:
+                raise ValueError(f"{exc.problem}, got {exc.value!r}") from exc
     if name in NON_NEGATIVE_ENGINE_KEYS and isinstance(value, IntValue) and value.value < 0:
         raise EngineRangeError(f"must not be negative, got {value.value}")

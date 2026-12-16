@@ -18,6 +18,7 @@ from agnette.agm.cli_support.engine_seeds import (
 from agnette.agm.commands import exec_program as exec_engine
 from agnette.config.context import ConfigContext
 from agnette.config.general import (
+    ConfigKeyError,
     exec_options_from_merged,
     load_general_config,
     load_merged_config,
@@ -131,8 +132,9 @@ class TestExecConfigOptions:
         ],
     )
     def test_an_invalid_option_is_an_error_naming_its_key(self, key: str, value: object) -> None:
-        with pytest.raises(ValueError, match=f"exec.{key}"):
+        with pytest.raises(ConfigKeyError) as raised:
             exec_options_from_merged({"exec": {key: value}})
+        assert raised.value.key == ("exec", key)
 
     def test_an_invalid_option_exits_1_before_anything_runs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -155,6 +157,52 @@ class TestExecConfigOptions:
         assert raised.value.code == 1
         assert "exec.max-call-depth" in captured.err
         assert captured.out == ""
+
+    @pytest.mark.parametrize(
+        ("toml", "key"),
+        [
+            ('[exec]\nmax-call-depth = "deep"\n', "exec.max-call-depth"),
+            ("[exec]\necho = 1\n", "exec.echo"),
+            ("agent = 1\n", "agent"),
+            ("[agent.bogus]\n", "agent.bogus"),
+            ("[agent.pi]\neffort = 1\n", "agent.pi.effort"),
+            ("[agent.pi]\nbogus = 'x'\n", "agent.pi.bogus"),
+            ("[agent.claude.m]\nx = {}\n", "agent.claude.m.x"),
+            ('[agent.pi]\nsandbox = "Bogus"\n', "agent.pi.sandbox"),
+        ],
+    )
+    def test_an_invalid_setting_names_its_key_and_the_file_setting_it(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        toml: str,
+        key: str,
+    ) -> None:
+        home = tmp_path / "home"
+        (home / ".agm").mkdir(parents=True)
+        (home / ".agm" / "config.toml").write_text("[exec]\necho = false\n")
+        cwd = tmp_path / "cwd"
+        (cwd / ".agm").mkdir(parents=True)
+        defining = cwd / ".agm" / "config.toml"
+        defining.write_text(toml)
+        program = tmp_path / "prog.agl"
+        program.write_text('program def main() -> unit =\n  print("ran")\n')
+        monkeypatch.setattr(
+            exec_engine,
+            "current_config_context",
+            lambda: ConfigContext(home=home, proj_dir=None, cwd=cwd),
+        )
+
+        with pytest.raises(SystemExit) as raised:
+            exec_engine.run(ExecArgs(file=str(program), argument_tokens=["--no-trace"]))
+
+        err = capsys.readouterr().err
+        assert raised.value.code == 1
+        assert err.count("\n") == 1
+        assert key in err
+        assert str(defining) in err
+        assert str(home) not in err
 
 
 class TestModuleParameterConfigRoutes:

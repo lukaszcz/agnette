@@ -24,6 +24,7 @@ from agnette.agent.spec import (
     model_fields,
     payload_items,
 )
+from agnette.config.general import ConfigKeyError
 from agnette.core.toml import TomlDict, toml_dict
 
 #: Maps the spec an agent value decodes to onto the spec actually dispatched.
@@ -41,8 +42,8 @@ _CLI_NAME_FIELDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 )
 
 
-class AgentConfigError(ValueError):
-    """The ``[agent]`` config section is malformed."""
+class AgentConfigError(ConfigKeyError):
+    """The ``[agent]`` config section is malformed at ``key``."""
 
 
 @dataclass(frozen=True)
@@ -56,15 +57,15 @@ class AgentConfig:
         """Validate the ``[agent]`` section of *merged* config, or raise `AgentConfigError`."""
         section = merged.get("agent", {})
         if not isinstance(section, dict):
-            raise AgentConfigError(f"agent must be a table holding {_cli_names()} tables")
+            raise AgentConfigError(("agent",), f"expected a table holding {_cli_names()} tables")
         table = toml_dict(section)
         for cli, value in table.items():
             if cli not in _CLI_NAME_FIELDS:
                 raise AgentConfigError(
-                    f"agent.{cli} is not a known agent table; expected one of {_cli_names()}"
+                    ("agent", cli), f"not a known agent table; expected one of {_cli_names()}"
                 )
             if not isinstance(value, dict):
-                raise AgentConfigError(f"agent.{cli} must be a table")
+                raise AgentConfigError(("agent", cli), "expected a table")
             _validate_table(toml_dict(value), ("agent", cli), _CLI_NAME_FIELDS[cli])
         return cls(table)
 
@@ -84,16 +85,16 @@ class AgentConfig:
                 return value
         return None
 
-    def sandbox_settings(self) -> dict[str, str]:
-        """Every non-empty ``sandbox`` setting's text, by dotted config key."""
-        settings: dict[str, str] = {}
+    def sandbox_settings(self) -> dict[tuple[str, ...], str]:
+        """Every non-empty ``sandbox`` setting's text, by config key path."""
+        settings: dict[tuple[str, ...], str] = {}
 
         def collect(table: TomlDict, path: tuple[str, ...]) -> None:
             for key, value in table.items():
                 if isinstance(value, dict):
                     collect(toml_dict(value), (*path, key))
                 elif key == "sandbox" and value:
-                    settings[".".join((*path, key))] = cast(str, value)
+                    settings[(*path, key)] = cast(str, value)
 
         collect(self.table, ("agent",))
         return settings
@@ -113,18 +114,18 @@ def _table_form(cli: str) -> str:
 def _validate_table(table: TomlDict, path: tuple[str, ...], name_fields: tuple[str, ...]) -> None:
     """Allow text ``effort``, ``sandbox`` and *name_fields* settings; one name table per field."""
     for key, value in table.items():
-        key_path = ".".join((*path, key))
+        key_path = (*path, key)
         if isinstance(value, dict):
             if not name_fields:
                 raise AgentConfigError(
-                    f"{key_path} nests too deeply; expected {_table_form(path[1])}"
+                    key_path, f"nests too deeply; expected {_table_form(path[1])}"
                 )
-            _validate_table(toml_dict(value), (*path, key), name_fields[1:])
+            _validate_table(toml_dict(value), key_path, name_fields[1:])
         elif key not in _TABLE_KEYS and key not in name_fields:
             settings = ", ".join(sorted(_TABLE_KEYS.union(name_fields)))
-            raise AgentConfigError(f"{key_path} is not a known setting; expected one of {settings}")
+            raise AgentConfigError(key_path, f"not a known setting; expected one of {settings}")
         elif not isinstance(value, str):
-            raise AgentConfigError(f"{key_path} must be text")
+            raise AgentConfigError(key_path, "expected text")
 
 
 def with_configured_defaults(spec: AgentSpec, config: AgentConfig) -> AgentSpec:
