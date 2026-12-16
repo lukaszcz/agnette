@@ -54,6 +54,17 @@ program def main(mode: int) -> unit =
         print(value.size() == 36)
         print(value[8] == "-")
         print(value[14] == "4")
+    | 6 =>
+        let bounds = [0, -3]
+        for upper in bounds do
+          try
+            print(random::below(upper))
+          catch RangeError =>
+            print("below(%{upper}): RangeError")
+        try
+          print(random::between(5, 1))
+        catch RangeError =>
+          print("between(5, 1): RangeError")
     | _ =>
         let empty: array[int] = []
         let _ = random::choice(empty)

@@ -88,7 +88,7 @@ class _CodexSession:
 
 def _creation_not_launched(error: SessionAskError) -> bool:
     """Whether an initial ask failed before a transcript process could start."""
-    return error.cause in {"spawn_failure", "interpolation_failure"}
+    return error.cause in {"spawn_failure", "sandbox_failure", "interpolation_failure"}
 
 
 def open_cli_session(

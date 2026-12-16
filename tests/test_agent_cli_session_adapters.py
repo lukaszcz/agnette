@@ -1090,6 +1090,31 @@ def test_spawn_failure_retries_cli_session_creation(
     assert name_flag in transport.calls[1][0]
 
 
+def test_sandbox_failure_reports_its_cause_and_retries_cli_session_creation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
+    transport = CaptureTransport([CaptureOutcome("answer")])
+    transport.install(monkeypatch)
+    home = tmp_path / "home"  # No sandbox settings file yet.
+    session = _open(
+        AgentClaude("m", "t"),
+        name="named",
+        get_sandbox_context=session_sandbox_context(home),
+        permission_mode=PermissionMode.UNRESTRICTED,
+        sandbox=SandboxLimits(),
+    )
+
+    with pytest.raises(SessionAskError) as raised:
+        session.ask(SessionAskRequest("first"))
+    write_sandbox_home(home)
+    session.ask(SessionAskRequest("retry"))
+
+    assert raised.value.cause == "sandbox_failure"
+    assert "no sandbox settings file found" in raised.value.stderr_tail
+    assert "-n" in transport.calls[0][0]
+
+
 def test_pi_first_invocation_failure_does_not_repeat_creation_flags_until_reset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

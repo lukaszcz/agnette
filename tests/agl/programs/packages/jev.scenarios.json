@@ -599,6 +599,12 @@
       "expect": {"stdout": "text\nNote\nTicket.note\nTeam\nstd/option::Option[Team]\nNote\n"}
     },
     {
+      "name": "a_negative_retry_count_raises_range_error_before_any_request",
+      "params": {"scenario": "negative_retries"},
+      "jev": [],
+      "expect": {"stdout": "ask-noul: RangeError\ntry-system-one: RangeError\n"}
+    },
+    {
       "name": "source_writes_change_the_settings_and_per_call_values_override_them",
       "params": {"scenario": "settings"},
       "jev": [

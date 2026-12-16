@@ -37,6 +37,12 @@
       "expect": {"raises": {"type": "IndexError", "fields": {"index": 0, "length": 0}}}
     },
     {
+      "name": "random_below_out_of_range_raises_range_error",
+      "no_stdlib": true,
+      "params": {"surface": "random-range", "guarded": false},
+      "expect": {"raises": {"type": "RangeError"}}
+    },
+    {
       "name": "json_parse_failure_raises_json_parse_error",
       "no_stdlib": true,
       "params": {"surface": "json", "guarded": false},

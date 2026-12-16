@@ -39,6 +39,16 @@
       "name": "os_exit_allows_the_portable_upper_bound",
       "params": {"mode": 255},
       "expect": {"exit_code": 255, "calls": {}}
+    },
+    {
+      "name": "os_exit_rejects_a_code_above_the_portable_range_with_range_error",
+      "params": {"mode": 256},
+      "expect": {"raises": {"type": "RangeError"}, "calls": {}}
+    },
+    {
+      "name": "os_exit_rejects_a_negative_code_with_range_error",
+      "params": {"mode": -1},
+      "expect": {"raises": {"type": "RangeError"}, "calls": {}}
     }
   ]
 }

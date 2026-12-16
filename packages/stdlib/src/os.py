@@ -18,6 +18,7 @@ from agnette.agl.runtime.host_text import scalar_host_text
 from agnette.core.process import run_foreground, run_foreground_ignoring_signals
 
 EncodingError = nominals.std.errors.EncodingError
+RangeError = nominals.std.errors.RangeError
 FsError = nominals.std.fs.FsError
 LaunchError = nominals.std.os.LaunchError
 
@@ -41,7 +42,11 @@ class _EnvironLike(Protocol):
 def exit(code: int = 0) -> None:
     """End the AgL host process with portable status *code*."""
     if not _MIN_EXIT_CODE <= code <= _MAX_EXIT_CODE:
-        raise ValueError(f"Exit code must be in {_MIN_EXIT_CODE}..{_MAX_EXIT_CODE}, got {code}")
+        raise AglException(
+            RangeError(
+                message=f"Exit code must be in {_MIN_EXIT_CODE}..{_MAX_EXIT_CODE}, got {code}"
+            )
+        )
     raise SystemExit(code)
 
 

@@ -7,7 +7,7 @@
 import std/array
 import std/dict
 import std/json::parse
-import std/random::choice
+import std/random::{below, choice}
 import std/text
 
 scope Host
@@ -26,6 +26,7 @@ def touch(surface: text) -> text =
     | "random" =>
       let empty: array[int] = []
       "choice %{choice(empty)}"
+    | "random-range" => "below %{below(0)}"
     | _ => "kind %{parse("not json").kind()}"
 
 def report(surface: text, guarded: bool) -> text =

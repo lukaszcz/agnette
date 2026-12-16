@@ -40,6 +40,7 @@ _INDEX_ERROR = NominalId(9_600_002)
 _OPTION = NominalId(9_600_003)
 _OPTION_NONE = NominalId(9_600_004)
 _OPTION_SOME = NominalId(9_600_005)
+_RANGE_ERROR = NominalId(9_600_006)
 _NO_DESCRIPTORS = ValueDescriptors(nominals={}, functions={}, exception_field_encodes={})
 
 
@@ -105,6 +106,15 @@ def _companion(
                 kind=NominalKind.EXCEPTION,
                 fields=("message", "index", "length"),
                 field_json_names=("message", "index", "length"),
+            ),
+            _RANGE_ERROR: NominalDescriptor(
+                nominal=_RANGE_ERROR,
+                module_id=ModuleId(("std", "errors")),
+                scope_path=(),
+                declared_name="RangeError",
+                kind=NominalKind.EXCEPTION,
+                fields=("message",),
+                field_json_names=("message",),
             ),
             **option_nominal_descriptors(_OPTION, _OPTION_NONE, _OPTION_SOME),
         },
@@ -257,10 +267,11 @@ def test_random_rejects_an_empty_range_naming_the_bounds_it_was_given(
 ) -> None:
     companion = cast(_RandomCompanion, _companion(_RANDOM_MODULE, "random"))
 
-    with pytest.raises(ValueError) as raised:
+    with pytest.raises(AglException) as raised:
         draw(companion)
 
-    message = str(raised.value)
+    assert raised.value.value.nominal == _RANGE_ERROR
+    message = cast(TextValue, raised.value.value.fields["message"]).value
     assert all(bound in message for bound in bounds)
     assert "rand" not in message
 

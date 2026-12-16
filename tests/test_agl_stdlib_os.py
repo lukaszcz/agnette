@@ -65,7 +65,7 @@ def test_os_exit_rejects_codes_outside_the_portable_range(code: int) -> None:
 
     assert not result.ok
     assert result.error is not None
-    assert result.error.type_name == "ExternError"
+    assert result.error.type_name == "RangeError"
 
 
 def test_os_metadata_uses_the_controlled_run_directory(

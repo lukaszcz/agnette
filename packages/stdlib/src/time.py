@@ -7,10 +7,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import NoReturn
 
-from agl import nominals
+from agl import AglException, nominals
 
 from agnette.agl.runtime.boundary import raise_parse_error
 
+RangeError = nominals.std.errors.RangeError
 TimeParseError = nominals.std.time.TimeParseError
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECONDS_PER_SECOND = Decimal(1_000_000)
@@ -31,11 +32,18 @@ def _epoch_seconds(value: datetime) -> Decimal:
     return Decimal(delta.days * 86_400 + delta.seconds) + Decimal(delta.microseconds).scaleb(-6)
 
 
+def _range_error(message: str) -> NoReturn:
+    raise AglException(RangeError(message=message))
+
+
 def _datetime_from_epoch(epoch: Decimal) -> datetime:
     microseconds = int(
         (epoch * _MICROSECONDS_PER_SECOND).to_integral_value(rounding=ROUND_HALF_EVEN)
     )
-    return _EPOCH + timedelta(microseconds=microseconds)
+    try:
+        return _EPOCH + timedelta(microseconds=microseconds)
+    except OverflowError:
+        _range_error(f"Time {epoch} is outside the supported years 1 through 9999")
 
 
 def now() -> Decimal:
@@ -55,7 +63,12 @@ def monotonic() -> Decimal:
 
 def sleep(seconds: Decimal) -> None:
     """Pause the current thread for *seconds*."""
-    time.sleep(float(seconds))
+    if seconds < 0:
+        _range_error(f"Sleep duration must be non-negative, got {seconds}")
+    try:
+        time.sleep(float(seconds))
+    except OverflowError:
+        _range_error(f"Sleep duration {seconds} exceeds the platform maximum")
 
 
 def parse_iso(raw: str) -> Decimal:

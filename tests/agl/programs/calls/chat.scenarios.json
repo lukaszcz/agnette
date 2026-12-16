@@ -6,9 +6,15 @@
       "expect": {"stdout": "spawn_failure\nresumed\n", "calls": {}}
     },
     {
-      "name": "bound_chat_reports_sandbox_failure_and_resumes",
+      "name": "bound_chat_without_host_sandbox_reports_sandbox_failure_and_resumes",
       "params": {"method": true},
-      "expect": {"stdout": "spawn_failure\nresumed\n", "calls": {}}
+      "expect": {"stdout": "sandbox_failure\nresumed\n", "calls": {}}
+    },
+    {
+      "name": "bound_chat_with_unavailable_sandbox_reports_sandbox_failure_and_resumes",
+      "params": {"method": true},
+      "sandbox_home": {"unavailable": true},
+      "expect": {"stdout": "sandbox_failure\nresumed\n", "calls": {}}
     }
   ]
 }

@@ -879,7 +879,7 @@ def test_sandboxed_run_follows_the_process_working_directory(
         cleanup_temp_files(temp_files)
 
 
-def test_sandbox_preparation_failure_becomes_a_spawn_failure_without_stderr_prints(
+def test_sandbox_preparation_failure_becomes_a_sandbox_failure_without_stderr_prints(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     from agnette.agent.runner import (
@@ -887,6 +887,7 @@ def test_sandbox_preparation_failure_becomes_a_spawn_failure_without_stderr_prin
         cleanup_temp_files,
         prepare_rendered_prompt_run,
         prompt_run_result_error,
+        result_stderr_tail,
         run_prepared_prompt_result,
     )
 
@@ -914,17 +915,17 @@ def test_sandbox_preparation_failure_becomes_a_spawn_failure_without_stderr_prin
     finally:
         cleanup_temp_files(temp_files)
 
-    assert result.spawn_error is not None
     assert result.returncode is None
     assert result.stdout.text() == ""
     assert result.stderr.text() == ""
     failure = prompt_run_result_error(result)
     assert failure is not None
-    assert failure.cause == "spawn_failure"
+    assert failure.cause == "sandbox_failure"
+    assert "systemd-run" in result_stderr_tail(result)
     assert capsys.readouterr() == ("", "")
 
 
-def test_sandboxed_run_with_removed_working_directory_is_a_spawn_failure(
+def test_sandboxed_run_with_removed_working_directory_is_a_sandbox_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from agnette.agent.runner import (

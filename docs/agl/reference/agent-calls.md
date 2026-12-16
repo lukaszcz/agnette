@@ -642,8 +642,9 @@ contains response-derived paths, keys, or values.
 
 - **`AgentCallError`** — the agent could not run or answer: a spawn or sandbox
   preparation failure, nonzero exit (of a `chat` too), idle timeout, output
-  that is not valid UTF-8, or a failed RPC prompt. Its message includes the error the agent
-  reported, or else the captured stderr tail, when available.
+  that is not valid UTF-8, or a failed RPC prompt; its `cause` field names
+  which. Its message includes the error the agent reported, or else the
+  captured stderr tail, when available.
 - **`SessionError`** — a session lifecycle or capability failure: a session
   that cannot be opened (including sandbox preparation at open), use of a
   closed session, an unsupported operation or transport, or a failed `chat`

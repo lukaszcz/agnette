@@ -40,6 +40,23 @@ program def main(mode: int) -> unit =
         print(parsed.ok() == option)
         print(time::parse-iso?("invalid").is-none())
         print(time::parse?("invalid", "%Y-%m-%d").is-none())
+    | 7 =>
+        let pauses = [-1.0, 100000000000000000000000.0]
+        for seconds in pauses do
+          try
+            time::sleep(seconds)
+          catch RangeError =>
+            print("sleep: RangeError")
+        let epochs = [1000000000000000000.0, -100000000000.0]
+        for epoch in epochs do
+          try
+            print(time::format-iso(epoch))
+          catch RangeError =>
+            print("format-iso: RangeError")
+          try
+            print(time::format(epoch, "%Y"))
+          catch RangeError =>
+            print("format: RangeError")
     | _ =>
         let epoch: time = time::now()
         print(time::format-iso(epoch).contains("T"))

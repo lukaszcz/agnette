@@ -24,7 +24,12 @@ class AgentOutputCallback(Protocol):
 
 
 AgentTransportFailureCause: TypeAlias = Literal[
-    "spawn_failure", "timeout", "nonzero_exit", "interpolation_failure", "protocol_failure"
+    "spawn_failure",
+    "sandbox_failure",
+    "timeout",
+    "nonzero_exit",
+    "interpolation_failure",
+    "protocol_failure",
 ]
 
 

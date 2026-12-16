@@ -21,6 +21,11 @@
       "expect": {"stdout": "true\ntrue\ntrue\ntrue\n", "calls": {}}
     },
     {
+      "name": "out_of_range_bounds_raise_range_error",
+      "params": {"mode": 6},
+      "expect": {"stdout": "below(0): RangeError\nbelow(-3): RangeError\nbetween(5, 1): RangeError\n", "calls": {}}
+    },
+    {
       "name": "choice_on_an_empty_array_raises_the_typed_index_error",
       "params": {"mode": 5},
       "expect": {"stdout": "", "raises": {"type": "IndexError", "fields": {"index": 0, "length": 0}}, "calls": {}}
