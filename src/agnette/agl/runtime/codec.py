@@ -32,6 +32,7 @@ from agnette.agl.runtime.convert import (
     StrictJsonParseError,
     agl_validator_class,
     decode_value,
+    enum_member_mismatch,
     json_excerpt,
     json_path,
     parse_json_strict,
@@ -507,7 +508,7 @@ def _classify_enum_failure(
     if is_plain_enum(enum_decode):
         return ValidationError(
             category="bad_case",
-            message=f"expected a member of enum {name!r} ({valid}), got {json_excerpt(instance)}",
+            message=enum_member_mismatch(enum_decode, instance),
             path=path,
             field=None,
         )
@@ -515,7 +516,7 @@ def _classify_enum_failure(
         return ValidationError(
             category="bad_case",
             message=(
-                f'expected an object whose "$case" names a variant of enum {name!r} ({valid}), '
+                f'expected an object whose "$case" names a member of enum {name!r} ({valid}), '
                 f"got {json_excerpt(instance)}"
             ),
             path=path,
@@ -526,7 +527,7 @@ def _classify_enum_failure(
     if not isinstance(case_val, str):
         return ValidationError(
             category="bad_case",
-            message=f'object has no text "$case" naming a variant of enum {name!r} ({valid})',
+            message=f'object has no text "$case" naming a member of enum {name!r} ({valid})',
             path=path,
             field="$case",
         )
@@ -535,7 +536,7 @@ def _classify_enum_failure(
     if case_val not in known_variants:
         return ValidationError(
             category="bad_case",
-            message=f'unknown "$case" {case_val!r} for enum {name!r} (valid variants: {valid})',
+            message=f'unknown "$case" {case_val!r} for enum {name!r} (valid members: {valid})',
             path=path,
             field="$case",
         )
@@ -546,7 +547,7 @@ def _classify_enum_failure(
         if field_name not in instance:
             return ValidationError(
                 category="missing_field",
-                message=f"enum variant {case_val!r} is missing field {field_name!r}",
+                message=f"enum member {case_val!r} is missing field {field_name!r}",
                 path=path,
                 field=field_name,
             )
@@ -555,14 +556,14 @@ def _classify_enum_failure(
         if key not in declared:
             return ValidationError(
                 category="unknown_field",
-                message=f"enum variant {case_val!r} has an unexpected field {key!r}",
+                message=f"enum member {case_val!r} has an unexpected field {key!r}",
                 path=path,
                 field=key,
             )
 
     return ValidationError(
         category="bad_case",
-        message=f"a field of enum variant {case_val!r} has a value of the wrong type",
+        message=f"a field of enum member {case_val!r} has a value of the wrong type",
         path=path,
         field=None,
     )

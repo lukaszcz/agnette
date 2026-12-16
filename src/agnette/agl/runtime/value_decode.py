@@ -303,7 +303,7 @@ def _convert_enum(node: ValueNode, schema: EnumDecode, defs: DefsMap) -> object:
     if variant is None:
         members = ", ".join(v.name for v in schema.variants)
         raise ValueDecodeError(
-            f"{node.name!r} does not name a member of {schema.display_name!r}: {members}",
+            f"{node.name!r} does not name a member of enum {schema.display_name!r} ({members})",
             node.start,
         )
     payload = _convert_ctor_args(node, variant.fields, variant.display_name, defs)

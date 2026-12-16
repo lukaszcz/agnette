@@ -436,7 +436,7 @@ def test_record_omitted_defaulted_field_without_a_resolver_still_raises() -> Non
     table = type_table_for(typedef)
     _, plan = derive_schema_and_decode(typ, table)
 
-    with pytest.raises(ValueError, match="Missing field"):
+    with pytest.raises(ValueError, match="missing field"):
         decode_value(plan.root, {"x": 1}, dict(plan.defs))
 
 
@@ -447,7 +447,7 @@ def test_record_missing_required_field_still_raises() -> None:
     table = type_table_for(typedef)
     _, plan = derive_schema_and_decode(typ, table)
 
-    with pytest.raises(ValueError, match="Missing field"):
+    with pytest.raises(ValueError, match="missing field"):
         decode_value(
             plan.root, {}, dict(plan.defs), default_resolver=lambda nominal, index: IntValue(9)
         )

@@ -56,6 +56,7 @@ from agnette.agl.semantics.values import (
     TextValue,
 )
 from agnette.agl.zones import ParamZone
+from agnette.util.decimal import JSON_NUMBER_TEXT_PATTERN
 
 # ---------------------------------------------------------------------------
 # 1. parse_json_strict — valid inputs
@@ -327,6 +328,12 @@ class TestValidationMessage:
         assert '{"a": null}' in message
         assert "schemas" not in message
 
+    def test_a_numeric_dict_key_is_not_reported_by_its_pattern(self) -> None:
+        schema = {"type": "object", "propertyNames": {"pattern": JSON_NUMBER_TEXT_PATTERN}}
+        message = validation_message(_violation(schema, {"x": 1}))
+        assert '"x"' in message
+        assert JSON_NUMBER_TEXT_PATTERN not in message
+
     def test_other_messages_lose_only_decimal_reprs(self) -> None:
         error = JsonschemaValidationError("Decimal('1.5') and Decimal('2.5') are not integers")
         assert validation_message(error) == "1.5 and 2.5 are not integers"
@@ -533,7 +540,7 @@ class TestDecodeValueErrors:
             decode_value(ScalarDecode(kind=ScalarKind.TEXT), 42)
 
     def test_int_type_got_bool(self) -> None:
-        with pytest.raises(ValueError, match="bool"):
+        with pytest.raises(ValueError, match="got true"):
             decode_value(ScalarDecode(kind=ScalarKind.INT), True)
 
     def test_int_type_got_non_integer_decimal(self) -> None:
@@ -541,11 +548,11 @@ class TestDecodeValueErrors:
             decode_value(ScalarDecode(kind=ScalarKind.INT), Decimal("1.5"))
 
     def test_decimal_type_got_bool(self) -> None:
-        with pytest.raises(ValueError, match="bool"):
+        with pytest.raises(ValueError, match="got true"):
             decode_value(ScalarDecode(kind=ScalarKind.DECIMAL), True)
 
     def test_decimal_type_got_string(self) -> None:
-        with pytest.raises(ValueError, match="decimal"):
+        with pytest.raises(ValueError, match="number"):
             decode_value(ScalarDecode(kind=ScalarKind.DECIMAL), "not a number")
 
     def test_decimal_type_got_decimal_out_of_range(self) -> None:
@@ -674,7 +681,7 @@ class TestDecodeValueErrors:
             ),
             alias=None,
         )
-        with pytest.raises(ValueError, match="record"):
+        with pytest.raises(ValueError, match="expected object"):
             decode_value(schema, [1, 2])
 
     def test_record_missing_field(self) -> None:
@@ -689,7 +696,7 @@ class TestDecodeValueErrors:
             ),
             alias=None,
         )
-        with pytest.raises(ValueError, match="Missing field"):
+        with pytest.raises(ValueError, match="missing field"):
             decode_value(schema, {})
 
     @staticmethod
@@ -728,7 +735,7 @@ class TestDecodeValueErrors:
         )
 
     def test_enum_type_got_non_dict(self) -> None:
-        with pytest.raises(ValueError, match="object for enum"):
+        with pytest.raises(ValueError, match="object naming a member of enum"):
             decode_value(self._enum(plain=False), "A")
 
     def test_enum_missing_case_tag(self) -> None:
@@ -740,16 +747,16 @@ class TestDecodeValueErrors:
             decode_value(self._enum(plain=False), {"$case": 42})
 
     def test_enum_unknown_variant(self) -> None:
-        with pytest.raises(ValueError, match="Unknown enum variant"):
+        with pytest.raises(ValueError, match="member of enum"):
             decode_value(self._enum(plain=False), {"$case": "X"})
 
     @pytest.mark.parametrize("obj", [{"$case": "A"}, 42, None, ["A"]])
     def test_plain_enum_got_non_string(self, obj: object) -> None:
-        with pytest.raises(ValueError, match="string for enum"):
+        with pytest.raises(ValueError, match="member of enum"):
             decode_value(self._enum(plain=True), obj)
 
     def test_plain_enum_unknown_member(self) -> None:
-        with pytest.raises(ValueError, match="Unknown enum variant"):
+        with pytest.raises(ValueError, match="member of enum"):
             decode_value(self._enum(plain=True), "X")
 
     def test_enum_missing_payload_field(self) -> None:

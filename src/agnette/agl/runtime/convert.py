@@ -213,8 +213,27 @@ def json_path(elements: Iterable[object]) -> str:
 
 
 def json_excerpt(instance: object) -> str:
-    """Return the JSON-shaped *instance* as bounded one-line JSON text."""
+    """Return the JSON-shaped *instance* as bounded one-line JSON text.
+
+    A non-finite decimal, which has no JSON text, is spelled as the number.
+    """
+    if isinstance(instance, Decimal) and not instance.is_finite():
+        return str(instance)
     return bounded(dumps_exact(cast(JsonShaped, instance), indent=None), limit=_INSTANCE_LIMIT)
+
+
+def _mismatch(expected: str, obj: object) -> ValueError:
+    """The decode failure of JSON-shaped *obj* where *expected* was wanted."""
+    return ValueError(f"expected {expected}, got {json_excerpt(obj)}")
+
+
+def enum_member_mismatch(schema: EnumDecode, instance: object) -> str:
+    """Say that *instance* names no member of the enum *schema*, listing its members."""
+    members = ", ".join(v.json_name for v in schema.variants)
+    return (
+        f"expected a member of enum {schema.display_name!r} ({members}), "
+        f"got {json_excerpt(instance)}"
+    )
 
 
 def validation_message(error: JsonschemaValidationError) -> str:
@@ -237,6 +256,8 @@ def validation_message(error: JsonschemaValidationError) -> str:
         return f"expected {json_excerpt(expected)}, got {json_excerpt(error.instance)}"
     if validator in ("oneOf", "anyOf"):
         return f"{json_excerpt(error.instance)} matches none of the accepted forms"
+    if validator == "pattern" and expected == JSON_NUMBER_TEXT_PATTERN:
+        return f"expected number text as a dict key, got {json_excerpt(error.instance)}"
     return re.sub(r"Decimal\('([^']*)'\)", r"\1", error.message)
 
 
@@ -296,7 +317,7 @@ def decode_value(
             return _decode_scalar(kind, obj)
         case ArrayDecode(elem=elem):
             if not isinstance(obj, list):
-                raise ValueError(f"Expected array, got {type(obj).__name__}")
+                raise _mismatch("array", obj)
             return ArrayValue(
                 [decode_value(elem, e, defs, default_resolver=default_resolver) for e in obj]
             )
@@ -306,12 +327,12 @@ def decode_value(
             )
         case RecordDecode(nominal=nominal, fields=fields):
             if not isinstance(obj, dict):
-                raise ValueError(f"Expected object for record, got {type(obj).__name__}")
+                raise _mismatch("object", obj)
             record_fields: dict[str, Value] = {}
             for rfield in fields:
                 if rfield.json_name not in obj:
                     if rfield.default_index is None or default_resolver is None:
-                        raise ValueError(f"Missing field {rfield.json_name!r}")
+                        raise ValueError(f"missing field {rfield.json_name!r}")
                     record_fields[rfield.name] = default_resolver(nominal, rfield.default_index)
                     continue
                 record_fields[rfield.name] = decode_value(
@@ -321,20 +342,22 @@ def decode_value(
         case EnumDecode():
             if is_plain_enum(schema):
                 if not isinstance(obj, str):
-                    raise ValueError(f"Expected string for enum, got {type(obj).__name__}")
+                    raise ValueError(enum_member_mismatch(schema, obj))
                 return RecordValue(nominal=_enum_variant(schema, obj).nominal, fields={})
             if not isinstance(obj, dict):
-                raise ValueError(f"Expected object for enum, got {type(obj).__name__}")
+                raise _mismatch(f"an object naming a member of enum {schema.display_name!r}", obj)
             case_val = obj.get("$case")
             if not isinstance(case_val, str):
-                raise ValueError("Enum object must have a string '$case' field")
+                raise ValueError(
+                    f'object has no text "$case" naming a member of enum {schema.display_name!r}'
+                )
             variant = _enum_variant(schema, case_val)
             payload: dict[str, Value] = {}
             for vfield in variant.fields:
                 if vfield.json_name not in obj:
                     if vfield.default_index is None or default_resolver is None:
                         raise ValueError(
-                            f"Enum variant {case_val!r} is missing field {vfield.json_name!r}"
+                            f"enum member {case_val!r} is missing field {vfield.json_name!r}"
                         )
                     payload[vfield.name] = default_resolver(variant.nominal, vfield.default_index)
                     continue
@@ -364,16 +387,16 @@ def _decode_dict(
     pairs: Iterable[tuple[object, object]]
     if key_form is DictKeyForm.ENTRIES:
         if not isinstance(obj, list):
-            raise ValueError(f"Expected array of entries, got {type(obj).__name__}")
+            raise _mismatch("an array of dict entries", obj)
         entries: list[tuple[object, object]] = []
         for entry in obj:
             if not isinstance(entry, dict) or "key" not in entry or "value" not in entry:
-                raise ValueError("Dict entry must be an object with 'key' and 'value'")
+                raise _mismatch('a dict entry object with "key" and "value"', entry)
             entries.append((entry["key"], entry["value"]))
         pairs = entries
     else:
         if not isinstance(obj, dict):
-            raise ValueError(f"Expected object, got {type(obj).__name__}")
+            raise _mismatch("object", obj)
         pairs = obj.items()
     stringified_kind = (
         _stringified_scalar_kind(key_schema, defs)
@@ -386,7 +409,7 @@ def _decode_dict(
         key = decode_value(key_schema, wire_key, defs, default_resolver=default_resolver)
         value = decode_value(value_schema, wire_value, defs, default_resolver=default_resolver)
         if not result.insert(key, value):
-            raise ValueError(f"Duplicate dict key {json.dumps(wire_key, default=str)}")
+            raise ValueError(f"duplicate dict key {json_excerpt(wire_key)}")
     return result
 
 
@@ -405,31 +428,28 @@ def _stringified_key_json(kind: ScalarKind | None, text: object) -> object:
     key's text (*kind* ``None``) is its tag and stays text.
     """
     if not isinstance(text, str):
-        raise ValueError(f"Dict key must be string, got {type(text).__name__}")
+        raise _mismatch("a text dict key", text)
     if kind is None:
         return text
     if kind is ScalarKind.BOOL:
         if text not in ("true", "false"):
-            raise ValueError(f"Expected true or false as a bool key, got {text!r}")
+            raise _mismatch('"true" or "false" as a bool dict key', text)
         return text == "true"
     if re.fullmatch(JSON_NUMBER_TEXT_PATTERN, text) is None:
-        raise ValueError(f"Expected number text as a key, got {text!r}")
+        raise _mismatch("number text as a dict key", text)
     try:
         if text.lstrip("-").isdigit():
             return int(text)
         return parse_json_decimal(text)
     except ValueError as exc:
-        raise ValueError(f"Unrepresentable number as a key: {text!r}") from exc
+        raise ValueError(f"unrepresentable number as a dict key: {json_excerpt(text)}") from exc
 
 
 def _enum_variant(schema: EnumDecode, tag: str) -> VariantDecode:
     """Return *schema*'s member whose JSON tag is *tag*."""
     variant = next((v for v in schema.variants if v.json_name == tag), None)
     if variant is None:
-        raise ValueError(
-            f"Unknown enum variant {tag!r} for {schema.display_name!r}. "
-            f"Valid variants: {[v.json_name for v in schema.variants]}"
-        )
+        raise ValueError(enum_member_mismatch(schema, tag))
     return variant
 
 
@@ -455,25 +475,25 @@ def _decode_scalar(kind: ScalarKind, obj: object) -> Value:
         case ScalarKind.TEXT:
             if isinstance(obj, str):
                 return TextValue(obj)
-            raise ValueError(f"Expected string, got {type(obj).__name__}")
+            raise _mismatch("string", obj)
         case ScalarKind.INT:
             if isinstance(obj, bool):
-                raise ValueError("Expected integer, got bool")
+                raise _mismatch("integer", obj)
             if isinstance(obj, int):
                 return IntValue(obj)
             if isinstance(obj, Decimal) and narrows_to_int(obj):
                 return IntValue(integral_to_int(obj))
-            raise ValueError(f"Expected integer, got {type(obj).__name__} {obj!r}")
+            raise _mismatch("integer", obj)
         case ScalarKind.DECIMAL:
             if isinstance(obj, bool):
-                raise ValueError("Expected decimal, got bool")
+                raise _mismatch("number", obj)
             if isinstance(obj, (Decimal, int)):
                 return DecimalValue(checked_decimal(obj))
-            raise ValueError(f"Expected decimal, got {type(obj).__name__} {obj!r}")
+            raise _mismatch("number", obj)
         case ScalarKind.BOOL:
             if isinstance(obj, bool):
                 return BoolValue(obj)
-            raise ValueError(f"Expected bool, got {type(obj).__name__}")
+            raise _mismatch("boolean", obj)
         case ScalarKind.JSON:
             return JsonValue(obj)
         case _ as unreachable:  # pragma: no cover
