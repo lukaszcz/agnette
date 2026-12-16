@@ -1728,7 +1728,9 @@ class TypeEnvironment:
             assert isinstance(application, TraitType)  # Scope verifies the target is a trait.
             if application in resolved:
                 raise AglTypeError(
-                    f"Duplicate trait application '{spelling.name}'.", span=spelling.span
+                    f"Duplicate trait application '{spelling.name}': '{application!r}' is "
+                    "already listed.",
+                    span=spelling.span,
                 )
             resolved[application] = None
         return tuple(resolved)

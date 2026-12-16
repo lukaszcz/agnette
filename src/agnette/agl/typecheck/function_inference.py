@@ -883,8 +883,8 @@ def _check_receiver_slots(node: FuncDef, arity: int, requirer: str = "its receiv
     for index in range(arity, len(node.type_param_slots)):
         if node.type_param_slots[index] == TYPE_PARAMETER_WILDCARD:
             raise AglTypeError(
-                f"Method '{node.name}' type parameter {index} is its own, not a receiver "
-                "slot, so it needs a name; '_' may only fill an unused receiver slot.",
+                f"Type parameter {index + 1} of method '{node.name}' is its own, not a "
+                "receiver slot, so it needs a name; '_' may only fill an unused receiver slot.",
                 span=node.span,
             )
 
@@ -1148,8 +1148,8 @@ def _receiver_mismatch(node: FuncDef, member_of: TraitDef | None, receiver: Type
     """The rejection of *node*'s ``self`` annotation that is not its receiver *receiver*."""
     if member_of is None:
         return (
-            f"Receiver annotation on 'self' for method '{node.name}' must be exactly "
-            "its enclosing type."
+            f"Receiver annotation on 'self' for method '{node.name}' must be its "
+            f"receiver type '{receiver!r}'."
         )
     return (
         f"Parameter 'self' of trait member '{node.name}' must be annotated '{receiver!r}', "
