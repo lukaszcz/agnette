@@ -101,6 +101,7 @@ from agnette.agl.syntax.types import (
     render_type_expr,
 )
 from agnette.agl.value_syntax.lexical import scalar_text
+from agnette.util.text import quoted
 
 __all__ = ["FoldFailure", "ModuleConstants", "constant_key", "fold_hole_text"]
 
@@ -117,7 +118,7 @@ def _annotation_failure(ref: VarRef, annotation: TypeExpr | None) -> FoldFailure
     if annotation is None or isinstance(annotation, _SCALAR_TYPE_EXPRS):
         return None
     return FoldFailure(
-        f"{_spelling(ref)!r} is annotated {render_type_expr(annotation)!r}, not a "
+        f"{_spelling(ref)} is annotated {quoted(render_type_expr(annotation))}, not a "
         "text, int, decimal, or bool constant",
         ref.span,
     )
@@ -242,7 +243,7 @@ def _fold_through_initializers(
     def resolve_ref(ref: VarRef) -> Scalar | FoldFailure:
         resolved = initializer_for(ref.node_id)
         if resolved is None:
-            return FoldFailure(f"{_spelling(ref)!r} names no constant", ref.span)
+            return FoldFailure(f"{_spelling(ref)} names no constant", ref.span)
         target, annotation = resolved
         if (failure := _annotation_failure(ref, annotation)) is not None:
             return failure
@@ -417,17 +418,15 @@ class ModuleConstants:
                 qualifier.anchored or any("/" in segment.name for segment in qualifier.segments)
             ):
                 return FoldFailure(
-                    f"{_spelling(expr)!r} names another module; a constant may name only "
+                    f"{_spelling(expr)} names another module; a constant may name only "
                     "constants of its own module",
                     expr.span,
                 )
             key = self._resolve(expr, scope_path)
             if key is None:
-                return FoldFailure(
-                    f"{_spelling(expr)!r} names no constant of this module", expr.span
-                )
+                return FoldFailure(f"{_spelling(expr)} names no constant of this module", expr.span)
             if key in pending:
-                return FoldFailure(f"{_spelling(expr)!r} is defined in terms of itself", expr.span)
+                return FoldFailure(f"{_spelling(expr)} is defined in terms of itself", expr.span)
             binding = self._bindings[key]
             annotation = binding.type_ann
             if (failure := _annotation_failure(expr, annotation)) is not None:
@@ -462,4 +461,5 @@ class ModuleConstants:
 
 
 def _spelling(expr: VarRef) -> str:
-    return render_qualified_name(expr.qualifier, expr.name)
+    """*expr*'s name as written, quoted for a diagnostic."""
+    return quoted(render_qualified_name(expr.qualifier, expr.name))

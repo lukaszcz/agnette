@@ -183,6 +183,12 @@ class TestFoldFailures:
         assert "no constant of this module" in negated.message
         assert "no constant of this module" in inverted.message
 
+    def test_a_primed_name_is_quoted_like_any_other(self) -> None:
+        folded = _fold("", '"%{missing\'}"')
+
+        assert isinstance(folded, FoldFailure)
+        assert "'missing''" in folded.message
+
     def test_negation_of_a_non_number_does_not_fold(self) -> None:
         folded = _fold("let flag = true\n", '"%{-flag}"')
 
