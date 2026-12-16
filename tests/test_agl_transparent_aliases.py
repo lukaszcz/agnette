@@ -1174,7 +1174,7 @@ def _applied_probes(spelling: str) -> dict[str, Probe]:
             "own-constructor-is-no-type": rejected(
                 f"fn(p: {spelling}::Box) => p.v",
                 AglTypeError,
-                f"p: {spelling}::Box",
+                f"{spelling}::Box",
                 phase="typecheck",
             ),
             "missing-beneath-nested-record": rejected(

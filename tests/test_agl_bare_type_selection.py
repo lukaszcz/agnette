@@ -328,10 +328,10 @@ class TestSelectedTypeIsAppliedByItsDeclaration:
             "caught-record": "let _ = try\n  ()\ncatch Plain as e =>\n  ()",
         }
         spans = {
-            "bare-alias": "x: Wrapper",
-            "alias-arity": "x: Wrapper[int, int]",
-            "generic-arity": "x: Box[int, int]",
-            "plain-applied": "x: Plain[int]",
+            "bare-alias": "Wrapper",
+            "alias-arity": "Wrapper[int, int]",
+            "generic-arity": "Box[int, int]",
+            "plain-applied": "Plain[int]",
             "caught-record": "catch Plain as e =>\n  ()",
         }
         assert_verdicts(

@@ -152,6 +152,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
                 "agnette.agl.semantics",
                 "agnette.agl.syntax",
                 "agnette.agl.typecheck",
+                "agnette.agl.value_syntax",
                 "agnette.agl.warnings",
                 "agnette.agl.zones",
             ),

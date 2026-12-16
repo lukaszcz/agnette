@@ -409,7 +409,7 @@ def _owner_qualified_probes() -> dict[str, Probe]:
             "type": rejected(
                 f"fn(p: {spelling}::In::In) => p",
                 AglTypeError,
-                f"p: {spelling}::In::In",
+                f"{spelling}::In::In",
                 phase="typecheck",
             ),
         }.items()

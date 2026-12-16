@@ -660,14 +660,15 @@ def _from_environment(ctx: click.Context, dest: str) -> bool:
     return ctx.get_parameter_source(dest) is ParameterSource.ENVIRONMENT
 
 
-def _value_origin(typed: Sequence[str], envs: Sequence[str]) -> str | None:
+def _value_origin(typed: Sequence[str], envs: Sequence[str]) -> str:
     """Name what supplied a parsed value: its first typed option, else its ``@opt-env`` variable.
 
-    Click reads the first of *envs* holding a non-empty value.
+    Click supplies a value only from a typed option or the first of *envs* holding a non-empty
+    value, so one of them is always there.
     """
     if typed:
         return typed[0]
-    return next((f"environment variable {env}" for env in envs if os.environ.get(env)), None)
+    return next(f"environment variable {env}" for env in envs if os.environ.get(env))
 
 
 # One parameter no CLI token and no ``@opt-env`` value supplied, which no
@@ -1263,9 +1264,7 @@ class ProgramCommand:
             )
             if value is not _NOT_SUPPLIED:
                 named[param.name] = value
-                origin = _value_origin(typed, param.cli.envs)
-                if origin is not None:
-                    argument_flags[param.name] = origin
+                argument_flags[param.name] = _value_origin(typed, param.cli.envs)
         positional: list[object] = []
         for token, (slot, by_name) in zip(cli_tokens, slots, strict=True):
             if slot is None:
@@ -1295,9 +1294,7 @@ class ProgramCommand:
             )
             if value is not _NOT_SUPPLIED:
                 surface_params[entry.param.key] = value
-                origin = _value_origin(typed, entry.param.cli.envs)
-                if origin is not None:
-                    surface_flags[entry.param.key] = origin
+                surface_flags[entry.param.key] = _value_origin(typed, entry.param.cli.envs)
         return ParsedTail(
             arguments=ProgramArguments(positional=tuple(positional), named=named),
             params=surface_params,
