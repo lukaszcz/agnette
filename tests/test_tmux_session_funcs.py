@@ -256,12 +256,15 @@ class TestCloseTmuxSession:
         assert "myses" in out
 
     def test_raises_system_exit_on_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setattr(session_module, "kill_tmux_session", lambda **kw: 3)
         with pytest.raises(SystemExit) as exc_info:
             close_tmux_session(session_name="myses", cwd=tmp_path, env={})
         assert exc_info.value.code == 3
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.startswith("error: cannot close tmux session 'myses'")
 
     def test_dry_run_prints_kill_command(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

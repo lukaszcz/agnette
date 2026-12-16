@@ -56,13 +56,16 @@ def _branch_exists(repo_dir: Path, branch: str, env: dict[str, str]) -> bool:
     return result.returncode == 0
 
 
-def _install_fake_tmux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, path: str) -> Path:
+def _install_fake_tmux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, path: str, running: bool = True
+) -> Path:
+    """Put a logging fake ``tmux`` on PATH; without a *running* session every command fails."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log_path = tmp_path / "tmux.log"
     tmux = bin_dir / "tmux"
     tmux.write_text(
-        f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log_path}\nexit 0\n",
+        f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log_path}\nexit {0 if running else 1}\n",
         encoding="utf-8",
     )
     tmux.chmod(0o755)
@@ -129,6 +132,24 @@ class TestCloseSession:
         assert not worktree_dir.exists()
         assert not _branch_exists(repo_dir, "feature", env)
         assert "kill-session -t =proj/feature" in tmux_log.read_text(encoding="utf-8")
+
+    def test_closes_a_workspace_whose_session_is_not_running(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Regression: the close succeeded, then failed on tmux's "can't find session"."""
+        project_dir, repo_dir, worktree_dir = _make_git_close_project(tmp_path, env)
+        tmux_log = _install_fake_tmux(tmp_path, monkeypatch, path=env["PATH"], running=False)
+
+        close_workspace(branch="feature", cwd=project_dir)
+
+        assert not worktree_dir.exists()
+        assert not _branch_exists(repo_dir, "feature", env)
+        assert "kill-session" not in tmux_log.read_text(encoding="utf-8")
+        assert "error" not in capsys.readouterr().err
 
     def test_closes_sanitized_tmux_session_for_dotted_branch(
         self,

@@ -199,12 +199,17 @@ _dispatch() {
       ;;
     kill-session)
       # Drop the session from the registry so a later open can recreate it.
+      # Like real tmux, killing a session that is not running fails.
       target=""
       prev=""
       for arg in "$@"; do
         [[ "$prev" == "-t" ]] && target="${arg#=}"
         prev="$arg"
       done
+      if ! grep -qxF "$target" "$log.sessions" 2>/dev/null; then
+        echo "can't find session: $target" >&2
+        _status=1
+      fi
       if [[ -f "$log.sessions" ]]; then
         grep -vxF "$target" "$log.sessions" > "$log.sessions.tmp" || true
         mv "$log.sessions.tmp" "$log.sessions"
@@ -2491,7 +2496,7 @@ class TestClose:
         assert not worktree.exists()
         branches = _git("branch", cwd=str(project), env=env).stdout
         assert "feat/close-embedded" not in branches
-        assert "Closed session proj/feat/close-embedded" in result.stdout
+        assert "Removed worktree for branch 'feat/close-embedded'" in result.stdout
 
 
 # ── agm workspace open / agm workspace close ─────────────────────────────────
@@ -5892,11 +5897,24 @@ class TestTmuxCloseSession:
         work = tmp_path / "work"
         work.mkdir()
 
+        run_agm(["tmux", "open", "-d", "my-session"], env=env, cwd=str(work))
+
         result = run_agm(["tmux", "close", "my-session"], env=env, cwd=str(work))
 
         assert "Closed session my-session" in result.stdout
         log = tmux_log.read_text()
         assert "kill-session -t =my-session" in log
+
+    def test_reports_a_session_that_is_not_running(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+
+        result = run_agm(["tmux", "close", "absent"], env=env, cwd=str(tmp_path), check=False)
+
+        assert result.returncode != 0
+        assert "Closed session" not in result.stdout
+        assert "error: cannot close tmux session 'absent'" in result.stderr
 
 
 class TestTmuxOpenErrors:
@@ -8539,6 +8557,21 @@ class TestListCommand:
 
 class TestDepListCommand:
     """agm dep list: print configured dependency checkouts."""
+
+    @pytest.mark.parametrize("command", [["dep", "list"], ["run", "--no-sandbox", "true"]])
+    def test_an_unparsable_project_config_is_one_error_line(
+        self, command: list[str], tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: a TOML syntax error in config.toml ended in a Python traceback."""
+        project = _make_workspace_project(tmp_path, env)
+        (project / "config" / "config.toml").write_text("deps = [", encoding="utf-8")
+
+        result = run_agm(command, env=env, cwd=str(project), check=False)
+
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert result.stderr.startswith("error: cannot load config/config.toml: ")
+        assert result.stderr.count("\n") == 1
 
     def test_lists_configured_dependency_for_main_checkout(
         self, tmp_path: Path, env: dict[str, str]

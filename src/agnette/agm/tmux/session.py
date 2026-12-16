@@ -459,5 +459,11 @@ def close_tmux_session(
 
     status = kill_tmux_session(session_name=session_name, cwd=cwd, env=env)
     if status != 0:
+        # tmux has already said why.
+        print(
+            f"error: cannot close tmux session '{session_name}': "
+            f"tmux kill-session failed with exit status {status}",
+            file=sys.stderr,
+        )
         raise SystemExit(status)
     dry_run.print_result(f"Closed session {session_name}")

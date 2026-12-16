@@ -19,8 +19,8 @@ from agnette.agm.project.layout import (
 from agnette.agm.project.workspace_env import load_workspace_env
 from agnette.agm.project.workspace_shell import remove_workspace_shell
 from agnette.agm.project.worktree import remove_worktree_at
-from agnette.agm.tmux.session import close_tmux_session
-from agnette.core import fs
+from agnette.agm.tmux.session import close_tmux_session, session_exists
+from agnette.core import dry_run, fs
 from agnette.core.path import display_path
 
 
@@ -83,7 +83,7 @@ def close_workspace(
                 print(f"error: branch '{branch}' does not exist", file=sys.stderr)
             else:
                 print(
-                    f"error: branch '{branch}' is not fully merged. Use -D to force delete.",
+                    f"error: branch '{branch}' is not fully merged; use -D to force delete it",
                     file=sys.stderr,
                 )
             raise SystemExit(1)
@@ -100,7 +100,9 @@ def close_workspace(
     if not keep_workspace:
         _remove_workspace_config(proj_dir=proj_dir, branch=branch, env=env)
     session_name = branch_session_name(proj_dir, branch)
-    close_tmux_session(session_name=session_name, cwd=repo_dir, env=env)
+    # A workspace need not have a running session; a dry run plans without consulting tmux.
+    if dry_run.enabled() or session_exists(session_name, cwd=repo_dir, env=env):
+        close_tmux_session(session_name=session_name, cwd=repo_dir, env=env)
     remove_workspace_shell(session_name)
 
 
