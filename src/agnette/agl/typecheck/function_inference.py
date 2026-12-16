@@ -1127,13 +1127,13 @@ def resolve_function_header(
         params.append(
             ParamSpec(
                 name=param.name,
-                type=env.resolve_type_expr(annotation, span=param.span, type_vars=type_vars),
+                type=env.resolve_type_expr(annotation, type_vars=type_vars),
                 kind=param_zones[param.node_id],
                 has_default=param.default is not None,
             )
         )
     resolved_result = (
-        env.resolve_type_expr(result_type, span=node.span, type_vars=type_vars)
+        env.resolve_type_expr(result_type, type_vars=type_vars)
         if isinstance(result_type, TypeExpr)
         else result_type
     )

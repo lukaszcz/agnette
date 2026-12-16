@@ -335,6 +335,23 @@ def _named_field_binder(branch: CaseBranch) -> AsPattern:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def f(b: int[int]) -> int = 1",
+        "def f() -> int[int] = 1",
+        "record R\n  b: int[int]",
+        "let g = fn (b: int[int]) => 1",
+        "let b: int[int] = 1",
+    ],
+    ids=["parameter", "result", "field", "lambda-parameter", "let"],
+)
+def test_an_annotation_error_spans_the_annotation(source: str) -> None:
+    span = reject_type(source, default_stdlib=False).span
+    assert span is not None
+    assert source[span.start_offset : span.end_offset] == "int[int]"
+
+
 class TestBottomType:
     def test_repr(self) -> None:
         assert repr(BottomType()) == "bottom"

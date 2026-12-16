@@ -2262,7 +2262,7 @@ class _Checker:
         """Check an intentionally single-name binding form."""
         if stmt.name == "_":
             return self._binder_result(self._check_boundary_expr(stmt.value, expected=None))
-        ann_type = self._resolve_annotation(stmt.type_ann, stmt.span)
+        ann_type = self._resolve_annotation(stmt.type_ann)
         value_type = self._check_boundary_expr(stmt.value, expected=ann_type)
         declared_type = self._binding_declared_type(stmt, value_type, ann_type)
         self._install_binding_metadata(stmt.node_id, stmt.value, declared_type, ann_type)
@@ -4995,7 +4995,7 @@ class _Checker:
                 # An omitted annotation requires a matching function context (checked above).
                 pt = cast(FunctionType, expected).params[index]
             else:
-                pt = self._env.resolve_type_expr(p.type_expr, span=p.span, type_vars=type_vars)
+                pt = self._env.resolve_type_expr(p.type_expr, type_vars=type_vars)
             param_types.append(pt)
             self._env.set_binding_type(p.node_id, pt)
 
@@ -8109,12 +8109,12 @@ class _Checker:
                 span=span,
             ) from None
 
-    def _resolve_annotation(self, ann: TypeExpr | None, span: SourceSpan) -> Type | None:
+    def _resolve_annotation(self, ann: TypeExpr | None) -> Type | None:
         if ann is None:
             return None
         # Annotations inside a generic ``def`` body (e.g. ``let x: T = …``) may
         # reference the def's rigid type variables.
-        return self._env.resolve_type_expr(ann, span=span, type_vars=self._current_type_vars)
+        return self._env.resolve_type_expr(ann, type_vars=self._current_type_vars)
 
     # ------------------------------------------------------------------
     # Result

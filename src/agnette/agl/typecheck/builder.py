@@ -1208,7 +1208,7 @@ class _TypeBuilder:
         """
         # A field is always annotated: the grammar's ``field_def`` requires it.
         annotation = cast(TypeExpr, fd.type_expr)
-        return self._env.resolve_type_expr(annotation, span=fd.span, type_vars=type_vars)
+        return self._env.resolve_type_expr(annotation, type_vars=type_vars)
 
     def _build_generic_enum(self, stmt: EnumDef) -> None:
         """Resolve a generic enum's member-record definitions."""
