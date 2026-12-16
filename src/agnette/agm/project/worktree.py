@@ -168,7 +168,7 @@ def remove_worktree(
             worktree_path = worktree.path
             break
     if worktree_path is None:
-        branches = ", ".join(wt.branch for wt in worktrees if wt.branch is not None)
+        branches = ", ".join(wt.branch for wt in worktrees if wt.branch is not None) or "none"
         print(
             f"error: no worktree for branch '{branch}'; branches with worktrees: {branches}",
             file=sys.stderr,
