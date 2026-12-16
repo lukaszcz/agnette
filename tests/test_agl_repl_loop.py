@@ -68,6 +68,19 @@ def test_theme_switch_with_no_on_setting_change_hook_is_tolerated() -> None:
     assert any("Theme" in line for line in written)
 
 
+def test_a_setting_that_cannot_be_saved_is_reported_and_the_loop_continues() -> None:
+    def fail(key: str, value: str | bool) -> None:
+        raise OSError("read-only home")
+
+    written: list[str] = []
+    reader = _scripted_reader([":theme dark", "1 + 1", ":quit"])
+
+    run_repl_loop(ReplSession(), reader=reader, writer=written.append, on_setting_change=fail)
+
+    assert any("not saved" in line and "read-only home" in line for line in written)
+    assert written[-1].rstrip().endswith("2")
+
+
 def test_on_setting_change_is_called_for_every_explicit_theme_switch() -> None:
     session = ReplSession()
     written: list[str] = []

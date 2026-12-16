@@ -140,7 +140,7 @@ def run_repl_loop(
     the loop forwards it, once, to *on_setting_change*. The prompt_toolkit
     console swaps ``prompt_session.style`` live for a ``"theme"`` change and
     persists every key; the plain console — which has no styling to swap —
-    only persists.
+    only persists. A failure to persist is reported and the loop continues.
 
     The loop is intentionally thin: formatting lives in ``render`` and meta
     handling in ``meta`` so both paths can evolve without touching it.
@@ -172,7 +172,11 @@ def run_repl_loop(
                 else:
                     writer(outcome.text)
             if outcome.setting_change is not None and on_setting_change is not None:
-                on_setting_change(*outcome.setting_change)
+                try:
+                    on_setting_change(*outcome.setting_change)
+                except (OSError, ValueError) as exc:
+                    # The change stands for this session; only persisting it failed.
+                    writer(f"error: the {outcome.setting_change[0]} setting was not saved: {exc}")
             if outcome.quit:
                 break
             continue
