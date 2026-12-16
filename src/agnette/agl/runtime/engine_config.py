@@ -12,6 +12,7 @@ from agnette.agl.ir.builtin_vars import is_engine_builtin_var_key
 from agnette.agl.ir.reserved_nominals import AGENT_SANDBOX_MEMBERS
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
 from agnette.agl.runtime.arguments import ParamTier
+from agnette.agl.runtime.messages import invalid_value_message
 from agnette.agl.semantics.values import IntValue, RecordValue
 from agnette.config.engine_keys import ENGINE_KEYS, NON_NEGATIVE_ENGINE_KEYS, EngineKeyKind
 
@@ -295,8 +296,7 @@ def prepare_engine_config(
 
 def _invalid_engine_message(name: str, origin: str | None, error: ValueError) -> str:
     """Return the message for engine setting *name*'s invalid value from *origin*, when known."""
-    source = "" if origin is None else f" from {origin}"
-    return f"invalid {name} value{source}: {error}"
+    return invalid_value_message(f"setting '{name}'", origin, error)
 
 
 def engine_setting_decoder(

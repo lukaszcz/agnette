@@ -7,7 +7,14 @@ import os
 
 from agnette.util.unicode import visible_text
 
-__all__ = ["EXCERPT_LIMIT", "bounded", "counted", "os_error_text", "quoted_excerpt"]
+__all__ = [
+    "EXCERPT_LIMIT",
+    "bounded",
+    "counted",
+    "invalid_value_message",
+    "os_error_text",
+    "quoted_excerpt",
+]
 
 #: Characters of a payload (agent output, command text) a message quotes.
 EXCERPT_LIMIT = 200
@@ -35,6 +42,12 @@ def os_error_text(error: OSError) -> str:
     if isinstance(filename, (str, bytes, os.PathLike)):
         return f"{reason}: {visible_text(os.fsdecode(filename))}"
     return reason
+
+
+def invalid_value_message(subject: str, origin: str | None, reason: object) -> str:
+    """Word a rejected host or setting value of *subject*, naming its *origin* when known."""
+    source = "" if origin is None else f" from {origin}"
+    return f"Invalid value for {subject}{source}: {reason}"
 
 
 def counted(count: int, noun: str) -> str:

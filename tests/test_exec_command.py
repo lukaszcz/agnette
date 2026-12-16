@@ -5467,7 +5467,27 @@ class TestExecDevelopmentPackages:
 
         assert "supplied" in exc_info.value.message
         assert "configured" not in exc_info.value.message
-        assert "configured" in capsys.readouterr().err
+        assert "prog.main.configured" in capsys.readouterr().err
+
+    def test_a_bad_configured_param_value_names_its_parameter_and_key(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _config_home(tmp_path, monkeypatch, '[prog.main]\ncount = "x"\n')
+        source = tmp_path / "prog.agl"
+        source.write_text(
+            "@param let count: int = 1\nprogram def main() -> unit =\n  print count\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(SystemExit):
+            exec_command.run(_exec_args_no_trace(source))
+
+        err = capsys.readouterr().err
+        assert "'count'" in err
+        assert "prog.main.count" in err
 
     def test_a_bad_manifest_argument_value_is_a_config_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -198,12 +198,14 @@ class TestBindPositional:
         assert bound == {}
         # The violation names no single parameter: anchored at the program's own span.
         assert [d.line for d in diagnostics] == [_PROGRAM_LINE]
+        assert "'flag'" in diagnostics[0].message
 
     def test_too_many_positional_values_are_rejected_at_the_program_span(self) -> None:
         name = _param_and_info("name", ParamZone.POSITIONAL_ONLY, TextType(), required=True, line=1)
         bound, diagnostics = bind_positional_arguments(_signature(name), ("alice", "extra"))
         assert bound == {}
         assert [d.line for d in diagnostics] == [_PROGRAM_LINE]
+        assert '"extra"' in diagnostics[0].message
 
 
 class TestDecodeProgramArgument:
@@ -225,7 +227,7 @@ class TestDecodeProgramArgument:
 
     def test_an_inherited_value_decodes_the_same_way(self) -> None:
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True, line=4)
-        failure = decode_program_argument(count, "nope", inherited_address="a.b")
+        failure = decode_program_argument(count, "nope", origin="@inherit address 'a.b'")
         assert isinstance(failure, Diagnostic)
         assert failure.line == 4
 

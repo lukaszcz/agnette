@@ -160,6 +160,7 @@ from agnette.agl.runtime.externs import (
     active_call_location,
 )
 from agnette.agl.runtime.host_session import HostSession
+from agnette.agl.runtime.messages import invalid_value_message
 from agnette.agl.runtime.option import none_value, option_text, some_value
 from agnette.agl.runtime.processes import ProcessInfo
 from agnette.agl.runtime.render import render_key_value_syntax, render_value
@@ -2250,7 +2251,7 @@ class IrInterpreter:
         return AglRaise(
             _make_exc_value(
                 "RangeError" if isinstance(exc, EngineRangeError) else "TypeError",
-                f"Invalid value for setting '{name}': {exc}",
+                invalid_value_message(f"setting '{name}'", None, exc),
                 nominals=self._program.builtin_nominals,
             )
         )

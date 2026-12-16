@@ -40,7 +40,7 @@
       "expect": {
         "host_error": {
           "message_contains": [
-            "supplied by name"
+            "named-only"
           ]
         }
       }
