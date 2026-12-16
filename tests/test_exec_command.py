@@ -1157,7 +1157,7 @@ class TestExecCommandBehavior:
             exec_command.run(args)
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "Error:" in captured.err
+        assert "error:" in captured.err
         # The friendly message names the offending path.
         assert "a_directory" in captured.err
 
@@ -1185,7 +1185,7 @@ class TestExecCommandBehavior:
                 exec_command.run(args)
             assert exc_info.value.code == 1
             captured = capsys.readouterr()
-            assert "Error: cannot read" in captured.err
+            assert "error: cannot read" in captured.err
             assert "does not name an active package" not in captured.err
         finally:
             unreadable.chmod(0o644)
@@ -1275,7 +1275,7 @@ class TestExecLogFileValidatedUpFront:
     def test_unwritable_trace_dir_exits_1_with_clean_error_before_running(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """A --trace-file under a read-only directory yields ``Error: ...`` + exit 1
+        """A --trace-file under a read-only directory yields ``error: ...`` + exit 1
         BEFORE any program statement runs (no raw PermissionError traceback)."""
         agl_file = tmp_path / "test.agl"
         # If the program ran, it would print to stdout — it must NOT.
@@ -1294,7 +1294,7 @@ class TestExecLogFileValidatedUpFront:
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "Error:" in captured.err
+        assert "error:" in captured.err
         # Up-front failure: the program never ran, so no program output.
         assert "should-not-run" not in captured.out
 
@@ -2321,7 +2321,7 @@ class TestExecBinaryFileError:
             exec_command.run(args)
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "Error:" in captured.err
+        assert "error:" in captured.err
         # No raw traceback
         assert "UnicodeDecodeError" not in captured.err
         assert "Traceback" not in captured.err

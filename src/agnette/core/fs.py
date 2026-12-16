@@ -43,10 +43,26 @@ def read_text(path: Path, *, encoding: str = "utf-8") -> str:
     return path.read_text(encoding=encoding)
 
 
+def os_error_reason(error: OSError) -> str:
+    """The OS's reason for *error* alone, for a message that names the path itself."""
+
+    return error.strerror if error.strerror is not None else str(error)
+
+
+def os_error_text(error: OSError) -> str:
+    """Render *error* as ``reason: path``, without Python's ``[Errno N]`` prefix or quoting."""
+
+    reason = os_error_reason(error)
+    filename: object = error.filename
+    filename2: object = error.filename2
+    paths = [str(path) for path in (filename, filename2) if path is not None]
+    return f"{reason}: {' -> '.join(paths)}" if paths else reason
+
+
 def read_text_arg_or_none(path: Path) -> str | None:
     """Read text from a user-supplied *path* argument, reporting failure.
 
-    On failure, print a friendly ``Error: ...`` message to stderr (using the
+    On failure, print an ``error: ...`` line to stderr (using the
     repo's display-path convention) and return ``None`` instead of raising —
     the seam for a command that loops over many inputs and must keep checking
     the rest after one fails. ``read_text_arg`` is the raising wrapper over
@@ -57,20 +73,19 @@ def read_text_arg_or_none(path: Path) -> str | None:
         return path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
         print(
-            f"Error: cannot read {display_path(path)}: file is not valid UTF-8 text",
+            f"error: cannot read {display_path(path)}: file is not valid UTF-8 text",
             file=sys.stderr,
         )
         return None
     except OSError as exc:
-        detail = exc.strerror if exc.strerror is not None else str(exc)
-        print(f"Error: cannot read {display_path(path)}: {detail}", file=sys.stderr)
+        print(f"error: cannot read {display_path(path)}: {os_error_reason(exc)}", file=sys.stderr)
         return None
 
 
 def read_text_arg(path: Path) -> str:
     """Read text from a user-supplied *path* argument.
 
-    On failure, print a friendly ``Error: ...`` message to stderr (using the
+    On failure, print an ``error: ...`` line to stderr (using the
     repo's display-path convention) and raise ``SystemExit(1)``.
     """
 

@@ -526,7 +526,7 @@ class TestReadTextArgUnicodeDecodeError:
         with pytest.raises(SystemExit):
             read_text_arg(binary_file)
         captured = capsys.readouterr()
-        assert "Error:" in captured.err
+        assert "error:" in captured.err
         assert "UTF-8" in captured.err or "utf-8" in captured.err.lower()
 
     def test_binary_file_error_names_path(

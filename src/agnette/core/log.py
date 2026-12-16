@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from agnette.core.fs import append_text, mkdir, write_text
+from agnette.core.fs import append_text, mkdir, os_error_reason, write_text
+from agnette.core.path import display_path
 from agnette.vcs import git as git_helpers
 
 TRACE_DIR = Path(".agent-files") / "logs"
@@ -115,7 +116,7 @@ def prepare_trace_log(
     Resolves a collision-resistant path, then creates the parent directory
     and truncates the file to empty to confirm writability and ensure each run
     starts from a clean file. An unwritable path exits 1 with a clean
-    ``Error: ...`` BEFORE any program runs instead of crashing mid-run.
+    ``error: ...`` line BEFORE any program runs instead of crashing mid-run.
     Returns ``None`` when *enabled* is ``False``; callers that suppress tracing
     for other reasons (e.g. check-only execution) short-circuit before calling.
     Shared by ``agm exec`` and ``agm repl``.
@@ -127,7 +128,10 @@ def prepare_trace_log(
         mkdir(log_path.parent)
         write_text(log_path, "", encoding="utf-8")
     except OSError as exc:
-        print(f"Error: cannot write trace log to {log_path}: {exc}", file=sys.stderr)
+        print(
+            f"error: cannot write trace log {display_path(log_path)}: {os_error_reason(exc)}",
+            file=sys.stderr,
+        )
         raise SystemExit(1) from exc
     return log_path
 
