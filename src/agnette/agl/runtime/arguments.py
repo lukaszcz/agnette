@@ -20,16 +20,15 @@ from typing import TYPE_CHECKING, Literal, assert_never, cast
 
 from agnette.agl.diagnostics import Diagnostic, diagnostic_from_span
 from agnette.agl.ir.nodes import UseDefault
-from agnette.agl.ir.static_keys import (
-    HostParamKey,
-    host_param_label,
-)
+from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
+from agnette.agl.runtime.messages import counted, invalid_value_message, quoted_excerpt
 from agnette.agl.semantics.arguments import (
     ArgumentBindingError,
     ArgumentBindingErrorKind,
     BindParam,
     bind_arguments,
 )
+from agnette.agl.zones import ParamZone
 from agnette.util.unicode import require_scalar_text, surrogate_index, visible_text
 
 if TYPE_CHECKING:
@@ -42,7 +41,6 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.types import ProgramDeclInfo, ProgramParamInfo
     from agnette.agl.semantics.values import Value
     from agnette.agl.syntax.spans import SourceSpan
-    from agnette.agl.zones import ParamZone
 
 __all__ = [
     "InheritedParamValue",
@@ -119,10 +117,20 @@ class InheritedParamValue:
     value: object
     address: str
 
+    @property
+    def origin(self) -> str:
+        """The value's origin, as a diagnostic names it."""
+        return f"@inherit address '{self.address}'"
 
-def _inherited_note(address: str | None) -> str:
-    """Return the diagnostic suffix naming the ``@inherit`` *address* a value came from."""
-    return "" if address is None else f" (inherited from '{address}')"
+
+def _host_param_name(key: HostParamKey) -> str:
+    """Return *key*'s qualified name as written in source, without the entry module's name."""
+    if isinstance(key, FunctionParamKey):
+        module, path = key.module, (*key.scope_path, key.function, key.param)
+    else:
+        module, scope_path, name = key
+        path = (*scope_path, name)
+    return "::".join(path if module.is_entry else (module.display(), *path))
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,12 +244,7 @@ def decode_param_value(
     :raises ValueError: on a type/shape mismatch, schema-validation failure, or a raw
         string that is not valid Unicode (:class:`~agnette.util.unicode.LoneSurrogateError`).
     """
-    from agnette.agl.runtime.convert import (
-        _clean_validation_message,
-        decode_value,
-        parse_json_strict,
-        validator_for_schema,
-    )
+    from agnette.agl.runtime.convert import decode_value, parse_json_strict, validator_for_schema
     from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
     from agnette.agl.runtime.value_decode import (
         host_data_to_json,
@@ -285,7 +288,12 @@ def decode_param_value(
         obj = native_to_json(raw, decoder.decode)
     validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(obj))
     if validation_errors:
-        raise ValueError(_clean_validation_message(validation_errors[0]))
+        # On the failure path only: the codec's JSON-recovery dependency is costly to import.
+        from agnette.agl.runtime.codec import classify_violations, violations_summary
+
+        raise ValueError(
+            violations_summary(classify_violations(validation_errors, decoder.decode, defs))
+        )
     return decode_value(decoder.decode, obj, defs, default_resolver=default_resolver)
 
 
@@ -333,7 +341,7 @@ def bind_positional_arguments(
     try:
         bound = bind_arguments(bind_params, [_Supplied(value) for value in positional], [])
     except ArgumentBindingError as exc:
-        return {}, (_diagnose_binding_error(exc, signature),)
+        return {}, (_diagnose_binding_error(exc, signature, positional),)
     return {
         param.name: box.value
         for param, box in zip(signature.parameters, bound, strict=True)
@@ -341,18 +349,26 @@ def bind_positional_arguments(
     }, ()
 
 
+def _unparsable(raw: object, target_label: str, reason: Exception) -> str:
+    """Word why host value *raw* does not decode as *target_label*, quoting *raw*."""
+    from agnette.agl.runtime.convert import json_excerpt
+
+    payload = raw.value if isinstance(raw, OptionSome) else raw
+    given = quoted_excerpt(payload) if isinstance(payload, str) else json_excerpt(payload)
+    return f"could not parse {given} as {target_label}: {reason}"
+
+
 def decode_program_argument(
     param: ProgramParameter,
     raw: object,
     *,
     default_resolver: "DefaultResolver | None" = None,
-    inherited_address: str | None = None,
+    origin: str | None = None,
 ) -> "Value | Diagnostic":
     """Decode *raw* against *param*'s decoder; a failure is a diagnostic at its declaration.
 
     *default_resolver*, when given, fills an omitted defaulted field nested in *raw*
-    (see :func:`decode_param_value`); *inherited_address* names the ``@inherit``
-    address *raw* came from.
+    (see :func:`decode_param_value`); *origin*, when known, names what supplied *raw*.
     """
     from agnette.agl.runtime.convert import StrictJsonParseError
 
@@ -360,8 +376,11 @@ def decode_program_argument(
         return decode_param_value(param.decoder, raw, default_resolver=default_resolver)
     except (StrictJsonParseError, ValueError) as exc:
         return diagnostic_from_span(
-            f"Program argument {param.name!r}: could not parse as "
-            f"{param.decoder.target_type_label}: {exc}{_inherited_note(inherited_address)}",
+            invalid_value_message(
+                f"program argument '{param.name}'",
+                origin,
+                _unparsable(raw, param.decoder.target_type_label, exc),
+            ),
             param.span,
         )
 
@@ -425,27 +444,27 @@ def decode_host_param(
     raw: object,
     *,
     default_resolver: "DefaultResolver | None" = None,
-    inherited_address: str | None = None,
+    origin: str | None = None,
 ) -> "Value | Diagnostic":
     """Decode a module- or function-parameter value *raw* against *executable*'s tables.
 
     An unknown *key* or a malformed value is a diagnostic (the latter at the parameter's
     declaration). *default_resolver*, when given, fills a defaulted field a value omits
-    (built by the caller over *executable*'s own real nominal table); a failure of a
-    value from an ``@inherit`` address names *inherited_address*.
+    (built by the caller over *executable*'s own real nominal table); *origin*, when
+    known, names what supplied *raw*.
     """
     from agnette.agl.runtime.convert import StrictJsonParseError
 
     decoder = executable.param_decoders.get(key)
     if decoder is None:
-        return Diagnostic(message=f"Unknown parameter: {host_param_label(key)}")
+        return Diagnostic(message=f"Unknown parameter: '{_host_param_name(key)}'")
     try:
         return decode_param_value(decoder, raw, default_resolver=default_resolver)
     except (StrictJsonParseError, ValueError) as exc:
-        message = (
-            f"Parameter {host_param_label(key)}: "
-            f"could not parse as {decoder.target_type_label}: {exc}"
-            f"{_inherited_note(inherited_address)}"
+        message = invalid_value_message(
+            f"parameter '{_host_param_name(key)}'",
+            origin,
+            _unparsable(raw, decoder.target_type_label, exc),
         )
         return diagnostic_from_span(message, cast("SourceSpan", executable.param_spans[key]))
 
@@ -485,18 +504,30 @@ type StructuralBindingErrorKind = Literal[
 ]
 
 
-def _diagnose_binding_error(exc: ArgumentBindingError, signature: ProgramSignature) -> Diagnostic:
-    """Translate one positional zone-binding violation into a pre-execution diagnostic."""
+def _diagnose_binding_error(
+    exc: ArgumentBindingError, signature: ProgramSignature, positional: "tuple[object, ...]"
+) -> Diagnostic:
+    """Translate one positional zone-binding violation into a pre-execution diagnostic.
+
+    It names the first positional value that has no parameter to bind to, and why.
+    """
+    index = cast(int, exc.positional_index)
+    value = positional[index]
+    subject = f"Unexpected positional program argument {index + 1}" + (
+        f" ({quoted_excerpt(value)})" if isinstance(value, str) else ""
+    )
+    named_only = [p.name for p in signature.parameters if p.kind is ParamZone.NAMED_ONLY]
     kind = cast(StructuralBindingErrorKind, exc.kind)
     match kind:
         case ArgumentBindingErrorKind.TOO_MANY_POSITIONAL:
-            return diagnostic_from_span("Too many positional program arguments", signature.span)
+            capable = len(signature.parameters) - len(named_only)
+            reason = f"the program takes {counted(capable, 'positional argument')}"
         case ArgumentBindingErrorKind.POSITIONAL_IN_NAMED_ONLY:
-            return diagnostic_from_span(
-                "Remaining program arguments must be supplied by name", signature.span
-            )
+            names = ", ".join(f"'{name}'" for name in named_only)
+            reason = f"the remaining parameters ({names}) are named-only; supply them by name"
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
+    return diagnostic_from_span(f"{subject}: {reason}", signature.span)
 
 
 def _is_json_shaped(obj: object) -> bool:

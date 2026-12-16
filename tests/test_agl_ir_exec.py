@@ -170,6 +170,26 @@ def test_t4_nonzero_exit_text() -> None:
     assert ir_exc.type_name == "ExecError"
 
 
+def test_nonzero_exit_message_carries_the_end_of_stderr() -> None:
+    """The rendered message alone must say why the command failed."""
+    source = 'let result: text = exec("build")\nresult'
+    stderr = "noise\n" * 400 + "fatal: no such target\n"
+    ir_exc = evaluate_ir_raises_with_shell(source, {"build": _fail(2, stderr=stderr)})
+    message = str(ir_exc.fields["message"])
+    assert "fatal: no such target" in message
+    assert len(message) < len(stderr)
+    # One line, so a location appended to it does not read as stderr.
+    assert "\n" not in message
+
+
+def test_long_command_is_cut_in_the_failure_message() -> None:
+    command = "echo " + "x" * 5000
+    source = f'let result: text = exec("{command}")\nresult'
+    ir_exc = evaluate_ir_raises_with_shell(source, {command: _fail(1)})
+    assert len(str(ir_exc.fields["message"])) < 1000
+    assert ir_exc.fields["command"] == command
+
+
 def test_t4a_full_pipeline_unit_exec_discards_successful_output() -> None:
     """A checked unit exec reaches the evaluator as an outputless contract."""
     commands = {"emit": _ok("ignored output\n")}
@@ -220,6 +240,7 @@ def test_t6_spawn_error() -> None:
     ir_exc = evaluate_ir_raises_with_shell(source, commands)
     assert ir_exc.type_name == "ExecError"
     assert ir_exc.fields["timed-out"] is False
+    assert "nonexistent_cmd" in str(ir_exc.fields["message"])
 
 
 # ---------------------------------------------------------------------------
@@ -644,6 +665,10 @@ def test_t14_invalid_exec_timeout_raises_type_error_before_shell_execution(
 
     ir_exc = evaluate_ir_raises_with_shell(source, {})
     assert ir_exc.type_name == "TypeError"
+    message = str(ir_exc.fields["message"])
+    # Capitalized, and says "timeout" once rather than wrapping the parser's own wording.
+    assert message[0].isupper()
+    assert message.lower().count("timeout") == 1
 
 
 # ---------------------------------------------------------------------------

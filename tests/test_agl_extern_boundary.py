@@ -139,6 +139,7 @@ class TestValueDirectedBoundary:
 
         assert exc.type_name == "Missing"
         assert exc.fields["key"] == rendered
+        assert rendered in str(exc.fields["message"])
 
     def test_agl_dict_rejects_keys_without_an_agl_form(self, tmp_path: Path) -> None:
         companion = (

@@ -3113,19 +3113,19 @@ class TestDecodeValueRejectsMismatchedPayloads:
         ("decode", "payload", "expected"),
         [
             (ScalarDecode(kind=ScalarKind.TEXT), 42, "string"),
-            (ScalarDecode(kind=ScalarKind.INT), True, "bool"),
+            (ScalarDecode(kind=ScalarKind.INT), True, "got true"),
             (ScalarDecode(kind=ScalarKind.INT), Decimal("1.5"), "integer"),
-            (ScalarDecode(kind=ScalarKind.DECIMAL), True, "bool"),
-            (ScalarDecode(kind=ScalarKind.DECIMAL), "not a number", "decimal"),
+            (ScalarDecode(kind=ScalarKind.DECIMAL), True, "got true"),
+            (ScalarDecode(kind=ScalarKind.DECIMAL), "not a number", "number"),
             (ScalarDecode(kind=ScalarKind.BOOL), 1, "bool"),
             (ArrayDecode(elem=ScalarDecode(kind=ScalarKind.TEXT)), "not a list", "array"),
-            (_R_DECODE, [1, 2], "record"),
-            (_R_DECODE, {}, "Missing field"),
-            (_E_DECODE, {"$case": "A"}, "string for enum"),
-            (_E_DECODE, "X", "Unknown enum variant"),
-            (_E_PAYLOAD_DECODE, "oops", "object for enum"),
+            (_R_DECODE, [1, 2], "object"),
+            (_R_DECODE, {}, "missing field"),
+            (_E_DECODE, {"$case": "A"}, "member of enum"),
+            (_E_DECODE, "X", "member of enum"),
+            (_E_PAYLOAD_DECODE, "oops", "object naming a member of enum"),
             (_E_PAYLOAD_DECODE, {}, r"\$case"),
-            (_E_PAYLOAD_DECODE, {"$case": "X"}, "Unknown enum variant"),
+            (_E_PAYLOAD_DECODE, {"$case": "X"}, "member of enum"),
             (_E_PAYLOAD_DECODE, {"$case": "B"}, "missing field"),
         ],
         ids=(
@@ -3387,15 +3387,15 @@ class TestValidationErrorClassification:
         from agnette.agl.runtime.codec import _make_validation_error
 
         err = MagicMock(spec=JVE)
-        err.validator = "const"
+        err.validator = "pattern"
         err.validator_value = "X"
         err.instance = "Y"
-        err.message = "const mismatch"
+        err.message = "pattern mismatch"
         err.path = []
         decode = ScalarDecode(ScalarKind.TEXT)
         ve = _make_validation_error(err, decode)
         assert ve.category == "wrong_type"
-        assert ve.message == "const mismatch"
+        assert ve.message == "pattern mismatch"
 
     def test_unknown_record_field_in_path_matches_no_enum(self) -> None:
         """A path naming a field the record does not have matches no enum."""
@@ -3497,6 +3497,7 @@ class TestValidationErrorClassification:
         decode = ScalarDecode(ScalarKind.INT)
         err = MagicMock(spec=JVE)
         err.validator = "oneOf"
+        err.validator_value = []
         err.instance = {"$case": "X"}
         err.absolute_path = []
         err.relative_schema_path = []

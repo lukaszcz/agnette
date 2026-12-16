@@ -5479,7 +5479,27 @@ class TestExecDevelopmentPackages:
 
         assert "supplied" in exc_info.value.message
         assert "configured" not in exc_info.value.message
-        assert "configured" in capsys.readouterr().err
+        assert "prog.main.configured" in capsys.readouterr().err
+
+    def test_a_bad_configured_param_value_names_its_parameter_and_key(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _config_home(tmp_path, monkeypatch, '[prog.main]\ncount = "x"\n')
+        source = tmp_path / "prog.agl"
+        source.write_text(
+            "@param let count: int = 1\nprogram def main() -> unit =\n  print count\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(SystemExit):
+            exec_command.run(_exec_args_no_trace(source))
+
+        err = capsys.readouterr().err
+        assert "'count'" in err
+        assert "prog.main.count" in err
 
     def test_a_bad_manifest_argument_value_is_a_config_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -5769,3 +5789,18 @@ class TestExecConfigAttributeValidation:
         result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
 
         assert result.exit_code == 1, result.output
+
+    def test_invalid_value_is_reported_at_its_program(
+        self, runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _config_home(tmp_path, monkeypatch, "")
+        agl_file = tmp_path / "prog.agl"
+        agl_file.write_text(
+            "import std/config\n\n@config(config::parse-error-retries = -3)\n"
+            "program def main() -> unit = ()\n"
+        )
+
+        result = invoke(runner, ["exec", "--no-trace", str(agl_file)])
+
+        assert result.exit_code == 1, result.output
+        assert re.search(r"prog\.agl:3:\d+", result.output), result.output

@@ -456,7 +456,7 @@ class TestEnumDecode:
 
     def test_unknown_member_name_is_rejected(self) -> None:
         schema, defs = _last_expr_plan(_SHAPE_SRC)
-        with pytest.raises(ValueDecodeError):
+        with pytest.raises(ValueDecodeError, match="Triangle"):
             value_node_to_json(read_value("Rhombus(1, 2)"), schema, defs)
 
     def test_rejects_a_non_constructor_node(self) -> None:

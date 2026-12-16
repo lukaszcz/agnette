@@ -70,7 +70,7 @@
       "params": {},
       "expect": {
         "host_error": {
-          "message_contains": ["supplied by name"]
+          "message_contains": ["named-only"]
         }
       }
     }

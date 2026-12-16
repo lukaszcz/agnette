@@ -545,6 +545,21 @@ n
         scripts={"validator": ['"not an int"']},
     )
     assert ir_exc.type_name == "AgentParseError"
+    assert "integer" in str(ir_exc.fields["message"])
+
+
+def test_parse_failure_message_quotes_a_bounded_last_output() -> None:
+    """The message alone shows what the agent said, without replaying a huge response."""
+    source = """\
+let validator = AgentCommand("validator")
+let n: int = ask("Give int.", agent = validator, parse-error-retries = 0)
+n
+"""
+    response = "no number here " * 1000
+    ir_exc = evaluate_ir_raises_with_agents(source, scripts={"validator": [response]})
+    message = str(ir_exc.fields["message"])
+    assert "no number here" in message
+    assert len(message) < len(response) // 10
 
 
 # ---------------------------------------------------------------------------

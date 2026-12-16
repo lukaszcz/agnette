@@ -24,7 +24,7 @@
         "step": 0
       },
       "expect": {
-        "stdout": "caught: loop step must be positive\n0\n"
+        "stdout": "caught: Loop step must be positive, got 0\n0\n"
       }
     },
     {
@@ -33,7 +33,7 @@
         "step": -1
       },
       "expect": {
-        "stdout": "caught: loop step must be positive\n0\n"
+        "stdout": "caught: Loop step must be positive, got -1\n0\n"
       }
     }
   ]

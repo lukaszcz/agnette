@@ -201,7 +201,8 @@ def resolve_program_params(
     arguments ranking with the latter, first. A value a higher tier overrides is never
     decoded, except an invalid ``@config`` engine value, which is always reported. An
     argument given positionally and in any tier but ``@config`` is a usage error.
-    *origins* names what set each *lower* and *upper* value, for diagnostics.
+    *origins* names what set each *lower* and *upper* value but a positional one, for
+    diagnostics.
     Diagnostics come in the order: positional binding, duplicates, ``@config`` engine
     values, decode failures (by winning tier, highest first, then input order), missing
     arguments.
@@ -220,7 +221,7 @@ def resolve_program_params(
 
     others, engine_config = split_engine_values(config)
     valid_engine_config, config_diagnostics = prepare_engine_config(
-        engine_config, nominals=executable.builtin_nominals
+        engine_config, nominals=executable.builtin_nominals, span=program.span
     )
 
     kind = cache(partial(_kind, program))
@@ -260,7 +261,13 @@ def resolve_program_params(
     def decode(key: HostParamKey, tier: ParamTier, raw: object) -> "Value | Diagnostic":
         if isinstance(raw, _Typed):
             return raw.value
-        address = inherited[key].address if tier is ParamTier.INHERITED else None
+        origin = (
+            inherited[key].origin
+            if tier is ParamTier.INHERITED
+            else None
+            if key in positional_values
+            else origins.get(key)
+        )
         match kind(key):
             case _Engine():
                 return decode_engine(key, tier, raw)
@@ -271,7 +278,7 @@ def resolve_program_params(
                 if param.kind is ParamZone.POSITIONAL_ONLY and key not in positional_values:
                     return positional_only_by_name_diagnostic(param)
                 return decode_program_argument(
-                    param, raw, default_resolver=default_resolver, inherited_address=address
+                    param, raw, default_resolver=default_resolver, origin=origin
                 )
             case _Param():
                 return decode_host_param(
@@ -279,7 +286,7 @@ def resolve_program_params(
                     key,
                     raw,
                     default_resolver=default_resolver,
-                    inherited_address=address,
+                    origin=origin,
                 )
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)

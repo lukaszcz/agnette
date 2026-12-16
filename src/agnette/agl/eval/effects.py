@@ -51,10 +51,11 @@ from agnette.agl.runtime.agents import (
     decode_agent_value,
 )
 from agnette.agl.runtime.agents import agent_value as encode_agent_value
-from agnette.agl.runtime.codec import OutputSource, ParseResult
+from agnette.agl.runtime.codec import OutputSource, ParseResult, violations_summary
 from agnette.agl.runtime.engine_config import restamp_engine_setting
 from agnette.agl.runtime.externs import ActiveCall, ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
+from agnette.agl.runtime.messages import counted, quoted_excerpt, quoted_tail, sentence_case
 from agnette.agl.runtime.option import none_value, option_text, some_value
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.request import (
@@ -161,6 +162,22 @@ class EffectCtx(Protocol):
         effective_strict: bool,
         source: OutputSource,
     ) -> ParseResult: ...
+
+
+def _tail_note(prefix: str, text: str) -> str:
+    """*prefix* and the quoted end of *text*, or nothing when *text* is blank."""
+    tail = quoted_tail(text)
+    return f"{prefix}{tail}" if tail else ""
+
+
+def _exec_failure_message(message: str, note: str, stderr: str) -> str:
+    """*message*, then *note* on undecodable output, then the end of *stderr*."""
+    return (message if not note else f"{message}; {note}") + _tail_note("; stderr: ", stderr)
+
+
+def _undecodable_message(cmd: str, note: str) -> str:
+    """The ``ExecError`` message for output of *cmd* that is not text; *note* locates it."""
+    return f"Output of shell command {quoted_excerpt(cmd)} cannot be read: {note}"
 
 
 def _decode_exec_streams(stdout: CapturedOutput, stderr: CapturedOutput) -> tuple[str, str, str]:
@@ -404,10 +421,10 @@ class EffectHandlers:
                 nominal=declared,
                 fields={
                     "message": TextValue(
-                        f"Agent {agent_label!r} failed: {error.cause}"
+                        f"Agent '{agent_label}' failed: {error.cause}"
                         + (f" (exit {error.exit_code})" if error.exit_code is not None else "")
                         + (f": {error.detail}" if error.detail else "")
-                        + (f"\n{error.stderr_tail}" if error.stderr_tail else "")
+                        + _tail_note(": ", error.stderr_tail)
                     ),
                     "agent": agent,
                     "cause": TextValue(error.cause),
@@ -544,7 +561,7 @@ class EffectHandlers:
             raise AglRaise(
                 _make_exc_value(
                     "RangeError",
-                    f"parse-error-retries must not be negative, got {operands.retries}",
+                    f"Argument 'parse-error-retries' must not be negative, got {operands.retries}",
                     nominals=nominals,
                 )
             )
@@ -1011,8 +1028,7 @@ class EffectHandlers:
                 ok=result.ok,
                 raw=raw,
                 normalized_raw=result.normalized_raw or raw,
-                error_summary=result.error_msg
-                or "; ".join(error.message for error in result.errors),
+                error_summary=result.error_msg or violations_summary(result.errors),
                 span=self._ctx._user_location(node.location),
             )
             if result.ok and result.value is not None:
@@ -1021,11 +1037,13 @@ class EffectHandlers:
             last_normalized = result.normalized_raw
             last_errors = self._classify_parse_errors(result)
 
+        reasons = violations_summary(last_errors)
         self._raise_agent_parse_error(
             message=(
-                f"Agent {render_value(agent, self._descriptors())!r} failed to produce a valid "
-                f"{contract.target_type_label} after {max_attempts} attempt(s). "
-                f"Last output: {last_raw!r}"
+                f"Agent '{render_value(agent, self._descriptors())}' failed to produce a valid "
+                f"'{contract.target_type_label}' after {counted(max_attempts, 'attempt')}"
+                + (f": {reasons}" if reasons else "")
+                + f"; last output: {quoted_excerpt(last_raw or '')}"
             ),
             agent=agent,
             last_raw=last_raw,
@@ -1169,7 +1187,12 @@ class EffectHandlers:
         )
 
     def _raise_exec_parse_error(
-        self, *, command: str, last_raw: str | None, last_errors: tuple[ReqValidationError, ...]
+        self,
+        *,
+        command: str,
+        target_type_label: str,
+        last_raw: str | None,
+        last_errors: tuple[ReqValidationError, ...],
     ) -> NoReturn:
         """Raise ``ExecError`` for a typed shell-output parse failure.
 
@@ -1177,9 +1200,12 @@ class EffectHandlers:
         value. Shell execution has no agent value to carry, so representing it
         as an agent parse failure would violate that exception's typed shape.
         """
-        detail = "; ".join(error.message for error in last_errors)
+        detail = violations_summary(last_errors)
+        subject = f"Output of shell command {quoted_excerpt(command)} failed to parse"
         self._raise_exec_error(
-            f"exec output failed to parse: {detail}" if detail else "exec output failed to parse",
+            f"{subject} as '{target_type_label}'"
+            + (f": {detail}" if detail else "")
+            + f"; output: {quoted_excerpt(last_raw or '')}",
             command=command,
             exit_code=0,
             stdout=last_raw or "",
@@ -1195,7 +1221,13 @@ class EffectHandlers:
         """
         text, note = stdout.text_or_note("stdout")
         if note is not None:
-            self._raise_exec_error(note, command=cmd, exit_code=exit_code, stdout="", stderr="")
+            self._raise_exec_error(
+                _undecodable_message(cmd, note),
+                command=cmd,
+                exit_code=exit_code,
+                stdout="",
+                stderr="",
+            )
         return text.rstrip("\n")
 
     def _raise_nonzero_exit_error(
@@ -1203,9 +1235,9 @@ class EffectHandlers:
     ) -> NoReturn:
         """Raise ``ExecError`` for a non-zero exit, decoding both streams for its fields."""
         stdout_text, stderr_text, note = _decode_exec_streams(stdout, stderr)
-        message = f"Shell command exited with code {returncode}: {cmd!r}"
+        message = f"Shell command exited with code {returncode}: {quoted_excerpt(cmd)}"
         self._raise_exec_error(
-            message if not note else f"{message}; {note}",
+            _exec_failure_message(message, note, stderr_text),
             command=cmd,
             exit_code=returncode,
             stdout=stdout_text,
@@ -1299,7 +1331,7 @@ class EffectHandlers:
                 span=self._ctx._user_location(location),
             )
             self._raise_exec_error(
-                f"Failed to spawn shell: {spawn_error}",
+                f"Failed to spawn shell command {quoted_excerpt(cmd)}: {spawn_error}",
                 command=cmd,
                 exit_code=-1,
                 stdout="",
@@ -1317,9 +1349,9 @@ class EffectHandlers:
                 span=self._ctx._user_location(location),
             )
             stdout_text, stderr_text, note = _decode_exec_streams(result.stdout, result.stderr)
-            message = f"Shell command timed out (idle timeout exceeded): {cmd!r}"
+            message = f"Shell command timed out (idle timeout exceeded): {quoted_excerpt(cmd)}"
             self._raise_exec_error(
-                message if not note else f"{message}; {note}",
+                _exec_failure_message(message, note, stderr_text),
                 command=cmd,
                 exit_code=exit_code,
                 stdout=stdout_text,
@@ -1358,7 +1390,7 @@ class EffectHandlers:
                 timeout = parse_positive_timeout(timeout_text)
             except ValueError as exc:
                 raise AglRaise(
-                    _make_exc_value("TypeError", f"invalid timeout: {exc}", nominals=nominals)
+                    _make_exc_value("TypeError", sentence_case(str(exc)), nominals=nominals)
                 ) from exc
         cwd = None if cwd_text is None else Path(cwd_text)
         limits = decode_exec_sandbox(sandbox_value, nominals)
@@ -1378,7 +1410,7 @@ class EffectHandlers:
             stdout_text, stderr_text, note = _decode_exec_streams(stdout, stderr)
             if note:
                 self._raise_exec_error(
-                    note,
+                    _undecodable_message(cmd, note),
                     command=cmd,
                     exit_code=actual_exit_code,
                     stdout=stdout_text,
@@ -1438,8 +1470,7 @@ class EffectHandlers:
                 ok=result.ok,
                 raw=last_raw or "",
                 normalized_raw=result.normalized_raw or (last_raw or ""),
-                error_summary=result.error_msg
-                or "; ".join(error.message for error in result.errors),
+                error_summary=result.error_msg or violations_summary(result.errors),
                 span=self._ctx._user_location(node.location),
             )
 
@@ -1450,6 +1481,7 @@ class EffectHandlers:
 
         self._raise_exec_parse_error(
             command=cmd,
+            target_type_label=contract.target_type_label,
             last_raw=last_raw,
             last_errors=last_errors,
         )

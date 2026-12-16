@@ -148,10 +148,11 @@ def raise_key_error(exc_cls: AglExceptionClass, message: str, key: object) -> No
     """Raise the key-carrying AgL exception *exc_cls* (``KeyError``, ``DuplicateKeyError``).
 
     The exception's ``key`` field is the host *key* rendered in AgL value syntax
-    (text quoted), exactly as a missing-key index failure renders it.
+    (text quoted), exactly as a missing-key index failure renders it; the message
+    ends with it, as ``<message>: <key>``.
     """
     rendered = render_key_value_syntax(decode_boundary_value(key), current_descriptors())
-    raise AglException(exc_cls(message=message, key=rendered))
+    raise AglException(exc_cls(message=f"{message}: {rendered}", key=rendered))
 
 
 def raise_parse_error(exc_cls: AglExceptionClass, raw: str, message: str) -> NoReturn:
@@ -1029,6 +1030,22 @@ def _encode_boundary_value(
     return encoded
 
 
+#: The boundary constructor to use in place of a Python value that does not cross.
+_BOUNDARY_SUBSTITUTES: dict[type, str] = {
+    list: "agl.array([...])",
+    tuple: "agl.array([...])",
+    dict: "agl.dict({...}) or agl.json(...)",
+    float: "decimal.Decimal",
+}
+
+
+def _unsupported_message(obj: object) -> str:
+    """Say that the Python *obj* has no AgL representation, and what to pass instead."""
+    message = f"a Python '{type(obj).__name__}' has no AgL representation"
+    substitute = _BOUNDARY_SUBSTITUTES.get(type(obj))
+    return message if substitute is None else f"{message}; use {substitute}"
+
+
 def decode_boundary_value(obj: object) -> Value:
     """Decode a Python boundary representation by its concrete type.
 
@@ -1080,4 +1097,4 @@ def _decode_boundary_value(obj: object, memo: dict[int, Value]) -> Value:
         decoded = cast("_AglNominalShape", obj)._agl_decode(memo)
         memo[id(obj)] = decoded
         return decoded
-    raise BoundaryViolation(f"unsupported Python extern value {type(obj).__name__}")
+    raise BoundaryViolation(_unsupported_message(obj))

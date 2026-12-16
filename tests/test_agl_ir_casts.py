@@ -363,6 +363,7 @@ let x = j as int
 def test_cast_raises_cast_error(source: str) -> None:
     ir_exc = evaluate_ir_raises(source)
     assert ir_exc.type_name == "CastError"
+    assert "'int'" in str(ir_exc.fields["message"])
 
 
 _MISSING_MEMBER_SOURCES = (
@@ -451,7 +452,7 @@ let x = "{\\"v\\": \\"z\\", \\"extra\\": 1}" as Node
 ()
 """
     message = str(evaluate_ir_raises(source).fields["message"])
-    positions = [message.index(part) for part in ("extra", "'z'", "tag")]
+    positions = [message.index(part) for part in ("extra", '"z"', "tag")]
     assert positions == sorted(positions)
 
 
@@ -892,13 +893,13 @@ def test_decode_scalar_success_branches() -> None:
 @pytest.mark.parametrize(
     "schema,obj,message",
     [
-        (ScalarDecode(ScalarKind.TEXT), 5, "Expected string, got int"),
-        (ScalarDecode(ScalarKind.INT), True, "Expected integer, got bool"),
-        (ScalarDecode(ScalarKind.INT), "x", "Expected integer, got str 'x'"),
-        (ScalarDecode(ScalarKind.DECIMAL), True, "Expected decimal, got bool"),
-        (ScalarDecode(ScalarKind.DECIMAL), "x", "Expected decimal, got str 'x'"),
-        (ScalarDecode(ScalarKind.BOOL), 1, "Expected bool, got int"),
-        (ArrayDecode(ScalarDecode(ScalarKind.INT)), 5, "Expected array, got int"),
+        (ScalarDecode(ScalarKind.TEXT), 5, "expected string, got 5"),
+        (ScalarDecode(ScalarKind.INT), True, "expected integer, got true"),
+        (ScalarDecode(ScalarKind.INT), "x", 'expected integer, got "x"'),
+        (ScalarDecode(ScalarKind.DECIMAL), True, "expected number, got true"),
+        (ScalarDecode(ScalarKind.DECIMAL), "x", 'expected number, got "x"'),
+        (ScalarDecode(ScalarKind.BOOL), 1, "expected boolean, got 1"),
+        (ArrayDecode(ScalarDecode(ScalarKind.INT)), 5, "expected array, got 5"),
         (
             RecordDecode(
                 _FOO,
@@ -912,7 +913,7 @@ def test_decode_scalar_success_branches() -> None:
                 alias=None,
             ),
             5,
-            "Expected object for record, got int",
+            "expected object, got 5",
         ),
         (
             RecordDecode(
@@ -927,7 +928,7 @@ def test_decode_scalar_success_branches() -> None:
                 alias=None,
             ),
             {},
-            "Missing field 'a'",
+            "missing field 'a'",
         ),
         (
             EnumDecode(
@@ -938,7 +939,7 @@ def test_decode_scalar_success_branches() -> None:
                 host_agent=False,
             ),
             5,
-            "Expected string for enum, got int",
+            "expected a member of enum 'Color' (Red), got 5",
         ),
         (
             EnumDecode(
@@ -949,7 +950,7 @@ def test_decode_scalar_success_branches() -> None:
                 host_agent=False,
             ),
             {"$case": "Red"},
-            "Expected string for enum, got dict",
+            'expected a member of enum \'Color\' (Red), got {"$case": "Red"}',
         ),
         (
             EnumDecode(
@@ -960,7 +961,7 @@ def test_decode_scalar_success_branches() -> None:
                 host_agent=False,
             ),
             "Purple",
-            "Unknown enum variant 'Purple' for 'Color'. Valid variants: ['Red']",
+            "expected a member of enum 'Color' (Red), got \"Purple\"",
         ),
         (
             EnumDecode(
@@ -988,7 +989,7 @@ def test_decode_scalar_success_branches() -> None:
                 host_agent=False,
             ),
             {"$case": "Circle"},
-            "Enum variant 'Circle' is missing field 'r'",
+            "enum member 'Circle' is missing field 'r'",
         ),
     ],
 )
@@ -1073,7 +1074,7 @@ def test_decode_nested_record_and_enum_success() -> None:
 
 
 def test_run_decode_value_conversion_failed_when_schema_permits() -> None:
-    """A permissive schema that the decode walk still rejects → 'Value conversion failed'."""
+    """A permissive schema that the decode walk still rejects fails the cast."""
     conversion = _decode_cast(
         source=DecodeSource.JSON,
         source_label="json",
@@ -1081,7 +1082,7 @@ def test_run_decode_value_conversion_failed_when_schema_permits() -> None:
         json_schema="{}",  # accepts anything
         decode=ScalarDecode(ScalarKind.INT),
     )
-    with pytest.raises(AglCastConversion, match="Value conversion failed"):
+    with pytest.raises(AglCastConversion, match="integer"):
         _run(conversion, JsonValue("not-an-int"))
 
 
