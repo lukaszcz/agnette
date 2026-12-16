@@ -80,7 +80,7 @@ per-module environments and tables in :class:`_PreparedProgram`;
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -170,6 +170,7 @@ from agnette.agl.typecheck.env import (
     GenericTypeDef,
     ProgramAliasResolution,
     PublishedModuleSurface,
+    TopLevelSpelling,
     TypeEnvironment,
     UnappliedGenericTypeError,
     _assert_checked_module_annotations_closed,
@@ -257,6 +258,28 @@ def program_funcdefs(
         for item in static_items(checked_module.resolved.program.body.items)
         if isinstance(item, FuncDef) and item.is_program
     )
+
+
+type TypeLabeller = Callable[[ModuleId, Type], str | None]
+"""Labels a type as a module writes it; ``None`` leaves the type its runtime name."""
+
+
+def top_level_type_labeller(program: ResolvedProgram, checked: CheckedProgram) -> TypeLabeller:
+    """Return a labeller of *checked*'s types as each module's top level writes them.
+
+    *checked* is *program*'s checked output, so it checks exactly *program*'s modules.
+    """
+    table = checked.modules[checked.entry_id].type_env.type_table
+    spellings: dict[ModuleId, TopLevelSpelling] = {}
+
+    def label(module_id: ModuleId, typ: Type) -> str:
+        if module_id not in spellings:
+            speller = program.top_level_type_speller(module_id)
+            spellings[module_id] = TopLevelSpelling(speller, table)
+        with spellings[module_id].within():
+            return repr(typ)
+
+    return label
 
 
 def assert_checked_program_closed(

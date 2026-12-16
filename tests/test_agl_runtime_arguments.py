@@ -113,7 +113,6 @@ def _param_and_info(
         name=name,
         kind=kind,
         type=typ,
-        type_label=repr(typ),
         has_default=not required,
         span=_span(line),
         cli=ProgramOptionSpec(name=name),
@@ -474,7 +473,6 @@ def test_program_parameter_dataclass_carries_all_fields() -> None:
         has_default=False,
         span=span,
         decoder=decoder,
-        type_label="int",
     )
     assert param.name == "count"
     assert param.kind == ParamZone.STANDARD

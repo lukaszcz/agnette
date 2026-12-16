@@ -1204,7 +1204,7 @@ class PipelineDriver:
         aliases = _TypeAliasIndex(checked)
         return replace(
             static,
-            programs=_program_decl_infos(checked, resolved, aliases),
+            programs=_program_decl_infos(checked, resolved.graph, aliases),
             host_params=_declared_param_infos(checked, resolved.graph, aliases),
         )
 
@@ -1558,10 +1558,13 @@ class PipelineDriver:
         if executable is None:
             from agnette.agl.lower import lower_program
             from agnette.agl.syntax.resources import ResourceError
+            from agnette.agl.typecheck.program import top_level_type_labeller
 
             try:
                 with frontend_recursion_boundary():
-                    executable = lower_program(compiled)
+                    executable = lower_program(
+                        compiled, label_type=top_level_type_labeller(resolved, compiled.checked)
+                    )
             except (AglError, ResourceError) as exc:
                 diagnostic = diagnostic_from_span(str(exc), exc.span)
                 return (
@@ -1702,7 +1705,7 @@ def _select_program_inventory(
 
 def _program_decl_infos(
     checked: "CheckedProgram",
-    resolved: "ResolvedProgram",
+    graph: "ModuleGraph",
     aliases: "_TypeAliasIndex",
 ) -> tuple[ProgramDeclInfo, ...]:
     """Return every ``program def`` declaration's info, in stable sorted order.
@@ -1716,7 +1719,6 @@ def _program_decl_infos(
     from agnette.agl.typecheck.program import program_funcdefs
     from agnette.agl.typecheck.reachability import reachable_from
 
-    graph = resolved.graph
     program_infos: list[ProgramDeclInfo] = []
     for module_id, checked_module, item in program_funcdefs(checked.modules):
         scope_path = scope_names(item.scope_path)
@@ -1727,7 +1729,7 @@ def _program_decl_infos(
                 name=item.name,
                 node_id=item.node_id,
                 span=item.span,
-                parameters=_program_param_infos(checked, resolved, module_id, item, aliases),
+                parameters=_program_param_infos(checked, module_id, item, aliases),
                 is_entry=module_id == checked.entry_id,
                 doc=checked_module.resolved.attributes.docs.get(item.node_id),
                 reachable=reachable_from(checked, (module_id, scope_path, item.name)),
@@ -1875,7 +1877,6 @@ def _declared_param_infos(
 
 def _program_param_infos(
     checked: "CheckedProgram",
-    resolved: "ResolvedProgram",
     module_id: "ModuleId",
     funcdef: "FuncDef",
     aliases: "_TypeAliasIndex",
@@ -1885,26 +1886,16 @@ def _program_param_infos(
     Pairs each AST ``Param`` (for its declaration span, annotation, and the
     option presentation scope recognized for it) with the checker's
     ``ParamSpec`` (for its zone, type, and default) positionally — the two
-    describe the same parameter list, in the same declaration order. A type is
-    labelled as the declaring module writes it.
+    describe the same parameter list, in the same declaration order.
     """
-    from agnette.agl.typecheck.env import TopLevelSpelling
-
     checked_module = checked.modules[module_id]
     type_table = checked_module.type_env.type_table
     signature = checked_module.type_env.function_signature_of(funcdef.node_id)
-    spelling = TopLevelSpelling(resolved.top_level_type_speller(module_id), type_table)
-
-    def label(typ: "Type") -> str:
-        with spelling.within():
-            return repr(typ)
-
     return tuple(
         ProgramParamInfo(
             name=param_spec.name,
             kind=param_spec.kind,
             type=param_spec.type,
-            type_label=label(param_spec.type),
             has_default=param_spec.has_default,
             span=ast_param.span,
             cli=_typed_option_spec(

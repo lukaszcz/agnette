@@ -86,7 +86,6 @@ def _argument(
         name=name,
         kind=kind,
         type=type_,
-        type_label=repr(type_),
         has_default=has_default,
         span=_SPAN,
         cli=_option(name),

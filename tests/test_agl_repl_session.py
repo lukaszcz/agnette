@@ -3621,6 +3621,26 @@ class TestModuleParameterSeeds:
         assert session.eval_entry("import settings\nsettings::value").ok
         assert owners == [tmp_path.resolve()]
 
+    def test_an_undecodable_seed_names_its_type_as_the_module_writes_it(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "settings.agl").write_text(
+            "@param let value: Option[int] = None\n", encoding="utf-8"
+        )
+
+        def resolve(
+            params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
+        ) -> Mapping[HostParamKey, object]:
+            return {params[0].key: "x"}
+
+        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        result = session.eval_entry("import settings\nsettings::value")
+
+        assert not result.ok
+        messages = " ".join(diagnostic.message for diagnostic in result.diagnostics)
+        assert "Option[int]" in messages
+        assert "std/option::" not in messages
+
     def test_resolver_is_not_called_for_a_module_without_parameters(self, tmp_path: Path) -> None:
         (tmp_path / "plain.agl").write_text("let value: int = 1\n", encoding="utf-8")
 

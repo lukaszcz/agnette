@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from agnette.agl.semantics.type_table import DeclKey, TypeDef
     from agnette.agl.semantics.types import Type
     from agnette.agl.typecheck.env import CheckedModule
+    from agnette.agl.typecheck.program import TypeLabeller
 
 __all__ = [
     "LinkImage",
@@ -460,8 +461,12 @@ def lower_repl_program(
     *,
     image: LinkImage,
     source_text: str,
+    label_type: TypeLabeller | None = None,
 ) -> LoweredReplEntry:
-    """Incrementally link a match-compiled module graph into a REPL image."""
+    """Incrementally link a match-compiled module graph into a REPL image.
+
+    *label_type* names host parameter types, as for :func:`lower_program`.
+    """
     from agnette.agl.lower.program import lower_program
 
     # NOTE: ``image._linked_modules`` is intentionally NOT updated here. Linking
@@ -473,6 +478,7 @@ def lower_repl_program(
         _link=image._state,
         _already_linked=frozenset(image._linked_modules),
         _entry_source_text=source_text,
+        label_type=label_type,
     )
     checked = compiled.checked
     entry = checked.modules[checked.entry_id].resolved.program

@@ -1369,14 +1369,21 @@ class TestExecCommandEdgePaths:
         captured = capsys.readouterr()
         assert "error:" in captured.err
 
-    def test_undecodable_program_argument_names_its_type_as_the_program_writes_it(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    @pytest.mark.parametrize(
+        "source",
+        [
+            'program def main(tag: Option[int] = None) -> unit = print "%{tag}"\n',
+            '@param let tag: Option[int] = None\n\nprogram def main() -> unit = print "%{tag}"\n',
+            'def label(@param tag: Option[int] = None) -> text = "%{tag}"\n\n'
+            "program def main() -> unit = print label()\n",
+        ],
+        ids=["program-argument", "module-parameter", "function-parameter"],
+    )
+    def test_an_undecodable_value_names_its_type_as_the_program_writes_it(
+        self, source: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         agl_file = tmp_path / "test.agl"
-        write_file_program(
-            agl_file,
-            'program def main(tag: Option[int] = None) -> unit = print "%{tag}"\n',
-        )
+        write_file_program(agl_file, source)
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(_exec_args(agl_file, argument_tokens=["--tag", "x"]))
