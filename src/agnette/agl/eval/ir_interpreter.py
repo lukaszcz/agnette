@@ -2126,7 +2126,9 @@ class IrInterpreter:
             decode_agent_value(value, self._program.builtin_nominals).argv()
         except ValueError as exc:
             rendered = render_value(value, self._descriptors)
-            raise HostConfigurationError(f"invalid agent setting {rendered}: {exc}") from exc
+            raise HostConfigurationError(
+                invalid_value_message("setting 'agent'", None, f"{exc} ({rendered})")
+            ) from exc
 
     # ------------------------------------------------------------------
     # Builtin-var register access
