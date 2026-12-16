@@ -8133,17 +8133,21 @@ class TestEdgeCases:
     def test_config_copy_destination_does_not_exist(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
-        """Copying config to a non-existent destination: files are not copied."""
+        """Copying config to a non-existent destination is an error that creates nothing."""
         project = _make_workspace_project(tmp_path, env)
         src = project / "repo"
         (project / "config" / ".env").write_text("KEY=val")
 
-        run_agm(
+        result = run_agm(
             ["config", "cp", str(tmp_path / "nonexistent")],
             env=env,
             cwd=str(src),
+            check=False,
         )
-        # cpconfig.sh does not create the target directory — nothing is copied.
+        # Regression: nothing was copied, yet the command exited 0.
+        assert result.returncode == 1
+        assert result.stderr.startswith("error: ")
+        assert "nonexistent" in result.stderr
         assert not (tmp_path / "nonexistent").exists()
 
     def test_init_derives_name_from_bare_url(self, tmp_path: Path, env: dict[str, str]) -> None:
