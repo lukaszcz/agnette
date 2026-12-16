@@ -1062,6 +1062,17 @@ class TestConfigEnv:
         assert result.stdout == ""
         assert result.stderr.startswith("error: cannot source config/env.sh")
 
+    def test_a_dotenv_line_that_is_not_a_statement_is_located(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_workspace_project(tmp_path, env)
+        (project / "config" / ".env").write_text("VALUE=1\nnot a statement\n", encoding="utf-8")
+
+        result = run_agm(["config", "env"], env=env, cwd=str(project))
+
+        assert "export VALUE=1" in result.stdout
+        assert result.stderr.startswith("warning: config/.env:2:")
+
     def test_eval_refreshes_current_shell_from_project_config(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:

@@ -10,7 +10,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from dotenv.main import DotEnv
+from dotenv.parser import parse_stream
 from dotenv.variables import parse_variables
 
 from agnette.core.path import display_path
@@ -169,17 +169,27 @@ def load_dotenv_file(path: Path, env: Mapping[str, str] | None = None) -> dict[s
 
     resolved_env = clone_env(env)
     values: dict[str, str] = {}
-    # ``parse`` yields each assignment verbatim; the references in it are then
-    # resolved here against *env* and the assignments already read, rather than
-    # against the ambient process environment.
-    for key, value in DotEnv(path, encoding="utf-8").parse():
+    # Each assignment is read verbatim; the references in it are then resolved
+    # here against *env* and the assignments already read, rather than against
+    # the ambient process environment.
+    with path.open(encoding="utf-8") as stream:
+        bindings = list(parse_stream(stream))
+    for binding in bindings:
+        if binding.error:
+            print(
+                f"warning: {display_path(path)}:{binding.original.line}: "
+                "ignoring invalid dotenv statement",
+                file=sys.stderr,
+            )
+        if binding.key is None:
+            continue
         resolved = (
             ""
-            if value is None
-            else "".join(atom.resolve(resolved_env) for atom in parse_variables(value))
+            if binding.value is None
+            else "".join(atom.resolve(resolved_env) for atom in parse_variables(binding.value))
         )
-        values[key] = resolved
-        resolved_env[key] = resolved
+        values[binding.key] = resolved
+        resolved_env[binding.key] = resolved
     return values
 
 
