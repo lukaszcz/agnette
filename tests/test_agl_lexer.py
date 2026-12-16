@@ -1011,6 +1011,12 @@ class TestSingleQuotedStrings:
         with pytest.raises(UnterminatedTripleQuotedStringError):
             tok(f"{quote}hello")
 
+    def test_unterminated_triple_quoted_string_names_where_it_opens(self) -> None:
+        """Reported at end of input, the literal's opening is what the reader must find."""
+        with pytest.raises(UnterminatedTripleQuotedStringError) as exc_info:
+            tok('let a = 1\nlet b = """hello\nmore\nlet c = 2\n')
+        assert "line 2, column 9" in str(exc_info.value)
+
 
 # ---------------------------------------------------------------------------
 # `$` verbatim text literal

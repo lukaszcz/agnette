@@ -497,7 +497,7 @@ class _Scanner:
 
         try:
             if triple:
-                yield from self._scan_triple_template(quote)
+                yield from self._scan_triple_template(start_line, start_col, quote)
             else:
                 yield from self._scan_single_template(quote)
         except IncompleteInputError:
@@ -677,8 +677,10 @@ class _Scanner:
                 yield token
                 self._track_code_token(token)
 
-    def _scan_triple_template(self, quote: str = '"') -> Iterator[Token]:
-        """Scan the body of a triple-quoted template, yielding tokens.
+    def _scan_triple_template(
+        self, start_line: int, start_col: int, quote: str = '"'
+    ) -> Iterator[Token]:
+        """Scan the body of a triple-quoted template opened at *start_line*:*start_col*.
 
         Triple-quoted dedent rule:
         1. Collect decoded literal runs until the closing triple-quote, tracking
@@ -711,7 +713,9 @@ class _Scanner:
             if self._at_end():
                 span = self._span_here()
                 raise UnterminatedTripleQuotedStringError(
-                    "Unterminated triple-quoted string literal.", span=span
+                    "Unterminated triple-quoted string literal "
+                    f"(it opens at line {start_line}, column {start_col}).",
+                    span=span,
                 )
             ch = self._peek()
             if ch == quote and self._peek(1) == quote and self._peek(2) == quote:
