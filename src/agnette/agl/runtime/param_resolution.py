@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from collections.abc import Set as AbstractSet
 
+    from agnette.agl.ir.contracts import ParamDecoder
     from agnette.agl.ir.nodes import UseDefault
     from agnette.agl.ir.program import ExecutableProgram
     from agnette.agl.ir.static_keys import StaticBindingKey
@@ -189,6 +190,7 @@ def resolve_program_params(
     upper: "Mapping[HostParamKey, object]",
     supplied: "AbstractSet[HostParamKey]",
     default_resolver: "DefaultResolver",
+    engine_decoders: "Mapping[str, ParamDecoder]",
 ) -> ProgramParamResolution:
     """Rank and decode every host parameter value of *program*, whatever its kind.
 
@@ -251,7 +253,7 @@ def resolve_program_params(
             },
         },
     }
-    decode_engine = engine_setting_decoder(executable.engine_decoders)
+    decode_engine = engine_setting_decoder(engine_decoders)
 
     def decode(key: HostParamKey, tier: ParamTier, raw: object) -> "Value | Diagnostic":
         if isinstance(raw, _Typed):

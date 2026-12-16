@@ -773,6 +773,38 @@ class TestReplRun:
         assert seeded.value is not None
         assert "AgentSandbox::Native" in render_value(seeded.value, session.descriptors())
 
+    def test_cli_sandbox_seed_accepts_a_member_external_name_without_the_stdlib(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_plain_console: list[dict[str, object]],
+    ) -> None:
+        from agnette.agl.runtime.render import render_value
+
+        _isolated_home(monkeypatch, tmp_path)
+        repl_command.run(_args(sandbox="native", no_stdlib=True))
+        session: ReplSession = fake_plain_console[0]["session"]
+
+        assert session.eval_entry("import std/config").ok
+        seeded = session.eval_entry("std/config::sandbox")
+        assert seeded.ok
+        assert seeded.value is not None
+        assert "AgentSandbox::Native" in render_value(seeded.value, session.descriptors())
+
+    def test_agent_sandbox_default_accepts_a_member_external_name_without_the_stdlib(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_plain_console: list[dict[str, object]],
+    ) -> None:
+        home = _isolated_home(monkeypatch, tmp_path)
+        (home / ".agm").mkdir()
+        (home / ".agm" / "config.toml").write_text('[agent.claude]\nsandbox = "native"\n')
+
+        repl_command.run(_args(no_stdlib=True))
+
+        assert len(fake_plain_console) == 1
+
     def test_repl_run_wires_a_real_sandbox_context_into_the_session(
         self,
         monkeypatch: pytest.MonkeyPatch,

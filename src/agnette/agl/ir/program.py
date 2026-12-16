@@ -473,8 +473,6 @@ class ExecutableProgram:
         -> its host-value decoder, compiled alongside program parameter signatures.
       ``param_spans`` — every ``@param`` identity -> declaration span,
         retained to anchor host-value decode diagnostics in their source file.
-      ``engine_decoders`` — every engine setting -> its host-value decoder onto the
-        standard identity, honoring the loaded ``builtin`` declarations' spellings.
       ``type_descriptors`` — one ``TypeDescriptor`` per closed type the program uses as an
         ask, exec, decoding-cast or extern target, keyed by ``DescriptorId``; ``IrTypeDescriptor``
         operands name them.
@@ -526,7 +524,6 @@ class ExecutableProgram:
         default_factory=dict
     )
     param_decoders: dict[HostParamKey, ParamDecoder] = field(default_factory=dict)
-    engine_decoders: dict[str, ParamDecoder] = field(default_factory=dict)
     param_spans: Mapping[HostParamKey, object] = field(default_factory=dict)
     type_descriptors: dict[DescriptorId, TypeDescriptor] = field(default_factory=dict)
     descriptor_templates: dict[DescriptorId, DescriptorTemplate] = field(default_factory=dict)

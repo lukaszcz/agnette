@@ -725,23 +725,15 @@ class ReplSession:
         self._open_failure = diagnostics
         return diagnostics
 
-    def engine_setting_decoders(self) -> "dict[str, ParamDecoder]":
-        """Return the engine-setting decoders honoring the loaded ``builtin`` declarations.
+    def engine_setting_decoders(self) -> "Mapping[str, ParamDecoder]":
+        """Return the engine-setting decoders honoring the standard ``builtin`` declarations.
 
         Reflects the library image :meth:`open` loaded; a host decodes the settings whose
         values name those declarations' members through them.
         """
-        from agnette.agl.type_schema import engine_setting_decoders
-        from agnette.agl.typecheck.builtin_contracts import loaded_builtin_names
+        from agnette.agl.standard_decoders import StandardEngineDecoders
 
-        return engine_setting_decoders(
-            loaded_builtin_names(
-                {
-                    module_id: module.resolved
-                    for module_id, module in self._retained_resolved_modules.items()
-                }
-            )
-        )
+        return StandardEngineDecoders(self._retained_resolved_modules, self._ensure_roots())
 
     def seed_engine_settings(
         self,

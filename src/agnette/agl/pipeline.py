@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from agnette.agent.spec_defaults import AgentSpecResolver
     from agnette.agl.attributes import ProgramOptionSpec
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
-    from agnette.agl.ir.contracts import ExceptionFieldEncode
+    from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
     from agnette.agl.ir.ids import Location, NominalId, SourceId, SymbolId
     from agnette.agl.ir.program import (
         ExecutableProgram,
@@ -215,6 +215,9 @@ class ArgumentPreflight:
         decoded winning value and winning :class:`ParamTier`. A setting no source
         sets is absent. The host derives the settings that depend on several keys
         (``trace``) from it.
+    ``engine_decoders``
+        The engine-setting decoders the settings were decoded through, for the host's own
+        values of those types.
     """
 
     result: "RunResult"
@@ -223,6 +226,7 @@ class ArgumentPreflight:
     param_seeds: "Mapping[StaticBindingKey, Value]"
     function_param_seeds: "Mapping[FunctionParamKey, Value]"
     engine: EngineSettings
+    engine_decoders: "Mapping[str, ParamDecoder]"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1391,11 +1395,14 @@ class PipelineDriver:
         a configuration one. An invalid engine setting value has no source location.
         """
         from agnette.agl.runtime.param_resolution import resolve_program_params
+        from agnette.agl.standard_decoders import StandardEngineDecoders
 
         result, executable = self._lower_and_record(prepared, program, compiled=compiled)
         if executable is None or not result.ok:
             return ArgumentPreflightFailure(result=result)
 
+        assert prepared.resolved is not None
+        engine_decoders = StandardEngineDecoders(prepared.resolved.modules, prepared.roots)
         get_interp = lazy_interpreter(executable)
         resolution = resolve_program_params(
             executable,
@@ -1407,6 +1414,7 @@ class PipelineDriver:
             upper=param_values or {},
             supplied=supplied,
             default_resolver=resolver_over_interpreter(get_interp),
+            engine_decoders=engine_decoders,
         )
         if resolution.diagnostics:
             return ArgumentPreflightFailure(
@@ -1425,6 +1433,7 @@ class PipelineDriver:
             param_seeds=resolution.param_seeds,
             function_param_seeds=resolution.function_param_seeds,
             engine=resolution.engine,
+            engine_decoders=engine_decoders,
         )
 
     @staticmethod

@@ -138,9 +138,7 @@ def host_agent_sandbox_resolver(
     validated regardless; exit 1 naming the key when one is invalid.
     """
     try:
-        resolver = agent_sandbox_resolver(
-            AgentConfig.from_merged(merged_config), decoders["sandbox"]
-        )
+        resolver = agent_sandbox_resolver(AgentConfig.from_merged(merged_config), decoders)
     except ValueError as exc:
         _invalid_agent_configuration(exc)
     rank = settings.ranks.get("sandbox")

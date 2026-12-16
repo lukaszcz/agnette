@@ -164,8 +164,8 @@ RUNTIME_LIVE_ENGINE_KEYS: frozenset[str] = engine_keys_for(EngineKeyConsumer.RUN
 
 HOST_CONSUMED_ENGINE_KEYS: frozenset[str] = engine_keys_for(EngineKeyConsumer.HOST_CONSUMED)
 
-# Keys whose values name ``builtin`` declarations' members: they decode only once the
-# declarations are loaded, which honors their attributes.
+# Keys whose values name ``builtin`` declarations' members: they decode over the standard
+# declarations, which honors their attributes.
 DECLARATION_VALUED_ENGINE_KEYS: frozenset[str] = frozenset(
     spec.name
     for spec in ENGINE_KEYS

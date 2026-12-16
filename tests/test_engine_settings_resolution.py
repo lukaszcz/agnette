@@ -12,17 +12,22 @@ import pytest
 from agnette.agl.diagnostics import Diagnostic, configured_diagnostics
 from agnette.agl.ir.static_keys import StaticBindingKey, static_binding_key
 from agnette.agl.modules.ids import STD_CONFIG_ID
+from agnette.agl.modules.roots import RootSet
 from agnette.agl.runtime.arguments import OptionSome, ParamTier, option_none_raw
 from agnette.agl.runtime.engine_config import (
     EngineSettings,
+    decode_engine_raw,
     engine_setting_decoder,
     split_engine_values,
 )
 from agnette.agl.runtime.param_resolution import resolve_host_params
 from agnette.agl.semantics.values import BoolValue, Value
+from agnette.agl.standard_decoders import StandardEngineDecoders
 from agnette.agl.type_schema import engine_setting_decoders
 from agnette.agm.cli_support.engine_seeds import engine_seed_values, trace_decision
+from agnette.config.engine_keys import ENGINE_KEY_NAMES
 from agnette.core.log import TraceDecision
+from tests._agl_helpers import prepare_inline_code
 
 _Tiers = list[tuple[ParamTier, dict[str, object]]]
 
@@ -225,3 +230,24 @@ def test_each_programs_engine_decoders_are_its_own() -> None:
     first.pop(name)
 
     assert name in engine_setting_decoders({})
+
+
+class TestStandardEngineDecoders:
+    def test_a_partial_standard_library_import_decodes_like_a_full_one(self) -> None:
+        prepared = prepare_inline_code("import std/option\n()\n", default_stdlib=False)
+        assert prepared.resolved is not None
+        assert STD_CONFIG_ID not in prepared.resolved.modules
+        decoders = StandardEngineDecoders(prepared.resolved.modules, prepared.roots)
+
+        native = decode_engine_raw("sandbox", "native", decoders["sandbox"])
+
+        assert native == decode_engine_raw("sandbox", "Native", decoders["sandbox"])
+
+    def test_roots_without_a_standard_library_leave_the_declared_names(self) -> None:
+        decoders = StandardEngineDecoders({}, RootSet(roots=frozenset()))
+
+        assert set(decoders) == ENGINE_KEY_NAMES
+        assert len(decoders) == len(ENGINE_KEY_NAMES)
+        decode_engine_raw("sandbox", "Native", decoders["sandbox"])
+        with pytest.raises(ValueError):
+            decode_engine_raw("sandbox", "native", decoders["sandbox"])

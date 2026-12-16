@@ -384,6 +384,61 @@ class TestSandboxSettingAcceptedSpellingsFromConfig:
             assert substring in rendered
 
 
+class TestSandboxSpellingsWithoutLoadedDeclarations:
+    """A program loading none of the standard library decodes host text like any other."""
+
+    @staticmethod
+    def _program(tmp_path: Path) -> Path:
+        program = tmp_path / "program.agl"
+        program.write_text("program def main() -> unit =\n  ()\n")
+        return program
+
+    @pytest.mark.parametrize(
+        "cli_literal", ["none", "native", "auto", "Disabled", "Sandbox(patch = false)"]
+    )
+    def test_exec_accepts_every_sandbox_spelling_from_cli(
+        self, tmp_path: Path, cli_literal: str
+    ) -> None:
+        args = _exec_args_no_trace(self._program(tmp_path), no_stdlib=True, sandbox=cli_literal)
+
+        assert exec_command.run(args) is None
+
+    @pytest.mark.parametrize(
+        "config_body",
+        [
+            '[agent.claude]\nsandbox = "native"\n',
+            '[agent.codex]\nsandbox = "none"\n',
+            '[exec]\nsandbox = "auto"\n',
+        ],
+    )
+    def test_exec_accepts_every_sandbox_spelling_from_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config_body: str
+    ) -> None:
+        home = tmp_path / "home"
+        (home / ".agm").mkdir(parents=True)
+        (home / ".agm" / "config.toml").write_text(config_body)
+        monkeypatch.setattr(
+            exec_engine,
+            "current_config_context",
+            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
+        )
+
+        args = _exec_args_no_trace(self._program(tmp_path), no_stdlib=True)
+
+        assert exec_command.run(args) is None
+
+    def test_exec_rejects_an_unknown_spelling(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        args = _exec_args_no_trace(self._program(tmp_path), no_stdlib=True, sandbox="Bogus")
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(args)
+
+        assert exc_info.value.code == 1
+        assert "--sandbox" in capsys.readouterr().err
+
+
 # ---------------------------------------------------------------------------
 # Rejection: malformed text and wrong-shape config values
 # ---------------------------------------------------------------------------

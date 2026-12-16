@@ -63,9 +63,7 @@ from agnette.agl.type_schema import (
     ExceptionFieldEncodes,
     ShapeBuilder,
     build_param_decoder,
-    engine_setting_decoders,
 )
-from agnette.agl.typecheck.builtin_contracts import loaded_builtin_names
 from agnette.agl.typecheck.env import CheckedModule, FunctionSignature
 from agnette.agl.typecheck.program import program_funcdefs
 from agnette.util.text import normalize_newlines
@@ -652,11 +650,6 @@ def lower_program(
         function_param_bindings=function_param_bindings,
         param_decoders=param_decoders,
         param_spans=param_spans,
-        engine_decoders=engine_setting_decoders(
-            loaded_builtin_names(
-                {mid: checked_module.resolved for mid, checked_module in checked.modules.items()}
-            )
-        ),
         type_descriptors=dict(link.descriptor_tables.descriptors),
         descriptor_templates=dict(link.descriptor_tables.templates),
         nominal_shapes=dict(link.descriptor_tables.shapes),

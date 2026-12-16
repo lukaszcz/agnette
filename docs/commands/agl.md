@@ -494,7 +494,8 @@ program parameter, `--sandbox`, or the `sandbox` config key — is read as stric
 [AgL value syntax](../agl/reference/host-environment.md#value-syntax) literal:
 
 - a bare member name (`Native`, `Disabled`, `Sandbox`), or a member's `@name` spelling from the
-  standard library's declaration (`native` or `auto` for `Native`, `none` for `Disabled`);
+  standard library's declaration (`native` or `auto` for `Native`, `none` for `Disabled`),
+  accepted whether or not the program loads it;
 - a member constructor call (`Sandbox(memory = Some("8G"))`). `Sandbox`'s fields all default, so
   an omitted field fills from its own declared default — `Sandbox` and `Sandbox()` construct the
   same value as one another.

@@ -47,8 +47,10 @@ __all__ = [
 AgentSandboxResolver: TypeAlias = "Callable[[AgentSpec], Value | None]"
 
 
-def agent_sandbox_resolver(config: "AgentConfig", decoder: "ParamDecoder") -> AgentSandboxResolver:
-    """Decode *config*'s ``sandbox`` settings through *decoder* into their resolver.
+def agent_sandbox_resolver(
+    config: "AgentConfig", decoders: "Mapping[str, ParamDecoder]"
+) -> AgentSandboxResolver:
+    """Decode *config*'s ``sandbox`` settings through the ``sandbox`` decoder into their resolver.
 
     Raises ``ValueError`` naming the first invalid key.
     """
@@ -57,7 +59,7 @@ def agent_sandbox_resolver(config: "AgentConfig", decoder: "ParamDecoder") -> Ag
     decoded: dict[str, Value] = {}
     for key, text in config.sandbox_settings().items():
         try:
-            decoded[text] = decode_engine_raw("sandbox", text, decoder)
+            decoded[text] = decode_engine_raw("sandbox", text, decoders["sandbox"])
         except ValueError as exc:
             raise ValueError(f"{key}: {exc}") from exc
 
