@@ -21,10 +21,10 @@ from typing import TYPE_CHECKING
 
 from agnette.agl.ir.ids import Location, SourceId
 from agnette.agl.runtime.boundary import AglJson
-from agnette.agl.runtime.messages import os_error_text
 from agnette.agl.runtime.serialize import dumps_exact
 from agnette.agl.semantics.cycles import CYCLIC_VALUE_MARKER, non_data_marker
 from agnette.agl.syntax.spans import SourceSpan
+from agnette.core.fs import os_error_text
 from agnette.core.log import append_jsonl
 from agnette.util.unicode import surrogate_index
 

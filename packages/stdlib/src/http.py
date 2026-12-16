@@ -15,6 +15,7 @@ from agnette.agl.runtime.host_fs import raise_fs_error
 from agnette.agl.runtime.serialize import dumps_exact
 from agnette.core import http as core_http
 from agnette.core.parse import parse_positive_timeout
+from agnette.util.text import sentence_case
 
 Option = nominals.std.option.Option
 Headers = nominals.std.http.Headers
@@ -132,7 +133,7 @@ def _unwrap_timeout(timeout: object) -> tuple[float | None, str | None]:
         try:
             return parse_positive_timeout(text), text
         except ValueError as exc:
-            raise AglException(TypeError(message=f"invalid timeout: {exc}")) from exc
+            raise AglException(TypeError(message=sentence_case(str(exc)))) from exc
     return None, None
 
 
@@ -258,7 +259,7 @@ def request(
     except core_http.SaveFailure as exc:
         destination = str(exc.path)
         _trace_failure("FsError", str(exc.error), time.monotonic() - started)
-        raise_fs_error(FsError, destination, "write")
+        raise_fs_error(FsError, destination, "write", error=exc.error)
 
     if runtime.tracing():
         save_path = receive_spec.path if isinstance(receive_spec, core_http.Save) else None

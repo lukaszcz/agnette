@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -85,6 +86,8 @@ program def main() -> unit =
     assert result.error.type_name == "FsError"
     assert result.error.fields["path"] == path
     assert result.error.fields["operation"] == operation
+    assert os.strerror(errno.ENOENT) in str(result.error.fields["message"])
+    assert ".: at" not in result.error.to_message()
 
 
 @pytest.mark.parametrize(

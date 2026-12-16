@@ -43,6 +43,7 @@ from typesafe_sdk import (
 from agnette.agl.runtime.convert import StrictJsonParseError, parse_json_strict
 from agnette.agl.runtime.serialize import dumps_exact
 from agnette.core.parse import format_timeout, parse_positive_timeout
+from agnette.util.text import sentence_case
 
 if TYPE_CHECKING:
     import httpx2
@@ -127,7 +128,7 @@ def _timeout_seconds(timeout: str | None) -> float | None:
     try:
         return parse_positive_timeout(timeout)
     except ValueError as exc:
-        raise AglException(TypeError(message=f"invalid timeout: {exc}")) from exc
+        raise AglException(TypeError(message=sentence_case(str(exc)))) from exc
 
 
 # --- Wire questions --------------------------------------------------------

@@ -348,7 +348,7 @@ def test_write_bytes_atomic_keeps_in_progress_contents_private(tmp_path: Path) -
 
 
 def test_fs_error_message_names_the_operation_and_path() -> None:
-    assert fs.fs_error_message("write", "/tmp/x") == "Could not write /tmp/x."
+    assert fs.fs_error_message("write", "/tmp/x") == "Could not write /tmp/x"
 
 
 @pytest.mark.parametrize(
@@ -359,7 +359,7 @@ def test_fs_error_message_names_the_operation_and_path() -> None:
     ],
 )
 def test_fs_error_message_gives_the_host_reason(error: Exception, reason: str) -> None:
-    assert fs.fs_error_message("read", "/tmp/x", error) == f"Could not read /tmp/x: {reason}."
+    assert fs.fs_error_message("read", "/tmp/x", error) == f"Could not read /tmp/x: {reason}"
 
 
 def test_write_all_handles_partial_writes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -414,3 +414,10 @@ def test_os_error_text_gives_the_reason_and_paths_without_the_errno(
     assert rendered.startswith(text)
     assert "Errno" not in rendered
     assert rendered.endswith("/a -> /b") is (error.filename2 is not None)
+
+
+def test_os_error_text_spells_out_undecodable_path_bytes() -> None:
+    rendered = fs.os_error_text(FileNotFoundError(2, "No such file or directory", b"/a\xff"))
+
+    assert rendered.encode("utf-8")
+    assert "\\udcff" in rendered

@@ -50,7 +50,6 @@ from agnette.agl.runtime.boundary import (
     store_dict_entry,
     synthesize_nominal_classes,
 )
-from agnette.agl.runtime.messages import counted
 from agnette.agl.runtime.processes import ProcessHost, ProcessHostError
 from agnette.agl.runtime.return_check import ExpectedReturn, ReturnMismatch, check_return
 from agnette.agl.runtime.sessions import SessionHostError, session_error_value
@@ -71,6 +70,7 @@ from agnette.agl.type_derivation import derive_type_tree
 from agnette.core import fs
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 from agnette.util.scoping import ScopedVar
+from agnette.util.text import counted
 from agnette.util.unicode import visible_text
 
 if TYPE_CHECKING:

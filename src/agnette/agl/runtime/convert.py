@@ -50,7 +50,6 @@ from agnette.agl.ir.contracts import (
     resolve_schema_ref,
 )
 from agnette.agl.ir.ids import NominalId
-from agnette.agl.runtime.messages import bounded
 from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
 from agnette.agl.semantics.arithmetic import checked_decimal
 from agnette.agl.semantics.values import (
@@ -70,6 +69,7 @@ from agnette.util.decimal import (
     narrows_to_int,
     parse_json_decimal,
 )
+from agnette.util.text import bounded
 from agnette.util.unicode import loads_exact_json
 
 if TYPE_CHECKING:

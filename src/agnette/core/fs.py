@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from agnette.core import dry_run
 from agnette.core.path import display_path
+from agnette.util.unicode import visible_text
 
 # (modification time, size, inode) -- see :func:`identity_stamp`.
 IdentityStamp = tuple[int, int, int]
@@ -28,9 +29,9 @@ def fs_error_message(operation: str, path: str, error: Exception | None = None) 
     """
 
     if error is None:
-        return f"Could not {operation} {path}."
+        return f"Could not {operation} {path}"
     reason = os_error_reason(error) if isinstance(error, OSError) else str(error)
-    return f"Could not {operation} {path}: {reason}."
+    return f"Could not {operation} {path}: {reason}"
 
 
 def exists(path: Path) -> bool:
@@ -61,7 +62,11 @@ def os_error_text(error: OSError) -> str:
     reason = os_error_reason(error)
     filename: object = error.filename
     filename2: object = error.filename2
-    paths = [str(path) for path in (filename, filename2) if path is not None]
+    paths = [
+        visible_text(os.fsdecode(path))
+        for path in (filename, filename2)
+        if isinstance(path, (str, bytes, os.PathLike))
+    ]
     return f"{reason}: {' -> '.join(paths)}" if paths else reason
 
 

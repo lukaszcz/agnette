@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ContextManager, Literal, NoReturn, Protocol, assert_never, cast
 
 from agnette.agent.spec import AgentSpec, PermissionMode, SessionTransport
-from agnette.agent.transport import AgentOutputCallback, AgentOutputType
+from agnette.agent.transport import AgentOutputCallback, AgentOutputType, transport_failure_text
 from agnette.agent.values import agent_spec_shape
 from agnette.agl.ir.builtin_nominals import (
     NO_BUILTIN_DECLARATIONS,
@@ -55,7 +55,6 @@ from agnette.agl.runtime.codec import OutputSource, ParseResult, violations_summ
 from agnette.agl.runtime.engine_config import restamp_engine_setting
 from agnette.agl.runtime.externs import ActiveCall, ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.messages import counted, quoted_excerpt, quoted_tail, sentence_case
 from agnette.agl.runtime.option import none_value, option_text, some_value
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.request import (
@@ -117,6 +116,7 @@ from agnette.sandbox.request import (
     SandboxLimits,
     SandboxSpec,
 )
+from agnette.util.text import counted, quoted_excerpt, quoted_tail, sentence_case
 
 if TYPE_CHECKING:
     from agnette.agent.spec_defaults import AgentSpecResolver
@@ -421,10 +421,10 @@ class EffectHandlers:
                 nominal=declared,
                 fields={
                     "message": TextValue(
-                        f"Agent '{agent_label}' failed: {error.cause}"
-                        + (f" (exit {error.exit_code})" if error.exit_code is not None else "")
-                        + (f": {error.detail}" if error.detail else "")
-                        + _tail_note(": ", error.stderr_tail)
+                        f"Agent '{agent_label}' failed: "
+                        + transport_failure_text(
+                            error.cause, error.exit_code, error.stderr_tail, error.detail
+                        )
                     ),
                     "agent": agent,
                     "cause": TextValue(error.cause),

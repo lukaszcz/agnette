@@ -36,7 +36,6 @@ from agnette.agent.transport import (
     AgentCallInfo,
     AgentOutputCallback,
     AgentTransportFailureCause,
-    output_excerpt,
     stderr_tail,
 )
 from agnette.core.cleanup import cleanup_on_failure, preserve_primary_error
@@ -47,6 +46,7 @@ from agnette.sandbox.prepare import sandbox_run_for
 from agnette.sandbox.profile import profile_name
 from agnette.sandbox.request import PreparedSandboxCommand
 from agnette.util.decimal import decimal_in_range, parse_json_decimal
+from agnette.util.text import quoted_excerpt
 from agnette.util.unicode import loads_exact_json
 
 _RpcOperation = Literal[
@@ -558,7 +558,7 @@ class PiRpcSessionBackend(SandboxFixture):
             decoded: object = loads_exact_json(line)
         except ValueError as exc:
             raise _RpcProtocolError(
-                f"Pi RPC returned malformed JSONL: {output_excerpt(line)}"
+                f"Pi RPC returned malformed JSONL: {quoted_excerpt(line)}"
             ) from exc
         if not isinstance(decoded, dict):
             raise _RpcProtocolError("Pi RPC JSONL event was not an object")

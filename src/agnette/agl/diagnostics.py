@@ -25,7 +25,7 @@ from agnette.agl.syntax.spans import UNKNOWN_SOURCE as UNKNOWN_SOURCE
 from agnette.agl.syntax.spans import SourceSpan as SourceSpan
 from agnette.agl.warnings import StaticWarning
 from agnette.core.path import display_path
-from agnette.util.text import counted
+from agnette.util.text import counted, sentence_case
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,7 +240,7 @@ def wrong_type_argument_count(subject: str, expected: int, given: int) -> str:
 
 def sentence(fragment: str) -> str:
     """Return a message *fragment* as a diagnostic sentence: capitalized, with a period."""
-    return f"{fragment[:1].upper()}{fragment[1:]}."
+    return f"{sentence_case(fragment)}."
 
 
 def dollar_spacing_hint(name: str) -> str | None:

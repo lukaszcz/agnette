@@ -43,7 +43,7 @@ def _scalar_entries(path: str, operation: str, names: Iterable[str]) -> list[str
                 FsError,
                 path,
                 operation,
-                message=f"{fs.fs_error_message(operation, path).removesuffix('.')}: "
+                message=f"{fs.fs_error_message(operation, path)}: "
                 f"entry '{visible_text(name)}' is not valid Unicode",
             )
         entries.append(name)

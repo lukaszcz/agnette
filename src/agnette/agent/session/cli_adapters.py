@@ -44,13 +44,13 @@ from agnette.agent.transport import (
     AgentCallInfo,
     AgentOutputCallback,
     AgentTransportFailureCause,
-    output_excerpt,
     stderr_tail,
 )
 from agnette.core.cleanup import preserve_primary_error
 from agnette.sandbox.prepare import SandboxContext, sandbox_run_for
 from agnette.sandbox.request import PreparedSandboxCommand
 from agnette.util.interp import InterpolationError
+from agnette.util.text import quoted_excerpt
 from agnette.util.unicode import loads_json
 
 
@@ -826,7 +826,7 @@ def _parse_codex_jsonl(output: str) -> _CodexTurn:
             event = loads_json(line)
         except json.JSONDecodeError as exc:
             raise _CodexProtocolError(
-                f"Codex returned malformed JSONL: {output_excerpt(line)}"
+                f"Codex returned malformed JSONL: {quoted_excerpt(line)}"
             ) from exc
         if not isinstance(event, dict):
             raise _CodexProtocolError("Codex JSONL event was not an object")
@@ -902,7 +902,7 @@ def _json_object(output: str, *, operation: SessionOperation) -> dict[str, objec
         payload: object = loads_json(output)
     except json.JSONDecodeError as exc:
         raise SessionHostError(
-            f"Claude did not return JSON for {operation.value}: {output_excerpt(output)}",
+            f"Claude did not return JSON for {operation.value}: {quoted_excerpt(output)}",
             operation.value,
         ) from exc
     if not isinstance(payload, dict):

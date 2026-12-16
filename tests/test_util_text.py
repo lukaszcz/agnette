@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import json
+
 import click
 import pytest
 
 from agnette.util.text import (
+    bounded,
     counted,
     first_paragraph,
     format_description_column,
     keep_indented_paragraphs,
     normalize_newlines,
     one_of,
+    quoted_excerpt,
+    quoted_tail,
 )
 
 
@@ -26,6 +31,31 @@ def test_one_of_spells_alternatives(alternatives: list[str], spelled: str) -> No
 @pytest.mark.parametrize(("count", "spelled"), [(0, "0 items"), (1, "1 item"), (2, "2 items")])
 def test_counted_agrees_the_noun_with_its_count(count: int, spelled: str) -> None:
     assert counted(count, "item") == spelled
+
+
+def test_a_short_payload_is_quoted_whole() -> None:
+    text = 'say "hi"\nnow'
+    assert json.loads(quoted_excerpt(text)) == text
+
+
+def test_a_long_payload_is_cut_and_counts_what_it_drops() -> None:
+    excerpt = quoted_excerpt("ab" * 300, limit=10)
+    quoted, _, note = excerpt.partition(" ... ")
+    assert json.loads(quoted) == "ab" * 5
+    assert "590" in note
+
+
+def test_bounded_keeps_short_text_and_cuts_long_text() -> None:
+    assert bounded("short", limit=10) == "short"
+    assert bounded("x" * 30, limit=10).startswith("x" * 10 + " ")
+
+
+def test_quoted_tail_quotes_the_end_of_text_on_one_line() -> None:
+    assert quoted_tail("  \n") == ""
+    assert quoted_tail("a\nb\n") == '"a\\nb"'
+    long = quoted_tail("x" * 300 + "end", limit=10)
+    assert long.endswith('"xxxxxxxend"')
+    assert "293" in long
 
 
 class TestNormalizeNewlines:

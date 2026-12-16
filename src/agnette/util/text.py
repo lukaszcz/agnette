@@ -12,6 +12,7 @@ other.
 
 from __future__ import annotations
 
+import json
 import textwrap
 from collections.abc import Iterable
 
@@ -38,6 +39,11 @@ def normalize_newlines(text: str) -> str:
     source by offset.
     """
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def sentence_case(text: str) -> str:
+    """*text* with its first character capitalized, as messages begin."""
+    return text[:1].upper() + text[1:]
 
 
 def counted(count: int, noun: str) -> str:
@@ -126,3 +132,35 @@ def format_description_column(entries: Iterable[tuple[str, str]], *, width: int)
         lines.append(head + wrapped[0])
         lines.extend(" " * column + line for line in wrapped[1:])
     return lines
+
+
+#: Characters of a payload (agent output, command text) a message quotes.
+EXCERPT_LIMIT = 200
+
+
+def _omitted(text: str, limit: int) -> str:
+    """Return the note counting what a cut of *text* to *limit* characters drops."""
+    return "" if len(text) <= limit else f" ... ({len(text) - limit} more characters)"
+
+
+def bounded(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
+    """Return *text* cut to *limit* characters, with the omitted count."""
+    return text[:limit] + _omitted(text, limit)
+
+
+def quoted_excerpt(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
+    """Return *text* as one JSON string, cut to *limit* characters with the omitted count."""
+    return json.dumps(text[:limit], ensure_ascii=False) + _omitted(text, limit)
+
+
+def quoted_tail(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
+    """Quote the end of *text* on one line, counting what it drops; empty when *text* is blank.
+
+    The end of a failed process's stderr usually says why it failed.
+    """
+    text = text.strip()
+    if not text:
+        return ""
+    earlier = len(text) - limit
+    cut = "" if earlier <= 0 else f"({earlier} characters before) "
+    return f"{cut}{json.dumps(text[-limit:], ensure_ascii=False)}"

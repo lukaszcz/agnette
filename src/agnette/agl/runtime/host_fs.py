@@ -26,12 +26,17 @@ class FsErrorFactory(Protocol):
 
 
 def raise_fs_error(
-    fs_error: FsErrorFactory, path: str, operation: str, *, message: str | None = None
+    fs_error: FsErrorFactory,
+    path: str,
+    operation: str,
+    *,
+    message: str | None = None,
+    error: Exception | None = None,
 ) -> NoReturn:
-    """Raise *fs_error* for a failed *operation* on *path*."""
+    """Raise *fs_error* for a failed *operation* on *path*; *error* is the host's reason."""
     raise AglException(
         fs_error(
-            message=message if message is not None else fs_error_message(operation, path),
+            message=message if message is not None else fs_error_message(operation, path, error),
             path=path,
             operation=operation,
         )
@@ -50,5 +55,5 @@ def run_fs_action(
         raise_fs_error(fs_error, path, operation)
     try:
         return action()
-    except (OSError, UnicodeDecodeError, ValueError):
-        raise_fs_error(fs_error, path, operation)
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise_fs_error(fs_error, path, operation, error=error)

@@ -6,8 +6,8 @@ import json
 from typing import cast
 
 from agnette.agent.spec import AgentClaude, AgentCodex, AgentSpec
-from agnette.agent.transport import output_excerpt
 from agnette.util.decimal import reject_json_constant
+from agnette.util.text import quoted_excerpt
 from agnette.util.unicode import json_object_unique, loads_json
 
 
@@ -87,7 +87,7 @@ def json_field(output: str, field: str) -> str:
         )
     except json.JSONDecodeError as exc:
         raise ValueError(
-            f"Native structured output is not valid JSON ({exc.msg}): {output_excerpt(output)}"
+            f"Native structured output is not valid JSON ({exc.msg}): {quoted_excerpt(output)}"
         ) from exc
     if not isinstance(value, dict) or field not in value:
         raise ValueError(f"Native structured output has no {field} field")

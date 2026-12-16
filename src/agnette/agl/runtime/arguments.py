@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Literal, assert_never, cast
 from agnette.agl.diagnostics import Diagnostic, diagnostic_from_span
 from agnette.agl.ir.nodes import UseDefault
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
-from agnette.agl.runtime.messages import counted, invalid_value_message, quoted_excerpt
+from agnette.agl.runtime.messages import invalid_value_message
 from agnette.agl.semantics.arguments import (
     ArgumentBindingError,
     ArgumentBindingErrorKind,
@@ -29,6 +29,7 @@ from agnette.agl.semantics.arguments import (
     bind_arguments,
 )
 from agnette.agl.zones import ParamZone
+from agnette.util.text import counted, quoted_excerpt
 from agnette.util.unicode import require_scalar_text, surrogate_index, visible_text
 
 if TYPE_CHECKING:
