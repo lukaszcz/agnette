@@ -1702,7 +1702,7 @@ class MissRepair(enum.Enum):
     """The concrete repair a miss verdict suggests, chosen where the miss is decided."""
 
     NOT_EXPORTED = "Its module exports no declaration of that name."
-    IMPORT_MODULE = "Import its module before using it."
+    IMPORT_MODULE = "A 'use' names a module only after an 'import' of it."
 
 
 def _repair_text(repair: MissRepair | None) -> str:
