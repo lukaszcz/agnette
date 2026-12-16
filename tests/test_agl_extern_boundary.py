@@ -367,7 +367,7 @@ class TestValueDirectedBoundary:
         )
         companion = "def boom(xs): raise ValueError(xs)\n"
         _, stdout = evaluate_ir_with_externs(source, companion, tmp_path)
-        assert stdout == "caught: value contains a reference cycle\n"
+        assert stdout == "caught: Value contains a reference cycle\n"
 
     def test_repr_of_a_cyclic_mutable_record_view_raises_cyclic_value_error(
         self, tmp_path: Path
@@ -388,7 +388,7 @@ class TestValueDirectedBoundary:
 
         _, stdout = evaluate_ir_with_externs(source, companion, tmp_path)
 
-        assert stdout == "caught: value contains a reference cycle\n"
+        assert stdout == "caught: Value contains a reference cycle\n"
 
 
 def test_array_view_slice_getitem_returns_encoded_elements() -> None:

@@ -404,7 +404,7 @@ def uninhabitable_message(kind: TypeDefKind, name: str) -> str:
     label = {"record": "Record", "enum": "Enum", "exception": "Exception"}[kind]
     return (
         f"{label} type '{name}' is uninhabitable: every value of '{name}' would be "
-        "infinite. Recursion must be guarded by an enum base-case variant or "
+        "infinite. Recursion must be guarded by an enum base-case member or "
         "an array/dict field."
     )
 
