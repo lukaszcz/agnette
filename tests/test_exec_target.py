@@ -149,6 +149,17 @@ class TestResolveInstalledReference:
         assert isinstance(result, ExecTargetError)
         assert "missing/main::main" in result.message
 
+    def test_an_unknown_package_error_lists_the_active_packages(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        write_installed_package(home, "tools")
+
+        result = resolve_installed_reference(
+            "missing/main::main", home=home, proj_dir=None, cwd=tmp_path
+        )
+
+        assert isinstance(result, ExecTargetError)
+        assert "'tools'" in result.message
+
     def test_package_name_override_selects_by_the_given_name(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
         write_installed_package(home, "tools")

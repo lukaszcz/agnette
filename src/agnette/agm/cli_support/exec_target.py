@@ -103,8 +103,10 @@ def resolve_installed_reference(
     name = module_id.segments[0] if package_name is None else package_name
     package = next((candidate for candidate in packages if candidate.manifest.name == name), None)
     if package is None:
+        active = ", ".join(sorted(f"'{candidate.manifest.name}'" for candidate in packages))
         return ExecTargetError(
-            f"installed program reference {reference!r}: no active package is named {name!r}"
+            f"installed program reference {reference!r}: no active package is named {name!r}; "
+            + (f"active packages: {active}" if active else "no package is active")
         )
     try:
         entry_path = package.module_path(module_id.segments)
