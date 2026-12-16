@@ -5060,6 +5060,59 @@ class TestUncaughtExceptionReport:
         assert "index =" not in err
 
 
+class TestModuleSearchRootChecks:
+    """A CLI root must be a directory; a configured one that is not is skipped with a warning."""
+
+    @pytest.mark.parametrize("make_file", [False, True])
+    def test_a_cli_root_that_is_no_directory_is_an_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], make_file: bool
+    ) -> None:
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, 'program def main() -> unit = print "ran"\n')
+        root = tmp_path / "lbi"
+        if make_file:
+            root.write_text("")
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(_exec_args_no_trace(agl_file, module_paths=[str(root)]))
+
+        captured = capsys.readouterr()
+        assert exc_info.value.code == 1
+        assert captured.out == ""
+        assert str(root) in captured.err
+        assert "-I" in captured.err
+
+    def test_a_missing_configured_root_is_skipped_with_a_warning(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _config_home(tmp_path, monkeypatch, '[modules]\nroots = ["~/agl/shared-absent"]\n')
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, 'program def main() -> unit = print "ran"\n')
+
+        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+
+        captured = capsys.readouterr()
+        assert captured.out == "ran\n"
+        assert captured.err.startswith("warning:")
+        assert "~/agl/shared-absent" in captured.err
+        assert str(tmp_path / "home" / ".agm" / "config.toml") in captured.err
+
+    def test_a_wrong_typed_configured_root_is_an_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _config_home(tmp_path, monkeypatch, '[modules]\nroots = "lib"\n')
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, 'program def main() -> unit = print "ran"\n')
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(_exec_args_no_trace(agl_file))
+
+        err = capsys.readouterr().err
+        assert exc_info.value.code == 1
+        assert "modules.roots" in err
+        assert str(tmp_path / "home" / ".agm" / "config.toml") in err
+
+
 class TestUndispatchableAgentOrigin:
     """An ``agent`` whose command cannot be split is rejected naming where it was set."""
 

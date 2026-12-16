@@ -7,7 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from agnette.config.general import ReplConfig, load_repl_config, save_repl_setting
+from agnette.config.general import (
+    ConfigKeyError,
+    ReplConfig,
+    load_repl_config,
+    save_repl_setting,
+)
 
 
 class TestReplConfig:
@@ -51,14 +56,6 @@ class TestLoadReplConfig:
         cfg = load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
         assert cfg.theme == "dark"
 
-    def test_invalid_theme_falls_back_to_auto(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        agm_dir = home / ".agm"
-        agm_dir.mkdir(parents=True)
-        (agm_dir / "config.toml").write_text('[repl]\ntheme = "neon"\n')
-        cfg = load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
-        assert cfg.theme == "auto"
-
     def test_project_config_overrides_home(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
@@ -84,15 +81,6 @@ class TestLoadReplConfig:
         cfg = load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
         assert cfg.echo is False
         assert cfg.echo_unit is True
-
-    def test_invalid_echo_settings_fall_back_to_defaults(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        agm_dir = home / ".agm"
-        agm_dir.mkdir(parents=True)
-        (agm_dir / "config.toml").write_text('[repl]\necho = "yes"\necho-unit = "no"\n')
-        cfg = load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
-        assert cfg.echo is True
-        assert cfg.echo_unit is False
 
 
 class TestSaveReplSetting:
@@ -162,3 +150,27 @@ class TestSaveReplSetting:
         assert not (home / ".agm").exists()
         save_repl_setting("theme", "auto", home=home)
         assert (home / ".agm" / "config.toml").is_file()
+
+
+class TestWrongTypedReplConfig:
+    @pytest.mark.parametrize(
+        ("toml", "key"),
+        [
+            ('[repl]\necho = "yes"\n', ("repl", "echo")),
+            ("[repl]\necho-unit = 1\n", ("repl", "echo-unit")),
+            ("[repl]\ntheme = 3\n", ("repl", "theme")),
+            ('[repl]\ntheme = "blue"\n', ("repl", "theme")),
+        ],
+    )
+    def test_a_wrong_typed_value_is_rejected_naming_its_file(
+        self, tmp_path: Path, toml: str, key: tuple[str, ...]
+    ) -> None:
+        home = tmp_path / "home"
+        (home / ".agm").mkdir(parents=True)
+        (home / ".agm" / "config.toml").write_text(toml)
+
+        with pytest.raises(ConfigKeyError) as raised:
+            load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
+
+        assert raised.value.key == key
+        assert raised.value.file == home / ".agm" / "config.toml"

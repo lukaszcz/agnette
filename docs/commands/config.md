@@ -25,7 +25,10 @@ A workspace's `<project-config-dir>/<branch>/config.toml` is not one of these la
 its `[deps]` table is read, for the [workspace environment](#agm-config-env).
 
 A layer that exists but cannot be read, or is not valid TOML, fails the command that loads it:
-one `error:` line on stderr naming the file (and the TOML line and column), exit 1.
+one `error:` line on stderr naming the file (and the TOML line and column), exit 1. So does a
+value of the wrong type in a table the command reads (`[exec]`, `[warnings]`, `[agent]`,
+`[modules]`, `[repl]`, `[run]`): the line names the key, the file setting it, what was expected
+and what was got.
 
 ## `agm config copy`
 

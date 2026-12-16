@@ -441,6 +441,21 @@ class TestAssembleRoots:
         # inv_root still included
         assert inv_root.resolve() in rs.roots
 
+    def test_a_regular_file_is_no_root(self, tmp_path: Path) -> None:
+        inv_root = tmp_path / "inv"
+        inv_root.mkdir()
+        a_file = tmp_path / "file.agl"
+        a_file.write_text("")
+        rs = assemble_roots(
+            invocation_root=inv_root,
+            stdlib_root=tmp_path / "absent-stdlib",
+            lib_root=a_file,
+            configured=[("file.agl", tmp_path)],
+            cli=[str(a_file)],
+            cwd=tmp_path,
+        )
+        assert rs.roots == frozenset({inv_root.resolve()})
+
     def test_duplicate_roots_deduped(self, tmp_path: Path) -> None:
         inv_root = tmp_path / "inv"
         inv_root.mkdir()

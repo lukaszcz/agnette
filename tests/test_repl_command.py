@@ -1450,6 +1450,66 @@ class TestReplModuleRoots:
         assert result.ok
 
 
+class TestReplConfigChecks:
+    @pytest.mark.parametrize("section", ["repl", "exec"])
+    def test_a_wrong_typed_setting_is_an_error_naming_its_file(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_plain_console: list[dict[str, object]],
+        capsys: pytest.CaptureFixture[str],
+        section: str,
+    ) -> None:
+        home = _isolated_home(monkeypatch, tmp_path)
+        (home / ".agm").mkdir()
+        (home / ".agm" / "config.toml").write_text(f'[{section}]\necho = "yes"\n')
+
+        with pytest.raises(SystemExit) as excinfo:
+            repl_command.run(_args())
+
+        err = capsys.readouterr().err
+        assert excinfo.value.code == 1
+        assert f"{section}.echo" in err
+        assert str(home / ".agm" / "config.toml") in err
+        assert fake_plain_console == []
+
+    def test_a_wrong_typed_module_root_is_an_error(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_plain_console: list[dict[str, object]],
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        home = _isolated_home(monkeypatch, tmp_path)
+        (home / ".agm").mkdir()
+        (home / ".agm" / "config.toml").write_text("[modules]\nlib_root = 1\n")
+
+        with pytest.raises(SystemExit) as excinfo:
+            repl_command.run(_args())
+
+        assert excinfo.value.code == 1
+        assert "modules.lib_root" in capsys.readouterr().err
+        assert fake_plain_console == []
+
+    def test_a_missing_configured_root_is_skipped_with_a_warning(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_plain_console: list[dict[str, object]],
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        home = _isolated_home(monkeypatch, tmp_path)
+        (home / ".agm").mkdir()
+        (home / ".agm" / "config.toml").write_text('[modules]\nroots = ["absent-root"]\n')
+
+        repl_command.run(_args())
+
+        err = capsys.readouterr().err
+        assert err.startswith("warning:")
+        assert "absent-root" in err
+        assert len(fake_plain_console) == 1
+
+
 class TestReplModuleParameterConfig:
     """The command supplies layered module routes to its incremental session."""
 

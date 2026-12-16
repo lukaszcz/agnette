@@ -19,7 +19,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from agnette.config.general import ConfigKeyError, GeneralConfig, PathAnchor
+from agnette.config.general import (
+    CONFIG_FILE_NAME,
+    ConfigKeyError,
+    GeneralConfig,
+    PathAnchor,
+    defining_anchor,
+    table_at,
+)
 from agnette.core.path import display_path
 from agnette.core.toml import TomlDict
 
@@ -37,8 +44,6 @@ __all__ = [
 ]
 
 Table = tuple[str, ...]
-
-_MISSING = object()
 
 
 class ConfiguredValue(NamedTuple):
@@ -87,18 +92,6 @@ class Claim(NamedTuple):
     foreign: bool
 
 
-def _table_at(config: TomlDict, path: Table) -> dict[str, object] | None:
-    """Return the table at *path* in *config*, or ``None`` when absent or not a table."""
-    current: object = config
-    for segment in path:
-        if not isinstance(current, dict):
-            return None
-        current = current.get(segment, _MISSING)
-        if current is _MISSING:
-            return None
-    return current if isinstance(current, dict) else None
-
-
 def _table_path_replaced(config: TomlDict, path: Table) -> bool:
     """Return whether *config* explicitly makes *path* non-tabular."""
     current: object = config
@@ -130,11 +123,9 @@ def key_origin(key: str, file: Path | None, domain: str = "configuration key") -
     return f"{domain} {key}" if file is None else f"{domain} {key} in {display_path(file)}"
 
 
-def config_key_error_message(config: GeneralConfig, error: ConfigKeyError) -> str:
-    """Word *error* naming its key and the most specific layer of *config* that sets it."""
-    *table, leaf = error.key
-    file = ConfigSource.from_config(config, frozenset()).defining_file(tuple(table), leaf)
-    return f"invalid {key_origin('.'.join(error.key), file)}: {error}"
+def config_key_error_message(error: ConfigKeyError) -> str:
+    """Word *error* naming its key and, once located (:meth:`GeneralConfig.locate`), its file."""
+    return f"invalid {key_origin('.'.join(error.key), error.file)}: {error}"
 
 
 @dataclass(frozen=True)
@@ -152,7 +143,7 @@ class ConfigSource:
     anchors: tuple[PathAnchor | None, ...]
     nested_routes: frozenset[Table]
     manifest: bool = False
-    file_name: str = "config.toml"
+    file_name: str = CONFIG_FILE_NAME
 
     @classmethod
     def from_config(cls, config: GeneralConfig, nested_routes: frozenset[Table]) -> ConfigSource:
@@ -181,22 +172,14 @@ class ConfigSource:
 
     def defining_file(self, table: Table, leaf: str) -> Path | None:
         """Return the file of the most specific layer setting *leaf* in *table*, when known."""
-        layers = zip(reversed(self.layers), reversed(self.anchors), strict=True)
-        return next(
-            (
-                self.file_of(anchor)
-                for layer, anchor in layers
-                if leaf in (_table_at(layer, table) or {})
-            ),
-            None,
-        )
+        return self.file_of(defining_anchor(self.layers, self.anchors, (*table, leaf)))
 
     def set_leaves(self, tables: Iterable[Table]) -> Iterator[tuple[str, Table]]:
         """Yield ``(leaf, table)`` for each key of *tables* in the layers that is no route."""
         paths = tuple(tables)
         for layer in self.layers:
             for path in paths:
-                contents = _table_at(layer, path)
+                contents = table_at(layer, path)
                 if contents is None:
                     continue
                 for name, value in contents.items():
@@ -311,7 +294,7 @@ class ClaimsIndex:
                     resolved.pop(claimant, None)
             hits: dict[Claimant, list[tuple[Table, str, object]]] = {}
             for table, by_leaf in tables.items():
-                contents = _table_at(layer, table)
+                contents = table_at(layer, table)
                 if contents is None:
                     continue
                 for leaf, claims in by_leaf.items():

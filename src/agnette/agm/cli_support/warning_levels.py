@@ -100,7 +100,7 @@ def command_warning_policy(
     except WarningFlagError as exc:
         exit_with_usage_error(command_path, f"error: {exc}")
     except ConfigKeyError as exc:
-        exit_for_config_key_error(config, exc)
+        exit_for_config_key_error(config.locate(exc))
 
 
 def advisory_warning_policy(

@@ -120,7 +120,7 @@ def host_agent_spec_resolver(config: GeneralConfig) -> AgentSpecResolver:
     try:
         return configured_defaults_resolver(config.merged)
     except ConfigKeyError as exc:
-        exit_for_config_key_error(config, exc)
+        exit_for_config_key_error(config.locate(exc))
 
 
 def host_agent_sandbox_resolver(
@@ -139,7 +139,7 @@ def host_agent_sandbox_resolver(
     try:
         resolver = agent_sandbox_resolver(AgentConfig.from_merged(config.merged), decoders)
     except ConfigKeyError as exc:
-        exit_for_config_key_error(config, exc)
+        exit_for_config_key_error(config.locate(exc))
     rank = settings.ranks.get("sandbox")
     if rank is None or (
         rank is ParamTier.DECLARED

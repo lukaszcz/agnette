@@ -111,7 +111,7 @@ agm dev definition src/main.agl 12 9
 
 | Option | Meaning |
 | ------ | ------- |
-| `-I`, `--module-path DIR` | Add a module search root (repeatable; relative to the working directory) |
+| `-I`, `--module-path DIR` | Add a module search root (repeatable; relative to the working directory; an existing directory) |
 | `--no-stdlib` | Disable the automatic `import std/prelude::*` |
 | `--stdin` | Read FILE's text from stdin, e.g. an unsaved buffer; imports still resolve from FILE's location |
 

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 from agnette.agm.cli_support.program_options import CommandUsageError
 from agnette.config.claims import config_key_error_message
-from agnette.config.general import ConfigFileError, ConfigKeyError, GeneralConfig
+from agnette.config.general import ConfigFileError, ConfigKeyError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -42,9 +42,9 @@ def exit_for_agl_exception(error: BaseException) -> None:
     raise SystemExit(exit_code) from None
 
 
-def exit_for_config_key_error(config: GeneralConfig, error: ConfigKeyError) -> NoReturn:
-    """Report *error*, an invalid key of *config*, naming the file setting it; exit 1."""
-    print(f"error: {config_key_error_message(config, error)}", file=sys.stderr)
+def exit_for_config_key_error(error: ConfigKeyError) -> NoReturn:
+    """Report *error*, an invalid config key, naming its file once located; exit 1."""
+    print(f"error: {config_key_error_message(error)}", file=sys.stderr)
     raise SystemExit(1) from error
 
 

@@ -1284,3 +1284,20 @@ class TestFakeBackendConformance:
         finally:
             prepared.close()
         assert not artifact.exists()
+
+
+def test_a_lazy_context_with_a_wrong_typed_run_setting_fails_preparation(tmp_path: Path) -> None:
+    from agnette.config.context import ConfigContext
+    from agnette.sandbox.prepare import lazy_sandbox_context
+
+    home = tmp_path / "home"
+    (home / ".agm").mkdir(parents=True)
+    config_file = home / ".agm" / "config.toml"
+    config_file.write_text("[run]\nmemory = 4096\n")
+    context = lazy_sandbox_context(ConfigContext(home=home, proj_dir=None, cwd=tmp_path))()
+
+    with pytest.raises(SandboxSettingsError) as raised:
+        context.prepare(["true"], SandboxSpec(profile_name=None), env={}, cwd=tmp_path)
+
+    assert "run.memory" in str(raised.value)
+    assert str(config_file) in str(raised.value)

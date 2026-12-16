@@ -21,6 +21,7 @@ import agnette.packages.install as install_module
 import agnette.packages.model as model_module
 import agnette.packages.stdlib as stdlib_module
 import agnette.stdlib_locator as stdlib_locator
+from agnette.config.general import ConfigKeyError
 from agnette.config.module_roots import (
     ModuleRootsConfig,
     StdlibResolutionError,
@@ -1596,3 +1597,56 @@ class TestStdlibOrigin:
         selection = select_stdlib_root(home=tmp_path / "home", env={"AGM_STDLIB": str(override)})
 
         assert (selection.root, selection.installed) == (override, False)
+
+
+class TestModuleRootsConfigChecks:
+    @pytest.mark.parametrize(
+        ("toml", "key"),
+        [
+            ('[modules]\nroots = "lib"\n', ("modules", "roots")),
+            ("[modules]\nroots = [1]\n", ("modules", "roots")),
+            ("[modules]\nlib_root = 1\n", ("modules", "lib_root")),
+        ],
+    )
+    def test_a_wrong_typed_value_is_rejected_naming_its_file(
+        self, tmp_path: Path, toml: str, key: tuple[str, ...]
+    ) -> None:
+        home = tmp_path / "home"
+        (home / ".agm").mkdir(parents=True)
+        (home / ".agm" / "config.toml").write_text('[modules]\nroots = ["a"]\n')
+        (tmp_path / ".agm").mkdir()
+        (tmp_path / ".agm" / "config.toml").write_text(toml)
+
+        with pytest.raises(ConfigKeyError) as raised:
+            load_module_roots(home=home, proj_dir=None, cwd=tmp_path)
+
+        assert raised.value.key == key
+        assert raised.value.file == tmp_path / ".agm" / "config.toml"
+
+    @pytest.mark.parametrize("key", ["roots", "lib_root"])
+    def test_an_entry_that_is_no_directory_is_warned_about(self, tmp_path: Path, key: str) -> None:
+        home = tmp_path / "home"
+        (home / ".agm").mkdir(parents=True)
+        config_file = home / ".agm" / "config.toml"
+        (home / ".agm" / "a-file").write_text("")
+        (home / ".agm" / "present").mkdir()
+        value = '["present", "absent-root", "a-file"]' if key == "roots" else '"absent-root"'
+        config_file.write_text(f"[modules]\n{key} = {value}\n")
+
+        cfg = load_module_roots(home=home, proj_dir=None, cwd=tmp_path)
+
+        expected = ["absent-root", "a-file"] if key == "roots" else ["absent-root"]
+        assert len(cfg.warnings) == len(expected)
+        for warning, entry in zip(cfg.warnings, expected, strict=True):
+            assert entry in warning
+            assert f"modules.{key}" in warning
+            assert str(config_file) in warning
+
+    def test_existing_entries_are_not_warned_about(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        (home / ".agm" / "lib").mkdir(parents=True)
+        (home / ".agm" / "config.toml").write_text(
+            '[modules]\nlib_root = "lib"\nroots = ["lib", ""]\n'
+        )
+
+        assert load_module_roots(home=home, proj_dir=None, cwd=tmp_path).warnings == ()

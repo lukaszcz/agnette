@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +27,9 @@ from agnette.core.toml import (
 )
 from agnette.util.interp import interp_preserving
 
+#: The name of every config layer's file.
+CONFIG_FILE_NAME = "config.toml"
+
 _T = TypeVar("_T")
 _K = TypeVar("_K")
 _D = TypeVar("_D")
@@ -40,12 +43,20 @@ class ConfigKeyError(ValueError):
     """An invalid configured value; ``str()`` is the reason alone.
 
     ``key`` is the dotted path of the offending key, its table's segments then its own,
-    for :func:`agnette.config.claims.config_key_error_message` to name with its file.
+    and ``file`` the config file setting it once known (:meth:`GeneralConfig.locate`),
+    for :func:`agnette.config.claims.config_key_error_message` to name.
     """
 
-    def __init__(self, key: tuple[str, ...], reason: str) -> None:
+    def __init__(self, key: tuple[str, ...], reason: str, *, file: Path | None = None) -> None:
         super().__init__(reason)
         self.key = key
+        self.file = file
+
+
+def invalid_config_value(key: tuple[str, ...], expected: str, value: object) -> ConfigKeyError:
+    """Reject the configured *value* of *key*: expected *expected*, got *value*."""
+    shown = str(value).lower() if isinstance(value, bool) else repr(value)
+    return ConfigKeyError(key, f"expected {expected}, got {shown}")
 
 
 @contextmanager
@@ -72,6 +83,33 @@ class PathAnchor(NamedTuple):
 
     config_dir: Path
     cwd: Path
+
+
+_MISSING = object()
+
+
+def table_at(config: TomlDict, path: tuple[str, ...]) -> dict[str, object] | None:
+    """Return the table at *path* in *config*, or ``None`` when absent or not a table."""
+    current: object = config
+    for segment in path:
+        if not isinstance(current, dict):
+            return None
+        current = current.get(segment, _MISSING)
+        if current is _MISSING:
+            return None
+    return current if isinstance(current, dict) else None
+
+
+def defining_anchor(
+    layers: Iterable[TomlDict], anchors: Iterable[PathAnchor | None], key: tuple[str, ...]
+) -> PathAnchor | None:
+    """Return the anchor of the most specific of *layers* setting *key*, when anchored."""
+    *table, leaf = key
+    pairs = tuple(zip(layers, anchors, strict=True))
+    setting = (
+        anchor for layer, anchor in reversed(pairs) if leaf in (table_at(layer, (*table,)) or {})
+    )
+    return next(setting, None)
 
 
 @dataclass(frozen=True)
@@ -106,6 +144,12 @@ class GeneralConfig:
             merged = _merge_config(merged, layer)
         return cls(layers=ordered_layers, merged=merged, anchors=tuple(anchors))
 
+    def locate(self, error: ConfigKeyError) -> ConfigKeyError:
+        """Return *error*, naming the most specific file that sets its key."""
+        anchor = defining_anchor(self.layers, self.anchors, error.key)
+        error.file = None if anchor is None else anchor.config_dir / CONFIG_FILE_NAME
+        return error
+
 
 #: The config table holding engine settings and execution options.
 EXEC_CONFIG_SECTION = "exec"
@@ -133,11 +177,11 @@ def config_file_candidates(
 
     A *cwd* of ``None`` omits the invocation-directory layer.
     """
-    candidates = agm_path_candidates(home=home, relative_path=Path("config.toml"), env=env)
+    candidates = agm_path_candidates(home=home, relative_path=Path(CONFIG_FILE_NAME), env=env)
     if proj_dir is not None:
-        candidates.append(project_config_dir(proj_dir) / "config.toml")
+        candidates.append(project_config_dir(proj_dir) / CONFIG_FILE_NAME)
     if cwd is not None:
-        candidates.append(cwd / ".agm" / "config.toml")
+        candidates.append(cwd / ".agm" / CONFIG_FILE_NAME)
     return candidates
 
 
@@ -247,12 +291,20 @@ def load_merged_config(
     return load_general_config(home=home, proj_dir=proj_dir, cwd=cwd, env=env).merged
 
 
-def _setting_value(table: TomlDict, key: str, kind: type[_K]) -> _K | None:
-    """Return ``table[key]`` when it is a *kind* value, treating empty text as absent."""
+_EXPECTED_KINDS: dict[type, str] = {str: "text", bool: "true or false"}
+
+
+def _setting_value(table: TomlDict, path: tuple[str, ...], key: str, kind: type[_K]) -> _K | None:
+    """Return ``table[key]``, a *kind* value, treating empty text as absent.
+
+    *path* is *table*'s own key path. Raises :class:`ConfigKeyError` for a value of another kind.
+    """
     value = table.get(key)
-    if isinstance(value, str) and not value:
+    if value is None or (isinstance(value, str) and not value):
         return None
-    return value if isinstance(value, kind) else None
+    if not isinstance(value, kind):
+        raise invalid_config_value((*path, key), _EXPECTED_KINDS[kind], value)
+    return value
 
 
 def _command_setting(
@@ -270,20 +322,37 @@ def _command_setting(
     """
     resolved: _K | _D = default
     if global_key:
-        global_value = _setting_value(run_table, key, kind)
+        global_value = _setting_value(run_table, (_RUN_SECTION,), key, kind)
         if global_value is not None:
             resolved = global_value
     overrides: dict[str, _K | _D] = {}
     for command_name, command_config in run_table.items():
-        value = _setting_value(toml_dict(command_config), key, kind)
+        value = _setting_value(toml_dict(command_config), (_RUN_SECTION, command_name), key, kind)
         if value is not None:
             overrides[command_name] = value
     return CommandSetting(default=resolved, overrides=overrides)
 
 
+_RUN_SECTION = "run"
+_REPL_SECTION = "repl"
+
+
+def _located(read: Callable[[TomlDict], _T], *, home: Path, proj_dir: Path | None, cwd: Path) -> _T:
+    """Apply *read* to the merged config layers, naming the file of a :class:`ConfigKeyError`."""
+    config = load_general_config(home=home, proj_dir=proj_dir, cwd=cwd)
+    try:
+        return read(config.merged)
+    except ConfigKeyError as exc:
+        raise config.locate(exc) from None
+
+
 def load_run_config(*, home: Path, proj_dir: Path | None, cwd: Path) -> RunConfig:
-    merged = load_merged_config(home=home, proj_dir=proj_dir, cwd=cwd)
-    run_table = toml_dict(merged.get("run"))
+    """Load ``[run]`` configuration; a wrong-typed value raises :class:`ConfigKeyError`."""
+    return _located(_run_config_from_merged, home=home, proj_dir=proj_dir, cwd=cwd)
+
+
+def _run_config_from_merged(merged: TomlDict) -> RunConfig:
+    run_table = toml_dict(merged.get(_RUN_SECTION))
     return RunConfig(
         # A bare ``[run] alias`` would rename every command, so alias is
         # per-command only.
@@ -292,11 +361,6 @@ def load_run_config(*, home: Path, proj_dir: Path | None, cwd: Path) -> RunConfi
         swap=_command_setting(run_table, "swap", str, default=None),
         pty=_command_setting(run_table, "pty", bool, default=True),
     )
-
-
-def _optional_bool(table: TomlDict, key: str, *, default: bool = False) -> bool:
-    value = table.get(key)
-    return value if isinstance(value, bool) else default
 
 
 _ECHO_KEY = "echo"
@@ -315,11 +379,6 @@ class ExecOptions:
     max_call_depth: int | None
 
 
-def _invalid_exec_option(key: str, expected: str, value: object) -> ConfigKeyError:
-    shown = str(value).lower() if isinstance(value, bool) else repr(value)
-    return ConfigKeyError((EXEC_CONFIG_SECTION, key), f"expected {expected}, got {shown}")
-
-
 def exec_options_from_merged(merged: TomlDict) -> ExecOptions:
     """Read the non-engine ``[exec]`` options of an already-merged config dict.
 
@@ -330,10 +389,12 @@ def exec_options_from_merged(merged: TomlDict) -> ExecOptions:
     exec_table = toml_dict(merged.get(EXEC_CONFIG_SECTION))
     echo = exec_table.get(_ECHO_KEY, False)
     if not isinstance(echo, bool):
-        raise _invalid_exec_option(_ECHO_KEY, "true or false", echo)
+        raise invalid_config_value((EXEC_CONFIG_SECTION, _ECHO_KEY), "true or false", echo)
     depth = exec_table.get(_MAX_CALL_DEPTH_KEY)
     if depth is not None and (not isinstance(depth, int) or isinstance(depth, bool) or depth <= 0):
-        raise _invalid_exec_option(_MAX_CALL_DEPTH_KEY, "a positive integer", depth)
+        raise invalid_config_value(
+            (EXEC_CONFIG_SECTION, _MAX_CALL_DEPTH_KEY), "a positive integer", depth
+        )
     return ExecOptions(echo=echo, max_call_depth=depth)
 
 
@@ -364,17 +425,26 @@ class ReplConfig:
     echo_unit: bool = False
 
 
+_REPL_THEMES = ("dark", "light", "auto")
+
+
 def load_repl_config(*, home: Path, proj_dir: Path | None, cwd: Path) -> ReplConfig:
-    """Load ``[repl]`` configuration, merging all config layers."""
-    merged = load_merged_config(home=home, proj_dir=proj_dir, cwd=cwd)
-    section = toml_dict(merged.get("repl", {}))
+    """Load ``[repl]`` configuration; an invalid value raises :class:`ConfigKeyError`."""
+    return _located(_repl_config_from_merged, home=home, proj_dir=proj_dir, cwd=cwd)
+
+
+def _repl_config_from_merged(merged: TomlDict) -> ReplConfig:
+    section = toml_dict(merged.get(_REPL_SECTION))
     theme = section.get("theme", "auto")
-    if not isinstance(theme, str) or theme not in ("dark", "light", "auto"):
-        theme = "auto"
+    if not isinstance(theme, str) or theme not in _REPL_THEMES:
+        raise invalid_config_value((_REPL_SECTION, "theme"), "'dark', 'light' or 'auto'", theme)
+    path = (_REPL_SECTION,)
+    echo = _setting_value(section, path, "echo", bool)
+    echo_unit = _setting_value(section, path, "echo-unit", bool)
     return ReplConfig(
         theme=theme,
-        echo=_optional_bool(section, "echo", default=True),
-        echo_unit=_optional_bool(section, "echo-unit", default=False),
+        echo=True if echo is None else echo,
+        echo_unit=bool(echo_unit),
     )
 
 
@@ -386,7 +456,7 @@ def save_repl_setting(key: str, value: str | bool, *, home: Path) -> None:
     string), always to the home-level ``config.toml``. A file that cannot be
     read or written raises :class:`ConfigFileError`.
     """
-    path = agm_home_dir(home=home) / "config.toml"
+    path = agm_home_dir(home=home) / CONFIG_FILE_NAME
     with config_file_access(path, "read"):
         doc = load_toml_doc(path) if path.is_file() else empty_toml_doc()
     set_toml_table_value(doc, "repl", key, value)

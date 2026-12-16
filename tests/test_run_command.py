@@ -1463,3 +1463,37 @@ class TestRunSandboxKeyboardInterrupt:
 
         assert exc_info.value.code == 130
         assert not captured_settings_path["path"].exists()
+
+
+def test_a_wrong_typed_run_setting_is_an_error_naming_its_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    (home / ".agm").mkdir(parents=True)
+    config_file = home / ".agm" / "config.toml"
+    config_file.write_text("[run]\nmemory = 4096\n")
+    (tmp_path / "work").mkdir()
+    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
+    monkeypatch.setattr(os, "environ", {"HOME": str(home), "PATH": "/bin"})
+    monkeypatch.setattr(
+        run_command, "run_foreground", lambda *_a, **_k: pytest.fail("ran the command")
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_command.run(
+            RunArgs(
+                run_command=["echo", "hi"],
+                no_sandbox=True,
+                no_patch=False,
+                memory=None,
+                swap=None,
+                no_memory_limit=False,
+                no_swap_limit=False,
+                settings_file=None,
+            )
+        )
+
+    err = capsys.readouterr().err
+    assert exc_info.value.code == 1
+    assert "run.memory" in err
+    assert str(config_file) in err

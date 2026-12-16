@@ -95,7 +95,9 @@ library, package store); by default AgM uses a populated `.agm` beside the execu
 `~/.agm`. `AGM_STDLIB` relocates only the standard library.
 
 **Configured roots.** `[modules] lib_root` and `roots` expand `%{VAR}` leniently, like other
-[path-valued settings](config.md#path-valued-settings).
+[path-valued settings](config.md#path-valued-settings). An entry naming no directory is skipped
+with a `warning:` naming it and its config file; an `-I` root naming no directory is an error
+(exit 1) before anything runs.
 
 **Python companions.** A module or file-backed entry declaring `extern def`
 ([Python FFI](../agl/reference/ffi.md)) needs a companion `.py` at the same path. The path is
@@ -121,7 +123,7 @@ anchor at the declaring module's directory or owning package root, so calling th
 
 | Option | Meaning |
 |---|---|
-| `-I DIR`, `--module-path DIR` | Add a module search root (repeatable), relative to the working directory. |
+| `-I DIR`, `--module-path DIR` | Add a module search root (repeatable), relative to the working directory; it must be an existing directory. |
 | `--no-stdlib` | Disable the automatic `import std/prelude::*` in the entry and all library modules. |
 | `--warning NAME=LEVEL` | Set a named static warning's level (repeatable): `allow` (drop it), `warn` (report it), or `deny` (report it as an error). |
 

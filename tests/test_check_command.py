@@ -901,3 +901,19 @@ class TestPackageOwnedEntry:
 
         assert self._check_ok(owner, capsys) is accepted
         assert self._check_ok(consumer, capsys) is accepted
+
+
+def test_a_cli_root_that_is_no_directory_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    agl_file = tmp_path / "lib.agl"
+    agl_file.write_text("def double(n: int) -> int = n * 2\n")
+    root = tmp_path / "lbi"
+
+    with pytest.raises(SystemExit) as exc_info:
+        check_command.run(CheckArgs(files=[str(agl_file)], module_paths=[str(root)]))
+
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert str(root) in err
+    assert "-I" in err

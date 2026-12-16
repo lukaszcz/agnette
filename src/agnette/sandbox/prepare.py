@@ -62,13 +62,14 @@ class SandboxContext:
     """Ambient inputs a `SandboxRequest` needs that a caller does not otherwise carry.
 
     Built once by a host from its own config context and reused across the
-    sandboxed calls it makes (agent runs, `exec`).
+    sandboxed calls it makes (agent runs, `exec`). A `run_config` that is text is
+    why the `[run]` configuration is invalid: every preparation fails with it.
     """
 
     home: Path
     proj_dir: Path | None
     cwd: Path
-    run_config: RunConfig
+    run_config: RunConfig | str
 
     def prepare(
         self,
@@ -100,6 +101,8 @@ class SandboxContext:
             spec=spec,
             pty=pty,
         )
+        if isinstance(self.run_config, str):
+            raise SandboxSettingsError(self.run_config)
         return prepare(request, run_config=self.run_config)
 
 
@@ -127,16 +130,20 @@ def lazy_sandbox_context(context: "ConfigContext") -> Callable[[], SandboxContex
     `SandboxContext` from a `ConfigContext` (the value-driven agent dispatcher,
     the session host).
     """
-    from agnette.config.general import load_run_config
+    from agnette.config.claims import config_key_error_message
+    from agnette.config.general import ConfigKeyError, load_run_config
 
     built: SandboxContext | None = None
 
     def get() -> SandboxContext:
         nonlocal built
         if built is None:
-            run_config = load_run_config(
-                home=context.home, proj_dir=context.proj_dir, cwd=context.cwd
-            )
+            try:
+                run_config: RunConfig | str = load_run_config(
+                    home=context.home, proj_dir=context.proj_dir, cwd=context.cwd
+                )
+            except ConfigKeyError as exc:
+                run_config = config_key_error_message(exc)
             built = SandboxContext(
                 home=context.home,
                 proj_dir=context.proj_dir,

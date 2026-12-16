@@ -540,7 +540,7 @@ def run(
     try:
         options = exec_options_from_merged(merged_config)
     except ConfigKeyError as exc:
-        exit_for_config_key_error(config_view, exc)
+        exit_for_config_key_error(config_view.locate(exc))
     resolve_agent_spec = host_agent_spec_resolver(config_view)
 
     # Resolve max call depth: CLI > config.  ``None`` (nothing set at

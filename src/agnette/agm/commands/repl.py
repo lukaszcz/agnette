@@ -56,6 +56,7 @@ from agnette.agm.cli_support.engine_seeds import (
     resolve_timeout,
     trace_decision,
 )
+from agnette.agm.cli_support.exec_roots import print_warnings
 from agnette.agm.cli_support.program_options import CommandUsageError
 from agnette.agm.parser import exit_with_usage_error
 from agnette.config.claims import QualifiedConfigLookupError
@@ -151,9 +152,12 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
     try:
         options = exec_options_from_merged(general_config.merged)
     except ConfigKeyError as exc:
-        exit_for_config_key_error(general_config, exc)
+        exit_for_config_key_error(general_config.locate(exc))
     resolve_agent_spec = host_agent_spec_resolver(general_config)
-    repl_config = load_repl_config(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
+    try:
+        repl_config = load_repl_config(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(exc)
 
     # Resolve max call depth: CLI > [exec] config (config pragmas are not applied
     # in the REPL).  ``None`` lets the session apply the canonical default.
@@ -203,7 +207,11 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
         resolve_trace_path=LiveTracePathResolver(command_name="repl", auto_path=trace_path),
     )
 
-    mod_roots_cfg = load_module_roots(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
+    try:
+        mod_roots_cfg = load_module_roots(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
+    except ConfigKeyError as exc:
+        exit_for_config_key_error(exc)
+    print_warnings(mod_roots_cfg.warnings)
     try:
         stdlib = select_stdlib_root(home=ctx.home, anchor=ctx.cwd)
     except StdlibResolutionError as exc:

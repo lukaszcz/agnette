@@ -193,7 +193,7 @@ def _module_path_option() -> list[str]:
         "-I",
         "--module-path",
         metavar="DIR",
-        help="Add a module search root (repeatable).",
+        help="Add a module search root, an existing directory (repeatable).",
         autocompletion=completion.complete_dir_argument,
     )
 
