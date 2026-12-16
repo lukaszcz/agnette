@@ -674,6 +674,22 @@ class TestDepSwitchRun:
         self._assert_config(project_dir, env, "repo")
         assert git_rev(project_dir / "config", env) == config_head
 
+    def test_failed_switch_to_a_nested_branch_leaves_no_directory(
+        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project_dir, dep_dir, repo_path = self._setup_dep(tmp_path, env)
+        before = sorted(path.name for path in dep_dir.iterdir())
+        config_head = git_rev(project_dir / "config", env)
+        monkeypatch.chdir(project_dir)
+
+        with pytest.raises(SystemExit):
+            dep_switch.run(DepSwitchArgs(dep="mylib", branch="feat/missing", create_branch=False))
+
+        assert sorted(path.name for path in dep_dir.iterdir()) == before
+        assert _worktree_paths(repo_path, env) == {repo_path.resolve()}
+        self._assert_config(project_dir, env, "repo")
+        assert git_rev(project_dir / "config", env) == config_head
+
     @pytest.mark.parametrize("no_fetch", [True, False])
     def test_adds_worktree_for_existing_remote_branch(
         self,
