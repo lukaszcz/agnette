@@ -8,8 +8,7 @@ otherwise wedge between an operator and its operand
 whether an operator word is an operator or a member name
 (:mod:`agnette.agl.lexer.lexer`).  Both read :func:`promoted_type`, and both
 give it the same neighbours: the *promoted* type of the token before, ``None``
-where a line break stands there, and the type of the token after, a joined
-break ignored.
+where an item starts, and the token after, a joined line break ignored.
 
 The inventories are kept in canonical *scanner* form, so the public tokenizer's
 lowercase keywords and the Lark stream's remapped keywords share them; use
@@ -185,8 +184,8 @@ def promoted_type(token: Token, prev_type: str | None, following: Token | None) 
     ``::``, declaration keyword, ``for`` or ``as`` means only a name can stand
     there.
 
-    *prev_type* is the promoted type of the token before, ``None`` at the start
-    of a line or of the input; *following* is ``None`` at the end of the input.
+    *prev_type* is the promoted type of the token before, ``None`` where an item
+    starts; *following* is ``None`` at the end of the input.
     Types are compared in scanner form: promotion runs after the parser path has
     remapped reserved keywords to their grammar spellings, and the token
     inventories above are canonical scanner types.

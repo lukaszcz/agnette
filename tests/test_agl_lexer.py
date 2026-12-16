@@ -1821,6 +1821,16 @@ class TestDanglingOperatorContinuation:
         # an operator word, or the line break that opened its line.
         assert tok(source)[-2:] == [("NOT", "not"), ("NAME", "b")]
 
+    @pytest.mark.parametrize("word", ["and", "or", "is", "in", "to", "downto", "step", "with"])
+    def test_every_infix_word_continues_its_line_in_each_direction(self, word: str) -> None:
+        for source in (
+            f"let v = a {word}\nb",
+            f"let v = a\n  {word} b",
+            f"let v = a {word} not\nb",
+        ):
+            assert layout_tokens(source) == []
+            assert (word.upper(), word) in tok(source)
+
     def test_prefix_word_ending_the_source_awaits_its_operand_in_a_suite(self) -> None:
         for source in (
             "def f() =\n  a and not",
