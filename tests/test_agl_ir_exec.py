@@ -178,6 +178,8 @@ def test_nonzero_exit_message_carries_the_end_of_stderr() -> None:
     message = str(ir_exc.fields["message"])
     assert "fatal: no such target" in message
     assert len(message) < len(stderr)
+    # One line, so a location appended to it does not read as stderr.
+    assert "\n" not in message
 
 
 def test_long_command_is_cut_in_the_failure_message() -> None:
@@ -238,6 +240,7 @@ def test_t6_spawn_error() -> None:
     ir_exc = evaluate_ir_raises_with_shell(source, commands)
     assert ir_exc.type_name == "ExecError"
     assert ir_exc.fields["timed-out"] is False
+    assert "nonexistent_cmd" in str(ir_exc.fields["message"])
 
 
 # ---------------------------------------------------------------------------

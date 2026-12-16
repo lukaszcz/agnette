@@ -5,7 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agnette.agl.runtime.messages import bounded, counted, os_error_text, quoted_excerpt
+from agnette.agl.runtime.messages import (
+    bounded,
+    counted,
+    os_error_text,
+    quoted_excerpt,
+    stderr_note,
+)
 
 
 def test_short_payload_is_quoted_whole() -> None:
@@ -42,3 +48,11 @@ def test_os_error_text_without_a_path_is_the_reason() -> None:
 def test_counted_agrees_in_number() -> None:
     assert counted(1, "attempt") == "1 attempt"
     assert counted(3, "attempt") == "3 attempts"
+
+
+def test_stderr_note_quotes_the_end_of_stderr_on_one_line() -> None:
+    assert stderr_note("  \n") == ""
+    assert stderr_note("a\nb\n") == '; stderr: "a\\nb"'
+    long = stderr_note("x" * 300 + "end", limit=10)
+    assert long.endswith('"xxxxxxxend"')
+    assert "293" in long

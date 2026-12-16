@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ContextManager, Literal, NoReturn, Protocol, assert_never, cast
 
 from agnette.agent.spec import AgentSpec, PermissionMode, SessionTransport
-from agnette.agent.transport import AgentOutputCallback, AgentOutputType, stderr_tail
+from agnette.agent.transport import AgentOutputCallback, AgentOutputType
 from agnette.agent.values import agent_spec_shape
 from agnette.agl.ir.builtin_nominals import (
     NO_BUILTIN_DECLARATIONS,
@@ -55,7 +55,7 @@ from agnette.agl.runtime.codec import OutputSource, ParseResult, violations_summ
 from agnette.agl.runtime.engine_config import restamp_engine_setting
 from agnette.agl.runtime.externs import ActiveCall, ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.messages import counted, quoted_excerpt
+from agnette.agl.runtime.messages import counted, quoted_excerpt, stderr_note
 from agnette.agl.runtime.option import none_value, option_text, some_value
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.request import (
@@ -167,12 +167,6 @@ class EffectCtx(Protocol):
 def _undecodable_message(cmd: str, note: str) -> str:
     """The ``ExecError`` message for output of *cmd* that is not text; *note* locates it."""
     return f"Output of shell command {quoted_excerpt(cmd)} cannot be read: {note}"
-
-
-def _with_stderr_tail(message: str, stderr: str) -> str:
-    """Append the bounded end of a failed command's *stderr* to *message*, on its own lines."""
-    tail = stderr_tail(stderr).strip()
-    return f"{message}\n{tail}" if tail else message
 
 
 def _decode_exec_streams(stdout: CapturedOutput, stderr: CapturedOutput) -> tuple[str, str, str]:
@@ -419,7 +413,7 @@ class EffectHandlers:
                         f"Agent '{agent_label}' failed: {error.cause}"
                         + (f" (exit {error.exit_code})" if error.exit_code is not None else "")
                         + (f": {error.detail}" if error.detail else "")
-                        + (f"\n{error.stderr_tail}" if error.stderr_tail else "")
+                        + stderr_note(error.stderr_tail)
                     ),
                     "agent": agent,
                     "cause": TextValue(error.cause),
@@ -1232,7 +1226,7 @@ class EffectHandlers:
         stdout_text, stderr_text, note = _decode_exec_streams(stdout, stderr)
         message = f"Shell command exited with code {returncode}: {quoted_excerpt(cmd)}"
         self._raise_exec_error(
-            _with_stderr_tail(message if not note else f"{message}; {note}", stderr_text),
+            (message if not note else f"{message}; {note}") + stderr_note(stderr_text),
             command=cmd,
             exit_code=returncode,
             stdout=stdout_text,
@@ -1326,7 +1320,7 @@ class EffectHandlers:
                 span=self._ctx._user_location(location),
             )
             self._raise_exec_error(
-                f"Failed to spawn shell: {spawn_error}",
+                f"Failed to spawn shell command {quoted_excerpt(cmd)}: {spawn_error}",
                 command=cmd,
                 exit_code=-1,
                 stdout="",
@@ -1346,7 +1340,7 @@ class EffectHandlers:
             stdout_text, stderr_text, note = _decode_exec_streams(result.stdout, result.stderr)
             message = f"Shell command timed out (idle timeout exceeded): {quoted_excerpt(cmd)}"
             self._raise_exec_error(
-                _with_stderr_tail(message if not note else f"{message}; {note}", stderr_text),
+                (message if not note else f"{message}; {note}") + stderr_note(stderr_text),
                 command=cmd,
                 exit_code=exit_code,
                 stdout=stdout_text,

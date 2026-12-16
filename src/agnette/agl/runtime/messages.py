@@ -14,6 +14,7 @@ __all__ = [
     "invalid_value_message",
     "os_error_text",
     "quoted_excerpt",
+    "stderr_note",
 ]
 
 #: Characters of a payload (agent output, command text) a message quotes.
@@ -33,6 +34,19 @@ def bounded(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
 def quoted_excerpt(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
     """Return *text* as one JSON string, cut to *limit* characters with the omitted count."""
     return json.dumps(text[:limit], ensure_ascii=False) + _omitted(text, limit)
+
+
+def stderr_note(stderr: str, *, limit: int = EXCERPT_LIMIT) -> str:
+    """Return ``; stderr: "..."`` quoting the end of *stderr*, or nothing when it is blank.
+
+    The end of a failed process's stderr usually says why it failed.
+    """
+    text = stderr.strip()
+    if not text:
+        return ""
+    earlier = len(text) - limit
+    cut = "" if earlier <= 0 else f"({earlier} characters before) "
+    return f"; stderr: {cut}{json.dumps(text[-limit:], ensure_ascii=False)}"
 
 
 def os_error_text(error: OSError) -> str:
