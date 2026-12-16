@@ -7722,6 +7722,8 @@ class _Checker:
             field_type = self._known_operand_type(field_type)
         if pattern.name == field_name:
             # A record has one constructor, so both readings match the same values: it binds.
+            # An enum member of that name leaves the reading open even when it has fields,
+            # where the bare spelling could be a constructor pattern short of its parentheses.
             if (
                 isinstance(field_type, EnumType)
                 and self._candidate_for_field_type(pattern, field_type) is not None
