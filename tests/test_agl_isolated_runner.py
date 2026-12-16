@@ -100,6 +100,18 @@ def _forked_output(workdir: Path, word: str) -> int:
     return os.waitstatus_to_exitcode(status)
 
 
+def _work_in_a_forked_child(workdir: Path) -> int:
+    """Fork a child that calls a `src/` helper nothing else in the run calls."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            format_description_column([("a", "forked")], width=40)
+        finally:
+            os._exit(3)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status)
+
+
 def _fork_and_return_in_child(workdir: Path) -> str:
     """Fork a child that returns from the callable instead of exiting."""
     pid = os.fork()
@@ -231,9 +243,13 @@ def _assert_child_only_lines_recorded(data_file: Path) -> None:
 
 
 def test_lines_run_only_by_a_forked_child_are_recorded(tmp_path: Path) -> None:
-    """The fixture's parent never calls the `src/` helper; only its forked child does."""
+    """A cold process with coverage data of its own: only its forked child calls the helper.
+
+    A callable, not a scenario: a cold measured interpreter would compile the standard
+    library for one, at some ten CPU seconds.
+    """
     data_file = tmp_path / "cov" / ".coverage"
-    run_scenario(FORK_PROGRAM, "forked_child_work", tmp_path, coverage_data=data_file)
+    assert run_callable(_work_in_a_forked_child, tmp_path, coverage_data=data_file).value == 3
     _assert_child_only_lines_recorded(data_file)
 
 
