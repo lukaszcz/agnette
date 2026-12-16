@@ -1,5 +1,6 @@
 {
   "diagnostic": {
-    "line": 7
+    "line": 7,
+    "message_contains": ["'~~'", "'%%'", "parenthesize"]
   }
 }

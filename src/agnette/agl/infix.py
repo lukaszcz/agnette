@@ -102,11 +102,14 @@ def group_infix(
     at one priority must agree on associativity, and a comparison grouped here
     takes no comparison grouped here as an operand.
     """
-    associativity: dict[int, InfixAssoc] = {}
+    first_at: dict[int, tuple[RawInfixOperator, InfixAssoc]] = {}
     for operator, (priority, assoc) in zip(operators, fixities, strict=True):
-        if associativity.setdefault(priority, assoc) is not assoc:
+        first, first_assoc = first_at.setdefault(priority, (operator, assoc))
+        if first_assoc is not assoc:
             raise AglSyntaxError(
-                "Operators at the same priority cannot mix left and right associativity.",
+                f"'{operator.name}' is {assoc.value}-associative but '{first.name}' is "
+                f"{first_assoc.value}-associative at the same priority; "
+                "parenthesize one of them.",
                 span=operator.span,
             )
     prefix_nots = [list(operand.prefix_nots) for operand in operands]
