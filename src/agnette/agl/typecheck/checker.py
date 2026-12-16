@@ -1234,8 +1234,8 @@ def _constraints_match(
     )
 
 
-#: Shared wording for a constant-expression diagnostic: a ``builtin var``
-#: initializer and a ``@config`` value both require this shape.
+#: Shared wording for a constant-expression diagnostic: a module-level or ``builtin var``
+#: initializer, a field default and a ``@config`` value all require this shape.
 _CONSTANT_EXPRESSION_SHAPE = (
     "constructors, 'resource(...)', literals, and this module's own constants only"
 )
@@ -1257,8 +1257,9 @@ def is_constant_builtin_call(resolved: ModuleResolution, node_id: int) -> bool:
 def require_static_root_constant(
     expr: Expr, resolved: ModuleResolution, *, constants: ModuleConstantBindings
 ) -> None:
-    """Raise ``AglTypeError`` unless a static module-root binding initializer is constant.
+    """Raise ``AglTypeError`` unless a static-root module's module-level initializer is constant.
 
+    Module-level covers the root and every scope region.
     Shared by the checker's own static-root check and the program-level
     static-binding pre-pass (``typecheck/program.py``), which screens an
     unannotated exported binding's initializer before scratch-typing it, so
@@ -1268,8 +1269,8 @@ def require_static_root_constant(
         return
     raise AglTypeError(
         static_root_message(
-            "Root let and var initializers must be constant expressions "
-            "(constructors, literals, and this module's own constants only).",
+            "Module-level let and var initializers must be constant expressions "
+            f"({_CONSTANT_EXPRESSION_SHAPE}).",
             subject="bindings",
             file_backed=resolved.origin_path is not None,
             declares_program_entry=declares_source_entry(resolved.program.body.items),
