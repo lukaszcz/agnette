@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import textwrap
 from collections.abc import Sequence
+from itertools import takewhile
 from typing import NoReturn, Protocol
 
 from agnette.command_catalog import COMMAND_OVERVIEW
@@ -775,6 +776,15 @@ def _usage_lines(command_path: Sequence[str]) -> str | None:
         return _help_text_for_path(command_path).partition("\n\n")[0]
     except ValueError:
         return None
+
+
+def command_path_named_by(args: Sequence[str]) -> list[str]:
+    """The longest run of *args*' leading words that names a command with a help page here."""
+    words = list(takewhile(lambda arg: not arg.startswith("-"), args))
+    return next(
+        (words[:end] for end in range(len(words), 0, -1) if _usage_lines(words[:end]) is not None),
+        [],
+    )
 
 
 def exit_with_usage_error(command_path: Sequence[str], message: str) -> NoReturn:

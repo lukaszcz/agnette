@@ -1570,7 +1570,11 @@ class TestMainEntryPoint:
         ("argv", "pins"),
         [
             (["open", "--bogus"], ["error: no such option: --bogus", "usage: agm open"]),
-            (["open", "-n"], ["error: option '-n' requires an argument", "agm help"]),
+            (["open", "-n"], ["error: option '-n' requires an argument", "usage: agm open"]),
+            (
+                ["wt", "new", "feature", "-d"],
+                ["error: option '-d' requires an argument", "usage: agm wt new", "agm help wt new"],
+            ),
             (["bogus"], ["error: no such command 'bogus'", "agm help"]),
         ],
     )

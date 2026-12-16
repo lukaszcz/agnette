@@ -44,6 +44,7 @@ from agnette.agm.cli_support.args import (
 )
 from agnette.agm.cli_support.execution_options import execution_option_spec
 from agnette.agm.parser import (
+    command_path_named_by,
     exit_with_usage_error,
     print_command_help,
     print_help_for_command_path,
@@ -1596,14 +1597,19 @@ def _exit_for_click_error(error: _ClickError, *, usage: bool) -> NoReturn:
     """Report a Click error in AgM's own shape and exit with status 1.
 
     Click's sentence becomes an ``error:`` line; a usage error adds the usage lines of the
-    command it was raised in.
+    command it was raised in. Click's option parser raises without a context, so the
+    command is then the one the command line names.
     """
     sentence = error.format_message().removesuffix(".")
     message = f"error: {sentence[:1].lower()}{sentence[1:]}"
     if not usage:
         print(message, file=sys.stderr)
         raise SystemExit(1)
-    command_path = [] if error.ctx is None else _command_path_from_context(error.ctx)
+    command_path = (
+        command_path_named_by(sys.argv[1:])
+        if error.ctx is None
+        else _command_path_from_context(error.ctx)
+    )
     exit_with_usage_error(command_path, message)
 
 
