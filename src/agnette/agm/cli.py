@@ -301,7 +301,7 @@ def _run_workspace_open(
             detached=detached,
             pane_count=pane_count,
             parent=parent,
-            branch=_require_value(target, command_path=command_path, name="target"),
+            branch=_require_value(target, command_path=command_path, name="TARGET"),
             no_fetch=no_fetch,
         )
     )
@@ -323,7 +323,7 @@ def _run_workspace_close(
             branch=_require_value(
                 branch,
                 command_path=command_path,
-                name="branch",
+                name="BRANCH",
             ),
             force=force,
             force_delete=force_delete,
@@ -444,7 +444,7 @@ def config_cp(
     del _dry_run
     config_copy_command.run(
         ConfigCopyArgs(
-            dirname=_require_value(dirname, command_path=["config", "cp"], name="dirname"),
+            dirname=_require_value(dirname, command_path=["config", "cp"], name="DIRNAME"),
         )
     )
 
@@ -465,7 +465,7 @@ def config_copy(
     del _dry_run
     config_copy_command.run(
         ConfigCopyArgs(
-            dirname=_require_value(dirname, command_path=["config", "copy"], name="dirname"),
+            dirname=_require_value(dirname, command_path=["config", "copy"], name="DIRNAME"),
         )
     )
 
@@ -624,7 +624,7 @@ def workspace_shell_regen(
     del _dry_run
     workspace_shell_regen_command.run(
         shell_dir=_require_value(
-            shell_dir, command_path=["workspace", "shell-regen"], name="shell_dir"
+            shell_dir, command_path=["workspace", "shell-regen"], name="SHELL_DIR"
         )
     )
 
@@ -663,7 +663,7 @@ def new(
     worktree_new_command.run(
         WorktreeNewArgs(
             worktrees_dir=str(worktrees_dir) if worktrees_dir is not None else None,
-            branch=_require_value(branch, command_path=["worktree", "new"], name="branch"),
+            branch=_require_value(branch, command_path=["worktree", "new"], name="BRANCH"),
             no_fetch=no_fetch,
         )
     )
@@ -928,7 +928,7 @@ def worktree_rm(
     worktree_remove_command.run(
         WorktreeRemoveArgs(
             force=force,
-            branch=_require_value(branch, command_path=["wt", "rm"], name="branch"),
+            branch=_require_value(branch, command_path=["wt", "rm"], name="BRANCH"),
         )
     )
 
@@ -953,7 +953,7 @@ def worktree_remove(
     worktree_remove_command.run(
         WorktreeRemoveArgs(
             force=force,
-            branch=_require_value(branch, command_path=["worktree", "remove"], name="branch"),
+            branch=_require_value(branch, command_path=["worktree", "remove"], name="BRANCH"),
         )
     )
 
@@ -998,7 +998,7 @@ def new_dep(
             repo_url=_require_value(
                 repo_url,
                 command_path=["dep", "new"],
-                name="repo-url",
+                name="REPO_URL",
             ),
         )
     )
@@ -1031,7 +1031,7 @@ def dep_switch(
     del _help
     del _dry_run
     if dep is None or branch is None:
-        _missing_arguments(["dep", "switch"], ["dep", "branch"])
+        _missing_arguments(["dep", "switch"], ["DEP", "BRANCH"])
     dep_switch_command.run(
         DepSwitchArgs(
             dep=dep,
@@ -1083,7 +1083,7 @@ def _run_dep_remove(*, command_path: list[str], target: str | None, all: bool) -
             target=_require_value(
                 target,
                 command_path=command_path,
-                name="target",
+                name="DEP/NAME_OR_BRANCH",
             ),
         )
     )
@@ -1148,7 +1148,7 @@ def dev_highlight(
     from agnette.agl.highlight.targets import TARGETS
 
     command_path = ["dev", "highlight"]
-    selected = _require_value(target, command_path=command_path, name="target")
+    selected = _require_value(target, command_path=command_path, name="TARGET")
     if selected not in TARGETS:
         exit_with_usage_error(command_path, f"error: target must be one of {', '.join(TARGETS)}")
 
@@ -1238,7 +1238,7 @@ def pkg_install(
 
     pkg_install_command.run(
         PkgInstallArgs(
-            source=_require_value(source, command_path=["pkg", "install"], name="source"),
+            source=_require_value(source, command_path=["pkg", "install"], name="SRC"),
             editable=editable,
             shadow=shadow,
             reinstall=reinstall,
@@ -1260,7 +1260,7 @@ def pkg_uninstall(
 
     pkg_uninstall_command.run(
         PkgUninstallArgs(
-            name=_require_value(name, command_path=["pkg", "uninstall"], name="name"),
+            name=_require_value(name, command_path=["pkg", "uninstall"], name="NAME"),
             project=project,
         )
     )
@@ -1279,7 +1279,7 @@ def pkg_switch(
 
     pkg_switch_command.run(
         PkgSwitchArgs(
-            target=_require_value(target, command_path=["pkg", "switch"], name="target"),
+            target=_require_value(target, command_path=["pkg", "switch"], name="NAME@VERSION"),
             project=project,
         )
     )
@@ -1304,7 +1304,7 @@ def pkg_info(
     import agnette.agm.commands.pkg.info as pkg_info_command
 
     pkg_info_command.run(
-        PkgInfoArgs(name=_require_value(name, command_path=["pkg", "info"], name="name"))
+        PkgInfoArgs(name=_require_value(name, command_path=["pkg", "info"], name="NAME"))
     )
 
 
@@ -1537,7 +1537,7 @@ def tmux_close(
             session_name=_require_value(
                 session_name,
                 command_path=["tmux", "close"],
-                name="session",
+                name="SESSION",
             )
         )
     )
@@ -1566,7 +1566,7 @@ def tmux_layout(
     del _dry_run
     tmux_layout_command.run(
         TmuxLayoutArgs(
-            pane_count=_require_value(pane_count, command_path=["tmux", "layout"], name="panes"),
+            pane_count=_require_value(pane_count, command_path=["tmux", "layout"], name="PANES"),
             window_id=window_id,
         )
     )
