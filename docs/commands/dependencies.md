@@ -47,6 +47,11 @@ parent or the main config: for each, the checkout named after the new branch whe
 exists, else the dependency's main checkout. Checkouts present on disk are not added to
 unrelated branch configs unless declared there.
 
+[`agm config update`](config.md#agm-config-update) gives every dependency on disk an entry
+in every workspace config. It keeps an entry that names an existing checkout, so a selection
+made with `agm dep switch` survives it, and sets only a missing or dangling entry to the
+default checkout.
+
 ## `agm dep list`
 
 Lists the dependency checkouts selected by the current workspace, as `DEP/CHECKOUT`.

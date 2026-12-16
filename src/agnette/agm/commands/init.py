@@ -11,7 +11,7 @@ from agnette.agm.cli_support.args import InitArgs
 from agnette.agm.project.config_git import commit_config_dir_changes
 from agnette.agm.project.dependency_env import (
     ensure_project_name_in_config,
-    update_main_dependency_configs,
+    update_dependency_configs,
 )
 from agnette.agm.project.layout import (
     default_worktrees_dir,
@@ -146,7 +146,7 @@ def configure_project_dir(
         ensure_git_repo(config_dir)
     if not skip_notes_git:
         ensure_git_repo(notes_dir)
-    update_main_dependency_configs(project_dir)
+    update_dependency_configs(project_dir, None)
     ensure_project_name_in_config(project_dir=project_dir, name=project_root(project_dir).name)
 
     write_file_if_missing(

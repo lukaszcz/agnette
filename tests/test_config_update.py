@@ -62,3 +62,30 @@ def test_config_update_refreshes_checkouts_and_preserves_unrelated_files(
 
         assert repeated.exit_code == 0, repeated.output
         assert git_output(config, ["rev-parse", "HEAD"], env) == after
+
+
+def test_config_update_keeps_a_switched_dependency_checkout(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: every ``[deps]`` entry was reset, discarding ``agm dep switch`` selections."""
+
+    project = tmp_path / "project"
+    repo = init_repo(project / "repo", env)
+    worktree = project / "worktrees" / "feat" / "app"
+    add_linked_worktree(repo, worktree, env, branch="feat/app")
+    dep = init_repo(project / "deps" / "mylib" / "main", env)
+    add_linked_worktree(dep, dep.parent / "feat" / "app", env, branch="feat/app")
+    add_linked_worktree(dep, dep.parent / "other", env, branch="other")
+    config = project / "config"
+    config.mkdir()
+    runner = CliRunner()
+    for workspace in (repo, worktree):
+        monkeypatch.chdir(workspace)
+        switched = runner.invoke(app, ["dep", "switch", "mylib", "other"], env=env)
+        assert switched.exit_code == 0, switched.output
+
+    result = runner.invoke(app, ["config", "update"], env=env, catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    for config_file in (config / "config.toml", config / "feat" / "app" / "config.toml"):
+        assert tomllib.loads(config_file.read_text())["deps"] == {"mylib": "other"}

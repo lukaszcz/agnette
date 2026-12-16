@@ -22,12 +22,11 @@ from agnette.agm.project.dependency_env import (
     read_deps_table,
     update_all_project_dependency_configs,
     update_dependency_config,
-    update_dependency_configs_for_branch,
+    update_dependency_configs,
     update_dependency_toml_config,
-    update_main_dependency_configs,
 )
 from agnette.vcs.git import WorktreeInfo
-from tests._git_helpers import init_repo
+from tests._git_helpers import add_linked_worktree, init_repo
 
 # ---------------------------------------------------------------------------
 # dep_env_var_name
@@ -548,7 +547,7 @@ class TestEnsureConfigTomlFile:
 
 
 # ---------------------------------------------------------------------------
-# update_main_dependency_configs
+# update_dependency_configs: main config
 # ---------------------------------------------------------------------------
 
 
@@ -562,7 +561,7 @@ class TestUpdateMainDependencyConfigs:
     def test_does_nothing_when_no_deps_dir(self, tmp_path: Path) -> None:
         project_dir = self._workspace_project(tmp_path)
         # No deps dir — should not raise
-        update_main_dependency_configs(project_dir)
+        update_dependency_configs(project_dir, None)
         config_file = project_dir / "config" / "config.toml"
         assert not config_file.exists()
 
@@ -581,7 +580,7 @@ class TestUpdateMainDependencyConfigs:
         branch_dir.mkdir()
         # Create a real git repo so is_git_repo returns True
         subprocess.run(["git", "init", "-b", "main"], cwd=branch_dir, env=env, check=True)
-        update_main_dependency_configs(project_dir)
+        update_dependency_configs(project_dir, None)
         config_file = project_dir / "config" / "config.toml"
         assert config_file.exists()
         content = config_file.read_text(encoding="utf-8")
@@ -599,7 +598,7 @@ class TestUpdateMainDependencyConfigs:
         dep_dir = deps_dir / "mylib"
         dep_dir.mkdir()
         # No git repos inside dep_dir
-        update_main_dependency_configs(project_dir)
+        update_dependency_configs(project_dir, None)
         config_file = project_dir / "config" / "config.toml"
         assert not config_file.exists()
 
@@ -618,7 +617,7 @@ class TestUpdateMainDependencyConfigs:
             branch_dir = dep_dir / "main"
             branch_dir.mkdir()
             subprocess.run(["git", "init", "-b", "main"], cwd=branch_dir, env=env, check=True)
-        update_main_dependency_configs(project_dir)
+        update_dependency_configs(project_dir, None)
         config_file = project_dir / "config" / "config.toml"
         content = config_file.read_text(encoding="utf-8")
         assert "liba" in content
@@ -626,7 +625,7 @@ class TestUpdateMainDependencyConfigs:
 
 
 # ---------------------------------------------------------------------------
-# update_dependency_configs_for_branch
+# update_dependency_configs: workspace config
 # ---------------------------------------------------------------------------
 
 
@@ -640,7 +639,7 @@ class TestUpdateDependencyConfigsForBranch:
     def test_does_nothing_when_no_deps_dir(self, tmp_path: Path) -> None:
         project_dir = self._workspace_project(tmp_path)
         # Should not raise
-        update_dependency_configs_for_branch(project_dir=project_dir, branch="feat")
+        update_dependency_configs(project_dir, "feat")
         config_file = project_dir / "config" / "feat" / "config.toml"
         assert not config_file.exists()
 
@@ -659,7 +658,7 @@ class TestUpdateDependencyConfigsForBranch:
         branch_dir = dep_dir / "feat"
         branch_dir.mkdir()
         subprocess.run(["git", "init", "-b", "main"], cwd=branch_dir, env=env, check=True)
-        update_dependency_configs_for_branch(project_dir=project_dir, branch="feat")
+        update_dependency_configs(project_dir, "feat")
         config_file = project_dir / "config" / "feat" / "config.toml"
         assert config_file.exists()
         content = config_file.read_text(encoding="utf-8")
@@ -681,7 +680,7 @@ class TestUpdateDependencyConfigsForBranch:
         main_dir = dep_dir / "main"
         main_dir.mkdir()
         subprocess.run(["git", "init", "-b", "main"], cwd=main_dir, env=env, check=True)
-        update_dependency_configs_for_branch(project_dir=project_dir, branch="feat")
+        update_dependency_configs(project_dir, "feat")
         config_file = project_dir / "config" / "feat" / "config.toml"
         assert config_file.exists()
         content = config_file.read_text(encoding="utf-8")
@@ -1343,48 +1342,39 @@ class TestEnsureConfigTomlFileCoverage:
         assert 'foo = "bar"' in config_file.read_text(encoding="utf-8")
 
 
-class TestUpdateMainDependencyConfigsWithExistingBranch:
-    def test_skips_dep_when_existing_branch_is_set(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+class TestUpdateDependencyConfigsWithExistingEntry:
+    @pytest.mark.parametrize("config_branch", [None, "feat"], ids=["main", "workspace"])
+    @pytest.mark.parametrize(
+        ("entry", "kept"),
+        [("other", True), ("gone", False), ("../otherlib/main", False)],
+        ids=["checkout", "dangling", "outside"],
+    )
+    def test_keeps_only_an_entry_naming_a_checkout_of_the_dependency(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        config_branch: str | None,
+        entry: str,
+        kept: bool,
     ) -> None:
-        """When dep already has a branch in config, it is skipped."""
         project_dir = tmp_path / "proj"
-        project_dir.mkdir()
-        (project_dir / "repo").mkdir()
-        config_dir = project_dir / "config"
-        config_dir.mkdir()
+        (project_dir / "repo").mkdir(parents=True)
         deps_dir = project_dir / "deps"
-        (deps_dir / "mylib").mkdir(parents=True)
-
-        # Write a config.toml with mylib already set
-        config_file = config_dir / "config.toml"
-        config_file.write_text('[deps]\nmylib = "feat"\n', encoding="utf-8")
-
-        updated: list[str] = []
-        monkeypatch.setattr(
-            dep_env_module,
-            "project_deps_dir",
-            lambda pd: deps_dir,
-        )
-        monkeypatch.setattr(
-            dep_env_module,
-            "_dependency_config_checkout_name",
-            lambda dep_dir, branch: "main",
-        )
-        monkeypatch.setattr(
-            dep_env_module,
-            "update_dependency_toml_config",
-            lambda **kwargs: updated.append(kwargs["dep_name"]),
-        )
-        monkeypatch.setattr(
-            dep_env_module,
-            "config_toml_file",
-            lambda pd, branch: config_file,
+        mylib = init_repo(deps_dir / "mylib" / "main", env)
+        for branch in ("feat", "other"):
+            add_linked_worktree(mylib, mylib.parent / branch, env, branch=branch)
+        init_repo(deps_dir / "otherlib" / "main", env)
+        update_dependency_config(
+            project_dir=project_dir, dep_name="mylib", dep_branch=entry, config_branch=config_branch
         )
 
-        dep_env_module.update_main_dependency_configs(project_dir)
-        # mylib already has "feat" branch, so it should be skipped
-        assert "mylib" not in updated
+        update_dependency_configs(project_dir, config_branch)
+
+        default = "main" if config_branch is None else "feat"
+        assert read_deps_table(config_toml_file(project_dir, config_branch)) == {
+            "mylib": entry if kept else default,
+            "otherlib": "main",
+        }
 
 
 class TestDependencyConfigCheckoutNameNotGitRepo:
@@ -1481,7 +1471,7 @@ class TestUpdateDependencyConfigsForBranchNoCheckout:
         dep_dir = deps_dir / "orphan"
         dep_dir.mkdir()
         # No checkout directories at all - _dependency_config_checkout_name returns None
-        update_dependency_configs_for_branch(project_dir=project_dir, branch="feat")
+        update_dependency_configs(project_dir, "feat")
         # No config should be created
         config_file = project_dir / "config" / "feat" / "config.toml"
         assert not config_file.exists()

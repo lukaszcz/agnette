@@ -164,28 +164,50 @@ def _main_dependency_checkout_name(dep_dir: Path) -> str | None:
     return _dependency_checkout_name(dep_dir, repo_path)
 
 
-def _dependency_config_checkout_name(dep_dir: Path, config_branch: str) -> str | None:
-    branch_path = dep_dir / config_branch
-    if exists(branch_path / ".git") and git_helpers.is_git_repo(branch_path):
-        return _dependency_checkout_name(dep_dir, branch_path)
+def _is_dependency_checkout(dep_dir: Path, checkout_name: str) -> bool:
+    """Whether *checkout_name* names an existing git checkout in *dep_dir*."""
+
+    path = dep_dir / checkout_name
+    root, resolved = dep_dir.resolve(strict=False), path.resolve(strict=False)
+    return (
+        (resolved == root or root in resolved.parents)
+        and exists(path / ".git")
+        and git_helpers.is_git_repo(path)
+    )
+
+
+def _dependency_config_checkout_name(dep_dir: Path, config_branch: str | None) -> str | None:
+    """Return the default checkout of a config: the one named after its branch, else the main."""
+
+    if config_branch is not None and _is_dependency_checkout(dep_dir, config_branch):
+        return config_branch
     return _main_dependency_checkout_name(dep_dir)
 
 
-def update_main_dependency_configs(project_dir: Path) -> None:
-    """Create/update the main config TOML with known dependency branches."""
+def update_dependency_configs(project_dir: Path, config_branch: str | None) -> None:
+    """Select a checkout for every project dependency in the main or *config_branch* config.
+
+    An entry naming an existing checkout of its dependency is kept, so a
+    ``dep switch`` selection survives; a missing or dangling entry gets the
+    config's default checkout.
+    """
 
     deps_dir = project_deps_dir(project_dir)
     if not is_dir(deps_dir):
         return
+    selected = read_deps_table(config_toml_file(project_dir, config_branch))
     for dep_dir in sorted(path for path in iterdir(deps_dir) if is_dir(path)):
-        checkout_name = _main_dependency_checkout_name(dep_dir)
+        current = selected.get(dep_dir.name)
+        if current is not None and _is_dependency_checkout(dep_dir, current):
+            continue
+        checkout_name = _dependency_config_checkout_name(dep_dir, config_branch)
         if checkout_name is None:
             continue
         update_dependency_toml_config(
             project_dir=project_dir,
             dep_name=dep_dir.name,
             dep_branch=checkout_name,
-            config_branch=None,
+            config_branch=config_branch,
         )
 
 
@@ -195,28 +217,6 @@ def _ensure_config_toml_file(project_dir: Path, branch: str | None) -> None:
         return
     mkdir(config_file.parent)
     write_text(config_file, "", encoding="utf-8")
-
-
-def update_dependency_configs_for_branch(
-    *,
-    project_dir: Path,
-    branch: str,
-) -> None:
-    """Update workspace config TOML values for all project dependencies."""
-
-    deps_dir = project_deps_dir(project_dir)
-    if not is_dir(deps_dir):
-        return
-    for dep_dir in sorted(path for path in iterdir(deps_dir) if is_dir(path)):
-        checkout_name = _dependency_config_checkout_name(dep_dir, branch)
-        if checkout_name is None:
-            continue
-        update_dependency_toml_config(
-            project_dir=project_dir,
-            dep_name=dep_dir.name,
-            dep_branch=checkout_name,
-            config_branch=branch,
-        )
 
 
 def _checked_out_project_worktree_branches(
@@ -247,12 +247,12 @@ def update_all_project_dependency_configs(
     repo_dir = project_repo_dir(project_dir)
     main_branch = git_helpers.current_branch(repo_dir, env=env)
     _ensure_config_toml_file(project_dir, None)
-    update_main_dependency_configs(project_dir)
+    update_dependency_configs(project_dir, None)
     for branch in _checked_out_project_worktree_branches(project_dir, env=env):
         if branch == main_branch:
             continue
         _ensure_config_toml_file(project_dir, branch)
-        update_dependency_configs_for_branch(project_dir=project_dir, branch=branch)
+        update_dependency_configs(project_dir, branch)
 
 
 def _seed_from_parent_config(

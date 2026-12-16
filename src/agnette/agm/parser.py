@@ -138,7 +138,7 @@ _HELP_TEXTS: dict[str, str] = {
         Commands:
           copy    Copy the project's dot config files into a directory (alias: cp)
           env     Print shell statements that set the workspace environment
-          update  Create missing project and workspace config.toml files
+          update  Create missing config.toml files and fill in [deps] tables
 
         Config files, later ones overriding earlier:
           <install-prefix>/.agm/config.toml
@@ -449,7 +449,11 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         agm config update [--dry-run]
 
         Create missing project and workspace config.toml files in the project
-        config directory.
+        config directory and give every dependency a [deps] entry in each.
+
+        An entry naming an existing checkout of its dependency is kept, so an
+        agm dep switch selection survives. A missing or dangling entry is set to
+        the checkout named after the workspace's branch, else the main checkout.
     """),
     ("worktree", "new"): textwrap.dedent("""\
         agm worktree new [-d DIR] [--fetch | --no-fetch] [--dry-run] BRANCH
