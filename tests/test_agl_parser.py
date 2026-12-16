@@ -2503,6 +2503,34 @@ class TestTypedCalls:
         assert isinstance(arg.args[0], IntLit)
         assert isinstance(arg.type_args[0], IntT)
 
+    @pytest.mark.parametrize(
+        ("argument", "type_arg_count"),
+        [("g::{d, _}(1)", 0), ("g::[int]::{d, _}(1)", 1), ("x.g::{d, _}(1)", 0)],
+    )
+    def test_evidence_call_allowed_as_juxt_argument(
+        self, argument: str, type_arg_count: int
+    ) -> None:
+        """A juxtaposition argument takes the suffixes of any postfix chain."""
+        call = first(parse(f"f {argument}"))
+        assert isinstance(call, Call)
+        arg = call.args[0]
+        assert isinstance(arg, Call)
+        assert [entry is None for entry in arg.evidence] == [False, True]
+        assert len(arg.type_args) == type_arg_count
+        assert call == first(parse(f"f({argument})"))
+
+    @pytest.mark.parametrize("argument", ["g::{d}", "g::[int]", "g::[int]::{d}", "g::{d}.show(1)"])
+    def test_applied_value_allowed_as_juxt_argument(self, argument: str) -> None:
+        call = first(parse(f"f {argument}"))
+        assert isinstance(call, Call)
+        assert not isinstance(call.args[0], VarRef)
+        assert call == first(parse(f"f({argument})"))
+
+    @pytest.mark.parametrize("argument", ["g::{d}::[int](1)", "g::{d}::{e}(1)"])
+    def test_misordered_applications_rejected_in_a_juxt_argument(self, argument: str) -> None:
+        with pytest.raises(AglSyntaxError):
+            parse(f"f {argument}")
+
     def test_explicit_type_args_allowed_as_function_value(self) -> None:
         prog = parse("f::[int]")
         expr = first(prog)
@@ -3826,8 +3854,9 @@ class TestReplSeam:
         # == is a real error, not an incomplete source.
         assert not is_incomplete_source("x == y")
 
-    def test_is_incomplete_source_typed_call_missing_parens_is_real_error(self) -> None:
-        assert not is_incomplete_source("None::[int]")
+    @pytest.mark.parametrize("source", ["None::[int]", "f None::[int]", "f show::{d}"])
+    def test_is_incomplete_source_applied_value_is_complete(self, source: str) -> None:
+        assert not is_incomplete_source(source)
 
     def test_is_incomplete_source_is_stable_across_repeated_calls(self) -> None:
         """The incompleteness verdict is cached, and the cache returns the same answer."""

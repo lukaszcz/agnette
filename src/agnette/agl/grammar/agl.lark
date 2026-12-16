@@ -742,16 +742,15 @@ not_prefix: "not" -> not_prefix
 // (so `f -1` parses as subtraction, not juxtaposition).
 // Does NOT chain: `f a b` is a parse error.
 //
-// juxt_arg allows an optional dotted field-access tail so `print res.stdout`
-// and `print a.b.c` parse as juxt_call with a field_access argument. It also
-// admits calls so `f Opt::Some(x = 1)` works like `f(Opt::Some(x = 1))`.
+// juxt_arg takes every postfix suffix, so `print res.stdout`, `f Opt::Some(x = 1)`
+// and `print show::{d}(x)` read like their parenthesized forms.
 // Conflict-safety: DOT is NOT in FOLLOW(juxt).
 // ---------------------------------------------------------------------------
 
 juxt: postfix juxt_arg -> juxt_call
     | postfix
 
-// juxt_arg: a restricted atom optionally followed by field/index suffixes.
+// juxt_arg: a restricted atom followed by postfix suffixes.
 juxt_arg: juxt_atom juxt_arg_tail
 juxt_arg_tail:                                          -> juxt_suffixes_empty
              | juxt_postfix_suffix juxt_arg_tail      -> juxt_postfix_tail
@@ -760,7 +759,8 @@ juxt_field_name: field_name
 
 juxt_postfix_suffix: INDEX_LSQB expr RSQB -> juxt_index_suffix
                    | LPAR arg_list? RPAR -> juxt_call_suffix
-                   | type_args LPAR arg_list? RPAR -> juxt_typed_call_suffix
+                   | type_args -> juxt_type_suffix
+                   | evidence_args -> juxt_evidence_suffix
 
 // juxt_atom: the simple (no-paren, no-unary-minus) primaries allowed as juxt arg.
 // Qualified refs are valid juxt arguments; the lexer pre-merges qualifiers

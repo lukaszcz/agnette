@@ -25,7 +25,7 @@ because it covers the full span of multi-token productions.
 from __future__ import annotations
 
 import decimal
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from inspect import isfunction
 from itertools import count
@@ -271,8 +271,6 @@ _RawArgLists: TypeAlias = tuple[list[_RawPosArg], list[_RawNamed]]
 _CallArgs: TypeAlias = tuple[
     tuple[syntax.CallArg, ...], tuple[syntax.NamedArg[syntax.CallArg], ...]
 ]
-_ArgLists: TypeAlias = tuple[list[syntax.CallArg], list[syntax.NamedArg[syntax.CallArg]]]
-_JuxtCall: TypeAlias = tuple[tuple[TypeExpr, ...], _ArgLists]
 _RawAttrPosArg: TypeAlias = syntax.Expr | _RawInfixChain
 _RawAttrArgLists: TypeAlias = tuple[list[_RawAttrPosArg], list[syntax.AttributeKeyedArg]]
 _RawItem: TypeAlias = syntax.Item | _RawInfixChain
@@ -283,12 +281,13 @@ _UseTarget: TypeAlias = tuple[tuple[Token, ...], Token | None, str | None, _Sele
 
 @dataclass(frozen=True, slots=True)
 class _JuxtSuffix:
-    """A deferred juxtaposition postfix operation allocated in source order."""
+    """A deferred juxtaposition postfix operation allocated in source order.
 
-    kind: str
-    value: str | syntax.Expr | _JuxtCall
+    ``apply`` builds the suffix's node from its receiver and the node's span.
+    """
+
+    apply: Callable[[syntax.Expr, SourceSpan], syntax.Expr]
     span: SourceSpan
-    node_id: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -1680,18 +1679,9 @@ class AstBuilder(Transformer):
     def call(self, meta: Meta, args: _Args) -> _PostfixExpr:
         """Append a parenthesized call to a postfix chain."""
         base = cast(_PostfixExpr, args[0])
-        callee, type_args, evidence = _split_applications(_postfix_body(base))
         span = self._span_from_meta(meta)
-        pos_args, named_args = self._call_args_from_children(args[1:], span)
-        body = syntax.Call(
-            callee=callee,
-            args=pos_args,
-            named_args=named_args,
-            span=span,
-            node_id=self._next_id(),
-            type_args=type_args,
-            evidence=evidence,
-        )
+        call_args = self._call_args_from_children(args[1:], span)
+        body = _call_node(_postfix_body(base), call_args, span, self._next_id())
         return _continue_postfix(base, body)
 
     def field_access(self, meta: Meta, args: _Args) -> _PostfixExpr:
@@ -1743,26 +1733,16 @@ class AstBuilder(Transformer):
         """
         # args[0] is the callee (postfix result); args[1] is the juxtaposed
         # expression (a juxt_arg Expr).
-        callee, type_args, evidence = _split_applications(
-            self._finish_postfix(cast(_PostfixExpr, args[0]))
-        )
+        callee = self._finish_postfix(cast(_PostfixExpr, args[0]))
         arg_expr = cast(syntax.Expr, args[1])
-        return syntax.Call(
-            callee=callee,
-            type_args=type_args,
-            evidence=evidence,
-            args=(arg_expr,),
-            named_args=(),
-            span=self._span_from_meta(meta),
-            node_id=self._next_id(),
-        )
+        return _call_node(callee, ((arg_expr,), ()), self._span_from_meta(meta), self._next_id())
 
     def juxt_arg(self, meta: Meta, args: _Args) -> syntax.Expr:
         """juxt_arg: juxt_atom juxt_arg_tail
 
-        Builds the restricted postfix chain allowed by single-arg call sugar,
-        such as ``print res.stdout``, ``print xs[0]``, and
-        ``f Opt::Some(x = 1)`` and ``f Opt[int]::None()``.
+        Builds the postfix chain over the restricted atom of single-arg call
+        sugar, such as ``print res.stdout``, ``print xs[0]``,
+        ``f Opt::Some(x = 1)`` and ``print show::{d}(x)``.
         """
         base, suffixes = args
         return self._apply_juxt_suffixes(
@@ -1794,7 +1774,12 @@ class AstBuilder(Transformer):
         field = next(arg for arg in args if isinstance(arg, _JuxtField))
         tail = next(arg for arg in args if isinstance(arg, tuple))
         return (
-            _JuxtSuffix("field", field.name, field.span, field.node_id),
+            _JuxtSuffix(
+                lambda obj, span: syntax.FieldAccess(
+                    obj=obj, field=field.name, span=span, node_id=field.node_id
+                ),
+                field.span,
+            ),
             *cast(tuple[_JuxtSuffix, ...], tail),
         )
 
@@ -1813,90 +1798,63 @@ class AstBuilder(Transformer):
                 if meta is not None
                 else span_covering(result.span, suffix.span)
             )
-            if suffix.kind == "field":
-                result = syntax.FieldAccess(
-                    obj=result,
-                    field=cast(str, suffix.value),
-                    span=span,
-                    node_id=suffix.node_id,
-                )
-            elif suffix.kind == "index":
-                result = syntax.IndexAccess(
-                    obj=result,
-                    index=cast(syntax.Expr, suffix.value),
-                    span=span,
-                    node_id=suffix.node_id,
-                )
-            else:
-                type_args_val, arg_lists = cast(_JuxtCall, suffix.value)
-                pos_args, named_args = arg_lists
-                result = syntax.Call(
-                    callee=result,
-                    args=tuple(pos_args),
-                    named_args=tuple(named_args),
-                    type_args=type_args_val,
-                    span=span,
-                    node_id=suffix.node_id,
-                )
+            result = suffix.apply(result, span)
         return result
+
+    def _juxt_suffix(
+        self, meta: Meta, build: Callable[[syntax.Expr, SourceSpan, int], syntax.Expr]
+    ) -> _JuxtSuffix:
+        """Defer *build*, allocating its node id now to keep ids in source order."""
+        node_id = self._next_id()
+        return _JuxtSuffix(
+            lambda receiver, span: build(receiver, span, node_id), self._span_from_meta(meta)
+        )
 
     def juxt_index_suffix(self, meta: Meta, args: _Args) -> _JuxtSuffix:
         """juxt_postfix_suffix: INDEX_LSQB expr RSQB -> juxt_index_suffix."""
         index_expr = cast(syntax.Expr, next(a for a in args if _is_expr_node(a)))
-        return _JuxtSuffix("index", index_expr, self._span_from_meta(meta), self._next_id())
-
-    def _juxt_finalized_arg_lists(self, meta: Meta, args: _Args) -> _ArgLists:
-        """Validate and finalize the raw arg-list under a juxtaposition call suffix."""
-        for arg in args:
-            if isinstance(arg, tuple) and len(arg) == 2 and isinstance(arg[0], list):
-                raw_pos_args, raw_named_args = cast(_RawArgLists, arg)
-                final_pos, final_named = self._finalize_call_args(
-                    raw_pos_args, raw_named_args, call_span=self._span_from_meta(meta)
-                )
-                return ([*final_pos], [*final_named])
-        return ([], [])
+        return self._juxt_suffix(
+            meta,
+            lambda obj, span, node_id: syntax.IndexAccess(
+                obj=obj, index=index_expr, span=span, node_id=node_id
+            ),
+        )
 
     def juxt_call_suffix(self, meta: Meta, args: _Args) -> _JuxtSuffix:
         """juxt_postfix_suffix: LPAR arg_list? RPAR -> juxt_call_suffix."""
-        return _JuxtSuffix(
-            "call",
-            ((), self._juxt_finalized_arg_lists(meta, args)),
-            self._span_from_meta(meta),
-            self._next_id(),
+        call_args = self._call_args_from_children(args, self._span_from_meta(meta))
+        return self._juxt_suffix(
+            meta, lambda callee, span, node_id: _call_node(callee, call_args, span, node_id)
         )
 
-    def juxt_typed_call_suffix(self, meta: Meta, args: _Args) -> _JuxtSuffix:
-        """juxt_postfix_suffix: type_args LPAR arg_list? RPAR."""
-        return _JuxtSuffix(
-            "typed_call",
-            (_find_type_args(args), self._juxt_finalized_arg_lists(meta, args)),
-            self._span_from_meta(meta),
-            self._next_id(),
+    def juxt_type_suffix(self, meta: Meta, args: _Args) -> _JuxtSuffix:
+        """juxt_postfix_suffix: type_args -> juxt_type_suffix."""
+        type_args = _find_type_args(args)
+        return self._juxt_suffix(
+            meta, lambda expr, span, node_id: _type_apply_node(expr, type_args, span, node_id)
+        )
+
+    def juxt_evidence_suffix(self, meta: Meta, args: _Args) -> _JuxtSuffix:
+        """juxt_postfix_suffix: evidence_args -> juxt_evidence_suffix."""
+        group = cast(_EvidenceArgs, args[0])
+        return self._juxt_suffix(
+            meta, lambda expr, span, node_id: _evidence_apply_node(expr, group, span, node_id)
         )
 
     def type_apply(self, meta: Meta, args: _Args) -> _PostfixExpr:
         """Append explicit type arguments to a postfix chain."""
         base = cast(_PostfixExpr, args[0])
-        span = self._span_from_meta(meta)
-        if isinstance(_postfix_body(base), syntax.EvidenceApply):
-            raise AglSyntaxError("Type arguments must come before explicit evidence.", span=span)
-        body = syntax.TypeApply(
-            expr=_postfix_body(base),
-            type_args=_find_type_args(args),
-            span=span,
-            node_id=self._next_id(),
+        body = _type_apply_node(
+            _postfix_body(base), _find_type_args(args), self._span_from_meta(meta), self._next_id()
         )
         return _continue_postfix(base, body)
 
     def evidence_apply(self, meta: Meta, args: _Args) -> _PostfixExpr:
         """Append explicit evidence to a postfix chain."""
         base = cast(_PostfixExpr, args[0])
-        span = self._span_from_meta(meta)
-        if isinstance(_postfix_body(base), syntax.EvidenceApply):
-            raise AglSyntaxError("Explicit evidence can be given only once.", span=span)
         group = next(arg for arg in args if isinstance(arg, _EvidenceArgs))
-        body = syntax.EvidenceApply(
-            expr=_postfix_body(base), entries=group.entries, span=span, node_id=self._next_id()
+        body = _evidence_apply_node(
+            _postfix_body(base), group, self._span_from_meta(meta), self._next_id()
         )
         return _continue_postfix(base, body)
 
@@ -3485,6 +3443,41 @@ def _split_applications(
         type_args = callee.type_args
         callee = callee.expr
     return callee, type_args, evidence
+
+
+def _call_node(
+    callee: syntax.Expr, call_args: _CallArgs, span: SourceSpan, node_id: int
+) -> syntax.Call:
+    """Call *callee*, folding its ``::[T]`` and ``::{d}`` applications into the call."""
+    callee, type_args, evidence = _split_applications(callee)
+    args, named_args = call_args
+    return syntax.Call(
+        callee=callee,
+        args=args,
+        named_args=named_args,
+        span=span,
+        node_id=node_id,
+        type_args=type_args,
+        evidence=evidence,
+    )
+
+
+def _type_apply_node(
+    expr: syntax.Expr, type_args: tuple[TypeExpr, ...], span: SourceSpan, node_id: int
+) -> syntax.TypeApply:
+    """Apply explicit type arguments to *expr*, which must not carry evidence yet."""
+    if isinstance(expr, syntax.EvidenceApply):
+        raise AglSyntaxError("Type arguments must come before explicit evidence.", span=span)
+    return syntax.TypeApply(expr=expr, type_args=type_args, span=span, node_id=node_id)
+
+
+def _evidence_apply_node(
+    expr: syntax.Expr, group: _EvidenceArgs, span: SourceSpan, node_id: int
+) -> syntax.EvidenceApply:
+    """Apply an explicit evidence group to *expr*, which must not carry one yet."""
+    if isinstance(expr, syntax.EvidenceApply):
+        raise AglSyntaxError("Explicit evidence can be given only once.", span=span)
+    return syntax.EvidenceApply(expr=expr, entries=group.entries, span=span, node_id=node_id)
 
 
 def _pattern_fields(

@@ -1,0 +1,16 @@
+{
+  "scenarios": [
+    {"name": "evidence_call", "params": {"mode": "call"},
+     "expect": {"stdout": "a:1+b:z\n"}},
+    {"name": "type_arguments_then_evidence", "params": {"mode": "type-arguments"},
+     "expect": {"stdout": "c:2+d:y\n"}},
+    {"name": "member_call_with_evidence", "params": {"mode": "member-call"},
+     "expect": {"stdout": "ne:3\n"}},
+    {"name": "member_of_an_evidence_value", "params": {"mode": "member-of-value"},
+     "expect": {"stdout": "[f:x]\n"}},
+    {"name": "evidence_value", "params": {"mode": "value"},
+     "expect": {"stdout": "g:7+h:v\n"}},
+    {"name": "typed_evidence_value", "params": {"mode": "other"},
+     "expect": {"stdout": "i:7+j:v\n"}}
+  ]
+}

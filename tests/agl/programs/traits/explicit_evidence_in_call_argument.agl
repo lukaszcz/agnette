@@ -1,0 +1,31 @@
+# A callee with explicit evidence is an ordinary postfix chain, so it can be the argument
+# of a parenthesis-free call: as a call, after `::[…]`, on a member, and as a value whose
+# member is selected.
+trait Show[A]
+  def show(x: A) -> text
+
+record Item
+  name: text
+
+def show-int(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
+
+def show-text(prefix: text) -> Show[text] = Show(show = fn(x: text) => prefix ++ x)
+
+instance show-item[A]{s: Show[A]}: Show[array[A]]
+  def show(x) = "[" ++ s.show(x[0]) ++ "]"
+
+def combine[A, B]{Show[A], Show[B]}(a: A, b: B) -> text = show(a) ++ "+" ++ show(b)
+
+def Item::label[A]{Show[A]}(self, x: A) -> text = self.name ++ show(x)
+
+def apply(f: (int, text) -> text) -> text = f(7, "v")
+
+program def main(mode: text) -> unit =
+  if
+    | mode == "call" => print combine::{show-int("a:"), show-text("b:")}(1, "z")
+    | mode == "type-arguments" =>
+        print combine::[int, text]::{show-int("c:"), show-text("d:")}(2, "y")
+    | mode == "member-call" => print Item(name = "n").label::{show-int("e:")}(3)
+    | mode == "member-of-value" => print show-item::{show-text("f:")}.show(["x"])
+    | mode == "value" => print (apply combine::{show-int("g:"), show-text("h:")})
+    | else => print (apply combine::[int, text]::{show-int("i:"), show-text("j:")})

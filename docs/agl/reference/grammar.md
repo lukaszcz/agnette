@@ -531,15 +531,11 @@ unary          ::= "-" unary | juxt
 
 juxt           ::= postfix juxt_arg     (* single-argument sugar; non-chaining *)
                  | postfix
-juxt_arg       ::= juxt_atom juxt_suffix*
+juxt_arg       ::= juxt_atom postfix_suffix*
 juxt_atom      ::= INT | DECIMAL | "true" | "false" | "null"
                  | array_literal | dict_literal | template
                  | NAME                               (* not OP_NAME *)
                  | qualifier_chain name
-juxt_suffix    ::= "." field_name
-                 | "[" expr "]"                       (* adjacent bracket only *)
-                 | "(" arg_list? ")"
-                 | "::" "[" type_expr ("," type_expr)* "]" "(" arg_list? ")"
 
 postfix        ::= atom postfix_suffix* | leading_dot_expr
 postfix_suffix ::= "." field_name                     (* member selection *)

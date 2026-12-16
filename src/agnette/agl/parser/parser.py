@@ -15,7 +15,6 @@ and ``LexError``s are wrapped into ``AglSyntaxError``.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import replace as dc_replace
@@ -64,8 +63,6 @@ def _reraise_stamped(err: AglSyntaxError, source: SourceId | None) -> NoReturn:
 _PROGRAM_START = "start"
 _TYPE_START = "type_entry"
 _PARSER: Lark = build_parser(_PROGRAM_START)
-
-_TYPED_CALL_WITHOUT_CALL_RE = re.compile(r"::\s*\[.*\]\s*$", re.DOTALL)
 
 # A second Lark instance rooted at the ``type_entry`` grammar rule, built lazily.
 # Used only by :func:`parse_type_entry_seeded` for the REPL's bare-type-entry fallback;
@@ -238,13 +235,7 @@ def is_incomplete_source(source: str | LexedSource) -> bool:
         # ``$END`` token (it never raises ``UnexpectedEOF``), so this single
         # branch classifies every unterminated block / dangling operator.
         token: Token = exc.token
-        if token.type == "$END":
-            typed_call_without_call = (
-                exc.expected == {"LPAR"} and _TYPED_CALL_WITHOUT_CALL_RE.search(text) is not None
-            )
-            result = not typed_call_without_call
-        else:
-            result = "_INDENT" in exc.expected
+        result = token.type == "$END" or "_INDENT" in exc.expected
     except LexError as exc:
         result = isinstance(exc, IncompleteInputError)
 

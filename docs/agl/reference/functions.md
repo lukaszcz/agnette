@@ -913,9 +913,12 @@ ask "Hello?"               # ask("Hello?")
 print res.stdout           # field-access path as the argument
 print classify(x)          # print(classify(x))
 f Option::Some(value = 1)  # f(Option::Some(value = 1))
+print show::{shower}(5)    # print(show::{shower}(5))
 ask::[int] "How many?"     # ask::[int]("How many?")
 ```
 
+- The argument is a literal, a name or a qualified name, with any postfix
+  suffixes: member selection, indexing, calls, `::[…]` and `::{…}`.
 - A `$` literal may supply that single argument
   ([Strings and interpolation](strings-and-interpolation.md#the-literal)).
 - Application binds tighter than every operator, so `print x + 1` is

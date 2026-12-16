@@ -241,7 +241,7 @@ instance show-box[B]{s: Show[B]}: Show[Box[B]]
 instance def show-text: Show[text] = Show(show = fn(x: text) => x)
 
 program def main() -> unit =
-  print(show-box::{show-text}.show(Box(value = "a")))
+  print show-box::{show-text}.show(Box(value = "a"))
 ```
 
 An instance declares that a type provides a trait. It is a root declaration of a

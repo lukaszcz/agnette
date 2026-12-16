@@ -504,11 +504,11 @@ def partly[B]{Show[B]}(b: B) -> text =
   combine::[int, B]::{int-shower("a"), _}(1, b)   # _ resolves from partly's given
 
 program def main() -> unit =
-  print(combine::{int-shower("a"), text-shower("b")}(1, "x"))
-  print(partly::{text-shower("b")}("x"))
+  print combine::{int-shower("a"), text-shower("b")}(1, "x")
+  print partly::{text-shower("b")}("x")
   let f = combine::{int-shower("a"), text-shower("b")}        # a function value
-  print(show::{int-shower("c")}(2))                           # a trait member's own trait is first
-  print(Item("n").label::{int-shower("d")}(3))                # a method call
+  print show::{int-shower("c")}(2)                            # a trait member's own trait is first
+  print Item("n").label::{int-shower("d")}(3)                 # a method call
 ```
 
 - **Position.** The form follows any `::[…]` and applies to a call, a function
