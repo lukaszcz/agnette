@@ -117,7 +117,8 @@ def source_env_files(
 
     The files are sourced in a single shell so later files can observe shell
     variables created by earlier files. Missing files are ignored. Any shell
-    side effects still happen while sourcing.
+    side effects still happen while sourcing. The files' output is shown, on
+    stderr, only when sourcing fails.
     """
 
     base_env = clone_env(env)
@@ -129,7 +130,7 @@ def source_env_files(
         "bash",
         "-c",
         'set -euo pipefail; for file in "$@"; do [[ -f "$file" ]] || continue; '
-        'source "$file" >/dev/null; done; env -0',
+        'source "$file" >&2; done; env -0',
         "agm-capture-env",
         *existing_paths,
     ]
@@ -144,8 +145,7 @@ def source_env_files(
     except OSError as error:
         exit_for_spawn_error(command, error)
     if result.returncode != 0:
-        # bash's own diagnostic, which names the file and line, comes first.
-        sys.stdout.write(result.stdout.decode("utf-8", errors="replace"))
+        # The files' output and bash's diagnostic, naming the file and line, come first.
         sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
         sourced = ", ".join(display_path(Path(path)) for path in existing_paths)
         print(

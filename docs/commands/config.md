@@ -70,7 +70,8 @@ The environment is resolved as by `agm workspace open`:
 
 In the dotenv files, `${VAR}` resolves against the workspace environment built so far plus
 earlier assignments, including prior layers; `${VAR:-default}` defaults an undefined
-variable. `env.sh` is sourced by `bash` in the workspace directory.
+variable. `env.sh` is sourced by `bash` in the workspace directory; its output is shown, on
+stderr, only when sourcing fails.
 
 ## `agm config update`
 
