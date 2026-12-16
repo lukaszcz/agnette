@@ -10,6 +10,8 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests.exceptions
+import urllib3
+import urllib3.connection
 import urllib3.exceptions
 
 from agnette.core import http
@@ -1308,3 +1310,71 @@ def test_perform_save_accepts_a_body_at_its_size_limit(tmp_path: Path) -> None:
     assert result.body_bytes == 5
     assert result.body_sha256 == ""
     adapter.assert_complete()
+
+
+def _retries_exhausted(reason: Exception) -> urllib3.exceptions.MaxRetryError:
+    """The wrapper ``urllib3`` raises around *reason* for a request to example.test:8080."""
+    return urllib3.exceptions.MaxRetryError(
+        urllib3.HTTPConnectionPool("example.test", 8080), "/x", reason
+    )
+
+
+_CONNECTION = urllib3.connection.HTTPConnection("example.test", 8080)
+
+
+@pytest.mark.parametrize(
+    ("exc", "kind", "message"),
+    [
+        pytest.param(
+            requests.exceptions.ConnectionError(
+                _retries_exhausted(
+                    urllib3.exceptions.NewConnectionError(_CONNECTION, "Connection refused")
+                )
+            ),
+            "connection",
+            "example.test:8080: Connection refused",
+            id="refused",
+        ),
+        pytest.param(
+            requests.exceptions.ConnectTimeout(
+                _retries_exhausted(
+                    urllib3.exceptions.ConnectTimeoutError(_CONNECTION, "Connection timed out")
+                )
+            ),
+            "timeout",
+            "example.test:8080: Connection timed out",
+            id="connect-timeout",
+        ),
+        pytest.param(
+            requests.exceptions.SSLError(
+                _retries_exhausted(urllib3.exceptions.SSLError(OSError(1, "certificate expired")))
+            ),
+            "tls",
+            "example.test:8080: certificate expired",
+            id="tls",
+        ),
+        pytest.param(
+            requests.exceptions.ChunkedEncodingError(
+                urllib3.exceptions.ProtocolError("Connection broken", ValueError("incomplete"))
+            ),
+            "connection",
+            "Connection broken",
+            id="mid-stream",
+        ),
+        pytest.param(
+            requests.exceptions.InvalidURL("No host supplied"),
+            "url",
+            "No host supplied",
+            id="plain",
+        ),
+        pytest.param(requests.exceptions.ConnectionError(), "connection", "", id="no-detail"),
+    ],
+)
+def test_classify_reports_the_underlying_cause_not_the_wrappers_around_it(
+    exc: requests.exceptions.RequestException, kind: str, message: str
+) -> None:
+    """``requests`` nests the cause in ``urllib3`` wrappers whose text is their ``repr``s."""
+    result = http._classify(exc, requests.Session())
+
+    assert result.kind == kind
+    assert result.message == message

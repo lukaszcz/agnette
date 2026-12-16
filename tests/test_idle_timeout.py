@@ -35,11 +35,11 @@ class TestParseTimeout:
         assert parse_timeout("  5m  ") == 300.0
 
     def test_invalid_format_raises(self) -> None:
-        with pytest.raises(ValueError, match="invalid timeout format"):
+        with pytest.raises(ValueError, match="invalid timeout 'abc': expected .*10m"):
             parse_timeout("abc")
 
     def test_empty_raises(self) -> None:
-        with pytest.raises(ValueError, match="invalid timeout format"):
+        with pytest.raises(ValueError, match="invalid timeout ''"):
             parse_timeout("")
 
     def test_zero_value(self) -> None:
@@ -53,9 +53,19 @@ class TestParsePositiveTimeout:
     def test_positive_duration_is_seconds(self) -> None:
         assert parse_positive_timeout("1.5m") == 90.0
 
-    @pytest.mark.parametrize("value", ["0", "0h", "99999999999999999999", "9" * 400, "soon"])
-    def test_zero_unrepresentable_or_malformed_raises(self, value: str) -> None:
-        with pytest.raises(ValueError):
+    @pytest.mark.parametrize(
+        ("value", "problem"),
+        [
+            ("0", "positive"),
+            ("0h", "positive"),
+            ("99999999999999999999", "too long"),
+            ("9" * 400, "too long"),
+            ("soon", "expected a number"),
+        ],
+    )
+    def test_zero_unrepresentable_or_malformed_raises(self, value: str, problem: str) -> None:
+        """The message says which of the three ways the value is wrong."""
+        with pytest.raises(ValueError, match=problem):
             parse_positive_timeout(value)
 
 
