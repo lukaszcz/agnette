@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 2, "message_contains": ["command", "positionally", "exec"]}}
+{"diagnostic": {"line": 2, "message_contains": ["command", "positional-only", "exec"]}}

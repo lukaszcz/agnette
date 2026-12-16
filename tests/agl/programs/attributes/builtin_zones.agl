@@ -1,0 +1,24 @@
+# The built-ins declare their zones like any `def`: each takes its subject
+# positional-only and every option named-only, so a bare name in option
+# position supplies the option of that name, `render(items, pretty)` being
+# `render(items, pretty = pretty)`.
+
+program def main(pretty: bool) -> unit =
+  let items = [1, 2]
+  print render(items, pretty)
+
+  let quote-strings = false
+  print render("plain", quote-strings)
+
+  # The shorthand selects the agent, so the call does not use the default session.
+  let agent: Agent = AgentCommand("reviewer")
+  let verdict: text = ask("Review it.", agent)
+  print verdict
+
+  let format = "json"
+  let count: int = agent.ask("Count them.", format)
+  print(count + 1)
+
+  let timeout = Some("5s")
+  let listing = exec("echo hi", timeout)
+  print listing.stdout

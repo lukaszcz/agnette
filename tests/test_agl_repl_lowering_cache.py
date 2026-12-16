@@ -220,7 +220,8 @@ def test_new_checked_owner_does_not_reuse_session_ir(tmp_path: Path) -> None:
 
 def test_resource_cache_hit_revalidates_and_tracks_the_resource_root(tmp_path: Path) -> None:
     (tmp_path / "worker.agl").write_text(
-        'builtin def resource(path: text) -> text\ndef asset() -> text = resource("asset.txt")\n'
+        "builtin def resource(@arg-pos path: text) -> text\n"
+        'def asset() -> text = resource("asset.txt")\n'
     )
     asset = tmp_path / "asset.txt"
     asset.write_text("present")
@@ -343,7 +344,8 @@ def test_dependency_retry_default_body_handles_are_part_of_the_cache_context(
 
 def test_link_failure_rolls_back_allocations_before_a_retry(tmp_path: Path) -> None:
     (tmp_path / "worker.agl").write_text(
-        'builtin def resource(path: text) -> text\ndef asset() -> text = resource("asset.txt")\n'
+        "builtin def resource(@arg-pos path: text) -> text\n"
+        'def asset() -> text = resource("asset.txt")\n'
     )
     session = ReplSession(cwd=tmp_path, default_stdlib=False)
     assert session.open() == ()

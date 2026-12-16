@@ -1539,8 +1539,8 @@ class TestScopedBuiltinDeclarations:
         ("source", "name"),
         (
             (
-                "scope A\n  builtin def print[T](value: T) -> unit\n"
-                "  builtin def print[T](value: T) -> unit\nend A\n\n()",
+                "scope A\n  builtin def print[T](@arg-pos value: T) -> unit\n"
+                "  builtin def print[T](@arg-pos value: T) -> unit\nend A\n\n()",
                 "print",
             ),
             (
@@ -1592,7 +1592,7 @@ class TestScopedBuiltinUsedAsValue:
     def test_qualified_reference_resolves_as_a_value(self, reference: str) -> None:
         resolved = parse_and_resolve_file(
             "scope H\n"
-            "  builtin def render[T](value: T) -> text\n"
+            "  builtin def render[T](@arg-pos value: T) -> text\n"
             "end H\n"
             "\n"
             f"let f: json -> text = {reference}\n"
@@ -1602,7 +1602,7 @@ class TestScopedBuiltinUsedAsValue:
     def test_bare_reference_inside_its_own_region_resolves_as_a_value(self) -> None:
         resolved = parse_and_resolve_file(
             "scope H\n"
-            "  builtin def render[T](value: T) -> text\n"
+            "  builtin def render[T](@arg-pos value: T) -> text\n"
             "  let f: json -> text = render\n"
             "end H\n"
         )
@@ -1611,7 +1611,8 @@ class TestScopedBuiltinUsedAsValue:
     def test_qualified_call_to_a_scoped_builtin_def_is_unaffected(self) -> None:
         """Direct calls retain their ordinary builtin classification."""
         resolved = parse_and_resolve(
-            'scope H\n  builtin def render[T](value: T) -> text\nend H\n\nprint(H::render("1"))'
+            "scope H\n  builtin def render[T](@arg-pos value: T) -> text\nend H\n\n"
+            'print(H::render("1"))'
         )
         call_item = resolved.program.body.items[1]
         assert isinstance(call_item, Call)
@@ -1821,7 +1822,7 @@ class TestBuiltinCallClassification:
         """A scoped ``builtin def print`` called bare, from within its own
         region, still dispatches to the host implementation."""
         r = parse_and_resolve(
-            "scope Host\n  builtin def print[T](value: T) -> unit\n"
+            "scope Host\n  builtin def print[T](@arg-pos value: T) -> unit\n"
             "  def announce() -> unit = print(1)\nend Host\n\nHost::announce()"
         )
         region = r.program.body.items[0]
@@ -1836,7 +1837,8 @@ class TestBuiltinCallClassification:
         """A scoped ``builtin def print`` called through its full path still
         dispatches to the host implementation."""
         r = parse_and_resolve(
-            "scope Host\n  builtin def print[T](value: T) -> unit\nend Host\n\nHost::print(1)"
+            "scope Host\n  builtin def print[T](@arg-pos value: T) -> unit\nend Host\n\n"
+            "Host::print(1)"
         )
         call_item = r.program.body.items[1]
         assert isinstance(call_item, Call)
@@ -1853,9 +1855,9 @@ class TestBuiltinCallClassification:
         """Same-named builtin defs at different paths do not collide, and each
         still dispatches to the host implementation via its own path."""
         r = parse_and_resolve(
-            "scope A\n  builtin def print[T](value: T) -> unit\nend A\n"
+            "scope A\n  builtin def print[T](@arg-pos value: T) -> unit\nend A\n"
             "\n"
-            "scope B\n  builtin def print[T](value: T) -> unit\nend B\n"
+            "scope B\n  builtin def print[T](@arg-pos value: T) -> unit\nend B\n"
             "\n"
             "A::print(1)\nB::print(2)"
         )

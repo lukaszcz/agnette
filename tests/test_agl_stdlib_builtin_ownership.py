@@ -69,7 +69,10 @@ _MODULES: dict[str, str] = {
         "builtin var trace: bool = false\n"
         "builtin var trace-file: Option[text] = None\n"
     ),
-    "io.agl": ("builtin def print[T](value: T) -> unit\nbuiltin def render[T](value: T) -> text\n"),
+    "io.agl": (
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
+        "builtin def render[T](@arg-pos value: T) -> text\n"
+    ),
     "value.agl": "builtin trait Decodable[A]\n",
     "exec.agl": (
         "import std/errors::{Exception}\n"
@@ -90,7 +93,7 @@ _MODULES: dict[str, str] = {
         "  stderr: text\n"
         "  timed-out: bool\n"
         "\n"
-        "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
+        "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
     ),
     "agent.agl": (
         "import std/errors::{Exception}\n"
@@ -140,7 +143,7 @@ _MODULES: dict[str, str] = {
         "  attempts: int\n"
         "  metadata: json\n"
         "\n"
-        "builtin def ask[T]{Decodable[T]}(prompt: text) -> T\n"
+        "builtin def ask[T]{Decodable[T]}(@arg-pos prompt: text) -> T\n"
     ),
     "sandbox.agl": (
         "import std/option::{Option}\n"
@@ -350,7 +353,7 @@ def test_reserved_fallbacks_still_serve_a_program_with_no_standard_library(
     """Without any standard library the host's own identities answer instead."""
     result = run_inline_code(
         PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
-        "builtin def print[T](value: T) -> unit\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
         'let caught = try\n  raise KeyError(key = "k", message = "boom")\n'
         "catch KeyError as e =>\n  e.key\nprint(caught)\n",
         default_stdlib=False,

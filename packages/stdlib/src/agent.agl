@@ -56,13 +56,13 @@ exception AgentParseError extends Exception
   configured retries.
 """)
 builtin def ask[T]{Decodable[T]}(
-  prompt: text,
-  agent: Agent = std/config::agent,
-  format: text = "",
-  strict-json: bool = false,
-  parse-error-retries: int = std/config::parse-error-retries,
-  sandbox: AgentSandbox = default-sandbox(agent),
-  env: Environ = std/env::environ,
+  @arg-pos prompt: text,
+  @arg-named agent: Agent = std/config::agent,
+  @arg-named format: text = "",
+  @arg-named strict-json: bool = false,
+  @arg-named parse-error-retries: int = std/config::parse-error-retries,
+  @arg-named sandbox: AgentSandbox = default-sandbox(agent),
+  @arg-named env: Environ = std/env::environ,
 ) -> T
 
 @doc("""
@@ -73,32 +73,32 @@ builtin def ask[T]{Decodable[T]}(
 """)
 builtin def Agent::ask[T]{Decodable[T]}(
   self,
-  prompt: text,
-  format: text = "",
-  strict-json: bool = false,
-  parse-error-retries: int = std/config::parse-error-retries,
-  sandbox: AgentSandbox = default-sandbox(self),
-  env: Environ = std/env::environ,
+  @arg-pos prompt: text,
+  @arg-named format: text = "",
+  @arg-named strict-json: bool = false,
+  @arg-named parse-error-retries: int = std/config::parse-error-retries,
+  @arg-named sandbox: AgentSandbox = default-sandbox(self),
+  @arg-named env: Environ = std/env::environ,
 ) -> T
 
 @doc("Build an agent request for the requested response type without invoking the agent.")
 builtin def Agent::ask-request[T]{Decodable[T]}(
   self,
-  prompt: text,
-  format: text = "",
-  strict-json: bool = false,
-  parse-error-retries: int = std/config::parse-error-retries,
-  sandbox: AgentSandbox = default-sandbox(self),
+  @arg-pos prompt: text,
+  @arg-named format: text = "",
+  @arg-named strict-json: bool = false,
+  @arg-named parse-error-retries: int = std/config::parse-error-retries,
+  @arg-named sandbox: AgentSandbox = default-sandbox(self),
 ) -> AgentRequest
 
 @doc("Build an agent request for the requested response type without invoking the agent.")
 builtin def ask-request[T]{Decodable[T]}(
-  prompt: text,
-  agent: Agent = std/config::agent,
-  format: text = "",
-  strict-json: bool = false,
-  parse-error-retries: int = std/config::parse-error-retries,
-  sandbox: AgentSandbox = default-sandbox(agent),
+  @arg-pos prompt: text,
+  @arg-named agent: Agent = std/config::agent,
+  @arg-named format: text = "",
+  @arg-named strict-json: bool = false,
+  @arg-named parse-error-retries: int = std/config::parse-error-retries,
+  @arg-named sandbox: AgentSandbox = default-sandbox(agent),
 ) -> AgentRequest
 
 @doc("""

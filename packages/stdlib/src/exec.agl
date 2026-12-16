@@ -36,14 +36,14 @@ exception ExecError extends Exception
   preparation failure, timeout, or invalid UTF-8 output; raises `TypeError` for an invalid timeout.
 """)
 builtin def exec[T]{Decodable[T]}(
-  command: text,
-  env: Environ = std/env::environ,
-  cwd: Option[path] = None,
-  timeout: Option[text] = std/config::timeout,
-  sandbox: Option[Sandbox] = None,
-  format: text = "",
-  strict-json: bool = false,
-  parse-error-retries: int = 0,
+  @arg-pos command: text,
+  @arg-named env: Environ = std/env::environ,
+  @arg-named cwd: Option[path] = None,
+  @arg-named timeout: Option[text] = std/config::timeout,
+  @arg-named sandbox: Option[Sandbox] = None,
+  @arg-named format: text = "",
+  @arg-named strict-json: bool = false,
+  @arg-named parse-error-retries: int = 0,
 ) -> T
 
 @shell-quoted

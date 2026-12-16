@@ -37,7 +37,9 @@ def _execute(root: Path, cache: Path) -> subprocess.CompletedProcess[str]:
 def _library(root: Path, value: int = 41) -> Path:
     source = root / "src" / "prelude.agl"
     source.parent.mkdir(parents=True)
-    source.write_text(f"builtin def print[T](value: T) -> unit\nlet marker: int = {value}\n")
+    source.write_text(
+        f"builtin def print[T](@arg-pos value: T) -> unit\nlet marker: int = {value}\n"
+    )
     return source
 
 
@@ -128,7 +130,7 @@ def test_persisted_syntax_executes_in_fresh_hosts(
 ) -> None:
     source = _library(tmp_path)
     source.write_text(
-        "builtin def print[T](value: T) -> unit\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
         f"program def main() -> unit = print ({literal} + 1)\n"
     )
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -147,7 +149,7 @@ def test_persisted_syntax_with_constraint_block_executes_in_fresh_hosts(
     hit, not a silent cache miss)."""
     source = _library(tmp_path)
     source.write_text(
-        "builtin def print[T](value: T) -> unit\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
         "builtin trait Eq[A]\n"
         "def same[T]{Eq[T]}(a: T, b: T) -> bool = a == b\n"
         "program def main() -> unit = print (same(1, 1))\n"

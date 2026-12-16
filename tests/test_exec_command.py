@@ -5775,7 +5775,7 @@ class TestExecStandardLibraryEntries:
             global_store(home=home, env={}),
             files={
                 f"{MODULE_TREE_DIRNAME}/probe.agl": (
-                    "builtin def print[T](value: T) -> unit\n"
+                    "builtin def print[T](@arg-pos value: T) -> unit\n"
                     'program def main(message: text = "default") -> unit = print message\n'
                 )
             },

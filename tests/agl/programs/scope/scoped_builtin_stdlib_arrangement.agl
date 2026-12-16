@@ -24,11 +24,11 @@ scope Stdlib
 
   builtin exception RangeError extends Exception
 
-  builtin def print[T](value: T) -> unit
+  builtin def print[T](@arg-pos value: T) -> unit
 
   builtin trait Decodable[A]
 
-  builtin def exec[T]{Decodable[T]}(command: text) -> T
+  builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T
 
   def report(code: int) -> text =
     try

@@ -1,0 +1,24 @@
+{
+  "scenarios": [
+    {
+      "name": "pretty",
+      "params": {"pretty": true},
+      "agents": {"reviewer": ["fine", "3"]},
+      "shell": [{"command": "echo hi", "stdout": "hi"}],
+      "expect": {
+        "stdout": "[\n  1,\n  2\n]\nplain\nfine\n4\nhi\n",
+        "calls": {"reviewer": 2}
+      }
+    },
+    {
+      "name": "compact",
+      "params": {"pretty": false},
+      "agents": {"reviewer": ["fine", "3"]},
+      "shell": [{"command": "echo hi", "stdout": "hi"}],
+      "expect": {
+        "stdout": "[1, 2]\nplain\nfine\n4\nhi\n",
+        "calls": {"reviewer": 2}
+      }
+    }
+  ]
+}

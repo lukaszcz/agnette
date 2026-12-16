@@ -38,8 +38,7 @@ ask[T]{Decodable[T]}(@arg-pos prompt: text, agent: Agent = std/config::agent,
 
 - **`T`** is the [target type](#target-types-types-as-contracts).
 - **`prompt`** is positional-only. Every other parameter is optional and
-  named-only ([Built-in functions](functions.md#built-in-functions)); see
-  [Named parameters](#named-parameters).
+  named-only; see [Named parameters](#named-parameters).
 - **Two defaults are shorthand.** Omitting `agent` runs the call in the
   [default session](#the-default-agent) instead of reading `std/config::agent`
   at the call, and omitting `strict-json` applies the `std/config::strict-json`

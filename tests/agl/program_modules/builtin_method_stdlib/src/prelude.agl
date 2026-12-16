@@ -4,4 +4,4 @@ export std/text::{text}
 export std/json::{json}
 export std/math::{int, decimal, bool}
 
-builtin def print[T](value: T) -> unit
+builtin def print[T](@arg-pos value: T) -> unit

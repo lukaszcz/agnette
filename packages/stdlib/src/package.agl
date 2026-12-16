@@ -6,7 +6,7 @@ import std/path::path
   Uses the package root for packaged modules and the module directory otherwise. The target must
   exist inside that directory; invalid paths fail before execution.
 """)
-builtin def resource(path: path) -> path
+builtin def resource(@arg-pos path: path) -> path
 
 @doc("""
   Return the declaring package's root, or the module directory for an unpackaged module.

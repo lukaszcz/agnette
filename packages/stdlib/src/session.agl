@@ -55,10 +55,10 @@ builtin def Session::default() -> Session
 """)
 builtin def Session::ask[T]{Decodable[T]}(
   self,
-  prompt: text,
-  format: text = "",
-  strict-json: bool = false,
-  parse-error-retries: int = std/config::parse-error-retries,
+  @arg-pos prompt: text,
+  @arg-named format: text = "",
+  @arg-named strict-json: bool = false,
+  @arg-named parse-error-retries: int = std/config::parse-error-retries,
 ) -> T
 
 @doc("""

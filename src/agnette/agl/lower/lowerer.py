@@ -3311,6 +3311,9 @@ class _Lowerer:
                 path=resource_path(call_node, is_directory=op is BuiltinKind.RESOURCE_DIR)
             )
         else:
+            # The declared zones take the subject positionally and every option by
+            # name, so a positional argument after the subject is a bare-name shorthand.
+            named.update((cast(VarRef, argument).name, argument) for argument in call_node.args[1:])
             operands = _BuiltinOperands(
                 value=call_node.args[0] if call_node.args else None,
                 agent=named.get("agent"),
