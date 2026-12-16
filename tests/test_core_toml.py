@@ -92,6 +92,23 @@ class TestLoadTomlFile:
         assert raised.value.path == toml_file
         assert "line 1" in str(raised.value)
 
+    @pytest.mark.parametrize(
+        ("text", "detail"),
+        [
+            ("a = 1\na = 2\n", 'key "a" already exists at line 2, column 1'),
+            ("a = 1 2\n", "unexpected character: '2' at line 1, column 7"),
+        ],
+    )
+    def test_locates_a_syntax_error_by_one_based_line_and_column(
+        self, text: str, detail: str, tmp_path: Path
+    ) -> None:
+        """tomlkit counts columns from 0 and ends some sentences mid-message."""
+        toml_file = tmp_path / "config.toml"
+        toml_file.write_text(text, encoding="utf-8")
+        with pytest.raises(TomlFileError) as raised:
+            load_toml_file(toml_file)
+        assert str(raised.value).endswith(detail)
+
     def test_reports_end_of_file_not_tomlkit_sentinel(self, tmp_path: Path) -> None:
         toml_file = tmp_path / "config.toml"
         toml_file.write_text("key = ", encoding="utf-8")

@@ -13,7 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import tomlkit
-from tomlkit.exceptions import InvalidUnicodeValueError, TOMLKitError
+from tomlkit.exceptions import InvalidUnicodeValueError, ParseError, TOMLKitError
 from tomlkit.items import Float, Item, Table
 from tomlkit.toml_document import TOMLDocument
 
@@ -112,13 +112,21 @@ class TomlFileError(ValueError, TOMLKitError):
         self.path = path
 
 
+# tomlkit's rendering of a ParseError's location, after its message.
+_PARSE_ERROR_LOCATION = re.compile(r"\.? at line \d+ col \d+$")
+
+
 def toml_file_error(path: Path, error: TOMLKitError) -> TomlFileError:
     """*error* as a failure to parse *path*.
 
-    tomlkit's end-of-input sentinel is spelled as what it means.
+    A syntax error is located by 1-based line and column (tomlkit counts columns from 0),
+    and tomlkit's end-of-input sentinel is spelled as what it means.
     """
     detail = str(error).replace("Unexpected character: '\\x00'", "Unexpected end of file")
-    return TomlFileError(path, detail)
+    if isinstance(error, ParseError):
+        detail = _PARSE_ERROR_LOCATION.sub("", detail)
+        detail = f"{detail} at line {error.line}, column {error.col + 1}"
+    return TomlFileError(path, detail[:1].lower() + detail[1:])
 
 
 def load_toml_doc(path: Path) -> TOMLDocument:
