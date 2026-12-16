@@ -329,7 +329,7 @@ def type_name_not_a_value(name: str, span: SourceSpan, *, is_trait: bool = False
         return AglTypeError(f"'{name}' is a trait, not a value.", span=span)
     return AglTypeError(
         f"'{name}' is a type name, not a value; "
-        "use it with a constructor call (e.g. 'EnumName::Variant' or 'RecordName(...)').",
+        "use it with a constructor call (e.g. 'EnumName::Member' or 'RecordName(...)').",
         span=span,
     )
 

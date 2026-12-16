@@ -355,7 +355,7 @@ settings::timeout
 `::name` refers to a declaration in the current module root. It bypasses a
 lexical shadow, every enclosing scope, and every import and `use` — the
 prelude included, so `::getenv` names nothing unless the module declares
-`getenv`. The same form works for `::Type` and `::Type::Variant`.
+`getenv`. The same form works for `::Type` and `::Type::Member`.
 
 ### What a module route reads
 
