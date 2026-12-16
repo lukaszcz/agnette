@@ -221,7 +221,7 @@ def test_iter_installed_packages_rejects_identity_mismatch(tmp_path: Path) -> No
         '[package]\nname = "alpha"\nversion = "2.0.0"\n', encoding="utf-8"
     )
 
-    with pytest.raises(StoreIdentityError, match="does not match its store identity"):
+    with pytest.raises(StoreIdentityError, match="does not match its store location"):
         list(iter_installed_packages(global_store(home=home, env={})))
 
 

@@ -51,7 +51,7 @@ from agnette.packages.distribution import (
     manifests_equivalent,
     materialize_distribution,
 )
-from agnette.packages.errors import DisciplineError, FetchError
+from agnette.packages.errors import DisciplineError, FetchError, error_detail
 from agnette.packages.errors import PackageInstallError as PackageInstallError
 from agnette.packages.layout import StoreScope
 from agnette.packages.manifest import (
@@ -88,8 +88,11 @@ from agnette.packages.record import (
 from agnette.packages.store import (
     PackageStore,
     StoreLayers,
+    describe_store,
+    iter_store_version_dirs,
     satisfying_inherited,
     satisfying_installed_package,
+    unsatisfied_requirement,
 )
 from agnette.packages.store import (
     installed_packages as installed_packages,
@@ -121,16 +124,20 @@ def _package_operation_lock(store: PackageStore) -> Iterator[None]:
         store.root.mkdir(parents=True, exist_ok=True)
         lock = store.lock_path.open("a+", encoding="utf-8")
     except OSError as exc:
-        raise PackageInstallError(f"cannot lock package store {store.root}: {exc}") from exc
+        raise _lock_error(store, exc) from exc
     with lock:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         except OSError as exc:
-            raise PackageInstallError(f"cannot lock package store {store.root}: {exc}") from exc
+            raise _lock_error(store, exc) from exc
         try:
             yield
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def _lock_error(store: PackageStore, exc: OSError) -> PackageInstallError:
+    return PackageInstallError(f"cannot lock the {describe_store(store)}: {error_detail(exc)}")
 
 
 def sync_active_python_dependencies(store: PackageStore) -> tuple[str, ...]:
@@ -149,7 +156,7 @@ def sync_active_python_dependencies(store: PackageStore) -> tuple[str, ...]:
             with _python_requirements(store, store_selection(store), force=True) as installed:
                 return installed
         except PackageActivationError as exc:
-            raise PackageInstallError(f"cannot load package activation: {exc}") from exc
+            raise PackageInstallError(str(exc)) from exc
 
 
 @contextmanager
@@ -190,7 +197,8 @@ def _validate_managed_stdlib_install(
         STD_PACKAGE_NAME, semver.Version.parse(AGM_VERSION)
     ):
         raise PackageInstallError(
-            f"managed std package version must exactly match AgM version {AGM_VERSION}"
+            f"the managed std package must be version {AGM_VERSION}, the running AgM's; "
+            f"got {manifest.version}"
         )
     if editable:
         raise PackageInstallError("the managed std package cannot be installed editable")
@@ -263,9 +271,14 @@ def parse_package_target(target: str) -> tuple[str, semver.Version | None]:
     try:
         version = semver.Version.parse(version_text)
     except ValueError as exc:
-        raise PackageInstallError(f"invalid package version in {target!r}") from exc
+        raise PackageInstallError(
+            f"invalid package version {version_text!r} in {target!r} "
+            "(expected NAME@MAJOR.MINOR.PATCH)"
+        ) from exc
     if not name or "@" in name:
-        raise PackageInstallError(f"invalid package target {target!r}")
+        raise PackageInstallError(
+            f"invalid package target {target!r} (expected NAME or NAME@VERSION)"
+        )
     return name, version
 
 
@@ -274,7 +287,7 @@ def parse_versioned_package_target(target: str) -> tuple[str, semver.Version]:
 
     name, version = parse_package_target(target)
     if version is None:
-        raise PackageInstallError("expected NAME@VERSION")
+        raise PackageInstallError(f"expected NAME@VERSION, got {target!r}")
     return name, version
 
 
@@ -284,7 +297,7 @@ def activate_installed_package_with_plan(
     """Activate an exact version already present in the target store (*layers*: see install)."""
 
     if not layers.stores[0].root.exists():
-        raise PackageInstallError(f"package {name!r} version {version} is not installed")
+        raise _not_installed(layers.stores[0], name, version)
 
     def activate(state: _InstallState) -> PackageInfo:
         if is_std_package_name(name):
@@ -299,7 +312,7 @@ def activate_installed_package_with_plan(
             None,
         )
         if package is None:
-            raise PackageInstallError(f"package {name!r} version {version} is not installed")
+            raise _not_installed(state.store, name, version)
         _activate_package(package, state, editable_root=None, shadow=False)
         return package
 
@@ -335,7 +348,7 @@ def _load_inherited_selection(layers: StoreLayers) -> tuple[PackageInfo, ...]:
     try:
         return inherited_selection(layers)
     except PackageActivationError as exc:
-        raise PackageInstallError(f"cannot load package activation: {exc}") from exc
+        raise PackageInstallError(str(exc)) from exc
 
 
 def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
@@ -451,7 +464,7 @@ def uninstall_package(layers: StoreLayers, target: str) -> None:
 
     store = layers.stores[0]
     if not store.root.exists():
-        raise PackageInstallError(f"package {parse_package_target(target)[0]!r} is not installed")
+        raise _not_installed(store, *parse_package_target(target))
     with _package_operation_lock(store):
         _uninstall_package(layers, target)
 
@@ -463,14 +476,14 @@ def _uninstall_package(layers: StoreLayers, target: str) -> None:
     try:
         index = load_activation_index(store)
     except PackageActivationError as exc:
-        raise PackageInstallError(f"cannot load package activation: {exc}") from exc
+        raise PackageInstallError(str(exc)) from exc
     if is_std_package_name(name):
         raise PackageInstallError("the AgM-managed std package cannot be uninstalled")
     placeholder_version = semver.Version(0, 0, 0)
     try:
         store.package_path(name, placeholder_version)
     except ValueError as exc:
-        raise PackageInstallError(f"package {name!r} is not installed") from exc
+        raise _not_installed(store, name, version) from exc
     try:
         tombstone = store.canonical_package_path(name, placeholder_version).parent / ".uninstalling"
     except ValueError as exc:
@@ -483,7 +496,7 @@ def _uninstall_package(layers: StoreLayers, target: str) -> None:
         if tombstone.exists():
             _finish_uninstall(store, name, tombstone)
             return
-        raise PackageInstallError(f"package {name!r} is not installed")
+        raise _not_installed(store, name, None)
     root: Path | None = None
     entries: tuple[RecordEntry, ...] = ()
     if active.editable is None:
@@ -496,7 +509,10 @@ def _uninstall_package(layers: StoreLayers, target: str) -> None:
                     name,
                     str(active.version),
                 ):
-                    raise RecordError("uninstall tombstone identity does not match activation")
+                    raise RecordError(
+                        f"the interrupted uninstall at {tombstone} holds {manifest.name!r} "
+                        f"version {manifest.version}, not the active version {active.version}"
+                    )
                 if dry_run.enabled():
                     root = tombstone
                 else:
@@ -505,12 +521,12 @@ def _uninstall_package(layers: StoreLayers, target: str) -> None:
                 entries = read_record(root)
         except (ManifestError, OSError, RecordError, ValueError) as exc:
             raise PackageInstallError(
-                f"package integrity check failed for {name!r}: {exc}"
+                f"package integrity check failed for {name!r}: {error_detail(exc)}"
             ) from exc
     packages = dict(index.packages)
     del packages[name]
     if root is None or dry_run.enabled():
-        _commit_activation(store, ActivationIndex(packages), inherited=inherited)
+        _commit_deactivation(store, name, ActivationIndex(packages), inherited)
         if root is not None:
             _remove_recorded_tree(root, entries)
             _remove_package_provenance(store, name, active.version)
@@ -521,18 +537,30 @@ def _uninstall_package(layers: StoreLayers, target: str) -> None:
     try:
         root.replace(tombstone)
     except OSError as exc:
-        raise PackageInstallError(f"cannot remove package {name!r}: {exc}") from exc
+        raise PackageInstallError(f"cannot remove package {name!r}: {error_detail(exc)}") from exc
     try:
-        _commit_activation(store, ActivationIndex(packages), inherited=inherited)
+        _commit_deactivation(store, name, ActivationIndex(packages), inherited)
     except PackageInstallError as activation_error:
         try:
             tombstone.replace(root)
         except OSError as rollback_error:
             raise PackageInstallError(
-                f"cannot restore package {name!r} after activation failure: {rollback_error}"
+                f"cannot restore package {name!r} after activation failure: "
+                f"{error_detail(rollback_error)}"
             ) from activation_error
         raise
     _finish_uninstall(store, name, tombstone, version=active.version)
+
+
+def _commit_deactivation(
+    store: PackageStore, name: str, index: ActivationIndex, inherited: tuple[PackageInfo, ...]
+) -> None:
+    """Commit *index*, the selection without *name*; a failure says the uninstall was refused."""
+
+    try:
+        _commit_activation(store, index, inherited=inherited)
+    except PackageInstallError as exc:
+        raise PackageInstallError(f"cannot uninstall package {name!r}: {exc}") from exc
 
 
 def _uninstall_inactive_version(store: PackageStore, name: str, version: semver.Version) -> None:
@@ -549,21 +577,49 @@ def _uninstall_inactive_version(store: PackageStore, name: str, version: semver.
             if not root.exists():
                 return
     if not root.is_dir():
-        raise PackageInstallError(f"package {name!r} version {version} is not installed")
+        raise _not_installed(store, name, version)
     try:
         manifest = load_installed_manifest(root / "package.toml")
         if canonical_package_identity(manifest.name, manifest.version) != (name, str(version)):
-            raise RecordError("installed package identity does not match its store location")
+            raise RecordError(
+                f"the manifest at {root} declares {manifest.name!r} version {manifest.version}"
+            )
         read_record(root)
     except (ManifestError, OSError, RecordError) as exc:
-        raise PackageInstallError(f"package integrity check failed for {name!r}: {exc}") from exc
+        raise PackageInstallError(
+            f"package integrity check failed for {name!r}: {error_detail(exc)}"
+        ) from exc
     if dry_run.enabled():
         return
     try:
         root.replace(tombstone)
     except OSError as exc:
-        raise PackageInstallError(f"cannot remove package {name!r}: {exc}") from exc
+        raise PackageInstallError(f"cannot remove package {name!r}: {error_detail(exc)}") from exc
     _finish_uninstall(store, name, tombstone, version=version)
+
+
+def _not_installed(
+    store: PackageStore, name: str, version: semver.Version | None
+) -> PackageInstallError:
+    """Say that *store* lacks *name* (at *version*, else any active version), naming what it has."""
+
+    where = f"in the {describe_store(store)}"
+    try:
+        name_dir = store.package_path(name, semver.Version(0, 0, 0)).parent
+        stored = [path.name for path in iter_store_version_dirs(name_dir)]
+    except (OSError, ValueError):
+        stored = []
+    if version is not None:
+        versions = f"; installed versions: {', '.join(stored)}" if stored else ""
+        return PackageInstallError(
+            f"package {name!r} version {version} is not installed {where}{versions}"
+        )
+    if stored:
+        return PackageInstallError(
+            f"package {name!r} has no active version {where}; remove a stored one with "
+            f"`agm pkg uninstall {name}@VERSION` (stored: {', '.join(stored)})"
+        )
+    return PackageInstallError(f"package {name!r} is not installed {where}")
 
 
 def _quarantine_refresh_digest(path: Path) -> Path | None:
@@ -607,14 +663,18 @@ def _validated_directory_package(source: Path) -> tuple[PackageInfo, bytes]:
     from agnette.packages.source_commands import package_with_source_commands
 
     if source.is_symlink():
-        raise PackageInstallError(f"cannot install symbolic-link package root {source}")
+        raise PackageInstallError(
+            f"cannot install package from {source}: the package root is a symbolic link"
+        )
     root = source.resolve()
     try:
         package, manifest_bytes = PackageInfo.live_source_with_manifest_bytes(root)
         validate_package_structure(package)
         package = package_with_source_commands(package)
     except (ManifestError, DisciplineError, OSError) as exc:
-        raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
+        raise PackageInstallError(
+            f"cannot install package from {source}: {error_detail(exc)}"
+        ) from exc
     return package, manifest_bytes
 
 
@@ -638,7 +698,10 @@ def _stage_directory_package(
     source_root = source.resolve()
     staging_parent = destination.parent.resolve()
     if staging_parent == source_root or staging_parent.is_relative_to(source_root):
-        raise PackageInstallError(f"cannot stage package inside source directory {source_root}")
+        raise PackageInstallError(
+            f"the package store directory {staging_parent} is inside the package source "
+            f"directory {source_root}"
+        )
     fs.mkdir(staging_parent)
     staging = Path(mkdtemp(prefix=".agm-package-", dir=staging_parent))
     try:
@@ -744,7 +807,7 @@ def _install_directory(
                         validate_package_distribution(resolution)
                     except (DisciplineError, DistributionError, OSError, RecordError) as exc:
                         raise PackageInstallError(
-                            f"cannot install package {package.manifest.name!r}: {exc}"
+                            f"cannot install package {package.manifest.name!r}: {error_detail(exc)}"
                         ) from exc
                     dry_run.print_operation("reinstall-package", str(destination))
                 else:
@@ -767,7 +830,8 @@ def _install_directory(
                         ValueError,
                     ) as exc:
                         raise PackageInstallError(
-                            f"cannot reinstall package {package.manifest.name!r}: {exc}"
+                            f"cannot reinstall package {package.manifest.name!r}: "
+                            f"{error_detail(exc)}"
                         ) from exc
                     finally:
                         if replacement_staging is not None and replacement_staging.exists():
@@ -777,7 +841,7 @@ def _install_directory(
                     package_hash = content_hash(distribution_entries(root, distribution))
                 except (DistributionError, OSError, RecordError) as exc:
                     raise PackageInstallError(
-                        f"cannot install package {package.manifest.name!r}: {exc}"
+                        f"cannot install package {package.manifest.name!r}: {error_detail(exc)}"
                     ) from exc
                 _verify_existing_install(destination, distribution, package_hash)
         elif not dry_run.enabled():
@@ -801,7 +865,7 @@ def _install_directory(
                 ValueError,
             ) as exc:
                 raise PackageInstallError(
-                    f"cannot install package {package.manifest.name!r}: {exc}"
+                    f"cannot install package {package.manifest.name!r}: {error_detail(exc)}"
                 ) from exc
             finally:
                 if staging is not None and staging.exists():
@@ -812,7 +876,7 @@ def _install_directory(
                 validate_package_distribution(resolution)
             except (DisciplineError, DistributionError, OSError, RecordError) as exc:
                 raise PackageInstallError(
-                    f"cannot install package {package.manifest.name!r}: {exc}"
+                    f"cannot install package {package.manifest.name!r}: {error_detail(exc)}"
                 ) from exc
             fs.mkdir(destination.parent)
             fs.copy_tree(root, destination)
@@ -827,7 +891,9 @@ def _install_directory(
             )
             _write_source_manifest_digest(state.store, package.manifest, manifest_bytes)
         except (OSError, ValueError) as exc:
-            raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
+            raise PackageInstallError(
+                f"cannot install package from {source}: {error_detail(exc)}"
+            ) from exc
 
     # Dependents see what a package actually ships: the published store tree,
     # which carries only its distribution. An editable package is its own live
@@ -914,7 +980,9 @@ def _install_archive(
         except PackageInstallError:
             raise
         except (ArchiveError, DisciplineError, RecordError, OSError, ValueError) as exc:
-            raise PackageInstallError(f"cannot install package archive {archive}: {exc}") from exc
+            raise PackageInstallError(
+                f"cannot install package archive {archive}: {error_detail(exc)}"
+            ) from exc
         finally:
             for _, staging in prepared:
                 if staging.exists():
@@ -1084,12 +1152,14 @@ def _resolve_dependency_requirements(package: PackageInfo, state: _InstallState)
             )
         if selected is None:
             raise PackageInstallError(
-                f"unsatisfied package requirement {name!r} >= {requirement.version}"
+                unsatisfied_requirement(
+                    package, name, requirement, stored=_transaction_installed_packages(state)
+                )
             )
         _resolve_dependencies(selected, state)
         if selected.manifest.name != name or selected.manifest.version < requirement.version:
             raise PackageInstallError(
-                f"unsatisfied package requirement {name!r} >= {requirement.version}"
+                unsatisfied_requirement(package, name, requirement, source=selected)
             )
         state.resource_packages.setdefault(name, selected)
         if inherited:
@@ -1149,7 +1219,7 @@ def _activate_package(
             ActivationIndex(packages, state.index.commands), package.manifest, shadow=shadow
         )
     except PackageActivationError as exc:
-        raise PackageInstallError(f"cannot register package commands: {exc}") from exc
+        raise PackageInstallError(str(exc)) from exc
     _set_transaction_index(state, merged)
     _record_transient_package(state, package.manifest.name, package)
 
@@ -1194,13 +1264,13 @@ def _fetch_archive_install(
     if dry_run.enabled():
         dry_run.print_operation("fetch-package", url)
         raise PackageInstallError(
-            f"cannot install URL package dependency during dry-run: {requirement}"
+            f"cannot install URL package dependency during dry-run: {requirement} from {url}"
         )
     scratch = state.store.root
     try:
         fs.mkdir(scratch)
     except OSError as exc:
-        error = FetchError(f"fetch failed for {requirement}: {exc}")
+        error = FetchError(f"fetch failed for {requirement} from {url}: {error_detail(exc)}")
         raise PackageInstallError(str(error)) from error
     try:
         return fetch_archive(
@@ -1233,7 +1303,8 @@ def _verify_existing_install(root: Path, manifest: PackageManifest, package_hash
             raise _already_installed_error(manifest)
     except (ManifestError, RecordError) as exc:
         raise PackageInstallError(
-            f"package integrity check failed for {manifest.name!r}: {exc}"
+            f"installed package {manifest.name!r} version {manifest.version} failed its "
+            f"integrity check: {exc}; use --reinstall to replace it"
         ) from exc
 
 
@@ -1241,8 +1312,8 @@ def _already_installed_error(manifest: PackageManifest) -> PackageInstallError:
     """Describe a store identity collision and how an explicit replacement is requested."""
 
     return PackageInstallError(
-        f"package {manifest.name!r} version {manifest.version} is already installed; "
-        "use --reinstall to overwrite it"
+        f"package {manifest.name!r} version {manifest.version} is already installed "
+        "with different contents; use --reinstall to replace it"
     )
 
 
@@ -1254,7 +1325,7 @@ def _load_install_index(store: PackageStore) -> ActivationIndex:
                 load_package_provenance(store, name, active.version)
         return reconcile_package_commands(store, index)
     except PackageActivationError as exc:
-        raise PackageInstallError(f"cannot load package activation: {exc}") from exc
+        raise PackageInstallError(str(exc)) from exc
 
 
 def _next_registration_order(state: _InstallState) -> int:
@@ -1313,7 +1384,7 @@ def _commit_install_activation(
             _publish_activation(state.store, reconciled)
         return command_shadows
     except PackageActivationError as exc:
-        raise PackageInstallError(f"cannot write package activation: {exc}") from exc
+        raise PackageInstallError(str(exc)) from exc
 
 
 def _commit_activation(
@@ -1337,7 +1408,7 @@ def _commit_activation(
             _publish_activation(store, reconciled)
         return reconciled
     except PackageActivationError as exc:
-        raise PackageInstallError(f"cannot write package activation: {exc}") from exc
+        raise PackageInstallError(str(exc)) from exc
 
 
 def _prepare_activation(
@@ -1404,7 +1475,9 @@ def _snapshot_package_provenance(
             for path in (checked_provenance_path(store, name, active.version),)
         }
     except OSError as exc:
-        raise PackageActivationError(f"cannot snapshot package provenance: {exc}") from exc
+        raise PackageActivationError(
+            f"cannot read package provenance: {error_detail(exc)}"
+        ) from exc
 
 
 def _restore_package_provenance(provenance: Mapping[Path, bytes | None]) -> None:
@@ -1417,7 +1490,9 @@ def _restore_package_provenance(provenance: Mapping[Path, bytes | None]) -> None
             else:
                 path.write_bytes(content)
     except OSError as exc:
-        raise PackageActivationError(f"cannot restore package provenance: {exc}") from exc
+        raise PackageActivationError(
+            f"cannot restore package provenance: {error_detail(exc)}"
+        ) from exc
 
 
 def _assign_missing_registration_orders(index: ActivationIndex) -> ActivationIndex:
@@ -1462,7 +1537,10 @@ def _finish_uninstall(
     """Finish cleanup of a hidden immutable tree, including after an interrupted attempt."""
 
     if tombstone.is_symlink() or not tombstone.is_dir():
-        raise PackageInstallError(f"cannot remove package {name!r}: invalid uninstall tombstone")
+        raise PackageInstallError(
+            f"cannot remove package {name!r}: {tombstone}, left by an interrupted uninstall, "
+            "is not a plain directory"
+        )
     if version is None and (tombstone / "package.toml").is_file():
         try:
             manifest = load_installed_manifest(tombstone / "package.toml")
@@ -1475,7 +1553,7 @@ def _finish_uninstall(
         entries = read_record(tombstone) if (tombstone / "RECORD").exists() else ()
         _remove_recorded_tree(tombstone, entries)
     except (OSError, RecordError) as exc:
-        raise PackageInstallError(f"cannot remove package {name!r}: {exc}") from exc
+        raise PackageInstallError(f"cannot remove package {name!r}: {error_detail(exc)}") from exc
 
 
 def _remove_package_provenance(store: PackageStore, name: str, version: semver.Version) -> None:
@@ -1486,7 +1564,9 @@ def _remove_package_provenance(store: PackageStore, name: str, version: semver.V
         fs.unlink(store.source_manifest_digest_path(name, version), missing_ok=True)
         fs.unlink(store.shipped_signature_path(name, version), missing_ok=True)
     except (OSError, PackageActivationError, ValueError) as exc:
-        raise PackageInstallError(f"cannot remove package provenance for {name!r}: {exc}") from exc
+        raise PackageInstallError(
+            f"cannot remove package provenance for {name!r}: {error_detail(exc)}"
+        ) from exc
 
 
 def _remove_recorded_tree(root: Path, entries: tuple[RecordEntry, ...]) -> None:

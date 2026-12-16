@@ -759,7 +759,7 @@ class TestResolveStdlibRoot:
             '[package]\nname = "other"\nversion = "1.0.0"\n', encoding="utf-8"
         )
 
-        with pytest.raises(StdlibResolutionError, match="activation"):
+        with pytest.raises(StdlibResolutionError, match="declares 'other'"):
             select_stdlib_root(home=home, env={})
 
     def test_agm_stdlib_override_is_returned_unchecked(self, tmp_path: Path) -> None:

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from agnette.core import fs
 from agnette.core.path import is_portable_relative_path
+from agnette.packages.errors import error_detail
 
 RECORD_NAME = "RECORD"
 _DIGEST_PREFIX = "sha256="
@@ -73,7 +74,9 @@ def _read_record_entries(record_path: Path) -> tuple[RecordEntry, ...]:
     try:
         content = fs.read_text(record_path)
     except (OSError, UnicodeDecodeError) as exc:
-        raise RecordError(f"cannot read package record {record_path}: {exc}") from exc
+        raise RecordError(
+            f"cannot read package record {record_path}: {error_detail(exc, at=record_path)}"
+        ) from exc
     return parse_record(content)
 
 
@@ -127,10 +130,20 @@ def verify_record(root: Path) -> tuple[RecordEntry, ...]:
         if path.is_file() and path != record_path
     }
     if expected.keys() != actual.keys():
-        raise RecordError("package files do not match RECORD")
+        differences = (
+            f"{label}: {', '.join(sorted(paths))}"
+            for label, paths in (
+                ("missing", expected.keys() - actual.keys()),
+                ("unrecorded", actual.keys() - expected.keys()),
+            )
+            if paths
+        )
+        raise RecordError(f"package files in {root} do not match RECORD ({'; '.join(differences)})")
     for path, digest in expected.items():
         if not hmac.compare_digest(digest, file_digest(actual[path])):
-            raise RecordError(f"SHA-256 mismatch for package file {path!r}")
+            raise RecordError(
+                f"package file {path!r} in {root} does not match its SHA-256 digest in RECORD"
+            )
     return entries
 
 
@@ -207,22 +220,22 @@ def _package_tree(root: Path) -> tuple[Path, ...]:
     """
 
     def wrap(_path: Path, exc: OSError) -> RecordError:
-        return RecordError(f"cannot inspect package tree {root}: {exc}")
+        return RecordError(f"cannot inspect package tree {root}: {error_detail(exc, at=root)}")
 
     def accept(child: Path, mode: int) -> None:
         if stat.S_ISLNK(mode):
-            raise RecordError(f"package contains symlink {child}")
+            raise RecordError(f"package contains a symbolic link: {child}")
         if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
-            raise RecordError(f"package contains unsupported filesystem node {child}")
+            raise RecordError(f"package contains a special file (not a file or directory): {child}")
         if any(character in _LINE_BREAKS for character in child.relative_to(root).as_posix()):
-            raise RecordError(f"package path contains a line break {child}")
+            raise RecordError(f"package path contains a line break: {str(child)!r}")
 
     try:
         is_root_symlink = root.is_symlink()
     except OSError as exc:
         raise wrap(root, exc) from exc
     if is_root_symlink:
-        raise RecordError(f"package root is a symlink {root}")
+        raise RecordError(f"package root {root} is a symbolic link")
     return walk_package_tree(root, accept=accept, on_directory_error=wrap, on_entry_error=wrap)
 
 
@@ -233,7 +246,7 @@ def file_digest(path: Path) -> str:
         with path.open("rb") as file:
             return hashlib.file_digest(file, "sha256").hexdigest()
     except OSError as exc:
-        raise RecordError(f"cannot hash package file {path}: {exc}") from exc
+        raise RecordError(f"cannot read package file {path}: {error_detail(exc, at=path)}") from exc
 
 
 def _record_path(value: str) -> str:

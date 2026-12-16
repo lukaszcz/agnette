@@ -159,7 +159,7 @@ class TestPackageWithSourceCommands:
         package = _package(tmp_path)
         _write(package, "main.agl", "program def main( -> unit = ()\n")
 
-        with pytest.raises(DisciplineError, match="cannot parse"):
+        with pytest.raises(DisciplineError, match=r"cannot parse.*main\.agl:1:19"):
             package_with_source_commands(package)
 
     def test_a_program_carrying_config_still_registers_its_command(self, tmp_path: Path) -> None:

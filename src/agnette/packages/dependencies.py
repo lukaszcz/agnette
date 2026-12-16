@@ -5,8 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import semver
-
 from agnette.packages.activation import (
     ActivationIndex,
     PackageActivationError,
@@ -22,6 +20,7 @@ from agnette.packages.store import (
     StoreLayers,
     satisfying_inherited,
     satisfying_installed_package,
+    unsatisfied_requirement,
 )
 
 
@@ -84,16 +83,14 @@ def _validate_package_dependencies(package: PackageInfo, state: _CheckState) -> 
             if selected is not None:
                 _validate_package_dependencies(selected, state)
             if selected is None and requirement.path is not None:
-                selected = _path_package(
-                    package.root / requirement.path, name, requirement.version, state
-                )
+                selected = _path_package(package, name, requirement, state)
             if selected is None and requirement.url is not None:
                 continue
-            if selected is None or (
-                selected.manifest.name != name or selected.manifest.version < requirement.version
-            ):
+            if selected is None:
                 raise DependencyError(
-                    f"unsatisfied package requirement {name!r} >= {requirement.version}"
+                    unsatisfied_requirement(
+                        package, name, requirement, stored=_cached_installed_packages(state)
+                    )
                 )
             state.resolved[selected.manifest.name] = selected
     finally:
@@ -139,17 +136,22 @@ def _selected_satisfying(
 
 
 def _path_package(
-    root: Path, name: str, minimum: semver.Version, state: _CheckState
+    requirer: PackageInfo, name: str, requirement: DependencySpec, state: _CheckState
 ) -> PackageInfo:
+    """Load and check the package at *requirer*'s declared path source for *name*."""
+
+    assert requirement.path is not None
+    root = requirer.root / requirement.path
+    subject = f"path dependency {name!r} of package {requirer.manifest.name!r}"
     if root.is_symlink():
-        raise DependencyError(f"cannot use symbolic-link package dependency {root}")
+        raise DependencyError(f"cannot use {subject}: {root} is a symbolic link")
     try:
         # A path source is live source, satisfied on identity and structure.
         selected = PackageInfo.live_source(root.resolve())
         validate_package_structure(selected)
     except (DisciplineError, ManifestError) as exc:
-        raise DependencyError(f"cannot validate path dependency {name!r}: {exc}") from exc
-    if selected.manifest.name != name or selected.manifest.version < minimum:
-        raise DependencyError(f"unsatisfied package requirement {name!r} >= {minimum}")
+        raise DependencyError(f"cannot validate {subject}: {exc}") from exc
+    if selected.manifest.name != name or selected.manifest.version < requirement.version:
+        raise DependencyError(unsatisfied_requirement(requirer, name, requirement, source=selected))
     _validate_package_dependencies(selected, state)
     return selected

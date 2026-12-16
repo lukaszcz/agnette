@@ -21,6 +21,7 @@ import tomlkit
 from pathspec import PathSpec
 
 from agnette.core.toml import TomlDict
+from agnette.packages.errors import error_detail
 from agnette.packages.manifest import PackageManifest
 from agnette.packages.record import (
     RECORD_NAME,
@@ -65,13 +66,19 @@ def source_paths(root: Path) -> tuple[Path, ...]:
 
     def accept(child: Path, mode: int) -> None:
         if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode) and not stat.S_ISLNK(mode):
-            raise DistributionError(f"package contains unsupported filesystem node {child}")
+            raise DistributionError(
+                f"package contains a special file (not a file, directory or link): {child}"
+            )
 
     def directory_error(directory: Path, exc: OSError) -> DistributionError:
-        return DistributionError(f"cannot read package directory {directory}: {exc}")
+        return DistributionError(
+            f"cannot read package directory {directory}: {error_detail(exc, at=directory)}"
+        )
 
     def entry_error(child: Path, exc: OSError) -> DistributionError:
-        return DistributionError(f"cannot inspect package source {child}: {exc}")
+        return DistributionError(
+            f"cannot inspect package source {child}: {error_detail(exc, at=child)}"
+        )
 
     return walk_package_tree(
         root, accept=accept, on_directory_error=directory_error, on_entry_error=entry_error
@@ -252,7 +259,9 @@ def _gitignore_spec(root: Path, paths: tuple[Path, ...]) -> PathSpec:
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeDecodeError) as exc:
-            raise DistributionError(f"cannot read gitignore file {path}: {exc}") from exc
+            raise DistributionError(
+                f"cannot read gitignore file {path}: {error_detail(exc, at=path)}"
+            ) from exc
         patterns.extend(_prefixed_pattern(line, relative_parent) for line in lines)
     return PathSpec.from_lines("gitignore", patterns)
 

@@ -404,7 +404,7 @@ program = "review_tools/main::review"
         (
             (
                 '[package]\nname = "review_tools"\nversion = "1.2.3"\nrelease = "beta"\n',
-                (UnknownField("package", "release"),),
+                (UnknownField("[package]", "release"),),
             ),
             (
                 'unexpected = true\n\n[package]\nname = "review_tools"\nversion = "1.2.3"\n',
@@ -747,7 +747,7 @@ class TestPythonDependencies:
     def test_records_unknown_python_fields(self) -> None:
         manifest = load_manifest_text(self._HEADER + "[python]\nindex = 'https://example.test'\n")
 
-        assert manifest.unknown_fields == (UnknownField("python", "index"),)
+        assert manifest.unknown_fields == (UnknownField("[python]", "index"),)
         assert manifest.python_dependencies == ()
 
     def test_normalized_manifest_round_trips_requirements(self) -> None:

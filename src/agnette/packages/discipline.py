@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, TypeVar
 
 from agnette import stdlib_locator
-from agnette.agl.diagnostics import AglError
+from agnette.agl.diagnostics import AglError, format_diagnostic_location
 from agnette.agl.ir.static_keys import (
     FunctionParamKey,
     StaticBindingKey,
@@ -39,6 +39,7 @@ from agnette.command_catalog import RESERVED_CONFIG_SECTION_NAMES, invalid_comma
 from agnette.config.claims import display_table_path
 from agnette.config.qualified_keys import full_spelling_collision, param_spellings_for
 from agnette.core import fs
+from agnette.core.path import display_path
 from agnette.core.toml import TomlDict
 from agnette.host_params.projection import decode_engine_config_value
 from agnette.packages.command_registry import (
@@ -49,6 +50,7 @@ from agnette.packages.command_registry import (
 )
 from agnette.packages.distribution import MANIFEST_NAME, distribution_files
 from agnette.packages.errors import DisciplineError as DisciplineError
+from agnette.packages.errors import error_detail
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.manifest import (
     PackageManifest,
@@ -69,6 +71,26 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 _ModuleResolutions = Mapping[ModuleId, ModuleResolution]
+
+
+def located(exc: AglError) -> str:
+    """Render *exc*'s diagnostics as ``path:line:col: message``, notes indented beneath."""
+
+    lines: list[str] = []
+    for diagnostic in exc.diagnostics():
+        location = format_diagnostic_location(diagnostic, source_name=None)
+        lines.append(": ".join(filter(None, (location, diagnostic.message))))
+        lines.extend(
+            f"  {format_diagnostic_location(note, source_name=None)}: note: {note.message}"
+            for note in diagnostic.related
+        )
+    return "\n".join(lines)
+
+
+def _call_site(module_path: object, call: Call) -> str:
+    """Render the source location of *call* in the module at *module_path*."""
+
+    return f"{display_path(Path(str(module_path)))}:{call.span.start_line}:{call.span.start_col}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,7 +214,7 @@ def validate_distribution_view(
     module_root = MODULE_TREE_DIRNAME + "/"
     if not any(path.startswith(module_root) for path in paths):
         raise DisciplineError(
-            f"package {manifest.name!r} requires module tree {MODULE_TREE_DIRNAME!r}"
+            f"package {manifest.name!r} ships no file under its module tree {MODULE_TREE_DIRNAME!r}"
         )
     root = resolution.package.root
     retained = {
@@ -227,7 +249,9 @@ def _validate_manifest_schema(manifest: PackageManifest) -> None:
     """
 
     if manifest.unknown_fields:
-        raise DisciplineError(describe_unknown_fields(manifest.unknown_fields))
+        raise DisciplineError(
+            f"invalid package manifest: {describe_unknown_fields(manifest.unknown_fields)}"
+        )
 
 
 def validate_package_structure(package: PackageInfo) -> dict[ModuleId, Path]:
@@ -301,7 +325,7 @@ def _load_resolved(
         )
         resolved = resolve_program(graph)
     except AglError as exc:
-        raise DisciplineError(f"cannot resolve {subject}: {exc}") from exc
+        raise DisciplineError(f"cannot resolve {subject}: {located(exc)}") from exc
     return graph, {
         module_id: resolved_module.resolved
         for module_id, resolved_module in resolved.modules.items()
@@ -350,7 +374,7 @@ def validate_archive_package(
     module_root = MODULE_TREE_DIRNAME + "/"
     if not any(path.startswith(module_root) for path in paths):
         raise DisciplineError(
-            f"package {manifest.name!r} requires module tree {MODULE_TREE_DIRNAME!r}"
+            f"package {manifest.name!r} ships no file under its module tree {MODULE_TREE_DIRNAME!r}"
         )
     modules: dict[ModuleId, str] = {}
     for path in paths:
@@ -399,7 +423,9 @@ def _validate_archive_content(
             )
             _validate_inherit_addresses(resolution, dependency_packages=dependency_packages)
     except (OSError, UnicodeDecodeError) as exc:
-        raise DisciplineError(f"cannot load archive package {manifest.name!r}: {exc}") from exc
+        raise DisciplineError(
+            f"cannot load archive package {manifest.name!r}: {error_detail(exc)}"
+        ) from exc
     _validate_resolved_package(
         manifest,
         modules,
@@ -440,10 +466,13 @@ def _validate_resources(
             try:
                 relative = resource_path(call, is_directory=kind is BuiltinKind.RESOURCE_DIR)
             except ResourceError as exc:
-                raise DisciplineError(f"invalid resource call in {module_path}: {exc}") from exc
+                raise DisciplineError(
+                    f"invalid resource call at {_call_site(module_path, call)}: {exc}"
+                ) from exc
             if relative is not None and not exists(relative):
                 raise DisciplineError(
-                    f"resource {relative!r} referenced by {module_path} does not exist"
+                    f"resource {relative!r} referenced at {_call_site(module_path, call)} "
+                    "does not exist in the package"
                 )
 
 
@@ -479,7 +508,8 @@ def package_module_files(package: PackageInfo) -> dict[ModuleId, Path]:
         )
     if not fs.is_dir(module_root):
         raise DisciplineError(
-            f"package {package.manifest.name!r} requires module tree {MODULE_TREE_DIRNAME!r}"
+            f"package {package.manifest.name!r} has no module tree: "
+            f"{display_path(package.root / MODULE_TREE_DIRNAME)} is not a directory"
         )
 
     modules: dict[ModuleId, Path] = {}
@@ -500,7 +530,11 @@ def _package_module_id(name: str, relative: str) -> ModuleId:
     try:
         return ModuleId.from_path(f"{name}/{relative}")
     except ValueError as exc:
-        raise DisciplineError(f"invalid module path {relative!r}") from exc
+        raise DisciplineError(
+            f"invalid module path {MODULE_TREE_DIRNAME}/{relative}.agl: every path "
+            "component must be an identifier (a letter or '_', then letters, digits, "
+            "'_' or '-')"
+        ) from exc
 
 
 def _validate_command_paths(manifest: PackageManifest) -> None:
@@ -528,7 +562,8 @@ def _validate_program_reference(
     module_path, separator, declaration_path = reference.partition("::")
     if not separator or not module_path or not declaration_path:
         raise DisciplineError(
-            f"program reference {reference!r} must include module and declaration paths"
+            f"program reference {reference!r} must have the form MODULE::PROGRAM "
+            f"(such as {manifest.name}/main::run)"
         )
     try:
         module_id = ModuleId.from_path(module_path)
@@ -545,16 +580,21 @@ def _validate_program_reference(
         )
     resolution = resolutions.get(module_id)
     if resolution is None:
-        raise DisciplineError(f"program reference {reference!r} names no package module")
+        raise DisciplineError(
+            f"program reference {reference!r} names no module of package {manifest.name!r} "
+            f"(expected file {MODULE_TREE_DIRNAME}/{'/'.join(module_id.segments[1:])}.agl)"
+        )
 
     function = _program_declarations(resolution).get(declaration)
     if function is None:
-        raise DisciplineError(f"program reference {reference!r} names no program declaration")
+        raise DisciplineError(
+            f"program reference {reference!r} names no 'program def' in module {module_path!r}"
+        )
     if function.type_param_slots or (
         function.return_type is not None and not isinstance(function.return_type, UnitT)
     ):
         raise DisciplineError(
-            f"registered program {reference!r} must declare no type parameters and a unit result"
+            f"registered program {reference!r} must take no type parameters and return unit"
         )
 
 

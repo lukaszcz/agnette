@@ -44,6 +44,7 @@ from agnette.packages.activation import (
     pinned_store_packages,
     store_selection,
 )
+from agnette.packages.errors import error_detail
 from agnette.packages.layout import StoreScope
 from agnette.packages.model import PackageInfo
 from agnette.packages.store import PackageStore, context_layers
@@ -251,7 +252,8 @@ def rebuilt_python_overlay(
             _remove_overlay(store)
     except OSError as exc:
         print(
-            f"warning: cannot switch {store.python_overlay_path}: {exc}; "
+            f"warning: cannot switch the Python overlay {store.python_overlay_path}: "
+            f"{error_detail(exc)}; "
             "run `agm pkg sync --project` to rebuild it",
             file=sys.stderr,
         )
@@ -304,7 +306,9 @@ def _build_generation(store: PackageStore, specs: Sequence[str]) -> Path | None:
             raise
         return generation
     except OSError as exc:
-        raise pyenv.RequirementInstallError(f"cannot build {overlay}: {exc}") from exc
+        raise pyenv.RequirementInstallError(
+            f"cannot build the Python overlay {overlay}: {error_detail(exc)}"
+        ) from exc
 
 
 def _generations(store: PackageStore) -> list[Path]:

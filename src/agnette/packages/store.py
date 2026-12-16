@@ -145,6 +145,41 @@ class PackageStore:
         return logical_candidate.resolve()
 
 
+def describe_store(store: PackageStore) -> str:
+    """Name *store* for a message: its scope and root directory."""
+
+    return f"{store.scope.value} package store {store.root}"
+
+
+def unsatisfied_requirement(
+    requirer: PackageInfo,
+    name: str,
+    requirement: DependencySpec,
+    *,
+    stored: Iterable[PackageInfo] = (),
+    source: PackageInfo | None = None,
+) -> str:
+    """Say why *requirer*'s dependency on *name* is unsatisfied.
+
+    *source* is the package its declared path or url supplied, when that is
+    what fails the requirement; otherwise no source was usable and *stored*
+    (the target store's packages) supplies the versions that were too low.
+    """
+
+    need = f"package {requirer.manifest.name!r} requires {name!r} >= {requirement.version}"
+    if source is not None:
+        return (
+            f"{need}, but its declared source provides {source.manifest.name!r} "
+            f"version {source.manifest.version}"
+        )
+    versions = [str(p.manifest.version) for p in stored if p.manifest.name == name]
+    verb = "is" if len(versions) == 1 else "are"
+    found = (
+        f"only {', '.join(versions)} {verb} installed" if versions else f"{name!r} is not installed"
+    )
+    return f"{need}, but {found} and the dependency declares no path or url to install it from"
+
+
 def global_store(*, home: Path, env: Mapping[str, str] | None = None) -> PackageStore:
     """Return the global package store: the one beneath the AgM home.
 
@@ -251,14 +286,16 @@ def iter_installed_packages(store: PackageStore) -> Iterator[PackageInfo]:
                 manifest = load_installed_manifest(version_dir / "package.toml")
             except ManifestError as exc:
                 raise PackageInstallError(
-                    f"cannot load installed package at {version_dir}: {exc}"
+                    f"cannot load installed package {name_dir.name!r} version "
+                    f"{version_dir.name}: {exc}"
                 ) from exc
             if canonical_package_identity(manifest.name, manifest.version) != (
                 name_dir.name,
                 version_dir.name,
             ):
                 raise StoreIdentityError(
-                    f"installed package at {version_dir} does not match its store identity"
+                    f"installed package at {version_dir} declares {manifest.name!r} version "
+                    f"{manifest.version} in its manifest, which does not match its store location"
                 )
             yield PackageInfo(version_dir, manifest, installed=True, store=store)
 
@@ -340,7 +377,7 @@ def _store_component(value: str, label: str) -> str:
         or windows_path.drive
         or windows_path.root
     ):
-        raise StorePathError(f"{label} must be one relative path component")
+        raise StorePathError(f"{label} {value!r} must be one relative path component")
     return value
 
 
