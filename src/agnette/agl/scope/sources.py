@@ -83,12 +83,14 @@ from agnette.agl.scope.symbols import (
     ConstructorRef,
     ContributionLayer,
     DeclarationKey,
+    DeclarationSites,
     DeclInfo,
     ImportedModuleOrigin,
     Layers,
     MissRepair,
     ModuleResolution,
     OwnerMemberSelection,
+    QualificationOrigin,
     ScopeNode,
     ScopePath,
     TypeOwner,
@@ -627,16 +629,29 @@ class ModuleSources(SourcesHost):
 
         *repair* selects the first candidate, if any spelling does.
         """
+        origins = tuple(
+            origin
+            for candidate, layers in candidates.items()
+            for origin in contribution_origins(candidate.qname, layers)
+        )
         return AmbiguousConstructorError.for_constructor_origins(
             spelling,
-            (
-                origin
-                for candidate, layers in candidates.items()
-                for origin in contribution_origins(candidate.qname, layers)
-            ),
+            origins,
             repair=repair,
+            sites=self.declaration_sites(origins),
             span=span,
             reader=self.reader(),
+        )
+
+    def declaration_sites(self, origins: Iterable[QualificationOrigin]) -> DeclarationSites:
+        """Where the program declares *origins*' declarations, those it knows.
+
+        A REPL session's earlier entries are not among them.
+        """
+        return tuple(
+            (origin.declaration, info.decl_span)
+            for origin in origins
+            if (info := self._decl_info.get(origin.declaration)) is not None
         )
 
     def _keep_readings(self) -> None:

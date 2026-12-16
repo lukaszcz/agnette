@@ -1495,6 +1495,23 @@ def _join_list(items: Sequence[str], *, comma_pair: bool) -> str:
     return ", ".join(items[:-1]) + f", and {items[-1]}"
 
 
+#: Where the program declares declarations, as ``(declaration, span)`` pairs.
+DeclarationSites: TypingTypeAlias = tuple[tuple[QName, SourceSpan], ...]
+
+
+def _declaration_notes(
+    ordered: Sequence[QualificationOrigin], sites: DeclarationSites, *, reader: Reader
+) -> tuple[tuple[str, SourceSpan], ...]:
+    """A note at each of *ordered*'s distinct declarations that *sites* locates."""
+    spans = dict(sites)
+    firsts = {origin.declaration: origin for origin in reversed(ordered)}
+    return tuple(
+        (f"'{_origin_spelling(firsts[declaration], reader=reader)}' is declared here", span)
+        for declaration in dict.fromkeys(origin.declaration for origin in ordered)
+        if (span := spans.get(declaration)) is not None
+    )
+
+
 def _render_ambiguity(
     spelling: str, origins: Iterable[QualificationOrigin], *, reader: Reader
 ) -> tuple[tuple[QualificationOrigin, ...], str]:
@@ -1539,7 +1556,7 @@ class AmbiguousQualificationError(AglScopeError):
     message text -- so a caller can tell one kind of collision from another.
     Built through :meth:`for_origins`, which renders the verdict with
     :func:`_render_ambiguity`, as :class:`AmbiguousConstructorError`'s
-    builder does.
+    builder does, and notes each declaration *sites* locates.
     """
 
     def __init__(
@@ -1548,11 +1565,16 @@ class AmbiguousQualificationError(AglScopeError):
         *,
         spelling: str,
         origins: tuple[QualificationOrigin, ...],
+        sites: DeclarationSites,
         span: SourceSpan,
+        reader: Reader,
     ) -> None:
-        super().__init__(message, span=span)
+        super().__init__(
+            message, span=span, related=_declaration_notes(origins, sites, reader=reader)
+        )
         self.spelling = spelling
         self.origins = origins
+        self.sites = sites
 
     @staticmethod
     def for_origins(
@@ -1561,6 +1583,7 @@ class AmbiguousQualificationError(AglScopeError):
         origins: Iterable[QualificationOrigin],
         *,
         anchored: bool = False,
+        sites: DeclarationSites,
         span: SourceSpan,
         reader: Reader,
     ) -> AmbiguousQualificationError:
@@ -1581,7 +1604,9 @@ class AmbiguousQualificationError(AglScopeError):
             f"{statement} {qualification_repair_guidance()}",
             spelling=spelling,
             origins=ordered,
+            sites=sites,
             span=span,
+            reader=reader,
         )
 
 
@@ -1602,10 +1627,14 @@ class AmbiguousConstructorError(AmbiguousQualificationError):
         *,
         spelling: str,
         origins: tuple[QualificationOrigin, ...],
+        sites: DeclarationSites,
         repair: str | None,
         span: SourceSpan,
+        reader: Reader,
     ) -> None:
-        super().__init__(message, spelling=spelling, origins=origins, span=span)
+        super().__init__(
+            message, spelling=spelling, origins=origins, sites=sites, span=span, reader=reader
+        )
         self.repair = repair
 
     @staticmethod
@@ -1614,6 +1643,7 @@ class AmbiguousConstructorError(AmbiguousQualificationError):
         origins: Iterable[QualificationOrigin],
         *,
         repair: str | None,
+        sites: DeclarationSites,
         span: SourceSpan,
         reader: Reader,
     ) -> AmbiguousConstructorError:
@@ -1628,8 +1658,10 @@ class AmbiguousConstructorError(AmbiguousQualificationError):
             f"{statement} {advice}",
             spelling=spelling,
             origins=ordered,
+            sites=sites,
             repair=repair,
             span=span,
+            reader=reader,
         )
 
 
@@ -1637,12 +1669,13 @@ class AmbiguousConstructorError(AmbiguousQualificationError):
 class Ambiguity:
     """An ambiguous bare spelling's verdict kept as data, to report wherever it is read.
 
-    ``origins`` are what it selects; ``constructors`` holds when they are all
-    constructors (:class:`AmbiguousConstructorError`), with a ``repair`` if
-    some spelling selects one.
+    ``origins`` are what it selects, declared at ``sites``; ``constructors`` holds
+    when they are all constructors (:class:`AmbiguousConstructorError`), with a
+    ``repair`` if some spelling selects one.
     """
 
     origins: tuple[QualificationOrigin, ...]
+    sites: DeclarationSites
     repair: str | None
     constructors: bool = False
 
@@ -1650,17 +1683,17 @@ class Ambiguity:
     def of(error: AmbiguousQualificationError) -> Ambiguity:
         """The verdict *error* reports."""
         if isinstance(error, AmbiguousConstructorError):
-            return Ambiguity(error.origins, error.repair, True)
-        return Ambiguity(error.origins, None)
+            return Ambiguity(error.origins, error.sites, error.repair, True)
+        return Ambiguity(error.origins, error.sites, None)
 
     def error(self, name: str, span: SourceSpan, *, reader: Reader) -> AmbiguousQualificationError:
         """The error for bare *name*, read at *span*, selecting these origins."""
         if not self.constructors:
             return AmbiguousQualificationError.for_origins(
-                (), (name,), self.origins, span=span, reader=reader
+                (), (name,), self.origins, sites=self.sites, span=span, reader=reader
             )
         return AmbiguousConstructorError.for_constructor_origins(
-            name, self.origins, repair=self.repair, span=span, reader=reader
+            name, self.origins, repair=self.repair, sites=self.sites, span=span, reader=reader
         )
 
 

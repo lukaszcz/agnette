@@ -1317,11 +1317,13 @@ class _Walk:
     ) -> AmbiguousQualificationError:
         """Return the error for spelling *names*, at *span*, selecting several *candidates*."""
         chain = self._chain
+        origins = tuple(candidate.origin for candidate in candidates)
         return AmbiguousQualificationError.for_origins(
             self._route,
             names,
-            (candidate.origin for candidate in candidates),
+            origins,
             anchored=chain is not None and chain.anchored,
+            sites=self._sources.declaration_sites(origins),
             span=span,
             reader=self._sources.reader(),
         )
