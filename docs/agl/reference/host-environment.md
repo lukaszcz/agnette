@@ -504,8 +504,14 @@ The routes have these special cases:
   (`[A.logging.inner]`). It sets a `@param` parameter (`limit` of `inner`) both
   when `inner` is the selected program and when another command reaches it; in
   the second case only this table is read, not the command-path table of
-  `inner`. It also accepts every name-addressable argument of the program
-  without a warning.
+  `inner`.
+- **Another program's table.** The qualified table of a program other than
+  the selected one, declared by the entry file or a module in its import
+  closure, is checked as that program's program route: a key the program
+  reads there when selected (an argument, an engine setting, a parameter
+  override) draws no warning, and any other key draws the warning it draws
+  when that program is selected. Only the program's `@param` parameters take
+  a value from it.
 - **Anonymous entries.** An entry module no package owns (a loose file or `-c`
   source) has no declaration route; a loose file's own parameters are
   configured through its program route. The table named for the file alone

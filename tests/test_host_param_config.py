@@ -26,6 +26,7 @@ from agnette.config.claims import QualifiedConfigLookupError
 from agnette.config.general import GeneralConfig, PathAnchor
 from agnette.core.toml import TomlDict, toml_dict
 from agnette.host_params.config import (
+    DeclaredProgram,
     ParamValueTiers,
     resolve_declaration_route_values,
     resolve_param_values,
@@ -120,6 +121,15 @@ def _surface(
     reserved: frozenset[str] = frozenset(),
 ) -> ParamSurface:
     return build_param_surface(reserved, program, (*bindings, *engine_setting_params()))
+
+
+def _declared(
+    program: ProgramDeclInfo,
+    reached: tuple[HostParamInfo, ...] = (),
+    unreached: tuple[HostParamInfo, ...] = (),
+) -> DeclaredProgram:
+    """Return *program* as another program's closure declares it."""
+    return DeclaredProgram(program, _surface(program, reached), (*reached, *unreached))
 
 
 def _resolve(
@@ -595,16 +605,16 @@ def test_anonymous_entry_params_do_not_read_a_module_route() -> None:
 def _loose_entry_tiers(
     config: GeneralConfig,
     bindings: tuple[HostParamInfo, ...] = (),
-    declared_programs: tuple[ProgramDeclInfo, ...] = (),
-    stem: str = "tool",
+    declared_programs: tuple[DeclaredProgram, ...] = (),
+    stem: str | None = "tool",
 ) -> ParamValueTiers:
-    """Resolve for the program ``run`` of a loose entry file named *stem*."""
+    """Resolve for the program ``run`` of a loose entry file named *stem* (``None``: inline)."""
     program = _program(module=ENTRY_ID, closure=(ENTRY_ID, *(b.module for b in bindings)))
     return resolve_param_values(
         config,
         program,
         {},
-        entry_segments=(stem,),
+        entry_segments=() if stem is None else (stem,),
         command_paths=(),
         surface=_surface(program, bindings),
         declared_params=bindings,
@@ -634,11 +644,77 @@ def test_a_loose_entrys_program_tables_are_not_keys_of_its_stem_table(
     tiers = _loose_entry_tiers(
         _config({"tool": {"run": {"own": 11}, "other": {"own": 12, "timeout": "5s"}}}),
         (own,),
-        (other,),
+        (_declared(other, (own,)),),
     )
 
     assert tiers.upper == {own.key: 11}
     assert capsys.readouterr().err == ""
+
+
+class TestAnotherProgramsTable:
+    """Another declared program's table accepts what that program reads there, feeding nothing."""
+
+    @staticmethod
+    def _other(module: str | ModuleId) -> tuple[DeclaredProgram, HostParamInfo]:
+        """Return ``other(depth, /, mode)`` of *module*, reaching ``own`` but not ``quiet``."""
+        own = _binding(module, "own", IntType())
+        other = _program(
+            module=module,
+            name="other",
+            parameters=(_argument("depth", ParamZone.POSITIONAL_ONLY), _argument("mode")),
+        )
+        return _declared(other, (own,), (_binding(module, "quiet"),)), own
+
+    _TABLE: TomlDict = toml_dict(
+        {
+            "timeout": "5s",
+            "std.config.trace": False,
+            "mode": True,
+            "own": 3,
+            "quiet": True,
+            "depth": 2,
+            "stray": 1,
+        }
+    )
+
+    def test_a_package_modules_sibling_program(self, capsys: pytest.CaptureFixture[str]) -> None:
+        other, own = self._other("app/main")
+        program = _program()
+
+        tiers = resolve_param_values(
+            _config({"app": {"main": {"other": self._TABLE}}}),
+            program,
+            {},
+            entry_segments=("app", "main"),
+            command_paths=(),
+            surface=_surface(program, (own,)),
+            declared_params=(own,),
+            declared_programs=(other,),
+        )
+
+        assert {**tiers.lower, **tiers.upper} == {}
+        _assert_warned(capsys, ("depth", "app.main.other"), ("stray", "app.main.other"))
+
+    def test_a_loose_entrys_sibling_program(self, capsys: pytest.CaptureFixture[str]) -> None:
+        other, own = self._other(ENTRY_ID)
+
+        tiers = _loose_entry_tiers(_config({"tool": {"other": self._TABLE}}), (own,), (other,))
+
+        assert {**tiers.lower, **tiers.upper} == {}
+        _assert_warned(capsys, ("depth", "tool.other"), ("stray", "tool.other"))
+
+    def test_an_inline_entrys_program_has_no_table(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        other, own = self._other(ENTRY_ID)
+
+        # No module component: not even an empty one names a table.
+        tiers = _loose_entry_tiers(
+            _config({"": {"other": self._TABLE}}), (own,), (other,), stem=None
+        )
+
+        assert {**tiers.lower, **tiers.upper} == {}
+        assert capsys.readouterr().err == ""
 
 
 def test_a_loose_entrys_stem_table_shared_with_a_module_route_warns_once_per_key(
@@ -1972,7 +2048,7 @@ class TestOverlappingRoutesWarnOnce:
             command_paths=(("devel", "other"),),
             surface=_surface(program, ()),
             declared_params=(agent,),
-            declared_programs=(reached,),
+            declared_programs=(_declared(reached),),
         )
 
         err = capsys.readouterr().err
@@ -2351,25 +2427,6 @@ class TestUndeclaredKeyWarningsPerRouteKind:
 
         assert values == {first.key: True, second.key: 2}
         _assert_warned(capsys, ("stray", "A.logging.debug"))
-
-    def test_the_entry_modules_program_declares_no_route(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        entry_program = _program(module=ENTRY_ID, name="other", parameters=(_argument("quiet"),))
-        program = _program()
-
-        resolve_param_values(
-            _config({"workflow": {"other": {"quiet": True}}}),
-            program,
-            {},
-            entry_segments=("workflow",),
-            command_paths=(),
-            surface=_surface(program, ()),
-            declared_params=(),
-            declared_programs=(entry_program,),
-        )
-
-        _assert_warned(capsys)
 
     def test_a_colliding_declaration_route_value_is_applied_and_not_warned(
         self, capsys: pytest.CaptureFixture[str]

@@ -516,3 +516,61 @@ class TestPackageEntryConfigRoute:
 
         exec_engine.run(ExecArgs(file=str(module), argument_tokens=["--level", "bare"]))
         assert capsys.readouterr().out == "bare\n"
+
+
+class TestSiblingProgramTable:
+    """Another program's table is validated as that program reads it, whichever one runs."""
+
+    _SOURCE = (
+        "@param let own: int = 1\n"
+        "@param let quiet: bool = false\n"
+        "program def main() -> unit = print 0\n"
+        'program def other(@arg-pos depth: int = 1, mode: text = "m") -> unit = print own\n'
+    )
+    # Valid for `other`: an engine setting by either spelling, an argument, a module
+    # parameter it reaches and one it does not. Not valid: the last two keys.
+    _KEYS = (
+        'timeout = "5m"\n"std.config.trace" = false\nmode = "x"\nown = 3\nquiet = true\n'
+        "depth = 2\nstray = 1\n"
+    )
+
+    def _entry(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> Path:
+        """Write the two-program file as a package module or a loose file, and configure it."""
+        home = tmp_path / "home"
+        if kind == "package":
+            entry = write_installed_package(home, "tools", source=self._SOURCE)
+            table = "[tools.main.other]"
+        else:
+            (home / ".agm").mkdir(parents=True)
+            entry = tmp_path / "main.agl"
+            entry.write_text(self._SOURCE, encoding="utf-8")
+            table = "[main.other]"
+        (home / ".agm" / "config.toml").write_text(f"{table}\n{self._KEYS}")
+        monkeypatch.setattr(
+            exec_engine,
+            "current_config_context",
+            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
+        )
+        return entry
+
+    @pytest.mark.parametrize("kind", ["package", "loose"])
+    def test_its_keys_warn_alike_for_the_sibling_and_for_the_program_itself(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        kind: str,
+    ) -> None:
+        entry = self._entry(tmp_path, monkeypatch, kind)
+
+        exec_engine.run(ExecArgs(file=str(entry), program="other"))
+        own = capsys.readouterr()
+        exec_engine.run(ExecArgs(file=str(entry), program="main"))
+        sibling = capsys.readouterr()
+
+        assert (own.out, sibling.out) == ("3\n", "0\n")
+        assert sibling.err == own.err
+        assert "'stray'" in own.err
+        assert "'depth'" in own.err
+        for valid in ("timeout", "trace", "mode", "own", "quiet"):
+            assert f"'{valid}'" not in own.err

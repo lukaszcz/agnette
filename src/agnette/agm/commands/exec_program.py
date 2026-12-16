@@ -118,11 +118,13 @@ from agnette.core.log import LiveTracePathResolver, prepare_trace_log_from_decis
 from agnette.core.process import terminating_signals_exit
 from agnette.core.toml import TomlDict
 from agnette.host_params.config import (
+    DeclaredProgram,
     ParamValueTiers,
     report_colliding_declarations,
     resolve_param_values,
 )
 from agnette.host_params.inherit import InheritScope
+from agnette.host_params.surface import build_param_surface
 from agnette.packages.activation import by_command_priority
 from agnette.packages.command_registry import CommandRegistry, command_registry
 from agnette.packages.manifest import (
@@ -136,8 +138,23 @@ from agnette.sandbox.prepare import lazy_sandbox_context
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from agnette.agl.pipeline import ProgramDiscovery
     from agnette.agl.runtime.types import HostParamInfo
     from agnette.config.general import GeneralConfig
+
+
+def _declared_programs(
+    discovery: "ProgramDiscovery", selected: ProgramDeclInfo, reserved_flags: frozenset[str]
+) -> tuple[DeclaredProgram, ...]:
+    """Return the other programs *selected*'s closure declares, each as its own run sees it."""
+    return tuple(
+        DeclaredProgram(
+            other,
+            build_param_surface(reserved_flags, other, discovery.params_for(other)),
+            discovery.declared_params_for(other),
+        )
+        for other in discovery.declared_programs_for(selected)
+    )
 
 
 def _bind_host_inputs(
@@ -146,7 +163,7 @@ def _bind_host_inputs(
     program: ProgramDeclInfo,
     params: "Sequence[HostParamInfo]",
     declared_params: "Sequence[HostParamInfo]",
-    declared_programs: "Sequence[ProgramDeclInfo]",
+    declared_programs: "Sequence[DeclaredProgram]",
     reserved_flags: frozenset[str],
     config: "GeneralConfig",
     entry_segments: tuple[str, ...],
@@ -161,7 +178,8 @@ def _bind_host_inputs(
     *params* are the host parameters the program reaches, engine settings
     included; *declared_params* and *declared_programs* additionally hold the
     module and function parameters and the other programs its closure merely
-    declares, which only exempt their config keys from the undeclared-key warnings.
+    declares, which only exempt their config keys from the undeclared-key warnings
+    (a program's: the keys of its own table).
 
     This is the only execution-host path that combines the signature and
     host-parameter surfaces.  Registered commands reach it through
@@ -577,7 +595,7 @@ def run(
         program=selected_program,
         params=discovery.params_for(selected_program),
         declared_params=discovery.declared_params_for(selected_program),
-        declared_programs=discovery.declared_programs_for(selected_program),
+        declared_programs=_declared_programs(discovery, selected_program, reserved_flags),
         reserved_flags=reserved_flags,
         config=config_view,
         entry_segments=config_entry_segments,

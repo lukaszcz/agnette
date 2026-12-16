@@ -849,6 +849,10 @@ setting (typically a misspelling) is reported on stderr and ignored; one naming 
 parameter is reported with a distinct message (supply it positionally). Either way the program
 runs on its declared defaults.
 
+The qualified table of another program the run loads (a sibling in the same file, or a program of
+an imported module) is checked as that program's own: each key draws the warning it would draw
+with that program selected, so settings meant for it are not reported.
+
 A key set in a loose entry file's stem table (`[prog] own = 11` for `prog.agl`) is reported and
 ignored likewise, since that table is no route of the file: only a table of one of the file's
 programs, or a key an imported module routed to that table declares, is read there.

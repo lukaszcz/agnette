@@ -65,6 +65,7 @@ from agnette.host_params.projection import config_raw_value
 from agnette.host_params.surface import ParamSurface, ParamSurfaceEntry
 
 __all__ = [
+    "DeclaredProgram",
     "ParamValueTiers",
     "colliding_declarations",
     "declaration_route_tables",
@@ -108,6 +109,19 @@ class ParamValueTiers:
     inherited: Mapping[HostParamKey, InheritedParamValue] = field(default_factory=dict)
     from_manifest: frozenset[HostParamKey] = frozenset()
     origins: Mapping[HostParamKey, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class DeclaredProgram:
+    """A program the selected one's closure declares, with what selecting it would resolve by.
+
+    ``surface`` and ``declared_params`` are :func:`resolve_param_values`'s own for
+    ``program``: they tell which keys the program's table accepts.
+    """
+
+    program: ProgramDeclInfo
+    surface: ParamSurface
+    declared_params: Sequence[HostParamInfo]
 
 
 class RouteKind(Enum):
@@ -240,7 +254,7 @@ def resolve_param_values(
     declared_params: Sequence[HostParamInfo],
     package_command_paths: frozenset[tuple[str, ...]] = frozenset(),
     package_config: TomlDict | None = None,
-    declared_programs: Sequence[ProgramDeclInfo] = (),
+    declared_programs: Sequence[DeclaredProgram] = (),
     positional: frozenset[FunctionParamKey] = frozenset(),
     manifest_anchor: PathAnchor | None = None,
     inherit_scope: InheritScope | None = None,
@@ -288,8 +302,10 @@ def resolve_param_values(
     *declared_params* are the parameters the program's closure declares, reached
     or not, and never an engine setting; a configured key addressing one of them is not
     undeclared, so it draws no warning. *declared_programs*
-    are the other programs the closure declares: the declaration route of each is
-    also that program's route, so it declares all its name-addressable arguments.
+    are the other programs the closure declares: the qualified table of each is
+    that program's route, so it declares every leaf the program would read there
+    and only its other keys warn. An entry file's programs are routed by
+    *entry_segments*.
 
     A table at a leaf position is a nested route, not a value, when it is a
     command table (``package_command_paths`` and the program's own) or a route
@@ -313,6 +329,7 @@ def resolve_param_values(
     claims = _build_claims(
         program,
         program_route,
+        entry_segments,
         command_paths,
         command_tables,
         targets,
@@ -327,19 +344,10 @@ def resolve_param_values(
         if program_route is not None and program.module.is_entry
         else None
     )
-    entry_program_tables: tuple[Table, ...] = ()
     if loose_entry is not None:
         # Read last, so a key of a module route sharing the table is that route's to report.
         claims.read(loose_entry)
-        entry_program_tables = tuple(
-            path
-            for other in declared_programs
-            if other.module.is_entry
-            for path in ConfigRoute(entry_segments, other.route_path).exact_table_paths()
-        )
-    nested_routes = known_route_tables(
-        claims.routes, (*package_command_paths, *command_paths, *entry_program_tables)
-    )
+    nested_routes = known_route_tables(claims.routes, (*package_command_paths, *command_paths))
     files = ConfigSource.from_config(config, nested_routes)
     claims.index.reject_ambiguities(files)
     manifest = (
@@ -576,15 +584,44 @@ class _Claims:
         self.index.claim(None, tiers, tuple(declared), foreign=foreign, manifest=manifest)
 
 
+def _unreached(
+    surface: ParamSurface, declared_params: Sequence[HostParamInfo]
+) -> tuple[HostParamInfo, ...]:
+    """Return the *declared_params* absent from *surface*: declared, never reached."""
+    reached = frozenset(entry.param.key for entry in surface.entries)
+    return tuple(param for param in declared_params if param.key not in reached)
+
+
+def _program_table_claims(
+    targets: Sequence[_Target], surface: ParamSurface, unreached: Sequence[HostParamInfo]
+) -> tuple[list[_Target], list[str]]:
+    """Return what a program's own tables claim: the feeding targets, the declare-only leaves.
+
+    *targets* are the program's (:func:`_targets`). A spelling several *surface*
+    parameters claim is claimed by all of them, so setting it is ambiguous; the
+    spellings of the *unreached* parameters are only declared.
+    """
+    feeding = [
+        *targets,
+        *(
+            _Target(param.declaration_path, param.key, param, (spelling,))
+            for spelling, peers in surface.ambiguous.items()
+            for param in peers
+        ),
+    ]
+    return feeding, [spelling for param in unreached for spelling in param.declared_spellings]
+
+
 def _build_claims(
     program: ProgramDeclInfo,
     program_route: ConfigRoute | None,
+    entry_segments: tuple[str, ...],
     command_paths: tuple[Table, ...],
     command_tables: frozenset[Table],
     targets: Sequence[_Target],
     surface: ParamSurface,
     declared_params: Sequence[HostParamInfo],
-    declared_programs: Sequence[ProgramDeclInfo],
+    declared_programs: Sequence[DeclaredProgram],
     positional_only: frozenset[str],
     *,
     with_manifest: bool,
@@ -598,42 +635,41 @@ def _build_claims(
     Declaration routes claim each declared parameter's bare name; only the
     *surface* parameters feed values, the rest only declare. The selected
     program's routes (its tables, and its manifest tables when *with_manifest*)
-    claim each target's won spellings; a spelling several surface parameters
-    claim is claimed by all of them, so setting it is ambiguous. The
-    declaration route of each of *declared_programs* is also that program's
-    route, so it declares every name-addressable argument. *command_tables* are
-    the registered commands' tables: one a route reads as its exact table
-    without owning it is claimed for values only, not as a declaration.
+    claim what :func:`_program_table_claims` returns. The qualified table of each
+    of *declared_programs* declares those same claims of that program, feeding
+    none: an entry file's program is routed by *entry_segments*, and has no table
+    without them. *command_tables* are the registered commands' tables: one a
+    route reads as its exact table without owning it is claimed for values only,
+    not as a declaration.
     """
     claims = _Claims(command_tables)
     for module in _report_modules(program, declared_params):
         if not module.is_entry:
             claims.read(ConfigRoute(module.segments))
     module_params = tuple(entry.param for entry in surface.entries)
-    reached = frozenset(param.key for param in module_params)
-    unreached = tuple(param for param in declared_params if param.key not in reached)
-    claims.declare((*module_params, *unreached), reached)
+    unreached = _unreached(surface, declared_params)
+    claims.declare((*module_params, *unreached), frozenset(param.key for param in module_params))
     for other in declared_programs:
-        if not other.module.is_entry:
-            claims.route(
-                RouteKind.DECLARATION,
-                ConfigRoute(other.module.segments, other.route_path),
-                (),
-                _program_leaves(other),
-                _positional_only_leaves(other),
-            )
+        segments = (
+            entry_segments if other.program.module.is_entry else other.program.module.segments
+        )
+        if not segments:
+            continue
+        other_feeding, other_declared = _program_table_claims(
+            _targets(other.program, other.surface.entries),
+            other.surface,
+            _unreached(other.surface, other.declared_params),
+        )
+        claims.route(
+            RouteKind.DECLARATION,
+            ConfigRoute(segments, other.program.route_path),
+            (),
+            (*other_declared, *(leaf for target in other_feeding for leaf in target.spellings)),
+            _positional_only_leaves(other.program),
+        )
 
-    declared = [spelling for param in unreached for spelling in param.declared_spellings]
-    feeding: list[_Target] = []
+    feeding, declared = _program_table_claims(targets, surface, unreached)
     if program_route is not None:
-        feeding = [
-            *targets,
-            *(
-                _Target(param.declaration_path, param.key, param, (spelling,))
-                for spelling, peers in surface.ambiguous.items()
-                for param in peers
-            ),
-        ]
         claims.route(RouteKind.PROGRAM, program_route, feeding, declared, positional_only)
     if with_manifest:
         claims.manifest(command_paths, feeding, declared)
@@ -810,13 +846,6 @@ def _addressable_arguments(program: ProgramDeclInfo) -> Iterator[ProgramParamInf
     """Yield *program*'s name-addressable arguments."""
     return (
         parameter for parameter in program.parameters if parameter.kind in NAME_ADDRESSABLE_ZONES
-    )
-
-
-def _program_leaves(program: ProgramDeclInfo) -> frozenset[str]:
-    """Return the config spellings of *program*'s name-addressable arguments."""
-    return frozenset(
-        name for parameter in _addressable_arguments(program) for name in parameter.cli.names
     )
 
 
