@@ -31,6 +31,7 @@ from agnette.agl.runtime.engine_config import (
     EngineSettings,
     agent_sandbox_resolver,
     split_engine_values,
+    timeout_seconds,
 )
 from agnette.agl.runtime.option import option_text
 from agnette.agl.semantics.values import BoolValue, RecordValue
@@ -101,18 +102,16 @@ def resolve_timeout(engine_seeds: "Mapping[str, Value]") -> float | None:
 
     Every tier's value is validated when decoded, so it always parses.
     """
-    from agnette.core.parse import parse_positive_timeout
+    return timeout_seconds(engine_seeds.get("timeout"))
 
-    seed = engine_seeds.get("timeout")
-    if not isinstance(seed, RecordValue):
-        return None
-    text = option_text(seed, nominals=NO_BUILTIN_DECLARATIONS)
-    return None if text is None else parse_positive_timeout(text)
+
+def _is_true(seed: "Value | None") -> bool:
+    """Return whether a ``bool`` setting's *seed* is present and true."""
+    return isinstance(seed, BoolValue) and seed.value
 
 
 def resolve_strict_json(engine_seeds: "Mapping[str, Value]") -> bool:
-    seed = engine_seeds.get("strict-json")
-    return isinstance(seed, BoolValue) and seed.value
+    return _is_true(engine_seeds.get("strict-json"))
 
 
 def host_agent_spec_resolver(merged_config: "TomlDict") -> AgentSpecResolver:
@@ -179,16 +178,13 @@ def _resolve_trace(settings: EngineSettings) -> "Value | None":
     if ranks.get("trace-file") is ParamTier.SUPPLIED:
         return BoolValue(True)
     if "trace" in values or "trace-file" in values:
-        trace = values.get("trace")
-        is_trace_true = isinstance(trace, BoolValue) and trace.value
         # The configuration follows the declared register relation a runtime
         # write follows: a real destination implies the switch.
         return BoolValue(
-            is_trace_true
+            _is_true(values.get("trace"))
             or trace_write_implies_enabled("trace-file", _trace_file_text(values) is not None)
         )
-    debug = values.get("debug")
-    return BoolValue(True) if isinstance(debug, BoolValue) and debug.value else None
+    return BoolValue(True) if _is_true(values.get("debug")) else None
 
 
 def engine_seed_values(settings: EngineSettings) -> "dict[str, Value]":
@@ -212,8 +208,7 @@ def trace_decision(settings: EngineSettings) -> TraceDecision:
     through the host settings reconfigurer, and overrides this decision —
     see ``docs/agl/reference/host-environment.md``.
     """
-    trace = _resolve_trace(settings)
     return TraceDecision(
-        enabled=isinstance(trace, BoolValue) and trace.value,
+        enabled=_is_true(_resolve_trace(settings)),
         explicit_path=_trace_file_text(settings.values),
     )

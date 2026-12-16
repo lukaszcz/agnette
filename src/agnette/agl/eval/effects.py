@@ -52,7 +52,7 @@ from agnette.agl.runtime.agents import (
 )
 from agnette.agl.runtime.agents import agent_value as encode_agent_value
 from agnette.agl.runtime.codec import OutputSource, ParseResult
-from agnette.agl.runtime.engine_config import restamp_engine_setting
+from agnette.agl.runtime.engine_config import restamp_engine_setting, timeout_seconds
 from agnette.agl.runtime.externs import ActiveCall, ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.option import none_value, option_text, some_value
@@ -107,7 +107,6 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.core.parse import parse_positive_timeout
 from agnette.core.process import CapturedOutput
 from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError
 from agnette.sandbox.profile import profile_name_for_shell
@@ -1346,20 +1345,17 @@ class EffectHandlers:
         nominals = self._ctx._program.builtin_nominals
         cwd_value = cast(RecordValue, self._ctx._eval(node.cwd))
         cwd_text = option_text(cwd_value, nominals=nominals)
-        timeout_value = cast(RecordValue, self._ctx._eval(node.timeout))
-        timeout_text = option_text(timeout_value, nominals=nominals)
+        timeout_value = self._ctx._eval(node.timeout)
         sandbox_value = self._ctx._eval(node.sandbox)
         assert isinstance(sandbox_value, RecordValue)
         operands = self._eval_output_operands(node)
         # Every operand is evaluated; then the call-time checks.
-        timeout = None
-        if timeout_text is not None:
-            try:
-                timeout = parse_positive_timeout(timeout_text)
-            except ValueError as exc:
-                raise AglRaise(
-                    _make_exc_value("TypeError", f"invalid timeout: {exc}", nominals=nominals)
-                ) from exc
+        try:
+            timeout = timeout_seconds(timeout_value, nominals=nominals)
+        except ValueError as exc:
+            raise AglRaise(
+                _make_exc_value("TypeError", f"invalid timeout: {exc}", nominals=nominals)
+            ) from exc
         cwd = None if cwd_text is None else Path(cwd_text)
         limits = decode_exec_sandbox(sandbox_value, nominals)
         output, max_attempts = self._call_output(node, operands)

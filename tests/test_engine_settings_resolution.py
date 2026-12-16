@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from agnette.agl.diagnostics import Diagnostic, configured_diagnostics
+from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.ir.static_keys import StaticBindingKey, static_binding_key
 from agnette.agl.modules.ids import STD_CONFIG_ID
 from agnette.agl.modules.roots import RootSet
@@ -19,9 +20,12 @@ from agnette.agl.runtime.engine_config import (
     decode_engine_raw,
     engine_setting_decoder,
     split_engine_values,
+    timeout_seconds,
+    timeout_value,
 )
+from agnette.agl.runtime.option import none_value, some_value
 from agnette.agl.runtime.param_resolution import resolve_host_params
-from agnette.agl.semantics.values import BoolValue, Value
+from agnette.agl.semantics.values import BoolValue, TextValue, Value
 from agnette.agl.standard_decoders import StandardEngineDecoders
 from agnette.agl.type_schema import engine_setting_decoders
 from agnette.agm.cli_support.engine_seeds import engine_seed_values, trace_decision
@@ -122,6 +126,28 @@ class TestFailures:
         assert settings == EngineSettings({}, {})
         assert len(usage) == 1
         assert len(configured) == 1
+
+
+class TestTimeoutSeconds:
+    """The one reading of an ``Option[text]`` timeout value into seconds."""
+
+    def test_an_absent_or_none_value_is_no_timeout(self) -> None:
+        assert timeout_seconds(None) is None
+        assert timeout_seconds(none_value(nominals=NO_BUILTIN_DECLARATIONS)) is None
+
+    def test_a_duration_is_read_in_seconds(self) -> None:
+        value = some_value(TextValue("5m"), nominals=NO_BUILTIN_DECLARATIONS)
+
+        assert timeout_seconds(value) == 300.0
+
+    def test_seconds_round_trip_through_the_setting_value(self) -> None:
+        assert timeout_seconds(timeout_value(1.5)) == 1.5
+
+    def test_text_that_is_no_positive_duration_is_rejected(self) -> None:
+        value = some_value(TextValue("0s"), nominals=NO_BUILTIN_DECLARATIONS)
+
+        with pytest.raises(ValueError):
+            timeout_seconds(value)
 
 
 class TestSplitEngineValues:

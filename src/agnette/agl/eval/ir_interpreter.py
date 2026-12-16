@@ -151,6 +151,8 @@ from agnette.agl.runtime.engine_config import (
     EngineRangeError,
     engine_default_settings,
     restamp_engine_setting,
+    timeout_seconds,
+    timeout_value,
     validate_engine_value,
 )
 from agnette.agl.runtime.externs import (
@@ -203,8 +205,6 @@ from agnette.config.engine_keys import (
     TRACE_ENGINE_KEYS,
     trace_write_implies_enabled,
 )
-from agnette.core.parse import format_timeout as _format_timeout
-from agnette.core.parse import parse_positive_timeout as _parse_timeout
 from agnette.util.decimal import AGL_DECIMAL_CONTEXT, integral_to_int
 from agnette.util.recursion import raised_recursion_limit
 
@@ -543,10 +543,7 @@ class IrInterpreter:
         timeout_setting = seed.get(timeout_key)
         if timeout_setting is None:
             timeout_setting = (
-                some_value(
-                    TextValue(_format_timeout(shell_exec_timeout)),
-                    nominals=self._program.builtin_nominals,
-                )
+                timeout_value(shell_exec_timeout, nominals=self._program.builtin_nominals)
                 if shell_exec_timeout is not None
                 else defaults[timeout_key]
             )
@@ -2250,10 +2247,10 @@ class IrInterpreter:
         if public_name == "strict-json":
             self._strict_json = cast(BoolValue, config_value).value
         else:
-            config_value = cast(RecordValue, config_value)
-            raw = option_text(config_value, nominals=self._program.builtin_nominals)
             try:
-                self._shell_exec_timeout = None if raw is None else _parse_timeout(raw)
+                self._shell_exec_timeout = timeout_seconds(
+                    config_value, nominals=self._program.builtin_nominals
+                )
             except ValueError as exc:
                 raise self._engine_setting_raise(exc) from exc
 

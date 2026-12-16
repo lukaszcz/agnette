@@ -90,7 +90,7 @@ if TYPE_CHECKING:
     from agnette.agl.semantics.traits import ConstraintSpec
     from agnette.agl.semantics.type_table import NominalOwner, TypeTable
     from agnette.agl.semantics.types import ExceptionType, FunctionType, TraitType, Type
-    from agnette.agl.semantics.values import BoolValue, Frame, RecordValue, Value
+    from agnette.agl.semantics.values import BoolValue, Frame, Value
     from agnette.agl.syntax.advisories import SpacedQualifier
     from agnette.agl.syntax.nodes import (
         Attribute,
@@ -440,14 +440,11 @@ class ReplSession:
         default_stdlib: bool = True,
         warning_policy: "WarningPolicy | None" = None,
     ) -> None:
-        from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
         from agnette.agl.lower import LinkImage
         from agnette.agl.pipeline import PipelineDriver
-        from agnette.agl.runtime.option import some_value
+        from agnette.agl.runtime.engine_config import timeout_value
         from agnette.agl.scope.symbols import ScopeNode
-        from agnette.agl.semantics.values import TextValue
         from agnette.agl.typecheck.env import TypeEnvironment
-        from agnette.core.parse import format_timeout
 
         self._default_stdlib = default_stdlib
         self._process_environment = (
@@ -496,9 +493,7 @@ class ReplSession:
                     self._builtin_var_seed[key] = value
         self._builtin_var_values = dict(self._builtin_var_seed)
         if "timeout" not in self._engine_seed and shell_exec_timeout is not None:
-            self._engine_seed["timeout"] = some_value(
-                TextValue(format_timeout(shell_exec_timeout)), nominals=NO_BUILTIN_DECLARATIONS
-            )
+            self._engine_seed["timeout"] = timeout_value(shell_exec_timeout)
         # shell-exec-timeout is backed by a plain scalar rather than derived on
         # every read from ``_current`` (unlike ``_default_strict_json`` below):
         # the interpreter already parses its own authoritative float from the
@@ -1496,36 +1491,22 @@ class ReplSession:
             return self._strict_json_floor
         return cast("BoolValue", seed).value
 
-    @staticmethod
-    def _resolve_timeout_seconds(seed: "RecordValue | None") -> float | None:
-        """Unwrap a ``timeout`` register value (``Option[text]``) into seconds, or ``None``.
-
-        ``None`` covers both an absent register and an explicit ``None``
-        variant (a host or declared "no timeout" control). ``seed`` always
-        carries the reserved fallback ``Option`` identity (see
-        :meth:`_engine_snapshot`), so no program-specific nominal table is
-        needed to recognize its variant.
-        """
-        from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
-        from agnette.agl.runtime.option import option_text
-        from agnette.core.parse import parse_positive_timeout
-
-        raw = None if seed is None else option_text(seed, nominals=NO_BUILTIN_DECLARATIONS)
-        return None if raw is None else parse_positive_timeout(raw)
-
     def _seeded_timeout_seconds(self) -> float | None:
         """Return the shell-exec timeout the unified seed map implies, in seconds.
 
         Reads ``_engine_seed`` directly -- a host control set at construction,
         or (once :meth:`_record_declared_engine_defaults` has run) a learned
-        ``std/config`` declared default; a host control always wins. Shared by
-        construction and :meth:`reset`; a completed entry instead overwrites
-        the field with the interpreter's own already-parsed value
+        ``std/config`` declared default; a host control always wins. ``None``
+        covers an absent register and an explicit ``None`` member alike. The seed
+        carries the reserved fallback ``Option`` identity (see
+        :meth:`_engine_snapshot`), so no program's nominal table is needed.
+        Shared by construction and :meth:`reset`; a completed entry instead
+        overwrites the field with the interpreter's own already-parsed value
         (:meth:`_update_engine_settings`).
         """
-        return self._resolve_timeout_seconds(
-            cast("RecordValue | None", self._engine_seed.get("timeout"))
-        )
+        from agnette.agl.runtime.engine_config import timeout_seconds
+
+        return timeout_seconds(self._engine_seed.get("timeout"))
 
     @staticmethod
     def _engine_snapshot(interp: "IrInterpreter") -> "dict[str, Value]":
