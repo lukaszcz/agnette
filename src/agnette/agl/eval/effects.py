@@ -107,7 +107,7 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.core.parse import parse_timeout
+from agnette.core.parse import parse_positive_timeout
 from agnette.core.process import CapturedOutput
 from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError
 from agnette.sandbox.profile import profile_name_for_shell
@@ -1352,7 +1352,7 @@ class EffectHandlers:
         timeout = None
         if timeout_text is not None:
             try:
-                timeout = parse_timeout(timeout_text)
+                timeout = parse_positive_timeout(timeout_text)
             except ValueError as exc:
                 raise AglRaise(
                     _make_exc_value("TypeError", f"invalid timeout: {exc}", nominals=nominals)

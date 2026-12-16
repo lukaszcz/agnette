@@ -629,9 +629,11 @@ expression fails.
 exception and leaves the setting unchanged:
 [`RangeError`](exceptions.md#rangeerror) for a negative `parse-error-retries`,
 [`TypeError`](exceptions.md#typeerror) for a `timeout` whose text is not a
-duration or a blank `trace-file`. The same invalid values supplied by the host
-are pre-execution errors. An `exec` call's own `timeout` option raises the same
-`TypeError` ([Shell execution](shell-execution.md)).
+positive duration or a blank `trace-file`. A duration of zero is no timeout
+value on any surface: `None` is the one way to have no timeout. The same
+invalid values supplied by the host are pre-execution errors. An `exec` call's
+own `timeout` option raises the same `TypeError`
+([Shell execution](shell-execution.md#spawn-parameters)).
 
 ### Precedence
 

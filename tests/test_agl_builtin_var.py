@@ -420,8 +420,9 @@ class TestStdConfigQualified:
         assert result.ok, f"expected success but got: {result.error!r}"
         assert result.bindings["b"] == BoolValue(True)
 
-    def test_invalid_timeout_raises_catchable_type_error(self) -> None:
-        """Assigning an unparseable ``timeout`` raises a catchable built-in exception.
+    @pytest.mark.parametrize("timeout_text", ["not-a-timeout", "0", "0s", "9" * 11])
+    def test_invalid_timeout_raises_catchable_type_error(self, timeout_text: str) -> None:
+        """Assigning a ``timeout`` that is no positive, representable duration raises ``TypeError``.
 
         Regression test: the live engine-setting effect built this exception
         under an undeclared name (``"ValueError"``, never a real AgL built-in
@@ -429,7 +430,7 @@ class TestStdConfigQualified:
         The declared ``TypeError`` is what must be raised.
         """
         result = _run_program(
-            'import std/config::*\nstd/config::timeout := Some("not-a-timeout")\nprint 1'
+            f'import std/config::*\nstd/config::timeout := Some("{timeout_text}")\nprint 1'
         )
         assert not result.ok
         assert result.error is not None
@@ -438,7 +439,7 @@ class TestStdConfigQualified:
         caught = _run_program(
             "import std/config::*\n"
             "let caught = try\n"
-            '    std/config::timeout := Some("not-a-timeout")\n'
+            f'    std/config::timeout := Some("{timeout_text}")\n'
             "    false\n"
             "  catch TypeError as e =>\n"
             "    true\n"

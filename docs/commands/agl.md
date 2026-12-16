@@ -167,8 +167,9 @@ anchor at the declaring module's directory or owning package root, so calling th
   against the schema. `ask`'s [`strict-json`](../agl/reference/agent-calls.md#strict-json)
   argument overrides either per call.
 - **`--timeout DURATION`** overrides the initial shell-exec and agent idle timeouts, seeding
-  `std/config::timeout` with `Some(DURATION)`. **`--no-timeout`** removes configured ones,
-  seeding `None`.
+  `std/config::timeout` with `Some(DURATION)`. `DURATION` is a positive number of seconds with
+  an optional `s`, `m`, or `h` suffix; zero is rejected. **`--no-timeout`** removes configured
+  ones, seeding `None`.
 - **`--trace` / `--trace-file PATH` / `--no-trace`** are mutually exclusive. Tracing is **off by
   default** (on under `debug`).
     - `--trace` writes to an auto-timestamped path under `.agent-files/logs/`.
@@ -765,9 +766,11 @@ parse-error-retries = 4         # default parse-error-retries for ask
   [`std/config` writes](#source-level-engine-settings-stdconfig). Agent output echo is a host
   option and has no source-level register.
 - **None values.** A blank `timeout` or `trace-file` string, or a `timeout` given as a
-  non-positive TOML number, means none, and masks a lower source's value. This reading is the
-  config file's alone: a duration of zero written as text (`timeout = "0"`, `--timeout 0`) is a
-  timeout of zero, not none.
+  non-positive TOML number, means none, and masks a lower source's value. These are the config
+  file's spellings of none, as `--no-timeout` is the command line's; they are not durations.
+- **Durations.** A timeout is a positive duration. One of zero written as text
+  (`timeout = "0"`, `--timeout 0s`), or one too long to wait for, is rejected like any other
+  invalid duration, on every surface.
 - **`debug` and tracing.** `debug` turns tracing on only when neither `trace` nor `trace-file` is
   set at any source, a none `trace-file` included.
 - **Table values.** A table value (such as `agent` or `sandbox` as a TOML table) in a higher
@@ -961,8 +964,9 @@ source write > CLI > program table > @config > manifest [config] > [exec] > engi
 - A CLI, program-table, or `[exec]` timeout seeds both the shell-exec and agent idle timeouts; a
   source `timeout` write changes only the **shell-exec** timeout. The agent idle timeout cannot
   change mid-program.
-- A bad duration in a source write is a runtime AgL error (exit 2, as the write is evaluated at
-  runtime); a bad `--timeout`, program-table, or `[exec]` value exits 1 before execution.
+- A bad duration in a source write — text that is no duration, a duration of zero, or one too
+  long to wait for — is a runtime AgL error (exit 2, as the write is evaluated at runtime); a
+  bad `--timeout`, program-table, or `[exec]` value exits 1 before execution.
 - A valid written timeout keeps its original text, while the parsed duration drives shell
   execution.
 

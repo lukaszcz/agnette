@@ -2094,17 +2094,19 @@ class TestReplEngineSettings:
         monkeypatch.setattr(repl_command, "exit_with_usage_error", exit_with_usage_error)
         return paths
 
+    @pytest.mark.parametrize("timeout", ["forever", "0"])
     def test_an_invalid_cli_value_is_a_usage_error(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         fake_plain_console: list[dict[str, object]],
+        timeout: str,
     ) -> None:
         self._layers(monkeypatch, tmp_path, home="[exec]\ntimeout = '5s'\n")
         usage_errors = self._spy_usage_errors(monkeypatch)
 
         with pytest.raises(SystemExit) as exc_info:
-            repl_command.run(_args(timeout="forever"))
+            repl_command.run(_args(timeout=timeout))
 
         assert exc_info.value.code == 1
         assert usage_errors == [["repl"]]

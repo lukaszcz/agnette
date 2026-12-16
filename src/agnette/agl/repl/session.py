@@ -1508,10 +1508,10 @@ class ReplSession:
         """
         from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
         from agnette.agl.runtime.option import option_text
-        from agnette.core.parse import parse_timeout
+        from agnette.core.parse import parse_positive_timeout
 
         raw = None if seed is None else option_text(seed, nominals=NO_BUILTIN_DECLARATIONS)
-        return None if raw is None else parse_timeout(raw)
+        return None if raw is None else parse_positive_timeout(raw)
 
     def _seeded_timeout_seconds(self) -> float | None:
         """Return the shell-exec timeout the unified seed map implies, in seconds.

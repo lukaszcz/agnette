@@ -101,13 +101,13 @@ def resolve_timeout(engine_seeds: "Mapping[str, Value]") -> float | None:
 
     Every tier's value is validated when decoded, so it always parses.
     """
-    from agnette.core.parse import parse_timeout
+    from agnette.core.parse import parse_positive_timeout
 
     seed = engine_seeds.get("timeout")
     if not isinstance(seed, RecordValue):
         return None
     text = option_text(seed, nominals=NO_BUILTIN_DECLARATIONS)
-    return None if text is None else parse_timeout(text)
+    return None if text is None else parse_positive_timeout(text)
 
 
 def resolve_strict_json(engine_seeds: "Mapping[str, Value]") -> bool:

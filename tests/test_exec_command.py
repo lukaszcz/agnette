@@ -2145,14 +2145,15 @@ class TestExecConfigWiring:
         assert exc_info.value.code == 1
         assert "invalid exec configuration" not in capsys.readouterr().err
 
+    @pytest.mark.parametrize("raw", ['"forever"', '"0"', '"0s"', "99999999999"])
     def test_invalid_timeout_config_exits_cleanly(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str
     ) -> None:
         from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text('[exec]\ntimeout = "forever"\n')
+        (home / ".agm" / "config.toml").write_text(f"[exec]\ntimeout = {raw}\n")
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "let x = 1\n")
 
@@ -2526,14 +2527,15 @@ class TestExecTimeoutAndLogFileFlags:
         assert result is None
         assert captured["shell_exec_timeout"] == pytest.approx(45.0)
 
+    @pytest.mark.parametrize("timeout", ["not-a-duration", "0", "0s", "9" * 11])
     def test_cli_invalid_timeout_exits_1(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], timeout: str
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "let x = 1\nx\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, timeout="not-a-duration"))
+            exec_command.run(_exec_args_no_trace(agl_file, timeout=timeout))
         assert exc_info.value.code == 1
         assert "timeout" in capsys.readouterr().err
 

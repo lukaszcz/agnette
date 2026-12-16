@@ -615,9 +615,12 @@ def test_t12_retry_then_nonzero_exit() -> None:
     assert exc.type_name == "ExecError"
 
 
-def test_t14_invalid_exec_timeout_raises_type_error_before_shell_execution() -> None:
-    """An explicit invalid timeout is rejected while evaluating exec operands."""
-    source = 'let _: text = exec("must-not-run", timeout = Option[text]::Some(value = "bad"))\n()'
+@pytest.mark.parametrize("timeout_text", ["bad", "0", "0s", "0.0", "9" * 11, "9" * 400])
+def test_t14_invalid_exec_timeout_raises_type_error_before_shell_execution(
+    timeout_text: str,
+) -> None:
+    """A timeout that is no positive, representable duration is rejected before the shell runs."""
+    source = f'let _: text = exec("must-not-run", timeout = Some("{timeout_text}"))\n()'
 
     ir_exc = evaluate_ir_raises_with_shell(source, {})
     assert ir_exc.type_name == "TypeError"

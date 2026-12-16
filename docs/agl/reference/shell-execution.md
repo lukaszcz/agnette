@@ -53,10 +53,12 @@ See [Named parameters](#named-parameters) for the parsing options.
 - **`cwd`** is the working directory the command runs in; `None` means the
   process working directory.
 - **`timeout`** is an idle timeout: the command is terminated once it has
-  written no output for that long. The text is a number of seconds with an
-  optional `s`, `m`, or `h` suffix (`Some("90")`, `Some("10m")`); any other
-  text raises `TypeError` at the call, before the command is spawned. `None`
-  means no timeout; when omitted, the `std/config::timeout` setting applies.
+  written no output for that long. The text is a positive number of seconds
+  with an optional `s`, `m`, or `h` suffix (`Some("90")`, `Some("10m")`); any
+  other text, a duration of zero (`Some("0")`) or one too long for the host to
+  wait included, raises `TypeError` at the call, before the command is
+  spawned. `None` means no timeout; when omitted, the `std/config::timeout`
+  setting applies.
 - **`sandbox`** is a `Sandbox` record ([Types](types.md#sandbox)) naming
   resource limits, or `None` for an unsandboxed run.
 
@@ -351,7 +353,7 @@ attempt fails to parse, `ExecError` is raised.
 | Nonzero exit | parsed, unit | `ExecError` |
 | Output that is not valid UTF-8 | per [Output decoding](#output-decoding) | `ExecError` |
 | Output that fails to parse on every attempt | parsed | `ExecError`, with `exit-code` `0`, the last output in `stdout`, and the parse errors in `stderr` |
-| `timeout` text that is not a duration | every form | `TypeError`, before the command is spawned |
+| `timeout` text that is not a positive duration | every form | `TypeError`, before the command is spawned |
 | Negative `parse-error-retries`; computed `format` or `strict-json` conflicting with the target | every form | `RangeError`, before the command is spawned |
 
 Catch `ExecError` like any exception ([`ExecError`](exceptions.md#execerror)):

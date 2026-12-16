@@ -1155,6 +1155,7 @@ class TestManifestConfigDiscipline:
             ('agent = "claude"', True),
             ('sandbox = "NoSuchSandbox"', False),
             ('timeout = "not-a-duration"', False),
+            ('timeout = "0"', False),
         ],
     )
     def test_manifest_engine_leaves_follow_config_file_decoding(

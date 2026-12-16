@@ -204,7 +204,7 @@ from agnette.config.engine_keys import (
     trace_write_implies_enabled,
 )
 from agnette.core.parse import format_timeout as _format_timeout
-from agnette.core.parse import parse_timeout as _parse_timeout
+from agnette.core.parse import parse_positive_timeout as _parse_timeout
 from agnette.util.decimal import AGL_DECIMAL_CONTEXT, integral_to_int
 from agnette.util.recursion import raised_recursion_limit
 

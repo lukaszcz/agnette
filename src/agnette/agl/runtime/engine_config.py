@@ -390,8 +390,8 @@ def validate_engine_value(
 
     The one post-decode rule shared by host decoding (CLI, config tables,
     manifest, ``@config``) and a runtime source write: a present
-    ``Option[text]`` must not be blank, ``timeout`` must parse as a duration
-    (:func:`~agnette.core.parse.parse_timeout`), and a non-negative key must not be
+    ``Option[text]`` must not be blank, ``timeout`` must be a positive duration
+    (:func:`~agnette.core.parse.parse_positive_timeout`), and a non-negative key must not be
     negative (:class:`EngineRangeError`). *nominals* is the table that stamped
     *value*'s ``Option`` identity.
     """
@@ -399,12 +399,12 @@ def validate_engine_value(
         value, RecordValue
     ):
         from agnette.agl.runtime.option import option_text
-        from agnette.core.parse import parse_timeout
+        from agnette.core.parse import parse_positive_timeout
 
         text = option_text(value, nominals=nominals)
         if text is not None and not text.strip():
             raise ValueError(f"Setting {name!r}: value must not be blank.")
         if text is not None and name == "timeout":
-            parse_timeout(text)
+            parse_positive_timeout(text)
     if name in NON_NEGATIVE_ENGINE_KEYS and isinstance(value, IntValue) and value.value < 0:
         raise EngineRangeError(f"setting {name!r} must not be negative, got {value.value}")
