@@ -2614,13 +2614,13 @@ class TestDepNew:
         project = _make_workspace_project(tmp_path, env)
         config = project / "config"
         config.mkdir(exist_ok=True)
-        (config / "config.toml").write_text('[run]\nrunner = "existing"\n', encoding="utf-8")
+        (config / "config.toml").write_text('[run]\nmemory = "1G"\n', encoding="utf-8")
 
         run_agm(["dep", "new", str(bare)], env=env, cwd=str(project))
 
         with (config / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
-        assert parsed.get("run") == {"runner": "existing"}
+        assert parsed.get("run") == {"memory": "1G"}
         assert parsed.get("deps") == {"vyper-automation": "main"}
 
     def test_clones_with_specific_branch(self, tmp_path: Path, env: dict[str, str]) -> None:

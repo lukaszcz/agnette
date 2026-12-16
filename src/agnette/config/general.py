@@ -26,6 +26,7 @@ from agnette.core.toml import (
     toml_dict,
 )
 from agnette.util.interp import interp_preserving
+from agnette.util.text import one_of
 
 #: The name of every config layer's file.
 CONFIG_FILE_NAME = "config.toml"
@@ -57,6 +58,27 @@ def invalid_config_value(key: tuple[str, ...], expected: str, value: object) -> 
     """Reject the configured *value* of *key*: expected *expected*, got *value*."""
     shown = str(value).lower() if isinstance(value, bool) else repr(value)
     return ConfigKeyError(key, f"expected {expected}, got {shown}")
+
+
+def closed_table(
+    value: object, path: tuple[str, ...], keys: Iterable[str], *, subtables: str | None = None
+) -> TomlDict:
+    """Return the config table *value* at *path*, which may set only *keys*.
+
+    With *subtables* naming them, any table-valued key is allowed too. An absent
+    table is empty; any other non-table, or an unknown key, raises :class:`ConfigKeyError`.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigKeyError(path, "expected a table")
+    table = toml_dict(value)
+    known = sorted(keys)
+    expected = one_of([*known, *([] if subtables is None else [subtables])])
+    for key, item in table.items():
+        if key not in known and (subtables is None or not isinstance(item, dict)):
+            raise ConfigKeyError((*path, key), f"unknown key; expected {expected}")
+    return table
 
 
 @contextmanager
@@ -351,8 +373,17 @@ def load_run_config(*, home: Path, proj_dir: Path | None, cwd: Path) -> RunConfi
     return _located(_run_config_from_merged, home=home, proj_dir=proj_dir, cwd=cwd)
 
 
+#: The keys ``[run]`` may set; ``[run.<command>]`` may also set ``alias``.
+_RUN_KEYS = ("memory", "swap", "pty")
+
+
 def _run_config_from_merged(merged: TomlDict) -> RunConfig:
-    run_table = toml_dict(merged.get(_RUN_SECTION))
+    run_table = closed_table(
+        merged.get(_RUN_SECTION), (_RUN_SECTION,), _RUN_KEYS, subtables="command tables"
+    )
+    for command_name, command_config in run_table.items():
+        if isinstance(command_config, dict):
+            closed_table(command_config, (_RUN_SECTION, command_name), (*_RUN_KEYS, "alias"))
     return RunConfig(
         # A bare ``[run] alias`` would rename every command, so alias is
         # per-command only.
@@ -426,6 +457,7 @@ class ReplConfig:
 
 
 _REPL_THEMES = ("dark", "light", "auto")
+_REPL_KEYS = ("theme", "echo", "echo-unit")
 
 
 def load_repl_config(*, home: Path, proj_dir: Path | None, cwd: Path) -> ReplConfig:
@@ -434,7 +466,7 @@ def load_repl_config(*, home: Path, proj_dir: Path | None, cwd: Path) -> ReplCon
 
 
 def _repl_config_from_merged(merged: TomlDict) -> ReplConfig:
-    section = toml_dict(merged.get(_REPL_SECTION))
+    section = closed_table(merged.get(_REPL_SECTION), (_REPL_SECTION,), _REPL_KEYS)
     theme = section.get("theme", "auto")
     if not isinstance(theme, str) or theme not in _REPL_THEMES:
         raise invalid_config_value((_REPL_SECTION, "theme"), "'dark', 'light' or 'auto'", theme)

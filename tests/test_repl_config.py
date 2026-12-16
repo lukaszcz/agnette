@@ -152,7 +152,7 @@ class TestSaveReplSetting:
         assert (home / ".agm" / "config.toml").is_file()
 
 
-class TestWrongTypedReplConfig:
+class TestInvalidReplConfig:
     @pytest.mark.parametrize(
         ("toml", "key"),
         [
@@ -160,9 +160,11 @@ class TestWrongTypedReplConfig:
             ("[repl]\necho-unit = 1\n", ("repl", "echo-unit")),
             ("[repl]\ntheme = 3\n", ("repl", "theme")),
             ('[repl]\ntheme = "blue"\n', ("repl", "theme")),
+            ("repl = 1\n", ("repl",)),
+            ("[repl]\nbogus = 1\n", ("repl", "bogus")),
         ],
     )
-    def test_a_wrong_typed_value_is_rejected_naming_its_file(
+    def test_a_wrong_typed_or_unknown_key_is_rejected_naming_its_file(
         self, tmp_path: Path, toml: str, key: tuple[str, ...]
     ) -> None:
         home = tmp_path / "home"
