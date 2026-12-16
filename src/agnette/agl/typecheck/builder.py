@@ -478,10 +478,10 @@ class _TypeBuilder:
             if len(arguments) != kind.arity or set(supertraits) != {
                 table.builtin_trait(parent, arguments) for parent in kind.supertraits
             }:
+                parents = ", ".join(sorted(f"'{parent.value}'" for parent in kind.supertraits))
                 raise AglTypeError(
                     f"Builtin trait '{item.name}' must have {kind.arity} "
-                    f"type parameter(s) and extend "
-                    f"{sorted(parent.value for parent in kind.supertraits) or 'nothing'}.",
+                    f"type parameter(s) and extend {parents or 'no trait'}.",
                     span=item.span,
                 )
             return
@@ -773,7 +773,7 @@ class _TypeBuilder:
         """Resolve one declaration's own field types, rejecting duplicates.
 
         *kind* and *owner* name the declaration in diagnostics ("record",
-        ``R``; "variant", ``E.V``; "exception", ``X``; "opaque record", ``O``).
+        ``R``; "enum member", ``E::V``; "exception", ``X``; "opaque record", ``O``).
         ``allow_mutable`` is false for an exception and an ``@opaque`` record,
         whose fields cannot be ``var``; the check stays interleaved with the
         duplicate check, so a field that is both reports the same error it
@@ -898,11 +898,11 @@ class _TypeBuilder:
             vd = member
             fields = self._resolve_fields(
                 vd.fields,
-                kind="variant",
-                owner=f"{stmt.name}.{vd.name}",
+                kind="enum member",
+                owner=f"{stmt.name}::{vd.name}",
                 type_vars=type_vars,
             )
-            self._check_field_external_names(vd.fields, owner=f"{stmt.name}.{vd.name}")
+            self._check_field_external_names(vd.fields, owner=f"{stmt.name}::{vd.name}")
             captured_params = tuple(
                 param
                 for param in stmt.type_params
@@ -943,7 +943,9 @@ class _TypeBuilder:
         for record_member, span in zip(members, member_spans, strict=True):
             if record_member.decl_id in seen_declarations:
                 raise AglTypeError(
-                    "Enum members must name distinct record declarations.", span=span
+                    "Enum members must name distinct record declarations; "
+                    f"'{record_member!r}' is listed more than once.",
+                    span=span,
                 )
             if record_member.name in seen_names:
                 raise AglTypeError(
@@ -992,7 +994,7 @@ class _TypeBuilder:
             )
             if not isinstance(resolved_base, ExceptionType):
                 raise AglTypeError(
-                    f"Exception '{stmt.name}' extends unknown exception '{base_name}'.",
+                    f"Exception '{stmt.name}' extends '{base_name}', which is not an exception.",
                     span=stmt.span,
                 )
             base_type = resolved_base

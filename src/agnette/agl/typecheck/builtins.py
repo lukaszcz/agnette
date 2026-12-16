@@ -48,7 +48,12 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.resources import ResourceError, resource_path
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.typecheck.arguments import bind_call_args
+from agnette.agl.typecheck.arguments import (
+    bind_call_args,
+    missing_argument,
+    too_many_positional,
+    unknown_argument,
+)
 from agnette.agl.typecheck.env import (
     AglTypeError,
     FunctionSignature,
@@ -265,17 +270,12 @@ class BuiltinCallChecker:
     def check_render(self, node: CompleteCall) -> Type:
         if len(node.args) != 1:
             raise AglTypeError(
-                "render() requires exactly one positional argument.",
+                "'render' requires exactly one positional argument.",
                 span=node.span,
             )
-        signature = self._declared_signature(node)
-        allowed = self._declared_options(signature)
-        for named in node.named_args:
-            if named.name not in allowed:
-                raise AglTypeError(
-                    f"render() got unknown named argument {named.name!r}.",
-                    span=named.span,
-                )
+        for named in self._declared_named_arguments(
+            node, "render", self._declared_signature(node)
+        ).values():
             option_type = self._ctx._check_expr(named.value, expected=BoolType())
             self._ctx._assert_assignable_from(
                 option_type, BoolType(), named.value.span, named.value
@@ -321,9 +321,39 @@ class BuiltinCallChecker:
         return self._ctx._env.function_signature_of(ref.decl_node_id)
 
     @staticmethod
-    def _declared_options(signature: FunctionSignature) -> frozenset[str]:
-        """Return the names of *signature*'s defaulted parameters: its named options."""
-        return frozenset(param.name for param in signature.params if param.has_default)
+    def _declared_named_arguments(
+        node: CompleteCall, callee: str, signature: FunctionSignature
+    ) -> dict[str, NamedArg[Expr]]:
+        """Return *node*'s named arguments by name; each must be an option *signature* declares.
+
+        Its options are its defaulted parameters; a built-in takes the others positionally.
+        """
+        options = {param.name: param.has_default for param in signature.params}
+        named = {argument.name: argument for argument in node.named_args}
+        for name, argument in named.items():
+            if name not in options:
+                raise unknown_argument(name, f"call to '{callee}'", argument.span)
+            if not options[name]:
+                raise AglTypeError(
+                    f"Parameter '{name}' must be passed positionally in call to '{callee}'.",
+                    span=argument.span,
+                )
+        return named
+
+    @staticmethod
+    def _single_operand(node: CompleteCall, callee: str, signature: FunctionSignature) -> Expr:
+        """Return the sole positional argument of *node*, which *callee* requires.
+
+        It binds *signature*'s last parameter without a default.
+        """
+        if not node.args:
+            operand = next(param for param in reversed(signature.params) if not param.has_default)
+            raise missing_argument(operand.name, f"call to '{callee}'", node.span)
+        if len(node.args) > 1:
+            raise too_many_positional(
+                f"call to '{callee}'", node.args[1].span, expected=1, got=len(node.args)
+            )
+        return node.args[0]
 
     def _register_declared_bound(
         self,
@@ -417,7 +447,7 @@ class BuiltinCallChecker:
         signature: FunctionSignature,
     ) -> Type:
         """Type-check ``Session.ask``: its declaration omits the receiver-owned options."""
-        self._reject_session_fixed_args(node, "Session::ask", "a session")
+        self._reject_session_fixed_args(node, "'Session::ask'", "a session")
         return self._check_ask_call(node, expected=expected, signature=signature)
 
     def check_session_chat(
@@ -524,7 +554,7 @@ class BuiltinCallChecker:
         """Bind and check one fixed-signature type-scoped builtin call."""
         if node.type_args:
             raise AglTypeError(
-                f"{name} does not accept type arguments.",
+                f"'{name}' does not accept type arguments.",
                 span=node.span,
             )
         binding = bind_call_args(
@@ -716,7 +746,7 @@ class BuiltinCallChecker:
             argument.name == "agent" for argument in node.named_args
         ):
             self._reject_session_fixed_args(
-                node, "ask without 'agent'", "the default session it dispatches through"
+                node, "'ask' without 'agent'", "the default session it dispatches through"
             )
         return self._check_ask_call(
             node, expected=expected, receiver_type=receiver_type, signature=signature
@@ -727,7 +757,7 @@ class BuiltinCallChecker:
         for argument in node.named_args:
             if argument.name in self._SESSION_FIXED_ASK_ARGS:
                 raise AglTypeError(
-                    f"{form} does not accept {argument.name!r}: {session} fixes its sandbox "
+                    f"{form} does not accept '{argument.name}': {session} fixes its sandbox "
                     "mode and environment when it opens.",
                     span=node.span,
                 )
@@ -824,7 +854,7 @@ class BuiltinCallChecker:
         named = self._validate_ask_like_arguments(
             node,
             kind.value,
-            allowed_named=self._declared_options(signature),
+            signature,
             receiver_type=receiver_type,
             agent_request_type=agent_request_type,
         )
@@ -846,14 +876,15 @@ class BuiltinCallChecker:
         self,
         node: CompleteCall,
         callee: str,
+        signature: FunctionSignature,
         *,
-        allowed_named: frozenset[str],
         receiver_type: Type | None = None,
         agent_request_type: RecordType | None = None,
     ) -> dict[str, NamedArg[Expr]]:
         """Check syntax and value arguments that do not need the target type.
 
-        *allowed_named* is the resolved declaration's named options.
+        *signature* is the resolved declaration, whose defaulted parameters are the
+        named options.
 
         Every ``ask``/``ask-request`` call resolves the ``AgentRequest``
         contract unconditionally, whether or not ``agent`` is itself supplied:
@@ -875,18 +906,10 @@ class BuiltinCallChecker:
         named argument, and *receiver_type* for a receiver call
         (``x.ask(...)``), whose receiver IS the agent.
         """
-        named = {na.name: na for na in node.named_args}
-        for arg_name, na in named.items():
-            if arg_name not in allowed_named:
-                raise AglTypeError(f"{callee}: unknown argument '{arg_name}'.", span=na.span)
-        if not node.args:
-            raise AglTypeError(f"{callee}() requires a prompt argument.", span=node.span)
-        if len(node.args) > 1:
-            raise AglTypeError(
-                f"{callee}: too many positional arguments (expected 1).", span=node.span
-            )
-        prompt_type = self._ctx._check_expr(node.args[0], expected=TextType())
-        self._ctx._assert_assignable_from(prompt_type, TextType(), node.args[0].span, node.args[0])
+        named = self._declared_named_arguments(node, callee, signature)
+        prompt = self._single_operand(node, callee, signature)
+        prompt_type = self._ctx._check_expr(prompt, expected=TextType())
+        self._ctx._assert_assignable_from(prompt_type, TextType(), prompt.span, prompt)
         if agent_request_type is None:
             agent_request_type = self._resolve_host_record_contract(span=node.span)
         expected_agent_type = self._ctx._env.type_table.record_fields(agent_request_type)["agent"]
@@ -943,7 +966,7 @@ class BuiltinCallChecker:
             if obligation.has_parse_shaping_option:
                 option_name, offending_span = obligation.first_parse_option()
                 raise AglTypeError(
-                    f"{callee} returning unit does not accept '{option_name}'; unit responses "
+                    f"'{callee}' returning unit does not accept '{option_name}'; unit responses "
                     "are ignored and have no output contract.",
                     span=offending_span,
                 )
@@ -970,7 +993,6 @@ class BuiltinCallChecker:
 
     def check_exec(self, node: CompleteCall, *, expected: Type | None) -> Type:
         signature = self._declared_signature(node)
-        allowed = self._declared_options(signature)
         # Explicit type argument overrides context.
         explicit = self._resolve_explicit_target(node, "exec")
         target_type: Type = (
@@ -981,16 +1003,10 @@ class BuiltinCallChecker:
             )
         )
         self._register_declared_bound(node, "exec", target_type, signature)
-        named = {na.name: na for na in node.named_args}
-        for arg_name, na in named.items():
-            if arg_name not in allowed:
-                raise AglTypeError(f"exec: unknown argument '{arg_name}'.", span=na.span)
-        if not node.args:
-            raise AglTypeError("exec() requires a command argument.", span=node.span)
-        if len(node.args) > 1:
-            raise AglTypeError("exec: too many positional arguments (expected 1).", span=node.span)
-        cmd_type = self._ctx._check_expr(node.args[0], expected=TextType())
-        self._ctx._assert_assignable_from(cmd_type, TextType(), node.args[0].span, node.args[0])
+        named = self._declared_named_arguments(node, "exec", signature)
+        command = self._single_operand(node, "exec", signature)
+        cmd_type = self._ctx._check_expr(command, expected=TextType())
+        self._ctx._assert_assignable_from(cmd_type, TextType(), command.span, command)
         self._check_exec_spawn_options(named)
         self._check_parse_option_values(named)
         format_name, strict_json, parse_option_spans = self._parse_options(named)
@@ -1004,7 +1020,7 @@ class BuiltinCallChecker:
                 format_name=format_name,
                 strict_json=strict_json,
                 parse_option_spans=parse_option_spans,
-                command=node.args[0],
+                command=command,
             )
         )
         return target_type
@@ -1168,12 +1184,11 @@ class BuiltinCallChecker:
                 )
                 if nominal.decl_id != selected_id:
                     raise AglTypeError(
-                        f"{contract_type!r}'s field '{field_name}' is typed "
-                        f"'{field_type!r}', which does not name the selected "
-                        f"'{nominal.name}' builtin declaration. "
-                        f"{contract_type!r} is produced directly by the host, which "
-                        f"fills '{field_name}' with the selected '{nominal.name}' identity, "
-                        "so this contract cannot be used here.",
+                        f"Field '{field_name}' of '{contract_type!r}' has type "
+                        f"'{field_type!r}', which does not name the standard "
+                        f"'{nominal.name}' declaration. The host produces "
+                        f"'{contract_type!r}' itself and fills '{field_name}' with the "
+                        f"standard '{nominal.name}', so '{contract_type!r}' cannot be used here.",
                         span=span,
                     )
         self._coherent_contracts.add(contract_type.decl_id)
@@ -1209,7 +1224,7 @@ class BuiltinCallChecker:
             return None
         if len(node.type_args) > 1:
             raise AglTypeError(
-                f"{builtin_name} expects at most one explicit type argument; "
+                f"'{builtin_name}' expects at most one explicit type argument; "
                 f"got {len(node.type_args)}.",
                 span=node.span,
             )
@@ -1280,7 +1295,8 @@ class BuiltinCallChecker:
         name = obligation.format_name
         if name is not None and name not in CODEC_KINDS:
             raise AglTypeError(
-                f"Unknown codec '{name}' in 'format' option. Known codecs: {sorted(CODEC_KINDS)}.",
+                f"Unknown codec '{name}' in 'format' option. Known codecs: "
+                f"{', '.join(f"'{codec}'" for codec in sorted(CODEC_KINDS))}.",
                 span=obligation.span,
             )
 
@@ -1318,7 +1334,7 @@ class BuiltinCallChecker:
             if obligation.has_parse_shaping_option:
                 option_name, offending_span = obligation.first_parse_option()
                 raise AglTypeError(
-                    f"exec returning unit does not accept '{option_name}'; unit output is "
+                    f"'exec' returning unit does not accept '{option_name}'; unit output is "
                     "discarded and has no output contract.",
                     span=offending_span,
                 )
@@ -1339,8 +1355,8 @@ class BuiltinCallChecker:
             if obligation.has_parse_shaping_option:
                 option_name, offending_span = obligation.first_parse_option()
                 raise AglTypeError(
-                    f"exec returning ExecResult does not accept '{option_name}'; those options "
-                    "apply only when parsing stdout into a typed value.",
+                    f"'exec' returning 'ExecResult' does not accept '{option_name}'; those "
+                    "options apply only when parsing stdout into a typed value.",
                     span=offending_span,
                 )
 
@@ -1350,8 +1366,8 @@ class BuiltinCallChecker:
         supported_kinds = CODEC_KINDS[format_name]
         if target_type.kind not in supported_kinds:
             raise AglTypeError(
-                f"Codec '{format_name}' does not support target type '{target_type!r}'. "
-                f"(Supported kinds: {sorted(supported_kinds)}.)",
+                f"Codec '{format_name}' does not support target type '{target_type!r}'; "
+                f"it supports {', '.join(sorted(supported_kinds))} targets.",
                 span=span,
             )
         return format_name

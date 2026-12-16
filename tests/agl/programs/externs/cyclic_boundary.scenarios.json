@@ -4,7 +4,7 @@
       "name": "count_reads_outer_view_but_rendering_raises_on_reference_cycle",
       "params": {"mode": "cycle"},
       "expect": {
-        "stdout": "count: 1\nshow caught: value contains a reference cycle\nidentity caught: value contains a reference cycle\ndone\n"
+        "stdout": "count: 1\nshow caught: Value contains a reference cycle\nidentity caught: Value contains a reference cycle\ndone\n"
       }
     },
     {

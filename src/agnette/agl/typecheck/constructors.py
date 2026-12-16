@@ -813,7 +813,7 @@ class ConstructorChecker:
         if isinstance(owner, ExceptionType):
             raise AglTypeError(
                 "Exception constructors cannot be used as a first-class value; "
-                "construct the exception directly (e.g. `Abort(message: ...)`).",
+                "construct the exception directly (e.g. 'Abort(message = ...)').",
                 span=span,
             )
         sig = constructor_signature_of_nominal(self._ctx._env, owner, ())

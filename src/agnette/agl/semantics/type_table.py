@@ -2732,9 +2732,8 @@ class TypeTable:
                     else "the type"
                 )
                 return (
-                    f"{supplier} supplies '{spell_bounded(argument)}' for "
-                    f"'{qualified_decl_name(target)}'s key parameter "
-                    f"'{param_name}', which is not Hashable"
+                    f"{supplier} supplies '{spell_bounded(argument)}' for the key parameter "
+                    f"'{param_name}' of '{qualified_decl_name(target)}', which is not Hashable"
                 )
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)

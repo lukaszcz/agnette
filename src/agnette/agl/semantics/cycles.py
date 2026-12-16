@@ -36,7 +36,7 @@ __all__ = [
 #: The single ``CyclicValueError`` message text, shared by every construction
 #: site (including the REPL, which cannot go through :func:`cyclic_value_raise`
 #: because it reports a message string, not an exception value).
-CYCLE_MESSAGE = "value contains a reference cycle"
+CYCLE_MESSAGE = "Value contains a reference cycle"
 
 #: The single placeholder substituted for a cyclic value by the two call
 #: sites that must degrade instead of raising (trace logging, in-flight error

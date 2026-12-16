@@ -36,7 +36,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Generic, TypeVar, assert_never
+from typing import Generic, TypeVar, assert_never, cast
 
 from agnette.agl.semantics import arguments as pure
 from agnette.agl.syntax.nodes import (
@@ -147,6 +147,7 @@ def bind_arguments(
     except pure.ArgumentBindingError as err:
         raise _to_agl_type_error(
             err,
+            params,
             positional,
             named,
             span_of=span_of,
@@ -155,8 +156,29 @@ def bind_arguments(
         ) from err
 
 
+def too_many_positional(
+    context_desc: str, span: SourceSpan, *, expected: int, got: int
+) -> AglTypeError:
+    """The rejection of *got* positional arguments where at most *expected* bind."""
+    return AglTypeError(
+        f"Too many positional arguments in {context_desc}: expected at most {expected}, got {got}.",
+        span=span,
+    )
+
+
+def unknown_argument(name: str, context_desc: str, span: SourceSpan) -> AglTypeError:
+    """The rejection of an argument *name* that no parameter declares."""
+    return AglTypeError(f"Unknown argument '{name}' in {context_desc}.", span=span)
+
+
+def missing_argument(name: str, context_desc: str, span: SourceSpan) -> AglTypeError:
+    """The rejection of a call that leaves the required parameter *name* unsupplied."""
+    return AglTypeError(f"Missing required argument '{name}' in {context_desc}.", span=span)
+
+
 def _to_agl_type_error(
     err: pure.ArgumentBindingError,
+    params: Sequence[BindParam],
     positional: Sequence[T],
     named: Sequence[BoundName[T]],
     *,
@@ -164,12 +186,7 @@ def _to_agl_type_error(
     call_span: SourceSpan,
     context_desc: str,
 ) -> AglTypeError:
-    """Translate a pure ``ArgumentBindingError`` into an ``AglTypeError``.
-
-    Reproduces the exact messages and span placement of the inline checks the
-    binding algorithm used to raise directly, before it moved to
-    ``agnette.agl.semantics.arguments``.
-    """
+    """Translate a pure ``ArgumentBindingError`` into an ``AglTypeError`` at its argument."""
     if err.positional_index is not None:
         span = span_of(positional[err.positional_index])
     elif err.named_index is not None:
@@ -179,7 +196,10 @@ def _to_agl_type_error(
 
     match err.kind:
         case pure.ArgumentBindingErrorKind.TOO_MANY_POSITIONAL:
-            return AglTypeError(f"Too many positional arguments in {context_desc}.", span=span)
+            # Raised only when no parameter is named-only: every parameter binds positionally.
+            return too_many_positional(
+                context_desc, span, expected=len(params), got=len(positional)
+            )
         case pure.ArgumentBindingErrorKind.POSITIONAL_IN_NAMED_ONLY:
             return AglTypeError(
                 f"Positional argument in a named-only position in {context_desc}. "
@@ -194,13 +214,11 @@ def _to_agl_type_error(
                 span=span,
             )
         case pure.ArgumentBindingErrorKind.UNKNOWN_NAME:
-            return AglTypeError(f"Unknown argument '{err.name}' in {context_desc}.", span=span)
+            return unknown_argument(cast(str, err.name), context_desc, span)
         case pure.ArgumentBindingErrorKind.DUPLICATE:
             return AglTypeError(f"Duplicate argument '{err.name}' in {context_desc}.", span=span)
         case pure.ArgumentBindingErrorKind.MISSING_REQUIRED:
-            return AglTypeError(
-                f"Missing required argument '{err.name}' in {context_desc}.", span=span
-            )
+            return missing_argument(cast(str, err.name), context_desc, span)
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 

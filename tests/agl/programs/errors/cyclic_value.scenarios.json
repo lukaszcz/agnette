@@ -6,7 +6,7 @@
         "close-cycle": true
       },
       "expect": {
-        "stdout": "array print caught: value contains a reference cycle\narray render caught\narray json caught\ntemplate caught\ndict print caught: value contains a reference cycle\nmulti-level print caught: value contains a reference cycle\n[[1, 2], [1, 2]]\ndone\n"
+        "stdout": "array print caught: Value contains a reference cycle\narray render caught\narray json caught\ntemplate caught\ndict print caught: Value contains a reference cycle\nmulti-level print caught: Value contains a reference cycle\n[[1, 2], [1, 2]]\ndone\n"
       }
     },
     {

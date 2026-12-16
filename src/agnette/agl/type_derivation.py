@@ -301,7 +301,7 @@ def derive_descriptor(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) 
     try:
         schema, decode_plan = derive_schema_and_decode(term, shapes)
     except NoWireFormError as error:
-        raise NoWireFormError(f"type {label} has no JSON form: {error}") from None
+        raise NoWireFormError(f"Type '{label}' has no JSON form: '{error}' has none") from None
     codec = select_codec(_kind(term, shapes))
     assert codec is not None, f"compiler bug: no codec for {label}"
     return TypeDescriptor(
