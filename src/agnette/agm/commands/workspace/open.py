@@ -7,7 +7,6 @@ from pathlib import Path
 
 import agnette.vcs.git as git_helpers
 from agnette.agm.cli_support.args import OpenArgs
-from agnette.agm.parser import exit_with_usage_error
 from agnette.agm.project.config_git import commit_config_dir_changes
 from agnette.agm.project.dependency_env import ensure_dependency_configs_for_branch
 from agnette.agm.project.layout import (
@@ -39,12 +38,7 @@ from agnette.core.path import display_path
 
 
 def validate_pane_count(pane_count: str | None) -> int:
-    try:
-        return validate_tmux_pane_count(["open"], pane_count)
-    except SystemExit as exc:
-        if exc.code != 1:
-            raise
-        exit_with_usage_error(["open"], "error: pane count must be a positive integer")
+    return validate_tmux_pane_count(["open"], pane_count)
 
 
 def branch_path(proj_dir: Path, branch: str) -> Path:

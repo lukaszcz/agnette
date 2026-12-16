@@ -5901,6 +5901,22 @@ class TestTmuxOpenErrors:
 class TestTmuxLayout:
     """agm tmux layout: apply tiled pane layout."""
 
+    @pytest.mark.parametrize("pane_count", ["x", "0"])
+    def test_invalid_pane_count_is_a_usage_error(
+        self, pane_count: str, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: a non-number or zero ended in a Python traceback."""
+        tmux_log = tmp_path / "tmux.log"
+        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+
+        result = run_agm(["tmux", "layout", pane_count], env=env, cwd=str(tmp_path), check=False)
+
+        assert result.returncode == 1
+        assert result.stderr.startswith("error: invalid pane count")
+        assert "usage: agm tmux layout" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert not tmux_log.exists()
+
     def test_single_pane_layout(self, tmp_path: Path, env: dict[str, str]) -> None:
         tmux_log = tmp_path / "tmux.log"
         _install_fake_tmux(tmp_path / "bin", tmux_log, env)
@@ -7986,6 +8002,9 @@ class TestEdgeCases:
         )
         assert result.returncode != 0
         assert "pane count" in result.stderr
+        # Regression: the rejection was reported twice.
+        assert result.stderr.count("error:") == 1
+        assert result.stderr.count("usage:") == 1
 
     def test_negative_pane_count(self, tmp_path: Path, env: dict[str, str]) -> None:
         """Negative pane count should be rejected."""

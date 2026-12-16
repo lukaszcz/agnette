@@ -67,11 +67,15 @@ class TestValidatePaneCount:
         with pytest.raises(SystemExit):
             validate_pane_count(["tmux", "open"], "4a")
 
-    def test_command_path_is_passed_through_to_error(self) -> None:
-        # Use a known valid command path recognised by the parser
+    def test_command_path_is_passed_through_to_error(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         with pytest.raises(SystemExit) as exc_info:
-            validate_pane_count(["tmux", "open"], "bad")
-        assert exc_info.value.code != 0
+            validate_pane_count(["tmux", "layout"], "bad")
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert err.startswith("error: invalid pane count 'bad'")
+        assert "usage: agm tmux layout" in err
 
 
 # ===========================================================================

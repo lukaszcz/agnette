@@ -22,10 +22,13 @@ SKIP_PREFIXES: tuple[str, ...] = ("TMUX_", "TERM_", "SSH_", "DBUS_", "XDG_")
 
 
 def validate_pane_count(command_path: list[str], pane_count: str | None) -> int:
+    """Return *pane_count* as a positive integer (default 4), or exit with a usage error."""
     if pane_count is None:
         return 4
     if not pane_count.isdigit() or int(pane_count) < 1:
-        exit_with_usage_error(command_path, f"Invalid pane count: {pane_count}")
+        exit_with_usage_error(
+            command_path, f"error: invalid pane count '{pane_count}': expected a positive integer"
+        )
     return int(pane_count)
 
 
