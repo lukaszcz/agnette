@@ -141,7 +141,7 @@ def run_agent_chat(
         ) from error
     if request.sandbox is not None and get_sandbox_context is None:
         raise AgentCallHostError(
-            cause="spawn_failure",
+            cause="sandbox_failure",
             exit_code=None,
             stderr_tail="The host does not provide sandbox preparation.",
             elapsed=0.0,

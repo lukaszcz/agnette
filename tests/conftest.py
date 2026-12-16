@@ -13,11 +13,12 @@ import tempfile
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import MappingProxyType
 
 import pytest
 from xdist.workermanage import WorkerController
 
+from agnette.agent.runner import PromptRunResult
 from agnette.agl.self_validation import self_validation_enabled, set_self_validation_enabled
 from agnette.core import dry_run, process
 from agnette.core.process import CapturedOutput
@@ -623,9 +624,9 @@ class FakeAgentTransport:
         self._responses.extend(responses)
 
     @staticmethod
-    def success(stdout: str = "ok") -> SimpleNamespace:
+    def success(stdout: str = "ok") -> PromptRunResult:
         """Build a successful transport result carrying *stdout*."""
-        return SimpleNamespace(
+        return PromptRunResult(
             spawn_error=None,
             timed_out=False,
             returncode=0,
@@ -635,7 +636,7 @@ class FakeAgentTransport:
         )
 
     @staticmethod
-    def codex_success(reply: str = "ok") -> SimpleNamespace:
+    def codex_success(reply: str = "ok") -> PromptRunResult:
         """Build a successful Codex run whose JSONL stream completes with *reply*."""
         return FakeAgentTransport.success(
             json.dumps({"type": "thread.started", "thread_id": "thread"})
@@ -654,9 +655,9 @@ class FakeAgentTransport:
         stdout: str = "",
         stderr: str = "",
         elapsed: float = 0.0,
-    ) -> SimpleNamespace:
+    ) -> PromptRunResult:
         """Build a failing transport result: spawn error, timeout, or bad exit code."""
-        return SimpleNamespace(
+        return PromptRunResult(
             spawn_error=spawn_error,
             timed_out=timed_out,
             returncode=returncode,

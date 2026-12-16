@@ -428,9 +428,14 @@ An agent **transport** failure: the agent could not run. Never retried by
 
 ```text
 agent: Agent      # the selected backend
-cause: text       # "spawn_failure" | "nonzero_exit" | "timeout" | "interpolation_failure" | "protocol_failure" | "invalid_agent"
+cause: text       # "spawn_failure" | "sandbox_failure" | "nonzero_exit" | "timeout" | "interpolation_failure" | "protocol_failure" | "invalid_agent"
 metadata: json    # host details: exit code, stderr tail, elapsed seconds
 ```
+
+`cause = "sandbox_failure"` means the sandbox the call requested could not be
+prepared, for example because no sandbox settings file applies or the
+sandbox runtime is not installed; no agent process is started, and the
+message names the sandbox problem.
 
 `cause = "protocol_failure"` also covers agent output that is not valid
 UTF-8; the message gives the byte offset of the first invalid byte, and an
@@ -691,7 +696,7 @@ binding before it is set, directly or indirectly. Carries only `message`. See
 | Out-of-range array/text index access or array indexed assignment | `IndexError` |
 | Missing dictionary key access or assignment | `KeyError` |
 | A dict literal computes an equal key twice at run time | `DuplicateKeyError` |
-| Agent transport failure, including output that is not valid UTF-8 | `AgentCallError` |
+| Agent transport failure, including sandbox preparation failure and output that is not valid UTF-8 | `AgentCallError` |
 | Invalid structured agent output after all attempts | `AgentParseError` |
 | Shell spawn failure, timeout, or undecodable output (any `exec` form); nonzero exit (parsed or unit form); unparseable output (parsed form) | `ExecError` |
 | Session lifecycle or capability failure | `SessionError` |

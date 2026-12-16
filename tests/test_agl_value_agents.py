@@ -1209,7 +1209,7 @@ def test_missing_srt_becomes_an_agent_call_error_carrying_the_library_message(
     assert not result.ok
     assert result.error is not None
     assert result.error.type_name == "AgentCallError"
-    assert result.error.fields["cause"] == "spawn_failure"
+    assert result.error.fields["cause"] == "sandbox_failure"
     metadata = result.error.fields["metadata"]
     assert isinstance(metadata, dict)
     assert "srt is not installed" in str(metadata["stderr_tail"])

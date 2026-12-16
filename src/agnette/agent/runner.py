@@ -48,7 +48,7 @@ class SandboxPreparationFailure:
     """A sandbox library failure, carried on a run rather than raised.
 
     Lets `run_prepared_prompt_result` represent it as an ordinary
-    `PromptRunResult` (`spawn_error` set), like any other spawn failure.
+    `PromptRunResult` (`sandbox_error` set) without starting a process.
     """
 
     message: str
@@ -81,9 +81,9 @@ class PreparedPromptRun:
 class PromptRunResult:
     """Structured result of a runner-backed agent prompt run.
 
-    It never prints to stderr or raises ``SystemExit``. All outcomes — spawn
-    failure, nonzero exit, and idle-timeout — are represented here so callers
-    can map them to their own host errors.
+    It never prints to stderr or raises ``SystemExit``. All outcomes — sandbox
+    preparation failure, spawn failure, nonzero exit, and idle-timeout — are
+    represented here so callers can map them to their own host errors.
     """
 
     returncode: int | None
@@ -92,6 +92,7 @@ class PromptRunResult:
     elapsed: float
     timed_out: bool
     spawn_error: str | None
+    sandbox_error: str | None = None
 
 
 class PromptRunFailure(Exception):
@@ -120,6 +121,13 @@ def prompt_run_result_error(result: PromptRunResult) -> PromptRunFailure | None:
     protocol failure *is* an undecodable stdout, so that stream's note is the
     whole message, with no wording to fall back on.
     """
+    if result.sandbox_error is not None:
+        return PromptRunFailure(
+            "sandbox_failure",
+            result,
+            f"agent sandbox could not be prepared: {result.sandbox_error}",
+            detail=None,
+        )
     if result.spawn_error is not None:
         return PromptRunFailure(
             "spawn_failure",
@@ -150,12 +158,14 @@ def prompt_run_result_error(result: PromptRunResult) -> PromptRunFailure | None:
 def result_stderr_tail(result: PromptRunResult) -> str:
     """Return the bounded stderr diagnostic for a failed *result*.
 
-    A spawn failure (missing executable, unavailable sandbox backend) never
-    starts a process, so stderr is empty; falls back to the library/OS
-    message captured in ``spawn_error``. Shared by every caller that maps a
+    A sandbox preparation or spawn failure never starts a process, so stderr
+    is empty; falls back to the library/OS message captured in
+    ``sandbox_error`` or ``spawn_error``. Shared by every caller that maps a
     ``PromptRunResult`` onto its own typed failure.
     """
-    return stderr_tail(result.stderr.text_or_note("stderr")[0] or result.spawn_error or "")
+    return stderr_tail(
+        result.stderr.text_or_note("stderr")[0] or result.sandbox_error or result.spawn_error or ""
+    )
 
 
 def parse_command(command: str, *, kind: str) -> list[str]:
@@ -348,7 +358,7 @@ def prepare_rendered_prompt_run(
     sandbox library before becoming ``PreparedPromptRun.argv``. A library
     failure is never raised here: it is carried on ``PreparedPromptRun.sandbox``
     as a ``SandboxPreparationFailure`` for ``run_prepared_prompt_result`` to
-    represent as an ordinary spawn failure.
+    represent as a sandbox failure.
     """
     child_env = env
     if delivery is PromptDelivery.FILE:
@@ -419,8 +429,7 @@ def run_prepared_prompt_result(
     primitive receives its ``env``, ``cwd``, and ``interrupt_cleanup_cmd``, and
     the sandbox is closed in ``finally`` — on success, on failure, and when
     this call is interrupted. When it is a ``SandboxPreparationFailure``, that
-    is represented here as a spawn failure, exactly like a missing executable,
-    without ever starting a process.
+    is represented here as a sandbox failure, without ever starting a process.
     """
     sandbox = prepared.sandbox
     if isinstance(sandbox, SandboxPreparationFailure):
@@ -431,7 +440,8 @@ def run_prepared_prompt_result(
             stderr=empty,
             elapsed=0.0,
             timed_out=False,
-            spawn_error=sandbox.message,
+            spawn_error=None,
+            sandbox_error=sandbox.message,
         )
     # ``prepared.env`` is the exact environment the child receives, even when
     # empty: an empty mapping means an empty environment, never a fallback to
