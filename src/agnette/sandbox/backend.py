@@ -31,24 +31,9 @@ class SandboxUnavailableError(Exception):
 class SandboxSettingsError(Exception):
     """Raised when sandbox settings cannot be resolved or are invalid.
 
-    ``path`` (an explicit settings file that was not found) and
-    ``candidates`` (the paths checked when none matched) let a CLI caller
-    reproduce ``agm run``'s exact stderr messages by formatting them itself,
-    e.g. with `agnette.core.path.display_path`. The exception's own message stays
-    informative on its own for non-CLI callers -- AgL surfaces it inside
-    `ExecError`/`AgentCallError`.
+    The message is complete on its own: ``agm run`` prints it as its error line and
+    AgL surfaces it inside `ExecError`/`AgentCallError`.
     """
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        path: Path | None = None,
-        candidates: tuple[Path, ...] = (),
-    ) -> None:
-        super().__init__(message)
-        self.path = path
-        self.candidates = candidates
 
 
 @dataclass(frozen=True, slots=True)

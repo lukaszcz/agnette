@@ -9,7 +9,7 @@ import agnette.core.dry_run as dry_run
 import agnette.vcs.git as git_helpers
 from agnette.agm.project.layout import project_config_dir
 from agnette.core.fs import rglob
-from agnette.core.process import exit_with_output, require_success, run_capture
+from agnette.core.process import capture_or_exit, exit_for_command_failure, require_success
 
 
 def _relative_to_root(config_git_root: Path, paths: Sequence[Path]) -> list[str]:
@@ -31,12 +31,12 @@ def _add_paths(config_git_root: Path, paths: list[Path], *, env: dict[str, str] 
     if dry_run.enabled():
         dry_run.print_command(cmd)
         return
-    returncode, _stdout, stderr = run_capture(cmd, env=env)
+    returncode, _stdout, stderr = capture_or_exit(cmd, env=env)
     if returncode != 0:
         # git add fails with "pathspec did not match any files" when the
         # path was never tracked and has been deleted – that is harmless.
         if "did not match any files" not in stderr:
-            exit_with_output(returncode, stderr=stderr)
+            exit_for_command_failure(cmd, returncode, stderr=stderr)
 
 
 def commit_config_dir_changes(

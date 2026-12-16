@@ -59,17 +59,19 @@ def set_dry_run(ctx: object, param: object, value: bool) -> None:
     dry_run.set_enabled(enabled)
 
 
-def _is_usage_error(error: Exception) -> bool:
-    """Recognize Click errors across Typer's bundled-Click compatibility boundary.
+def is_click_error(error: BaseException, kind: str = "ClickException") -> bool:
+    """Whether *error* is a Click exception of class *kind*, by class and package name.
 
-    Typer vendors its own copy of Click (``typer._click``) from 0.25 onward, so
-    the ``UsageError`` raised by command resolution is a *different class* from
-    ``click.UsageError`` whenever AgM is installed against such a Typer.  An
-    ``isinstance`` check alone silently stops recognizing unknown commands
-    there, which disables the registered-package-command fallback below.
+    Typer vendors its own copy of Click (``typer._click``) from 0.25 onward, so the
+    errors its parser raises are *different classes* from ``click``'s whenever AgM is
+    installed against such a Typer; an ``isinstance`` check alone silently stops
+    recognizing them there.
     """
 
-    return isinstance(error, click.UsageError) or error.__class__.__name__ == "UsageError"
+    return any(
+        cls.__name__ == kind and cls.__module__.partition(".")[0] in {"click", "typer"}
+        for cls in type(error).__mro__
+    )
 
 
 def _path_length(item: tuple[str, CommandRegistration]) -> int:
@@ -478,7 +480,7 @@ class RegisteredCommandGroup(TyperGroup):
             name, command, trailing_args = super().resolve_command(ctx, args)
             return name, command, trailing_args
         except Exception as exc:
-            if not _is_usage_error(exc):
+            if not is_click_error(exc, "UsageError"):
                 raise
             context = current_config_context()
             try:
@@ -486,7 +488,11 @@ class RegisteredCommandGroup(TyperGroup):
                     home=context.home, proj_dir=context.proj_dir, cwd=context.cwd
                 )
             except ValueError as index_error:
-                ctx.fail(f"cannot load package command index: {index_error}")
+                print(
+                    f"error: cannot look up package command '{args[0]}': {index_error}",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1) from index_error
             resolution = resolve_registered_command(args, index.commands)
             if resolution is None:
                 raise

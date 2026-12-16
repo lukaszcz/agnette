@@ -44,7 +44,10 @@ def parse_timeout(value: str) -> float:
     """
     match = re.fullmatch(r"(\d+(?:\.\d+)?)(s|m|h)?", value.strip())
     if match is None:
-        raise ValueError(f"invalid timeout format: {value!r}")
+        raise ValueError(
+            f"invalid timeout {value!r}: expected a number of seconds, "
+            "or a number with unit s, m or h, such as 30, 10m or 2h"
+        )
     amount = float(match.group(1))
     unit: str = match.group(2) or ""
     if unit == "m":
@@ -58,5 +61,6 @@ def parse_positive_timeout(value: str) -> float:
     """:func:`parse_timeout` restricted to a positive delay a thread wait can represent."""
     seconds = parse_timeout(value)
     if not 0 < seconds <= TIMEOUT_MAX:
-        raise ValueError(f"timeout {value!r} is not positive and representable")
+        problem = "expected a positive duration" if seconds <= 0 else "duration is too long"
+        raise ValueError(f"invalid timeout {value!r}: {problem}")
     return seconds

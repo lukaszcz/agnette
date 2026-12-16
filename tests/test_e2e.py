@@ -199,12 +199,17 @@ _dispatch() {
       ;;
     kill-session)
       # Drop the session from the registry so a later open can recreate it.
+      # Like real tmux, killing a session that is not running fails.
       target=""
       prev=""
       for arg in "$@"; do
         [[ "$prev" == "-t" ]] && target="${arg#=}"
         prev="$arg"
       done
+      if ! grep -qxF "$target" "$log.sessions" 2>/dev/null; then
+        echo "can't find session: $target" >&2
+        _status=1
+      fi
       if [[ -f "$log.sessions" ]]; then
         grep -vxF "$target" "$log.sessions" > "$log.sessions.tmp" || true
         mv "$log.sessions.tmp" "$log.sessions"
@@ -647,7 +652,8 @@ def _interrupt_agm_process(process: subprocess.Popen[str], *, child_pid: int) ->
     stdout, stderr = process.communicate(timeout=60)
 
     assert process.returncode == 130
-    assert "Interrupted" in stdout
+    assert "Interrupted" in stderr
+    assert "Interrupted" not in stdout
     assert "Traceback" not in stderr
     _assert_pid_gone(child_pid)
 
@@ -1050,6 +1056,28 @@ class TestCpConfig:
 
 class TestConfigEnv:
     """agm config env: print shell statements for current workspace config."""
+
+    def test_a_failing_env_script_is_named(self, tmp_path: Path, env: dict[str, str]) -> None:
+        """Regression: a script that failed without output made the command exit silently."""
+        project = _make_workspace_project(tmp_path, env)
+        (project / "config" / "env.sh").write_text("false\n", encoding="utf-8")
+
+        result = run_agm(["config", "env"], env=env, cwd=str(project), check=False)
+
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert result.stderr.startswith("error: cannot source config/env.sh")
+
+    def test_a_dotenv_line_that_is_not_a_statement_is_located(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_workspace_project(tmp_path, env)
+        (project / "config" / ".env").write_text("VALUE=1\nnot a statement\n", encoding="utf-8")
+
+        result = run_agm(["config", "env"], env=env, cwd=str(project))
+
+        assert "export VALUE=1" in result.stdout
+        assert result.stderr.startswith("warning: config/.env:2:")
 
     def test_eval_refreshes_current_shell_from_project_config(
         self, tmp_path: Path, env: dict[str, str]
@@ -2004,8 +2032,9 @@ class TestRmWt:
             check=False,
         )
         assert result.returncode != 0
-        output = (result.stdout + result.stderr).lower()
-        assert "no-such-branch" in output
+        assert result.stdout == ""
+        assert result.stderr.startswith("error: ")
+        assert "no-such-branch" in result.stderr
 
     def test_from_project_root_with_repo_subdir(self, tmp_path: Path, env: dict[str, str]) -> None:
         """agm wt rm should find repo/ when run from the project root."""
@@ -2393,7 +2422,8 @@ class TestClose:
         assert not worktree.exists()
         branches = _git("branch", cwd=str(project / "repo"), env=env).stdout
         assert "feat/keep-branch" in branches
-        assert "kill-session -t =proj/feat/keep-branch" in tmux_log.read_text()
+        # The workspace never had a session: there is none to kill, and close succeeds.
+        assert "kill-session" not in tmux_log.read_text()
 
     def test_keep_workspace_keeps_worktree_config_and_branch(
         self, tmp_path: Path, env: dict[str, str]
@@ -2467,7 +2497,7 @@ class TestClose:
         assert not worktree.exists()
         branches = _git("branch", cwd=str(project), env=env).stdout
         assert "feat/close-embedded" not in branches
-        assert "Closed session proj/feat/close-embedded" in result.stdout
+        assert "Removed worktree for branch 'feat/close-embedded'" in result.stdout
 
 
 # ── agm workspace open / agm workspace close ─────────────────────────────────
@@ -3140,6 +3170,20 @@ class TestFetch:
         result = run_agm(["sync", "fetch"], env=env, cwd=str(project))
         assert result.returncode == 0
         assert "Fetching repo" in result.stdout
+
+    def test_reports_an_origin_without_a_recorded_default_branch(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: the command exited 1 without saying anything."""
+        bare = make_bare_repo(tmp_path / "origin.git", env)
+        project = _make_project(tmp_path, bare, env)
+        _git("remote", "set-head", "origin", "--delete", cwd=str(project / "repo"), env=env)
+
+        result = run_agm(["sync", "fetch"], env=env, cwd=str(project), check=False)
+
+        assert result.returncode == 1
+        assert "error: cannot determine the default branch" in result.stderr
+        assert "remote set-head origin --auto" in result.stderr
 
     def test_fetches_dependencies(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare_main = make_bare_repo(tmp_path / "main.git", env)
@@ -5854,11 +5898,24 @@ class TestTmuxCloseSession:
         work = tmp_path / "work"
         work.mkdir()
 
+        run_agm(["tmux", "open", "-d", "my-session"], env=env, cwd=str(work))
+
         result = run_agm(["tmux", "close", "my-session"], env=env, cwd=str(work))
 
         assert "Closed session my-session" in result.stdout
         log = tmux_log.read_text()
         assert "kill-session -t =my-session" in log
+
+    def test_reports_a_session_that_is_not_running(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+
+        result = run_agm(["tmux", "close", "absent"], env=env, cwd=str(tmp_path), check=False)
+
+        assert result.returncode != 0
+        assert "Closed session" not in result.stdout
+        assert "error: cannot close tmux session 'absent'" in result.stderr
 
 
 class TestTmuxOpenErrors:
@@ -5900,6 +5957,22 @@ class TestTmuxOpenErrors:
 
 class TestTmuxLayout:
     """agm tmux layout: apply tiled pane layout."""
+
+    @pytest.mark.parametrize("pane_count", ["x", "0"])
+    def test_invalid_pane_count_is_a_usage_error(
+        self, pane_count: str, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: a non-number or zero ended in a Python traceback."""
+        tmux_log = tmp_path / "tmux.log"
+        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+
+        result = run_agm(["tmux", "layout", pane_count], env=env, cwd=str(tmp_path), check=False)
+
+        assert result.returncode == 1
+        assert result.stderr.startswith("error: invalid pane count")
+        assert "usage: agm tmux layout" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert not tmux_log.exists()
 
     def test_single_pane_layout(self, tmp_path: Path, env: dict[str, str]) -> None:
         tmux_log = tmp_path / "tmux.log"
@@ -7986,6 +8059,9 @@ class TestEdgeCases:
         )
         assert result.returncode != 0
         assert "pane count" in result.stderr
+        # Regression: the rejection was reported twice.
+        assert result.stderr.count("error:") == 1
+        assert result.stderr.count("usage:") == 1
 
     def test_negative_pane_count(self, tmp_path: Path, env: dict[str, str]) -> None:
         """Negative pane count should be rejected."""
@@ -8057,17 +8133,21 @@ class TestEdgeCases:
     def test_config_copy_destination_does_not_exist(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
-        """Copying config to a non-existent destination: files are not copied."""
+        """Copying config to a non-existent destination is an error that creates nothing."""
         project = _make_workspace_project(tmp_path, env)
         src = project / "repo"
         (project / "config" / ".env").write_text("KEY=val")
 
-        run_agm(
+        result = run_agm(
             ["config", "cp", str(tmp_path / "nonexistent")],
             env=env,
             cwd=str(src),
+            check=False,
         )
-        # cpconfig.sh does not create the target directory — nothing is copied.
+        # Regression: nothing was copied, yet the command exited 0.
+        assert result.returncode == 1
+        assert result.stderr.startswith("error: ")
+        assert "nonexistent" in result.stderr
         assert not (tmp_path / "nonexistent").exists()
 
     def test_init_derives_name_from_bare_url(self, tmp_path: Path, env: dict[str, str]) -> None:
@@ -8482,6 +8562,21 @@ class TestListCommand:
 
 class TestDepListCommand:
     """agm dep list: print configured dependency checkouts."""
+
+    @pytest.mark.parametrize("command", [["dep", "list"], ["run", "--no-sandbox", "true"]])
+    def test_an_unparsable_project_config_is_one_error_line(
+        self, command: list[str], tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: a TOML syntax error in config.toml ended in a Python traceback."""
+        project = _make_workspace_project(tmp_path, env)
+        (project / "config" / "config.toml").write_text("deps = [", encoding="utf-8")
+
+        result = run_agm(command, env=env, cwd=str(project), check=False)
+
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert result.stderr.startswith("error: cannot load config/config.toml: ")
+        assert result.stderr.count("\n") == 1
 
     def test_lists_configured_dependency_for_main_checkout(
         self, tmp_path: Path, env: dict[str, str]

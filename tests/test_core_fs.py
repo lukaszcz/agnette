@@ -351,6 +351,17 @@ def test_fs_error_message_names_the_operation_and_path() -> None:
     assert fs.fs_error_message("write", "/tmp/x") == "Could not write /tmp/x."
 
 
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (FileNotFoundError(2, "No such file or directory", "/tmp/x"), "No such file or directory"),
+        (ValueError("embedded null byte"), "embedded null byte"),
+    ],
+)
+def test_fs_error_message_gives_the_host_reason(error: Exception, reason: str) -> None:
+    assert fs.fs_error_message("read", "/tmp/x", error) == f"Could not read /tmp/x: {reason}."
+
+
 def test_write_all_handles_partial_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     writes: list[bytes] = []
 
@@ -384,3 +395,22 @@ def test_write_all_resumes_across_chunk_boundaries(monkeypatch: pytest.MonkeyPat
     fs.write_all(1, b"", b"ab", b"cdef", b"gh", b"")
     fs.write_all(1)
     assert writes == [b"abcdefgh", b"defgh", b"gh"]
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (PermissionError(13, "Permission denied", "/a/b"), "Permission denied: /a/b"),
+        (OSError(18, "Invalid cross-device link", "/a", None, "/b"), "Invalid cross-device link"),
+        (OSError(28, "No space left on device"), "No space left on device"),
+        (OSError("plain reason"), "plain reason"),
+    ],
+)
+def test_os_error_text_gives_the_reason_and_paths_without_the_errno(
+    error: OSError, text: str
+) -> None:
+    rendered = fs.os_error_text(error)
+
+    assert rendered.startswith(text)
+    assert "Errno" not in rendered
+    assert rendered.endswith("/a -> /b") is (error.filename2 is not None)

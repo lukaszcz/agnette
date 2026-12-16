@@ -6,6 +6,7 @@ Two shared foundation packages serve both `agnette.agm` and `agnette.agl`. `agne
 
 Subprocess work goes through `core/process.py`: terminal-inheriting and captured runs, require-success variants, and process-group management (`kill_process_group` tears down a `Popen`'s group; `kill_group` signals any group by id, e.g. a forked AgL child's) so an interruption tears down descendants.
 
+- The CLI variants (`require_*`, `*_or_exit`) exit with an `error:` line naming the command when it fails or cannot start; an absent program is reported as not installed.
 - Callers may register a time-bounded, best-effort cleanup command for a resource they own but do not contain (`agm run`'s systemd scope). A timeout warns that cleanup could not be confirmed without aborting teardown. AgL hosts map terminating signals to `SystemExit` so session cleanup runs.
 - A foreground variant ignores interactive signals while the child runs (editor behavior).
 - Captured output is held as bytes and decoded once: strictly for AgL-facing captures (invalid UTF-8 is a typed error), leniently for display and internal plumbing.

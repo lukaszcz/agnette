@@ -320,7 +320,9 @@ def test_require_current_project_dir_returns_valid_project(
     assert result == project.resolve()
 
 
-def test_require_current_project_dir_exits_when_not_a_project(tmp_path: Path) -> None:
+def test_require_current_project_dir_exits_when_not_a_project(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     plain = tmp_path / "notaproject"
     plain.mkdir()
 
@@ -328,6 +330,40 @@ def test_require_current_project_dir_exits_when_not_a_project(tmp_path: Path) ->
         require_current_project_dir(plain)
 
     assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"error: {plain} is not a valid AgM project directory")
+    assert "$PROJ_DIR" not in err
+
+
+def test_require_current_project_dir_falls_back_to_a_valid_proj_dir(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "proj"
+    (project / "repo").mkdir(parents=True)
+    subprocess.run(["git", "init", "-b", "main"], cwd=project / "repo", env=env, check=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("PROJ_DIR", str(project))
+
+    assert require_current_project_dir(elsewhere) == project.resolve()
+
+
+def test_require_current_project_dir_blames_an_invalid_proj_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The directory came from the environment, so the error says so instead of naming cwd."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    stale = tmp_path / "stale"
+    monkeypatch.setenv("PROJ_DIR", str(stale))
+
+    with pytest.raises(SystemExit) as exc_info:
+        require_current_project_dir(elsewhere)
+
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"error: $PROJ_DIR ({stale}) is not a valid AgM project directory")
+    assert err.count("\n") == 1
 
 
 # ---------------------------------------------------------------------------

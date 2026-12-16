@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import subprocess
 from collections.abc import Callable, Sequence
@@ -56,7 +58,9 @@ def _advisory[T](compute: Callable[[], T], fallback: T) -> T:
     ``SystemExit`` is re-raised, so a completion bug fails the suite.
     """
     try:
-        return compute()
+        # A command that exits reports why on stderr first.
+        with contextlib.redirect_stderr(io.StringIO()):
+            return compute()
     except (Exception, SystemExit) as error:
         from agnette.agl.self_validation import self_validation_enabled
 
@@ -519,7 +523,8 @@ def complete_run_command(ctx: click.Context, incomplete: str) -> list[str]:
             proj_dir=context.proj_dir,
             cwd=context.cwd,
         )
-    except (OSError, SystemExit):
+    except (OSError, SystemExit, ValueError):
+        # An unreadable or malformed config file contributes no aliases.
         run_config = None
     if run_config is not None:
         candidates.update(

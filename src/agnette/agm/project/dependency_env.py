@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import tomlkit
+from tomlkit.exceptions import TOMLKitError
 
 import agnette.vcs.git as git_helpers
 from agnette.agm.project.dependency_checkout import find_main_dep_repo
@@ -17,7 +20,13 @@ from agnette.agm.project.layout import (
     project_repo_dir,
 )
 from agnette.core.fs import exists, is_dir, is_file, iterdir, mkdir, read_text, rglob, write_text
-from agnette.core.toml import load_toml_file, parse_toml_doc, set_toml_table_value, toml_dict
+from agnette.core.toml import (
+    load_toml_file,
+    parse_toml_doc,
+    set_toml_table_value,
+    toml_dict,
+    toml_file_error,
+)
 
 
 def current_config_branch(
@@ -56,7 +65,7 @@ def read_deps_table(config_file: Path) -> dict[str, str]:
 
     Returns a dict mapping dep name to dep branch (checkout name).
     Returns an empty dict if the file does not exist or has no [deps] table.
-    Raises ``OSError`` or ``tomlkit.exceptions.ParseError`` if the file is
+    Raises ``OSError`` or :exc:`~agnette.core.toml.TomlFileError` if the file is
     unreadable or malformed, consistent with ``load_dependency_toml_env``.
     """
     if not config_file.is_file():
@@ -107,6 +116,21 @@ def _set_toml_project_name(content: str, name: str) -> str:
     return tomlkit.dumps(doc)
 
 
+def _rewrite_config_toml(config_file: Path, update: Callable[[str], str]) -> None:
+    """Replace *config_file*'s content with *update* of it, creating the file if missing.
+
+    Raises :exc:`~agnette.core.toml.TomlFileError` when the existing content does not parse.
+    """
+
+    content = read_text(config_file, encoding="utf-8") if exists(config_file) else ""
+    try:
+        updated = update(content)
+    except TOMLKitError as error:
+        raise toml_file_error(config_file, error) from error
+    mkdir(config_file.parent)
+    write_text(config_file, updated, encoding="utf-8")
+
+
 def update_dependency_toml_config(
     *,
     project_dir: Path,
@@ -116,11 +140,10 @@ def update_dependency_toml_config(
 ) -> None:
     """Update one dependency branch in the relevant config TOML file."""
 
-    config_file = config_toml_file(project_dir, config_branch)
-    content = read_text(config_file, encoding="utf-8") if exists(config_file) else ""
-    updated = _set_toml_deps_value(content, dep_name, dep_branch)
-    mkdir(config_file.parent)
-    write_text(config_file, updated, encoding="utf-8")
+    _rewrite_config_toml(
+        config_toml_file(project_dir, config_branch),
+        partial(_set_toml_deps_value, dep_name=dep_name, dep_branch=dep_branch),
+    )
 
 
 def update_dependency_config(
@@ -322,8 +345,6 @@ def ensure_project_name_in_config(
 ) -> None:
     """Write ``[project].name`` into the main config TOML if not already set."""
 
-    config_file = config_toml_file(project_dir, None)
-    content = read_text(config_file, encoding="utf-8") if exists(config_file) else ""
-    updated = _set_toml_project_name(content, name)
-    mkdir(config_file.parent)
-    write_text(config_file, updated, encoding="utf-8")
+    _rewrite_config_toml(
+        config_toml_file(project_dir, None), partial(_set_toml_project_name, name=name)
+    )

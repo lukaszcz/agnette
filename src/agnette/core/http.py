@@ -527,6 +527,36 @@ _CLASSIFIERS: tuple[tuple[type[requests.exceptions.RequestException], TransportE
 )
 
 
+# urllib3's rendering of the pool or connection a failure belongs to.
+_ENDPOINT = re.compile(r"HTTPS?Connection(?:Pool)?\(host='([^']*)', port=(\d+)\): ")
+# Python's ``OSError`` rendering inside urllib3's text.
+_ERRNO = re.compile(r"\[Errno -?\d+\] ")
+
+
+def _failure_text(exc: BaseException) -> str:
+    """Say why a request failed, in the underlying cause's own words.
+
+    ``requests`` and ``urllib3`` nest the cause in wrappers whose text is their
+    ``repr``s (``HTTPConnectionPool(...): Max retries exceeded ... (Caused by
+    NewConnectionError("..."))``); this keeps the cause and the ``host:port`` it concerns.
+    """
+    endpoint = _ENDPOINT.search(str(exc))
+    cause = exc
+    while True:
+        args: tuple[object, ...] = cause.args
+        nested: object = getattr(cause, "reason", None)
+        if not isinstance(nested, BaseException):
+            if any(isinstance(arg, str) for arg in args):
+                break
+            nested = next((arg for arg in args if isinstance(arg, BaseException)), None)
+            if nested is None:
+                break
+        cause = nested
+    text = next((arg for arg in reversed(args) if isinstance(arg, str)), str(cause))
+    text = _ERRNO.sub("", _ENDPOINT.sub("", text))
+    return text if endpoint is None else f"{endpoint[1]}:{endpoint[2]}: {text}"
+
+
 def _classify(
     exc: requests.exceptions.RequestException, session: requests.Session
 ) -> TransportError:
@@ -546,19 +576,20 @@ def _classify(
     ``RequestException`` matching none of them (an unlisted ``requests``
     failure) still classifies as ``connection``, the catch-all kind.
     """
+    message = _failure_text(exc)
     if isinstance(exc, requests.exceptions.TooManyRedirects):
         redirects = len(exc.response.history) if exc.response is not None else session.max_redirects
-        return RedirectError(str(exc), redirects=redirects)
+        return RedirectError(message, redirects=redirects)
     if isinstance(exc, requests.exceptions.InvalidHeader):
         return TransportError("request", "invalid HTTP header")
     if isinstance(exc, requests.exceptions.ConnectionError) and isinstance(
         exc.__context__, urllib3.exceptions.ReadTimeoutError
     ):
-        return TransportError("timeout", str(exc))
+        return TransportError("timeout", message)
     for exc_type, kind in _CLASSIFIERS:
         if isinstance(exc, exc_type):
-            return TransportError(kind, str(exc))
-    return TransportError("connection", str(exc))
+            return TransportError(kind, message)
+    return TransportError("connection", message)
 
 
 @contextmanager

@@ -256,12 +256,15 @@ class TestCloseTmuxSession:
         assert "myses" in out
 
     def test_raises_system_exit_on_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setattr(session_module, "kill_tmux_session", lambda **kw: 3)
         with pytest.raises(SystemExit) as exc_info:
             close_tmux_session(session_name="myses", cwd=tmp_path, env={})
         assert exc_info.value.code == 3
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.startswith("error: cannot close tmux session 'myses'")
 
     def test_dry_run_prints_kill_command(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -320,7 +323,9 @@ class TestQueueCommandInSession:
         assert "send-keys" in calls[0]
         assert "s1:^.{top-left}" in calls[0]
 
-    def test_live_raises_on_failure(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_live_raises_on_failure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         monkeypatch.setattr(session_module, "run_foreground", lambda *a, **kw: 5)
         with pytest.raises(SystemExit) as exc_info:
             queue_command_in_session(
@@ -330,6 +335,10 @@ class TestQueueCommandInSession:
                 env={},
             )
         assert exc_info.value.code == 5
+        err = capsys.readouterr().err
+        assert err.startswith("error: ")
+        assert "exit status 5" in err
+        assert "tmux send-keys" in err
 
     def test_command_is_shell_quoted(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[list[str]] = []
@@ -799,7 +808,10 @@ class TestCreateTmuxSessionLive:
                 env={},
             )
         err = capsys.readouterr().err
-        assert "some tmux error" in err
+        assert err.startswith("some tmux error\n")
+        report = err.splitlines()[-1]
+        assert report.startswith("error: ")
+        assert "tmux new-session" in report
 
     def test_detached_live_writes_stdout_on_failure(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -948,7 +960,7 @@ class TestMissingTmuxBinary:
         self, capsys: pytest.CaptureFixture[str], exc_info: pytest.ExceptionInfo[SystemExit]
     ) -> None:
         assert exc_info.value.code == 1
-        assert "tmux" in capsys.readouterr().err
+        assert "tmux is not installed" in capsys.readouterr().err
 
     def test_open_precheck_reports_missing_tmux(
         self,

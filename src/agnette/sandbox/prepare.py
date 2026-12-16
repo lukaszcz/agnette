@@ -191,8 +191,8 @@ def _normalize_systemd_limit(limit: str) -> str:
     return trimmed
 
 
-def _validate_limit(limit: str) -> str:
-    """Validate and normalize a systemd resource-limit value.
+def _validate_limit(limit: str, *, resource: str) -> str:
+    """Validate and normalize a systemd resource-limit value for *resource* (memory or swap).
 
     Accepts, per ``systemd.resource-control(5)`` and systemd's size parsing:
     the literal ``infinity`` (exact case), a case-insensitive ``unlimited``
@@ -209,7 +209,10 @@ def _validate_limit(limit: str) -> str:
         return normalized
     if _SIZE_PATTERN.match(normalized):
         return normalized
-    raise SandboxSettingsError(f"invalid resource limit: {limit!r}")
+    raise SandboxSettingsError(
+        f"invalid {resource} limit '{limit}': "
+        "expected a size such as 512M or 2G, a percentage such as 50%, or unlimited"
+    )
 
 
 def _resolve_raw_limit(value: LimitSpec, *, configured: str | None, default: str) -> str | None:
@@ -264,8 +267,8 @@ def resolve_limits(spec: SandboxSpec, run_config: RunConfig) -> ResolvedLimits:
     return ResolvedLimits(
         memory_raw=memory_raw,
         swap_raw=swap_raw,
-        memory=_validate_limit(memory_raw) if memory_raw is not None else None,
-        swap=_validate_limit(swap_raw) if swap_raw is not None else None,
+        memory=_validate_limit(memory_raw, resource="memory") if memory_raw is not None else None,
+        swap=_validate_limit(swap_raw, resource="swap") if swap_raw is not None else None,
     )
 
 
@@ -289,7 +292,7 @@ def _resource_limit_run_context(
     if memory_limit is None and swap_limit is None:
         return [], None
     if shutil.which("systemd-run", path=env.get("PATH")) is None:
-        raise SandboxUnavailableError("systemd-run is not installed or not in PATH.")
+        raise SandboxUnavailableError("systemd-run is not installed or not in PATH")
     scope_name = _systemd_scope_name()
     return (
         [

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
@@ -10,10 +11,12 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from dotenv.main import DotEnv
+from dotenv.parser import parse_stream
 from dotenv.variables import parse_variables
 
-from agnette.core.process import exit_with_output
+from agnette.core.fs import read_text_arg
+from agnette.core.path import display_path
+from agnette.core.process import exit_for_spawn_error
 
 #: The widest and narrowest help AgM renders itself, whatever the terminal
 #: reports: wide help grows unreadable, and a very narrow one leaves no room
@@ -130,19 +133,26 @@ def source_env_files(
         "agm-capture-env",
         *existing_paths,
     ]
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        cwd=cwd,
-        env=base_env,
-        check=False,
-    )
-    if result.returncode != 0:
-        exit_with_output(
-            result.returncode,
-            result.stdout.decode("utf-8", errors="replace"),
-            result.stderr.decode("utf-8", errors="replace"),
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            cwd=cwd,
+            env=base_env,
+            check=False,
         )
+    except OSError as error:
+        exit_for_spawn_error(command, error)
+    if result.returncode != 0:
+        # bash's own diagnostic, which names the file and line, comes first.
+        sys.stdout.write(result.stdout.decode("utf-8", errors="replace"))
+        sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
+        sourced = ", ".join(display_path(Path(path)) for path in existing_paths)
+        print(
+            f"error: cannot source {sourced}: bash exited with status {result.returncode}",
+            file=sys.stderr,
+        )
+        raise SystemExit(result.returncode)
 
     sourced_env: dict[str, str] = {}
     for entry in result.stdout.split(b"\0"):
@@ -161,17 +171,26 @@ def load_dotenv_file(path: Path, env: Mapping[str, str] | None = None) -> dict[s
 
     resolved_env = clone_env(env)
     values: dict[str, str] = {}
-    # ``parse`` yields each assignment verbatim; the references in it are then
-    # resolved here against *env* and the assignments already read, rather than
-    # against the ambient process environment.
-    for key, value in DotEnv(path, encoding="utf-8").parse():
+    # Each assignment is read verbatim; the references in it are then resolved
+    # here against *env* and the assignments already read, rather than against
+    # the ambient process environment.
+    bindings = list(parse_stream(io.StringIO(read_text_arg(path))))
+    for binding in bindings:
+        if binding.error:
+            print(
+                f"warning: {display_path(path)}:{binding.original.line}: "
+                "ignoring invalid dotenv statement",
+                file=sys.stderr,
+            )
+        if binding.key is None:
+            continue
         resolved = (
             ""
-            if value is None
-            else "".join(atom.resolve(resolved_env) for atom in parse_variables(value))
+            if binding.value is None
+            else "".join(atom.resolve(resolved_env) for atom in parse_variables(binding.value))
         )
-        values[key] = resolved
-        resolved_env[key] = resolved
+        values[binding.key] = resolved
+        resolved_env[binding.key] = resolved
     return values
 
 

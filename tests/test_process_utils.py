@@ -24,7 +24,9 @@ from agnette.core.process import (
     _run_cleanup_command,
     _wait_for_process_group_exit,
     _write_stream,
-    exit_with_output,
+    capture_or_exit,
+    exit_for_command_failure,
+    foreground_or_exit,
     kill_group,
     kill_process_group,
     require_capture,
@@ -33,6 +35,7 @@ from agnette.core.process import (
     run_capture_result,
     run_foreground,
     run_subprocess,
+    spawn_error_message,
     terminate_process,
     terminating_signals_exit,
     terminating_signals_raise_interrupt,
@@ -182,49 +185,83 @@ class TestWriteStream:
 
 
 # ---------------------------------------------------------------------------
-# exit_with_output
+# exit_for_command_failure / spawn_error_message
 # ---------------------------------------------------------------------------
 
 
-class TestExitWithOutput:
-    def test_raises_system_exit_with_given_returncode(
+class TestExitForCommandFailure:
+    def test_forwards_output_then_names_the_command_and_its_status(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            exit_for_command_failure(
+                ["git", "fetch", "a b"], 3, cwd=tmp_path, stdout="out\n", stderr="err\n"
+            )
+        assert exc_info.value.code == 3
+        captured = capsys.readouterr()
+        assert captured.out == "out\n"
+        tool_output, _, report = captured.err.partition("\n")
+        assert tool_output == "err"
+        assert report.startswith("error: ")
+        assert "exit status 3" in report
+        assert "git fetch 'a b'" in report
+        assert str(tmp_path) in report
+
+    def test_reports_a_signal_rather_than_a_negative_status(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit):
+            exit_for_command_failure(["sleep", "9"], -15)
+        err = capsys.readouterr().err
+        assert "signal 15" in err
+        assert "-15" not in err
+
+
+class TestSpawnErrorMessage:
+    def test_a_bare_program_that_is_absent_is_not_installed(self) -> None:
+        error = FileNotFoundError(2, "No such file or directory", "tmux")
+        assert spawn_error_message(["tmux", "ls"], error) == (
+            "tmux is not installed or not in PATH"
+        )
+
+    def test_an_exec_error_naming_no_file_blames_the_program(self) -> None:
+        error = FileNotFoundError(2, "No such file or directory")
+        assert spawn_error_message(["tmux"], error) == "tmux is not installed or not in PATH"
+
+    def test_a_program_path_keeps_the_os_reason_without_repeating_the_path(self) -> None:
+        error = PermissionError(13, "Permission denied", "./tool")
+        assert spawn_error_message(["./tool"], error) == "cannot run ./tool: Permission denied"
+
+    def test_a_failing_working_directory_is_named(self, tmp_path: Path) -> None:
+        missing = tmp_path / "gone"
+        with pytest.raises(FileNotFoundError) as raised:
+            run_capture([sys.executable, "-c", "pass"], cwd=missing)
+        message = spawn_error_message([sys.executable], raised.value)
+        assert str(missing) in message
+        assert "not installed" not in message
+
+
+class TestCommandsThatCannotStart:
+    """A CLI helper reports an absent program instead of raising."""
+
+    @pytest.mark.parametrize("run", [capture_or_exit, foreground_or_exit, require_success])
+    def test_absent_program_exits_with_one_error_line(
+        self, run: Callable[[list[str]], object], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            run(["agm-test-no-such-program"])
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert err.startswith("error: agm-test-no-such-program")
+        assert err.count("\n") == 1
+
+    def test_require_capture_reports_an_absent_program(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
         with pytest.raises(SystemExit) as exc_info:
-            exit_with_output(42)
-        assert exc_info.value.code == 42
-
-    def test_writes_stdout_to_sys_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit):
-            exit_with_output(0, stdout="out-text")
-        captured = capsys.readouterr()
-        assert captured.out == "out-text"
-
-    def test_writes_stderr_to_sys_stderr(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit):
-            exit_with_output(1, stderr="err-text")
-        captured = capsys.readouterr()
-        assert captured.err == "err-text"
-
-    def test_writes_both_stdout_and_stderr(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as exc_info:
-            exit_with_output(3, stdout="out", stderr="err")
-        captured = capsys.readouterr()
-        assert captured.out == "out"
-        assert captured.err == "err"
-        assert exc_info.value.code == 3
-
-    def test_no_output_when_both_are_empty(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit):
-            exit_with_output(1)
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert captured.err == ""
-
-    def test_exit_code_zero(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit) as exc_info:
-            exit_with_output(0)
-        assert exc_info.value.code == 0
+            require_capture(["agm-test-no-such-program"])
+        assert exc_info.value.code == 1
+        assert "agm-test-no-such-program" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -970,10 +1007,15 @@ class TestRequireSuccess:
         )
         assert output.read_text() == "done"
 
-    def test_raises_system_exit_when_command_fails(self) -> None:
+    def test_raises_system_exit_when_command_fails(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         with pytest.raises(SystemExit) as exc_info:
             require_success([sys.executable, "-c", "raise SystemExit(11)"])
         assert exc_info.value.code == 11
+        err = capsys.readouterr().err
+        assert "exit status 11" in err
+        assert sys.executable in err
 
     def test_dry_run_prints_command_and_skips_execution(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -1081,6 +1123,7 @@ class TestRequireCapture:
             )
         captured = capsys.readouterr()
         assert "fail-err" in captured.err
+        assert "exit status 2" in captured.err.splitlines()[-1]
 
     def test_passes_cwd(self, tmp_path: Path) -> None:
         result = require_capture(
@@ -1257,6 +1300,22 @@ class TestRunCaptureSpawnError:
         result = run_capture_result([str(script)])
         assert result.spawn_error is not None
         assert result.returncode is None
+
+    @pytest.mark.parametrize(
+        ("cmd", "message"),
+        [
+            (
+                ["agm-test-no-such-program"],
+                "agm-test-no-such-program is not installed or not in PATH",
+            ),
+            (["echo", "a\x00b"], "cannot run echo: embedded null byte"),
+        ],
+    )
+    def test_run_capture_result_spawn_error_names_the_program(
+        self, cmd: list[str], message: str
+    ) -> None:
+        """Regression: spawn_error was Python's ``[Errno 2] ...: 'x'`` exception text."""
+        assert run_capture_result(cmd).spawn_error == message
 
     def test_run_capture_result_nonexistent_binary_sets_spawn_error(self) -> None:
         """run_capture_result reports spawn_error for a nonexistent binary."""

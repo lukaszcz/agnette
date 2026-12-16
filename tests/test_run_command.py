@@ -418,6 +418,48 @@ def test_run_alias_with_flags_splits_into_separate_args_no_sandbox(
     assert exc_info.value.code == 42
 
 
+@pytest.mark.parametrize(("executable", "exit_code"), [(None, 127), (False, 126)])
+def test_run_reports_a_command_that_cannot_start_with_the_shell_status(
+    executable: bool | None,
+    exit_code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An absent command exits 127 and a non-executable one 126, each with one error line."""
+    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
+    (tmp_path / "home").mkdir()
+    program = "agm-test-no-such-program"
+    if executable is not None:
+        script = tmp_path / "tool"
+        script.write_text("#!/bin/sh\n", encoding="utf-8")
+        script.chmod(0o644)
+        program = str(script)
+    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(os, "environ", env)
+    monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config(pty=False))
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_command.run(
+            RunArgs(
+                run_command=[program],
+                no_sandbox=True,
+                no_patch=False,
+                memory=None,
+                swap=None,
+                no_memory_limit=True,
+                no_swap_limit=True,
+                settings_file=None,
+            )
+        )
+
+    assert exc_info.value.code == exit_code
+    err = capsys.readouterr().err
+    assert err.startswith("error: ")
+    assert Path(program).name in err.splitlines()[-1]
+    assert "Traceback" not in err
+
+
 def test_run_alias_with_flags_splits_into_separate_args_sandbox(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -561,7 +603,7 @@ class TestRunSandboxErrors:
         assert exc_info.value.code == 1
         err = capsys.readouterr().err
         assert err.splitlines() == [
-            "Error: srt is not installed or not in PATH.",
+            "error: srt is not installed or not in PATH",
             "Install it with: npm install -g @anthropic-ai/sandbox-runtime",
         ]
 
@@ -647,12 +689,12 @@ class TestRunSandboxErrors:
             )
         assert exc_info.value.code == 1
         err = capsys.readouterr().err
-        assert "invalid resource limit" in err.lower()
+        assert "invalid memory limit" in err.lower()
 
     def test_malformed_settings_file_exits_with_error_not_a_traceback(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """A single malformed settings candidate must surface as `Error: ...` and exit 1,
+        """A single malformed settings candidate must surface as `error: ...` and exit 1,
         never as a raw `json.JSONDecodeError` traceback."""
 
         env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
@@ -679,7 +721,7 @@ class TestRunSandboxErrors:
                 )
             )
         assert exc_info.value.code == 1
-        assert capsys.readouterr().err.startswith("Error:")
+        assert capsys.readouterr().err.startswith("error:")
 
     def test_empty_memory_flag_is_treated_as_not_given(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -859,7 +901,7 @@ class TestRunDryRun:
             )
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "invalid resource limit" in captured.err.lower()
+        assert "invalid memory limit" in captured.err.lower()
         assert captured.out == ""
 
     def test_dry_run_with_missing_srt_prints_configuration_before_the_error(

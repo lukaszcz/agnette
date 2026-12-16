@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import textwrap
 from collections.abc import Sequence
+from itertools import takewhile
 from typing import NoReturn, Protocol
 
 from agnette.command_catalog import COMMAND_OVERVIEW
@@ -731,9 +732,7 @@ def print_overview() -> None:
 def print_command_help(command: str, file: _Writeable | None = None) -> None:
     text = help_text_for(command)
     if text is None:
-        print(f"agm: unknown command '{command}'", file=sys.stderr)
-        print("\nRun 'agm help' to see available commands.", file=sys.stderr)
-        raise SystemExit(1)
+        exit_with_usage_error([], f"error: no such command '{command}'")
     output = sys.stdout if file is None else file
     print(text, end="", file=output)
 
@@ -769,11 +768,38 @@ def print_help_for_command_path(
     print(_help_text_for_path(command_path), end="", file=output)
 
 
+def _usage_lines(command_path: Sequence[str]) -> str | None:
+    """Return *command_path*'s usage lines, or ``None`` for a path without a help page here."""
+    if not command_path:
+        return None
+    try:
+        return _help_text_for_path(command_path).partition("\n\n")[0]
+    except ValueError:
+        return None
+
+
+def command_path_named_by(args: Sequence[str]) -> list[str]:
+    """The longest run of *args*' leading words that names a command with a help page here."""
+    words = list(takewhile(lambda arg: not arg.startswith("-"), args))
+    return next(
+        (words[:end] for end in range(len(words), 0, -1) if _usage_lines(words[:end]) is not None),
+        [],
+    )
+
+
 def exit_with_usage_error(command_path: Sequence[str], message: str) -> NoReturn:
-    """Report *message* with the command's usage lines and exit with status 1."""
-    usage, _, _ = _help_text_for_path(command_path).partition("\n\n")
-    prefix = "usage: "
+    """Report *message*, the command's usage lines, and where its help is; exit with status 1.
+
+    The empty path is ``agm`` itself, and a path without a help page here (a package
+    command) has no usage lines to show.
+    """
     print(message, file=sys.stderr)
-    print(prefix + usage.replace("\n", "\n" + " " * len(prefix)), file=sys.stderr)
-    print(f"Run 'agm help {' '.join(command_path)}' for details.", file=sys.stderr)
+    usage = _usage_lines(command_path)
+    if usage is not None:
+        prefix = "usage: "
+        print(prefix + usage.replace("\n", "\n" + " " * len(prefix)), file=sys.stderr)
+    if command_path:
+        print(f"Run 'agm help {' '.join(command_path)}' for details.", file=sys.stderr)
+    else:
+        print("Run 'agm help' to see available commands.", file=sys.stderr)
     raise SystemExit(1)

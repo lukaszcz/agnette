@@ -21,6 +21,9 @@ spaces (for example, `agm run cmd "AA BB CC"`). In sandbox mode AgM shell-quotes
 before passing them to SRT, which runs a shell command string; without sandboxing they are
 passed directly to the command.
 
+`agm run` exits with the command's exit status: as from a shell, 127 when the command is not
+found and 126 when it cannot be executed. It exits 1 when the sandbox cannot be prepared.
+
 ## Options
 
 - `--no-sandbox`: run directly without `srt`, skipping sandbox settings discovery and

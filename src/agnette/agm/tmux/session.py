@@ -4,17 +4,23 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal, NoReturn, overload
+from typing import Literal, overload
 
 from agnette.agm.parser import exit_with_usage_error
 from agnette.agm.tmux.layout import apply_layout
 from agnette.core import dry_run
 from agnette.core.env import clone_env, is_safe_shell_env_assignment_name
-from agnette.core.process import run_capture, run_foreground
+from agnette.core.process import (
+    exit_for_command_failure,
+    exit_for_spawn_error,
+    run_capture,
+    run_foreground,
+)
 
 # Terminal, SSH, D-Bus and XDG session variables are not pinned per session with `-e`; the new
 # session takes them from the tmux server's environment.
@@ -22,16 +28,14 @@ SKIP_PREFIXES: tuple[str, ...] = ("TMUX_", "TERM_", "SSH_", "DBUS_", "XDG_")
 
 
 def validate_pane_count(command_path: list[str], pane_count: str | None) -> int:
+    """Return *pane_count* as a positive integer (default 4), or exit with a usage error."""
     if pane_count is None:
         return 4
     if not pane_count.isdigit() or int(pane_count) < 1:
-        exit_with_usage_error(command_path, f"Invalid pane count: {pane_count}")
+        exit_with_usage_error(
+            command_path, f"error: invalid pane count '{pane_count}': expected a positive integer"
+        )
     return int(pane_count)
-
-
-def _exit_tmux_not_installed() -> NoReturn:
-    print("Error: tmux is not installed or not in PATH.", file=sys.stderr)
-    raise SystemExit(1)
 
 
 def _tmux_capture(
@@ -42,8 +46,8 @@ def _tmux_capture(
 ) -> tuple[int, str, str]:
     try:
         return run_capture(args, cwd=cwd, env=env)
-    except FileNotFoundError:
-        _exit_tmux_not_installed()
+    except OSError as error:
+        exit_for_spawn_error(args, error)
 
 
 def _tmux_foreground(
@@ -54,8 +58,33 @@ def _tmux_foreground(
 ) -> int:
     try:
         return run_foreground(args, cwd=cwd, env=env)
-    except FileNotFoundError:
-        _exit_tmux_not_installed()
+    except OSError as error:
+        exit_for_spawn_error(args, error)
+
+
+def _require_tmux(
+    args: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str] | None,
+) -> None:
+    """Run a tmux command in the foreground; exit, naming it, if it fails."""
+    status = _tmux_foreground(args, cwd=cwd, env=env)
+    if status != 0:
+        exit_for_command_failure(args, status, cwd=cwd)
+
+
+def _require_tmux_output(
+    args: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str] | None,
+) -> str:
+    """Run a tmux command and return its stripped stdout; exit, naming it, if it fails."""
+    returncode, stdout, stderr = _tmux_capture(args, cwd=cwd, env=env)
+    if returncode != 0:
+        exit_for_command_failure(args, returncode, cwd=cwd, stdout=stdout, stderr=stderr)
+    return stdout.strip()
 
 
 def _tmux_interactive(
@@ -74,8 +103,8 @@ def _tmux_interactive(
 
     try:
         return subprocess.run(args, cwd=cwd, env=env, check=False).returncode
-    except FileNotFoundError:
-        _exit_tmux_not_installed()
+    except OSError as error:
+        exit_for_spawn_error(args, error)
 
 
 def _filter_env(env: dict[str, str]) -> list[tuple[str, str]]:
@@ -200,7 +229,7 @@ def create_tmux_session(
                     cwd=current,
                 )
             return planned_session
-        returncode, stdout, stderr = _tmux_capture(
+        target_session = _require_tmux_output(
             [
                 "tmux",
                 "new-session",
@@ -216,35 +245,20 @@ def create_tmux_session(
             cwd=current,
             env=resolved_env,
         )
-        if returncode != 0:
-            if stdout:
-                sys.stdout.write(stdout)
-            if stderr:
-                sys.stderr.write(stderr)
-            raise SystemExit(returncode)
-
-        target_session = stdout.strip()
 
         def _display(format_string: str, *, target: str = target_session) -> str:
-            rc, out, err = _tmux_capture(
+            return _require_tmux_output(
                 ["tmux", "display-message", "-p", "-t", target, format_string],
                 cwd=current,
                 env=resolved_env,
             )
-            if rc != 0:
-                if out:
-                    sys.stdout.write(out)
-                if err:
-                    sys.stderr.write(err)
-                raise SystemExit(rc)
-            return out.strip()
 
         # Object IDs (and `^`/`{top-left}` elsewhere) keep targeting independent of the
         # user's base-index and pane-base-index.
         target_window = _display("#{window_id}")
         target_pane = _display("#{pane_id}", target=target_window)
         for _ in range(1, pane_total):
-            status = _tmux_foreground(
+            _require_tmux(
                 [
                     "tmux",
                     "split-window",
@@ -259,8 +273,6 @@ def create_tmux_session(
                 cwd=current,
                 env=resolved_env,
             )
-            if status != 0:
-                raise SystemExit(status)
 
         apply_layout(
             pane_count=pane_total,
@@ -270,13 +282,7 @@ def create_tmux_session(
             cwd=current,
             env=resolved_env,
         )
-        status = _tmux_foreground(
-            ["tmux", "select-pane", "-t", target_pane],
-            cwd=current,
-            env=resolved_env,
-        )
-        if status != 0:
-            raise SystemExit(status)
+        _require_tmux(["tmux", "select-pane", "-t", target_pane], cwd=current, env=resolved_env)
         if switch_to_session:
             raise SystemExit(
                 focus_tmux_session(
@@ -332,13 +338,11 @@ def queue_shell_command_in_session(
             cwd=current,
         )
         return
-    status = _tmux_foreground(
+    _require_tmux(
         ["tmux", "send-keys", "-t", target, shell_command, "C-m"],
         cwd=current,
         env=resolved_env,
     )
-    if status != 0:
-        raise SystemExit(status)
 
 
 def queue_command_in_session(
@@ -382,6 +386,14 @@ def session_exists(
         env=env,
     )
     return returncode == 0
+
+
+def session_running(session_name: str, *, env: dict[str, str], cwd: Path | None = None) -> bool:
+    """:func:`session_exists`, answering no when tmux is not installed."""
+
+    if shutil.which("tmux", path=env.get("PATH")) is None:
+        return False
+    return session_exists(session_name, env=env, cwd=cwd)
 
 
 def require_session_absent(
@@ -456,5 +468,11 @@ def close_tmux_session(
 
     status = kill_tmux_session(session_name=session_name, cwd=cwd, env=env)
     if status != 0:
+        # tmux has already said why.
+        print(
+            f"error: cannot close tmux session '{session_name}': "
+            f"tmux kill-session failed with exit status {status}",
+            file=sys.stderr,
+        )
         raise SystemExit(status)
     dry_run.print_result(f"Closed session {session_name}")

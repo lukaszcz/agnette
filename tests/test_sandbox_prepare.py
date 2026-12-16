@@ -490,7 +490,7 @@ class TestValidateLimitGrammar:
         ],
     )
     def test_accepts(self, value: str) -> None:
-        _validate_limit(value)  # must not raise
+        _validate_limit(value, resource="memory")  # must not raise
 
     @pytest.mark.parametrize(
         "value",
@@ -505,14 +505,15 @@ class TestValidateLimitGrammar:
         ],
     )
     def test_rejects(self, value: str) -> None:
-        with pytest.raises(SandboxSettingsError):
-            _validate_limit(value)
+        with pytest.raises(SandboxSettingsError) as excinfo:
+            _validate_limit(value, resource="swap")
+        assert "swap" in str(excinfo.value)
 
     def test_unlimited_is_case_insensitive_and_normalizes_to_infinity(self) -> None:
-        assert _validate_limit("UNLIMITED") == "infinity"
+        assert _validate_limit("UNLIMITED", resource="memory") == "infinity"
 
     def test_surrounding_whitespace_is_trimmed(self) -> None:
-        assert _validate_limit("  5G  ") == "5G"
+        assert _validate_limit("  5G  ", resource="memory") == "5G"
 
 
 # ---------------------------------------------------------------------------
@@ -602,7 +603,7 @@ class TestSettingsResolution:
         with patch("shutil.which", return_value="/usr/bin/tool"):
             with pytest.raises(SandboxSettingsError) as excinfo:
                 prepare(request, run_config=run_config)
-        assert excinfo.value.path == tmp_path / "missing.json"
+        assert "missing.json" in str(excinfo.value)
 
     def test_no_candidate_settings_raises(self, tmp_path: Path) -> None:
         request = _request(tmp_path=tmp_path, patch_proj_dir=False)
@@ -610,7 +611,7 @@ class TestSettingsResolution:
         with patch("shutil.which", return_value="/usr/bin/tool"):
             with pytest.raises(SandboxSettingsError) as excinfo:
                 prepare(request, run_config=run_config)
-        assert len(excinfo.value.candidates) > 0
+        assert "default.json" in str(excinfo.value)
 
     def test_multiple_candidates_merge_into_a_temp_file(self, tmp_path: Path) -> None:
         _write_two_candidates(
@@ -691,8 +692,27 @@ class TestLoadSettingsFailure:
         (home / ".agm" / "sandbox" / "default.json").write_text("{not valid json", encoding="utf-8")
 
         request = _request(tmp_path=tmp_path, profile=None, patch_proj_dir=False)
-        with pytest.raises(SandboxSettingsError):
+        with pytest.raises(SandboxSettingsError) as excinfo:
             SRT_BACKEND.resolve_settings(request)
+        assert "default.json" in str(excinfo.value)
+        assert "line 1" in str(excinfo.value)
+
+    def test_unreadable_settings_file_gives_the_os_reason_once(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        settings = home / ".agm" / "sandbox" / "default.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("{}", encoding="utf-8")
+        settings.chmod(0)
+
+        request = _request(tmp_path=tmp_path, profile=None, patch_proj_dir=False)
+        try:
+            with pytest.raises(SandboxSettingsError) as excinfo:
+                SRT_BACKEND.resolve_settings(request)
+        finally:
+            settings.chmod(0o644)
+        message = str(excinfo.value)
+        assert message.endswith("default.json: Permission denied")
+        assert "Errno" not in message
 
     def test_load_failure_during_patch_step_raises_sandbox_settings_error(
         self, home_with_default_settings: Path
@@ -1102,7 +1122,7 @@ class TestSrtBackendDirect:
         with pytest.raises(SandboxSettingsError) as excinfo:
             SRT_BACKEND.resolve_settings(request)
 
-        assert excinfo.value.path == config_cwd / "relative.json"
+        assert "relative.json" in str(excinfo.value)
 
     def test_no_profile_name_only_checks_default_json(self, tmp_path: Path) -> None:
         home = tmp_path / "home"

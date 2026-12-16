@@ -91,7 +91,7 @@ agm workspace close [-f|--force] [-D] [--keep-branch] [--keep-workspace] [--dry-
 ```
 
 Removes the worktree and workspace config of a branch workspace, safe-deletes its branch
-(`git branch -d`), and closes its tmux session.
+(`git branch -d`), and closes its tmux session if one is running.
 
 - `-f`, `--force`: force remove the worktree, even with untracked or uncommitted changes,
   and force delete the branch (`git branch -D`). Implies `-D`.

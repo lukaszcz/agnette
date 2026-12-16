@@ -11,6 +11,7 @@ from tomlkit.items import Table
 
 from agnette.config.general import load_run_config
 from agnette.core.toml import (
+    TomlFileError,
     _get_or_create_table,
     dumps_toml,
     load_toml_doc,
@@ -86,8 +87,51 @@ class TestLoadTomlFile:
     def test_raises_on_malformed_toml(self, tmp_path: Path) -> None:
         toml_file = tmp_path / "config.toml"
         toml_file.write_text("not = valid = toml = [", encoding="utf-8")
-        with pytest.raises(ParseError):
+        with pytest.raises(TomlFileError) as raised:
             load_toml_file(toml_file)
+        assert raised.value.path == toml_file
+        assert "line 1" in str(raised.value)
+
+    @pytest.mark.parametrize(
+        ("text", "detail"),
+        [
+            ("a = 1\na = 2\n", 'key "a" already exists at line 2, column 1'),
+            ("a = 1 2\n", "unexpected character: '2' at line 1, column 7"),
+        ],
+    )
+    def test_locates_a_syntax_error_by_one_based_line_and_column(
+        self, text: str, detail: str, tmp_path: Path
+    ) -> None:
+        """tomlkit counts columns from 0 and ends some sentences mid-message."""
+        toml_file = tmp_path / "config.toml"
+        toml_file.write_text(text, encoding="utf-8")
+        with pytest.raises(TomlFileError) as raised:
+            load_toml_file(toml_file)
+        assert str(raised.value).endswith(detail)
+
+    def test_reports_end_of_file_not_tomlkit_sentinel(self, tmp_path: Path) -> None:
+        toml_file = tmp_path / "config.toml"
+        toml_file.write_text("key = ", encoding="utf-8")
+        with pytest.raises(TomlFileError) as raised:
+            load_toml_file(toml_file)
+        assert "x00" not in str(raised.value)
+        assert "end of file" in str(raised.value)
+
+    def test_names_the_file_holding_invalid_utf8(self, tmp_path: Path) -> None:
+        toml_file = tmp_path / "config.toml"
+        toml_file.write_bytes(b"key = \xff\n")
+        with pytest.raises(TomlFileError) as raised:
+            load_toml_file(toml_file)
+        assert raised.value.path == toml_file
+        assert "UTF-8" in str(raised.value)
+
+    def test_names_the_file_holding_an_unrepresentable_number(self, tmp_path: Path) -> None:
+        toml_file = tmp_path / "config.toml"
+        toml_file.write_text("key = 1e9999999999999999999\n", encoding="utf-8")
+        with pytest.raises(TomlFileError) as raised:
+            load_toml_file(toml_file)
+        assert raised.value.path == toml_file
+        assert "unrepresentable number" in str(raised.value)
 
     def test_raises_on_missing_file(self, tmp_path: Path) -> None:
         toml_file = tmp_path / "nonexistent.toml"
@@ -213,13 +257,13 @@ class TestLoadTomlFileAndDocRejectEightDigitSurrogateEscape:
     def test_load_toml_file_rejects_it(self, tmp_path: Path) -> None:
         toml_file = tmp_path / "config.toml"
         toml_file.write_text('a = "' + "\\U0000" + 'D800"', encoding="utf-8")
-        with pytest.raises(ParseError):
+        with pytest.raises(TomlFileError):
             load_toml_file(toml_file)
 
     def test_load_toml_doc_rejects_it(self, tmp_path: Path) -> None:
         toml_file = tmp_path / "config.toml"
         toml_file.write_text('a = "' + "\\U0000" + 'D800"', encoding="utf-8")
-        with pytest.raises(ParseError):
+        with pytest.raises(TomlFileError):
             load_toml_doc(toml_file)
 
 
@@ -227,11 +271,12 @@ class TestHigherLevelConfigLoaderErrors:
     def test_load_run_config_propagates_malformed_toml(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """load_run_config propagates a tomlkit ParseError from a malformed config file."""
+        """load_run_config propagates the located parse error of a malformed config file."""
         home = tmp_path / "home"
         agm_dir = home / ".agm"
         agm_dir.mkdir(parents=True)
         (agm_dir / "config.toml").write_text("not = valid = toml = [", encoding="utf-8")
         monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: None)
-        with pytest.raises(ParseError):
+        with pytest.raises(TomlFileError) as raised:
             load_run_config(home=home, proj_dir=None, cwd=tmp_path)
+        assert raised.value.path == agm_dir / "config.toml"

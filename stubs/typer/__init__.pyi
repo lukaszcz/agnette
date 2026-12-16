@@ -51,7 +51,7 @@ class Typer:
         Callable[CommandParam, CommandReturn],
     ]: ...
     def add_typer(self, typer_instance: Typer, *, name: str) -> None: ...
-    def __call__(self) -> None: ...
+    def __call__(self, *, standalone_mode: bool = ...) -> object: ...
 
 
 def Option(
@@ -60,6 +60,7 @@ def Option(
     callback: Callable[[Context, object, OptionValue], object] | None = ...,
     expose_value: bool = ...,
     is_eager: bool = ...,
+    min: int | None = ...,
     metavar: str | None = ...,
     help: str | None = ...,
     autocompletion: Callable[..., object] | None = ...,

@@ -11,6 +11,7 @@ import agnette.vcs.git as git_helpers
 from agnette.config.home import agm_home_dir
 from agnette.core.dotenv import write_dotenv_values
 from agnette.core.env import load_config_dotenv_files, resolve_env, resolve_home
+from agnette.core.path import display_path
 from agnette.core.process import require_success
 from agnette.core.toml import TomlDict, load_toml_file, toml_dict
 from agnette.packages.layout import store_root_path
@@ -173,15 +174,20 @@ def is_project_dir(project_dir: Path) -> bool:
     return is_embedded_project(project_dir) or git_helpers.is_git_repo(project_dir / "repo")
 
 
-def require_project_dir(project_dir: Path) -> Path:
-    """Return *project_dir* or exit when it is not a valid AgM project."""
+def require_project_dir(project_dir: Path, *, named_by: str | None = None) -> Path:
+    """Return *project_dir* or exit when it is not a valid AgM project.
+
+    *named_by* says where the directory came from when the user did not type it.
+    """
 
     resolved = project_dir.resolve()
     if is_project_dir(resolved):
         return resolved
+    git_helpers.require_git()
+    subject = str(resolved) if named_by is None else f"{named_by} ({resolved})"
     print(
         (
-            f"error: {resolved} is not a valid AgM project directory "
+            f"error: {subject} is not a valid AgM project directory "
             "(expected embedded layout with a git repo and .agm/, or split layout with repo/)"
         ),
         file=sys.stderr,
@@ -190,12 +196,19 @@ def require_project_dir(project_dir: Path) -> Path:
 
 
 def require_current_project_dir(cwd: Path | None = None) -> Path:
-    """Resolve and validate the current AgM project directory."""
+    """Resolve and validate the current AgM project directory.
 
-    project_dir = discover_current_project_dir(cwd)
+    Unlike discovery, this rejects a ``$PROJ_DIR`` that is not a project.
+    """
+
+    current = _resolved_cwd(cwd)
+    project_dir = _valid_project_dir_from_cwd(current)
     if project_dir is not None:
         return project_dir.resolve()
-    return require_project_dir(current_workspace_or_project_root(cwd))
+    env_project_dir = _project_dir_from_env()
+    if env_project_dir is not None:
+        return require_project_dir(env_project_dir, named_by="$PROJ_DIR")
+    return require_project_dir(current_workspace_or_project_root(current))
 
 
 def current_workspace(
@@ -429,7 +442,8 @@ def exit_if_main_workspace_branch(project_dir: Path, branch: str, *, repo_branch
     print(
         (
             f"error: '{branch}' resolves to the main workspace at "
-            f"{project_repo_dir(project_dir)} and cannot be managed as a branch workspace"
+            f"{display_path(project_repo_dir(project_dir))} "
+            "and cannot be managed as a branch workspace"
         ),
         file=sys.stderr,
     )

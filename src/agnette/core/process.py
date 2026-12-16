@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from functools import partial
@@ -22,6 +22,7 @@ from typing import IO, NoReturn, TextIO
 
 from agnette.core import dry_run
 from agnette.core.cleanup import cleanup_on_failure
+from agnette.core.fs import os_error_reason, os_error_text
 from agnette.core.signals import held_signals, start_signal_free
 
 
@@ -31,11 +32,66 @@ def _write_stream(stream: TextIO, data: str) -> None:
         stream.flush()
 
 
-def exit_with_output(returncode: int, stdout: str = "", stderr: str = "") -> None:
-    """Forward captured output and exit with *returncode*."""
+def spawn_error_message(cmd: Sequence[str], error: OSError | ValueError) -> str:
+    """Say why *cmd* could not be started: an absent program, or the OS's own reason.
+
+    A ``ValueError`` is ``subprocess``'s rejection of a malformed argument.
+    """
+
+    program = cmd[0]
+    if not isinstance(error, OSError):
+        return f"cannot run {program}: {error}"
+    filename: object = error.filename
+    # ``os.exec*`` names no file; ``subprocess`` names the program or the failing path.
+    if filename is not None and filename != program:
+        # The failing path is not the program: typically the working directory.
+        return f"cannot run {program}: {os_error_text(error)}"
+    if isinstance(error, FileNotFoundError) and "/" not in program:
+        return f"{program} is not installed or not in PATH"
+    return f"cannot run {program}: {os_error_reason(error)}"
+
+
+def spawn_failure_status(error: OSError) -> int:
+    """The status a shell gives a command that *error* kept from starting: 127 or 126."""
+
+    return 127 if isinstance(error, FileNotFoundError) else 126
+
+
+def exit_for_spawn_error(cmd: Sequence[str], error: OSError) -> NoReturn:
+    """Report that *cmd* could not be started and exit with status 1."""
+
+    print(f"error: {spawn_error_message(cmd, error)}", file=sys.stderr)
+    raise SystemExit(1) from error
+
+
+def command_failure_message(cmd: list[str], returncode: int, *, cwd: Path | None = None) -> str:
+    """Name a failed command, its working directory, and how it ended."""
+
+    outcome = (
+        f"was terminated by signal {-returncode}"
+        if returncode < 0
+        else f"failed with exit status {returncode}"
+    )
+    return f"command {outcome}: {dry_run.format_command_with_cwd(cmd, cwd=cwd)}"
+
+
+def exit_for_command_failure(
+    cmd: list[str],
+    returncode: int,
+    *,
+    cwd: Path | None = None,
+    stdout: str = "",
+    stderr: str = "",
+) -> NoReturn:
+    """Forward captured output, name the failed *cmd*, and exit with *returncode*.
+
+    The command's own diagnostics come first; the closing line, kept on a line of its
+    own, says which command they belong to.
+    """
 
     _write_stream(sys.stdout, stdout)
-    _write_stream(sys.stderr, stderr)
+    _write_stream(sys.stderr, stderr if stderr.endswith("\n") or not stderr else f"{stderr}\n")
+    print(f"error: {command_failure_message(cmd, returncode, cwd=cwd)}", file=sys.stderr)
     raise SystemExit(returncode)
 
 
@@ -215,7 +271,9 @@ def _run_cleanup_command(
         # A failed stderr write must not mask the original interruption.
         with contextlib.suppress(OSError):
             _write_stream(
-                sys.stderr, f"Warning: could not confirm cleanup; command timed out: {cmd!r}\n"
+                sys.stderr,
+                "warning: could not confirm cleanup; command timed out: "
+                f"{dry_run.format_command(cmd)}\n",
             )
 
 
@@ -838,7 +896,7 @@ def _run_capture_result_impl(
                     stderr=CapturedOutput(data=b"", truncated=False),
                     elapsed=elapsed,
                     timed_out=False,
-                    spawn_error=str(exc),
+                    spawn_error=spawn_error_message(cmd, exc),
                 ),
                 exc,
             )
@@ -858,7 +916,7 @@ def _run_capture_result_impl(
                     stderr=CapturedOutput(data=b"", truncated=False),
                     elapsed=elapsed,
                     timed_out=False,
-                    spawn_error=str(exc),
+                    spawn_error=spawn_error_message(cmd, exc),
                 ),
                 exc,
             )
@@ -934,6 +992,34 @@ def run_capture_result(
     return result
 
 
+def capture_or_exit(
+    cmd: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[int, str, str]:
+    """:func:`run_capture` for a CLI command: a command that cannot start exits with an error."""
+
+    try:
+        return run_capture(cmd, cwd=cwd, env=env)
+    except OSError as error:
+        exit_for_spawn_error(cmd, error)
+
+
+def foreground_or_exit(
+    cmd: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> int:
+    """:func:`run_foreground` for a CLI command: a command that cannot start exits with an error."""
+
+    try:
+        return run_foreground(cmd, cwd=cwd, env=env)
+    except OSError as error:
+        exit_for_spawn_error(cmd, error)
+
+
 def run_foreground_unless_dry_run(
     cmd: list[str],
     *,
@@ -954,11 +1040,17 @@ def require_success(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> None:
-    """Run a command in the foreground and exit if it fails."""
+    """Run a command in the foreground; exit, naming it, if it fails or cannot start.
 
-    returncode = run_foreground_unless_dry_run(cmd, cwd=cwd, env=env)
+    In dry-run mode the command is printed instead.
+    """
+
+    if dry_run.enabled():
+        dry_run.print_command(cmd, cwd=cwd)
+        return
+    returncode = foreground_or_exit(cmd, cwd=cwd, env=env)
     if returncode != 0:
-        raise SystemExit(returncode)
+        exit_for_command_failure(cmd, returncode, cwd=cwd)
 
 
 def require_capture(
@@ -967,9 +1059,9 @@ def require_capture(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> str:
-    """Run a command, return stdout, and exit if it fails."""
+    """Run a command and return its stdout; exit, naming it, if it fails or cannot start."""
 
-    returncode, stdout, stderr = run_capture(cmd, cwd=cwd, env=env)
+    returncode, stdout, stderr = capture_or_exit(cmd, cwd=cwd, env=env)
     if returncode != 0:
-        exit_with_output(returncode, stdout, stderr)
+        exit_for_command_failure(cmd, returncode, cwd=cwd, stdout=stdout, stderr=stderr)
     return stdout
