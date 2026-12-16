@@ -2,7 +2,7 @@
   "diagnostic": {
     "line": 5,
     "message_contains": [
-      "requires 0 type argument"
+      "takes 0 type arguments"
     ]
   }
 }

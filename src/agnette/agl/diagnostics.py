@@ -25,6 +25,7 @@ from agnette.agl.syntax.spans import UNKNOWN_SOURCE as UNKNOWN_SOURCE
 from agnette.agl.syntax.spans import SourceSpan as SourceSpan
 from agnette.agl.warnings import StaticWarning
 from agnette.core.path import display_path
+from agnette.util.text import counted
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +231,11 @@ def static_root_message(
         f"{message} Inline source that declares a 'program def' is an ordinary "
         f"module: move {subject} into the program body."
     )
+
+
+def wrong_type_argument_count(subject: str, expected: int, given: int) -> str:
+    """The clause rejecting *given* type arguments to *subject*, which takes *expected*."""
+    return f"{subject} takes {counted(expected, 'type argument')}, got {given}"
 
 
 def sentence(fragment: str) -> str:

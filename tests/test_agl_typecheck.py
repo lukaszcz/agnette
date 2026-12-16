@@ -8548,7 +8548,7 @@ class TestBareConstructorTypeApply:
 
     def test_standalone_constructor_does_not_accept_enum_owner_type_args(self) -> None:
         err = reject_type("record Box[T]\n  value: T\nBox::[int, text]")
-        assert "requires 1 type argument" in str(err).lower()
+        assert "takes 1 type argument," in str(err).lower()
 
     def test_scoped_record_is_not_an_enum_member_owner_application(self) -> None:
         err = reject_type(
@@ -8558,7 +8558,7 @@ class TestBareConstructorTypeApply:
             "  value: T\n"
             "Envelope::Nested::[int, text]"
         )
-        assert "requires 1 type argument" in str(err).lower()
+        assert "takes 1 type argument," in str(err).lower()
 
     def test_qualified_payload_constructor_type_apply(self) -> None:
         r = resolve_and_check_repl_entry(self._OPT + "let f = Option[int]::some\nf")

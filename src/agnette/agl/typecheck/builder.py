@@ -116,6 +116,7 @@ from agnette.agl.typecheck.env import (
     TypeEnvironment,
 )
 from agnette.agl.zones import ParamZone
+from agnette.util.text import counted
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -480,8 +481,8 @@ class _TypeBuilder:
             }:
                 parents = ", ".join(sorted(f"'{parent.value}'" for parent in kind.supertraits))
                 raise AglTypeError(
-                    f"Builtin trait '{item.name}' must have {kind.arity} "
-                    f"type parameter(s) and extend {parents or 'no trait'}.",
+                    f"Builtin trait '{item.name}' must have "
+                    f"{counted(kind.arity, 'type parameter')} and extend {parents or 'no trait'}.",
                     span=item.span,
                 )
             return

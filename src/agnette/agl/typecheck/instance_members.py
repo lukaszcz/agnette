@@ -24,6 +24,7 @@ from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import TypeExpr
 from agnette.agl.typecheck.env import AglTypeError, FunctionSignature, ParamSpec, TypeEnvironment
 from agnette.agl.typecheck.function_inference import resolve_constraint_entries
+from agnette.util.text import counted
 
 __all__ = ["instance_member_signatures"]
 
@@ -61,9 +62,10 @@ def instance_member_signatures(
     ]
     if missing:
         raise AglTypeError(
-            f"'{instance.display_name}' does not define the member(s) "
-            f"{', '.join(map(repr, missing))} of '{qualified_decl_name(trait)}': "
-            "missing members have no default body.",
+            f"'{instance.display_name}' is missing "
+            f"{'the member' if len(missing) == 1 else 'the members'} "
+            f"{', '.join(f"'{name}'" for name in missing)} of '{qualified_decl_name(trait)}', "
+            f"which {'has' if len(missing) == 1 else 'have'} no default body.",
             span=block.span,
         )
     return tuple(signatures)
@@ -97,8 +99,8 @@ def _member_signature(
     where = f"member '{node.name}' of '{instance.display_name}'"
     if len(node.type_params) != len(own):
         raise AglTypeError(
-            f"The {where} must declare {len(own)} type parameter(s), as the trait member does, "
-            f"not {len(node.type_params)}.",
+            f"The {where} must declare {counted(len(own), 'type parameter')}, as the trait "
+            f"member does, not {len(node.type_params)}.",
             span=node.span,
         )
     substitution = {
@@ -119,8 +121,8 @@ def _member_signature(
         )
     if len(node.params) != len(scheme.params):
         raise AglTypeError(
-            f"The {where} takes {len(node.params)} parameter(s), but the trait member takes "
-            f"{len(scheme.params)}.",
+            f"The {where} takes {counted(len(node.params), 'parameter')}, but the trait member "
+            f"takes {len(scheme.params)}.",
             span=node.span,
         )
     params: list[ParamSpec] = []

@@ -31,7 +31,12 @@ if TYPE_CHECKING:
     from agnette.agl.typecheck.references import FieldDefaultKey, References
 
 from agnette.agl.diagnostics import AglTypeError as AglTypeError
-from agnette.agl.diagnostics import CycleAlias, Diagnostic, alias_cycle_error
+from agnette.agl.diagnostics import (
+    CycleAlias,
+    Diagnostic,
+    alias_cycle_error,
+    wrong_type_argument_count,
+)
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, require_reserved_nominal_id
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
@@ -97,6 +102,7 @@ from agnette.agl.syntax.nodes import Expr, Pattern, QualifierChain
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import AppliedT, NameT, TypeExpr, render_qualified_name
 from agnette.agl.zones import ParamZone
+from agnette.util.text import counted
 
 
 def _split_scoped_type_name(name: str) -> tuple[ScopePath, str]:
@@ -303,8 +309,9 @@ class UnappliedGenericTypeError(AglTypeError):
         type_table: TypeTable,
     ) -> None:
         super().__init__(
-            f"Generic type '{display_name}' requires {len(generic_def.type_params)} "
-            f"type argument(s); use '{display_name}[...]' to apply it.",
+            f"Generic type '{display_name}' takes "
+            f"{counted(len(generic_def.type_params), 'type argument')}; "
+            f"use '{display_name}[...]' to apply it.",
             span=span,
         )
         self.display_name = display_name
@@ -1449,8 +1456,8 @@ class TypeEnvironment:
         if selected.type_params:
             owner = qualifier.segments[-1].name
             raise AglTypeError(
-                f"Parameterized alias '{owner}' requires "
-                f"{len(selected.type_params)} type argument(s); "
+                f"Parameterized alias '{owner}' takes "
+                f"{counted(len(selected.type_params), 'type argument')}; "
                 f"use '{owner}[...]::{member}' to select its member.",
                 span=span,
             )
@@ -1652,8 +1659,7 @@ class TypeEnvironment:
         """
         if len(args) != len(gdef.type_params):
             raise AglTypeError(
-                f"Type '{name}' requires {len(gdef.type_params)} type argument(s), "
-                f"got {len(args)}.",
+                wrong_type_argument_count(f"Type '{name}'", len(gdef.type_params), len(args)) + ".",
                 span=span,
             )
         # No field/variant substitution: the result is a bare handle with the
@@ -1691,8 +1697,8 @@ class TypeEnvironment:
 
         if len(args) != len(alias_def.type_params):
             raise AglTypeError(
-                f"Alias '{name}' requires {len(alias_def.type_params)} type argument(s), "
-                f"got {len(args)}.",
+                wrong_type_argument_count(f"Alias '{name}'", len(alias_def.type_params), len(args))
+                + ".",
                 span=span,
             )
         return _subst(alias_def.template, dict(zip(alias_def.type_params, args)))
@@ -1884,8 +1890,8 @@ class TypeEnvironment:
         alias_def = self._program_alias_table.get(key)
         if alias_def is not None and alias_def.type_params:
             raise AglTypeError(
-                f"Parameterized alias '{exposed_name}' requires "
-                f"{len(alias_def.type_params)} type argument(s); "
+                f"Parameterized alias '{exposed_name}' takes "
+                f"{counted(len(alias_def.type_params), 'type argument')}; "
                 f"use '{exposed_name}[...]' to apply it.",
                 span=span,
             )
@@ -2117,8 +2123,8 @@ class TypeEnvironment:
         """Return *trait* applied to *args*, which must supply every parameter."""
         if len(args) != len(trait.type_params):
             raise AglTypeError(
-                f"Trait '{rendered}' takes {len(trait.type_params)} type argument(s), "
-                f"not {len(args)}.",
+                wrong_type_argument_count(f"Trait '{rendered}'", len(trait.type_params), len(args))
+                + ".",
                 span=span,
             )
         return trait.handle(args)
@@ -2224,7 +2230,7 @@ class TypeEnvironment:
         alias_params = self._alias_type_params.get(name, ())
         if len(args) != len(alias_params):
             raise AglTypeError(
-                f"Alias '{name}' requires {len(alias_params)} type argument(s), got {len(args)}.",
+                wrong_type_argument_count(f"Alias '{name}'", len(alias_params), len(args)) + ".",
                 span=span,
             )
         body_type = self.resolve_type_expr(
@@ -2392,7 +2398,8 @@ class TypeEnvironment:
         alias_params = self._alias_type_params.get(name, ())
         if name in self._alias_targets and len(alias_params) > 0:
             raise AglTypeError(
-                f"Parameterized alias '{spelling}' requires {len(alias_params)} type argument(s); "
+                f"Parameterized alias '{spelling}' takes "
+                f"{counted(len(alias_params), 'type argument')}; "
                 f"use '{spelling}[...]' to apply it.",
                 span=span,
             )

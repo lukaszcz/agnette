@@ -31,7 +31,7 @@ from typing import TypeAlias as TypingTypeAlias
 
 from agnette.agl.attributes import ProgramOptionSpec, is_param_declaration
 from agnette.agl.builtin_traits import BuiltinTrait
-from agnette.agl.diagnostics import AglError, dollar_spacing_hint
+from agnette.agl.diagnostics import AglError, dollar_spacing_hint, wrong_type_argument_count
 from agnette.agl.infix import Fixity
 from agnette.agl.modules.ids import (
     ENTRY_ID,
@@ -1803,7 +1803,7 @@ class TypeArgumentsError(AglScopeError):
         elif arity is None:
             reason = "it selects no generic type owning the next segment as an inline member"
         else:
-            reason = f"its type takes {arity} type argument(s), not {given}"
+            reason = wrong_type_argument_count("its type", arity, given)
         super().__init__(
             f"Type arguments cannot be applied to segment '{segment}': {reason}.", span=span
         )

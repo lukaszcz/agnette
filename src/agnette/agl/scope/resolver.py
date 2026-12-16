@@ -64,6 +64,7 @@ from agnette.agl.diagnostics import (
     static_root_message,
     type_name_not_a_value,
     unknown_type,
+    wrong_type_argument_count,
 )
 from agnette.agl.infix import (
     BUILTIN_FIXITIES,
@@ -1843,8 +1844,8 @@ class _Resolver(ModuleSources):
         args = spelling.args if isinstance(spelling, AppliedT) else ()
         if len(args) != owner.arity:
             raise AglScopeError(
-                f"Trait '{name}' takes {owner.arity} type argument(s), "
-                f"not {len(args)} (in {where}).",
+                f"{wrong_type_argument_count(f"Trait '{name}'", owner.arity, len(args))} "
+                f"(in {where}).",
                 span=spelling.span,
             )
         if constrains and not any(_mentions(arg, params) for arg in args):

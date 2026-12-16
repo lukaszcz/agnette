@@ -6,6 +6,7 @@ import click
 import pytest
 
 from agnette.util.text import (
+    counted,
     first_paragraph,
     format_description_column,
     keep_indented_paragraphs,
@@ -20,6 +21,11 @@ from agnette.util.text import (
 )
 def test_one_of_spells_alternatives(alternatives: list[str], spelled: str) -> None:
     assert one_of(alternatives) == spelled
+
+
+@pytest.mark.parametrize(("count", "spelled"), [(0, "0 items"), (1, "1 item"), (2, "2 items")])
+def test_counted_agrees_the_noun_with_its_count(count: int, spelled: str) -> None:
+    assert counted(count, "item") == spelled
 
 
 class TestNormalizeNewlines:

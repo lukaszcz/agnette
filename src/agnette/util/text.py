@@ -40,6 +40,11 @@ def normalize_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def counted(count: int, noun: str) -> str:
+    """Spell *count* of a regular English *noun*: ``1 argument``, ``2 arguments``."""
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
 def one_of(alternatives: Iterable[str]) -> str:
     """Spell the non-empty *alternatives* of an expectation: ``a``, ``a or b``, ``a, b or c``."""
     *rest, last = alternatives

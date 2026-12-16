@@ -13,7 +13,7 @@ from dataclasses import replace
 from typing import Literal, Protocol, TypeGuard, cast
 from weakref import proxy
 
-from agnette.agl.diagnostics import type_name_not_a_value
+from agnette.agl.diagnostics import type_name_not_a_value, wrong_type_argument_count
 from agnette.agl.scope.symbols import ConstructorRef
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.types import (
@@ -517,8 +517,10 @@ class ConstructorChecker:
                 span=span,
             )
         raise AglTypeError(
-            f"'{ctor_ref.owner_name}' requires {len(ctor_ref.type_params)} type argument(s), "
-            f"but {len(type_args)} were supplied.",
+            wrong_type_argument_count(
+                f"'{ctor_ref.owner_name}'", len(ctor_ref.type_params), len(type_args)
+            )
+            + ".",
             span=span,
         )
 

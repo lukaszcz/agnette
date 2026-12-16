@@ -60,6 +60,7 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.inference import ConstraintRole, InferenceEngine, InferenceError
 from agnette.util.graph import sccs
+from agnette.util.text import counted
 
 if TYPE_CHECKING:
     from agnette.agl.scope.symbols import (
@@ -876,7 +877,8 @@ def _check_receiver_slots(node: FuncDef, arity: int, requirer: str = "its receiv
     """
     if len(node.type_param_slots) < arity:
         raise AglTypeError(
-            f"Method '{node.name}' declares {len(node.type_param_slots)} type parameter(s), "
+            f"Method '{node.name}' declares "
+            f"{counted(len(node.type_param_slots), 'type parameter')}, "
             f"but {requirer} requires {arity}.",
             span=node.span,
         )
