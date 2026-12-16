@@ -215,11 +215,16 @@ def json_path(elements: Iterable[object]) -> str:
 def json_excerpt(instance: object) -> str:
     """Return the JSON-shaped *instance* as bounded one-line JSON text.
 
-    A non-finite decimal, which has no JSON text, is spelled as the number.
+    A non-finite decimal, or host data with no JSON form (a TOML date), is
+    spelled as itself.
     """
     if isinstance(instance, Decimal) and not instance.is_finite():
         return str(instance)
-    return bounded(dumps_exact(cast(JsonShaped, instance), indent=None), limit=_INSTANCE_LIMIT)
+    try:
+        text = dumps_exact(cast(JsonShaped, instance), indent=None)
+    except TypeError:
+        text = str(instance)
+    return bounded(text, limit=_INSTANCE_LIMIT)
 
 
 def _mismatch(expected: str, obj: object) -> ValueError:

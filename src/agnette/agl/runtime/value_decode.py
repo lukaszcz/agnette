@@ -92,11 +92,12 @@ class ValueDecodeError(ValueError):
 
     *offset*, when given, is the source offset the failure is anchored at;
     it is embedded in the message text rather than kept as a separate field,
-    since no caller needs the raw position.
+    since no caller needs the raw position. Offset 0 adds nothing: the
+    failure is the whole text's.
     """
 
     def __init__(self, message: str, offset: int | None = None) -> None:
-        text = message if offset is None else f"{message} (at offset {offset})"
+        text = f"{message} (at offset {offset})" if offset else message
         super().__init__(text)
 
 
@@ -117,6 +118,8 @@ def _node_kind(node: ValueNode) -> str:
             return "an array"
         case DictNode():
             return "a dict"
+        case CtorNode(qualifier=None, name=name, args=None):
+            return f"the unquoted word {name!r}"
         case CtorNode(name=name):
             return f"constructor {name!r}"
         case _ as unreachable:  # pragma: no cover
@@ -446,7 +449,8 @@ def host_text_to_json(
     *schema* (:func:`_fits_schema`), else AgL value syntax -- so JSON text that
     is not a wire value of the slot (``{}`` for an entries-form dict) still
     gets its value-syntax reading, at every depth of nested host strings. Text
-    that is not JSON and is no value either reports both reasons; JSON that
+    that is not JSON and is no value either reports why it is no value (the
+    JSON reason would mostly restate it); JSON that
     fits nowhere is returned as parsed, for the caller's own decode to reject
     with its precise message.
     """
@@ -457,23 +461,23 @@ def host_text_to_json(
         return _decode_agent_text(
             text, resolved, defs, agent_command_fallback=agent_command_fallback
         )
-    json_error: str | None
+    is_json: bool
     try:
         parsed = parse_json_strict(text)
-    except StrictJsonParseError as exc:
-        json_error = exc.message
+    except StrictJsonParseError:
+        is_json = False
     else:
-        json_error = None
+        is_json = True
         if _fits_schema(parsed, resolved, defs):
             return parsed
     try:
         return value_node_to_json(read_value(text), resolved, defs)
     except (ValueSyntaxError, ValueDecodeError) as exc:
-        if json_error is None:
+        if is_json:
             return parsed
         if isinstance(exc, ValueDecodeError):
             raise
-        raise ValueDecodeError(f"{exc.message}; as JSON: {json_error}", exc.start) from exc
+        raise ValueDecodeError(exc.message, exc.start) from exc
 
 
 def _shape_only_default(_nominal: NominalId, _index: int) -> Value:

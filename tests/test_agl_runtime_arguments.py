@@ -10,6 +10,8 @@ shares with the rest of the runtime.
 
 from __future__ import annotations
 
+import datetime
+import json
 from decimal import Decimal
 
 import pytest
@@ -224,6 +226,23 @@ class TestDecodeProgramArgument:
         failure = decode_program_argument(count, "not-json-int")
         assert isinstance(failure, Diagnostic)
         assert failure.line == 4
+
+    @pytest.mark.parametrize("raw", ["x", '"abc', "[1,"])
+    def test_a_malformed_value_names_the_text_without_parser_internals(self, raw: str) -> None:
+        count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
+        failure = decode_program_argument(count, raw)
+        assert isinstance(failure, Diagnostic)
+        message = failure.message
+        assert json.dumps(raw) in message
+        for internal in ("constructor", "offset", "JSON", "char "):
+            assert internal not in message
+
+    def test_a_native_value_with_no_json_form_is_a_diagnostic(self) -> None:
+        """A TOML date reaches decoding as a Python date; reporting it must not fail."""
+        count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
+        failure = decode_program_argument(count, datetime.date(1979, 5, 27))
+        assert isinstance(failure, Diagnostic)
+        assert "1979-05-27" in failure.message
 
     def test_an_inherited_value_decodes_the_same_way(self) -> None:
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True, line=4)

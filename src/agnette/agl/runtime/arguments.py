@@ -349,6 +349,15 @@ def bind_positional_arguments(
     }, ()
 
 
+def _unparsable(raw: object, target_label: str, reason: Exception) -> str:
+    """Word why host value *raw* does not decode as *target_label*, quoting *raw*."""
+    from agnette.agl.runtime.convert import json_excerpt
+
+    payload = raw.value if isinstance(raw, OptionSome) else raw
+    given = quoted_excerpt(payload) if isinstance(payload, str) else json_excerpt(payload)
+    return f"could not parse {given} as {target_label}: {reason}"
+
+
 def decode_program_argument(
     param: ProgramParameter,
     raw: object,
@@ -370,7 +379,7 @@ def decode_program_argument(
             invalid_value_message(
                 f"program argument '{param.name}'",
                 origin,
-                f"could not parse as {param.decoder.target_type_label}: {exc}",
+                _unparsable(raw, param.decoder.target_type_label, exc),
             ),
             param.span,
         )
@@ -455,7 +464,7 @@ def decode_host_param(
         message = invalid_value_message(
             f"parameter '{_host_param_name(key)}'",
             origin,
-            f"could not parse as {decoder.target_type_label}: {exc}",
+            _unparsable(raw, decoder.target_type_label, exc),
         )
         return diagnostic_from_span(message, cast("SourceSpan", executable.param_spans[key]))
 
