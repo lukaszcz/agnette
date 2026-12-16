@@ -85,13 +85,12 @@ class ModulePrefixNotFound(AglError):
 
 
 class ModuleReadError(AglError):
-    """A module file could not be read as UTF-8 text; ``reason`` says why, as a fragment."""
+    """A module file could not be read as UTF-8 text; *reason* says why, as a fragment."""
 
     def __init__(self, module_id: ModuleId, path: Path, reason: str) -> None:
         super().__init__(
             f"Cannot read module '{module_id.display()}' at {display_path(path)}: {reason}."
         )
-        self.reason = reason
 
 
 class MissingExternCompanion(AglError):
