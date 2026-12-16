@@ -384,21 +384,9 @@ class RegisteredProgramCommand(TyperCommand):
         command: "ProgramCommand | None" = None,
     ) -> NoReturn:
         """Report *message* with this command's help on stderr, and exit 1."""
-        from agnette.agm.cli_support.program_options import (
-            REGISTERED_RESERVED_FLAGS,
-            program_command_for,
-        )
-
         print(f"error: {message}", file=sys.stderr)
         print(file=sys.stderr)
-        print(
-            self._help(
-                program=program,
-                command=command or program_command_for(program, REGISTERED_RESERVED_FLAGS),
-            ),
-            end="",
-            file=sys.stderr,
-        )
+        print(self._help(program=program, command=command), end="", file=sys.stderr)
         raise SystemExit(1)
 
     def _help(self, *, program: "ProgramDeclInfo | None", command: "ProgramCommand | None") -> str:

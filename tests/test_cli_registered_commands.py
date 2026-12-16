@@ -812,7 +812,8 @@ def test_registered_command_program_option_error_renders_shared_usage_help(
         encoding="utf-8",
     )
     module.write_text(
-        "program def main(@arg-pos name: text) -> unit = print name\n", encoding="utf-8"
+        "program def main(@arg-pos name: text, count: int = 1) -> unit = print name\n",
+        encoding="utf-8",
     )
     write_record(package_root)
     write_activation_index(
@@ -838,6 +839,12 @@ def test_registered_command_program_option_error_renders_shared_usage_help(
     assert "agm tools greet" in err
     assert "<name>" in err
     assert "Greet someone" in err
+
+    # A bad value shows the very page a help request shows.
+    help_page = invoke(CliRunner(), ["tools", "greet", "--help"]).output
+    bad_value = invoke(CliRunner(), ["tools", "greet", "alice", "--count", "abc"])
+    assert bad_value.exit_code == 1
+    assert bad_value.output.endswith(f"\n\n{help_page}")
 
 
 def test_registered_command_help_flag_bundled_into_a_short_group_renders_help(

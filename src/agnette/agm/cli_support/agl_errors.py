@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING, NoReturn
 
-from agnette.agm.cli_support.program_options import CommandUsageError
+from agnette.agm.cli_support.program_options import CommandUsageError, ProgramCommand
 from agnette.config.claims import config_key_error_message
 from agnette.config.general import ConfigFileError, ConfigKeyError
 
@@ -54,17 +54,20 @@ def fail_with_diagnostics(
     *,
     source_name: str | None = None,
     program: "ProgramDeclInfo | None" = None,
+    command: "ProgramCommand | None" = None,
 ) -> NoReturn:
     """Report host parameter *diagnostics* and fail the command.
 
     Prints each diagnostic that is not among *usage_diagnostics*. When any usage
     diagnostic exists, raises one :class:`CommandUsageError` folding their messages with
-    ``; ``; otherwise exits 1.
+    ``; `` and carrying *program* and its *command*; otherwise exits 1.
     """
     from agnette.agl.diagnostics import configured_diagnostics, format_diagnostic
 
     for diag in configured_diagnostics(diagnostics, usage_diagnostics):
         print(format_diagnostic(diag, source_name=source_name), file=sys.stderr)
     if usage_diagnostics:
-        raise CommandUsageError("; ".join(diag.message for diag in usage_diagnostics), program)
+        raise CommandUsageError(
+            "; ".join(diag.message for diag in usage_diagnostics), program, command
+        )
     raise SystemExit(1)
