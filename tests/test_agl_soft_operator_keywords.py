@@ -94,6 +94,22 @@ def test_not_after_an_operand_is_a_name(source: str) -> None:
     assert ("NAME", "not") in _non_layout_tokens(source)
 
 
+@pytest.mark.parametrize(
+    "source", ["not x", "not(x)", "not[0]", "not - 1", "not.size", "not and x", "not |> f"]
+)
+def test_not_before_an_operand_start_is_the_operator_whatever_it_names(source: str) -> None:
+    """Both readings parse, so the neighbouring token decides for the operator."""
+    assert _non_layout_tokens(source)[0] == ("NOT", "not")
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["(not)(x)", "(not)[0]", "(not) - 1", "(not).size", "(not) and x", "(not) |> f", "f(step)"],
+)
+def test_parentheses_make_an_operator_word_a_name(source: str) -> None:
+    assert {("NAME", "not"), ("NAME", "step")} & set(_non_layout_tokens(source))
+
+
 def test_operator_words_after_a_loop_bound_open_the_body() -> None:
     """The `]` of a loop bound closes no operand, unlike an index's or a list's."""
     assert ("NOT", "not") in _non_layout_tokens("do[3] not ready until done")
