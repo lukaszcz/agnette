@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from enum import Enum
 from typing import TYPE_CHECKING, cast
 
 import json_repair
@@ -42,13 +43,20 @@ if TYPE_CHECKING:
     from jsonschema import ValidationError as JsonschemaValidationError
 
 
+class OutputSource(Enum):
+    """What produced the raw text a contract parses, as a failure message names it."""
+
+    AGENT = "agent response"
+    COMMAND = "command output"
+
+
 # ---------------------------------------------------------------------------
 # ParseResult — outcome of parse_contract_output()
 # ---------------------------------------------------------------------------
 
 
 class ParseResult:
-    """The result of parsing a raw agent-response string through a codec.
+    """The result of parsing a raw agent or command output string through a codec.
 
     ``ok``              — True iff parsing and validation succeeded.
     ``value``           — The typed Value on success; ``None`` on failure.
@@ -546,6 +554,7 @@ def _parse_json_core(
     defs: Mapping[str, DecodeSchema] = _EMPTY_DEFS,
     *,
     strict: bool,
+    source: OutputSource,
     default_resolver: DefaultResolver | None = None,
 ) -> ParseResult:
     """JSON parse core of ``parse_contract_output``.
@@ -557,7 +566,7 @@ def _parse_json_core(
     omitted defaulted field (see ``runtime.convert.decode_value``).
 
     A lenient plain-enum target whose recovered JSON is not a member falls back
-    to the one member the response names anywhere in its text.
+    to the one member *raw* names anywhere in its text.
     """
     if strict:
         try:
@@ -568,7 +577,7 @@ def _parse_json_core(
             raw.strip(), parsed_obj, schema_dict, decode_schema, defs, default_resolver
         )
 
-    result = _parse_recovered_json(raw, schema_dict, decode_schema, defs, default_resolver)
+    result = _parse_recovered_json(raw, schema_dict, decode_schema, defs, default_resolver, source)
     member_tags = _plain_enum_tags(decode_schema, defs)
     if result.ok or not member_tags:
         return result
@@ -577,7 +586,7 @@ def _parse_json_core(
         return result
     if len(named) >= 2:
         return ParseResult.failure(
-            "Ambiguous agent response: more than one enum member is named, but "
+            f"Ambiguous {source.value}: more than one enum member is named, but "
             "exactly one is required."
         )
     (tag,) = named
@@ -592,17 +601,18 @@ def _parse_recovered_json(
     decode_schema: DecodeSchema,
     defs: Mapping[str, DecodeSchema],
     default_resolver: DefaultResolver | None,
+    source: OutputSource,
 ) -> ParseResult:
-    """Leniently recover one JSON value from *raw*, then validate and decode it."""
+    """Leniently recover one JSON value from *raw*, the output of *source*, and decode it."""
     json_text = _extract_json_text(raw)
     if json_text is _AMBIGUOUS_MULTI_VALUE:
         return ParseResult.failure(
-            "Ambiguous agent response: multiple JSON values were found, but "
+            f"Ambiguous {source.value}: multiple JSON values were found, but "
             "exactly one is required."
         )
     if json_text is None or not isinstance(json_text, str):
         return ParseResult.failure(
-            f"Could not extract a JSON value from the agent response: {raw!r}"
+            f"Could not extract a JSON value from the {source.value}: {raw!r}"
         )
     try:
         parsed_obj = parse_json_strict(json_text)
@@ -645,9 +655,10 @@ def parse_contract_output(
     contract: "TextContractRequest | JsonContractRequest",
     *,
     effective_strict: bool,
+    source: OutputSource,
     default_resolver: DefaultResolver | None = None,
 ) -> ParseResult:
-    """Parse a raw agent/exec response per a built-in-codec ``ContractRequest``.
+    """Parse *raw*, the output of *source*, per a built-in-codec ``ContractRequest``.
 
     Handles the ``text`` passthrough and the ``json`` parse path; a
     ``JsonContractRequest`` always carries its ``json_schema``/``decode``.
@@ -663,5 +674,6 @@ def parse_contract_output(
         contract.decode,
         dict(contract.defs),
         strict=effective_strict,
+        source=source,
         default_resolver=default_resolver,
     )

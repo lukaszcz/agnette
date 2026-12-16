@@ -615,6 +615,26 @@ def test_t12_retry_then_nonzero_exit() -> None:
     assert exc.type_name == "ExecError"
 
 
+@pytest.mark.parametrize(
+    ("declarations", "target", "stdout"),
+    [
+        ("", "int", "no json here at all!@#$%"),
+        ("", "int", "1 2"),
+        ("enum Color\n  | Red\n  | Blue\n", "Color", "Red or Blue"),
+    ],
+)
+def test_unparseable_exec_output_is_not_described_as_an_agent_response(
+    declarations: str, target: str, stdout: str
+) -> None:
+    source = f'{declarations}let value: {target} = exec("cmd")\nvalue'
+
+    ir_exc = evaluate_ir_raises_with_shell(source, {"cmd": _ok(stdout)})
+
+    assert ir_exc.type_name == "ExecError"
+    assert "agent" not in str(ir_exc.fields["message"]).lower()
+    assert "agent" not in str(ir_exc.fields["stderr"]).lower()
+
+
 @pytest.mark.parametrize("timeout_text", ["bad", "0", "0s", "0.0", "9" * 11, "9" * 400])
 def test_t14_invalid_exec_timeout_raises_type_error_before_shell_execution(
     timeout_text: str,

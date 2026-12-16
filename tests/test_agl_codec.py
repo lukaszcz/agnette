@@ -56,6 +56,7 @@ from agnette.agl.ir.reserved_nominals import (
 from agnette.agl.modules.ids import ENTRY_ID, RESERVED_ID, ModuleId
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.runtime.codec import (
+    OutputSource,
     ParseResult,
     extract_json_text,
     parse_contract_output,
@@ -236,7 +237,9 @@ def _parse_typed(
         format_instructions="",
         defs=decode_plan.defs,
     )
-    return parse_contract_output(raw, contract, effective_strict=strict_json)
+    return parse_contract_output(
+        raw, contract, effective_strict=strict_json, source=OutputSource.AGENT
+    )
 
 
 def _variant_schema_for_case(schema: dict[str, object], case: str) -> dict[str, object]:
@@ -3535,6 +3538,7 @@ class TestTextParse:
             "raw output",
             TextContractRequest(target_type_label="text", structured_exec=False),
             effective_strict=False,
+            source=OutputSource.COMMAND,
         )
         assert result.ok
         assert result.value == TextValue("raw output")

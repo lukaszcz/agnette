@@ -51,7 +51,7 @@ from agnette.agl.runtime.agents import (
     decode_agent_value,
 )
 from agnette.agl.runtime.agents import agent_value as encode_agent_value
-from agnette.agl.runtime.codec import ParseResult
+from agnette.agl.runtime.codec import OutputSource, ParseResult
 from agnette.agl.runtime.engine_config import restamp_engine_setting
 from agnette.agl.runtime.externs import ActiveCall, ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
@@ -159,6 +159,7 @@ class EffectCtx(Protocol):
         contract: TextContractRequest | JsonContractRequest,
         *,
         effective_strict: bool,
+        source: OutputSource,
     ) -> ParseResult: ...
 
 
@@ -1003,7 +1004,9 @@ class EffectHandlers:
                 request.output_callback("final", raw)
             if isinstance(contract, UnitContractRequest):
                 return UNIT_VALUE
-            result = self._ctx._parse_host_output(raw, contract, effective_strict=effective_strict)
+            result = self._ctx._parse_host_output(
+                raw, contract, effective_strict=effective_strict, source=OutputSource.AGENT
+            )
             self._ctx._trace.parse_result(
                 ok=result.ok,
                 raw=raw,
@@ -1426,7 +1429,10 @@ class EffectHandlers:
                 last_raw = self._decode_exec_stdout(cmd, rc2 if rc2 is not None else 0, stdout2)
 
             result = self._ctx._parse_host_output(
-                last_raw or "", contract, effective_strict=effective_strict
+                last_raw or "",
+                contract,
+                effective_strict=effective_strict,
+                source=OutputSource.COMMAND,
             )
             self._ctx._trace.parse_result(
                 ok=result.ok,

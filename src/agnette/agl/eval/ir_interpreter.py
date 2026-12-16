@@ -144,7 +144,7 @@ from agnette.agl.ir.program import (
 from agnette.agl.ir.static_keys import FunctionParamKey, StaticBindingKey
 from agnette.agl.modules.ids import STD_CONFIG_ID, STD_ENV_ID, ModuleId
 from agnette.agl.runtime.agents import AgentFn
-from agnette.agl.runtime.codec import ParseResult, parse_contract_output
+from agnette.agl.runtime.codec import OutputSource, ParseResult, parse_contract_output
 from agnette.agl.runtime.convert import DefaultResolver
 from agnette.agl.runtime.descriptors import DescriptorComposer, NoWireFormError
 from agnette.agl.runtime.engine_config import (
@@ -623,12 +623,14 @@ class IrInterpreter:
         contract: TextContractRequest | JsonContractRequest,
         *,
         effective_strict: bool,
+        source: OutputSource,
     ) -> ParseResult:
-        """Parse *raw* per the non-unit contract request *contract*."""
+        """Parse *raw*, the output of *source*, per the non-unit contract request *contract*."""
         return parse_contract_output(
             raw,
             contract,
             effective_strict=effective_strict,
+            source=source,
             default_resolver=self.default_for_field,
         )
 
