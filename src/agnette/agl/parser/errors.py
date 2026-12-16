@@ -392,6 +392,28 @@ def _expected_clause(accepted: frozenset[str]) -> str:
     return f"; expected {one_of(alternatives)}" if len(alternatives) <= _MAX_ALTERNATIVES else ""
 
 
+def _accepted_instead(exc: UnexpectedToken, tokens: Sequence[Token]) -> frozenset[str]:
+    """The terminals the parser would have taken in place of the unexpected token.
+
+    The parser rejects a token only after making every reduction it allows, which
+    can rule out continuations (an operator after an operand) that were valid
+    before them. So the token stream is replayed up to the unexpected token from
+    a copy reset to its bottom, start state.
+    """
+    replay = exc.interactive_parser.copy(deepcopy_values=False)
+    state = replay.parser_state
+    del state.state_stack[1:]
+    state.value_stack.clear()
+    end = (
+        len(tokens)
+        if exc.token.type == _END_OF_INPUT
+        else next(index for index, tok in enumerate(tokens) if tok is exc.token)
+    )
+    for tok in tokens[:end]:
+        replay.feed_token(tok)
+    return frozenset(replay.accepts())
+
+
 def _last_token(exc: UnexpectedToken, token_type: str) -> Token | None:
     """The token the parser shifted last, if it is a *token_type* not yet reduced."""
     top = exc.interactive_parser.parser_state.value_stack[-1]
@@ -580,7 +602,7 @@ def _unexpected_token_error(
     # What the parser would take here instead.  Unlike ``exc.expected``, which
     # lists the state's lookaheads, this leaves out every token that would only
     # fail a few reductions later.
-    accepted = frozenset(exc.interactive_parser.accepts())
+    accepted = _accepted_instead(exc, tokens)
     operand_position = _OPERAND_PROBE <= accepted and EQ_EQ not in accepted
     # An open compound form where an operand may begin: an inline `=>`/`catch`
     # body (which a suite may replace), an `until` condition, an infix operand.

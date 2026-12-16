@@ -4276,6 +4276,9 @@ class TestLarkErrorMapping:
             pytest.param("@param\nx: int = 1\n", ("a declaration",), id="declaration"),
             pytest.param("let (a, b) = pair\n", ("a name",), id="binder_name"),
             pytest.param("f(1,", ("')'",), id="end_of_input"),
+            # The parser reduces `(x)` on seeing `=>` before rejecting it; an
+            # operator was still a valid continuation of the operand.
+            pytest.param("let f = (x) => x\n", ("an operator",), id="after_an_operand"),
         ],
     )
     def test_unexpected_token_lists_what_would_be_accepted(
