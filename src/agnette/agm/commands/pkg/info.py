@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import sys
 import textwrap
 
 from agnette.agm.cli_support.args import PkgInfoArgs
 from agnette.agm.cli_support.pkg_store import (
+    fail,
     pkg_selections,
     replaced_entries,
     replaced_version,
@@ -37,7 +37,9 @@ def run(args: PkgInfoArgs) -> None:
     try:
         layers, selections = pkg_selections(current_config_context())
         if args.name not in selections:
-            raise PackageActivationError(f"package {args.name!r} is not installed")
+            raise PackageActivationError(
+                f"package {args.name!r} is not active; `agm pkg list` shows the installed packages"
+            )
         store, active = selections[args.name]
         package = resolve_active_package(store, args.name, active)
         manifest = package.manifest
@@ -53,8 +55,7 @@ def run(args: PkgInfoArgs) -> None:
             if name == args.name
         ]
     except (ManifestError, PackageActivationError) as exc:
-        print(f"pkg info: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+        fail(exc)
     print(f"{manifest.name} {manifest.version}")
     if layers.project is not None or replaced:
         print(f"store: {store.scope.value}{_shadow_note(replaced)}")

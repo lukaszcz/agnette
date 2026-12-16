@@ -6,7 +6,9 @@ import sys
 from pathlib import Path
 
 from agnette.agm.cli_support.args import PkgCheckArgs
+from agnette.agm.cli_support.pkg_store import fail
 from agnette.config.context import current_config_context
+from agnette.packages.activation import PackageActivationError
 from agnette.packages.dependencies import DependencyError, validate_dependencies
 from agnette.packages.discipline import (
     DisciplineError,
@@ -32,13 +34,16 @@ def run(args: PkgCheckArgs) -> None:
         layers = context_layers(home=context.home, proj_dir=context.proj_dir)
         dependencies = validate_dependencies(layers, package)
         validate_package(package, dependency_packages=dependencies)
-    except (DependencyError, DisciplineError, ManifestError) as exc:
-        print(f"pkg check: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
-    unsatisfied = unsatisfied_python_dependencies(
-        package.manifest.python_dependencies, overlay_for(package)
-    )
+        unsatisfied = unsatisfied_python_dependencies(
+            package.manifest.python_dependencies, overlay_for(package)
+        )
+    except (DependencyError, DisciplineError, ManifestError, PackageActivationError) as exc:
+        fail(exc)
     for spec, status in unsatisfied:
-        print(f"pkg check: python requirement {spec}: {status.describe()}", file=sys.stderr)
+        print(
+            f"error: python requirement {spec} of package {package.manifest.name!r}: "
+            f"{status.describe()}",
+            file=sys.stderr,
+        )
     if unsatisfied:
         raise SystemExit(1)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
+from typing import NoReturn
 
 import semver
 
@@ -16,9 +17,20 @@ from agnette.packages.activation import (
     effective_selections,
     load_activation_index,
 )
-from agnette.packages.errors import PackageInstallError
+from agnette.packages.errors import PackageInstallError, error_detail
 from agnette.packages.manifest import ManifestError
 from agnette.packages.store import PackageStore, StoreLayers, context_layers
+
+
+def fail(exc: BaseException, *, doing: str | None = None) -> NoReturn:
+    """Report *exc* as a ``pkg`` command's error and exit with status 1.
+
+    *doing* states the failed operation when *exc* does not, as for a bare ``OSError``.
+    """
+
+    detail = error_detail(exc)
+    print(f"error: {detail}" if doing is None else f"error: {doing}: {detail}", file=sys.stderr)
+    raise SystemExit(1) from exc
 
 
 def pkg_target(context: ConfigContext, *, project: bool) -> StoreLayers:
@@ -34,7 +46,9 @@ def pkg_target(context: ConfigContext, *, project: bool) -> StoreLayers:
     if layers.project is None:
         if context.proj_dir is not None:
             raise PackageInstallError("this project's store is the global store; omit --project")
-        raise PackageInstallError("--project requires a current project")
+        raise PackageInstallError(
+            "--project requires a current project; run inside an AgM project or omit --project"
+        )
     return layers
 
 
@@ -108,6 +122,7 @@ def warn_if_project_selection_broken(context: ConfigContext, *, project: bool) -
         effective_command_index(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
     except (OSError, ValueError) as exc:
         print(
-            f"warning: the selection of the current project is no longer valid: {exc}",
+            "warning: the package selection of the current project is no longer valid: "
+            f"{error_detail(exc)}",
             file=sys.stderr,
         )

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 from agnette.agm.cli_support.args import PkgInstallArgs
-from agnette.agm.cli_support.pkg_store import pkg_target, warn_if_project_selection_broken
+from agnette.agm.cli_support.pkg_store import (
+    fail,
+    pkg_target,
+    warn_if_project_selection_broken,
+)
 from agnette.config.context import current_config_context
 from agnette.core import dry_run
 from agnette.packages.install import (
@@ -40,8 +43,7 @@ def run(args: PkgInstallArgs) -> None:
     # A user-supplied source path can fail at the operating-system boundary
     # before any package rule applies; report it like every other bad source.
     except (OSError, PackageInstallError) as exc:
-        print(f"pkg install: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+        fail(exc)
     warn_if_project_selection_broken(context, project=args.project)
     manifest = plan.package.manifest
     identity = f"{manifest.name} {manifest.version}"

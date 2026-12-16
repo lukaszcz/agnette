@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Mapping
 
 from agnette.agm.cli_support.args import PkgListArgs
 from agnette.agm.cli_support.pkg_store import (
+    fail,
     pkg_selections,
     replaced_entries,
     replaced_version,
@@ -46,8 +46,7 @@ def run(args: PkgListArgs) -> None:
             for line in _store_lines(store, chosen, labelled=layers.project is not None)
         ]
     except (ManifestError, PackageActivationError, PackageInstallError) as exc:
-        print(f"pkg list: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+        fail(exc)
     for line in lines:
         print(line)
 
