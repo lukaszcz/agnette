@@ -28,11 +28,13 @@ Key rules
 - Operator continuation: a line break is suppressed outright when it would
   separate an operator from its operand — when the line ends with an operator
   still awaiting one (its indentation is then unmeasured, as inside brackets),
-  or when a *more indented* line opens with one.  A trailing ``:=`` is the one
-  operator that also opens an indented suite, so a more indented line after it
-  opens the assignment's block rather than continuing the line.  The indentation
-  requirement on the second form is what keeps a block's own item — ``-x``,
-  ``not ready``, ``.map(f)`` — a statement of its own.  Operator position is decided by
+  or when a *more indented* line opens with one whose left operand the line
+  before closed.  A trailing ``:=`` is the one operator that also opens an
+  indented suite, so a more indented line after it opens the assignment's block
+  rather than continuing the line.  The indentation requirement on the second
+  form is what keeps a block's own item — ``-x``, ``.map(f)`` — a statement of
+  its own; a prefix word (``not ready``) takes no left operand, so it opens an
+  item at any indentation.  Operator position is decided by
   :func:`agnette.agl.lexer.operators.stands_as_operator`, the predicate soft-keyword
   promotion later reads, so the two passes cannot disagree.
 - At EOF: unwind remaining indent levels with ``_DEDENT`` s.
@@ -71,7 +73,7 @@ from agnette.agl.keywords import (
     KW_USE,
 )
 from agnette.agl.lexer.errors import LexError
-from agnette.agl.lexer.operators import opens_suite, stands_as_operator
+from agnette.agl.lexer.operators import continues_operand, opens_suite, stands_as_operator
 from agnette.agl.lexer.positions import token_span
 from agnette.agl.lexer.tokens import (
     ARROW,
@@ -375,13 +377,14 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
 
         if indent_width > current_level:
             # Leading-operator rule: a more indented line opening with an
-            # operator continues the line before it instead of opening a block.
-            # Requiring the indentation is what keeps a block's own item — `-x`,
-            # `not ready`, `.map(f)` — a statement of its own.
+            # operator on the operand the line before closed continues that
+            # line instead of opening a block.  Requiring the indentation is
+            # what keeps a block's own item — `-x`, `.map(f)` — a statement of
+            # its own.
             if (
                 not in_header
                 and sig is not None
-                and stands_as_operator(
+                and continues_operand(
                     sig,
                     last_real.type if last_real is not None else None,
                     after_sig.type if after_sig is not None else None,

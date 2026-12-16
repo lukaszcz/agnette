@@ -1,0 +1,37 @@
+# `not` is an operator only where it has an operand to negate: a binding, a
+# field, a parameter and a variant named `not` are ordinary names elsewhere.
+
+enum Gate
+  | not
+  | open
+
+record Check
+  not: bool
+
+def invert(not: bool) -> bool =
+  not not
+
+def same(flag: bool) -> bool =
+  not invert(flag)
+    and flag
+
+def describe(gate: Gate) -> text =
+  case gate of
+    | not => "not"
+    | open => "open"
+
+program def main(flag: bool) -> unit =
+  let not = not flag
+  print not
+  print [not, not not]
+  print invert(not)
+  print (same not)
+  print Check(not = not).not
+  print {"k": not}
+  print "%{not}"
+  print (if not => "negated" else => "plain")
+  print (not == flag)
+  print (describe Gate::not)
+  for not in [flag] do
+    print not
+  done

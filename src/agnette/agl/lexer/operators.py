@@ -50,6 +50,7 @@ from agnette.agl.lexer.tokens import (
     TEMPLATE_END,
     TEMPLATE_START,
     THIN_ARROW,
+    VERBATIM_START,
 )
 
 _GRAMMAR_TOKEN_UNMAP = {
@@ -104,6 +105,10 @@ INFIX_OPERAND_START_TYPES = frozenset(
 )
 SLASH_LEFT_OPERAND_TYPES = EXPRESSION_END_TYPES | {MODQUAL}
 
+# Token types that can begin the operand of a prefix operator word.  A soft
+# operator word still counts: it is a plain NAME until its own promotion.
+PREFIX_OPERAND_START_TYPES = INFIX_OPERAND_START_TYPES | {DOT, VERBATIM_START}
+
 # Token types that close an operand, and so put the next token in operator
 # position.  An operator name does not close one (it expects an operand of its
 # own), and neither do `break`/`continue`, which end a statement rather than a
@@ -115,11 +120,11 @@ OPERAND_END_TYPES = EXPRESSION_END_TYPES - {OP_NAME, "break", "continue"}
 # starts with either.
 NAME_MARKER_TYPES = frozenset({EQ, COLON})
 
-# Positions where only a name can stand, whatever an operand could otherwise
-# do there.  Infix words are excluded from these anyway (none closes an
-# operand); the prefix word `not` needs them spelled out.
+# Positions where only a name can stand, whatever follows.  Infix words are
+# excluded from these anyway (none closes an operand); the prefix word `not`
+# needs them spelled out.
 NAME_ONLY_PREV_TYPES = frozenset(
-    {DOT, DCOLON, "def", "record", "enum", "exception", "type", "trait", "instance", "as"}
+    {DOT, DCOLON, "def", "record", "enum", "exception", "type", "trait", "instance", "for", "as"}
 )
 
 # Symbolic tokens that are operators wherever an operand can follow them.  `=`
@@ -164,23 +169,26 @@ def opens_suite(token: Token) -> bool:
 def promotes_as_operator(word: str, prev_type: str | None, next_type: str | None) -> bool:
     """Whether an operator word stands in operator position rather than naming a member.
 
-    An infix word is an operator exactly when it follows an operand; the prefix
-    word ``not`` exactly when it precedes one.  Either way a following ``=`` or
-    ``:`` marks a name, and a preceding ``.``, ``::`` or declaration keyword
-    means only a name can stand there.
+    An infix word is an operator exactly when it follows an operand.  The
+    prefix word ``not`` is one where an operand may begin -- not directly after
+    another, where only an application argument can stand -- unless the next
+    token cannot begin its operand; at the end of the input it still awaits
+    one.  Either way a following ``=`` or ``:`` marks a name, and a preceding
+    ``.``, ``::``, declaration keyword, ``for`` or ``as`` means only a name can
+    stand there.
 
     The neighbours are compared in scanner form: this runs after the parser path
     has remapped reserved keywords to their grammar spellings, and the token
     inventories above are canonical scanner types.
     """
     prev = scanner_token_type(prev_type) if prev_type is not None else None
-    if next_type is not None and scanner_token_type(next_type) in NAME_MARKER_TYPES:
+    following = scanner_token_type(next_type) if next_type is not None else None
+    if following in NAME_MARKER_TYPES or prev in NAME_ONLY_PREV_TYPES:
         return False
-    if prev in NAME_ONLY_PREV_TYPES:
-        return False
+    after_operand = prev in OPERAND_END_TYPES
     if word in PREFIX_SOFT_KEYWORDS:
-        return prev not in OPERAND_END_TYPES
-    return prev in OPERAND_END_TYPES
+        return not after_operand and (following is None or following in PREFIX_OPERAND_START_TYPES)
+    return after_operand
 
 
 def stands_as_operator(token: Token, prev_type: str | None, next_type: str | None) -> bool:
@@ -193,8 +201,20 @@ def stands_as_operator(token: Token, prev_type: str | None, next_type: str | Non
     """
     kind = scanner_token_type(token.type)
     if kind in SYMBOLIC_OPERATOR_TYPES:
-        prev = scanner_token_type(prev_type) if prev_type is not None else None
-        return prev in OPERAND_END_TYPES
+        return _closes_operand(prev_type)
     if kind == NAME and str(token) in OPERATOR_SOFT_KEYWORDS:
         return promotes_as_operator(str(token), prev_type, next_type)
     return False
+
+
+def continues_operand(token: Token, prev_type: str | None, next_type: str | None) -> bool:
+    """Whether *token* stands as an operator on the operand *prev_type* closes.
+
+    A prefix word takes no left operand, so it never does: opening a line, it
+    begins an item rather than continuing the line before.
+    """
+    return _closes_operand(prev_type) and stands_as_operator(token, prev_type, next_type)
+
+
+def _closes_operand(token_type: str | None) -> bool:
+    return token_type is not None and scanner_token_type(token_type) in OPERAND_END_TYPES

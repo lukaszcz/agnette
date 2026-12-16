@@ -922,6 +922,8 @@ ask::[int] "How many?"     # ask::[int]("How many?")
   `(print x) + 1`.
 - Juxtaposition never chains: `print f x` does not parse
   ([Operator precedence](lexical-structure.md#operator-precedence)).
+- The argument is never a prefix operation: `print(-x)` and
+  `print(not ready)` keep their parentheses.
 - A symbolic operator name after a callee is an infix operator, so an operator
   value passed as an argument needs the call's parentheses: `f(>>)`.
 

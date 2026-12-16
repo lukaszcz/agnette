@@ -8,10 +8,10 @@ everywhere else.
 
 The operator words are soft. An operator's spelling only has to be unambiguous
 where an operand could stand instead: `INFIX_SOFT_KEYWORDS` are operators when
-they follow an operand, `PREFIX_SOFT_KEYWORDS` when they precede one. After a
-`.` or `::`, or before the `=` of a named argument or the `:` of a field
-declaration, they are ordinary names, so `Option::or` and `flag.not()` name
-members the way any other spelling does.
+they follow an operand, `PREFIX_SOFT_KEYWORDS` when they precede one without
+following another. After a `.` or `::`, or before the `=` of a named argument
+or the `:` of a field declaration, they are ordinary names, so `Option::or` and
+`flag.not()` name members the way any other spelling does.
 
 The exact lexical highlighter, portable highlight grammar, and generated Emacs
 lists derive from these inventories. Only `config/micro/agl.yaml` is mirrored
@@ -149,7 +149,7 @@ INFIX_SOFT_KEYWORDS: frozenset[str] = frozenset(
     }
 )
 
-#: Operator words promoted when they precede an operand.
+#: Operator words promoted when they precede an operand without following one.
 PREFIX_SOFT_KEYWORDS: frozenset[str] = frozenset({KW_NOT})
 
 #: Every operator word, whichever side of its operand it takes.

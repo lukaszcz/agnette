@@ -14,6 +14,7 @@ import pytest
 
 from agnette.agl import PipelineDriver
 from agnette.agl.lexer import tokenize
+from agnette.agl.repl.loop import is_incomplete
 from tests._agl_helpers import run_inline_code
 from tests.agl.module_graph import resolve_and_check_entry
 
@@ -64,6 +65,39 @@ def test_not_before_an_operand_is_an_operator() -> None:
     tokens = _non_layout_tokens("x is not Ready and not ready")
 
     assert [token for token in tokens if token[1] == "not"] == [("NOT", "not"), ("NOT", "not")]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "[not]",
+        "f(not)",
+        "f(not, 1)",
+        "(x + not)",
+        "not == x",
+        '"%{not}"',
+        "if not => 1",
+        "let a = not\nlet b = 1",
+        "for not in flags do",
+        "fn not => 1",
+    ],
+)
+def test_not_before_no_operand_is_a_name(source: str) -> None:
+    """Nothing follows for `not` to negate, so it can only name a value."""
+    assert ("NAME", "not") in _non_layout_tokens(source)
+    assert ("NOT", "not") not in _non_layout_tokens(source)
+
+
+@pytest.mark.parametrize("source", ["print not", "print not(true)", "f not[0]"])
+def test_not_after_an_operand_is_a_name(source: str) -> None:
+    """An application argument is an atom, so no prefix operator can stand there."""
+    assert ("NAME", "not") in _non_layout_tokens(source)
+
+
+@pytest.mark.parametrize("source", ["not", "let ok = ready and not"])
+def test_not_ending_the_input_awaits_its_operand(source: str) -> None:
+    assert _non_layout_tokens(source)[-1] == ("NOT", "not")
+    assert is_incomplete(source)
 
 
 @pytest.mark.parametrize(

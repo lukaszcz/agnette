@@ -3304,7 +3304,7 @@ class TestTryExpr:
         "source",
         (
             "try x finally => - catch _ => 1",
-            "try x finally => not finally => 1",
+            "try x finally => a and finally => 1",
             "try x catch _ => 1 finally",
             "try x finally",
             "catch _ => 1",

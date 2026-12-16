@@ -1874,6 +1874,18 @@ class TestLeadingOperatorContinuation:
         source = "def f() =\n  let a = 1\n  -a"
         assert layout_tokens(source) == ["_INDENT", "_NEWLINE", "_DEDENT"]
 
+    def test_more_indented_prefix_word_opens_a_suite(self) -> None:
+        # `not` takes no left operand, so it never continues the line before:
+        # the suite it opens keeps its later items.
+        source = "def f() =\n  not ready\n  other"
+        assert layout_tokens(source) == ["_INDENT", "_NEWLINE", "_DEDENT"]
+        assert ("NOT", "not") in tok(source)
+
+    def test_prefix_word_ending_a_line_joins_the_next(self) -> None:
+        source = "let ok = not\n  b"
+        assert layout_tokens(source) == []
+        assert ("NOT", "not") in tok(source)
+
     def test_more_indented_field_named_as_an_operator_word_opens_a_record_body(self) -> None:
         source = "record R\n  and: int"
         assert layout_tokens(source) == ["_INDENT", "_DEDENT"]

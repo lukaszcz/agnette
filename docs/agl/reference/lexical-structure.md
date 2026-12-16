@@ -47,7 +47,7 @@ A line break does not end the item in four cases:
 | a `(`, `[`, or `{` is open | [Continuation inside brackets](#continuation-inside-brackets) |
 | the next line starts with `\|`, `else`, `catch`, `finally`, `until`, `done`, `->`, `=>`, or `=` | [Continuation markers](#continuation-markers) |
 | the line ends with an operator that still awaits its operand | [Operator continuation](#operator-continuation) |
-| the next line is more indented and starts with an operator | [Operator continuation](#operator-continuation) |
+| the next line is more indented and starts with an operator applied to the operand that ends the line | [Operator continuation](#operator-continuation) |
 
 ### Indentation
 
@@ -150,7 +150,8 @@ program def main() -> unit =
 ```
 
 **Leading operator.** A line that is **more indented** than its block and
-opens with an operator continues the line before it instead of opening one:
+opens with an operator applied to the operand that ends the line before
+continues that line instead of opening a block:
 
 ```agl
 program def main() -> unit =
@@ -162,9 +163,8 @@ program def main() -> unit =
 ```
 
 The indentation is what makes the second form a continuation. At its block's
-own level a line opening with `.`, `-`, or `not` is an item in its own right,
-so a block ending in a leading-dot method value or a negation keeps its
-meaning:
+own level a line opening with `.` or `-` is an item in its own right, so a
+block ending in a leading-dot method value or a negation keeps its meaning:
 
 ```agl
 record Box
@@ -178,6 +178,10 @@ def doubler() -> (Box) -> Box =
 
 program def main() -> unit = print (doubler()(Box(value = 3)).value)
 ```
+
+The prefix operator `not` takes no operand from the line before, so a line
+opening with it never continues that line: it is an item at any indentation,
+and a suite may begin with `not ready`.
 
 Two exceptions:
 
@@ -418,32 +422,43 @@ in operator position alone:
 | Keywords | Window |
 |----------|--------|
 | `and` `or` `is` `in` `to` `downto` `step` `with` | Directly after a token that closes an operand |
-| `not` | Anywhere but directly after a token that closes an operand |
+| `not` | Not directly after a token that closes an operand, and directly before one that can start an operand |
 
 A token closes an operand when it ends a value: a `NAME`, a number, `true`,
 `false`, `null`, a template's closing quote, or a closing `)`, `]`, or `}`.
-So `a or b`, `not ready`, and `1 to 9 step 2` read as operators. Within those
-windows, two positions still spell a name:
+A token can start one when it begins a value: a `NAME` or a qualifier, a
+number, `true`, `false`, `null`, a template's opening quote, a `$` literal, an
+opening `(`, `[`, or `{`, a `-`, a leading `.`, an operator name, `break`, or
+`continue`. A `not` that ends the source still awaits its operand, so it is
+the operator. So `a or b`, `not ready`, and `1 to 9 step 2` read as operators.
+Within those windows, two positions still spell a name:
 
 - **Before `=` or `:`.** A following `=` or `:` marks a name: `R(step = 2)`
   names an argument and `with: int` a field.
-- **After `.`, `::`, a declaration keyword, or `as`.** Only a name can stand
-  there, so `Option::or` and `flag.not()` name members. The declaration
-  keywords are `def`, `record`, `enum`, `exception`, `type`, `trait`, and
-  `instance`.
+- **After `.`, `::`, a declaration keyword, `for`, or `as`.** Only a name can
+  stand there, so `Option::or` and `flag.not()` name members, and
+  `for not in flags` binds a loop variable. The declaration keywords are
+  `def`, `record`, `enum`, `exception`, `type`, `trait`, and `instance`.
 
 At an unqualified type head, `not` is a name too, including in
 `extends not[T]` and `{not[T]}`.
 
-Because the window is decided by the neighbouring token alone, an operator
+Because the window is decided by the neighbouring tokens alone, an operator
 word used as a value name reads as intended only where its window is closed:
 
 - Directly after an operand, an infix word is the operator and `not` is a
-  name. With a binding `step`, `print step` is a syntax error, and so is
-  `print not ready`; write `print(step)` and `print(not ready)`.
-- Everywhere else `not` is the operator, so it cannot name an enum member — a
-  branch after `|` may legitimately begin with `not` — nor a `for` variable or
-  an unannotated lambda parameter.
+  name. With a binding `step`, `print step` is a syntax error: write
+  `print(step)`. With a binding `not`, `print not` passes it. The argument of
+  a [single-argument call](functions.md#calling-functions) is never a prefix
+  operation, so `print not ready` is a syntax error: write
+  `print(not ready)`.
+- Elsewhere a `not` with nothing after it to negate is a name: `[not]`,
+  `f(not)`, `not == flag`, `fn not => not`, and an enum member `| not` all
+  read a binding or declare one.
+- Before a token that can start an operand `not` is the operator, so an enum
+  member with a payload cannot be named `not` — a branch after `|` may
+  legitimately begin with `not (` — and a binding `not` cannot stand directly
+  before a word operator: `not and x` negates `and`.
 
 ## Qualifier chains
 
@@ -776,7 +791,8 @@ How the levels group:
   `(print x) + 1`. It does not chain — `f g x` is a parse error — but a postfix
   call can be the argument, so `f g(x)` is `f(g(x))`. A `-` or `(` after the
   callee is not an argument: `f -1` is subtraction and `f (x)` a parenthesized
-  call.
+  call. Neither is a `not` expression: `print not ready` is a parse error, and
+  the negation takes the call's parentheses, `print(not ready)`.
 - **Operator names as values.** An operator name after an expression is read
   as an infix operator, so an operator-name value used as an argument is
   parenthesized: `print(>>)`, not `print >>`. A built-in symbolic operator is
