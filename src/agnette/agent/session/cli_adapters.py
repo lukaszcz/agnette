@@ -44,6 +44,7 @@ from agnette.agent.transport import (
     AgentCallInfo,
     AgentOutputCallback,
     AgentTransportFailureCause,
+    output_excerpt,
     stderr_tail,
 )
 from agnette.core.cleanup import preserve_primary_error
@@ -322,7 +323,7 @@ class AgentCommandSessionBackend(_CliPromptBackend):
     ) -> Self:
         """Validate *agent*'s command and open a session over it."""
         if name:
-            raise SessionHostError("command sessions do not support names", "open")
+            raise SessionHostError("Command sessions do not support names", "open")
         try:
             command = agent.argv()
         except ValueError as exc:
@@ -333,8 +334,8 @@ class AgentCommandSessionBackend(_CliPromptBackend):
             raise SessionAgentError(str(exc), "open") from exc
         if not targets_session_id and not (single_prompt or ephemeral):
             raise SessionHostError(
-                "command session requires a %{SESSION_ID} placeholder; "
-                "use AgentCommand.ask instead",
+                "A continuing command session requires a %{SESSION_ID} placeholder in its "
+                "command; without one, ask through the agent value: AgentCommand(...).ask(...)",
                 "open",
             )
         backend = cls(
@@ -686,7 +687,7 @@ class CodexCliSessionBackend(_CliPromptBackend):
         session_id = self._session.session_id
         if session_id is None:
             raise SessionHostError(
-                "a Codex session can chat only after its first ask", SessionOperation.CHAT.value
+                "A Codex session can chat only after its first ask", SessionOperation.CHAT.value
             )
         self._run_prompt(
             prompt,
@@ -767,8 +768,11 @@ def _require_claude_compaction_confirmation(output: str) -> None:
     """Require Claude's JSON result to confirm a successful compaction."""
     payload = _json_object(output, operation=SessionOperation.COMPACT)
     if payload.get("is_error") is not False:
+        reason = payload.get("result")
         raise SessionHostError(
-            "Claude did not confirm session compaction", SessionOperation.COMPACT.value
+            "Claude did not confirm session compaction"
+            + (f": {reason}" if isinstance(reason, str) and reason else ""),
+            SessionOperation.COMPACT.value,
         )
 
 
@@ -821,7 +825,9 @@ def _parse_codex_jsonl(output: str) -> _CodexTurn:
         try:
             event = loads_json(line)
         except json.JSONDecodeError as exc:
-            raise _CodexProtocolError("Codex returned malformed JSONL") from exc
+            raise _CodexProtocolError(
+                f"Codex returned malformed JSONL: {output_excerpt(line)}"
+            ) from exc
         if not isinstance(event, dict):
             raise _CodexProtocolError("Codex JSONL event was not an object")
         event_object = cast(dict[str, object], event)
@@ -896,7 +902,8 @@ def _json_object(output: str, *, operation: SessionOperation) -> dict[str, objec
         payload: object = loads_json(output)
     except json.JSONDecodeError as exc:
         raise SessionHostError(
-            f"Claude did not return JSON for {operation.value}", operation.value
+            f"Claude did not return JSON for {operation.value}: {output_excerpt(output)}",
+            operation.value,
         ) from exc
     if not isinstance(payload, dict):
         raise SessionHostError(

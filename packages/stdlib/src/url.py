@@ -42,8 +42,14 @@ _SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
 _LOWERCASE_SCHEME_RE = re.compile(r"[a-z][a-z0-9+.\-]*\Z")
 
 
-def _parse_error(raw: str, reason: str) -> NoReturn:
-    raise_parse_error(UrlParseError, raw, f"Could not parse URL: {reason}.")
+def _parse_error(raw: str, reason: str, action: str = "parse URL") -> NoReturn:
+    """Raise ``UrlParseError(raw)``: *action*, which *raw* completes, failed for *reason*."""
+    raise_parse_error(UrlParseError, raw, f"Could not {action} {raw!r}: {reason}")
+
+
+# What `_parse_error` says failed, for the inputs that are not a whole URL to parse.
+_RENDER_HOST = "render a URL with host"
+_PARSE_REFERENCE = "parse URL reference"
 
 
 def _pairs(values: object) -> list[tuple[str, str]]:
@@ -173,18 +179,20 @@ def render(self: object) -> str:
     different record.
     """
     if not _LOWERCASE_SCHEME_RE.fullmatch(self.scheme):
-        _parse_error(self.scheme, "invalid or non-canonical scheme")
+        _parse_error(self.scheme, "invalid or non-canonical scheme", "render a URL with scheme")
     if not self.host and self.scheme != "file":
-        _parse_error(self.host, "missing host")
+        _parse_error(self.host, "missing host", _RENDER_HOST)
     if self.host:
         try:
             _validate_host(self.host)
         except ValueError as exc:
-            _parse_error(self.host, str(exc))
+            _parse_error(self.host, str(exc), _RENDER_HOST)
     host = f"[{self.host}]" if ":" in self.host else self.host
     if isinstance(self.port, Option.Some):
         if not 0 <= self.port.value <= 65535:
-            _parse_error(str(self.port.value), "port out of range 0-65535")
+            _parse_error(
+                str(self.port.value), "port out of range 0-65535", "render a URL with port"
+            )
         host = f"{host}:{self.port.value}"
     path = self.path
     if path and not path.startswith("/"):
@@ -284,11 +292,11 @@ def _recompose(
 def _validate_reference(reference: str) -> None:
     """Raise ``UrlParseError(raw=reference)`` on the same textual defects ``parse`` rejects."""
     if _CONTROL_OR_SPACE_RE.search(reference):
-        _parse_error(reference, "contains a control character or space")
+        _parse_error(reference, "contains a control character or space", _PARSE_REFERENCE)
     try:
         _require_valid_percent_encoding(reference)
     except ValueError as exc:
-        _parse_error(reference, str(exc))
+        _parse_error(reference, str(exc), _PARSE_REFERENCE)
 
 
 def join(base: str, reference: str) -> str:
@@ -341,8 +349,8 @@ def decode(value: str) -> str:
     """
     try:
         _require_valid_percent_encoding(value)
-    except ValueError:
-        _parse_error(value, "malformed percent-encoding")
+    except ValueError as exc:
+        _parse_error(value, str(exc), "percent-decode")
     return unquote(value, errors="strict")
 
 
@@ -359,8 +367,8 @@ def parse_query(value: str) -> object:
     """
     try:
         pairs = _decode_pairs(value)
-    except ValueError:
-        _parse_error(value, "malformed percent-encoding")
+    except ValueError as exc:
+        _parse_error(value, str(exc), "parse query")
     return array([Pair(first=key, second=val) for key, val in pairs])
 
 

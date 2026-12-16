@@ -126,6 +126,24 @@ def test_path_decomposition_splits_a_name_into_its_stem_and_extension() -> None:
     assert companion.stem(nested) + ".txt" == companion.basename(nested)
 
 
+@pytest.mark.parametrize(
+    ("path", "extension"),
+    [("", ".txt"), ("notes.md", "txt"), ("notes.md", ".a/b")],
+)
+def test_with_extension_rejects_an_unusable_path_or_extension_in_its_own_words(
+    path: str, extension: str
+) -> None:
+    companion = _path_companion()
+
+    with pytest.raises(ValueError) as raised:
+        companion.with_extension(path, extension)
+
+    message = str(raised.value)
+    assert repr(path) in message
+    assert repr(extension) in message
+    assert "Path(" not in message
+
+
 def test_with_name_replaces_only_the_final_component() -> None:
     companion = _path_companion()
 

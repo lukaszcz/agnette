@@ -41,7 +41,7 @@ class _EnvironLike(Protocol):
 def exit(code: int = 0) -> None:
     """End the AgL host process with portable status *code*."""
     if not _MIN_EXIT_CODE <= code <= _MAX_EXIT_CODE:
-        raise ValueError(f"exit code must be in {_MIN_EXIT_CODE}..{_MAX_EXIT_CODE}")
+        raise ValueError(f"Exit code must be in {_MIN_EXIT_CODE}..{_MAX_EXIT_CODE}, got {code}")
     raise SystemExit(code)
 
 
@@ -138,10 +138,13 @@ def cpu_count() -> int:
     return os.cpu_count() or 1
 
 
-def _raise_launch_error(command: str, exit_code: int | None) -> NoReturn:
-    """Raise `LaunchError` for *command*: not found (`exit_code=None`) or a bad exit."""
+def _raise_launch_error(command: str, exit_code: int | None, hint: str = "") -> NoReturn:
+    """Raise `LaunchError` for *command*: not found (`exit_code=None`) or a bad exit.
+
+    *hint* ends the not-found message with what would have let the launch succeed.
+    """
     if exit_code is None:
-        message = f"could not find {command!r} to launch"
+        message = f"Could not find {command!r} to launch{hint}"
         code = option_none()
     else:
         message = f"{command!r} exited with status {exit_code}"
@@ -158,7 +161,10 @@ def _resolve_editor(env: _EnvironLike) -> str:
     for name in _EDITOR_FALLBACKS:
         if _resolve_executable(name, env) is not None:
             return name
-    _raise_launch_error(_EDITOR_FALLBACKS[-1], None)
+    tried = " or ".join(_EDITOR_FALLBACKS)
+    _raise_launch_error(
+        _EDITOR_FALLBACKS[-1], None, f": set VISUAL or EDITOR, or put {tried} on PATH"
+    )
 
 
 def _spawn_or_launch_error(command: str, run: Callable[[], int]) -> int:

@@ -20,7 +20,7 @@
       "name": "strict_failures_raise_or_return_err_while_lenient_parse_recovers",
       "params": {"mode": 3},
       "expect": {
-        "stdout": "answer: 42\nnull\nResult::Err(error = JsonParseError(message = \"JSON parse error: Expecting value: line 1 column 1 (char 0)\", raw = \"answer: 42\"))\n42\nResult::Err(error = JsonParseError(message = \"Could not recover a single JSON value from the input.\", raw = \"not JSON at all\"))\n",
+        "stdout": "answer: 42\nnull\nResult::Err(error = JsonParseError(message = \"JSON parse error: Expecting value: line 1 column 1 (char 0)\", raw = \"answer: 42\"))\n42\nResult::Err(error = JsonParseError(message = \"Could not recover a single JSON value from the input\", raw = \"not JSON at all\"))\n",
         "calls": {}
       }
     },

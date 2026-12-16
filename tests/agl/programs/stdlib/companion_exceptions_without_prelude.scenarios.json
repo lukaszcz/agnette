@@ -4,7 +4,7 @@
       "name": "array_first_on_empty_is_catchable",
       "no_stdlib": true,
       "params": {"surface": "array", "guarded": true},
-      "expect": {"stdout_contains": ["caught", "array index out of range"]}
+      "expect": {"stdout_contains": ["caught", "Array index 0 out of range for length 0"]}
     },
     {
       "name": "array_first_on_empty_raises_index_error",
@@ -22,13 +22,13 @@
       "name": "dict_get_missing_key_is_catchable",
       "no_stdlib": true,
       "params": {"surface": "dict", "guarded": true},
-      "expect": {"stdout_contains": ["caught", "dictionary key not found"]}
+      "expect": {"stdout_contains": ["caught", "Dictionary key not found"]}
     },
     {
       "name": "text_index_of_missing_is_catchable",
       "no_stdlib": true,
       "params": {"surface": "text", "guarded": true},
-      "expect": {"stdout_contains": ["caught", "text substring not found"]}
+      "expect": {"stdout_contains": ["caught", "Text substring not found"]}
     },
     {
       "name": "random_choice_on_empty_raises_index_error",

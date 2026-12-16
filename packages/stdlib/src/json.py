@@ -16,7 +16,7 @@ def _parse(raw: str, *, lenient: bool) -> object:
     candidate = extract_json_text(raw) if lenient else raw
     if candidate is None:
         raise_parse_error(
-            JsonParseError, raw, "Could not recover a single JSON value from the input."
+            JsonParseError, raw, "Could not recover a single JSON value from the input"
         )
     try:
         return json(parse_json_strict(candidate))

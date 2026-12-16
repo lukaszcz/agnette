@@ -226,7 +226,7 @@ def _answer_named[A](response: SystemOneResponse, name: str, kind: type[A]) -> A
     """The answer to question *name*; a missing or mistyped one raises ``JevResponseError``."""
     answer = response.answers.get(name)
     if not isinstance(answer, kind):
-        message = f"The response has no {kind.__name__} for question {name!r}."
+        message = f"The response has no {kind.__name__} for question {name!r}"
         raise _invalid_response(response, f"answers.{name}", message)
     return answer
 
@@ -428,7 +428,7 @@ def _typed(target: TypeContract, threshold: Decimal) -> _Typed:
         return _score(target.fields["level"].contract)
     if target.kind == "enum":
         return _choice(target, wrap=False)
-    raise _Unsupported("not bool, Noul, a fieldless enum, Choice, or Score")
+    raise _Unsupported("expected bool, Noul, a fieldless enum, Choice, or Score")
 
 
 def _noul(value: Callable[[Decimal], object], criteria: object = _NO_CRITERIA) -> _Typed:

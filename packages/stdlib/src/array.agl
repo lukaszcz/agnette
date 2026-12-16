@@ -154,7 +154,7 @@ extern def array[E]::slice(self, start: int, end: int) -> array[E]
 """)
 def array[E]::chunks(self, size: int) -> array[array[E]] =
   if size <= 0 =>
-    raise RangeError(message = "chunk size must be positive")
+    raise RangeError(message = "Chunk size must be positive, got %{size}")
   var groups: array[array[E]] = []
   var start = 0
   while start < self.size() do

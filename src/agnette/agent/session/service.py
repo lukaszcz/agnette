@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from agnette.sandbox.request import SandboxLimits
 
 from agnette.agent.session.protocol import (
+    UNNAMED_SESSIONS,
     BackendSettings,
     PortableSession,
     PortableSet,
@@ -29,13 +30,14 @@ from agnette.agent.session.protocol import (
     SessionOperation,
     SessionOperations,
     SessionStats,
+    UnsupportedOperationError,
     unsupported_operation,
 )
 from agnette.agent.session.protocol import (
     SessionAgentError as AgentSessionAgentError,
 )
 from agnette.agent.spec import PermissionMode, SessionTransport
-from agnette.agent.transport import AgentOutputCallback
+from agnette.agent.transport import AgentOutputCallback, transport_failure_text
 from agnette.core.cleanup import preserve_primary_error
 from agnette.core.process import deferred_interrupts
 
@@ -364,7 +366,7 @@ class AglSessionHost:
         try:
             return self._sessions[handle]
         except KeyError:
-            raise AglSessionHostError("unknown session", operation) from None
+            raise AglSessionHostError(_unknown_handle(handle), operation) from None
 
     @staticmethod
     def _raise_host_error(error: SessionHostError) -> NoReturn:
@@ -418,7 +420,10 @@ def create_agl_session_host(
                 request, idle_timeout=idle_timeout, get_sandbox_context=get_sandbox_context
             )
         if not isinstance(request.agent, AgentPi):
-            raise SessionHostError("RPC transport is only supported by AgentPi", "open")
+            raise SessionHostError(
+                f"RPC transport is only supported by AgentPi, got {type(request.agent).__name__}",
+                "open",
+            )
         return PiRpcSessionBackend.open(
             request.agent,
             BackendSettings(
@@ -447,6 +452,8 @@ class _SessionEntry:
 
     source: SessionBackend | _Unmaterialized
     ephemeral: bool
+    kind: str
+    """The sessions this is one of, as unsupported-operation errors name them."""
     closed: bool = False
     inherited: bool = False
     """Opened by another process; this one holds no live resources for it."""
@@ -518,7 +525,8 @@ class SessionService:
             )
         )
         handle = str(uuid4())
-        self._entries[handle] = _SessionEntry(backend, ephemeral)
+        kind = f"{type(agent).__name__} sessions on the {transport} transport"
+        self._entries[handle] = _SessionEntry(backend, ephemeral, kind)
         return handle
 
     def default(
@@ -580,12 +588,12 @@ class SessionService:
 
     def fork(self, handle: str) -> str:
         """Fork a live session, returning a distinct host handle for the child."""
-        _entry, fork = self._native(
+        entry, fork = self._native(
             handle, SessionOperation.FORK, lambda operations: operations.fork
         )
         forked_backend = self._run_lifecycle(SessionOperation.FORK, fork)
         forked_handle = str(uuid4())
-        self._entries[forked_handle] = _SessionEntry(forked_backend, ephemeral=False)
+        self._entries[forked_handle] = _SessionEntry(forked_backend, False, entry.kind)
         return forked_handle
 
     def set_name(self, handle: str, name: str) -> None:
@@ -636,7 +644,10 @@ class SessionService:
                 backend = entry.live_backend()
             except SessionHostError as error:
                 raise SessionHostError(error.message, SessionOperation.FORK) from error
-            return backend.portable()
+            try:
+                return backend.portable()
+            except UnsupportedOperationError as error:
+                raise unsupported_operation(SessionOperation.FORK, entry.kind) from error
 
         return self._run_lifecycle(SessionOperation.FORK, snapshot)
 
@@ -661,7 +672,10 @@ class SessionService:
             if not entry.closed:
                 entry.release_backend()
         for handle, portable in portables.sessions.items():
-            self._entries[handle] = _SessionEntry(_Unmaterialized(portable), ephemeral=False)
+            # A snapshot may arrive for a handle this process never held an entry for.
+            source = self._entries.get(handle)
+            kind = source.kind if source is not None else UNNAMED_SESSIONS
+            self._entries[handle] = _SessionEntry(_Unmaterialized(portable), False, kind)
 
     def continues_conversation(self, handle: str) -> bool:
         """Whether a later prompt to *handle* continues the earlier ones."""
@@ -756,26 +770,26 @@ class SessionService:
         try:
             return action()
         except SessionAskError as error:
-            raise SessionHostError(
-                f"session {operation} transport failed ({error.cause}): {error.stderr_tail}",
-                operation,
-            ) from error
+            failure = transport_failure_text(
+                error.cause, error.exit_code, error.stderr_tail, error.detail
+            )
+            raise SessionHostError(f"Session {operation} failed: {failure}", operation) from error
 
     def _owned_entry(self, handle: str, operation: str) -> _SessionEntry:
         """The entry *handle* names, unless it is unknown or another process's."""
         entry = self._entries.get(handle)
         if entry is None:
-            raise self._unknown_handle_error(handle, operation)
+            raise SessionHostError(_unknown_handle(handle), operation)
         if entry.inherited:
             raise SessionHostError(
-                f"session handle {handle!r} belongs to another process", operation
+                f"Session handle {handle!r} belongs to another process", operation
             )
         return entry
 
     def _entry_for(self, handle: str, operation: str) -> _SessionEntry:
         entry = self._owned_entry(handle, operation)
         if entry.closed:
-            raise SessionHostError(f"session handle {handle!r} is closed", operation)
+            raise SessionHostError(f"Session handle {handle!r} is closed", operation)
         return entry
 
     def _native[T](
@@ -788,9 +802,9 @@ class SessionService:
         entry = self._entry_for(handle, operation)
         native = select(entry.live_backend().operations)
         if native is None:
-            raise unsupported_operation(operation)
+            raise unsupported_operation(operation, entry.kind)
         return entry, native
 
-    @staticmethod
-    def _unknown_handle_error(handle: str, operation: str) -> SessionHostError:
-        return SessionHostError(f"unknown session handle {handle!r}", operation)
+
+def _unknown_handle(handle: str) -> str:
+    return f"Unknown session handle {handle!r}"

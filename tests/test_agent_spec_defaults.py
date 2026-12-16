@@ -206,6 +206,22 @@ def test_a_malformed_agent_section_is_rejected(section: object) -> None:
         AgentConfig.from_merged({"agent": section})
 
 
+@pytest.mark.parametrize(
+    ("section", "accepted"),
+    [
+        ({"opencode": {"effort": "high"}}, "codex"),
+        ({"claude": {"thinking": "high"}}, "effort"),
+        ({"pi": {"anthropic": {"provider": "x"}}}, "model"),
+        ({"pi": {"anthropic": {"m": {"deeper": {}}}}}, "[agent.pi[.PROVIDER[.MODEL]]]"),
+    ],
+)
+def test_a_malformed_agent_section_names_what_is_accepted(section: object, accepted: str) -> None:
+    with pytest.raises(AgentConfigError) as raised:
+        AgentConfig.from_merged({"agent": section})
+
+    assert accepted in str(raised.value)
+
+
 def test_the_full_documented_nesting_is_accepted() -> None:
     AgentConfig.from_merged({"agent": _AGENT_TABLE})
     AgentConfig.from_merged({"agent": _MODEL_TABLE})

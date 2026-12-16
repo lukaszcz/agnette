@@ -84,7 +84,7 @@ def test_exec_agent_command_without_a_session_id_placeholder_fails_free_ask(
 
     assert result.exit_code != 0
     assert "%{SESSION_ID}" in result.output
-    assert "AgentCommand.ask" in result.output
+    assert "AgentCommand(...).ask" in result.output
 
 
 @pytest.mark.parametrize(

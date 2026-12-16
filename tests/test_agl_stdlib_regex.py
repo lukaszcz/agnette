@@ -164,3 +164,9 @@ def test_regex_invalid_pattern_raises_typed_error_and_compiles_each_pattern_once
         companion.test("[", "anything")
     assert exc_info.value.value.nominal == _REGEX_ERROR
     assert exc_info.value.value.fields["pattern"] == TextValue("[")
+    # The message says what is wrong with the pattern, not only that it is wrong.
+    message = exc_info.value.value.fields["message"]
+    assert isinstance(message, TextValue)
+    with pytest.raises(re.error) as reason:
+        re.compile("[")
+    assert str(reason.value) in message.value

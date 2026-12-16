@@ -39,11 +39,15 @@ def seed(value: int) -> None:
 
 def below(upper: int) -> int:
     """Return an integer in the half-open interval ``[0, upper)``."""
+    if upper <= 0:
+        raise ValueError(f"Upper bound must be positive, got {upper}")
     return _random().randrange(upper)
 
 
 def between(lower: int, upper: int) -> int:
     """Return an integer in the closed interval ``[lower, upper]``."""
+    if lower > upper:
+        raise ValueError(f"Lower bound {lower} exceeds upper bound {upper}")
     return _random().randint(lower, upper)
 
 
@@ -55,7 +59,7 @@ def uniform() -> Decimal:
 def choice(values: _MutableSequence) -> object:
     """Return one selected element, raising AgL's ``IndexError`` when empty."""
     if not values:
-        raise_index_error(IndexError, "cannot choose from an empty array", 0, 0)
+        raise_index_error(IndexError, "Cannot choose from an empty array", 0, 0)
     return values[_random().randrange(len(values))]
 
 

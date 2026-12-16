@@ -38,7 +38,16 @@ def extension(path: str) -> object:
 
 def with_extension(path: str, extension: str) -> str:
     """Replace *path*'s extension with *extension*."""
-    return str(Path(path).with_suffix(extension))
+    target = Path(path)
+    try:
+        return str(target.with_suffix(extension))
+    except ValueError:
+        reason = (
+            "expected an empty extension or one like '.txt'"
+            if target.name
+            else "the path has no final component"
+        )
+        raise ValueError(f"Cannot give {path!r} the extension {extension!r}: {reason}") from None
 
 
 def with_name(path: str, name: str) -> str:

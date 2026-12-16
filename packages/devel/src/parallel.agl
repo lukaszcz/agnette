@@ -44,7 +44,7 @@ def schedule[S, J, W, R](
   collect: (S, W, R) -> S
 ) -> S =
   if limit < 1 =>
-    raise RangeError(message = "limit must be positive, got %{limit}")
+    raise RangeError(message = "Limit must be positive, got %{limit}")
   var state = initial
   # A job is acquired before it is forked, and stays in `running` until it is released.
   var running: array[W] = []

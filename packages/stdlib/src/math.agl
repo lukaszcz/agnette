@@ -40,7 +40,9 @@ def int::compare(self, other: int) -> int =
   Raises `RangeError` when the exponent is negative.
 """)
 def int::pow(self, exponent: int) -> int =
-  if exponent < 0 => raise RangeError(message = "integer exponent must be non-negative") else =>
+  if exponent < 0 =>
+    raise RangeError(message = "Integer exponent must be non-negative, got %{exponent}")
+  else =>
     IntInternals::int_pow(self, exponent)
 @doc("Return -1, 0, or 1 for a negative, zero, or positive value.")
 def int::sign(self) -> int =
@@ -86,7 +88,9 @@ extern def decimal::round(self, digits: int = 0) -> decimal
   Raises `RangeError` when the value is negative.
 """)
 def decimal::sqrt(self) -> decimal =
-  if self < 0 => raise RangeError(message = "square root requires a non-negative decimal") else =>
+  if self < 0 =>
+    raise RangeError(message = "Square root requires a non-negative decimal, got %{self}")
+  else =>
     DecimalInternals::sqrt(self)
 @doc("""
   Raise the value to the integer exponent.
@@ -97,7 +101,7 @@ def decimal::pow(self, exponent: int) -> decimal =
   if
     | exponent == 0 => 1.0
     | self == 0 and exponent < 0 =>
-        raise RangeError(message = "zero decimal base requires a non-negative exponent")
+        raise RangeError(message = "Zero base requires a non-negative exponent, got %{exponent}")
     | else => DecimalInternals::pow(self, exponent)
 
 @doc("Return the sum of the integers, or zero for an empty array.")

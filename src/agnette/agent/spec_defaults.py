@@ -56,11 +56,15 @@ class AgentConfig:
         """Validate the ``[agent]`` section of *merged* config, or raise `AgentConfigError`."""
         section = merged.get("agent", {})
         if not isinstance(section, dict):
-            raise AgentConfigError(f"agent must be a table of {_cli_names()} tables")
+            raise AgentConfigError(f"agent must be a table holding {_cli_names()} tables")
         table = toml_dict(section)
         for cli, value in table.items():
-            if cli not in _CLI_NAME_FIELDS or not isinstance(value, dict):
-                raise AgentConfigError(f"agent.{cli} must be one of the tables {_cli_names()}")
+            if cli not in _CLI_NAME_FIELDS:
+                raise AgentConfigError(
+                    f"agent.{cli} is not a known agent table; expected one of {_cli_names()}"
+                )
+            if not isinstance(value, dict):
+                raise AgentConfigError(f"agent.{cli} must be a table")
             _validate_table(toml_dict(value), ("agent", cli), _CLI_NAME_FIELDS[cli])
         return cls(table)
 
@@ -99,16 +103,26 @@ def _cli_names() -> str:
     return ", ".join(sorted(_CLI_NAME_FIELDS))
 
 
+def _table_form(cli: str) -> str:
+    """The table headers *cli* accepts, e.g. ``[agent.pi[.PROVIDER[.MODEL]]]``."""
+    fields = _CLI_NAME_FIELDS[cli]
+    names = "".join(f"[.{field.upper()}" for field in fields) + "]" * len(fields)
+    return f"[agent.{cli}{names}]"
+
+
 def _validate_table(table: TomlDict, path: tuple[str, ...], name_fields: tuple[str, ...]) -> None:
     """Allow text ``effort``, ``sandbox`` and *name_fields* settings; one name table per field."""
     for key, value in table.items():
         key_path = ".".join((*path, key))
         if isinstance(value, dict):
             if not name_fields:
-                raise AgentConfigError(f"{key_path} nests too deeply")
+                raise AgentConfigError(
+                    f"{key_path} nests too deeply; expected {_table_form(path[1])}"
+                )
             _validate_table(toml_dict(value), (*path, key), name_fields[1:])
         elif key not in _TABLE_KEYS and key not in name_fields:
-            raise AgentConfigError(f"{key_path} is not a known setting")
+            settings = ", ".join(sorted(_TABLE_KEYS.union(name_fields)))
+            raise AgentConfigError(f"{key_path} is not a known setting; expected one of {settings}")
         elif not isinstance(value, str):
             raise AgentConfigError(f"{key_path} must be text")
 
