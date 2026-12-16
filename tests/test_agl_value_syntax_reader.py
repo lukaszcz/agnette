@@ -372,6 +372,26 @@ def test_lone_surrogate_escape_error_offsets_span_only_that_escape() -> None:
     assert source[error.start : error.end] == "\\uD800"
 
 
+@pytest.mark.parametrize(
+    ("source", "got"),
+    (
+        ("[1 2]", "'2'"),
+        ("{1 2}", "'2'"),
+        ("{1", "end of input"),
+        ("-x", "'x'"),
+        ("-", "end of input"),
+        ("A::", "end of input"),
+        ("A::(", "'('"),
+        ("1 x", "'x'"),
+        ("", "end of input"),
+    ),
+)
+def test_error_names_what_stood_where_something_else_was_expected(source: str, got: str) -> None:
+    with pytest.raises(ValueSyntaxError) as exc_info:
+        read_value(source)
+    assert got in exc_info.value.message
+
+
 def test_trailing_garbage_error_offsets_point_past_the_value() -> None:
     with pytest.raises(ValueSyntaxError) as exc_info:
         read_value("1 2")
