@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
@@ -13,6 +14,7 @@ from pathlib import Path
 from dotenv.parser import parse_stream
 from dotenv.variables import parse_variables
 
+from agnette.core.fs import read_text_arg
 from agnette.core.path import display_path
 from agnette.core.process import exit_for_spawn_error
 
@@ -172,8 +174,7 @@ def load_dotenv_file(path: Path, env: Mapping[str, str] | None = None) -> dict[s
     # Each assignment is read verbatim; the references in it are then resolved
     # here against *env* and the assignments already read, rather than against
     # the ambient process environment.
-    with path.open(encoding="utf-8") as stream:
-        bindings = list(parse_stream(stream))
+    bindings = list(parse_stream(io.StringIO(read_text_arg(path))))
     for binding in bindings:
         if binding.error:
             print(

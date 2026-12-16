@@ -97,6 +97,23 @@ def test_dotenv_invalid_statement_is_warned_about_by_file_and_line(
     assert err.count("\n") == 1
 
 
+def test_dotenv_file_that_is_not_utf8_is_one_error_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Regression: a non-UTF-8 dotenv file ended in a UnicodeDecodeError traceback."""
+    dotenv = tmp_path / "settings.env"
+    dotenv.write_bytes(b"VALUE=\xff\n")
+
+    with pytest.raises(SystemExit) as exc_info:
+        load_dotenv_file(dotenv, {})
+
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: ")
+    assert "settings.env" in err
+    assert err.count("\n") == 1
+
+
 def test_dotenv_interpolation_prefers_the_given_environment_over_the_ambient_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
