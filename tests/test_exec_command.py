@@ -2922,7 +2922,7 @@ class TestExecModuleRoots:
     def test_invalid_module_roots_config_exits_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A ValueError from load_module_roots causes exit 1 with a config error."""
+        """A ValueError from load_module_roots causes exit 1 with its own message."""
         from unittest.mock import patch
 
         entry = tmp_path / "prog.agl"
@@ -2939,7 +2939,7 @@ class TestExecModuleRoots:
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
         assert "error:" in captured.err
-        assert "module roots" in captured.err.lower()
+        assert "bad config" in captured.err
 
     def test_stdlib_version_mismatch_exits_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch

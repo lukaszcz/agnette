@@ -215,7 +215,7 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
             development_packages=discover_development_packages(stores, ctx.cwd),
         )
     except ValueError as exc:
-        print(f"error: invalid module roots configuration: {exc}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
 
     process_environment = dict(os.environ)

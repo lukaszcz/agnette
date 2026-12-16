@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.core.path import display_path
 from agnette.packages.development import (
     containing_development_package,
     discover_development_packages,
@@ -32,6 +33,7 @@ import sys
 import agnette.packages
 from agnette.packages.development import discover_development_packages
 from agnette.packages.manifest import load_manifest
+from agnette.core.path import display_path
 from agnette.packages.model import PackageInfo
 assert callable(discover_development_packages)
 assert callable(load_manifest)
@@ -175,10 +177,14 @@ def test_discovery_validates_path_dependency_identity(
     )
     _write_package(target, actual_name, version=actual_version)
 
-    with pytest.raises(ValueError, match="bravo"):
+    with pytest.raises(ValueError, match="bravo") as error:
         discover_development_packages(
             global_store(home=tmp_path / "home"), alpha / "alpha" / "main.agl"
         )
+
+    # Names the declaring package and the path that broke the declaration.
+    assert "'alpha'" in str(error.value)
+    assert display_path(target) in str(error.value)
 
 
 def test_discovery_rejects_a_symbolic_link_path_dependency(tmp_path: Path) -> None:
@@ -193,10 +199,12 @@ def test_discovery_rejects_a_symbolic_link_path_dependency(tmp_path: Path) -> No
     _write_package(target, "bravo")
     linked.symlink_to(target, target_is_directory=True)
 
-    with pytest.raises(ValueError, match="symbolic-link package dependency"):
+    with pytest.raises(ValueError, match="symbolic-link path") as error:
         discover_development_packages(
             global_store(home=tmp_path / "home"), alpha / "alpha" / "main.agl"
         )
+
+    assert "'bravo' of package 'alpha'" in str(error.value)
 
 
 def test_discovery_rejects_different_roots_with_the_same_package_identity(tmp_path: Path) -> None:

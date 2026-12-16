@@ -15,6 +15,7 @@ from pathlib import Path
 
 import semver
 
+from agnette.core.path import display_path
 from agnette.packages.model import PackageInfo
 from agnette.packages.store import StoreLayers
 
@@ -65,8 +66,8 @@ def discover_development_packages(stores: StoreLayers, anchor: Path) -> tuple[Pa
         previous_root = roots_by_name.setdefault(manifest.name, canonical_root)
         if previous_root != canonical_root:
             raise ValueError(
-                f"development dependencies resolve package {manifest.name!r} "
-                f"from both {previous_root} and {canonical_root}"
+                f"path dependencies resolve package {manifest.name!r} from both "
+                f"{display_path(previous_root)} and {display_path(canonical_root)}"
             )
         packages[canonical_root] = package
         for dependency_name, dependency in manifest.dependencies.items():
@@ -74,26 +75,38 @@ def discover_development_packages(stores: StoreLayers, anchor: Path) -> tuple[Pa
                 continue
             dependency_root = canonical_root / dependency.path
             if dependency_root.is_symlink():
-                raise ValueError(f"cannot use symbolic-link package dependency {dependency_root}")
+                raise ValueError(
+                    f"dependency {dependency_name!r} of package {manifest.name!r} cannot use "
+                    f"symbolic-link path {display_path(dependency_root)}"
+                )
             dependency_root = dependency_root.resolve()
             if (dependency_root / "package.toml").is_file():
-                add(_declared_dependency(dependency_root, dependency_name, dependency.version))
+                add(
+                    _declared_dependency(
+                        dependency_root, dependency_name, dependency.version, owner=manifest.name
+                    )
+                )
 
     add(seed)
     return tuple(packages.values())
 
 
-def _declared_dependency(root: Path, name: str, minimum: semver.Version) -> PackageInfo:
-    """Load the package at a declared path source, checking identity and floor."""
+def _declared_dependency(
+    root: Path, name: str, minimum: semver.Version, *, owner: str
+) -> PackageInfo:
+    """Load the package at *owner*'s declared path source, checking identity and floor."""
 
     package = PackageInfo.live_source(root, legacy_aliases=True)
     manifest = package.manifest
+    declared = f"dependency {name!r} of package {owner!r}"
     if manifest.name != name:
-        raise ValueError(f"development dependency {name!r} resolves package {manifest.name!r}")
+        raise ValueError(
+            f"{declared} has path {display_path(root)}, which holds package {manifest.name!r}"
+        )
     if manifest.version < minimum:
         raise ValueError(
-            f"development dependency {name!r} requires at least {minimum}, "
-            f"but path declares {manifest.version}"
+            f"{declared} requires at least {minimum}, but its path {display_path(root)} "
+            f"holds version {manifest.version}"
         )
     return package
 

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 
 from agnette.agl.modules.roots import RootSet, assemble_roots
 from agnette.config.context import current_config_context
-from agnette.config.general import ConfigFileError
 from agnette.config.module_roots import (
     StdlibResolutionError,
     load_module_roots,
@@ -138,10 +137,10 @@ def effective_exec_roots_or_none(
     """Build the effective module roots, reporting an invalid configuration.
 
     Same parameters as :func:`effective_exec_roots`. Catches
-    ``StdlibResolutionError``/``ValueError``, prints the single canonical
-    ``error: invalid module roots configuration: {exc}`` line to stderr (an
-    unloadable config file reports itself), and returns ``None`` instead of
-    raising — so every caller of this helper reports the same message the same way.
+    ``StdlibResolutionError``/``ValueError`` (a config file, package, or
+    standard-library failure, each naming its own cause), prints it as one
+    ``error: {exc}`` line to stderr, and returns ``None`` instead of raising — so
+    every caller of this helper reports the same message the same way.
     """
     try:
         return effective_exec_roots(
@@ -151,10 +150,8 @@ def effective_exec_roots_or_none(
             home=home,
             proj_dir=proj_dir,
         )
-    except ConfigFileError as exc:
-        print(f"error: {exc}", file=sys.stderr)
     except (StdlibResolutionError, ValueError) as exc:
-        print(f"error: invalid module roots configuration: {exc}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
     return None
 
 
