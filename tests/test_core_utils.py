@@ -144,6 +144,14 @@ class TestPrintFunctions:
         captured = capsys.readouterr()
         assert captured.out == f"dry-run: command [build]: (cd {tmp_path} && make)\n"
 
+    def test_print_status_marks_a_dry_runs_line_as_planned(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        dry_run.print_status("Fetching repo")
+        dry_run.set_enabled(True)
+        dry_run.print_status("Fetching repo")
+        assert capsys.readouterr().out == "Fetching repo\ndry-run: Fetching repo\n"
+
     def test_print_result_reports_a_real_run_as_done(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:

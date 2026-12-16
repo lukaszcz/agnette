@@ -21,6 +21,7 @@ from agnette.agm.project.layout import (
     project_repo_dir,
     project_root,
 )
+from agnette.core import dry_run
 from agnette.core.fs import chmod, exists, is_empty_dir, mkdir, read_text, stat, write_text
 from agnette.core.path import display_path
 from agnette.core.process import require_success
@@ -176,7 +177,7 @@ def use_embedded_layout(args: InitArgs, *, project_dir: Path, repo_url: str) -> 
     if repo_url:
         return False
     if exists(project_dir) and git_helpers.is_git_repo(project_dir):
-        print("git repo detected, choosing embedded layout")
+        dry_run.print_status("git repo detected, choosing embedded layout")
         return True
     return False
 

@@ -7,12 +7,13 @@ from pathlib import Path
 import agnette.agm.commands.sync.fetch as fetch_command
 import agnette.vcs.git as git_helpers
 from agnette.agm.project.layout import project_workspaces, require_current_project_dir
+from agnette.core import dry_run
 from agnette.core.path import display_path
 
 
 def _merge_worktree(project_dir: Path, worktree_path: Path) -> None:
     del project_dir
-    print(f"Merging {display_path(worktree_path)}", flush=True)
+    dry_run.print_status(f"Merging {display_path(worktree_path)}")
     git_helpers.merge(worktree_path)
 
 

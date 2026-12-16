@@ -21,7 +21,7 @@ def run(args: PkgSyncArgs) -> None:
         print(f"pkg sync: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     if not installed:
-        print("python requirements satisfied")
+        dry_run.print_status("python requirements satisfied")
     for spec in installed:
         requirement = f"python requirement {spec}"
         dry_run.print_result(f"installed {requirement}", f"would install {requirement}")

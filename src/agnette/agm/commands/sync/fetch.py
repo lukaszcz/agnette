@@ -11,6 +11,7 @@ from agnette.agm.project.layout import (
     require_current_project_dir,
 )
 from agnette.agm.project.worktree import sync_remote_tracking_branches
+from agnette.core import dry_run
 from agnette.core.fs import is_dir, iterdir
 from agnette.core.path import display_path
 from agnette.vcs.git import fetch_prune_all, find_first_git_repo, is_git_repo, worktree_prune
@@ -18,7 +19,7 @@ from agnette.vcs.git import fetch_prune_all, find_first_git_repo, is_git_repo, w
 
 def _fetch_repo(project_dir: Path, repo_path: Path) -> None:
     del project_dir
-    print(f"Fetching {display_path(repo_path)}", flush=True)
+    dry_run.print_status(f"Fetching {display_path(repo_path)}")
     worktree_prune(repo_path)
     fetch_prune_all(repo_path)
     sync_remote_tracking_branches(repo_path)

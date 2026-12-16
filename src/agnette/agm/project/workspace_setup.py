@@ -15,7 +15,6 @@ from agnette.agm.project.layout import (
 )
 from agnette.agm.project.workspace_env import load_workspace_env
 from agnette.core import dry_run
-from agnette.core.path import display_path
 from agnette.core.process import require_success
 
 
@@ -51,10 +50,10 @@ def run_setup(*, cwd: Path | None = None, env: dict[str, str] | None = None) -> 
         if setup_path.is_file() and os.access(setup_path, os.X_OK)
     ]
     if not runnable_paths:
-        print(f"No setup scripts found for {target_name}.")
+        dry_run.print_status(f"No setup scripts found for {target_name}.")
         return
 
-    print(f"Running setup for {target_name}...")
+    dry_run.print_status(f"Running setup for {target_name}...")
     for setup_path in runnable_paths:
         try:
             setup_label = setup_path.relative_to(workspace_dir)
@@ -63,8 +62,6 @@ def run_setup(*, cwd: Path | None = None, env: dict[str, str] | None = None) -> 
                 setup_label = setup_path.relative_to(project_dir)
             except ValueError:
                 setup_label = setup_path
-        print(f"Running {setup_label}...")
-        if dry_run.enabled():
-            dry_run.print_operation("run-setup", display_path(setup_path))
+        dry_run.print_status(f"Running {setup_label}...")
         require_success(["bash", str(setup_path)], cwd=workspace_dir, env=setup_env)
     dry_run.print_result(f"Setup complete for {target_name}.")
