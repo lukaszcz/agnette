@@ -22,7 +22,7 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 - **Descriptor composition** (`runtime/descriptors.py`) is eval-free: `DescriptorComposer` substitutes argument descriptors' terms into a template's term and runs the same derivation lowering runs (`type_derivation.py`) over the program's nominal shapes, so a composed descriptor equals the concrete descriptor of the instantiated type. Compositions are memoised per run; an instantiation with no wire form (`unit` in a wire position) raises a defined error that the evaluator reports as the AgL `TypeError`.
 - **Decoding** (`runtime/convert.py`) builds values from the typeless decode schema; omitted defaulted fields are filled on demand from the linked nominal descriptor.
 - **Untyped walks** (uncaught-error fields, trace payloads) degrade cycles and non-data to markers; casts raise instead.
-- **Error wording** is shared: a schema violation is worded once (`validation_message`, `runtime/convert.py`; `classify_violations`, `runtime/codec.py`) for agent and shell output, casts, and host values; `runtime/messages.py` bounds and quotes payloads in messages.
+- **Error wording** is shared: a schema violation is worded once (`validation_message`, `runtime/convert.py`; `classify_violations`, `runtime/codec.py`) for agent and shell output, casts, and host values; `util/text.py` bounds and quotes payloads and counts nouns in messages; `runtime/messages.py` words a rejected host value with its origin.
 
 ## Host-Backed Values and Tracing
 
