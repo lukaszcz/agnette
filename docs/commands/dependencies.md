@@ -53,7 +53,8 @@ of any workspace:
 - [`agm dep new`](#agm-dep-new) and [`agm dep switch`](#agm-dep-switch) declare a dependency
   for the current workspace.
 - [`agm init`](workspaces.md#agm-init) declares the dependencies already under `deps/` for
-  the main workspace.
+  the main workspace while no config declares any, as when a project with checked-out
+  dependencies is first initialized.
 - Opening a branch workspace gives it the dependencies of its parent workspace (the main
   workspace by default; a branch parent's include the main workspace's): for each, the
   checkout named after the new branch when it exists, else the dependency's main checkout.

@@ -161,8 +161,9 @@ GIT:    --no-git-init | --no-repo-git | --no-config-git | --no-notes-git
 Initializes a project: creates the directories of the chosen
 [layout](index.md#projects), an `env.sh` and an executable `setup.sh` in the config
 directory, and records the project name in `config.toml`. With `REPO_URL`, it clones the
-repository as the main repository. Dependencies already checked out under `deps/` are
-[declared](dependencies.md#dependency-environment) for the main workspace.
+repository as the main repository. While no config declares a dependency, those already
+checked out under `deps/` are [declared](dependencies.md#dependency-environment) for the main
+workspace; a later `init` changes no declaration.
 
 The project directory is
 

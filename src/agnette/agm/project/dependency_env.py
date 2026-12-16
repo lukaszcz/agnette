@@ -242,7 +242,8 @@ def update_dependency_configs(
     An entry naming an existing checkout of its dependency is kept, so a
     ``dep switch`` selection survives; a missing (inherited) or dangling entry
     gets the config's default checkout. With *adopt*, used by project
-    initialization, the dependencies under the deps directory are declared too.
+    initialization, the dependencies under the deps directory are declared too
+    while no config declares any.
     """
 
     deps_dir = project_deps_dir(project_dir)
@@ -252,7 +253,7 @@ def update_dependency_configs(
         if dependency.inherited
         or not _is_dependency_checkout(deps_dir / dep_name, dependency.checkout)
     }
-    if adopt and is_dir(deps_dir):
+    if adopt and is_dir(deps_dir) and not _declaring_configs(project_dir):
         dep_names.update(path.name for path in iterdir(deps_dir))
     _select_default_checkouts(project_dir, config_branch, dep_names)
 

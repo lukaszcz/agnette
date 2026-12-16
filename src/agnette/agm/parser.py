@@ -90,7 +90,8 @@ _HELP_TEXTS: dict[str, str] = {
 
         Initialize a project in the current directory, or in PROJECT_NAME/. With
         REPO_URL, clone it into repo/ (split) or the project root (embedded).
-        Dependencies already under deps/ are recorded in config.toml [deps].
+        While no config.toml declares a dependency, the ones already under
+        deps/ are recorded in the main config.toml [deps].
 
         The layout defaults to embedded when the project directory is already a
         git repo, else split. An embedded repo without commits gets an initial

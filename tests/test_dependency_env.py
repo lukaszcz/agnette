@@ -483,6 +483,19 @@ class TestUpdateMainDependencyConfigs:
             "libb": "main",
         }
 
+    @pytest.mark.parametrize("declaring_workspace", [None, "owner"])
+    def test_adopting_declares_nothing_once_a_config_declares_a_dependency(
+        self, tmp_path: Path, env: dict[str, str], declaring_workspace: str | None
+    ) -> None:
+        """Regression: re-running init declared a branch workspace's dependency for main."""
+        project_dir = self._workspace_project(tmp_path)
+        for dep_name in ("declared", "undeclared"):
+            init_repo(project_dir / "deps" / dep_name / "main", env)
+        _declare(project_dir, declaring_workspace, declared="main")
+        update_dependency_configs(project_dir, None, adopt=True)
+        expected = {"declared": "main"} if declaring_workspace is None else {}
+        assert read_deps_table(config_toml_file(project_dir, None)) == expected
+
     def test_leaves_a_declared_dependency_without_a_checkout(self, tmp_path: Path) -> None:
         project_dir = self._workspace_project(tmp_path)
         (project_dir / "deps" / "mylib").mkdir(parents=True)

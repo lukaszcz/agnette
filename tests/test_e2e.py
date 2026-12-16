@@ -3688,6 +3688,7 @@ class TestInit:
     def test_init_updates_existing_dependency_toml_config(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
+        """A first init declares the dependencies already checked out for main."""
         project = tmp_path / "proj"
         dep_bare = make_bare_repo(tmp_path / "vyper-automation.git", env)
         dep = project / "deps" / "vyper-automation" / "main"
@@ -3699,6 +3700,30 @@ class TestInit:
         with (project / "config" / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
         assert parsed.get("deps") == {"vyper-automation": "main"}
+
+    def test_reinit_keeps_a_branch_workspaces_dependency_out_of_the_other_configs(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: re-running init declared every dependency on disk for main."""
+        bare = make_bare_repo(tmp_path / "proj.git", env)
+        bare_dep = make_bare_repo(tmp_path / "lib.git", env)
+        run_agm(["init", "proj", str(bare)], env=env, cwd=str(tmp_path))
+        project = tmp_path / "proj"
+        for branch in ("dep-owner", "unrelated"):
+            run_agm(["wt", "new", branch], env=env, cwd=str(project / "repo"))
+        run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project / "worktrees/dep-owner"))
+
+        def configs() -> dict[Path, str]:
+            return {
+                path: path.read_text(encoding="utf-8")
+                for path in (project / "config").rglob("config.toml")
+            }
+
+        before = configs()
+
+        run_agm(["init", "proj"], env=env, cwd=str(tmp_path))
+
+        assert configs() == before
 
     def test_init_with_branch(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "proj.git", env)
