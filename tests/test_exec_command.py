@@ -3743,7 +3743,7 @@ class TestProgramValueArguments:
             exec_command.run(_exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
-        assert capsys.readouterr().err.startswith("error:")
+        assert capsys.readouterr().err.startswith(f"{agl_file}:1:")
 
     def test_an_unknown_flag_after_a_valid_one_is_the_programs_own_usage_error(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -4291,7 +4291,7 @@ class TestProgramOptionAttributesCLI:
             exec_command.run(_exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
-        assert capsys.readouterr().err.startswith("error:")
+        assert capsys.readouterr().err.startswith(f"{agl_file}:1:")
 
 
 class TestProgramArgumentsDynamicHelp:
@@ -4997,6 +4997,30 @@ class TestProgramArgumentValueOrigin:
             exec_command.run(ExecArgs(file=str(agl_file), argument_tokens=["--no-trace"]))
 
         assert "from environment variable AGL_TEST_COUNT:" in capsys.readouterr().err
+
+
+class TestProgramOptionCollisionLocation:
+    """A program parameter whose option collides is reported at its declaration."""
+
+    @pytest.mark.parametrize(
+        "parameter",
+        [
+            "@arg-named echo: bool = false",
+            '@opt-short("h") @arg-named verbose: bool = false',
+            "@arg-named cache: bool = false, @arg-named no-cache: bool = false",
+        ],
+    )
+    def test_the_parameter_is_located(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], parameter: str
+    ) -> None:
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, f"let x = 1\nprogram def main({parameter}) -> unit = ()\n")
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(_exec_args_no_trace(agl_file))
+
+        assert exc_info.value.code == 1
+        assert capsys.readouterr().err.startswith(f"{agl_file}:2:")
 
 
 class TestUndispatchableAgentOrigin:

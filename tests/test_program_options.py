@@ -382,7 +382,7 @@ class TestBuildProgramCommand:
     def test_named_param_colliding_with_a_builtin_flag_is_rejected(self) -> None:
         result = build_program_command(_program(_param("help", TextType())), EXEC_RESERVED_FLAGS)
 
-        assert result == ReservedFlagError(parameter="help", flag="--help")
+        assert result == ReservedFlagError(parameter="help", flag="--help", span=_SPAN)
 
     def test_named_param_named_like_an_engine_setting_shadows_its_bare_flag(self) -> None:
         params = engine_setting_params()
@@ -400,7 +400,7 @@ class TestBuildProgramCommand:
         # ``--stdlib``, so only a bool param's negative form collides.
         result = build_program_command(_program(_param("stdlib", BoolType())), EXEC_RESERVED_FLAGS)
 
-        assert result == ReservedFlagError(parameter="stdlib", flag="--no-stdlib")
+        assert result == ReservedFlagError(parameter="stdlib", flag="--no-stdlib", span=_SPAN)
 
     def test_bool_negative_colliding_with_another_params_positive_flag_is_rejected(self) -> None:
         result = build_program_command(
@@ -409,7 +409,7 @@ class TestBuildProgramCommand:
         )
 
         assert result == DuplicateOptionFlagError(
-            first_parameter="cache", second_parameter="no-cache", flag="--no-cache"
+            first_parameter="cache", second_parameter="no-cache", flag="--no-cache", span=_SPAN
         )
 
     def test_option_negative_colliding_with_another_bool_params_positive_flag_is_rejected(
@@ -424,7 +424,7 @@ class TestBuildProgramCommand:
         )
 
         assert result == DuplicateOptionFlagError(
-            first_parameter="region", second_parameter="no-region", flag="--no-region"
+            first_parameter="region", second_parameter="no-region", flag="--no-region", span=_SPAN
         )
 
     def test_external_name_is_what_the_reservation_check_sees(self) -> None:
@@ -432,7 +432,7 @@ class TestBuildProgramCommand:
             _program(_param("tag", TextType(), external="help")), EXEC_RESERVED_FLAGS
         )
 
-        assert result == ReservedFlagError(parameter="tag", flag="--help")
+        assert result == ReservedFlagError(parameter="tag", flag="--help", span=_SPAN)
 
     def test_two_params_renamed_onto_the_same_external_name_collide(self) -> None:
         result = build_program_command(
@@ -444,7 +444,7 @@ class TestBuildProgramCommand:
         )
 
         assert result == DuplicateOptionFlagError(
-            first_parameter="first", second_parameter="second", flag="--shared"
+            first_parameter="first", second_parameter="second", flag="--shared", span=_SPAN
         )
 
     def test_short_option_colliding_with_a_reserved_host_short_is_rejected(self) -> None:
@@ -452,7 +452,7 @@ class TestBuildProgramCommand:
             _program(_param("path", TextType(), short="p")), EXEC_RESERVED_FLAGS
         )
 
-        assert result == ReservedFlagError(parameter="path", flag="-p")
+        assert result == ReservedFlagError(parameter="path", flag="-p", span=_SPAN)
 
     def test_exec_only_flags_are_free_on_a_registered_command(self) -> None:
         result = build_program_command(
@@ -494,7 +494,7 @@ class TestBuildProgramCommand:
     def test_help_flags_are_reserved_on_every_surface(self, reserved: frozenset[str]) -> None:
         result = build_program_command(_program(_param("tag", TextType(), short="h")), reserved)
 
-        assert result == ReservedFlagError(parameter="tag", flag="-h")
+        assert result == ReservedFlagError(parameter="tag", flag="-h", span=_SPAN)
 
     def test_short_option_colliding_with_another_params_short_is_rejected(self) -> None:
         result = build_program_command(
@@ -506,7 +506,7 @@ class TestBuildProgramCommand:
         )
 
         assert result == DuplicateOptionFlagError(
-            first_parameter="alpha", second_parameter="author", flag="-a"
+            first_parameter="alpha", second_parameter="author", flag="-a", span=_SPAN
         )
 
     def test_distinct_shorts_are_accepted(self) -> None:

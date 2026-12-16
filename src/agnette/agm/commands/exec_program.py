@@ -61,7 +61,7 @@ from typing import TYPE_CHECKING, NoReturn, assert_never
 
 from agnette.agent.session.service import create_agl_session_host
 from agnette.agl import ArgumentPreflightFailure, PipelineDriver
-from agnette.agl.diagnostics import format_diagnostic
+from agnette.agl.diagnostics import diagnostic_from_span, format_diagnostic
 from agnette.agl.ir.static_keys import HostParamKey
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.runtime.agents import value_driven_agent_factory
@@ -178,6 +178,7 @@ def _bind_host_inputs(
     package_config: TomlDict | None = None,
     manifest_anchor: PathAnchor | None = None,
     inherit_scope: InheritScope | None = None,
+    source_name: str | None,
 ) -> tuple[tuple[object, ...], ParamValueTiers]:
     """Bind one selected program's CLI, environment, and config host inputs.
 
@@ -185,7 +186,8 @@ def _bind_host_inputs(
     included; *declared_params* and *declared_programs* additionally hold the
     module and function parameters and the other programs its closure merely
     declares, which only exempt their config keys from the undeclared-key warnings
-    (a program's: the keys of its own table).
+    (a program's: the keys of its own table). *source_name* names an unlabeled
+    entry source in a located diagnostic.
 
     This is the only execution-host path that combines the signature and
     host-parameter surfaces.  Registered commands reach it through
@@ -205,7 +207,10 @@ def _bind_host_inputs(
         raise SystemExit(1)
     command_result = build_program_command(program, reserved_flags, params)
     if not isinstance(command_result, ProgramCommand):
-        print(f"error: {_program_option_error_message(command_result)}", file=sys.stderr)
+        diagnostic = diagnostic_from_span(
+            _program_option_error_message(command_result), command_result.span
+        )
+        print(format_diagnostic(diagnostic, source_name=source_name), file=sys.stderr)
         raise SystemExit(1)
     program_command = command_result
     try:
@@ -345,11 +350,11 @@ def _program_option_error_message(error: ProgramOptionError) -> str:
     match error:
         case ReservedFlagError(parameter=parameter, flag=flag):
             return (
-                f"program parameter {parameter!r} cannot take the option {flag!r}: "
-                "the command reserves it"
+                f"Program parameter {parameter!r} cannot take the option {flag!r}: "
+                "the command reserves it."
             )
         case DuplicateOptionFlagError(first_parameter=first, second_parameter=second, flag=flag):
-            return f"program parameters {first!r} and {second!r} both take the option {flag!r}"
+            return f"Program parameters {first!r} and {second!r} both take the option {flag!r}."
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 
@@ -625,6 +630,7 @@ def run(
             else None
         ),
         inherit_scope=InheritScope(partial(_inherit_registry, packages, ctx), ctx.cwd),
+        source_name=diagnostic_source_name,
     )
     # Program arguments are validated against the lowered program, so this
     # preflight lowers the graph.  It must report a failure (exit 1) BEFORE

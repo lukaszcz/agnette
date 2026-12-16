@@ -67,6 +67,7 @@ from agnette.agl.runtime.types import (
     ProgramDeclInfo,
     ProgramParamInfo,
 )
+from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
 from agnette.agm.cli_support.execution_options import (
     EXECUTION_OPTION_NAMES,
@@ -601,10 +602,14 @@ def protect_potential_program_values(
 
 @dataclass(frozen=True, slots=True)
 class ReservedFlagError:
-    """One program parameter's projected flag collides with a reserved host flag."""
+    """One program parameter's projected flag collides with a reserved host flag.
+
+    ``span`` is the parameter's declaration.
+    """
 
     parameter: str
     flag: str
+    span: SourceSpan
 
 
 @dataclass(frozen=True, slots=True)
@@ -615,12 +620,14 @@ class DuplicateOptionFlagError:
     ``no-cache: bool`` are both plausible parameter names, yet the first's
     negative flag (``--no-cache``) and the second's positive flag spell the
     same string. ``first_parameter``/``second_parameter`` are the colliding
-    parameters' declared names, in declaration order.
+    parameters' declared names, in declaration order; ``span`` is the second's
+    declaration.
     """
 
     first_parameter: str
     second_parameter: str
     flag: str
+    span: SourceSpan
 
 
 type ProgramOptionError = ReservedFlagError | DuplicateOptionFlagError
@@ -1576,10 +1583,13 @@ def _check_reservation(
             param, *(project_option(name, param.type) for name in param.cli.names)
         ):
             if flag in reserved_flags:
-                return ReservedFlagError(parameter=param.name, flag=flag)
+                return ReservedFlagError(parameter=param.name, flag=flag, span=param.span)
             if flag in seen:
                 return DuplicateOptionFlagError(
-                    first_parameter=seen[flag], second_parameter=param.name, flag=flag
+                    first_parameter=seen[flag],
+                    second_parameter=param.name,
+                    flag=flag,
+                    span=param.span,
                 )
             seen[flag] = param.name
     return None
