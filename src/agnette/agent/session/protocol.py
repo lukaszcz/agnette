@@ -125,8 +125,12 @@ class SessionOperations:
     stats: Callable[[], SessionStats] | None = None
 
 
+#: How an unsupported-operation error names sessions whose agent and transport it was not told.
+UNNAMED_SESSIONS = "Sessions of this backend"
+
+
 def unsupported_operation(
-    operation: SessionOperation, sessions: str = "Sessions of this backend"
+    operation: SessionOperation, sessions: str = UNNAMED_SESSIONS
 ) -> SessionHostError:
     """The error for an *operation* that *sessions* (a plural phrase) do not implement natively."""
     return SessionHostError(f"{sessions} do not support {operation}", operation)

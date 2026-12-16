@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from agnette.sandbox.request import SandboxLimits
 
 from agnette.agent.session.protocol import (
+    UNNAMED_SESSIONS,
     BackendSettings,
     PortableSession,
     PortableSet,
@@ -523,7 +524,7 @@ class SessionService:
             )
         )
         handle = str(uuid4())
-        kind = f"{type(agent).__name__} sessions on the {transport.value} transport"
+        kind = f"{type(agent).__name__} sessions on the {transport} transport"
         self._entries[handle] = _SessionEntry(backend, ephemeral, kind)
         return handle
 
@@ -669,7 +670,9 @@ class SessionService:
             if not entry.closed:
                 entry.release_backend()
         for handle, portable in portables.sessions.items():
-            kind = self._entries[handle].kind
+            # A snapshot may arrive for a handle this process never held an entry for.
+            source = self._entries.get(handle)
+            kind = source.kind if source is not None else UNNAMED_SESSIONS
             self._entries[handle] = _SessionEntry(_Unmaterialized(portable), False, kind)
 
     def continues_conversation(self, handle: str) -> bool:
