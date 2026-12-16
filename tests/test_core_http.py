@@ -1336,6 +1336,18 @@ _CONNECTION = urllib3.connection.HTTPConnection("example.test", 8080)
             id="refused",
         ),
         pytest.param(
+            requests.exceptions.ConnectionError(
+                _retries_exhausted(
+                    urllib3.exceptions.NameResolutionError(
+                        "example.test", _CONNECTION, OSError(-2, "Name or service not known")
+                    )
+                )
+            ),
+            "connection",
+            "example.test:8080: Failed to resolve 'example.test' (Name or service not known)",
+            id="errno-dropped",
+        ),
+        pytest.param(
             requests.exceptions.ConnectTimeout(
                 _retries_exhausted(
                     urllib3.exceptions.ConnectTimeoutError(_CONNECTION, "Connection timed out")

@@ -529,6 +529,8 @@ _CLASSIFIERS: tuple[tuple[type[requests.exceptions.RequestException], TransportE
 
 # urllib3's rendering of the pool or connection a failure belongs to.
 _ENDPOINT = re.compile(r"HTTPS?Connection(?:Pool)?\(host='([^']*)', port=(\d+)\): ")
+# Python's ``OSError`` rendering inside urllib3's text.
+_ERRNO = re.compile(r"\[Errno -?\d+\] ")
 
 
 def _failure_text(exc: BaseException) -> str:
@@ -551,7 +553,7 @@ def _failure_text(exc: BaseException) -> str:
                 break
         cause = nested
     text = next((arg for arg in reversed(args) if isinstance(arg, str)), str(cause))
-    text = _ENDPOINT.sub("", text)
+    text = _ERRNO.sub("", _ENDPOINT.sub("", text))
     return text if endpoint is None else f"{endpoint[1]}:{endpoint[2]}: {text}"
 
 
