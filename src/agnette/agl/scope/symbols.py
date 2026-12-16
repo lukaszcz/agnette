@@ -1774,7 +1774,9 @@ class TypeArgumentsError(AglScopeError):
     type declares; a declaration's path takes none, but a builtin receiver's
     bare generic head. The message names the segment as spelled, and -- when
     the segment selects such an owner -- the owner's type parameter count
-    against the *given* one. *declared* marks a segment of a declaration's path.
+    against the *given* one. *declared* marks a segment of a declaration's path;
+    *restated* is that declaration's head with the type parameters moved after
+    its name, when every argument is one.
     """
 
     def __init__(
@@ -1784,6 +1786,7 @@ class TypeArgumentsError(AglScopeError):
         *,
         given: int = 0,
         declared: bool = False,
+        restated: str | None = None,
         span: SourceSpan,
     ) -> None:
         if declared:
@@ -1791,6 +1794,8 @@ class TypeArgumentsError(AglScopeError):
                 "a declaration path takes them only on the builtin receiver of a method "
                 f"({BARE_GENERIC_RECEIVER_FORMS})"
             )
+            if restated is not None:
+                reason += f"; write the type parameters after the name: '{restated}'"
         elif arity is None:
             reason = "it selects no generic type owning the next segment as an inline member"
         else:

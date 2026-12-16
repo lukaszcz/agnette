@@ -77,6 +77,7 @@ from agnette.agl.modules.ids import (
     RESERVED_ID,
     ModuleId,
     render_route_member,
+    spell_scope_path,
 )
 from agnette.agl.scope.attributes import recognize_attributes
 from agnette.agl.scope.imports import (
@@ -270,6 +271,7 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.syntax.spans import SourceSpan, span_covering
 from agnette.agl.syntax.types import (
     BUILTIN_TYPE_NAMES,
+    NULLARY_BUILTIN_TYPE_NAMES,
     SELF_TYPE_PARAM,
     TYPE_PARAMETER_WILDCARD,
     AppliedT,
@@ -429,6 +431,22 @@ def _bare_generic_receiver_error(span: SourceSpan) -> AglScopeError:
         f"{BARE_GENERIC_RECEIVER_FORMS}.",
         span=span,
     )
+
+
+def _declared_type_arguments(
+    declaration: FuncDef, own: tuple[ScopeSegment, ...], head: TypeExpr
+) -> TypeArgumentsError:
+    """The rejection of type arguments on *declaration*'s head *head*, its path written *own*.
+
+    When they are all type parameters, the repair writes them after the name instead.
+    """
+    restated = (
+        f"{spell_scope_path((*scope_names(own), declaration.name))}"
+        f"[{', '.join(declaration.type_param_slots)}]"
+        if all(isinstance(argument, NameT) for argument in _head_arguments(head))
+        else None
+    )
+    return TypeArgumentsError(own[-1].name, None, declared=True, restated=restated, span=head.span)
 
 
 def _beneath_alias_error(alias_path: ScopePath, span: SourceSpan) -> AglScopeError:
@@ -1396,18 +1414,16 @@ class _Resolver(ModuleSources):
         """Classify one ``def``'s head, written in scope *base*, and its receiver,
         after preceding lexical contributions are visible."""
         head = declaration.receiver_type
+        own = declaration.scope_path[len(base) :]
         if not declaration.is_method:
             if head is not None:
-                raise TypeArgumentsError(
-                    declaration.scope_path[-1].name, None, declared=True, span=head.span
-                )
+                raise _declared_type_arguments(declaration, own, head)
             return
         receiver = declaration.params[0]
         path = _written_scope(declaration)
-        own = declaration.scope_path[len(base) :]
         self._reject_alias_receiver(path, own, receiver.span)
         owner = (
-            self._receiver_head(path, head, _head_arguments(head))
+            self._receiver_head(declaration, own, head)
             if head is not None
             else self._receiver_owner(declaration.scope_path, receiver, own)
         )
@@ -1474,16 +1490,17 @@ class _Resolver(ModuleSources):
         return ReceiverOwner(self._module_id, (name,), BuiltinMethodReceiver(name))
 
     def _receiver_head(
-        self, owner_path: ScopePath, head: TypeExpr, written: tuple[TypeExpr, ...]
+        self, declaration: FuncDef, own: tuple[ScopeSegment, ...], head: TypeExpr
     ) -> ReceiverOwner:
-        """Classify method head *head*, applied to type arguments *written*, at *owner_path*.
+        """Classify method *declaration*'s applied head *head*, its path written as *own*.
 
         Only a builtin receiver in its bare generic form (``array[E]``,
-        ``dict[K, V]``) or ``dict[text, V]`` takes them, each of its own a
-        distinct one of *written*'s names; any other head declares beneath a
-        type application.
+        ``dict[K, V]``) or ``dict[text, V]`` takes type arguments, each of its
+        own a distinct one of the written names; any other head declares
+        beneath a type application.
         """
-        slots = [argument for argument in written if isinstance(argument, NameT)]
+        owner_path = _written_scope(declaration)
+        slots = [argument for argument in _head_arguments(head) if isinstance(argument, NameT)]
         arguments: tuple[TypeExpr, ...]
         if isinstance(head, ArrayT):
             name, arguments = "array", (head.elem,)
@@ -1491,7 +1508,7 @@ class _Resolver(ModuleSources):
             name = "dict"
             arguments = (head.value,) if isinstance(head.key, TextT) else (head.key, head.value)
         else:
-            raise TypeArgumentsError(owner_path[-1], None, declared=True, span=head.span)
+            raise _declared_type_arguments(declaration, own, head)
         indices = {slot.node_id: index for index, slot in enumerate(slots)}
         parameters = tuple(indices.get(argument.node_id, -1) for argument in arguments)
         if -1 in parameters or len(set(parameters)) != len(parameters):
@@ -3310,8 +3327,12 @@ class _Resolver(ModuleSources):
                 else None
             )
             if chain is None:
-                if isinstance(node, (NameT, AppliedT)) and (
-                    node.name not in type_param_set or node.node_id in self._trait_positions
+                # An applied nullary builtin (``int[int]``) selects nothing:
+                # typecheck rejects its type arguments.
+                if (
+                    isinstance(node, (NameT, AppliedT))
+                    and node.name not in NULLARY_BUILTIN_TYPE_NAMES
+                    and (node.name not in type_param_set or node.node_id in self._trait_positions)
                 ):
                     self._select_type_name(node.name, node.span, node.node_id)
                 return
