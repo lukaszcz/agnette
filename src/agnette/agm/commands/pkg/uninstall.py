@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from agnette.agm.cli_support.args import PkgUninstallArgs
 from agnette.agm.cli_support.pkg_store import (
     fail,
@@ -19,8 +21,10 @@ def run(args: PkgUninstallArgs) -> None:
     context = current_config_context()
     try:
         layers = pkg_target(context, project=args.project)
-        uninstall_package(layers, args.name)
+        warning = uninstall_package(layers, args.name)
     except PackageInstallError as exc:
         fail(exc)
+    if warning is not None:
+        print(f"warning: {warning}", file=sys.stderr)
     warn_if_project_selection_broken(context, project=args.project)
     dry_run.print_result(f"uninstalled {args.name}")

@@ -16,6 +16,7 @@ import semver
 from agnette import stdlib_locator
 from agnette.config import context as config_context
 from agnette.core import dry_run, fs
+from agnette.core.path import display_path
 from agnette.core.pyenv import RequirementInstallError
 from agnette.packages.activation import (
     ActivationIndex,
@@ -28,6 +29,8 @@ from agnette.packages.activation import (
     load_activation_index,
     load_package_provenance,
     merge_package_commands,
+    missing_store_tree,
+    missing_tree_error,
     reconcile_package_commands,
     resolve_indexed_packages,
     store_selection,
@@ -215,11 +218,16 @@ class _InstallState:
     ``inherited`` is the selection of the layer beneath a project store (the
     global store's): it satisfies dependencies and completes requirement
     checks, but its packages are never activated in ``index``.
+
+    ``missing`` holds the selections set aside from ``index`` because their
+    store trees are gone: the transaction may select those names again (an
+    install re-creates the tree) and may not commit while one is left out.
     """
 
     store: PackageStore
     index: ActivationIndex
     inherited: tuple[PackageInfo, ...] = ()
+    missing: dict[str, ActivePackage] = field(default_factory=dict)
     installing: set[Path] = field(default_factory=set)
     resolved: set[Path] = field(default_factory=set)
     created: list[Path] = field(default_factory=list)
@@ -329,9 +337,7 @@ def _install_with_plan(
 
     store = layers.stores[0]
     with _package_operation_lock(store):
-        state = _InstallState(
-            store, index=_load_install_index(store), inherited=_load_inherited_selection(layers)
-        )
+        state = _open_install_state(store, inherited=_load_inherited_selection(layers))
         try:
             package = install(state)
             command_shadows = _commit_install_activation(state, package, report_shadows=shadow)
@@ -394,10 +400,11 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
             )
             previous = _publish_staged_refresh(staging, destination)
             published = (staging, previous)
-            state = _InstallState(store, index=_load_install_index(store))
+            state = _open_install_state(store)
             _deactivate_release_incompatible_packages(state)
             _resolve_dependencies(package, state)
             _activate_package(installed, state, editable_root=None, shadow=False)
+            _require_missing_reselected(state)
             digest_path = store.source_manifest_digest_path(
                 package.manifest.name, package.manifest.version, for_replacement=True
             )
@@ -454,22 +461,24 @@ def install_archive_with_plan(
     )
 
 
-def uninstall_package(layers: StoreLayers, target: str) -> None:
+def uninstall_package(layers: StoreLayers, target: str) -> str | None:
     """Remove an exact stored version, or the active package when unqualified.
 
     Editable packages have no copied tree or record, so removal only drops
-    their activation selection. The remaining effective selection is checked
-    over the inherited one (*layers*: see :class:`~agnette.packages.store.StoreLayers`).
+    their activation selection, as it does for a selection whose store tree is
+    already gone; that case returns a warning to report. The remaining
+    effective selection is checked over the inherited one (*layers*: see
+    :class:`~agnette.packages.store.StoreLayers`).
     """
 
     store = layers.stores[0]
     if not store.root.exists():
         raise _not_installed(store, *parse_package_target(target))
     with _package_operation_lock(store):
-        _uninstall_package(layers, target)
+        return _uninstall_package(layers, target)
 
 
-def _uninstall_package(layers: StoreLayers, target: str) -> None:
+def _uninstall_package(layers: StoreLayers, target: str) -> str | None:
     store = layers.stores[0]
     inherited = _load_inherited_selection(layers)
     name, version = parse_package_target(target)
@@ -491,12 +500,23 @@ def _uninstall_package(layers: StoreLayers, target: str) -> None:
     active = index.packages.get(name)
     if version is not None and (active is None or active.version != version):
         _uninstall_inactive_version(store, name, version)
-        return
+        return None
     if active is None:
         if tombstone.exists():
             _finish_uninstall(store, name, tombstone)
-            return
+            return None
         raise _not_installed(store, name, None)
+    packages = dict(index.packages)
+    del packages[name]
+    missing = missing_store_tree(store, name, active)
+    if missing is not None and not tombstone.exists():
+        _commit_deactivation(store, name, ActivationIndex(packages), inherited)
+        if not dry_run.enabled():
+            _remove_package_provenance(store, name, active.version)
+        return (
+            f"package {name!r} version {active.version} was already missing from its store "
+            f"directory {display_path(missing)}"
+        )
     root: Path | None = None
     entries: tuple[RecordEntry, ...] = ()
     if active.editable is None:
@@ -523,14 +543,12 @@ def _uninstall_package(layers: StoreLayers, target: str) -> None:
             raise PackageInstallError(
                 f"package integrity check failed for {name!r}: {error_detail(exc)}"
             ) from exc
-    packages = dict(index.packages)
-    del packages[name]
     if root is None or dry_run.enabled():
         _commit_deactivation(store, name, ActivationIndex(packages), inherited)
         if root is not None:
             _remove_recorded_tree(root, entries)
             _remove_package_provenance(store, name, active.version)
-        return
+        return None
 
     if tombstone.exists():
         _finish_uninstall(store, name, tombstone)
@@ -550,6 +568,7 @@ def _uninstall_package(layers: StoreLayers, target: str) -> None:
             ) from activation_error
         raise
     _finish_uninstall(store, name, tombstone, version=active.version)
+    return None
 
 
 def _commit_deactivation(
@@ -1320,15 +1339,37 @@ def _already_installed_error(manifest: PackageManifest) -> PackageInstallError:
     )
 
 
-def _load_install_index(store: PackageStore) -> ActivationIndex:
+def _open_install_state(
+    store: PackageStore, *, inherited: tuple[PackageInfo, ...] = ()
+) -> _InstallState:
+    """Open an install transaction on *store*, setting aside selections whose tree is gone."""
+
     try:
         index = load_activation_index(store)
-        for name, active in index.packages.items():
+        missing = {
+            name: active
+            for name, active in index.packages.items()
+            if missing_store_tree(store, name, active) is not None
+        }
+        present = ActivationIndex(
+            {name: active for name, active in index.packages.items() if name not in missing},
+            index.commands,
+        )
+        for name, active in present.packages.items():
             if active.editable is None:
                 load_package_provenance(store, name, active.version)
-        return reconcile_package_commands(store, index)
+        reconciled = reconcile_package_commands(store, present)
     except PackageActivationError as exc:
         raise PackageInstallError(str(exc)) from exc
+    return _InstallState(store, index=reconciled, inherited=inherited, missing=missing)
+
+
+def _require_missing_reselected(state: _InstallState) -> None:
+    """Refuse to commit while a selection set aside for its missing tree is left out."""
+
+    for name, active in state.missing.items():
+        if name not in state.index.packages:
+            raise PackageInstallError(str(missing_tree_error(state.store, name, active.version)))
 
 
 def _next_registration_order(state: _InstallState) -> int:
@@ -1363,6 +1404,7 @@ def _commit_install_activation(
     # A real install has already published its trees, so activation is
     # (re)validated straight from the store; only a dry run stands its
     # transient plan in for the store, matching the cached resolution below.
+    _require_missing_reselected(state)
     transient_packages = state.transient_packages if dry_run.enabled() else None
     prepare_packages = _transaction_resolved_packages(state) if dry_run.enabled() else None
     try:

@@ -1055,12 +1055,34 @@ def resolve_active_package(
             f"active package {name!r} resolves outside the package store root"
         ) from exc
     if not root.is_dir():
-        raise PackageActivationError(
-            f"package {name!r} version {active.version} is selected but not installed "
-            f"in the {describe_store(store)}"
-        )
+        raise missing_tree_error(store, name, active.version)
     manifest = _load_installed_manifest(root, f"selected package {name!r}")
     return _checked_active_package(name, active, root, manifest, store)
+
+
+def missing_store_tree(store: PackageStore, name: str, active: ActivePackage) -> Path | None:
+    """Return the absent store tree an immutable selection of *name* names, else ``None``."""
+
+    if active.editable is not None:
+        return None
+    try:
+        root = store.canonical_package_path(name, active.version)
+    except ValueError:
+        return None
+    return None if root.exists() else root
+
+
+def missing_tree_error(
+    store: PackageStore, name: str, version: semver.Version
+) -> PackageActivationError:
+    """Report a selection of *name* whose store tree is gone, with both remedies."""
+
+    project = " --project" if store.scope is StoreScope.PROJECT else ""
+    return PackageActivationError(
+        f"package {name!r} version {version} is selected but not installed in the "
+        f"{describe_store(store)}; install it again with `agm pkg install{project} SRC` "
+        f"or drop it with `agm pkg uninstall{project} {name}`"
+    )
 
 
 def _with_editable_source_commands(

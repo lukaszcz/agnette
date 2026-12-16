@@ -571,7 +571,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         activate it. URL dependencies are fetched and verified against their
         SHA-256. If any [python] requirement of the packages a sync covers (see
         sync) is unsatisfied, all of them are installed together into AgM's
-        interpreter (uv, else pip); a failure fails the install.
+        interpreter (uv, else pip); a failure fails the install. Installing a
+        selected version whose store directory is gone re-creates it.
 
         With --project the package goes into the current project's store, which
         is visible only inside the project and whose packages replace
@@ -595,7 +596,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         agm pkg uninstall [--project] [--dry-run] NAME[@VERSION]
 
         Verify and remove a stored version (default: the active one), clearing
-        its activation. An editable package is only deactivated.
+        its activation. An editable package is only deactivated, as is a
+        selection whose store directory is already gone (with a warning).
 
         Options:
           --project  Use the current project's store, not the global one; this

@@ -598,6 +598,12 @@ An install proceeds in this order:
 different contents, install reports that identity and suggests `--reinstall`. That flag
 completely replaces the immutable store tree, restoring the previous tree if activation fails.
 
+**Missing store tree.** A selection whose store directory was deleted outside AgM is not
+installed: installing that package (with or without `--reinstall`) re-creates the tree and selects
+it again. Until then, every other operation that needs the selection (another install, `switch`,
+`sync`, `list`, dispatch) fails and names both remedies: install it again or
+[uninstall](#agm-pkg-uninstall) it.
+
 **`--editable`** activates the source directory in place: no copy, no `RECORD`, edits visible
 immediately, and its command table is re-derived from source on each dispatch.
 
@@ -646,6 +652,9 @@ Removes the active package `NAME`, or the exact stored version `NAME@VERSION`.
 - **Steps.** `uninstall` verifies the `RECORD`, validates the selection without that package,
   deactivates, and removes the recorded files (plus cache and VCS residue).
 - **Editable packages** are only deactivated.
+- **Missing store tree.** A selection whose store directory is already gone is only deactivated,
+  with a warning naming the directory; exit status 0. A tree that is present but fails its
+  `RECORD` check is still an error.
 - **Commands.** Command ownership displaced by the removed package is restored.
 - **`NAME@VERSION`** removes that exact stored version; when another version is active,
   activation stays unchanged. A matching active editable package is deactivated.
