@@ -2696,10 +2696,14 @@ def test_dry_run_archive_install_rejects_a_content_conflict_with_existing_tree(
     write_archive(second_source, second_archive)
     home = tmp_path / "home"
     install_archive(first_archive, home=home, env={})
+    with pytest.raises(PackageInstallError) as real:
+        install_archive(second_archive, home=home, env={})
     dry_run.set_enabled(True)
 
-    with pytest.raises(PackageInstallError, match="already installed"):
+    with pytest.raises(PackageInstallError, match="already installed") as dry:
         install_archive(second_archive, home=home, env={})
+
+    assert str(dry.value) == str(real.value)
 
 
 def test_reinstall_archive_replaces_the_complete_existing_tree(tmp_path: Path) -> None:

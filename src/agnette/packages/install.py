@@ -926,6 +926,9 @@ def _install_archive(
                 _verify_existing_install(destination, metadata.manifest, metadata.package_hash)
             elif destination.exists():
                 dry_run.print_operation("reinstall-package", str(destination))
+        except PackageInstallError:
+            # Self-explanatory, and unwrapped by the real run too.
+            raise
         except (ArchiveError, ValueError) as exc:
             raise PackageInstallError(f"cannot install package archive {archive}: {exc}") from exc
         dry_run.print_operation("install-package-archive", str(archive))
