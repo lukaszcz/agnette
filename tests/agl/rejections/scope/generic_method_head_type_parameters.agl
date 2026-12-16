@@ -1,0 +1,4 @@
+record Box[T]
+  value: T
+
+def Box[T]::get(self) -> T = self.value

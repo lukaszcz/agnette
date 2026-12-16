@@ -182,8 +182,8 @@ _TARGET_LABEL: Mapping[AttributeTarget, str] = {
     AttributeTarget.INSTANCE: "instance declaration",
     AttributeTarget.INSTANCE_MEMBER: "instance member",
     AttributeTarget.BINDING: "binding",
-    AttributeTarget.PARAM_BINDING: "parameter binding",
-    AttributeTarget.PARAM_PARAMETER: "@param parameter",
+    AttributeTarget.PARAM_BINDING: "'@param' binding",
+    AttributeTarget.PARAM_PARAMETER: "'@param' parameter",
     AttributeTarget.BUILTIN_VAR: "builtin var",
     AttributeTarget.PARAMETER: "parameter",
     AttributeTarget.LAMBDA_PARAMETER: "lambda parameter",
@@ -193,6 +193,32 @@ _TARGET_LABEL: Mapping[AttributeTarget, str] = {
     AttributeTarget.MODULE: "module",
     AttributeTarget.SCOPE_REGION: "scope region",
 }
+
+
+#: The most targets a target-mismatch diagnostic lists as the alternatives.
+_LISTED_TARGETS = 3
+
+
+def _target_mismatch(attribute: Attribute, spec: AttributeSpec, target: AttributeTarget) -> str:
+    """Why *attribute* cannot sit on *target*, with the fix when the catalog decides it.
+
+    A site ``@param`` would retarget to an admitted target lacks only that
+    marker; otherwise a few plainly named targets are listed.
+    """
+    rejection = (
+        f"Attribute '{attribute.spelling}' cannot be attached to {_article(_TARGET_LABEL[target])}"
+    )
+    if PARAM_RETARGETS.get(target) in spec.targets:
+        return f"{rejection} without '@{PARAM_ATTRIBUTE}'."
+    if len(spec.targets) > _LISTED_TARGETS or not spec.targets.isdisjoint(PARAM_RETARGETS.values()):
+        return f"{rejection}."
+    admitted = [_article(_TARGET_LABEL[item]) for item in AttributeTarget if item in spec.targets]
+    listed = (
+        " or ".join(admitted)
+        if len(admitted) < _LISTED_TARGETS
+        else f"{', '.join(admitted[:-1])}, or {admitted[-1]}"
+    )
+    return f"{rejection}; it applies to {listed}."
 
 
 def _function_target(node: FuncDef) -> AttributeTarget:
@@ -532,7 +558,7 @@ class _Recognizer:
         name = static_binding_name(node)
         if name == "_":
             raise AglScopeError(
-                "Attribute '@param' requires a binding with a single name.",
+                "Attribute '@param' requires a named binding, not '_'.",
                 span=marker.span,
             )
         binding_node_id = static_binding_node_id(node)
@@ -627,15 +653,16 @@ class _Recognizer:
                 f"with exactly this name.{remedy}",
                 span=span,
             )
+        declared = spell_scope_path((*self._scope_path, node.name))
         owner = self._companion_owners.get(name)
         if owner is not None:
             raise AglScopeError(
-                f"Extern declarations '{owner}' and '{node.name}' both map to companion "
+                f"Extern declarations '{owner}' and '{declared}' both map to companion "
                 f"function '{name}'; a module's externs need distinct companion names, "
                 f"supplied with '@{EXTERN_NAME_ATTRIBUTE}'.",
                 span=span,
             )
-        self._companion_owners[name] = node.name
+        self._companion_owners[name] = declared
         self.extern_names[node.node_id] = name
 
     # ------------------------------------------------------------------
@@ -748,7 +775,7 @@ class _Recognizer:
         """
         if entry.name == "_":
             raise AglScopeError(
-                "Attribute '@param' requires a parameter with a single name.",
+                "Attribute '@param' requires a named parameter, not '_'.",
                 span=recognized.nodes[PARAM_ATTRIBUTE].span,
             )
         if entry.default is None:
@@ -826,11 +853,7 @@ def _validate_attribute_prefix(
         if spec is None:
             raise AglScopeError(f"Unknown attribute '{attribute.spelling}'.", span=attribute.span)
         if target not in spec.targets:
-            raise AglScopeError(
-                f"Attribute '{attribute.spelling}' cannot be attached to "
-                f"{_article(_TARGET_LABEL[target])}.",
-                span=attribute.span,
-            )
+            raise AglScopeError(_target_mismatch(attribute, spec, target), span=attribute.span)
         if attribute.name in nodes:
             raise AglScopeError(
                 f"Attribute '{attribute.spelling}' cannot be repeated.", span=attribute.span
@@ -933,7 +956,7 @@ def _check_list_elements(attribute: Attribute, spec: AttributeSpec, texts: tuple
         if spec.admitted is not None and text not in spec.admitted:
             raise AglScopeError(
                 f"Attribute '{attribute.spelling}' does not admit {spec.element} {text!r}; "
-                f"it admits only {', '.join(sorted(spec.admitted))}.",
+                f"it admits only {', '.join(f"'{name}'" for name in sorted(spec.admitted))}.",
                 span=argument.span,
             )
 

@@ -4016,7 +4016,12 @@ class TestExportDecl:
         with pytest.raises(DuplicateDeclarationError) as caught:
             resolve_program(graph)
 
-        assert (type(caught.value), caught.value.name) == (DuplicateDeclarationError, "Public")
+        error = caught.value
+        assert (type(error), error.name, error.beside_scope) == (
+            DuplicateDeclarationError,
+            "Public",
+            "lib::member",
+        )
 
     def test_reexported_scope_identity_cannot_replace_a_local_ordinary_name(
         self, tmp_path: Path
@@ -4034,7 +4039,12 @@ class TestExportDecl:
         with pytest.raises(DuplicateDeclarationError) as caught:
             resolve_program(graph)
 
-        assert (type(caught.value), caught.value.name) == (DuplicateDeclarationError, "Public")
+        error = caught.value
+        assert (type(error), error.name, error.beside_scope) == (
+            DuplicateDeclarationError,
+            "Public",
+            "facade::Public",
+        )
 
     def test_reexported_type_can_own_a_local_scope_namespace(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(

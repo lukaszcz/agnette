@@ -404,11 +404,13 @@ def immutable_assignment_message(name: str, kind: BinderKind, *, cross_module: b
     """Return the canonical ``:=``-on-immutable rejection message for *name*.
 
     Type checking judges every target scope selects, since a field-directed
-    pattern slot's final binding is selected there. *cross_module* drops the
-    "declare with 'var'" hint: an importer cannot change how another module
+    pattern slot's final binding is selected there. Only a ``let`` of the
+    assigning module gets the "declare with 'var'" hint: no other binder can
+    be redeclared mutable, and an importer cannot change how another module
     declared its own binding.
     """
-    hint = "" if cross_module else " Declare with 'var' to make the variable mutable."
+    hinted = kind is BinderKind.let_binding and not cross_module
+    hint = " Declare with 'var' to make the variable mutable." if hinted else ""
     return f"Cannot assign to '{name}': {_IMMUTABLE_BINDER_PHRASES[kind]} (immutable).{hint}"
 
 
@@ -435,9 +437,9 @@ def duplicate_binder_message(name: str) -> str:
 def qualification_repair_guidance() -> str:
     """Return the common, source-level repairs for a qualifier ambiguity or clash."""
     return (
-        "Use a :: anchor to select the current module, hiding to remove a conflicting member, "
-        "a longer suffix or a /-anchored path to select a module, or as to give one import "
-        "a distinct name."
+        "Use a '::' anchor to select the current module, 'hiding' to remove a conflicting "
+        "member, a longer suffix or a '/'-anchored path to select a module, or 'as' to give "
+        "one import a distinct name."
     )
 
 
@@ -1398,12 +1400,12 @@ def reject_unreadable_binding_name(
     """
     if name in BUILTIN_CALL_NAMES and unreadable_value():
         raise AglScopeError(
-            f"'{name}' is a built-in name: a value bound as '{name}' can never be read.",
+            f"'{name}' is a built-in call name: a value bound as '{name}' can never be read.",
             span=span,
         )
     if is_operator_name(name) and is_qualifier():
         raise AglScopeError(
-            f"A scope or module alias must be an identifier, not '{name}'", span=span
+            f"A scope or module alias must be an identifier, not '{name}'.", span=span
         )
 
 
@@ -1465,7 +1467,7 @@ def contribution_origins(declaration: QName, layers: Layers) -> tuple[Qualificat
 
 _ORIGIN_KIND_LABELS: tuple[tuple[type, str], ...] = (
     (ImportedModuleOrigin, "imported"),
-    (UseDeclarationOrigin, "use-contributed"),
+    (UseDeclarationOrigin, "'use'-provided"),
     (DeclaredOrigin, "locally declared"),
 )
 
@@ -1474,6 +1476,10 @@ def _origin_spelling(origin: QualificationOrigin, *, reader: Reader) -> str:
     """Spell *origin*'s declaration the way *reader* would type it."""
     module, path = origin.declaration
     return spell_declaration(module, to_bare_path(path), reader=reader)
+
+
+def _quoted(spelling: str) -> str:
+    return f"'{spelling}'"
 
 
 def _join_list(items: Sequence[str], *, comma_pair: bool) -> str:
@@ -1513,7 +1519,7 @@ def _render_ambiguity(
         f"{label} "
         + _join_list(
             [
-                _origin_spelling(origin, reader=reader)
+                _quoted(_origin_spelling(origin, reader=reader))
                 for origin in ordered
                 if isinstance(origin, kind)
             ],
@@ -1662,15 +1668,33 @@ class DuplicateDeclarationError(AglScopeError):
     """A module declaring, or re-exporting, one name twice at one path.
 
     *name* spells the path as written. *reexports* spells each distinct
-    declaration a re-export forwards under that name, when a re-export
-    conflict is the duplicate.
+    declaration the module exports under that name, when a re-export
+    conflict is the duplicate; *beside_scope* spells the declaration it
+    exports under the name of an exported scope. *previous* is where the
+    module's source first declared the name, noted when given.
     """
 
-    def __init__(self, name: str, *, reexports: tuple[str, ...] = (), span: SourceSpan) -> None:
-        detail = f": it re-exports {_join_list(reexports, comma_pair=False)}" if reexports else ""
-        super().__init__(f"Name '{name}' is already declared in this scope{detail}.", span=span)
+    def __init__(
+        self,
+        name: str,
+        *,
+        reexports: tuple[str, ...] = (),
+        beside_scope: str | None = None,
+        previous: SourceSpan | None = None,
+        span: SourceSpan,
+    ) -> None:
+        if reexports:
+            listed = _join_list([_quoted(item) for item in reexports], comma_pair=False)
+            message = f"Name '{name}' is exported for two declarations: {listed}."
+        elif beside_scope is not None:
+            message = f"Name '{name}' is exported both as a scope and for '{beside_scope}'."
+        else:
+            message = f"Name '{name}' is already declared in this scope."
+        related = () if previous is None else ((f"'{name}' is declared here", previous),)
+        super().__init__(message, span=span, related=related)
         self.name = name
         self.reexports = reexports
+        self.beside_scope = beside_scope
 
 
 def _spelling_hint(spelling: str) -> str:
@@ -1682,7 +1706,7 @@ class MissRepair(enum.Enum):
     """The concrete repair a miss verdict suggests, chosen where the miss is decided."""
 
     NOT_EXPORTED = "Its module exports no declaration of that name."
-    IMPORT_MODULE = "Import its module before using it."
+    IMPORT_MODULE = "A 'use' names a module only after an 'import' of it."
 
 
 def _repair_text(repair: MissRepair | None) -> str:
@@ -1741,6 +1765,10 @@ class SpacedQualifierError(AglScopeError):
         self.repair = repair
 
 
+#: The receiver heads a builtin generic method declaration may spell.
+BARE_GENERIC_RECEIVER_FORMS = "'array[E]', 'dict[K, V]', or 'dict[text, V]'"
+
+
 class TypeArgumentsError(AglScopeError):
     """A qualifier segment carrying type arguments its full path does not take.
 
@@ -1748,16 +1776,34 @@ class TypeArgumentsError(AglScopeError):
     alias (``IntBox``). It takes them only when it selects a generic type
     whose inline member the next segment selects, and exactly as many as that
     type declares; a declaration's path takes none, but a builtin receiver's
-    bare generic head. The message names the segment as spelled and the
-    owner's type parameter count, when the segment selects such an owner.
+    bare generic head. The message names the segment as spelled, and -- when
+    the segment selects such an owner -- the owner's type parameter count
+    against the *given* one. *declared* marks a segment of a declaration's path;
+    *restated* is that declaration's head with the type parameters moved after
+    its name, when every argument is one.
     """
 
-    def __init__(self, segment: str, arity: int | None, *, span: SourceSpan) -> None:
-        reason = (
-            "it selects no generic type owning the next segment as an inline member"
-            if arity is None
-            else f"its type takes {arity} type argument(s)"
-        )
+    def __init__(
+        self,
+        segment: str,
+        arity: int | None,
+        *,
+        given: int = 0,
+        declared: bool = False,
+        restated: str | None = None,
+        span: SourceSpan,
+    ) -> None:
+        if declared:
+            reason = (
+                "a declaration path takes them only on the builtin receiver of a method "
+                f"({BARE_GENERIC_RECEIVER_FORMS})"
+            )
+            if restated is not None:
+                reason += f"; write the type parameters after the name: '{restated}'"
+        elif arity is None:
+            reason = "it selects no generic type owning the next segment as an inline member"
+        else:
+            reason = f"its type takes {arity} type argument(s), not {given}"
         super().__init__(
             f"Type arguments cannot be applied to segment '{segment}': {reason}.", span=span
         )

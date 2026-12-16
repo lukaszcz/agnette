@@ -77,6 +77,7 @@ from agnette.agl.modules.ids import (
     RESERVED_ID,
     ModuleId,
     render_route_member,
+    spell_scope_path,
 )
 from agnette.agl.scope.attributes import recognize_attributes
 from agnette.agl.scope.imports import (
@@ -107,6 +108,7 @@ from agnette.agl.scope.sources import (
     scope_path_sort_key,
 )
 from agnette.agl.scope.symbols import (
+    BARE_GENERIC_RECEIVER_FORMS,
     BUILTIN_CALL_NAMES,
     BUILTIN_METHOD_RECEIVER_NAMES,
     AglScopeError,
@@ -269,6 +271,7 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.syntax.spans import SourceSpan, span_covering
 from agnette.agl.syntax.types import (
     BUILTIN_TYPE_NAMES,
+    NULLARY_BUILTIN_TYPE_NAMES,
     SELF_TYPE_PARAM,
     TYPE_PARAMETER_WILDCARD,
     AppliedT,
@@ -419,6 +422,31 @@ def _declaring_items(
             yield from _declaring_items(item.items, path)
         elif isinstance(item, NamedDeclaration):
             yield item, _written_scope(item)
+
+
+def _bare_generic_receiver_error(span: SourceSpan) -> AglScopeError:
+    """The rejection of a builtin generic method receiver, at *span*, in any other form."""
+    return AglScopeError(
+        "A builtin generic method receiver must use its bare generic form: "
+        f"{BARE_GENERIC_RECEIVER_FORMS}.",
+        span=span,
+    )
+
+
+def _declared_type_arguments(
+    declaration: FuncDef, own: tuple[ScopeSegment, ...], head: TypeExpr
+) -> TypeArgumentsError:
+    """The rejection of type arguments on *declaration*'s head *head*, its path written *own*.
+
+    When they are all type parameters, the repair writes them after the name instead.
+    """
+    restated = (
+        f"{spell_scope_path((*scope_names(own), declaration.name))}"
+        f"[{', '.join(declaration.type_param_slots)}]"
+        if all(isinstance(argument, NameT) for argument in _head_arguments(head))
+        else None
+    )
+    return TypeArgumentsError(own[-1].name, None, declared=True, restated=restated, span=head.span)
 
 
 def _beneath_alias_error(alias_path: ScopePath, span: SourceSpan) -> AglScopeError:
@@ -737,6 +765,8 @@ class _Resolver(ModuleSources):
             for path in self._repl_session_scope_nodes
             if path
         }
+        # Where this module first claimed each key, for a duplicate to point back at.
+        self._claim_spans: dict[DeclarationKey, SourceSpan] = {}
         self._scope_paths: set[ScopePath] = {(), *self._repl_session_scope_nodes}
         self._scope_node_ids: dict[ScopePath, int] = {
             path: node.node_id for path, node in self._repl_session_scope_nodes.items() if path
@@ -1130,7 +1160,7 @@ class _Resolver(ModuleSources):
         fixity = self._fixity_of(ref.module_id, ref.name)
         if fixity is None:
             raise AglSyntaxError(
-                f"Operator '{operator.name}' must be declared with infixl or infixr "
+                f"Operator '{operator.name}' must be declared with 'infixl' or 'infixr' "
                 "where it is defined.",
                 span=operator.span,
             )
@@ -1223,16 +1253,26 @@ class _Resolver(ModuleSources):
             key = (self._module_id, parent_path, name)
             existing = self._scope_entity_kinds.get(key)
             if existing == "ordinary" or scope_path in self._repl_session_ordinary_member_paths:
-                raise DuplicateDeclarationError(name, span=span)
+                raise self._duplicate(key, span)
             self._scope_entity_kinds.setdefault(key, "scope")
+            self._claim_spans.setdefault(key, span)
             self._scope_paths.add(scope_path)
             self._scope_node_ids.setdefault(scope_path, node_id)
 
     def _claim_ordinary(self, key: DeclarationKey, span: SourceSpan) -> None:
         """Claim *key* for an ordinary declaration at *span*, rejecting any other there."""
         if self._scope_entity_kinds.get(key) is not None:
-            raise DuplicateDeclarationError(key[2], span=span)
-        self._scope_entity_kinds[key] = "ordinary"
+            raise self._duplicate(key, span)
+        self._claim(key, "ordinary", span)
+
+    def _claim(self, key: DeclarationKey, kind: str, span: SourceSpan) -> None:
+        """Record *key* as an entity of *kind* declared at *span*."""
+        self._scope_entity_kinds[key] = kind
+        self._claim_spans[key] = span
+
+    def _duplicate(self, key: DeclarationKey, span: SourceSpan) -> DuplicateDeclarationError:
+        """The rejection of a second declaration of *key* at *span*, noting the first one's."""
+        return DuplicateDeclarationError(key[2], previous=self._claim_spans.get(key), span=span)
 
     def _register_declaration(
         self,
@@ -1252,8 +1292,8 @@ class _Resolver(ModuleSources):
         existing_entity = self._scope_entity_kinds.get(key)
         if is_type:
             if existing_entity == "ordinary" or existing_entity == "type":
-                raise DuplicateDeclarationError(name, span=item.span)
-            self._scope_entity_kinds[key] = "type"
+                raise self._duplicate(key, item.span)
+            self._claim(key, "type", item.span)
         elif existing_entity is not None and item.name is None:
             raise AglScopeError(
                 f"'{display_name(item)}' is declared twice in this scope: "
@@ -1302,8 +1342,8 @@ class _Resolver(ModuleSources):
                 variant_key = (self._module_id, type_scope, member.name)
                 existing_variant = self._scope_entity_kinds.get(variant_key)
                 if existing_variant in {"ordinary", "type"}:
-                    raise DuplicateDeclarationError(member.name, span=member.span)
-                self._scope_entity_kinds[variant_key] = "type"
+                    raise self._duplicate(variant_key, member.span)
+                self._claim(variant_key, "type", member.span)
                 self._declarations[variant_key] = BindingRef(
                     name=member.name,
                     mutable=False,
@@ -1374,16 +1414,16 @@ class _Resolver(ModuleSources):
         """Classify one ``def``'s head, written in scope *base*, and its receiver,
         after preceding lexical contributions are visible."""
         head = declaration.receiver_type
+        own = declaration.scope_path[len(base) :]
         if not declaration.is_method:
             if head is not None:
-                raise TypeArgumentsError(declaration.scope_path[-1].name, None, span=head.span)
+                raise _declared_type_arguments(declaration, own, head)
             return
         receiver = declaration.params[0]
         path = _written_scope(declaration)
-        own = declaration.scope_path[len(base) :]
         self._reject_alias_receiver(path, own, receiver.span)
         owner = (
-            self._receiver_head(path, head, _head_arguments(head))
+            self._receiver_head(declaration, own, head)
             if head is not None
             else self._receiver_owner(declaration.scope_path, receiver, own)
         )
@@ -1446,24 +1486,21 @@ class _Resolver(ModuleSources):
         A generic receiver binds its type parameters only in applied form.
         """
         if name in ("array", "dict"):
-            raise AglScopeError(
-                "Builtin method receivers must use their bare generic form "
-                "(array[T] or dict[K, V]).",
-                span=span,
-            )
+            raise _bare_generic_receiver_error(span)
         return ReceiverOwner(self._module_id, (name,), BuiltinMethodReceiver(name))
 
     def _receiver_head(
-        self, owner_path: ScopePath, head: TypeExpr, written: tuple[TypeExpr, ...]
+        self, declaration: FuncDef, own: tuple[ScopeSegment, ...], head: TypeExpr
     ) -> ReceiverOwner:
-        """Classify method head *head*, applied to type arguments *written*, at *owner_path*.
+        """Classify method *declaration*'s applied head *head*, its path written as *own*.
 
         Only a builtin receiver in its bare generic form (``array[E]``,
-        ``dict[K, V]``) or ``dict[text, V]`` takes them, each of its own a
-        distinct one of *written*'s names; any other head declares beneath a
-        type application.
+        ``dict[K, V]``) or ``dict[text, V]`` takes type arguments, each of its
+        own a distinct one of the written names; any other head declares
+        beneath a type application.
         """
-        slots = [argument for argument in written if isinstance(argument, NameT)]
+        owner_path = _written_scope(declaration)
+        slots = [argument for argument in _head_arguments(head) if isinstance(argument, NameT)]
         arguments: tuple[TypeExpr, ...]
         if isinstance(head, ArrayT):
             name, arguments = "array", (head.elem,)
@@ -1471,13 +1508,11 @@ class _Resolver(ModuleSources):
             name = "dict"
             arguments = (head.value,) if isinstance(head.key, TextT) else (head.key, head.value)
         else:
-            raise TypeArgumentsError(owner_path[-1], None, span=head.span)
+            raise _declared_type_arguments(declaration, own, head)
         indices = {slot.node_id: index for index, slot in enumerate(slots)}
         parameters = tuple(indices.get(argument.node_id, -1) for argument in arguments)
         if -1 in parameters or len(set(parameters)) != len(parameters):
-            raise AglScopeError(
-                "Builtin method receivers must use their bare generic form.", span=head.span
-            )
+            raise _bare_generic_receiver_error(head.span)
         return ReceiverOwner(
             self._module_id, owner_path, BuiltinMethodReceiver(name, parameters, len(slots))
         )
@@ -1504,7 +1539,12 @@ class _Resolver(ModuleSources):
         if isinstance(owner, AglError):
             raise owner
         if owner is None:
-            raise AglScopeError("'self' requires an enclosing type scope.", span=receiver.span)
+            raise AglScopeError(
+                "'self' without a type annotation is a method receiver and requires an "
+                "enclosing type scope; declare the method as 'def Type::name(self)' "
+                "or annotate 'self'.",
+                span=receiver.span,
+            )
         return owner
 
     def _receiver_type_owner(
@@ -1661,7 +1701,9 @@ class _Resolver(ModuleSources):
         """Raise unless a declaration of *name* is reachable qualified."""
         if not is_qualified_function_member(not self._module_id.is_entry, scope_path):
             raise AglScopeError(
-                f"'{name}' is a built-in name and cannot be used as {what} name.", span=span
+                f"'{name}' is a built-in call name and cannot be used as {what} name "
+                "outside a named scope.",
+                span=span,
             )
 
     def _validate_non_method_type_params(self) -> None:
@@ -1677,13 +1719,12 @@ class _Resolver(ModuleSources):
 
     def _reject_type_param_wildcard(self, decl: ScopedDeclaration) -> None:
         """Raise AglScopeError if *decl* uses '_' as a type-parameter slot."""
-        for index, tp in enumerate(decl.type_param_slots):
-            if tp == TYPE_PARAMETER_WILDCARD:
-                raise AglScopeError(
-                    "'_' is only allowed in a method's receiver type parameters; "
-                    f"type parameter {index} of '{display_name(decl)}' needs a name.",
-                    span=decl.span,
-                )
+        if TYPE_PARAMETER_WILDCARD in decl.type_param_slots:
+            raise AglScopeError(
+                "'_' is only allowed in a method's receiver type parameters; "
+                f"each type parameter of '{display_name(decl)}' needs a name.",
+                span=decl.span,
+            )
 
     def _declares_receiver(self, node: FuncDef) -> bool:
         """Whether *node* is a method, or a trait member whose first parameter is ``self``."""
@@ -1858,10 +1899,10 @@ class _Resolver(ModuleSources):
         bound = frozenset(type_params)
         if not bound and not restates:
             raise AglScopeError(
-                f"'{decl.name}' has no type parameters to constrain.",
+                f"'{display_name(decl)}' has no type parameters to constrain.",
                 span=decl.constraints[0].span,
             )
-        where = f"'{decl.name}'"
+        where = f"'{display_name(decl)}'"
         entries = self._trait_entries(
             (constraint.trait for constraint in decl.constraints),
             bound,
@@ -1878,7 +1919,7 @@ class _Resolver(ModuleSources):
                     )
             elif isinstance(decl, FuncDef) and (decl.is_extern or decl.is_builtin):
                 raise AglScopeError(
-                    f"{'extern' if decl.is_extern else 'builtin'} def '{decl.name}' may "
+                    f"'{'extern' if decl.is_extern else 'builtin'} def {decl.name}' may "
                     f"constrain only builtin traits; '{name}' is a user trait.",
                     span=spelling.span,
                 )
@@ -2090,6 +2131,7 @@ class _Resolver(ModuleSources):
             if parent_ref is not None and parent_ref.kind is not BinderKind.constructor_binding:
                 declaring = self._root_declaring_candidates(name)
                 if declaring:
+                    # An earlier REPL entry's source is gone: no first declaration to note.
                     raise DuplicateDeclarationError(
                         name, span=self._root_declaring_span(declaring[0])
                     )
@@ -2311,7 +2353,7 @@ class _Resolver(ModuleSources):
             existing.kind is not BinderKind.constructor_binding
             or self._root_declaring_candidates(name)
         ):
-            raise DuplicateDeclarationError(name, span=ref.decl_span)
+            raise DuplicateDeclarationError(name, previous=existing.decl_span, span=ref.decl_span)
         scope.define(name, ref)
         self._installed(scope, name)
 
@@ -2328,7 +2370,7 @@ class _Resolver(ModuleSources):
         self._binder_names.add(name)
         if name in _RESERVED_NAMES:
             raise AglScopeError(
-                f"'{name}' is a reserved contextual keyword and cannot be "
+                f"'{name}' is a built-in call name and cannot be "
                 "used as a binding or parameter name.",
                 span=span,
             )
@@ -2899,8 +2941,14 @@ class _Resolver(ModuleSources):
             else self._qualified_assign_target(name, target.qualifier, target.span)
         )
         if ref is None:
-            raise AglScopeError(
-                f"'{name}' is not declared; assignment requires an existing mutable binding.",
+            hidden = (
+                self._bare_hidden(name, LookupKind.VALUE, target.span)
+                if target.qualifier is None
+                else None
+            )
+            raise hidden or AglScopeError(
+                f"'{render_qualified_name(target.qualifier, name)}' is not a declared binding; "
+                "assignment requires an existing mutable binding.",
                 span=target.span,
             )
         # Mutability is not decided here: a field-directed pattern slot's final
@@ -3055,7 +3103,9 @@ class _Resolver(ModuleSources):
         references and are materialized as typed closures during lowering.
         """
         if node.name == "_":
-            raise AglScopeError(undefined_name_message("_"), span=node.span)
+            raise AglScopeError(
+                "'_' discards its value and cannot be read; bind a name instead.", span=node.span
+            )
         qualifier = node.qualifier
         if qualifier is not None:
             found = self._qualified_lookup(qualifier, node.name, LookupKind.VALUE, node.span)
@@ -3277,8 +3327,12 @@ class _Resolver(ModuleSources):
                 else None
             )
             if chain is None:
-                if isinstance(node, (NameT, AppliedT)) and (
-                    node.name not in type_param_set or node.node_id in self._trait_positions
+                # An applied nullary builtin (``int[int]``) selects nothing:
+                # typecheck rejects its type arguments.
+                if (
+                    isinstance(node, (NameT, AppliedT))
+                    and node.name not in NULLARY_BUILTIN_TYPE_NAMES
+                    and (node.name not in type_param_set or node.node_id in self._trait_positions)
                 ):
                     self._select_type_name(node.name, node.span, node.node_id)
                 return
@@ -3632,11 +3686,19 @@ class _Resolver(ModuleSources):
         if (
             found is None or (isinstance(found, QualifiedTarget) and found.constructor is not None)
         ) and isinstance(self._bare_lookup(obj.name, LookupKind.TYPE, obj.span), QualifiedTarget):
-            raise AglScopeError(
-                f"'{obj.name}' is a type name, not a value; use '::' for "
-                f"constructor qualification (for example, '{obj.name}::{expr.field}').",
-                span=obj.span,
+            member = QualifierChain(
+                None,
+                (QualifierSegment(obj.name, None, obj.span, obj.node_id),),
+                expr.field,
+                expr.span,
+                obj.node_id,
             )
+            selects = isinstance(
+                self._qualified_lookup(member, expr.field, LookupKind.VALUE, expr.span),
+                QualifiedTarget,
+            )
+            repair = f"; its member is written '{obj.name}::{expr.field}'" if selects else ""
+            raise AglScopeError(f"'{obj.name}' is a type name, not a value{repair}.", span=obj.span)
         self._record_bare_value(obj, found, is_call_target=False)
 
     def _resolve_template(self, node: Template) -> None:
@@ -3772,7 +3834,9 @@ class _Resolver(ModuleSources):
         """Bind *name* in the fresh parameter-like *scope*, rejecting a reserved or repeated one."""
         self._check_not_reserved(name, span)
         if name in scope.bindings:
-            raise DuplicateDeclarationError(name, span=span)
+            raise DuplicateDeclarationError(
+                name, previous=scope.bindings[name].decl_span, span=span
+            )
         scope.define(
             name,
             BindingRef(
@@ -3922,7 +3986,7 @@ class _Resolver(ModuleSources):
                     raise self._no_visible_constructor(
                         candidate.name,
                         f"Bare case pattern '{candidate.name}' is not a visible constructor. "
-                        "Use '_' or '_ as name' for a catch-all binder.",
+                        f"Use '_' or '_ as {candidate.name}' for a catch-all binder.",
                         candidate.span,
                     )
                 continue
