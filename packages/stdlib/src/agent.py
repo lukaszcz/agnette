@@ -7,6 +7,7 @@ from typing import cast
 from agl import AglException, json, nominals, runtime
 
 from agnette.agent.spec import AgentSpec
+from agnette.agent.transport import transport_failure_text
 from agnette.agent.values import agent_spec_shape
 from agnette.agl.runtime.agents import decode_agent_value, run_agent_chat
 from agnette.agl.runtime.boundary import (
@@ -15,6 +16,7 @@ from agnette.agl.runtime.boundary import (
     encode_boundary_value,
 )
 from agnette.agl.runtime.host_agents import HostAgentServices, current_agent_services
+from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.request import AgentCallHostError, AgentRequest
 from agnette.agl.runtime.sandbox_values import decode_agent_sandbox, permission_mode_and_limits
 from agnette.agl.semantics.values import DictValue, RecordValue, TextValue
@@ -70,9 +72,13 @@ def chat(prompt: str, agent: object, sandbox: object, env: object) -> None:
             "elapsed": error.elapsed,
         }
         runtime.trace("agent_chat_end", {"ok": False, "cause": error.cause, **metadata})
+        label = render_value(decode_boundary_value(agent), current_descriptors())
+        failure = transport_failure_text(
+            error.cause, error.exit_code, error.stderr_tail, error.detail
+        )
         raise AglException(
             AgentCallError(
-                message=f"Agent failed: {error.cause}\n{error.stderr_tail}",
+                message=f"Agent {label!r} failed: {failure}",
                 agent=agent,
                 cause=error.cause,
                 metadata=json(metadata),

@@ -249,6 +249,11 @@ def test_sandboxed_chat_prepares_a_controlling_terminal_and_cleans_up(
         assert not result.ok and result.error is not None
         assert result.error.type_name == "AgentCallError"
         assert result.error.fields["cause"] == "spawn_failure"
+        # The message names the agent and carries the reason, with no blank tail.
+        message = str(result.error.fields["message"])
+        assert f"Agent{agent}" in message
+        assert "agent cannot execute" in message
+        assert message == message.strip()
     else:
         assert result.ok, result
     assert settings and all(not path.exists() for path in settings)
