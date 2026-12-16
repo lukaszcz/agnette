@@ -51,6 +51,7 @@ end-of-options marker visible to it across Click's own parse.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
@@ -300,13 +301,16 @@ class ParsedTail:
     """Raw program arguments and host-parameter values from one CLI tail.
 
     ``positionally_filled`` names the parameters a positional token supplied;
-    ``flags`` gives the option of each of ``params`` a token supplied, as typed.
+    ``flags`` names what supplied each of ``params`` (the option as typed, or its
+    ``@opt-env`` variable) and ``argument_flags`` that of each named program argument,
+    by parameter name.
     """
 
     arguments: ProgramArguments
     params: dict["HostParamKey", object]
     positionally_filled: frozenset[str] = frozenset()
     flags: dict["HostParamKey", str] = field(default_factory=dict)
+    argument_flags: dict[str, str] = field(default_factory=dict)
 
 
 def _is_option_token(token: str) -> bool:
@@ -647,6 +651,16 @@ def _from_commandline(ctx: click.Context, dest: str) -> bool:
 
 def _from_environment(ctx: click.Context, dest: str) -> bool:
     return ctx.get_parameter_source(dest) is ParameterSource.ENVIRONMENT
+
+
+def _value_origin(typed: Sequence[str], envs: Sequence[str]) -> str | None:
+    """Name what supplied a parsed value: its first typed option, else its ``@opt-env`` variable.
+
+    Click reads the first of *envs* holding a non-empty value.
+    """
+    if typed:
+        return typed[0]
+    return next((f"environment variable {env}" for env in envs if os.environ.get(env)), None)
 
 
 # One parameter no CLI token and no ``@opt-env`` value supplied, which no
@@ -1216,6 +1230,7 @@ class ProgramCommand:
         typed_options = self._read_tokens(tokens, frozenset())[3]
 
         named: dict[str, object] = {}
+        argument_flags: dict[str, str] = {}
         for index, (param, projected) in enumerate(self.options):
             # A STANDARD parameter can be filled by either its positional
             # slot or its name. A positional CLI token outranks an envvar
@@ -1223,12 +1238,13 @@ class ProgramCommand:
             # remains a duplicate for the shared binder to reject.
             projections = [project_option(name, param.type) for name in param.cli.names]
             spellings = param_spellings(param, *projections)
+            typed = [flag for flag in typed_options if flag in spellings]
             value = _supplied_value(
                 ctx,
                 values,
                 index,
                 projected,
-                typed=[flag for flag in typed_options if flag in spellings],
+                typed=typed,
                 negatives=[
                     flag
                     for projection in projections
@@ -1240,6 +1256,9 @@ class ProgramCommand:
             )
             if value is not _NOT_SUPPLIED:
                 named[param.name] = value
+                origin = _value_origin(typed, param.cli.envs)
+                if origin is not None:
+                    argument_flags[param.name] = origin
         positional: list[object] = []
         for token, (slot, by_name) in zip(cli_tokens, slots, strict=True):
             if slot is None:
@@ -1269,13 +1288,15 @@ class ProgramCommand:
             )
             if value is not _NOT_SUPPLIED:
                 surface_params[entry.param.key] = value
-                # An ``@opt-env`` value has no token.
-                surface_flags.update((entry.param.key, flag) for flag in typed[:1])
+                origin = _value_origin(typed, entry.param.cli.envs)
+                if origin is not None:
+                    surface_flags[entry.param.key] = origin
         return ParsedTail(
             arguments=ProgramArguments(positional=tuple(positional), named=named),
             params=surface_params,
             positionally_filled=positionally_filled,
             flags=surface_flags,
+            argument_flags=argument_flags,
         )
 
     def _usage_message(self, error: click.UsageError) -> str:

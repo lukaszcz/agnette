@@ -236,7 +236,10 @@ def _bind_host_inputs(
             positional=frozenset(
                 program.param_key(name) for name in parsed_tail.positionally_filled
             ),
-            flags=parsed_tail.flags,
+            flags={
+                **parsed_tail.flags,
+                **{program.param_key(n): flag for n, flag in parsed_tail.argument_flags.items()},
+            },
         )
     except QualifiedConfigLookupError as exc:
         print(f"error: {exc}", file=sys.stderr)

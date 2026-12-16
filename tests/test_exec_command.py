@@ -4946,6 +4946,59 @@ class TestAgentDecodeWithNoStdlib:
         assert "--agent" in capsys.readouterr().err
 
 
+class TestProgramArgumentValueOrigin:
+    """A malformed program-argument value names the option it was typed with."""
+
+    @pytest.mark.parametrize("flag", ["--count", "-n", "--number"])
+    def test_the_typed_flag_is_named(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
+    ) -> None:
+        from agnette.agm.cli_support.args import ExecArgs
+
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(
+            agl_file,
+            "program def main(\n"
+            '  @opt-short("n") @opt-name("count", "number") @arg-named count: int = 1,\n'
+            ") -> unit = print count\n",
+        )
+
+        with pytest.raises(SystemExit):
+            exec_command.run(
+                ExecArgs(file=str(agl_file), argument_tokens=["--no-trace", flag, "x"])
+            )
+
+        err = capsys.readouterr().err
+        assert f"from {flag}:" in err
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            'program def main(@opt-env("AGL_TEST_COUNT") @arg-named count: int = 1) -> unit =\n'
+            "  print count\n",
+            '@param @opt-env("AGL_TEST_COUNT") let count: int = 1\n'
+            "program def main() -> unit = print count\n",
+        ],
+    )
+    def test_the_environment_variable_is_named(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        source: str,
+    ) -> None:
+        from agnette.agm.cli_support.args import ExecArgs
+
+        monkeypatch.setenv("AGL_TEST_COUNT", "x")
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, source)
+
+        with pytest.raises(SystemExit):
+            exec_command.run(ExecArgs(file=str(agl_file), argument_tokens=["--no-trace"]))
+
+        assert "from environment variable AGL_TEST_COUNT:" in capsys.readouterr().err
+
+
 class TestUndispatchableAgentOrigin:
     """An ``agent`` whose command cannot be split is rejected naming where it was set."""
 
