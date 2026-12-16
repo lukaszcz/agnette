@@ -11,7 +11,7 @@
 //   - import module paths are pre-merged into MODPATH tokens by the lexer,
 //     keeping slash-separated header paths out of the expression grammar.
 //   - Qualified prefixes are pre-merged into MODQUAL by the lexer, eliminating
-//     the VAR_NAME DCOLON ambiguity with typed_call_atom.
+//     the NAME DCOLON ambiguity with a `::[…]` or `::{…}` suffix.
 // See tests/test_agl_parser.py for the mandatory conflict-guard regression.
 //
 // Terminal naming: keyword string literals (e.g. "let") produce uppercase
@@ -978,7 +978,7 @@ pattern_field: field_name EQ pattern   -> pat_field_named
 // The lexer pre-merges `NAME (SLASH NAME)*` after IMPORT or EXPORT into a
 // MODPATH token, eliminating the LALR(1) ambiguity with the expression grammar.
 // Byte-adjacent qualified prefixes `[SLASH]NAME(SLASH NAME)*::` are pre-merged
-// into MODQUAL, eliminating the DCOLON ambiguity with typed_call_atom.
+// into MODQUAL, eliminating the DCOLON ambiguity with a `::[…]` or `::{…}` suffix.
 // A byte-adjacent `/*` tail is pre-merged into WILDCARD on the same principle.
 // ---------------------------------------------------------------------------
 
