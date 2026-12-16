@@ -55,7 +55,7 @@ from agnette.agl.runtime.codec import OutputSource, ParseResult, violations_summ
 from agnette.agl.runtime.engine_config import restamp_engine_setting
 from agnette.agl.runtime.externs import ActiveCall, ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.messages import counted, quoted_excerpt, quoted_tail
+from agnette.agl.runtime.messages import counted, quoted_excerpt, quoted_tail, sentence_case
 from agnette.agl.runtime.option import none_value, option_text, some_value
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.request import (
@@ -1390,7 +1390,7 @@ class EffectHandlers:
                 timeout = parse_positive_timeout(timeout_text)
             except ValueError as exc:
                 raise AglRaise(
-                    _make_exc_value("TypeError", f"Invalid timeout: {exc}", nominals=nominals)
+                    _make_exc_value("TypeError", sentence_case(str(exc)), nominals=nominals)
                 ) from exc
         cwd = None if cwd_text is None else Path(cwd_text)
         limits = decode_exec_sandbox(sandbox_value, nominals)

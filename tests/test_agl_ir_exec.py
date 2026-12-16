@@ -665,6 +665,10 @@ def test_t14_invalid_exec_timeout_raises_type_error_before_shell_execution(
 
     ir_exc = evaluate_ir_raises_with_shell(source, {})
     assert ir_exc.type_name == "TypeError"
+    message = str(ir_exc.fields["message"])
+    # Capitalized, and says "timeout" once rather than wrapping the parser's own wording.
+    assert message[0].isupper()
+    assert message.lower().count("timeout") == 1
 
 
 # ---------------------------------------------------------------------------

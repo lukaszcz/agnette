@@ -15,6 +15,7 @@ __all__ = [
     "os_error_text",
     "quoted_excerpt",
     "quoted_tail",
+    "sentence_case",
 ]
 
 #: Characters of a payload (agent output, command text) a message quotes.
@@ -47,6 +48,11 @@ def quoted_tail(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
     earlier = len(text) - limit
     cut = "" if earlier <= 0 else f"({earlier} characters before) "
     return f"{cut}{json.dumps(text[-limit:], ensure_ascii=False)}"
+
+
+def sentence_case(text: str) -> str:
+    """*text* with its first character capitalized, as AgL exception messages begin."""
+    return text[:1].upper() + text[1:]
 
 
 def os_error_text(error: OSError) -> str:
