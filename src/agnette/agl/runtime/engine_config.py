@@ -287,7 +287,7 @@ def prepare_engine_config(
             name, value, from_table=nominals, to_table=NO_BUILTIN_DECLARATIONS
         )
         try:
-            validate_engine_value(name, value)
+            _validate_host_engine_value(name, value)
         except ValueError as exc:
             diagnostics.append(
                 diagnostic_from_span(_invalid_engine_message(name, "@config", exc), span)
@@ -384,8 +384,22 @@ def decode_engine_raw(name: str, raw: object, decoder: "ParamDecoder") -> "Value
     setting's (:func:`~agnette.agl.type_schema.engine_setting_decoders`).
     """
     value = _decode_host_value(raw, decoder)
-    validate_engine_value(name, value)
+    _validate_host_engine_value(name, value)
     return value
+
+
+def _validate_host_engine_value(name: str, value: "Value") -> None:
+    """:func:`validate_engine_value`, then reject an ``agent`` that cannot be dispatched.
+
+    A host-supplied initial value on the standard identity, which a caller can still
+    trace to its origin; an ``AgentCommand`` whose text does not shell-split is rejected
+    here rather than when the run starts.
+    """
+    validate_engine_value(name, value)
+    if name == "agent":
+        from agnette.agl.runtime.agents import decode_agent_value
+
+        decode_agent_value(cast(RecordValue, value), NO_BUILTIN_DECLARATIONS).argv()
 
 
 class EngineRangeError(ValueError):

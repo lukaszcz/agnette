@@ -4858,17 +4858,14 @@ class TestNegatedConstantDefaults:
 
 
 class TestAgentDecodeWithNoStdlib:
-    """A decoded ``agent`` seed is effective with ``--no-stdlib``.
+    """An ``agent`` value is decoded and validated with ``--no-stdlib``.
 
-    A typed seed reaches the interpreter's engine register independent of
-    whether the program imports ``std/config`` at all -- from either
-    ``[exec] agent`` or ``--agent``. A plain program that
-    never mentions an agent proves this with a malformed command text: the
-    interpreter validates its dispatchability eagerly at construction, so
-    the run fails only if the seed actually reached it.
+    From either ``[exec] agent`` or ``--agent``, independent of whether the program
+    imports ``std/config`` at all: a plain program that never mentions an agent is
+    still rejected for a command text that cannot be dispatched.
     """
 
-    def test_config_agent_is_effective_without_stdlib(
+    def test_an_undispatchable_config_agent_is_rejected_without_stdlib(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         import json
@@ -4904,7 +4901,7 @@ class TestAgentDecodeWithNoStdlib:
         assert capsys.readouterr().out == ""
         assert os.environ["AGL_TEST_NO_STDLIB"] == "original"
 
-    def test_agent_flag_is_effective_without_stdlib(
+    def test_an_undispatchable_agent_flag_is_rejected_without_stdlib(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         agl_file = tmp_path / "plain.agl"
@@ -4924,9 +4921,7 @@ class TestAgentDecodeWithNoStdlib:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A literal that opens a member call but fails to parse is a decode
-        error, reported and exited before the module graph is even loaded --
-        distinct from a well-typed but undispatchable command (tested above),
-        which fails only once the interpreter is constructed."""
+        error, reported and exited before the module graph is even loaded."""
         agl_file = tmp_path / "plain.agl"
         write_file_program(agl_file, "let x = 1\nprogram def main() -> unit = ()\n")
 
@@ -4949,6 +4944,58 @@ class TestAgentDecodeWithNoStdlib:
 
         assert exc_info.value.code == 1
         assert "--agent" in capsys.readouterr().err
+
+
+class TestUndispatchableAgentOrigin:
+    """An ``agent`` whose command cannot be split is rejected naming where it was set."""
+
+    _AGENT = 'AgentCommand("runner -p \'oops")'
+
+    def test_the_flag_is_named(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, "program def main() -> unit = ()\n")
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(_exec_args_no_trace(agl_file, agent=self._AGENT))
+
+        assert exc_info.value.code == 1
+        assert "--agent" in capsys.readouterr().err
+
+    def test_the_config_key_and_file_are_named(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
+        _config_home(tmp_path, monkeypatch, f"[exec]\nagent = {json.dumps(self._AGENT)}\n")
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, "program def main() -> unit = ()\n")
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(_exec_args_no_trace(agl_file))
+
+        err = capsys.readouterr().err
+        assert exc_info.value.code == 1
+        assert "exec.agent" in err
+        assert str(tmp_path / "home" / ".agm" / "config.toml") in err
+
+    def test_a_config_attribute_value_is_located_and_named(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(
+            agl_file,
+            "import std/config\n"
+            f"@config(config::agent = {self._AGENT})\n"
+            "program def main() -> unit = ()\n",
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(_exec_args_no_trace(agl_file))
+
+        err = capsys.readouterr().err
+        assert exc_info.value.code == 1
+        assert "@config" in err
+        assert f"{agl_file}:2:" in err
 
 
 class TestAgentHostSyntax:
