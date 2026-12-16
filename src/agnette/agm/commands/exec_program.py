@@ -186,7 +186,7 @@ def _bind_host_inputs(
     program_command = command_result
     try:
         parsed_tail = program_command.parse(tokens)
-        reject_register_conflicts(program_command.surface.entries, parsed_tail.params)
+        reject_register_conflicts(parsed_tail.flags)
     except ProgramHelpRequested as exc:
         raise ProgramHelpRequested(exc.command, program) from exc
     except ValueError as exc:
@@ -212,6 +212,7 @@ def _bind_host_inputs(
             positional=frozenset(
                 program.param_key(name) for name in parsed_tail.positionally_filled
             ),
+            flags=parsed_tail.flags,
         )
     except QualifiedConfigLookupError as exc:
         print(f"Error: invalid qualified configuration: {exc}", file=sys.stderr)
@@ -609,6 +610,7 @@ def run(
         param_values_lower=param_tiers.lower,
         param_values_inherited=param_tiers.inherited,
         supplied=param_tiers.supplied,
+        param_origins=param_tiers.origins,
     )
     if isinstance(argument_preflight, ArgumentPreflightFailure):
         fail_with_diagnostics(

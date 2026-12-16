@@ -6,6 +6,7 @@ import sys
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from types import MappingProxyType
 from typing import NamedTuple
 
 from agnette.agl.diagnostics import Diagnostic
@@ -87,7 +88,9 @@ class ParamValueTiers:
     all three; there is no flattened two-tier view here. ``inherited`` holds
     the ``@inherit`` values, ranked between ``@config`` and ``upper``; it
     never names a key ``upper`` or ``supplied`` holds. ``from_manifest`` names the
-    ``lower`` keys whose value the manifest supplied.
+    ``lower`` keys whose value the manifest supplied. ``origins`` names, for diagnostics,
+    what set each ``upper`` and ``lower`` value as the user wrote it: the option typed, or
+    the configuration key.
 
     Every host parameter kind is keyed alike by :data:`HostParamKey`: module
     parameters and engine settings by binding key (an engine setting's
@@ -104,6 +107,7 @@ class ParamValueTiers:
     supplied: frozenset[HostParamKey] = frozenset()
     inherited: Mapping[HostParamKey, InheritedParamValue] = field(default_factory=dict)
     from_manifest: frozenset[HostParamKey] = frozenset()
+    origins: Mapping[HostParamKey, str] = field(default_factory=dict)
 
 
 class RouteKind(Enum):
@@ -229,11 +233,13 @@ def resolve_param_values(
     positional: frozenset[FunctionParamKey] = frozenset(),
     manifest_anchor: PathAnchor | None = None,
     inherit_scope: InheritScope | None = None,
+    flags: Mapping[HostParamKey, str] = MappingProxyType({}),
 ) -> ParamValueTiers:
     """Resolve parameter config values beneath parsed CLI/environment values.
 
     The one resolver of every host parameter kind: *params* are the CLI and
-    environment values, *positional* the program arguments a positional token
+    environment values (*flags*: the option typed for each one a token supplied),
+    *positional* the program arguments a positional token
     bound (a CLI value, so configured values skip it). Below them it ranks the
     program route (exact, then group tables), the manifest ``[config]``
     (command, group, root) and the declaration route; the selected program's
@@ -327,12 +333,16 @@ def resolve_param_values(
     lower: dict[HostParamKey, object] = {
         key: value for key, value in declaration_values.items() if key not in upper
     }
+    # Lowest rank first, so each key keeps the origin of the value that won it.
+    origins = claims.origins(resolved, RouteKind.DECLARATION)
     from_manifest: frozenset[HostParamKey] = frozenset()
     if manifest is not None:
-        manifest_values = claims.values(claims.index.resolve(manifest), RouteKind.MANIFEST)
+        manifest_resolved = claims.index.resolve(manifest)
+        manifest_values = claims.values(manifest_resolved, RouteKind.MANIFEST)
         owned = frozenset(upper) | positional
         _merge_values(lower, owned, manifest_values)
         from_manifest = frozenset(manifest_values) - owned
+        _merge_values(origins, owned, claims.origins(manifest_resolved, RouteKind.MANIFEST))
         _report_unused_manifest_leaves(
             manifest, claims.index, command_paths, positional_only, package_command_paths
         )
@@ -345,12 +355,14 @@ def resolve_param_values(
         if inherit_scope is None
         else _inherited_values(config, targets, inherit_scope, upper.keys() | supplied)
     )
+    origins.update(claims.origins(resolved, RouteKind.PROGRAM))
     return ParamValueTiers(
         upper=upper,
         lower=lower,
         supplied=supplied,
         inherited=inherited,
         from_manifest=from_manifest,
+        origins={k: origin for k, origin in origins.items() if k not in supplied} | dict(flags),
     )
 
 
@@ -486,17 +498,34 @@ class _Claims:
             RouteKind.MANIFEST, manifest_table_tiers(command_paths), frozenset(), feeding, declared
         )
 
-    def values(
+    def _configured(
         self, resolved: Mapping[Claimant, ConfiguredValue], kind: RouteKind
-    ) -> dict[HostParamKey, object]:
-        """Return the native values of the *resolved* claimants of *kind*, by parameter key."""
-        values: dict[HostParamKey, object] = {}
+    ) -> Iterator[tuple[HostParamKey, ProgramParamInfo | HostParamInfo, ConfiguredValue]]:
+        """Yield each parameter the *resolved* claimants of *kind* set, with its value."""
         for key, param in self.params.items():
             # A claimant is compared by parameter and route; its label is no part of it.
             configured = resolved.get(Claimant(key, kind, ""))
             if configured is not None:
-                values[key] = _native_value(param, configured)
-        return values
+                yield key, param, configured
+
+    def values(
+        self, resolved: Mapping[Claimant, ConfiguredValue], kind: RouteKind
+    ) -> dict[HostParamKey, object]:
+        """Return the native values of the *resolved* claimants of *kind*, by parameter key."""
+        return {
+            key: _native_value(param, configured)
+            for key, param, configured in self._configured(resolved, kind)
+        }
+
+    def origins(
+        self, resolved: Mapping[Claimant, ConfiguredValue], kind: RouteKind
+    ) -> dict[HostParamKey, str]:
+        """Return what set each of :meth:`values`, as diagnostics name it."""
+        domain = "manifest configuration key" if kind is RouteKind.MANIFEST else "configuration key"
+        return {
+            key: f"{domain} {configured.key}"
+            for key, _param, configured in self._configured(resolved, kind)
+        }
 
     def _claim(
         self,
@@ -632,6 +661,23 @@ def resolve_declaration_route_values(
     complete declarations of their routes (REPL engine settings), not for per-entry module
     seeding.
     """
+    claims, resolved = _resolve_declaration_route(
+        config, params, nested_routes, report_undeclared=report_undeclared
+    )
+    return claims.values(resolved, RouteKind.DECLARATION)
+
+
+def _resolve_declaration_route(
+    config: GeneralConfig,
+    params: Sequence[HostParamInfo],
+    nested_routes: frozenset[tuple[str, ...]],
+    *,
+    report_undeclared: bool,
+) -> "tuple[_Claims, dict[Claimant, ConfiguredValue]]":
+    """Claim and resolve the declaration routes of *params*.
+
+    See :func:`resolve_declaration_route_values`.
+    """
     claims = _Claims()
     claims.declare(params, reached=frozenset(param.key for param in params))
     source = ConfigSource.from_config(config, nested_routes | known_route_tables(claims.routes))
@@ -640,7 +686,7 @@ def resolve_declaration_route_values(
         _report_undeclared_config_keys(
             source, claims.index, claims.routes, frozenset(), frozenset()
         )
-    return claims.values(claims.index.resolve(source), RouteKind.DECLARATION)
+    return claims, claims.index.resolve(source)
 
 
 @dataclass(frozen=True, slots=True)
@@ -649,6 +695,7 @@ class ProgramlessEngineValues:
 
     declared: "Mapping[StaticBindingKey, object]"
     supplied: "Mapping[StaticBindingKey, object]"
+    origins: "Mapping[HostParamKey, str]"
 
     def resolve(
         self, decoders: "Mapping[str, ParamDecoder]", names: "Collection[str]"
@@ -666,22 +713,29 @@ class ProgramlessEngineValues:
 
         decoded = resolve_host_params(
             {ParamTier.DECLARED: among(self.declared), ParamTier.SUPPLIED: among(self.supplied)},
-            engine_setting_decoder(decoders),
+            engine_setting_decoder(decoders, self.origins),
         )
         return decoded.engine, decoded.diagnostics, decoded.usage_diagnostics
 
 
 def programless_engine_values(
-    config: "GeneralConfig", supplied: "Mapping[StaticBindingKey, object]"
+    config: "GeneralConfig",
+    supplied: "Mapping[StaticBindingKey, object]",
+    flags: "Mapping[HostParamKey, str]",
 ) -> ProgramlessEngineValues:
     """Pair *supplied* flag values with the ``[exec]`` declaration route's; no program.
 
-    An undeclared ``[exec]`` key warns.
+    *flags* gives the option typed for each supplied value. An undeclared ``[exec]`` key warns.
     """
-    declared = split_engine_values(
-        resolve_declaration_route_values(config, engine_setting_params(), report_undeclared=True)
-    )[1]
-    return ProgramlessEngineValues(declared, supplied)
+    claims, resolved = _resolve_declaration_route(
+        config, engine_setting_params(), frozenset(), report_undeclared=True
+    )
+    declared = split_engine_values(claims.values(resolved, RouteKind.DECLARATION))[1]
+    origins: dict[HostParamKey, str] = {
+        **claims.origins(resolved, RouteKind.DECLARATION),
+        **flags,
+    }
+    return ProgramlessEngineValues(declared, supplied, origins)
 
 
 def _native_value(param: ProgramParamInfo | HostParamInfo, configured: ConfiguredValue) -> object:
@@ -707,10 +761,10 @@ def _declaration_route(param: HostParamInfo) -> ConfigRoute | None:
     return ConfigRoute(param.module.segments, param.route_path)
 
 
-def _merge_values(
-    values: dict[HostParamKey, object],
+def _merge_values[V](
+    values: dict[HostParamKey, V],
     skip: frozenset[HostParamKey],
-    configured: Mapping[HostParamKey, object],
+    configured: Mapping[HostParamKey, V],
 ) -> None:
     """Add the *configured* values to *values*, skipping keys in *skip*.
 

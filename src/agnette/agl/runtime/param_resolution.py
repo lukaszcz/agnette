@@ -191,6 +191,7 @@ def resolve_program_params(
     supplied: "AbstractSet[HostParamKey]",
     default_resolver: "DefaultResolver",
     engine_decoders: "Mapping[str, ParamDecoder]",
+    origins: "Mapping[HostParamKey, str]",
 ) -> ProgramParamResolution:
     """Rank and decode every host parameter value of *program*, whatever its kind.
 
@@ -200,6 +201,7 @@ def resolve_program_params(
     arguments ranking with the latter, first. A value a higher tier overrides is never
     decoded, except an invalid ``@config`` engine value, which is always reported. An
     argument given positionally and in any tier but ``@config`` is a usage error.
+    *origins* names what set each *lower* and *upper* value, for diagnostics.
     Diagnostics come in the order: positional binding, duplicates, ``@config`` engine
     values, decode failures (by winning tier, highest first, then input order), missing
     arguments.
@@ -253,7 +255,7 @@ def resolve_program_params(
             },
         },
     }
-    decode_engine = engine_setting_decoder(engine_decoders)
+    decode_engine = engine_setting_decoder(engine_decoders, origins)
 
     def decode(key: HostParamKey, tier: ParamTier, raw: object) -> "Value | Diagnostic":
         if isinstance(raw, _Typed):

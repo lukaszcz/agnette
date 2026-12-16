@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 
 from agnette.agl.attributes import ProgramOptionSpec
-from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
-from agnette.agl.modules.ids import ENTRY_ID, ModuleId
+from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, static_binding_key
+from agnette.agl.modules.ids import ENTRY_ID, STD_CONFIG_ID, ModuleId
 from agnette.agl.runtime.arguments import OptionSome, option_none_raw
 from agnette.agl.runtime.engine_config import (
     engine_setting_params,
@@ -397,6 +397,39 @@ def test_manifest_config_supplies_the_engine_settings_beneath_the_program_table(
 
     assert _engine(tiers.upper) == {"debug": True}
     assert _engine(tiers.lower) == {"timeout": "5s"}
+
+
+def test_each_value_keeps_the_origin_of_the_source_that_won_it() -> None:
+    program = _program()
+    surface = _surface(program, ())
+    debug, strict_json, timeout, trace = (
+        static_binding_key(STD_CONFIG_ID, (), name)
+        for name in ("debug", "strict-json", "timeout", "trace")
+    )
+
+    tiers = resolve_param_values(
+        _config(
+            {
+                "exec": {"timeout": "1s", "debug": False, "strict-json": True, "trace": True},
+                "workflow": {"run": {"std.config.debug": True, "trace": False}},
+            }
+        ),
+        program,
+        {trace: True},
+        entry_segments=("workflow",),
+        command_paths=(),
+        surface=surface,
+        declared_params=(),
+        package_config={"timeout": "5s"},
+        flags={trace: "--std.config.trace"},
+    )
+
+    assert tiers.origins == {
+        debug: "configuration key workflow.run.std.config.debug",
+        strict_json: "configuration key exec.strict-json",
+        timeout: "manifest configuration key config.timeout",
+        trace: "--std.config.trace",
+    }
 
 
 def test_the_exec_table_is_the_declaration_route_of_the_engine_settings() -> None:

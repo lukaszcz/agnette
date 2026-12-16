@@ -52,7 +52,7 @@ end-of-options marker visible to it across Click's own parse.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import cast
 
 import click
@@ -80,6 +80,7 @@ from agnette.host_params.projection import (
     param_spellings,
     project_option,
     project_param_option,
+    spelling_tuple,
     token_raw_value,
 )
 from agnette.host_params.surface import ParamSurface, ParamSurfaceEntry, build_param_surface
@@ -298,12 +299,14 @@ class ProgramArguments:
 class ParsedTail:
     """Raw program arguments and host-parameter values from one CLI tail.
 
-    ``positionally_filled`` names the parameters a positional token supplied.
+    ``positionally_filled`` names the parameters a positional token supplied;
+    ``flags`` gives the option of each of ``params`` a token supplied, as typed.
     """
 
     arguments: ProgramArguments
     params: dict["HostParamKey", object]
     positionally_filled: frozenset[str] = frozenset()
+    flags: dict["HostParamKey", str] = field(default_factory=dict)
 
 
 def _is_option_token(token: str) -> bool:
@@ -619,27 +622,17 @@ class DuplicateOptionFlagError:
 type ProgramOptionError = ReservedFlagError | DuplicateOptionFlagError
 
 
-def _reject_repetition(
-    occurrences: Sequence[object], flag: str, negative_flag: str | None = None
-) -> None:
+def _reject_repetition(occurrences: Sequence[object], typed: Sequence[str]) -> None:
     """Reject a parameter supplied by more than one CLI token.
 
     Every projected option is ``multiple`` (:class:`_ProgramOption`), so Click
     records one entry per occurrence and anything past the first is the
-    duplicate. The message names the offending token's own polarity:
-    *negative_flag* is given only for a ``bool`` pair, whose two polarities
-    share one Click parameter and whose occurrences carry their own polarity
-    (``True`` for *flag*), so a repeated ``--no-x`` is reported as ``--no-x``
-    rather than as the ``--x`` the user never typed. A parameter's long flag
-    stands in for its ``@opt-short`` spelling, which shares the same Click
-    parameter and leaves no separate trace. An ``@opt-env`` value is always a
-    single occurrence, so it never collides with the token that overrides it.
+    duplicate. *typed* are the option tokens behind *occurrences*, in order, so
+    the message names the offending token as typed. An ``@opt-env`` value is always
+    a single occurrence, so it never collides with the token that overrides it.
     """
-    if len(occurrences) < 2:
-        return
-    offender = occurrences[1]
-    spelling = flag if negative_flag is None or offender else negative_flag
-    raise ValueError(f"Option {spelling!r} specified more than once")
+    if len(occurrences) > 1:
+        raise ValueError(f"Option {typed[1]!r} specified more than once")
 
 
 def _from_commandline(ctx: click.Context, dest: str) -> bool:
@@ -667,8 +660,8 @@ def _supplied_value(
     index: int,
     projected: ProjectedOption,
     *,
-    flag: str,
-    negative_flag: str,
+    typed: Sequence[str],
+    negatives: Collection[str],
     paired_polarities: bool,
     suppress_positive: bool,
 ) -> object:
@@ -677,7 +670,9 @@ def _supplied_value(
     The one reading of a projected option's two Click parameters, shared by
     program and module parameters: a parameter supplied by more than one
     token is rejected, and a negatable one given both polarities on the
-    command line is the contradiction. *paired_polarities* marks a ``bool``
+    command line is the contradiction. *typed* are the parameter's option
+    tokens in order, those among *negatives* its negative ones; diagnostics name
+    them. *paired_polarities* marks a ``bool``
     whose two flags fill a single Click parameter, so its occurrences already
     carry their own polarity and repetition alone can be diagnosed.
     *suppress_positive* drops a positive value a higher-ranked source already
@@ -686,15 +681,17 @@ def _supplied_value(
     positive = cast(tuple[object, ...], values.get(_positive_dest(index), ()))
     bool_form = projected.value_form is ValueForm.BOOL
     if bool_form and paired_polarities:
-        _reject_repetition(positive, flag, negative_flag)
+        _reject_repetition(positive, typed)
         return _NOT_SUPPLIED if suppress_positive or not positive else positive[0]
-    _reject_repetition(positive, flag)
+    typed_positive = [flag for flag in typed if flag not in negatives]
+    typed_negative = [flag for flag in typed if flag in negatives]
+    _reject_repetition(positive, typed_positive)
     if not bool_form and not is_nullable_value_form(projected.value_form):
         if suppress_positive or not positive:
             return _NOT_SUPPLIED
         return token_raw_value(projected, cast(str, positive[0]))
     negative = cast(tuple[object, ...], values.get(_negative_dest(index), ()))
-    _reject_repetition(negative, negative_flag)
+    _reject_repetition(negative, typed_negative)
     # Two Click parameters, so only their sources tell a supplied token from
     # an ``@opt-env`` value. Both polarities typed together is the
     # contradiction; a ``--no-x`` token against an environment-supplied
@@ -702,7 +699,9 @@ def _supplied_value(
     if _from_commandline(ctx, _positive_dest(index)) and _from_commandline(
         ctx, _negative_dest(index)
     ):
-        raise ValueError(f"Options {flag!r} and {negative_flag!r} cannot both be supplied")
+        raise ValueError(
+            f"Options {typed_positive[0]!r} and {typed_negative[0]!r} cannot both be supplied"
+        )
     if negative:
         return False if bool_form else option_none_raw()
     if suppress_positive or not positive:
@@ -1213,6 +1212,7 @@ class ProgramCommand:
             # slot already filled instead of reporting the overflow.
             raise ValueError("Too many positional arguments")
         positionally_filled = frozenset(slot.name for slot, _by_name in slots if slot is not None)
+        typed_options = self._read_tokens(tokens, frozenset())[3]
 
         named: dict[str, object] = {}
         for index, (param, projected) in enumerate(self.options):
@@ -1220,13 +1220,19 @@ class ProgramCommand:
             # slot or its name. A positional CLI token outranks an envvar
             # fallback just as a named CLI token does, but a named CLI token
             # remains a duplicate for the shared binder to reject.
+            projections = [project_option(name, param.type) for name in param.cli.names]
+            spellings = param_spellings(param, *projections)
             value = _supplied_value(
                 ctx,
                 values,
                 index,
                 projected,
-                flag=projected.flag,
-                negative_flag=projected.negative_flag or projected.flag,
+                typed=[flag for flag in typed_options if flag in spellings],
+                negatives=[
+                    flag
+                    for projection in projections
+                    for flag in spelling_tuple(projection.negative_flag)
+                ],
                 paired_polarities=True,
                 suppress_positive=param.name in positionally_filled
                 and _from_environment(ctx, _positive_dest(index)),
@@ -1244,27 +1250,31 @@ class ProgramCommand:
             else:
                 positional.append(value)
         surface_params: dict[HostParamKey, object] = {}
+        surface_flags: dict[HostParamKey, str] = {}
         for offset, (entry, projected) in enumerate(self.surface_options, start=len(self.options)):
             # Every surface spelling is resolved ahead of the parse, so a
             # polarity whose spellings a higher level claimed has no Click
-            # parameter at all and the diagnostics fall back to the other.
-            flag = entry.primary_flag
+            # parameter at all.
+            typed = [flag for flag in typed_options if flag in entry.option_spellings]
             value = _supplied_value(
                 ctx,
                 values,
                 offset,
                 projected,
-                flag=flag,
-                negative_flag=next(iter(entry.negative_option_spellings), flag),
+                typed=typed,
+                negatives=entry.negative_option_spellings,
                 paired_polarities=False,
                 suppress_positive=False,
             )
             if value is not _NOT_SUPPLIED:
                 surface_params[entry.param.key] = value
+                # An ``@opt-env`` value has no token.
+                surface_flags.update((entry.param.key, flag) for flag in typed[:1])
         return ParsedTail(
             arguments=ProgramArguments(positional=tuple(positional), named=named),
             params=surface_params,
             positionally_filled=positionally_filled,
+            flags=surface_flags,
         )
 
     def value_token_indexes(
@@ -1291,7 +1301,7 @@ class ProgramCommand:
         once every positional-capable parameter is filled. Every token after
         ``--`` fills one.
         """
-        _indexes, count, flagged = self._read_tokens(tokens, host_options)
+        _indexes, count, flagged, _typed = self._read_tokens(tokens, host_options)
         if self._read_tokens([*tokens, token], host_options)[1] == count:
             return None
         return self._token_slots(count + 1, flagged)[-1][0]
@@ -1359,11 +1369,13 @@ class ProgramCommand:
 
     def _read_tokens(
         self, tokens: Sequence[str], host_options: OptionValueMap
-    ) -> tuple[frozenset[int], int, frozenset[str]]:
-        """Return *tokens*' separate option-value indexes, positional count, and named parameters.
+    ) -> tuple[frozenset[int], int, frozenset[str], tuple[str, ...]]:
+        """Return *tokens*' separate option-value indexes, positional count, named parameters,
+        and option spellings.
 
         The named parameters are the program parameters an option token
-        supplies by name — the ``flagged`` set :meth:`_token_slots` takes.
+        supplies by name — the ``flagged`` set :meth:`_token_slots` takes. The
+        spellings are this command's options as typed, one per occurrence, in order.
         """
         arity = self.option_arity()
         spelled_names: dict[str, str] = {}
@@ -1377,6 +1389,7 @@ class ProgramCommand:
 
         values: set[int] = set()
         flagged: set[str] = set()
+        typed: list[str] = []
         positional = 0
         index = 0
         while index < len(tokens):
@@ -1390,6 +1403,8 @@ class ProgramCommand:
                 continue
             if token.startswith("--"):
                 flag, separator, _value = token.partition("=")
+                if flag in arity:
+                    typed.append(flag)
                 if flag in spelled_names:
                     flagged.add(spelled_names[flag])
                 if separator or not arity.get(flag, False):
@@ -1405,6 +1420,7 @@ class ProgramCommand:
                     takes_value = arity.get(f"-{short}")
                     if takes_value is None:
                         continue
+                    typed.append(f"-{short}")
                     if f"-{short}" in spelled_names:
                         flagged.add(spelled_names[f"-{short}"])
                     if takes_value and offset + 1 == len(short_group) and index + 1 < len(tokens):
@@ -1420,7 +1436,7 @@ class ProgramCommand:
             else:
                 positional += 1
             index += 1
-        return frozenset(values), positional, frozenset(flagged)
+        return frozenset(values), positional, frozenset(flagged), tuple(typed)
 
     def render_help(
         self,

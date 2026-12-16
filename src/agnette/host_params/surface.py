@@ -38,14 +38,6 @@ class ParamSurfaceEntry:
     section: str
     hidden: bool
 
-    @property
-    def primary_flag(self) -> str:
-        """Return an available spelling, or the logical positive flag for diagnostics."""
-        for flags in (self.positive_option_spellings, self.negative_option_spellings):
-            if flags:
-                return flags[0]
-        return f"--{self.param.cli.name}"
-
 
 @dataclass(frozen=True, slots=True)
 class ParamSurface:

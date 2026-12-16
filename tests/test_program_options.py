@@ -624,6 +624,10 @@ class TestParseShortOptions:
         with pytest.raises(ValueError, match="more than once"):
             _command(_param("name", TextType(), short="n")).parse(["-n", "a", "--name", "b"])
 
+    def test_a_repeated_short_option_is_named_as_typed(self) -> None:
+        with pytest.raises(ValueError, match="'-n'"):
+            _command(_param("name", TextType(), short="n")).parse(["--name", "a", "-n", "b"])
+
     def test_short_option_for_an_externally_renamed_parameter(self) -> None:
         args = _command(_param("who", TextType(), external="addressee", short="a")).parse(
             ["-a", "agm"]
@@ -2007,7 +2011,7 @@ class TestEngineSettingFlags:
 
     @staticmethod
     def _values(*tokens: str) -> dict[str, object]:
-        return {key[2]: raw for key, raw in parse_engine_flags(tokens).items()}
+        return {key[2]: raw for key, raw in parse_engine_flags(tokens)[0].items()}
 
     def test_no_reserved_flag_is_an_engine_setting_flag(self) -> None:
         """So no host with a program-less surface needs to reserve against them."""
@@ -2085,6 +2089,44 @@ class TestEngineSettingFlags:
         assert parsed.arguments.named == {"debug": True}
         engine = split_engine_values(parsed.params)[1]
         assert {key[2]: raw for key, raw in engine.items()} == {"debug": True}
+
+    @staticmethod
+    def _qualified_command() -> ProgramCommand:
+        result = build_program_command(_program(), EXEC_RESERVED_FLAGS, engine_setting_params())
+        assert isinstance(result, ProgramCommand)
+        return result
+
+    @pytest.mark.parametrize(
+        ("tokens", "named"),
+        [
+            (["--std.config.timeout", "1", "--std.config.timeout", "2"], "--std.config.timeout"),
+            (["--timeout", "1", "--std.config.timeout", "2"], "--std.config.timeout"),
+            (["--std.config.timeout", "1", "--no-std.config.timeout"], "--no-std.config.timeout"),
+            (["--no-std.config.debug", "--no-std.config.debug"], "--no-std.config.debug"),
+        ],
+    )
+    def test_a_rejected_option_is_named_as_typed(self, tokens: list[str], named: str) -> None:
+        with pytest.raises(ValueError, match=f"'{named}'"):
+            self._qualified_command().parse(tokens)
+
+    def test_the_parse_records_each_option_as_typed(self) -> None:
+        parsed = self._qualified_command().parse(["--std.config.timeout", "1", "--debug"])
+
+        assert {key[2]: flag for key, flag in split_engine_values(parsed.flags)[1].items()} == {
+            "timeout": "--std.config.timeout",
+            "debug": "--debug",
+        }
+
+    def test_a_register_conflict_names_the_options_as_typed(self) -> None:
+        from agnette.agm.cli_support.engine_seeds import reject_register_conflicts
+
+        parsed = self._qualified_command().parse(
+            ["--std.config.trace-file", "x", "--no-std.config.trace"]
+        )
+
+        with pytest.raises(ValueError, match="--std.config.trace-file") as exc_info:
+            reject_register_conflicts(parsed.flags)
+        assert "--no-std.config.trace" in str(exc_info.value)
 
 
 class TestProgramCommandFor:

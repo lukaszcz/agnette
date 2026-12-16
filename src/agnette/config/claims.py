@@ -38,10 +38,14 @@ _MISSING = object()
 
 
 class ConfiguredValue(NamedTuple):
-    """A configured value with the :class:`PathAnchor` of the layer that supplied it."""
+    """A configured value with the :class:`PathAnchor` of the layer that supplied it.
+
+    ``key`` is the dotted table and leaf that set it, as written.
+    """
 
     value: object
     anchor: PathAnchor | None
+    key: str
 
 
 class QualifiedConfigLookupError(ValueError):
@@ -277,14 +281,13 @@ class ClaimsIndex:
                                 (table, leaf, contents[leaf])
                             )
             for claimant, found in hits.items():
+                keys = [f"{display_table_path(path)}.{leaf}" for path, leaf, _ in found]
                 if len(found) > 1:
-                    spellings = ", ".join(
-                        f"{display_table_path(path)}.{leaf}" for path, leaf, _ in found
-                    )
                     raise QualifiedConfigLookupError(
-                        f"config key {claimant.label} is set by conflicting tables: {spellings}"
+                        f"config key {claimant.label} is set by conflicting tables: "
+                        f"{', '.join(keys)}"
                     )
-                resolved[claimant] = ConfiguredValue(found[0][2], anchor)
+                resolved[claimant] = ConfiguredValue(found[0][2], anchor, keys[0])
         return resolved
 
     def _tables(self, manifest: bool) -> dict[Table, dict[str, list[Claim]]]:

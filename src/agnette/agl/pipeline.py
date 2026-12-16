@@ -1365,6 +1365,7 @@ class PipelineDriver:
         param_values_lower: "Mapping[HostParamKey, object] | None" = None,
         param_values_inherited: "Mapping[HostParamKey, InheritedParamValue] | None" = None,
         supplied: "frozenset[HostParamKey]" = frozenset(),
+        param_origins: "Mapping[HostParamKey, str] | None" = None,
     ) -> "ArgumentPreflight | ArgumentPreflightFailure":
         """Validate program arguments and host parameter values before execution.
 
@@ -1392,7 +1393,9 @@ class PipelineDriver:
         function seed, so its value reaches every other call that omits it. *supplied*
         names the keys the command line or environment supplied: a failure of a value
         among them (or a missing argument) is a usage diagnostic, any other failure is
-        a configuration one. An invalid engine setting value has no source location.
+        a configuration one. An invalid engine setting value has no source location; its
+        diagnostic names what set it, as *param_origins* (by key, for *param_values* and
+        *param_values_lower*) words it.
         """
         from agnette.agl.runtime.param_resolution import resolve_program_params
         from agnette.agl.standard_decoders import StandardEngineDecoders
@@ -1415,6 +1418,7 @@ class PipelineDriver:
             supplied=supplied,
             default_resolver=resolver_over_interpreter(get_interp),
             engine_decoders=engine_decoders,
+            origins=param_origins or {},
         )
         if resolution.diagnostics:
             return ArgumentPreflightFailure(

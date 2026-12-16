@@ -41,7 +41,7 @@ def _resolve(tiers: _Tiers) -> tuple[EngineSettings, list[Diagnostic], list[Diag
     the usage failures."""
     decoded = resolve_host_params(
         {tier: {_key(n): raw for n, raw in values.items()} for tier, values in tiers},
-        engine_setting_decoder(engine_setting_decoders({})),
+        engine_setting_decoder(engine_setting_decoders({}), {}),
     )
     return (
         decoded.engine,

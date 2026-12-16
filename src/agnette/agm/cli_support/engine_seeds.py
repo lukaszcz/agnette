@@ -43,13 +43,12 @@ from agnette.config.engine_keys import (
 from agnette.core.log import TraceDecision
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
     from collections.abc import Set as AbstractSet
 
     from agnette.agl.ir.contracts import ParamDecoder
     from agnette.agl.semantics.values import Value
     from agnette.core.toml import TomlDict
-    from agnette.host_params.surface import ParamSurfaceEntry
 
 __all__ = [
     "engine_seed_values",
@@ -63,38 +62,38 @@ __all__ = [
 ]
 
 
-def reject_register_conflicts(
-    entries: "Iterable[ParamSurfaceEntry]", supplied: "Mapping[HostParamKey, object]"
-) -> None:
+def reject_register_conflicts(flags: "Mapping[HostParamKey, str]") -> None:
     """Reject two engine settings of one register supplied together.
 
     Keys sharing a register name one destination, so ``--trace-file`` excludes
-    ``--trace`` and ``--no-trace``, whatever spellings were typed. Raises
-    ``ValueError`` naming the *entries*' primary flags.
+    ``--trace`` and ``--no-trace``, whatever spellings were typed. *flags* are the
+    options typed, by parameter; raises ``ValueError`` naming them.
     """
-    flags = {entry.param.key: entry.primary_flag for entry in entries}
     for register in ENGINE_REGISTERS:
         given = [
             flags[key]
             for name in sorted(engine_keys_for_register(register))
-            if (key := static_binding_key(STD_CONFIG_ID, (), name)) in supplied
+            if (key := static_binding_key(STD_CONFIG_ID, (), name)) in flags
         ]
         if len(given) > 1:
             raise ValueError(f"Options {' and '.join(given)} are mutually exclusive")
 
 
-def parse_engine_flags(tokens: "Sequence[str]") -> dict[StaticBindingKey, object]:
+def parse_engine_flags(
+    tokens: "Sequence[str]",
+) -> tuple[dict[StaticBindingKey, object], dict[HostParamKey, str]]:
     """Parse *tokens* as the bare engine-setting flags of a host with no program.
 
-    Returns the explicit raw values by setting key, as ``agm exec`` parses them; raises
-    ``ValueError`` for a malformed flag, a conflicting pair, or a leftover positional token.
+    Returns the explicit raw values by setting key, as ``agm exec`` parses them, and the
+    option typed for each; raises ``ValueError`` for a malformed flag, a conflicting pair,
+    or a leftover positional token.
     """
     command = engine_command()
     parsed = command.parse(tokens)
     if parsed.arguments.positional:
         raise ValueError(f"unexpected argument: {parsed.arguments.positional[0]!r}")
-    reject_register_conflicts(command.surface.entries, parsed.params)
-    return split_engine_values(parsed.params)[1]
+    reject_register_conflicts(parsed.flags)
+    return split_engine_values(parsed.params)[1], parsed.flags
 
 
 def resolve_timeout(engine_seeds: "Mapping[str, Value]") -> float | None:

@@ -296,6 +296,17 @@ class TestEngineSettingShadowing:
         ]
         assert self._lines(capsys, entry, "--no-std.config.timeout") == ["dflt", "Option::None"]
 
+    def test_an_invalid_qualified_value_is_reported_under_the_option_typed(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], config_home: Callable[[str], None]
+    ) -> None:
+        config_home("")
+        entry = _engine_entry(tmp_path)
+
+        with pytest.raises(SystemExit):
+            run(ExecArgs(file=str(entry), argument_tokens=["--std.config.timeout", "bogus"]))
+
+        assert "--std.config.timeout" in capsys.readouterr().err
+
     def test_the_negated_bare_flag_is_not_left_live_for_the_shadowed_setting(
         self, tmp_path: Path, config_home: Callable[[str], None]
     ) -> None:

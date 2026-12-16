@@ -287,28 +287,29 @@ def prepare_engine_config(
     return valid, diagnostics
 
 
-def _invalid_engine_message(name: str, origin: str, error: ValueError) -> str:
-    """Return the message for engine setting *name*'s invalid value from *origin*."""
-    return f"invalid {name} value from {origin}: {error}"
+def _invalid_engine_message(name: str, origin: str | None, error: ValueError) -> str:
+    """Return the message for engine setting *name*'s invalid value from *origin*, when known."""
+    source = "" if origin is None else f" from {origin}"
+    return f"invalid {name} value{source}: {error}"
 
 
 def engine_setting_decoder(
     decoders: "Mapping[str, ParamDecoder]",
+    origins: "Mapping[HostParamKey, str]",
 ) -> "Callable[[HostParamKey, ParamTier, object], Value | Diagnostic]":
     """Return the decoder of an engine setting's raw winning value, for ``resolve_host_params``.
 
     Decodes through *decoders* (:func:`~agnette.agl.type_schema.engine_setting_decoders`)
     onto the standard identity; an invalid value is a diagnostic without a source location
-    naming its origin (the flag, or the configuration key).
+    naming its origin in *origins*: the option or the configuration key, as the user wrote it.
     """
 
-    def decode(key: HostParamKey, tier: ParamTier, raw: object) -> "Value | Diagnostic":
+    def decode(key: HostParamKey, _tier: ParamTier, raw: object) -> "Value | Diagnostic":
         name = cast(str, engine_setting_name(key))
         try:
             return decode_engine_raw(name, raw, decoders[name])
         except ValueError as exc:
-            origin = f"--{name}" if tier is ParamTier.SUPPLIED else f"configuration key {name}"
-            return Diagnostic(message=_invalid_engine_message(name, origin, exc))
+            return Diagnostic(message=_invalid_engine_message(name, origins.get(key), exc))
 
     return decode
 

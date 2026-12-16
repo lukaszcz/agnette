@@ -47,14 +47,15 @@ def _flag_tokens(name: str, value: object | None) -> list[str]:
 
 def _supplied(cli: Mapping[str, object | None]) -> dict[StaticBindingKey, object]:
     """Return the raw values the real parser yields for the flags spelling *cli*."""
-    return parse_engine_flags([t for name, value in cli.items() for t in _flag_tokens(name, value)])
+    tokens = [t for name, value in cli.items() for t in _flag_tokens(name, value)]
+    return parse_engine_flags(tokens)[0]
 
 
 def resolve_every_setting(
     config: GeneralConfig, supplied: Mapping[StaticBindingKey, object]
 ) -> tuple[EngineSettings, tuple[Diagnostic, ...], tuple[Diagnostic, ...]]:
     """Resolve every engine setting of a no-program host against the reserved defs."""
-    return programless_engine_values(config, supplied).resolve(
+    return programless_engine_values(config, supplied, {}).resolve(
         engine_setting_decoders({}), ENGINE_KEY_NAMES
     )
 
