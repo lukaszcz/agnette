@@ -8637,7 +8637,8 @@ class TestDepListCommand:
 
         assert result.returncode == 1
         assert result.stdout == ""
-        assert result.stderr.startswith("error: cannot load config/config.toml: ")
+        assert result.stderr.startswith("error: ")
+        assert "config/config.toml" in result.stderr
         assert result.stderr.count("\n") == 1
 
     def test_lists_configured_dependency_for_main_checkout(
@@ -10321,8 +10322,8 @@ class TestDryRun:
         run_agm(["dep", "new", str(bare_dep)], env=env, cwd=project / "repo")
         run_agm(["dep", "switch", "mylib", "feat/keep"], env=env, cwd=project / "repo")
         run_agm(["worktree", "new", "feat/a"], env=env, cwd=project / "repo")
-        # The fake tmux logs the queries a dry run makes.
-        run_agm(["tmux", "close", "absent"], env=env, cwd=project)
+        # The fake tmux logs the queries a dry run makes; closing an absent session fails.
+        run_agm(["tmux", "close", "absent"], env=env, cwd=project, check=False)
 
         self._assert_only_plans(dry_runs, tmp_path, env)
 
@@ -10348,7 +10349,7 @@ class TestDryRun:
         make_working_repo(tmp_path / "cloned", bare, env)
         _make_project(tmp_path, bare, env, name="bare")
         _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
-        run_agm(["tmux", "close", "absent"], env=env, cwd=tmp_path)
+        run_agm(["tmux", "close", "absent"], env=env, cwd=tmp_path, check=False)
 
         self._assert_only_plans(_STANDALONE_DRY_RUNS, tmp_path, env)
 

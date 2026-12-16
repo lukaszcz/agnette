@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 import agnette.agm.commands.sync.fetch as fetch_cmd
 
 
@@ -23,6 +25,18 @@ class TestFetchProjectRepos:
         _init_git_repo(repo_dir)
 
         assert fetch_cmd.project_git_repos(project_dir) == [repo_dir]
+
+    def test_a_project_without_a_repo_is_an_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        project_dir = tmp_path / "acme"
+        (project_dir / "repo").mkdir(parents=True)
+
+        with pytest.raises(SystemExit) as raised:
+            fetch_cmd.project_git_repos(project_dir)
+
+        assert raised.value.code == 1
+        assert "acme" in capsys.readouterr().err
 
     def test_returns_main_repo_and_dependency_repos(self, tmp_path: Path) -> None:
         project_dir = tmp_path / "proj"

@@ -42,12 +42,11 @@ def config_file_access(path: Path, action: str) -> Iterator[None]:
     name = display_path(path)
     try:
         yield
-    except UnicodeDecodeError as exc:
-        raise ConfigFileError(f"cannot {action} config file {name}: not valid UTF-8 text") from exc
     except OSError as exc:
         raise ConfigFileError(f"cannot {action} config file {name}: {exc.strerror or exc}") from exc
     except TOMLKitError as exc:
-        raise ConfigFileError(f"invalid TOML in config file {name}: {exc}") from exc
+        # Text that is not UTF-8 or does not parse as TOML.
+        raise ConfigFileError(f"invalid config file {name}: {exc}") from exc
 
 
 def load_config_file(path: Path) -> TomlDict:

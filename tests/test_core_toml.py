@@ -9,7 +9,7 @@ import tomlkit
 from tomlkit.exceptions import KeyAlreadyPresent, ParseError
 from tomlkit.items import Table
 
-from agnette.config.general import load_run_config
+from agnette.config.general import ConfigFileError, load_run_config
 from agnette.core.toml import (
     TomlFileError,
     _get_or_create_table,
@@ -268,15 +268,49 @@ class TestLoadTomlFileAndDocRejectEightDigitSurrogateEscape:
 
 
 class TestHigherLevelConfigLoaderErrors:
-    def test_load_run_config_propagates_malformed_toml(
+    def test_load_run_config_names_an_undecodable_config_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """load_run_config propagates the located parse error of a malformed config file."""
+        agm_dir = tmp_path / "home" / ".agm"
+        agm_dir.mkdir(parents=True)
+        (agm_dir / "config.toml").write_bytes(b'x = "\xff"\n')
+        monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: None)
+        with pytest.raises(ConfigFileError) as raised:
+            load_run_config(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
+        assert str(agm_dir / "config.toml") in str(raised.value)
+        cause = raised.value.__cause__
+        assert isinstance(cause, TomlFileError)
+        assert isinstance(cause.__cause__, UnicodeDecodeError)
+
+    def test_load_run_config_names_an_unreadable_config_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        agm_dir = tmp_path / "home" / ".agm"
+        agm_dir.mkdir(parents=True)
+        config = agm_dir / "config.toml"
+        config.write_text("", encoding="utf-8")
+        config.chmod(0o000)
+        monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: None)
+        try:
+            with pytest.raises(ConfigFileError) as raised:
+                load_run_config(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
+        finally:
+            config.chmod(0o644)
+        assert str(config) in str(raised.value)
+        assert isinstance(raised.value.__cause__, OSError)
+
+    def test_load_run_config_names_a_malformed_config_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """load_run_config raises a malformed config file's located parse error, naming the file."""
         home = tmp_path / "home"
         agm_dir = home / ".agm"
         agm_dir.mkdir(parents=True)
         (agm_dir / "config.toml").write_text("not = valid = toml = [", encoding="utf-8")
         monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: None)
-        with pytest.raises(TomlFileError) as raised:
+        with pytest.raises(ConfigFileError) as raised:
             load_run_config(home=home, proj_dir=None, cwd=tmp_path)
-        assert raised.value.path == agm_dir / "config.toml"
+        assert str(agm_dir / "config.toml") in str(raised.value)
+        cause = raised.value.__cause__
+        assert isinstance(cause, TomlFileError)
+        assert cause.path == agm_dir / "config.toml"

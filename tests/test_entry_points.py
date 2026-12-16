@@ -254,6 +254,16 @@ class TestConfigCopyRun:
 
         assert (target / ".env").read_text(encoding="utf-8") == "CONFIG_KEY=value\n"
 
+    def test_a_missing_target_is_an_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit) as raised:
+            config_copy_cmd.run(ConfigCopyArgs(dirname=str(tmp_path / "absent")))
+
+        assert raised.value.code == 1
+        assert "absent" in capsys.readouterr().err
+        assert not (tmp_path / "absent").exists()
+
 
 # ---------------------------------------------------------------------------
 # agnette.agm.commands.config.env

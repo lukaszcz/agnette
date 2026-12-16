@@ -4039,7 +4039,7 @@ class TestRangeForDesugar:
         assert exc.nominal == prog.builtin_nominals.resolve("RangeError")
         fields_dict = dict(exc.fields)
         assert "message" in fields_dict
-        assert isinstance(fields_dict["message"], IrConstText)
+        assert isinstance(fields_dict["message"], IrRenderTemplate)
         # IrLoop is last
         assert isinstance(loop, IrLoop)
 
@@ -4163,7 +4163,10 @@ class TestRangeForDesugar:
         assert exc.nominal == nominal_id_for(program, "RangeError")
         fields_dict = dict(exc.fields)
         assert set(fields_dict.keys()) == {"message"}
-        assert isinstance(fields_dict["message"], IrConstText)
+        message = fields_dict["message"]
+        # The message states the rejected step.
+        assert isinstance(message, IrRenderTemplate)
+        assert any(isinstance(segment, IrTemplateValue) for segment in message.segments)
 
     def test_range_with_n_bound_preloop_order(self) -> None:
         """``for i in 1 to 5 do[3]`` range pre-loop precedes __n/__count.
