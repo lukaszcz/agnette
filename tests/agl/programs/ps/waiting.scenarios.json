@@ -19,7 +19,7 @@
       "filesystem": {},
       "expect": {
         "stdout": "values [1, 2]\nboom slow\nboom first\nslow: 5\nboom only\nstuck: Option::Some(value = 15)\n",
-        "stderr": "warning: process ${4} failed: Boom: failed fast\n",
+        "stderr": "warning: process forked at <code>:61:53 failed: Boom: failed fast\n",
         "trace": [
           {"pid": "${root}", "kind": "process_unconsumed", "child_pid": "${4}", "problem": "failed: Boom: failed fast"}
         ]

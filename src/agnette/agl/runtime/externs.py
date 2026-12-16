@@ -27,7 +27,7 @@ from types import CodeType, MappingProxyType, ModuleType
 from typing import TYPE_CHECKING, Protocol, cast
 
 from agnette.agl.artifact_storage import artifact_entry, read_payload, write_payload
-from agnette.agl.diagnostics import AglError
+from agnette.agl.diagnostics import AglError, Diagnostic, format_diagnostic_location
 from agnette.agl.ir.builtin_nominals import BuiltinNominals
 from agnette.agl.ir.contracts import ExceptionFieldEncode, TypeDescriptor
 from agnette.agl.ir.ids import FunctionId, NominalId
@@ -340,12 +340,28 @@ class _CompanionRuntime:
         active = self._active_call.get()
         return None if active is None else active.location
 
+    def call_site(self) -> str | None:
+        """The active call's attributed site as ``path:line:col``, placed as trace records are.
+
+        ``None`` outside an extern call, or when no site is known.
+        """
+        active = self._active_call.get()
+        if active is None:
+            return None
+        file, line, col = active.trace_store.locate(active.resolve_span(active.location)[0])
+        site = Diagnostic(message="", line=line, column=col, source_label=file)
+        return format_diagnostic_location(site) or None
+
 
 _COMPANION_RUNTIME = _CompanionRuntime()
 
 
 def active_call_location() -> "Location | None":
     return _COMPANION_RUNTIME.active_location()
+
+
+def active_call_site() -> str | None:
+    return _COMPANION_RUNTIME.call_site()
 
 
 def close_detached_state() -> None:

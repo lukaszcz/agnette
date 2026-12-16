@@ -852,7 +852,8 @@ entry's pending `finally` bodies.
 A process the program forked through `std/ps` belongs to the run until it is detached.
 
 - **Success.** The run waits for every such process still running. Their results are discarded; a
-  failure nobody consumed is reported as a warning.
+  failure nobody consumed is reported as a warning that names the call site that forked the
+  process.
 - **Any other end** — an uncaught exception, `std/os::exit`, an interrupt (Ctrl-C), or
   termination by SIGTERM or SIGHUP. The run terminates those processes (SIGTERM, then SIGKILL
   after a grace period), each unwinding and releasing what it owns, before the run's other

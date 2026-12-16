@@ -21,7 +21,7 @@
       "filesystem": {},
       "expect": {
         "stdout": "caught consumed\n",
-        "stderr": "warning: process ${1} failed: Boom: failed raised\nwarning: process ${2} failed: RuntimeError: close failed\nwarning: process ${3} exited with status 3\n",
+        "stderr": "warning: process forked at <code>:27:11 failed: Boom: failed raised\nwarning: process forked at <code>:28:11 failed: RuntimeError: close failed\nwarning: process forked at <code>:29:11 exited with status 3\n",
         "trace": [
           {"pid": "${root}", "kind": "process_unconsumed", "child_pid": "${1}", "problem": "failed: Boom: failed raised"},
           {"pid": "${root}", "kind": "process_unconsumed", "child_pid": "${2}", "problem": "failed: RuntimeError: close failed"},

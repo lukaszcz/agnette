@@ -384,17 +384,18 @@ def test_an_abnormal_end_terminates_children_before_sessions_and_companion_state
 
 def test_an_unconsumed_failure_at_a_normal_end_is_warned_and_traced(runs: _Scenarios) -> None:
     value = runs.results["traced"]
-    kept_pid, consumed_pid = value["pids"]
+    kept_pid, _ = value["pids"]
     [record] = value["records"]
     assert record["child_pid"] == kept_pid
     assert record["pid"] == value["writer"]
-    assert f"process {kept_pid} " in value["report"]["stderr"]
-    assert f"process {consumed_pid} " not in value["report"]["stderr"]
+    # The warning names the call that forked the kept child (line 3), not the consumed one.
+    assert "process forked at <code>:3:12 " in value["report"]["stderr"]
+    assert ":4:" not in value["report"]["stderr"]
 
 
 def test_an_unconsumed_failure_is_warned_without_a_trace_file(runs: _Scenarios) -> None:
     value = runs.results["untraced"]
-    assert f"process {value['pids'][0]} " in value["report"]["stderr"]
+    assert "process forked at <code>:3:12 " in value["report"]["stderr"]
 
 
 def test_a_detached_child_survives_the_run_end(runs: _Scenarios) -> None:
