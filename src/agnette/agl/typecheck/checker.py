@@ -61,6 +61,7 @@ from agnette.agl.diagnostics import (
     Diagnostic,
     dollar_spacing_hint,
     static_root_message,
+    wrong_type_argument_count,
 )
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
@@ -322,6 +323,7 @@ from agnette.agl.typecheck.trait_members import (
     trait_receiver_method,
 )
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
+from agnette.util.text import counted
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -469,11 +471,7 @@ def _type_argument_count_error(
         return AglTypeError(
             f"'{name}' is not generic and does not accept type arguments.", span=span
         )
-    return AglTypeError(
-        f"'{name}' requires {expected} type argument{'' if expected == 1 else 's'}, "
-        f"but {given} {'was' if given == 1 else 'were'} supplied.",
-        span=span,
-    )
+    return AglTypeError(wrong_type_argument_count(f"'{name}'", expected, given) + ".", span=span)
 
 
 def _empty_literal_mismatch(expected: Type | None, kind: str, span: SourceSpan) -> AglTypeError:
@@ -4875,8 +4873,8 @@ class _Checker:
             if len(node.args) != len(callee_type.params):
                 expected = len(callee_type.params)
                 raise AglTypeError(
-                    f"Arity mismatch: function expects {expected} "
-                    f"argument{'' if expected == 1 else 's'}, got {len(node.args)}.",
+                    f"Arity mismatch: function expects {counted(expected, 'argument')}, "
+                    f"got {len(node.args)}.",
                     span=node.span,
                 )
         return callee_type
