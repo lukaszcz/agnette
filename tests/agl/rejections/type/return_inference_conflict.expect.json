@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 1, "message_contains": ["infer", "annotation", "incompatible values"]}}
+{"diagnostic": {"line": 1, "message_contains": ["infer", "annotation", "incompatible types"]}}

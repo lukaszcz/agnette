@@ -3941,8 +3941,8 @@ class TestFuncDef:
         # declaration, and the inferred function is identified through notes.
         assert err.span is not None
         assert source[err.span.start_offset : err.span.end_offset] == 'recurse(n) < "x"'
-        assert any("candidate return type" in message.lower() for message, _ in err.related)
-        assert any("candidate return evidence" in message.lower() for message, _ in err.related)
+        assert any("has an inferred return type" in message for message, _ in err.related)
+        assert any("is inferred from here" in message for message, _ in err.related)
 
     @pytest.mark.parametrize("operation", ["mk() == mk()", "mk() in [mk()]"])
     def test_failed_trait_goal_is_framed_by_the_inferred_return_function(
@@ -3955,7 +3955,7 @@ class TestFuncDef:
 
         assert "needs 'Eq[" in str(err)
         assert "inferred return type" in str(err).lower()
-        assert any("candidate return type" in message.lower() for message, _ in err.related)
+        assert any("has an inferred return type" in message for message, _ in err.related)
 
     @pytest.mark.parametrize(
         ("source", "suggests"),
@@ -3981,13 +3981,7 @@ class TestFuncDef:
 
         assert "inferred return type" in str(err).lower()
         assert (
-            len(
-                [
-                    message
-                    for message, _ in err.related
-                    if "candidate return type" in message.lower()
-                ]
-            )
+            len([message for message, _ in err.related if "has an inferred return type" in message])
             == 1
         )
 
@@ -4001,7 +3995,7 @@ class TestFuncDef:
         err = reject_type(source)
 
         assert "inferred return type" in str(err).lower()
-        assert any("candidate return type" in message.lower() for message, _ in err.related)
+        assert any("has an inferred return type" in message for message, _ in err.related)
 
     def test_generic_and_common_type_results_preserve_candidate_provenance(self) -> None:
         generic = reject_type(
@@ -4070,7 +4064,7 @@ class TestFuncDef:
         err = reject_type(source)
 
         assert "inferred return type" in str(err).lower()
-        assert any("candidate return type" in message.lower() for message, _ in err.related)
+        assert any("has an inferred return type" in message for message, _ in err.related)
 
     def test_fixed_result_choices_clear_candidate_provenance(self) -> None:
         sources = (
@@ -4166,7 +4160,7 @@ class TestFuncDef:
         )
 
         assert "inferred return type" in str(err).lower()
-        assert any("candidate return type" in message.lower() for message, _ in err.related)
+        assert any("has an inferred return type" in message for message, _ in err.related)
 
     @pytest.mark.parametrize(
         "source",
@@ -4210,7 +4204,7 @@ class TestFuncDef:
         err = reject_type(source)
 
         assert "inferred return type" in str(err).lower()
-        assert any("candidate return type" in message.lower() for message, _ in err.related)
+        assert any("has an inferred return type" in message for message, _ in err.related)
 
     def test_unrelated_concrete_error_in_inferred_function_is_unchanged(self) -> None:
         err = reject_type(
@@ -4232,11 +4226,11 @@ class TestFuncDef:
         assert "second" in str(err)
         assert str(err).index("first") < str(err).index("second")
         candidate_notes = [
-            message for message, _ in err.related if "candidate return type" in message.lower()
+            message for message, _ in err.related if "has an inferred return type" in message
         ]
         assert candidate_notes == [
-            "Candidate return type inferred for function 'first'.",
-            "Candidate return type inferred for function 'second'.",
+            "Function 'first' has an inferred return type.",
+            "Function 'second' has an inferred return type.",
         ]
 
     @pytest.mark.parametrize(
@@ -4277,7 +4271,7 @@ class TestFuncDef:
         err = reject_type(source)
 
         assert "inferred return type" in str(err).lower()
-        assert any("candidate return type" in message.lower() for message, _ in err.related)
+        assert any("has an inferred return type" in message for message, _ in err.related)
 
     @pytest.mark.parametrize(
         "source",
@@ -4398,13 +4392,7 @@ class TestFuncDef:
         )
 
         assert (
-            len(
-                [
-                    message
-                    for message, _ in err.related
-                    if "candidate return type" in message.lower()
-                ]
-            )
+            len([message for message, _ in err.related if "has an inferred return type" in message])
             == 1
         )
 
@@ -4418,11 +4406,11 @@ class TestFuncDef:
         )
 
         candidate_notes = [
-            message for message, _ in err.related if "candidate return type" in message.lower()
+            message for message, _ in err.related if "has an inferred return type" in message
         ]
         assert candidate_notes == [
-            "Candidate return type inferred for function 'first'.",
-            "Candidate return type inferred for function 'second'.",
+            "Function 'first' has an inferred return type.",
+            "Function 'second' has an inferred return type.",
         ]
 
     def test_generic_constructor_conflict_frames_candidate_field_provenance(self) -> None:
@@ -4436,7 +4424,7 @@ class TestFuncDef:
         )
 
         assert "inferred return types" in str(err).lower()
-        assert any("candidate return type" in message.lower() for message, _ in err.related)
+        assert any("has an inferred return type" in message for message, _ in err.related)
 
     def test_for_element_binding_preserves_type_dependent_candidate_provenance(self) -> None:
         err = reject_type(
@@ -4603,14 +4591,17 @@ class TestFuncDef:
     def test_candidate_binding_referencing_inferred_function_reports_clean_error(self) -> None:
         # A top-level value binding that reads a function still being inferred
         # cannot be typed best-effort; it must ask for an annotation, not crash.
-        err = reject_type(
+        source = (
             "def f(n: int) = if n < 1 => 0 else => g(n - 1)\n"
             "let cache = g\n"
             "def g(n: int) = if n < 1 => 0 else => f(cache(n - 1))\n"
             "f"
         )
+        err = reject_type(source)
 
         assert "annotation" in str(err).lower()
+        # The diagnostic is located at the read of the binding.
+        assert span_text(source, err.span) == "cache"
 
     def test_direct_recursive_membership_defers_provisional_operand(self) -> None:
         checked = resolve_and_check_repl_entry(
@@ -5008,7 +4999,7 @@ class TestPartialDeclaredCalls:
 
     def test_non_generic_partial_explicit_type_args_rejected(self) -> None:
         err = reject_type("def f(x: int) -> int = x\nlet g = f::[int](?)\ng")
-        assert "not a generic function" in str(err)
+        assert "is not generic" in str(err)
 
     def test_partial_call_to_unannotated_later_function_is_inferred(self) -> None:
         checked = resolve_and_check_repl_entry("let g = f(?)\ndef f(x: int) = x\ng")
@@ -5062,12 +5053,12 @@ class TestPartialDeclaredCalls:
             builtin_calls={},
             root_scope=ScopeNode(node_id=program.node_id),
         )
-        with pytest.raises(AglTypeError, match="callee"):
+        with pytest.raises(AglTypeError, match="Callee"):
             check_resolved(resolved)
 
     def test_placeholder_on_non_function_value_call_uses_existing_callee_error(self) -> None:
         err = reject_type("let x = 1\nx(?)")
-        assert "callee" in str(err)
+        assert "Callee" in str(err)
 
 
 def _partial_slots(spec: PartialCallSpec) -> tuple[int | str | None, ...]:
@@ -5875,7 +5866,7 @@ class TestPatternTyping:
             "enum Choice\n  | some(value: int)\nlet value = some(value = 1)\n"
             "case value of | some => 0"
         )
-        assert "requires fields" in str(error).lower()
+        assert "has fields" in str(error).lower()
 
     def test_constructor_pattern_wrong_variant_raises(self) -> None:
         # Exercises the error when a constructor pattern variant is not found in the enum.
@@ -8723,6 +8714,12 @@ class TestDictLiterals:
         err = reject_type('{"a": 1, "a": 2}')
         assert "duplicate" in str(err).lower() or "key" in str(err).lower()
 
+    def test_dict_duplicate_key_cites_the_first_entry(self) -> None:
+        err = reject_type('{"a": 1, "a": 2}')
+        assert err.span is not None
+        assert [(span.start_line, span.start_col) for _, span in err.related] == [(1, 2)]
+        assert err.span.start_col > 2
+
     def test_dict_inconsistent_values_raises(self) -> None:
         err = reject_type('{"a": 1, "b": "text"}')
         assert "inconsistent" in str(err).lower() or "type" in str(err).lower()
@@ -11525,7 +11522,7 @@ class TestGenerics:
 
     def test_explicit_type_args_function_value_requires_generic_function(self) -> None:
         err = reject_type("def f(x: int) -> int = x\nf::[int]")
-        assert "not a generic function" in str(err)
+        assert "is not generic" in str(err)
 
     def test_explicit_type_args_forward_function_value_uses_closed_signature(self) -> None:
         checked = resolve_and_check_repl_entry(

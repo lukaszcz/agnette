@@ -51,6 +51,7 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from enum import Enum
 from functools import partial
 from typing import Literal, Protocol, assert_never, cast
 from weakref import proxy
@@ -392,6 +393,11 @@ def _declaration_name(declaration: MethodDef | InstanceDef, reader: Reader) -> s
     )
 
 
+def _declaration_names(declarations: Iterable[MethodDef | InstanceDef], reader: Reader) -> str:
+    """List *declarations*, each quoted and spelled as *reader* would write it."""
+    return ", ".join(f"'{_declaration_name(declaration, reader)}'" for declaration in declarations)
+
+
 def _owning_trait(method: MethodDef) -> DeclId:
     """The identity of the trait whose method *method* is."""
     assert method.trait_owner is not None
@@ -424,8 +430,15 @@ def _no_type_var_members(obj_type: TypeVarType, members: str, span: SourceSpan) 
     operation would have selected.
     """
     return AglTypeError(
-        f"a value of type variable '{obj_type.name}' has no {members}.",
+        f"A value of type variable '{obj_type.name}' has no {members}.",
         span=span,
+    )
+
+
+def _not_permitted_on_type_var(what: str, typ: TypeVarType, span: SourceSpan) -> AglTypeError:
+    """Return the diagnostic for the operation *what* applied to a bare type variable."""
+    return AglTypeError(
+        f"{what} is not permitted on a value of type variable '{typ.name}'.", span=span
     )
 
 
@@ -445,6 +458,28 @@ def _type_argument_mismatch(
         f"Type argument mismatch: '{spelled}' selects '{selected!r}', "
         f"but the value has type '{actual!r}'.",
         span=span,
+    )
+
+
+def _type_argument_count_error(
+    name: str, expected: int, given: int, span: SourceSpan
+) -> AglTypeError:
+    """Return the diagnostic for *given* explicit type arguments where *name* takes *expected*."""
+    if not expected:
+        return AglTypeError(
+            f"'{name}' is not generic and does not accept type arguments.", span=span
+        )
+    return AglTypeError(
+        f"'{name}' requires {expected} type argument{'' if expected == 1 else 's'}, "
+        f"but {given} {'was' if given == 1 else 'were'} supplied.",
+        span=span,
+    )
+
+
+def _empty_literal_mismatch(expected: Type | None, kind: str, span: SourceSpan) -> AglTypeError:
+    """Return the diagnostic for an empty *kind* literal where *expected* is no such container."""
+    return AglTypeError(
+        f"Type mismatch: expected '{expected!r}', got an empty {kind} literal.", span=span
     )
 
 
@@ -556,6 +591,14 @@ def _builtin_goal_detail(
     return f"{detail} {_constraint_hint(hints)}." if hints else detail
 
 
+class _GoalSite(Enum):
+    """Where a user trait's goal arises; the value is how its evidence is given by hand there."""
+
+    CALL = "pass it with '::{…}'"
+    HOLE = "replace '_' with an explicit entry"
+    INSTANCE = "write the instance as an 'instance def' and pass it with '::{…}'"
+
+
 def _goal_failure_message(
     goal: TraitType,
     unsolved: Unsolved,
@@ -563,7 +606,7 @@ def _goal_failure_message(
     table: TypeTable,
     givens: Givens,
     *,
-    hole: bool,
+    site: _GoalSite,
     reader: Reader,
     callee: _GoalCallee | None,
     spell_types: _SiteTypeSpeller,
@@ -574,9 +617,9 @@ def _goal_failure_message(
     *unsolved* is about the goal that failed: *goal* itself, or a context goal of the
     instances in ``unsolved.via``, which the message then names. A builtin trait's goal
     is repaired by constraining the checked declaration's own type parameters. A user
-    trait's goal can also be repaired by explicit evidence: ``::{…}``, or, when the failing
-    entry is a ``_`` hole already written, an entry in its place. It is solved by a
-    constraint or a visible instance.
+    trait's goal can also be repaired by explicit evidence, given as *site* allows. It is
+    solved by a constraint or a visible instance; an instance block's supertrait has no
+    enclosing constraint to add, so a missing one is repaired by declaring its instance.
     """
     failure = unsolved.failure
     failed = unsolved.goal
@@ -586,15 +629,17 @@ def _goal_failure_message(
         needs += f" which needs '{failed!r}'"
     if table.builtin_trait_kind(failed) is not None:
         return f"{needs}, {_builtin_goal_detail(failed, failure, table, givens)}"
-    repair = "replace '_' with an explicit entry" if hole else "pass it with '::{…}'"
+    repair = site.value
     if failure is GoalFailure.AMBIGUOUS:
         if unsolved.candidates:
-            names = ", ".join(_declaration_name(i, reader) for i in unsolved.candidates)
+            names = _declaration_names(unsolved.candidates, reader)
             return (
                 f"{needs}, which is ambiguous: several visible instances match: {names}; {repair}."
             )
         return f"{needs}, which the givens provide along several supertrait paths; {repair}."
     detail = f"but no instance matches '{failed!r}'"
+    if site is _GoalSite.INSTANCE:
+        return f"{needs}, {detail}; declare an instance of it."
     widening = _enum_widening_hint(goal, callee, table, givens, spell_types, visible)
     if free_type_vars(failed):
         written = _written_at_site((failed,), table, spell_types)
@@ -711,7 +756,7 @@ class _SlottedGoal:
 
     goal: TraitType
     slot: int
-    hole: bool = False
+    site: _GoalSite = _GoalSite.CALL
     callee: _GoalCallee | None = None
 
     def zonked(self, engine: InferenceEngine) -> _SlottedGoal:
@@ -1501,7 +1546,9 @@ class _Checker:
         """
         if node.is_program:
             if is_method:
-                raise AglTypeError("Program def cannot be a method.", span=node.span)
+                raise AglTypeError(
+                    f"Program function '{node.name}' cannot be a method.", span=node.span
+                )
             if node.type_param_slots:
                 raise AglTypeError(
                     f"Program function '{node.name}' cannot declare type parameters.",
@@ -1633,7 +1680,9 @@ class _Checker:
             BuiltinKind.SHALLOW_COPY,
         }:
             raise AglTypeError(
-                f"Builtin receiver method '{node.name}' has no host call route.", span=node.span
+                f"Unknown builtin receiver method '{node.name}'; expected 'print', 'render', "
+                "'copy', or 'shallow-copy'.",
+                span=node.span,
             )
         result: Type = receiver.owner
         if kind is BuiltinKind.PRINT:
@@ -1890,7 +1939,8 @@ class _Checker:
                 tuple(spec.trait for spec in supertraits),
                 node_id=item.node_id,
                 span=item.span,
-                subject=f"instance '{instance.display_name}'",
+                subject=f"The instance '{instance.display_name}'",
+                site=_GoalSite.INSTANCE,
             )
         for member, signature in zip(item.members, signatures, strict=True):
             self._env.register_function_signature_by_node_id(member.node_id, signature)
@@ -2036,7 +2086,7 @@ class _Checker:
                 result = self._unify_branch_types(
                     [*collected, body_type],
                     node.span,
-                    "Function return",
+                    f"Return values of function '{node.name}'",
                     engine=session.engine,
                 )
                 session.evidence.append(body.span)
@@ -2045,8 +2095,8 @@ class _Checker:
             if exc.node_id is not None and exc.node_id not in candidate.result_nodes:
                 raise
             raise AglTypeError(
-                f"{exc} Cannot infer return type of function '{node.name}' from "
-                "incompatible values; add a return type annotation.",
+                f"{exc} Cannot infer return type of function '{node.name}'; "
+                "add a return type annotation.",
                 span=exc.span,
                 related=exc.related,
             ) from exc
@@ -2261,7 +2311,7 @@ class _Checker:
                     ),
                     span=stmt.target.span,
                 )
-            target_type = self._require_binding_type(ref)
+            target_type = self._require_binding_type(ref, stmt.target.span)
             val_type = self._check_boundary_expr(stmt.value, expected=target_type)
             self._assert_assignable_from(
                 val_type,
@@ -2294,7 +2344,7 @@ class _Checker:
         container_type = self._check_boundary_expr(target.obj, expected=None)
         if isinstance(container_type, TextType):
             raise AglTypeError(
-                "indexed assignment requires an array or dict; text is immutable.",
+                "Indexed assignment requires an array or dict; text is immutable.",
                 span=target.span,
             )
         elem_type = self._check_index_operand(
@@ -2717,8 +2767,9 @@ class _Checker:
         provenance: frozenset[int] = frozenset(),
         explicit: tuple[Expr | None, ...] = (),
         callees: tuple[_GoalCallee, ...] = (),
+        site: _GoalSite = _GoalSite.CALL,
     ) -> None:
-        """Register *goals* needed at one site: the single path every trait goal takes.
+        """Register *goals* needed at one *site*: the single path every trait goal takes.
 
         A goal is solved at once if it and its givens contain no inference variables.
         Otherwise it is queued for the region's close, except in a candidate region:
@@ -2737,7 +2788,7 @@ class _Checker:
             slotted = _SlottedGoal(
                 goal,
                 slot,
-                hole=bool(explicit) and entry is None,
+                site=_GoalSite.HOLE if explicit and entry is None else site,
                 callee=callees[index] if callees else None,
             )
             slot += takes_evidence(goal, table)
@@ -2833,7 +2884,7 @@ class _Checker:
                     subject,
                     table,
                     givens,
-                    hole=slotted.hole,
+                    site=slotted.site,
                     reader=self._reader(),
                     callee=slotted.callee,
                     spell_types=partial(self._env.spell_types_at, node_id=node_id),
@@ -3129,7 +3180,7 @@ class _Checker:
         ref = self._binding_for(node.node_id)
         if ref.kind is BinderKind.instance_binding:
             return self._instance_value_type(node, ref, expected)
-        typ = self._require_binding_type(ref)
+        typ = self._require_binding_type(ref, node.span)
         if ref.kind is BinderKind.function_binding and ref.is_builtin:
             return self._builtin_value_type(
                 ref,
@@ -3501,7 +3552,8 @@ class _Checker:
         self._record_node_type(ref_node.node_id, head)
         return head
 
-    def _require_binding_type(self, ref: BindingRef) -> Type:
+    def _require_binding_type(self, ref: BindingRef, span: SourceSpan) -> Type:
+        """Return the type of the binding *ref* read at *span*."""
         typ = self._env.resolve_binding(ref)
         if typ is None and self._candidate is not None:
             # During candidate discovery a top-level value binding is left untyped
@@ -3513,7 +3565,7 @@ class _Checker:
             raise AglTypeError(
                 f"Cannot infer return type: binding '{ref.name}' depends on a function whose "
                 "return type is still being inferred. Add a return type annotation.",
-                span=None,
+                span=span,
             )
         # Outside candidate discovery every value binding is typed before its uses.
         return cast(Type, typ)
@@ -3529,11 +3581,7 @@ class _Checker:
         span: SourceSpan,
     ) -> dict[str, Type]:
         if len(type_args) != len(type_params):
-            raise AglTypeError(
-                f"'{owner_name}' requires {len(type_params)} type argument(s), "
-                f"but {len(type_args)} were supplied.",
-                span=span,
-            )
+            raise _type_argument_count_error(owner_name, len(type_params), len(type_args), span)
         return {
             p: self._env.resolve_type_expr(ta, span=span, type_vars=self._current_type_vars)
             for p, ta in zip(type_params, type_args)
@@ -3593,11 +3641,7 @@ class _Checker:
         )
         if builtin_kind is not None and sig.type_params:
             if len(node.type_args) != 1:
-                raise AglTypeError(
-                    f"'{ref.name}' requires 1 type argument, but "
-                    f"{len(node.type_args)} were supplied.",
-                    span=node.span,
-                )
+                raise _type_argument_count_error(ref.name, 1, len(node.type_args), node.span)
             target = self._env.resolve_type_expr(
                 node.type_args[0], span=node.span, type_vars=self._current_type_vars
             )
@@ -3612,10 +3656,7 @@ class _Checker:
             self._record_node_type(node.expr.node_id, builtin_type)
             return builtin_type
         if not sig.type_params:
-            raise AglTypeError(
-                f"'{ref.name}' is not a generic function and does not accept type arguments.",
-                span=node.span,
-            )
+            raise _type_argument_count_error(ref.name, 0, len(node.type_args), node.span)
 
         subst = self._apply_explicit_type_args(
             node, node.expr, ref, sig.type_params, sig.constraints
@@ -3705,7 +3746,7 @@ class _Checker:
             )
             detail = "" if obstacle is None else f": {obstacle}"
             error = AglTypeError(
-                f"cannot cast '{source_type!r}' to '{target_type!r}'{detail}.",
+                f"Cannot cast '{source_type!r}' to '{target_type!r}'{detail}.",
                 span=span,
             )
             raise self._frame_inferred_return_error(error, exprs=exprs) from error
@@ -4178,12 +4219,12 @@ class _Checker:
         for record in records:
             related.append(
                 (
-                    f"Candidate return type inferred for function '{record.name}'.",
+                    f"Function '{record.name}' has an inferred return type.",
                     record.declaration_span,
                 )
             )
             related.extend(
-                (f"Candidate return evidence for function '{record.name}'.", evidence)
+                (f"The return type of function '{record.name}' is inferred from here.", evidence)
                 for evidence in record.candidate_evidence
             )
         return _FramedCandidateEvidenceError(
@@ -4294,9 +4335,11 @@ class _Checker:
                 explicit_target: Type | None = None
                 if node.type_args:
                     if len(signature.type_params) != 1 or len(node.type_args) != 1:
-                        raise AglTypeError(
-                            f"'{callee_ref.name}' does not accept these type arguments.",
-                            span=node.span,
+                        raise _type_argument_count_error(
+                            callee_ref.name,
+                            len(signature.type_params),
+                            len(node.type_args),
+                            node.span,
                         )
                     explicit_target = self._env.resolve_type_expr(
                         node.type_args[0], span=node.span, type_vars=self._current_type_vars
@@ -4475,10 +4518,8 @@ class _Checker:
         )
         if node.type_args:
             if len(node.type_args) != len(sig.type_params):
-                raise AglTypeError(
-                    f"'{func_name}' requires {len(sig.type_params)} type argument(s), "
-                    f"but {len(node.type_args)} were supplied.",
-                    span=node.span,
+                raise _type_argument_count_error(
+                    func_name, len(sig.type_params), len(node.type_args), node.span
                 )
             subst = {
                 type_param: self._env.resolve_type_expr(
@@ -4617,10 +4658,7 @@ class _Checker:
         else:
             # Non-generic path: reject unexpected explicit type args.
             if node.type_args:
-                raise AglTypeError(
-                    f"'{func_name}' is not a generic function and does not accept type arguments.",
-                    span=node.span,
-                )
+                raise _type_argument_count_error(func_name, 0, len(node.type_args), node.span)
             result_type = self._finish_declared_call(
                 node, sig.params, sig.result, binding, hole_indices
             )
@@ -4801,13 +4839,14 @@ class _Checker:
                 # No builtin default is a function type: settling only clarifies the report.
                 got = self._describe_failed_operand(self._known_operand_type(callee_type))
                 raise AglTypeError(
-                    f"callee is not a function; got '{got}'.",
+                    f"Callee is not a function; got '{got}'.",
                     span=node.callee.span,
                 )
             if len(node.args) != len(callee_type.params):
+                expected = len(callee_type.params)
                 raise AglTypeError(
-                    f"Arity mismatch: function expects {len(callee_type.params)} argument(s), "
-                    f"got {len(node.args)}.",
+                    f"Arity mismatch: function expects {expected} "
+                    f"argument{'' if expected == 1 else 's'}, got {len(node.args)}.",
                     span=node.span,
                 )
         return callee_type
@@ -4876,8 +4915,8 @@ class _Checker:
             or contains_inference_var(expected.params[0])
         ):
             raise AglTypeError(
-                "Cannot infer the receiver type for a leading-dot expression; "
-                "a concrete unary function context is required.",
+                "Cannot infer the receiver type for a leading-dot expression; provide a concrete "
+                "unary function context, or write a lambda with an annotated parameter.",
                 span=node.span,
             )
 
@@ -4887,7 +4926,7 @@ class _Checker:
             param = node.params[omitted[0]]
             raise AglTypeError(
                 f"Cannot infer type of lambda parameter '{param.name}'; "
-                "a matching function context is required.",
+                "annotate it, or provide a matching function context.",
                 span=param.span,
             )
         if isinstance(expected, FunctionType):
@@ -4896,7 +4935,7 @@ class _Checker:
                     param = node.params[index]
                     raise AglTypeError(
                         f"Cannot infer type of lambda parameter '{param.name}'; "
-                        "a concrete function context is required.",
+                        "annotate it, or provide a concrete function context.",
                         span=param.span,
                     )
 
@@ -4985,17 +5024,17 @@ class _Checker:
             else:
                 if isinstance(body_type, BottomType) and not collected:
                     raise AglTypeError(
-                        "Cannot infer return type of lambda: body always raises.",
+                        "Cannot infer return type of lambda: body always raises. "
+                        "Add a return type annotation.",
                         span=node.span,
                     )
                 try:
                     result_type = self._unify_branch_types(
-                        [*collected, body_type], node.span, "Lambda return"
+                        [*collected, body_type], node.span, "Return values of the lambda"
                     )
                 except AglTypeError as exc:
                     raise AglTypeError(
-                        "Cannot infer return type of lambda: return values have incompatible "
-                        "types. Add a return type annotation.",
+                        f"{exc} Cannot infer return type of lambda; add a return type annotation.",
                         span=node.span,
                         related=exc.related,
                     ) from exc
@@ -5033,7 +5072,7 @@ class _Checker:
 
         try:
             result = self._unify_branch_types(
-                branch_types, node.span, "If expression", node_id=node.node_id
+                branch_types, node.span, "If expression branches", node_id=node.node_id
             )
         except AglTypeError as exc:
             raise self._frame_inferred_return_error(
@@ -5063,7 +5102,7 @@ class _Checker:
             branch_types.append(self._branch_result(bt, expected, branch.body))
         try:
             result = self._unify_branch_types(
-                branch_types, node.span, "Case expression", node_id=node.node_id
+                branch_types, node.span, "Case expression branches", node_id=node.node_id
             )
         except AglTypeError as exc:
             raise self._frame_inferred_return_error(
@@ -5098,7 +5137,7 @@ class _Checker:
             with self._frame_direct_candidate_use(exprs=(node.bound,)):
                 if not self._is_type_or_bottom(bound_type, IntType):
                     raise AglTypeError(
-                        f"do-loop bound must be int; got '{bound_type!r}'.",
+                        f"Do-loop bound must be int; got '{bound_type!r}'.",
                         span=node.bound.span,
                     )
         if node.for_range_to is not None:
@@ -5131,12 +5170,12 @@ class _Checker:
                 by_expr = node.for_range_step
                 if isinstance(by_expr, IntLit) and by_expr.value <= 0:
                     raise AglTypeError(
-                        f"loop step must be positive; got a literal step of {by_expr.value}.",
+                        f"Loop step must be positive; got a literal step of {by_expr.value}.",
                         span=by_expr.span,
                     )
                 if isinstance(by_expr, UnaryNeg) and isinstance(by_expr.operand, IntLit):
                     raise AglTypeError(
-                        "loop step must be positive; got a literal negative step.",
+                        "Loop step must be positive; got a literal negative step.",
                         span=by_expr.span,
                     )
             self._env.set_binding_type(node.node_id, IntType())
@@ -5194,7 +5233,7 @@ class _Checker:
             handler_bodies.append(clause.body)
         try:
             result = self._unify_branch_types(
-                handler_types, node.span, "Try expression", node_id=node.node_id
+                handler_types, node.span, "Try expression branches", node_id=node.node_id
             )
         except AglTypeError as exc:
             raise self._frame_inferred_return_error(
@@ -5221,7 +5260,7 @@ class _Checker:
             )
             if not isinstance(resolved, ExceptionType):
                 raise AglTypeError(
-                    f"'{clause.exc_type}' is not a known exception type.",
+                    f"'{clause.exc_type}' is not an exception type.",
                     span=clause.span,
                 )
             exc_type = resolved
@@ -5247,7 +5286,7 @@ class _Checker:
         for earlier_type in earlier:
             if earlier_type is None or table.is_builtin_exception_root(earlier_type.decl_id):
                 raise AglTypeError(
-                    "this catch handler can never match: an earlier handler already"
+                    "This catch handler can never match: an earlier handler already"
                     " catches everything.",
                     span=clause.span,
                 )
@@ -5256,7 +5295,7 @@ class _Checker:
                 or table.is_exception_ancestor(earlier_type.decl_id, clause_type.decl_id)
             ):
                 raise AglTypeError(
-                    f"this catch handler can never match: an earlier handler for"
+                    f"This catch handler can never match: an earlier handler for"
                     f" '{earlier_type!r}' already catches '{clause_type!r}'.",
                     span=clause.span,
                 )
@@ -5678,7 +5717,7 @@ class _Checker:
 
     def _judge_ordering(self, operands: tuple[Type, Type], span: SourceSpan) -> Type:
         left_type, right_type = operands
-        self._reject_abstract_operands(operands, span, "ordering operator")
+        self._reject_abstract_operands(operands, span, "Ordering")
         numeric_pair = self._is_type_or_bottom(
             left_type, IntType, DecimalType
         ) and self._is_type_or_bottom(right_type, IntType, DecimalType)
@@ -5707,13 +5746,10 @@ class _Checker:
     def _reject_abstract_operands(
         self, operands: tuple[Type, Type], span: SourceSpan, what: str
     ) -> None:
-        """Reject an operand that is a bare abstract type variable."""
+        """Reject an operand that is a bare type variable."""
         for typ in operands:
             if isinstance(typ, TypeVarType):
-                raise AglTypeError(
-                    f"{what} is not permitted on a value of abstract type variable '{typ.name}'.",
-                    span=span,
-                )
+                raise _not_permitted_on_type_var(what, typ, span)
 
     def _require_numeric_operands(
         self,
@@ -5724,7 +5760,7 @@ class _Checker:
         text_hint: bool = False,
     ) -> None:
         """Require ``int``/``decimal`` (or bottom) operands; *text_hint* may suggest ``++``."""
-        self._reject_abstract_operands(operands, span, f"operation '{symbol}'")
+        self._reject_abstract_operands(operands, span, f"Operation '{symbol}'")
         left_type, right_type = operands
         if not (
             self._is_type_or_bottom(left_type, IntType, DecimalType)
@@ -5808,10 +5844,7 @@ class _Checker:
     def _judge_unary_neg(self, node: UnaryNeg, t: Type) -> Type:
         # Reject operations on bare type variables.
         if isinstance(t, TypeVarType):
-            raise AglTypeError(
-                f"unary '-' is not permitted on a value of abstract type variable '{t.name}'.",
-                span=node.span,
-            )
+            raise _not_permitted_on_type_var("Unary '-'", t, node.span)
         if not isinstance(t, (IntType, DecimalType)):
             raise AglTypeError(
                 f"Unary '-' requires a numeric operand; got '{t!r}'.",
@@ -5836,10 +5869,7 @@ class _Checker:
     def _judge_is_test(self, node: IsTest, expr_type: Type) -> BoolType:
         # Reject operations on bare type variables.
         if isinstance(expr_type, TypeVarType):
-            raise AglTypeError(
-                f"an abstract type variable '{expr_type.name}' cannot be tested with 'is'.",
-                span=node.span,
-            )
+            raise _not_permitted_on_type_var("'is'", expr_type, node.span)
         if isinstance(expr_type, ExceptionType):
             return self._check_exception_is_test(node, expr_type)
         if not isinstance(expr_type, EnumType):
@@ -6195,9 +6225,7 @@ class _Checker:
             obj_type, self._visible_methods(candidates), _receiver_enum_id
         )
         if field_type is not None and visible:
-            declarations = ", ".join(
-                _declaration_name(method, self._reader()) for method in visible
-            )
+            declarations = _declaration_names(visible, self._reader())
             owner = self._field_owner_name(cast(RecordType | ExceptionType, obj_type), name)
             raise AglTypeError(
                 f"Field '{owner}::{name}' and visible method {declarations} are ambiguous.",
@@ -6210,9 +6238,7 @@ class _Checker:
         if len(visible) == 1:
             return _SelectedMethod(visible[0], self._own_widening(obj_type, visible[0]))
         if visible:
-            declarations = ", ".join(
-                _declaration_name(method, self._reader()) for method in visible
-            )
+            declarations = _declaration_names(visible, self._reader())
             raise AglTypeError(
                 f"Member '{name}' of '{obj_type!r}' is ambiguous between {declarations}.",
                 span=span,
@@ -6237,7 +6263,7 @@ class _Checker:
             )
         if applicable:
             declarations = ", ".join(
-                f"{_declaration_name(selected.method, self._reader())} (for '"
+                f"'{_declaration_name(selected.method, self._reader())}' (for '"
                 + (
                     repr(obj_type)
                     if selected.widening is None
@@ -6574,7 +6600,7 @@ class _Checker:
             elif isinstance(obj_type, RecordType):
                 if obj_type.decl_id in self._env.type_table.opaque_declaration_ids():
                     raise AglTypeError(
-                        f"'{obj_type!r}' is an opaque record and cannot be updated with `with`.",
+                        f"'{obj_type!r}' is an opaque record and cannot be updated with 'with'.",
                         span=node.span,
                     )
                 kind_label = "Record"
@@ -6590,7 +6616,7 @@ class _Checker:
             for update in node.updates:
                 if update.name in seen:
                     raise AglTypeError(
-                        f"duplicate field '{update.name}' in 'with' update.",
+                        f"Duplicate field '{update.name}' in 'with' update.",
                         span=update.span,
                     )
                 seen.add(update.name)
@@ -6675,10 +6701,7 @@ class _Checker:
     ) -> Type:
         # reject operations on bare type variables.
         if isinstance(obj_type, TypeVarType):
-            error = AglTypeError(
-                f"a value of type variable '{obj_type.name}' is not indexable.",
-                span=span,
-            )
+            error = _not_permitted_on_type_var("Indexing", obj_type, span)
             raise self._frame_inferred_return_error(error, exprs=(obj_expr,)) from error
         if isinstance(obj_type, ArrayType):
             index_type = self._check_expr(index, expected=IntType())
@@ -6698,12 +6721,12 @@ class _Checker:
                 obj_type.key,
                 node_id=node_id,
                 span=span,
-                subject="dict indexing",
+                subject="Dict indexing",
             )
             return obj_type.value
 
         error = AglTypeError(
-            f"indexing requires an array or dict or text; got '{obj_type!r}'.",
+            f"Indexing requires an array or dict or text; got '{obj_type!r}'.",
             span=span,
         )
         raise self._frame_inferred_return_error(error, exprs=(obj_expr,)) from error
@@ -6786,11 +6809,7 @@ class _Checker:
         elem_expected = self._expected_elem_type(expected)
         if not node.elements:
             if elem_expected is None:
-                raise AglTypeError(
-                    "Empty array literal requires a type annotation "
-                    "(e.g. 'let xs: array[text] = []').",
-                    span=node.span,
-                )
+                raise _empty_literal_mismatch(expected, "array", node.span)
             return self._literal_result_type(expected, ArrayType(elem=elem_expected))
         if elem_expected is not None and not contains_inference_var(elem_expected):
             for elem in node.elements:
@@ -6807,7 +6826,11 @@ class _Checker:
             return self._literal_result_type(expected, ArrayType(elem=elem_expected))
         with self._frame_direct_candidate_use(exprs=node.elements):
             unified = self._unify_elements(
-                node.elements, kind="Array", span=node.span, node_id=node.node_id
+                node.elements,
+                kind="Array",
+                parts="elements",
+                span=node.span,
+                node_id=node.node_id,
             )
         self._set_inferred_return_expr_provenance(
             node.node_id, self._provenance_for_result(unified, node.elements)
@@ -6905,7 +6928,11 @@ class _Checker:
             if signature is None:
                 continue
             if signature in seen:
-                raise AglTypeError("Duplicate key in dict literal.", span=entry.span)
+                raise AglTypeError(
+                    "Duplicate key in dict literal.",
+                    span=entry.span,
+                    related=(("The key first appears here.", seen[signature]),),
+                )
             seen[signature] = entry.span
 
     def _check_dict_keys_against(self, entries: tuple[DictEntry, ...], key_type: Type) -> None:
@@ -6936,10 +6963,7 @@ class _Checker:
             )
         if not node.entries:
             if not isinstance(expected, (DictType, JsonType)):
-                raise AglTypeError(
-                    "Empty dict literal requires a type annotation.",
-                    span=node.span,
-                )
+                raise _empty_literal_mismatch(expected, "dict", node.span)
             return expected
         key_expected = self._expected_key_type(expected)
         if key_expected is not None and not contains_inference_var(key_expected):
@@ -6949,7 +6973,7 @@ class _Checker:
             keys = tuple(entry.key for entry in node.entries)
             with self._frame_direct_candidate_use(exprs=keys):
                 key_type = self._unify_elements(
-                    keys, kind="Dict key", span=node.span, node_id=node.node_id
+                    keys, kind="Dict", parts="keys", span=node.span, node_id=node.node_id
                 )
         # Hashable is required before a static duplicate is even looked for: a
         # non-hashable key type (unit, a record with a non-hashable field)
@@ -6960,7 +6984,7 @@ class _Checker:
             key_type,
             node_id=node.node_id,
             span=node.span,
-            subject="dict literal",
+            subject="A dict literal",
         )
         self._check_dict_literal_duplicate_keys(node.entries)
         val_expected = self._expected_value_type(expected)
@@ -6972,7 +6996,7 @@ class _Checker:
         values = tuple(entry.value for entry in node.entries)
         with self._frame_direct_candidate_use(exprs=values):
             unified = self._unify_elements(
-                values, kind="Dict", span=node.span, node_id=node.node_id
+                values, kind="Dict", parts="values", span=node.span, node_id=node.node_id
             )
         self._set_inferred_return_expr_provenance(
             node.node_id, self._provenance_for_result(unified, values)
@@ -6989,9 +7013,9 @@ class _Checker:
         return f" Annotate the {noun} with its enum type."
 
     def _unify_elements(
-        self, elements: Sequence[Expr], *, kind: str, span: SourceSpan, node_id: int
+        self, elements: Sequence[Expr], *, kind: str, parts: str, span: SourceSpan, node_id: int
     ) -> Type:
-        """Find a literal's common element type without coercing flexible variables."""
+        """Find the common type of a *kind* literal's *parts* without coercing flexibles."""
         types = [self._check_expr(e, expected=None) for e in elements]
         engine = self._active_inference_engine()
         if all(isinstance(engine.zonk(typ), BottomType) for typ in types):
@@ -7002,11 +7026,11 @@ class _Checker:
                 engine.origin(
                     span,
                     role=ConstraintRole.LITERAL_ELEMENT,
-                    subject=f"{kind.lower()} literal with only non-returning elements",
+                    subject=f"{kind.lower()} literal with only non-returning {parts}",
                 ),
             )
             return element
-        return self._common_types(types, span, f"{kind} literal elements", node_id=node_id)
+        return self._common_types(types, span, f"{kind} literal {parts}", node_id=node_id)
 
     def _widen_pair(self, left: Type, right: Type) -> Type | None:
         """Return the common concrete type of two branch results, when one exists."""
@@ -7207,7 +7231,7 @@ class _Checker:
             (lit_type, subj_type),
             node_id=pattern.node_id,
             span=pattern.span,
-            subject="literal pattern",
+            subject="A literal pattern",
             provenance=frozenset(candidate_provenance or ()),
         )
 
@@ -7363,8 +7387,8 @@ class _Checker:
             context_desc = f"constructor '{owner_type!r}'"
         else:
             raise AglTypeError(
-                f"Cannot match constructor pattern '{pattern.name}' against non-record or non-enum "
-                f"type '{subj_type!r}'.",
+                f"Cannot match constructor pattern '{pattern.name}' against '{subj_type!r}', "
+                "which is neither a record nor an enum type.",
                 span=pattern.span,
             )
         if constructor_ref is None:
@@ -7647,10 +7671,7 @@ class _Checker:
             candidate = self._record_constructor_pattern_ref(pattern, subj_type)
             if candidate is None:
                 raise _pattern_outside_owner(pattern.name, subj_type, pattern.span)
-            if self._env.type_table.record_fields(subj_type):
-                raise AglTypeError(
-                    f"Constructor '{subj_type!r}' requires fields.", span=pattern.span
-                )
+            self._require_nullary_bare_constructor(pattern, subj_type)
             self._record_pattern_classification(pattern.node_id, (candidate, subj_type))
             return
         enum_type = self._require_enum_scrutinee(pattern.name, subj_type, pattern.span)
@@ -7921,16 +7942,19 @@ class _Checker:
         self,
         branch_types: list[Type],
         span: SourceSpan,
-        construct: str,
+        subject: str,
         *,
         engine: InferenceEngine | None = None,
         node_id: int | None = None,
     ) -> Type:
-        """Find a branch common type; *node_id* is absent for a function's own returns."""
+        """Find the common type of the branches or return values *subject* names.
+
+        *node_id* is absent for a function's own returns.
+        """
         return self._common_types(
             branch_types,
             span,
-            f"{construct} branches",
+            subject,
             engine=engine,
             node_id=node_id,
             branches=True,
