@@ -8964,6 +8964,48 @@ class TestProvisionalContainerLiterals:
         assert "incompatible types" in str(error).lower()
         assert "annotate the expression with its enum type" not in str(error).lower()
 
+    @pytest.mark.parametrize(
+        ("other", "hinted"),
+        (("Narrow::one", True), ("Other()", False), ("second", False), ("1", False)),
+    )
+    def test_enum_branch_hint_requires_a_member_of_that_enum(
+        self, other: str, hinted: bool
+    ) -> None:
+        error = reject_type(
+            "let choose: bool = true\n"
+            "enum Narrow\n"
+            "  | one\n"
+            "  | two\n"
+            "enum Second\n"
+            "  | three\n"
+            "record Other\n"
+            "let wide: Narrow = Narrow::two\n"
+            "let second: Second = Second::three\n"
+            f"if choose => wide else => {other}"
+        )
+        assert "incompatible types" in str(error).lower()
+        assert ("annotate the expression with its enum type" in str(error).lower()) is hinted
+
+    @pytest.mark.parametrize(
+        ("source", "hint"),
+        (
+            (
+                "if choose => none() else => Option::Some(1)",
+                "annotate the expression with its enum type",
+            ),
+            ("[none(), Option::Some(1)]", "annotate the literal with its enum type"),
+        ),
+    )
+    def test_provisional_enum_and_member_report_both_types_with_the_hint(
+        self, source: str, hint: str
+    ) -> None:
+        error = reject_type(
+            f"let choose: bool = true\ndef none[T]() -> Option[T] = Option::None\n{source}"
+        )
+        assert "'std/option::Option::Some[int]'" in str(error)
+        assert "cannot unify" not in str(error).lower()
+        assert hint in str(error).lower()
+
     def test_inferred_return_does_not_join_an_enum_with_its_member(self) -> None:
         error = reject_type(
             "enum Choice\n"

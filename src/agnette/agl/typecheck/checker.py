@@ -7037,11 +7037,19 @@ class _Checker:
         return DictType(key=key_type, value=unified)
 
     def _enum_annotation_hint(self, *types: Type, noun: str = "literal") -> str:
-        """Prompt an explicit enum slot for compatible sibling member records."""
+        """Prompt an explicit enum slot for sibling member records, or an enum and its members.
+
+        Without a known enum slot, neither joins the other (no widening while inferring).
+        """
+        table = self._env.type_table
         records = tuple(typ for typ in types if isinstance(typ, RecordType))
-        if len(records) != len(types) or not self._env.type_table.records_share_enum_membership(
-            records
-        ):
+        enums = tuple(typ for typ in types if isinstance(typ, EnumType))
+        if len(records) + len(enums) != len(types) or len(enums) > 1:
+            return ""
+        if enums:
+            if not all(table.enum_member_by_decl(enums[0], r.decl_id) for r in records):
+                return ""
+        elif not table.records_share_enum_membership(records):
             return ""
         return f" Annotate the {noun} with its enum type."
 
@@ -7083,20 +7091,34 @@ class _Checker:
         for typ in types[1:]:
             widened = self._widen_pair(result, typ)
             if widened is None:
-                if branches:
-                    mismatch = "incompatible"
-                    hint = self._enum_annotation_hint(result, typ, noun="expression")
-                else:
-                    mismatch = "inconsistent"
-                    table = self._env.type_table
-                    hint = json_cast_hint(result, typ, table) or json_cast_hint(typ, result, table)
-                    hint += self._enum_annotation_hint(result, typ)
-                raise AglTypeError(
-                    f"{subject} have {mismatch} types: '{result!r}' and '{typ!r}'.{hint}",
-                    span=span,
-                )
+                raise self._common_type_error(result, typ, span, subject, branches=branches)
             result = widened
         return result
+
+    def _common_type_error(
+        self,
+        first: Type,
+        second: Type,
+        span: SourceSpan,
+        subject: str,
+        *,
+        branches: bool,
+        related: Sequence[tuple[str, SourceSpan]] = (),
+    ) -> AglTypeError:
+        """Return the error for the branches or elements *subject* names lacking a common type."""
+        if branches:
+            mismatch = "incompatible"
+            hint = self._enum_annotation_hint(first, second, noun="expression")
+        else:
+            mismatch = "inconsistent"
+            table = self._env.type_table
+            hint = json_cast_hint(first, second, table) or json_cast_hint(second, first, table)
+            hint += self._enum_annotation_hint(first, second)
+        return AglTypeError(
+            f"{subject} have {mismatch} types: '{first!r}' and '{second!r}'.{hint}",
+            span=span,
+            related=related,
+        )
 
     def _common_types(
         self,
@@ -7129,7 +7151,7 @@ class _Checker:
                 result, pending = provisional[0], provisional[1:]
             for typ in pending:
                 unified = self._unify_provisional_common_types(
-                    result, typ, span=span, subject=subject, engine=engine
+                    result, typ, span=span, subject=subject, engine=engine, branches=branches
                 )
                 # Earlier unifications can leave both candidates concrete.
                 result = (
@@ -7155,6 +7177,7 @@ class _Checker:
         span: SourceSpan,
         subject: str,
         engine: InferenceEngine,
+        branches: bool,
     ) -> Type | None:
         """Exactly unify provisional common-type candidates, if either has flexibles."""
         left = engine.zonk(left)
@@ -7169,8 +7192,8 @@ class _Checker:
                 allow_widening=False,
             )
         except InferenceError as exc:
-            raise AglTypeError(
-                f"{subject} have incompatible types: {exc}", span=exc.span, related=exc.related
+            raise self._common_type_error(
+                left, right, span, subject, branches=branches, related=exc.related
             ) from exc
         return engine.zonk(left)
 
