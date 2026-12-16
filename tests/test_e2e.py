@@ -9533,8 +9533,12 @@ class TestExecCommand:
         assert result.stdout == "parent done\n"
         # The run ended only after the slow child did.
         assert (root / "marker").read_text() == "done"
+        # The warning names the failed child's fork site, not its pid.
+        lines = program.read_text().splitlines()
+        fork_line = next(n for n, line in enumerate(lines, 1) if "ps::fork(fail)" in line)
         failed_pid = (root / "failed.pid").read_text().strip()
-        assert f"process {failed_pid} " in result.stderr
+        assert f"main.agl:{fork_line}:" in result.stderr.partition("process forked at ")[2]
+        assert f"process {failed_pid} " not in result.stderr
 
 
 class TestCheckCommand:
