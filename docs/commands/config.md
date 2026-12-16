@@ -24,6 +24,9 @@ specifies the `agm config` commands and the settings shared by all commands.
 A workspace's `<project-config-dir>/<branch>/config.toml` is not one of these layers: only
 its `[deps]` table is read, for the [workspace environment](#agm-config-env).
 
+A layer that exists but cannot be read, or is not valid TOML, fails the command that loads it:
+one `error:` line on stderr naming the file (and the TOML line and column), exit 1.
+
 ## `agm config copy`
 
 ```text

@@ -102,3 +102,13 @@ def test_invalid_module_roots_exit_1(project: Path, monkeypatch: pytest.MonkeyPa
     result = invoke(["dev", "definition", "main.agl", "4", "9"])
     assert result.exit_code == 1
     assert result.stderr
+
+
+def test_a_malformed_config_file_exits_1_naming_the_file(project: Path) -> None:
+    config = project / ".agm" / "config.toml"
+    config.parent.mkdir()
+    config.write_text("[modules\n", encoding="utf-8")
+    result = invoke(["dev", "definition", "main.agl", "4", "9"])
+    assert result.exit_code == 1
+    assert ".agm/config.toml" in result.stderr
+    assert "module roots" not in result.stderr

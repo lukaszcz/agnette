@@ -418,7 +418,7 @@ def report_colliding_declarations(params: Iterable[HostParamInfo]) -> bool:
     """Print the error for *params* sharing a full spelling; return whether they do."""
     collision = colliding_declarations(params)
     if collision is not None:
-        print(f"Error: {collision}.", file=sys.stderr)
+        print(f"error: {collision}", file=sys.stderr)
     return collision is not None
 
 

@@ -247,9 +247,9 @@ def _handle_load(arg: str, ctx: MetaContext) -> MetaOutcome:
     try:
         results = ctx.session.load_file(Path(arg))
     except UnicodeDecodeError:
-        return MetaOutcome(text=f"Error: cannot read {arg}: not UTF-8 text")
+        return MetaOutcome(text=f"error: cannot read {arg}: file is not valid UTF-8 text")
     except OSError as exc:
-        return MetaOutcome(text=f"Error: cannot read {arg}: {exc.strerror or exc}")
+        return MetaOutcome(text=f"error: cannot read {arg}: {exc.strerror or exc}")
     if not results:
         return MetaOutcome(text=f"Loaded {arg} (no statements to run).")
     rendered = [
@@ -275,7 +275,7 @@ def _handle_save(arg: str, ctx: MetaContext) -> MetaOutcome:
     try:
         write_text(Path(arg), ctx.session.dump_source())
     except OSError as exc:
-        return MetaOutcome(text=f"Error: cannot write {arg}: {exc.strerror or exc}")
+        return MetaOutcome(text=f"error: cannot write {arg}: {exc.strerror or exc}")
     return MetaOutcome(text=f"Saved session transcript to {arg}")
 
 

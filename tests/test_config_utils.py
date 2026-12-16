@@ -7,11 +7,15 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.runtime.arguments import option_none_raw
+from agnette.config import general
 from agnette.config.general import (
+    ConfigFileError,
     _optional_bool,
     load_merged_config,
     load_run_config,
+    save_repl_setting,
 )
+from agnette.config.module_roots import load_module_roots
 from agnette.config.sandbox.srt import sandbox_settings_candidates
 
 
@@ -331,3 +335,48 @@ def test_exec_trace_file_expands_tilde_and_interpolates(
     cwd.mkdir()
 
     assert _exec_values(home, cwd)["trace-file"] == str(home_dir / "logs" / "agm.log")
+
+
+class TestConfigFileErrors:
+    """A config file that cannot be loaded or saved is reported naming the file."""
+
+    def _config(self, tmp_path: Path, content: bytes) -> Path:
+        config = tmp_path / ".agm" / "config.toml"
+        config.parent.mkdir()
+        config.write_bytes(content)
+        return config
+
+    @pytest.mark.parametrize("content", [b"[exec\n", b"\xff\xfe", b"x = 1e99999999999999999999\n"])
+    def test_a_malformed_file_names_itself(self, tmp_path: Path, content: bytes) -> None:
+        config = self._config(tmp_path, content)
+
+        with pytest.raises(ConfigFileError, match="config.toml") as raised:
+            load_merged_config(home=tmp_path, proj_dir=None, cwd=None)
+        with pytest.raises(ConfigFileError):
+            load_module_roots(home=tmp_path, proj_dir=None, cwd=tmp_path / "elsewhere")
+
+        assert str(config) in str(raised.value)
+
+    def test_an_unreadable_file_names_itself(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = self._config(tmp_path, b"")
+
+        def denied(path: Path) -> object:
+            raise PermissionError(13, "Permission denied", str(path))
+
+        monkeypatch.setattr(general, "load_toml_file", denied)
+
+        with pytest.raises(ConfigFileError, match="Permission denied") as raised:
+            load_merged_config(home=tmp_path, proj_dir=None, cwd=None)
+
+        assert str(config) in str(raised.value)
+
+    def test_a_setting_that_cannot_be_written_names_the_file(self, tmp_path: Path) -> None:
+        # The AgM home is a file, so its config.toml can be neither read nor created.
+        home = tmp_path / "home"
+        home.mkdir()
+        (home / ".agm").write_text("", encoding="utf-8")
+
+        with pytest.raises(ConfigFileError, match="cannot write config file"):
+            save_repl_setting("theme", "dark", home=home)

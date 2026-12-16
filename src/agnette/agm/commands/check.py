@@ -66,9 +66,8 @@ def run(args: CheckArgs, *, warning_policy: "WarningPolicy | None" = None) -> No
         entry_path = Path(file)
         source = read_text_arg_or_none(entry_path)
         if source is None:
-            # ``read_text_arg_or_none`` already printed a consistent
-            # "Error: cannot read ..." message; keep checking the remaining
-            # files.
+            # ``read_text_arg_or_none`` already printed the cannot-read error;
+            # keep checking the remaining files.
             had_error = True
             continue
 
@@ -76,8 +75,7 @@ def run(args: CheckArgs, *, warning_policy: "WarningPolicy | None" = None) -> No
             entry_path, source, module_paths=args.module_paths, no_stdlib=args.no_stdlib
         )
         if prepared is None:
-            # ``prepare_entry_file`` already printed the canonical
-            # "Error: invalid module roots configuration ..." message.
+            # ``prepare_entry_file`` already printed the module-roots error.
             had_error = True
             continue
         discovery = runtime.discover_programs(prepared)

@@ -23,7 +23,11 @@ from agnette.agl.warning_policy import WarningPolicy
 from agnette.agl.warnings import WarningLevel, warning_level_setting
 from agnette.agm.parser import exit_with_usage_error
 from agnette.config.context import current_config_context
-from agnette.config.general import load_merged_config, warning_levels_from_merged
+from agnette.config.general import (
+    ConfigFileError,
+    load_merged_config,
+    warning_levels_from_merged,
+)
 
 if TYPE_CHECKING:
     from agnette.config.context import ConfigContext
@@ -48,13 +52,15 @@ def parse_warning_flags(values: Iterable[str]) -> dict[str, WarningLevel]:
     for value in values:
         name, separator, level_text = value.partition("=")
         if not separator:
-            raise WarningFlagError(f"--warning {value!r} must be NAME=LEVEL")
+            raise WarningFlagError(f"invalid --warning {value!r}: expected NAME=LEVEL")
         try:
             level = warning_level_setting(name, level_text)
         except ValueError as exc:
-            raise WarningFlagError(f"--warning {exc}") from exc
+            raise WarningFlagError(f"invalid --warning {value!r}: {exc}") from exc
         if levels.setdefault(name, level) != level:
-            raise WarningFlagError(f"--warning {name} is given two different levels")
+            raise WarningFlagError(
+                f"--warning gives {name!r} two different levels: {levels[name]} and {level}"
+            )
     return levels
 
 
@@ -83,15 +89,15 @@ def command_warning_policy(
     """Return the policy *command_path* runs under, or exit 1 on an invalid flag or table."""
     try:
         merged = _merged_config(context)
-    except ValueError as exc:
-        print(f"Error: invalid configuration: {exc}", file=sys.stderr)
+    except ConfigFileError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     try:
         return resolve_warning_policy(merged, flags)
     except WarningFlagError as exc:
         exit_with_usage_error(command_path, f"error: {exc}")
     except ValueError as exc:
-        print(f"Error: invalid warnings configuration: {exc}", file=sys.stderr)
+        print(f"error: invalid configuration: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
 
 

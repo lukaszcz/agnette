@@ -311,8 +311,8 @@ def unmatched_program_message(
     the program or to describe it.
     """
     candidates = program_candidates(entry_programs)
-    suffix = f" Candidates: {candidates}" if candidates else ""
-    return f"Error: no program matches '{requested}'.{suffix}"
+    suffix = f"; candidates: {candidates}" if candidates else ""
+    return f"error: no program matches '{requested}'{suffix}"
 
 
 def program_candidates(entry_programs: "tuple[ProgramDeclInfo, ...]") -> str:

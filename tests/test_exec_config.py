@@ -113,13 +113,48 @@ class TestExecConfigFromConfigFiles:
         assert decision.explicit_path == str(literal_dir / "base.jsonl")
 
 
-class TestExecConfigMaxCallDepth:
-    @pytest.mark.parametrize(("value", "expected"), [(7, 7), (0, None), (True, None)])
-    def test_max_call_depth_accepts_only_a_positive_integer(
-        self, value: object, expected: int | None
+class TestExecConfigOptions:
+    def test_valid_options_are_read(self) -> None:
+        options = exec_options_from_merged({"exec": {"max-call-depth": 7, "echo": True}})
+        assert (options.max_call_depth, options.echo) == (7, True)
+        assert exec_options_from_merged({}) == exec_options_from_merged({"exec": {}})
+
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("max-call-depth", 0),
+            ("max-call-depth", -3),
+            ("max-call-depth", True),
+            ("max-call-depth", "64"),
+            ("echo", "yes"),
+            ("echo", 1),
+        ],
+    )
+    def test_an_invalid_option_is_an_error_naming_its_key(self, key: str, value: object) -> None:
+        with pytest.raises(ValueError, match=f"exec.{key}"):
+            exec_options_from_merged({"exec": {key: value}})
+
+    def test_an_invalid_option_exits_1_before_anything_runs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        options = exec_options_from_merged({"exec": {"max-call-depth": value}})
-        assert options.max_call_depth == expected
+        home = tmp_path / "home"
+        (home / ".agm").mkdir(parents=True)
+        (home / ".agm" / "config.toml").write_text('[exec]\nmax-call-depth = "deep"\n')
+        program = tmp_path / "prog.agl"
+        program.write_text('program def main() -> unit =\n  print("ran")\n')
+        monkeypatch.setattr(
+            exec_engine,
+            "current_config_context",
+            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
+        )
+
+        with pytest.raises(SystemExit) as raised:
+            exec_engine.run(ExecArgs(file=str(program), argument_tokens=["--no-trace"]))
+
+        captured = capsys.readouterr()
+        assert raised.value.code == 1
+        assert "exec.max-call-depth" in captured.err
+        assert captured.out == ""
 
 
 class TestModuleParameterConfigRoutes:

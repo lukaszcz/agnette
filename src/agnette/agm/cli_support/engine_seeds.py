@@ -76,7 +76,8 @@ def reject_register_conflicts(flags: "Mapping[HostParamKey, str]") -> None:
             if (key := static_binding_key(STD_CONFIG_ID, (), name)) in flags
         ]
         if len(given) > 1:
-            raise ValueError(f"Options {' and '.join(given)} are mutually exclusive")
+            quoted = " and ".join(repr(flag) for flag in given)
+            raise ValueError(f"Options {quoted} are mutually exclusive")
 
 
 def parse_engine_flags(
@@ -150,7 +151,7 @@ def host_agent_sandbox_resolver(
 
 
 def _invalid_agent_configuration(error: ValueError) -> NoReturn:
-    print(f"Error: invalid agent configuration: {error}", file=sys.stderr)
+    print(f"error: invalid agent configuration: {error}", file=sys.stderr)
     raise SystemExit(1) from error
 
 

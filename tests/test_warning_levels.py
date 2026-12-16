@@ -177,7 +177,7 @@ class TestHostPolicies:
             command_warning_policy(["exec"], context=context)
 
         assert raised.value.code == 1
-        assert capsys.readouterr().err
+        assert str(context.home / ".agm" / "config.toml") in capsys.readouterr().err
         assert advisory_warning_policy(context=context) == WarningPolicy()
 
     def test_the_advisory_policy_degrades_to_the_default_on_any_error(self, tmp_path: Path) -> None:

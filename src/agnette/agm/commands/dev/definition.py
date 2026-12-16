@@ -31,7 +31,7 @@ def run(args: DevDefinitionArgs) -> None:
     source = normalize_newlines(stdin.read() if args.stdin else read_text_arg(entry_path))
     offset = source_offset(source, args.line, args.column)
     if offset is None:
-        print(f"Error: position {args.line}:{args.column} is outside the file", file=sys.stderr)
+        print(f"error: position {args.line}:{args.column} is outside the file", file=sys.stderr)
         raise SystemExit(1)
     prepared = prepare_entry_file(
         entry_path, source, module_paths=args.module_paths, no_stdlib=args.no_stdlib

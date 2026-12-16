@@ -1199,7 +1199,7 @@ class TestReplRun:
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "Error:" in captured.err
+        assert "error:" in captured.err
         assert "0.0.1" in captured.err
         assert "just install" in captured.err
         assert fake_plain_console == []

@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Generic, NamedTuple, TypeVar
+
+from tomlkit.exceptions import TOMLKitError
 
 from agnette.agl.warnings import WarningLevel, warning_level_setting
 from agnette.agm.project.layout import project_config_dir
 from agnette.config.home import agm_home_dir, agm_path_candidates
 from agnette.core.fs import mkdir, write_text
+from agnette.core.path import display_path
 from agnette.core.toml import (
     TomlDict,
     dumps_toml,
@@ -26,6 +30,30 @@ from agnette.util.interp import interp_preserving
 _T = TypeVar("_T")
 _K = TypeVar("_K")
 _D = TypeVar("_D")
+
+
+class ConfigFileError(ValueError):
+    """A config file cannot be read, parsed, or written; the message names the file."""
+
+
+@contextmanager
+def config_file_access(path: Path, action: str) -> Iterator[None]:
+    """Raise a failure to *action* (``read`` or ``write``) *path* as :class:`ConfigFileError`."""
+    name = display_path(path)
+    try:
+        yield
+    except UnicodeDecodeError as exc:
+        raise ConfigFileError(f"cannot {action} config file {name}: not valid UTF-8 text") from exc
+    except OSError as exc:
+        raise ConfigFileError(f"cannot {action} config file {name}: {exc.strerror or exc}") from exc
+    except TOMLKitError as exc:
+        raise ConfigFileError(f"invalid TOML in config file {name}: {exc}") from exc
+
+
+def load_config_file(path: Path) -> TomlDict:
+    """Load the config file at *path*; raises :class:`ConfigFileError`."""
+    with config_file_access(path, "read"):
+        return load_toml_file(path)
 
 
 class PathAnchor(NamedTuple):
@@ -177,14 +205,15 @@ def load_general_config(
 
     Each layer's :class:`PathAnchor` anchors the paths read from it; without a *cwd*
     (see :func:`config_file_candidates`) a relative path resolves against its own
-    config directory alone.
+    config directory alone. An unreadable or malformed file raises
+    :class:`ConfigFileError`.
     """
 
     layers: list[TomlDict] = []
     anchors: list[PathAnchor | None] = []
     for path in config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd, env=env):
         if path.is_file():
-            raw = load_toml_file(path)
+            raw = load_config_file(path)
             anchor = PathAnchor(path.parent, path.parent if cwd is None else cwd)
             layers.append(raw)
             anchors.append(anchor)
@@ -254,18 +283,6 @@ def load_run_config(*, home: Path, proj_dir: Path | None, cwd: Path) -> RunConfi
     )
 
 
-def _optional_positive_int(table: TomlDict, key: str) -> int | None:
-    """Return a positive int config value, or ``None`` when absent/invalid.
-
-    ``None`` lets the caller apply its own canonical default rather than baking a
-    default into the config layer.
-    """
-    value = table.get(key)
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return None
-
-
 def _optional_bool(table: TomlDict, key: str, *, default: bool = False) -> bool:
     value = table.get(key)
     return value if isinstance(value, bool) else default
@@ -287,17 +304,28 @@ class ExecOptions:
     max_call_depth: int | None
 
 
+def _invalid_exec_option(key: str, expected: str, value: object) -> ValueError:
+    return ValueError(
+        f"invalid {key} value from configuration key {EXEC_CONFIG_SECTION}.{key}: "
+        f"expected {expected}, got {str(value).lower() if isinstance(value, bool) else repr(value)}"
+    )
+
+
 def exec_options_from_merged(merged: TomlDict) -> ExecOptions:
     """Read the non-engine ``[exec]`` options of an already-merged config dict.
 
-    Never fails: an engine setting is validated where it is decoded, with every
-    other host parameter, so a malformed one does not surface here.
+    Raises :class:`ValueError` naming the key when ``echo`` is no boolean or
+    ``max-call-depth`` no positive integer. An engine setting is validated where it
+    is decoded, with every other host parameter, so a malformed one does not surface here.
     """
     exec_table = toml_dict(merged.get(EXEC_CONFIG_SECTION))
-    return ExecOptions(
-        echo=_optional_bool(exec_table, _ECHO_KEY),
-        max_call_depth=_optional_positive_int(exec_table, _MAX_CALL_DEPTH_KEY),
-    )
+    echo = exec_table.get(_ECHO_KEY, False)
+    if not isinstance(echo, bool):
+        raise _invalid_exec_option(_ECHO_KEY, "true or false", echo)
+    depth = exec_table.get(_MAX_CALL_DEPTH_KEY)
+    if depth is not None and (not isinstance(depth, int) or isinstance(depth, bool) or depth <= 0):
+        raise _invalid_exec_option(_MAX_CALL_DEPTH_KEY, "a positive integer", depth)
+    return ExecOptions(echo=echo, max_call_depth=depth)
 
 
 def warning_levels_from_merged(merged: TomlDict) -> dict[str, WarningLevel]:
@@ -346,10 +374,13 @@ def save_repl_setting(key: str, value: str | bool, *, home: Path) -> None:
 
     Single generic save path for every REPL setting: writes the raw TOML
     value as-is (a ``bool`` round-trips as a TOML boolean, a ``str`` as a TOML
-    string), always to the home-level ``config.toml``.
+    string), always to the home-level ``config.toml``. A file that cannot be
+    read or written raises :class:`ConfigFileError`.
     """
     path = agm_home_dir(home=home) / "config.toml"
-    doc = load_toml_doc(path) if path.is_file() else empty_toml_doc()
+    with config_file_access(path, "read"):
+        doc = load_toml_doc(path) if path.is_file() else empty_toml_doc()
     set_toml_table_value(doc, "repl", key, value)
-    mkdir(path.parent)
-    write_text(path, dumps_toml(doc), encoding="utf-8")
+    with config_file_access(path, "write"):
+        mkdir(path.parent)
+        write_text(path, dumps_toml(doc), encoding="utf-8")

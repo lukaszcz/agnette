@@ -1505,10 +1505,12 @@ class TestMainEntryPoint:
         from agnette.agl.runtime.request import AgentCancelled
         from agnette.agl.semantics.exceptions import AglRaise
         from agnette.agl.semantics.values import ExceptionValue, TextValue
+        from agnette.config.general import ConfigFileError
 
         value = ExceptionValue(NominalId(1), {"message": TextValue("runtime failure")})
         failures = [
             (AglError("static failure"), 1, "static failure"),
+            (ConfigFileError("cannot read config file x"), 1, "error: cannot read config file x"),
             (AglRaise(value), 2, "AgL exception: runtime failure"),
             (AglException(value), 2, "AgL exception: runtime failure"),
             (AgentCancelled("worker"), 130, "Agent call cancelled"),

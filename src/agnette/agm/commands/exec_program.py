@@ -115,6 +115,7 @@ from agnette.config.general import (
 from agnette.core.cleanup import preserve_primary_error
 from agnette.core.fs import read_text_arg
 from agnette.core.log import LiveTracePathResolver, prepare_trace_log_from_decision
+from agnette.core.path import display_path
 from agnette.core.process import terminating_signals_exit
 from agnette.core.toml import TomlDict
 from agnette.host_params.config import (
@@ -181,7 +182,7 @@ def _bind_host_inputs(
         raise SystemExit(1)
     command_result = build_program_command(program, reserved_flags, params)
     if not isinstance(command_result, ProgramCommand):
-        print(f"Error: {_program_option_error_message(command_result)}", file=sys.stderr)
+        print(f"error: {_program_option_error_message(command_result)}", file=sys.stderr)
         raise SystemExit(1)
     program_command = command_result
     try:
@@ -215,7 +216,7 @@ def _bind_host_inputs(
             flags=parsed_tail.flags,
         )
     except QualifiedConfigLookupError as exc:
-        print(f"Error: invalid qualified configuration: {exc}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
 
     return parsed_tail.arguments.positional, param_tiers
@@ -307,7 +308,7 @@ def _package_program_route(
 def _registered_command_mismatch(command_path: str) -> NoReturn:
     """Report a cached command that does not agree with its active package."""
     print(
-        f"Error: registered command {command_path!r} does not match its active package.",
+        f"error: registered command {command_path!r} does not match its active package",
         file=sys.stderr,
     )
     raise SystemExit(1)
@@ -317,9 +318,12 @@ def _program_option_error_message(error: ProgramOptionError) -> str:
     """Render one program-parameter CLI-flag collision as a host diagnostic message."""
     match error:
         case ReservedFlagError(parameter=parameter, flag=flag):
-            return f"program parameter {parameter!r} projects onto the reserved option {flag!r}"
+            return (
+                f"program parameter {parameter!r} cannot take the option {flag!r}: "
+                "the command reserves it"
+            )
         case DuplicateOptionFlagError(first_parameter=first, second_parameter=second, flag=flag):
-            return f"program parameters {first!r} and {second!r} both project onto option {flag!r}"
+            return f"program parameters {first!r} and {second!r} both take the option {flag!r}"
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 
@@ -418,7 +422,7 @@ def run(
         entry_path = Path(args.file)
         diagnostic_source_name = args.file
     else:
-        print("Error: exec requires either a FILE or -c/--code", file=sys.stderr)
+        print("error: exec requires either a FILE or -c/--code", file=sys.stderr)
         raise SystemExit(1)
 
     ctx = current_config_context()
@@ -502,7 +506,11 @@ def run(
         command_paths = package_route.command_paths
     # ``echo`` and ``max-call-depth`` come from ``[exec]`` alone; the engine settings
     # are resolved with every other host parameter once the program is selected.
-    options = exec_options_from_merged(merged_config)
+    try:
+        options = exec_options_from_merged(merged_config)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
     resolve_agent_spec = host_agent_spec_resolver(merged_config)
 
     # Resolve max call depth: CLI > config.  ``None`` (nothing set at
@@ -557,7 +565,7 @@ def run(
     selection = select_entry_program(discovery.programs, requested=args.program)
     entry_programs = selection.entry_programs
     if not entry_programs:
-        print("Error: file must declare at least one program.", file=sys.stderr)
+        print(f"error: {args.file} declares no 'program def' to run", file=sys.stderr)
         raise SystemExit(1)
 
     selected_program = selection.selected
@@ -567,7 +575,7 @@ def run(
         else:
             candidates = program_candidates(entry_programs)
             print(
-                f"Error: multiple programs declared; select one with -p: {candidates}",
+                f"error: multiple programs declared; select one with -p: {candidates}",
                 file=sys.stderr,
             )
         raise SystemExit(1)
@@ -754,7 +762,7 @@ def _resolve_installed_reference_or_exit(
         package_name=package_name,
     )
     if isinstance(target, ExecTargetError):
-        print(f"Error: {target.message}", file=sys.stderr)
+        print(f"error: {target.message}", file=sys.stderr)
         raise SystemExit(1)
     return target
 
@@ -779,7 +787,7 @@ def run_registered(
     command's.
     """
     if (package is None) != (command_path is None):
-        print("Error: incomplete registered package command metadata.", file=sys.stderr)
+        print("error: incomplete registered package command metadata", file=sys.stderr)
         raise SystemExit(1)
 
     context = current_config_context()
@@ -802,11 +810,15 @@ def run_registered(
             )
 
     if not target.entry_path.is_file():
-        print(f"Error: installed program reference {program!r} was not found.", file=sys.stderr)
+        print(
+            f"error: installed program reference {program!r}: "
+            f"module file {display_path(target.entry_path)} does not exist",
+            file=sys.stderr,
+        )
         raise SystemExit(1)
     if owning_package(target.entry_path, target.packages) is not target.package:
         print(
-            f"Error: installed program reference {program!r} is not owned by its active package.",
+            f"error: installed program reference {program!r} is not owned by its active package",
             file=sys.stderr,
         )
         raise SystemExit(1)

@@ -89,7 +89,9 @@ def resolve_installed_reference(
     """
     module_path, separator, declaration_path = reference.partition("::")
     if not separator or not declaration_path:
-        return ExecTargetError(f"invalid installed program reference {reference!r}.")
+        return ExecTargetError(
+            f"invalid installed program reference {reference!r}: expected PACKAGE/MODULE::PROGRAM"
+        )
     try:
         module_id = ModuleId.from_path(module_path)
     except ValueError as exc:
@@ -102,13 +104,13 @@ def resolve_installed_reference(
     package = next((candidate for candidate in packages if candidate.manifest.name == name), None)
     if package is None:
         return ExecTargetError(
-            f"installed program reference {reference!r} does not name an active package."
+            f"installed program reference {reference!r}: no active package is named {name!r}"
         )
     try:
         entry_path = package.module_path(module_id.segments)
     except ValueError:
         return ExecTargetError(
-            f"installed program reference {reference!r} names no module of package {name!r}."
+            f"installed program reference {reference!r} names no module of package {name!r}"
         )
     return PackageProgramReference(
         package=package,

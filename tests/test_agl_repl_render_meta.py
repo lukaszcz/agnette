@@ -2051,7 +2051,7 @@ class TestLoad:
         missing = tmp_path / "nope.agl"
         outcome = meta_mod.dispatch_meta(f":load {missing}", _session_ctx())
         assert outcome.text is not None
-        assert outcome.text.startswith("Error:")
+        assert outcome.text.startswith("error:")
         assert str(missing) in outcome.text
         assert outcome.quit is False
 
@@ -2060,7 +2060,7 @@ class TestLoad:
         binary.write_bytes(b"\xff\xfe")
         outcome = meta_mod.dispatch_meta(f":load {binary}", _session_ctx())
         assert outcome.text is not None
-        assert outcome.text.startswith("Error:")
+        assert outcome.text.startswith("error:")
         assert outcome.quit is False
 
     def test_load_empty_arg_usage(self) -> None:
@@ -2139,7 +2139,7 @@ class TestSave:
         bad = tmp_path / "missing_dir" / "out.agl"
         outcome = meta_mod.dispatch_meta(f":save {bad}", _session_ctx())
         assert outcome.text is not None
-        assert outcome.text.startswith("Error:")
+        assert outcome.text.startswith("error:")
         assert str(bad) in outcome.text
         assert not bad.exists()
         assert outcome.quit is False

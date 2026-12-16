@@ -1,4 +1,4 @@
-"""Render AgL exceptions and host parameter diagnostics that end a CLI command."""
+"""Render the AgL, config-file and host parameter errors that end a CLI command."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import sys
 from typing import TYPE_CHECKING, NoReturn
 
 from agnette.agm.cli_support.program_options import CommandUsageError
+from agnette.config.general import ConfigFileError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
 
 
 def exit_for_agl_exception(error: BaseException) -> None:
-    """Print a safe AgL error and exit, or return for an unrelated exception."""
+    """Print a safe AgL or config-file error and exit, or return for an unrelated exception."""
     from agnette.agl.diagnostics import AglError, format_diagnostic
     from agnette.agl.runtime.boundary import AglException
     from agnette.agl.runtime.request import AgentCancelled
@@ -30,6 +31,9 @@ def exit_for_agl_exception(error: BaseException) -> None:
     elif isinstance(error, (AglRaise, AglException)):
         message = f"AgL exception: {error}"
         exit_code = 2
+    elif isinstance(error, ConfigFileError):
+        message = f"error: {error}"
+        exit_code = 1
     else:
         return
 

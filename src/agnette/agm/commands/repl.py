@@ -146,7 +146,7 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
         merged_config = general_config.merged
         options = exec_options_from_merged(merged_config)
     except ValueError as exc:
-        print(f"Error: invalid exec configuration: {exc}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     resolve_agent_spec = host_agent_spec_resolver(merged_config)
     repl_config = load_repl_config(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
@@ -203,7 +203,7 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
     try:
         stdlib = select_stdlib_root(home=ctx.home, anchor=ctx.cwd)
     except StdlibResolutionError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     lib_root = resolve_lib_root(mod_roots_cfg, home=ctx.home)
     try:
@@ -215,7 +215,7 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
             development_packages=discover_development_packages(stores, ctx.cwd),
         )
     except ValueError as exc:
-        print(f"Error: invalid package roots: {exc}", file=sys.stderr)
+        print(f"error: invalid module roots configuration: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
 
     process_environment = dict(os.environ)
@@ -252,7 +252,7 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
             open_diagnostics = session.open()
             if open_diagnostics:
                 for diagnostic in open_diagnostics:
-                    print(f"Error: {format_diagnostic(diagnostic)}", file=sys.stderr)
+                    print(format_diagnostic(diagnostic), file=sys.stderr)
                 raise SystemExit(1)
             decoders = session.engine_setting_decoders()
             declaration_valued = _decode_engine_settings(

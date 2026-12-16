@@ -914,7 +914,7 @@ class TestExecCommandInline:
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(args)
         assert exc_info.value.code == 1
-        assert "Error" in capsys.readouterr().err
+        assert "error:" in capsys.readouterr().err
 
 
 class TestInlineSourceDiagnostics:
@@ -2926,7 +2926,7 @@ class TestExecModuleRoots:
             exec_command.run(_exec_args_no_trace(entry))
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "Error:" in captured.err
+        assert "error:" in captured.err
         assert "module roots" in captured.err.lower()
 
     def test_stdlib_version_mismatch_exits_1(
@@ -2949,7 +2949,7 @@ class TestExecModuleRoots:
             exec_command.run(_exec_args_no_trace(entry))
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "Error:" in captured.err
+        assert "error:" in captured.err
         assert "0.0.1" in captured.err
         assert "just install" in captured.err
 
@@ -3222,7 +3222,7 @@ class TestEntryModuleConfig:
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert captured.err.startswith("Error:")
+        assert captured.err.startswith("error:")
         assert "unreached" not in captured.out
 
     def test_reserved_entry_stem_without_params_runs_normally(
@@ -3731,7 +3731,7 @@ class TestProgramValueArguments:
             exec_command.run(_exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
-        assert capsys.readouterr().err.startswith("Error:")
+        assert capsys.readouterr().err.startswith("error:")
 
     def test_an_unknown_flag_after_a_valid_one_is_the_programs_own_usage_error(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -3885,7 +3885,7 @@ class TestProgramValueArguments:
             exec_engine.run(_exec_args_no_trace(agl_file), entry_module_segments=("tools", "main"))
 
         assert exc_info.value.code == 1
-        assert "Error: invalid qualified configuration" in capsys.readouterr().err
+        assert "error: config key" in capsys.readouterr().err
 
 
 class TestProgramOptionAttributesCLI:
@@ -4280,7 +4280,7 @@ class TestProgramOptionAttributesCLI:
             exec_command.run(_exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
-        assert capsys.readouterr().err.startswith("Error:")
+        assert capsys.readouterr().err.startswith("error:")
 
 
 class TestProgramArgumentsDynamicHelp:

@@ -765,6 +765,8 @@ parse-error-retries = 4         # default parse-error-retries for ask
   [engine settings](#engine-settings), which a program can also change with
   [`std/config` writes](#source-level-engine-settings-stdconfig). Agent output echo is a host
   option and has no source-level register.
+- **Host option values.** `echo` must be a boolean and `max-call-depth` a positive integer;
+  another value exits 1 before execution, naming the key.
 - **None values.** A blank `timeout` or `trace-file` string, or a `timeout` given as a
   non-positive TOML number, means none, and masks a lower source's value. These are the config
   file's spellings of none, as `--no-timeout` is the command line's; they are not durations.

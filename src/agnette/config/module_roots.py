@@ -27,10 +27,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from agnette.config.general import config_file_candidates
+from agnette.config.general import config_file_candidates, load_config_file
 from agnette.config.home import agm_home_dir, expand_env_root
 from agnette.core.env import resolve_env
-from agnette.core.toml import load_toml_file, toml_dict
+from agnette.core.toml import toml_dict
 from agnette.packages.stdlib import StdlibResolutionError as StdlibResolutionError
 from agnette.packages.stdlib import StdlibSelection, select_std_package
 from agnette.packages.stdlib import StdlibVersionMismatchError as StdlibVersionMismatchError
@@ -83,7 +83,7 @@ def load_module_roots(
         if not config_path.is_file():
             continue
         origin_dir = config_path.parent
-        raw = load_toml_file(config_path)
+        raw = load_config_file(config_path)
         modules_section = raw.get("modules")
         if not isinstance(modules_section, dict):
             continue
