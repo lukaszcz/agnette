@@ -1568,7 +1568,10 @@ class _Checker:
     def _validate_program_signature(self, node: FuncDef, sig: FunctionSignature) -> None:
         """Ensure a ``program def`` resolves to the required unit result."""
         if node.is_program and not isinstance(sig.result, UnitType):
-            raise AglTypeError(f"Program function '{node.name}' must return unit.", span=node.span)
+            raise AglTypeError(
+                f"Program function '{node.name}' must return 'unit'; got '{sig.result!r}'.",
+                span=node.span,
+            )
 
     def _validate_host_parameters(self, node: FuncDef, sig: FunctionSignature) -> None:
         """Ensure the host-settable parameters of *node* have closed, decodable types.
@@ -2142,7 +2145,7 @@ class _Checker:
                     key_type = standard.handle(type_args=type_args)
             if declared != key_type:
                 raise AglTypeError(
-                    f"builtin var '{node.name}' must have type '{key_type!r}', got '{declared!r}'.",
+                    f"Builtin var '{node.name}' must have type '{key_type!r}', got '{declared!r}'.",
                     span=node.span,
                 )
         else:
@@ -2153,7 +2156,7 @@ class _Checker:
             self._assert_assignable_from(default_type, key_type, node.default.span, node.default)
             if not self._is_constant_expr(node.default):
                 raise AglTypeError(
-                    "builtin var initializer must be a constant expression "
+                    "Builtin var initializer must be a constant expression "
                     f"({_CONSTANT_EXPRESSION_SHAPE}).",
                     span=node.default.span,
                 )
@@ -2329,7 +2332,7 @@ class _Checker:
             return self._check_field_assign_stmt(stmt, stmt.target)
 
         raise AglTypeError(
-            "assignment target must be a mutable variable, indexed expression, or field.",
+            "Assignment target must be a mutable variable, indexed expression, or field.",
             span=stmt.span,
         )
 

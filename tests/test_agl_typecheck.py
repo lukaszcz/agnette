@@ -10270,7 +10270,7 @@ class TestIndexTypechecking:
             span=sp,
             node_id=_mk_node_id(),
         )
-        with pytest.raises(AglTypeError, match="assignment target"):
+        with pytest.raises(AglTypeError, match="(?i)assignment target"):
             self._check_items((stmt,), {})
 
 
@@ -10364,6 +10364,9 @@ class TestProgramFunctionDefinitions:
     )
     def test_program_func_def_rejects_invalid_headers(self, source: str) -> None:
         reject_type(source)
+
+    def test_non_unit_program_result_names_the_declared_type(self) -> None:
+        assert "'decimal'" in str(reject_type("program def main() -> decimal = 1.5"))
 
     def test_program_func_def_accepts_value_parameters(self) -> None:
         checked = resolve_and_check_repl_entry(
