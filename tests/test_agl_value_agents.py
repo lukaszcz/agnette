@@ -790,7 +790,7 @@ def test_agent_runner_gets_a_fresh_copy_of_the_host_environment(
 
 
 def test_unresolvable_command_hole_becomes_a_typed_error() -> None:
-    """A host interpolation hole the environment cannot fill fails as a spawn failure."""
+    """A host interpolation hole the environment cannot fill fails as an interpolation failure."""
     from agnette.agl.runtime.agents import AgentCallHostError
     from agnette.agl.runtime.request import AgentRequest
 
@@ -802,7 +802,7 @@ def test_unresolvable_command_hole_becomes_a_typed_error() -> None:
     with pytest.raises(AgentCallHostError) as exc_info:
         dispatch(AgentRequest(agent=agent, prompt="hello", env={}))
 
-    assert exc_info.value.cause == "spawn_failure"
+    assert exc_info.value.cause == "interpolation_failure"
 
 
 def test_escaped_command_hole_reaches_the_host_interpolator() -> None:
@@ -824,7 +824,7 @@ def test_escaped_command_hole_reaches_the_host_interpolator() -> None:
     assert not run.ok
     assert run.error is not None
     assert run.error.type_name == "AgentCallError"
-    assert run.error.fields["cause"] == "spawn_failure"
+    assert run.error.fields["cause"] == "interpolation_failure"
 
 
 def test_invalid_agent_value_becomes_typed_error() -> None:
