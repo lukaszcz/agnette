@@ -32,10 +32,15 @@ def _write_stream(stream: TextIO, data: str) -> None:
         stream.flush()
 
 
-def spawn_error_message(cmd: Sequence[str], error: OSError) -> str:
-    """Say why *cmd* could not be started: an absent program, or the OS's own reason."""
+def spawn_error_message(cmd: Sequence[str], error: OSError | ValueError) -> str:
+    """Say why *cmd* could not be started: an absent program, or the OS's own reason.
+
+    A ``ValueError`` is ``subprocess``'s rejection of a malformed argument.
+    """
 
     program = cmd[0]
+    if not isinstance(error, OSError):
+        return f"cannot run {program}: {error}"
     filename: object = error.filename
     # ``os.exec*`` names no file; ``subprocess`` names the program or the failing path.
     if filename is not None and filename != program:
@@ -891,7 +896,7 @@ def _run_capture_result_impl(
                     stderr=CapturedOutput(data=b"", truncated=False),
                     elapsed=elapsed,
                     timed_out=False,
-                    spawn_error=str(exc),
+                    spawn_error=spawn_error_message(cmd, exc),
                 ),
                 exc,
             )
@@ -911,7 +916,7 @@ def _run_capture_result_impl(
                     stderr=CapturedOutput(data=b"", truncated=False),
                     elapsed=elapsed,
                     timed_out=False,
-                    spawn_error=str(exc),
+                    spawn_error=spawn_error_message(cmd, exc),
                 ),
                 exc,
             )

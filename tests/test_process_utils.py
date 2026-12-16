@@ -1301,6 +1301,22 @@ class TestRunCaptureSpawnError:
         assert result.spawn_error is not None
         assert result.returncode is None
 
+    @pytest.mark.parametrize(
+        ("cmd", "message"),
+        [
+            (
+                ["agm-test-no-such-program"],
+                "agm-test-no-such-program is not installed or not in PATH",
+            ),
+            (["echo", "a\x00b"], "cannot run echo: embedded null byte"),
+        ],
+    )
+    def test_run_capture_result_spawn_error_names_the_program(
+        self, cmd: list[str], message: str
+    ) -> None:
+        """Regression: spawn_error was Python's ``[Errno 2] ...: 'x'`` exception text."""
+        assert run_capture_result(cmd).spawn_error == message
+
     def test_run_capture_result_nonexistent_binary_sets_spawn_error(self) -> None:
         """run_capture_result reports spawn_error for a nonexistent binary."""
         result = run_capture_result(["/nonexistent/binary/that/does/not/exist"])
