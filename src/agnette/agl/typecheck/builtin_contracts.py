@@ -50,6 +50,7 @@ from agnette.agl.semantics.types import (
     transform_type,
 )
 from agnette.agl.syntax.nodes import EnumDef, Param, RecordDef, VariantDef, static_type_items
+from agnette.agl.typecheck.env import FunctionSignature
 from agnette.agl.zones import ParamZone
 
 
@@ -142,7 +143,32 @@ def expected_shape(contract: BuiltinTypeContract) -> str:
         source = f"builtin exception {head}{base}{own}"
     else:
         source = f"{'@opaque ' if contract.opaque else ''}builtin record {head}{own}"
+    return _with_defaults(source, defaulted)
+
+
+def _with_defaults(source: str, defaulted: list[str]) -> str:
+    """Quote *source* and name its *defaulted* entries, which it spells without a value."""
     return f"'{source}'" + (f" with a default for {', '.join(defaulted)}" if defaulted else "")
+
+
+def expected_signature(name: str, signature: FunctionSignature) -> str:
+    """Describe the ``builtin def`` declaration of *name* that *signature* requires."""
+    type_params = f"[{', '.join(signature.type_params)}]" if signature.type_params else ""
+    constraints = (
+        f"{{{', '.join(repr(entry.trait) for entry in signature.constraints)}}}"
+        if signature.constraints
+        else ""
+    )
+    params = ", ".join(
+        param.name
+        if param.name == "self"
+        else f"{_ZONE_ATTRIBUTES[param.kind]}{param.name}: {param.type!r}"
+        for param in signature.params
+    )
+    source = f"builtin def {name}{type_params}{constraints}({params}) -> {signature.result!r}"
+    return _with_defaults(
+        source, [f"'{param.name}'" for param in signature.params if param.has_default]
+    )
 
 
 def contract_for_typedef(

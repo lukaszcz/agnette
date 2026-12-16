@@ -337,12 +337,12 @@ def test_a_param_read_by_a_builtin_parameter_default_is_reachable(
     agent = stdlib / "src" / "agent.agl"
     original = agent.read_text(encoding="utf-8")
     patched = original.replace(
-        "builtin def ask[T]{Decodable[T]}(\n  prompt: text,\n  agent: Agent = std/config::agent,\n"
-        '  format: text = "",\n  strict-json: bool = false,\n'
-        "  parse-error-retries: int = std/config::parse-error-retries,",
-        "builtin def ask[T]{Decodable[T]}(\n  prompt: text,\n  agent: Agent = std/config::agent,\n"
-        '  format: text = "",\n  strict-json: bool = false,\n'
-        "  parse-error-retries: int = probe-retries,",
+        "  @arg-named parse-error-retries: int = std/config::parse-error-retries,\n"
+        "  @arg-named sandbox: AgentSandbox = default-sandbox(agent),\n"
+        "  @arg-named env: Environ",
+        "  @arg-named parse-error-retries: int = probe-retries,\n"
+        "  @arg-named sandbox: AgentSandbox = default-sandbox(agent),\n"
+        "  @arg-named env: Environ",
     )
     assert patched != original
     agent.write_text(f"{patched}\n@param let probe-retries: int = 1\n", encoding="utf-8")

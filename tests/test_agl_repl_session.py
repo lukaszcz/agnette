@@ -3490,19 +3490,19 @@ _OPTION_DECL = "enum Option[T] =\n  | None\n  | Some(value: T)\n"
 # ``std/config::agent``, is out of reach, and a ``builtin def``
 # default is resolved but never checked, so a local variant stands in.
 _ASK_REQUEST_OPTIONS = (
-    "  prompt: text,\n"
-    '  format: text = "",\n'
-    "  strict-json: bool = false,\n"
-    "  parse-error-retries: int = 0,\n"
-    "  sandbox: AgentSandbox = Disabled,\n"
+    "  @arg-pos prompt: text,\n"
+    '  @arg-named format: text = "",\n'
+    "  @arg-named strict-json: bool = false,\n"
+    "  @arg-named parse-error-retries: int = 0,\n"
+    "  @arg-named sandbox: AgentSandbox = Disabled,\n"
 )
 _ASK_REQUEST_FREE_OPTIONS = (
-    "  prompt: text,\n"
-    '  agent: Agent = AgentCommand(command = "noop"),\n'
-    '  format: text = "",\n'
-    "  strict-json: bool = false,\n"
-    "  parse-error-retries: int = 0,\n"
-    "  sandbox: AgentSandbox = Disabled,\n"
+    "  @arg-pos prompt: text,\n"
+    '  @arg-named agent: Agent = AgentCommand(command = "noop"),\n'
+    '  @arg-named format: text = "",\n'
+    "  @arg-named strict-json: bool = false,\n"
+    "  @arg-named parse-error-retries: int = 0,\n"
+    "  @arg-named sandbox: AgentSandbox = Disabled,\n"
 )
 _ASK_REQUEST_DECL = (
     f"builtin def ask-request[T]{{Decodable[T]}}(\n{_ASK_REQUEST_FREE_OPTIONS}) -> AgentRequest\n"
@@ -3931,9 +3931,9 @@ class TestBuiltinIdentityAcrossEntries:
         declare = s.eval_entry(
             "scope Stdlib\n"
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin def print[T](value: T) -> unit\n"
+            "builtin def print[T](@arg-pos value: T) -> unit\n"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
             "end Stdlib\n"
         )
         assert declare.ok, declare.diagnostics
@@ -3958,14 +3958,14 @@ class TestBuiltinIdentityAcrossEntries:
             "scope A\n"
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
             "end A\n"
         )
         second = s.eval_entry(
             "scope B\n"
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
             "end B\n"
         )
         assert first.ok, first.diagnostics
@@ -4081,7 +4081,7 @@ class TestBuiltinIdentityAcrossEntries:
         declare = s.eval_entry(
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
             "builtin\nexception Exception\n  @arg-named message: text\n"
             "builtin exception Abort extends Exception\n"
         )
@@ -4125,8 +4125,8 @@ class TestBuiltinDeclarationSupersessionAcrossEntries:
         self,
     ) -> None:
         s = open_session(default_stdlib=False)
-        first = s.eval_entry("builtin def print[T](value: T) -> unit")
-        second = s.eval_entry("builtin def print[T](value: T) -> unit")
+        first = s.eval_entry("builtin def print[T](@arg-pos value: T) -> unit")
+        second = s.eval_entry("builtin def print[T](@arg-pos value: T) -> unit")
 
         assert first.ok, first.diagnostics
         assert second.ok, second.diagnostics
@@ -4155,7 +4155,7 @@ class TestBuiltinDeclarationSupersessionAcrossEntries:
     def test_a_scoped_builtin_def_declared_in_an_entry_and_an_import_still_clash(
         self, tmp_path: Path, grouping: str
     ) -> None:
-        declaration = "scope S\n  builtin def print[T](value: T) -> unit\nend S"
+        declaration = "scope S\n  builtin def print[T](@arg-pos value: T) -> unit\nend S"
         (tmp_path / "libs.agl").write_text(declaration, encoding="utf-8")
         session = ReplSession(cwd=tmp_path, default_stdlib=False)
         assert not session.open()
@@ -4306,7 +4306,7 @@ class TestBuiltinIdentityWithStandardLibrary:
         declare = s.eval_entry(
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
         )
         assert declare.ok, declare.diagnostics
 
@@ -5747,7 +5747,7 @@ enum Agent
         declared = session.eval_entry(
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
         )
         assert declared.ok, declared.diagnostics
 

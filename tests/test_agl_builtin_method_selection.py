@@ -373,7 +373,7 @@ def test_method_modules_reached_through_source_imports_wire_their_externs(
     std = stdlib / MODULE_TREE_DIRNAME
     std.mkdir(parents=True)
     (std / "prelude.agl").write_text(
-        "export std/math::{int}\n\nbuiltin def print[T](value: T) -> unit\n"
+        "export std/math::{int}\n\nbuiltin def print[T](@arg-pos value: T) -> unit\n"
     )
     (std / "math.agl").write_text(
         "extern def helper() -> int\ndef int::external(self) -> int = helper()\n"

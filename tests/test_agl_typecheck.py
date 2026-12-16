@@ -1896,7 +1896,7 @@ class TestScopedBuiltinTypes:
         canonical (path-``()``) signature once re-rooted."""
         r = resolve_and_check_repl_entry(
             f"scope A\nbuiltin trait Decodable[A]\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin def exec[T]{Decodable[T]}(command: text) -> T\nend A\n()\n",
+            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\nend A\n()\n",
             default_stdlib=False,
         )
         assert r.resolved.program is not None
@@ -1943,11 +1943,11 @@ class TestScopedBuiltinTypes:
             "  builtin trait Decodable[A]\n"
             "  builtin def Agent::ask[T]{Decodable[T]}(\n"
             "    self,\n"
-            "    prompt: text,\n"
-            '    format: text = "",\n'
-            "    strict-json: bool = false,\n"
-            "    parse-error-retries: int = 0,\n"
-            "    sandbox: AgentSandbox = Disabled,\n"
+            "    @arg-pos prompt: text,\n"
+            '    @arg-named format: text = "",\n'
+            "    @arg-named strict-json: bool = false,\n"
+            "    @arg-named parse-error-retries: int = 0,\n"
+            "    @arg-named sandbox: AgentSandbox = Disabled,\n"
             "  ) -> T\n"
             "end A\n"
             "\n"
@@ -1975,12 +1975,12 @@ class TestScopedBuiltinTypes:
             "scope B\n"
             "  builtin trait Decodable[A]\n"
             "  builtin def ask[T]{Decodable[T]}(\n"
-            "    prompt: text,\n"
-            '    agent: A::Agent = A::Agent::AgentCommand("x"),\n'
-            '    format: text = "",\n'
-            "    strict-json: bool = false,\n"
-            "    parse-error-retries: int = 0,\n"
-            "    sandbox: AgentSandbox = Disabled,\n"
+            "    @arg-pos prompt: text,\n"
+            '    @arg-named agent: A::Agent = A::Agent::AgentCommand("x"),\n'
+            '    @arg-named format: text = "",\n'
+            "    @arg-named strict-json: bool = false,\n"
+            "    @arg-named parse-error-retries: int = 0,\n"
+            "    @arg-named sandbox: AgentSandbox = Disabled,\n"
             "  ) -> T\n"
             "end B\n"
             "\n"
@@ -2008,9 +2008,9 @@ class TestBuiltinDeclarationUniqueness:
 
     def test_same_builtin_function_at_distinct_scoped_names_is_accepted(self) -> None:
         r = resolve_and_check_repl_entry(
-            "scope A\n  builtin def print[T](value: T) -> unit\nend A\n"
+            "scope A\n  builtin def print[T](@arg-pos value: T) -> unit\nend A\n"
             "\n"
-            "scope B\n  builtin def print[T](value: T) -> unit\nend B\n"
+            "scope B\n  builtin def print[T](@arg-pos value: T) -> unit\nend B\n"
             "\n"
             "()\n",
             default_stdlib=False,
@@ -2768,7 +2768,7 @@ class TestRenderBuiltin:
     def test_render_wrong_arg_count_rejected(self) -> None:
         err = reject_type("render(1, 2)")
         assert "render" in str(err).lower()
-        assert "one positional" in str(err).lower()
+        assert "named-only" in str(err).lower()
 
     def test_render_unknown_named_arg_rejected(self) -> None:
         err = reject_type("render(1, style = true)")
@@ -9467,19 +9467,19 @@ _AGENT_REQUEST_FIELDS_TC = (
 # also declares the optional ``agent`` the receiver form takes from its
 # receiver instead.
 _ASK_REQUEST_OPTIONS_TC = (
-    "  prompt: text,\n"
-    '  format: text = "",\n'
-    "  strict-json: bool = false,\n"
-    "  parse-error-retries: int = 0,\n"
-    "  sandbox: AgentSandbox = Disabled,\n"
+    "  @arg-pos prompt: text,\n"
+    '  @arg-named format: text = "",\n'
+    "  @arg-named strict-json: bool = false,\n"
+    "  @arg-named parse-error-retries: int = 0,\n"
+    "  @arg-named sandbox: AgentSandbox = Disabled,\n"
 )
 _ASK_REQUEST_FREE_OPTIONS_TC = (
-    "  prompt: text,\n"
-    '  agent: Agent = AgentCommand(command = "x"),\n'
-    '  format: text = "",\n'
-    "  strict-json: bool = false,\n"
-    "  parse-error-retries: int = 0,\n"
-    "  sandbox: AgentSandbox = Disabled,\n"
+    "  @arg-pos prompt: text,\n"
+    '  @arg-named agent: Agent = AgentCommand(command = "x"),\n'
+    '  @arg-named format: text = "",\n'
+    "  @arg-named strict-json: bool = false,\n"
+    "  @arg-named parse-error-retries: int = 0,\n"
+    "  @arg-named sandbox: AgentSandbox = Disabled,\n"
 )
 _ASK_REQUEST_DECL_TC = (
     "builtin def ask-request[T]{Decodable[T]}(\n"
@@ -9492,12 +9492,12 @@ _ASK_REQUEST_DECL_TC = (
 _ASK_REQUEST_NO_STDLIB_DECL_TC = (
     "builtin trait Decodable[A]\n"
     "builtin def ask-request[T]{Decodable[T]}(\n"
-    "  prompt: text,\n"
-    '  agent: Agent = "",\n'
-    '  format: text = "",\n'
-    "  strict-json: bool = false,\n"
-    "  parse-error-retries: int = 0,\n"
-    "  sandbox: AgentSandbox = Disabled,\n"
+    "  @arg-pos prompt: text,\n"
+    '  @arg-named agent: Agent = "",\n'
+    '  @arg-named format: text = "",\n'
+    "  @arg-named strict-json: bool = false,\n"
+    "  @arg-named parse-error-retries: int = 0,\n"
+    "  @arg-named sandbox: AgentSandbox = Disabled,\n"
     ") -> AgentRequest\n"
 )
 
@@ -9682,12 +9682,12 @@ class TestHostContractBuiltinIdentity:
             f"builtin enum Agent\n{_AGENT_VARIANTS_TC}"
             "builtin def Agent::ask[T]{Decodable[T]}(\n"
             "  self,\n"
-            "  prompt: text,\n"
-            '  format: text = "",\n'
-            "  strict-json: bool = false,\n"
-            "  parse-error-retries: int = 0,\n"
-            "  sandbox: AgentSandbox = Disabled,\n"
-            "  env: Environ = environ,\n"
+            "  @arg-pos prompt: text,\n"
+            '  @arg-named format: text = "",\n'
+            "  @arg-named strict-json: bool = false,\n"
+            "  @arg-named parse-error-retries: int = 0,\n"
+            "  @arg-named sandbox: AgentSandbox = Disabled,\n"
+            "  @arg-named env: Environ = environ,\n"
             ") -> T\n"
             'let g: Agent = Agent::AgentCommand("x")\n'
             'let r: text = g.ask("hi")\n'

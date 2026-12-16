@@ -17,23 +17,23 @@ builtin trait Decodable[A]
   Raises `CyclicValueError` when the value contains a cycle.
 """)
 builtin def render[T](
-  value: T,
-  pretty: bool = true,
-  quote-strings: bool = true,
+  @arg-pos value: T,
+  @arg-named pretty: bool = true,
+  @arg-named quote-strings: bool = true,
 ) -> text
 
 @doc("Return a deep copy of the value, detaching nested mutable storage.")
-builtin def copy[T](value: T) -> T
+builtin def copy[T](@arg-pos value: T) -> T
 
 @doc("Return a shallow copy of the value, sharing nested mutable storage.")
-builtin def shallow-copy[T](value: T) -> T
+builtin def shallow-copy[T](@arg-pos value: T) -> T
 
 @doc("""
   Parse AgL value text as the requested type.
 
   Raises `ValueParseError` when the text cannot be parsed as that type.
 """)
-builtin def parse[T]{Decodable[T]}(value: text) -> T
+builtin def parse[T]{Decodable[T]}(@arg-pos value: text) -> T
 
 @doc("Parse AgL value text as the requested type, returning `ValueParseError` as `Err`.")
-builtin def try-parse[T]{Decodable[T]}(value: text) -> Result[T, ValueParseError]
+builtin def try-parse[T]{Decodable[T]}(@arg-pos value: text) -> Result[T, ValueParseError]

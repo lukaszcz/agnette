@@ -835,22 +835,22 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
         )
         if name == "agent":
             source = source.replace(
-                "  agent: Agent = std/config::agent,\n",
-                '  agent: Agent = AgentCommand(command = ""),\n',
-            ).replace("  env: Environ = std/env::environ,\n", "")
+                "  @arg-named agent: Agent = std/config::agent,\n",
+                '  @arg-named agent: Agent = AgentCommand(command = ""),\n',
+            ).replace("  @arg-named env: Environ = std/env::environ,\n", "")
         if name == "exec":
             source = source.replace(
                 "builtin def exec[T]{Decodable[T]}(\n"
-                "  command: text,\n"
-                "  env: Environ = std/env::environ,\n"
-                "  cwd: Option[path] = None,\n"
-                "  timeout: Option[text] = std/config::timeout,\n"
-                "  sandbox: Option[Sandbox] = None,\n"
-                '  format: text = "",\n'
-                "  strict-json: bool = false,\n"
-                "  parse-error-retries: int = 0,\n"
+                "  @arg-pos command: text,\n"
+                "  @arg-named env: Environ = std/env::environ,\n"
+                "  @arg-named cwd: Option[path] = None,\n"
+                "  @arg-named timeout: Option[text] = std/config::timeout,\n"
+                "  @arg-named sandbox: Option[Sandbox] = None,\n"
+                '  @arg-named format: text = "",\n'
+                "  @arg-named strict-json: bool = false,\n"
+                "  @arg-named parse-error-retries: int = 0,\n"
                 ") -> T\n",
-                "builtin def exec[T]{Decodable[T]}(command: text) -> T\n",
+                "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n",
             )
         scoped_sources.append(source)
     (std_dir / "prelude.agl").write_text(
@@ -1078,7 +1078,7 @@ def test_scoped_builtin_hierarchy_declared_in_the_entry_module_catches_a_host_ra
         "    stderr: text\n"
         "    timed-out: bool\n"
         "  builtin trait Decodable[A]\n"
-        "  builtin def exec[T]{Decodable[T]}(command: text) -> T\n"
+        "  builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
         "  def run(cmd: text) -> text =\n"
         "    try\n"
         "      let out: text = exec(cmd)\n"
@@ -1087,7 +1087,7 @@ def test_scoped_builtin_hierarchy_declared_in_the_entry_module_catches_a_host_ra
         '      "caught"\n'
         "end Host\n"
         "\n"
-        "builtin def print[T](value: T) -> unit\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
         "\n"
         "program def main() -> unit =\n"
         '  print(Host::run("false"))\n'
@@ -1132,7 +1132,7 @@ def test_scoped_builtin_reference_can_be_called_through_a_value(
 
     source = (
         "scope Host\n"
-        "  builtin def render[T](value: T) -> text\n"
+        "  builtin def render[T](@arg-pos value: T) -> text\n"
         "end Host\n\n"
         "program def main() -> unit =\n"
         "  let show: int -> text = Host::render\n"

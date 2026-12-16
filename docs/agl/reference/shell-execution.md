@@ -43,8 +43,8 @@ exec[T]{Decodable[T]}(
 ) -> T
 ```
 
-`command` is positional-only and every option named-only ([Built-in
-functions](functions.md#built-in-functions)). `T` defaults to `ExecResult`.
+`command` is positional-only and every option named-only. `T` defaults to
+`ExecResult`.
 See [Named parameters](#named-parameters) for the parsing options.
 
 - **`env`** is the complete environment of the shell; it replaces rather than

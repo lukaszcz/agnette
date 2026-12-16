@@ -592,7 +592,9 @@ def test_program_signature_prepass_preserves_builtin_header_metadata(tmp_path: P
     )
 
     resolved = resolve_program(
-        _make_graph_from_files(tmp_path, {"entry": "builtin def print[T](value: T) -> unit\n()"})
+        _make_graph_from_files(
+            tmp_path, {"entry": "builtin def print[T](@arg-pos value: T) -> unit\n()"}
+        )
     )
     type_table = create_seeded_type_table()
     tables = _build_program_type_table(resolved, type_table=type_table)
@@ -625,7 +627,7 @@ def test_builtin_header_has_standalone_program_signature_parity(tmp_path: Path) 
     entry module's declaration a duplicate rather than exercising the parity
     this test is about.
     """
-    source = "builtin def print[T](value: T) -> unit\n()"
+    source = "builtin def print[T](@arg-pos value: T) -> unit\n()"
 
     standalone = resolve_and_check_inline_entry(source, default_stdlib=False)
     program = check_agl_program(tmp_path, {"entry": source}, default_stdlib=False)
@@ -4685,7 +4687,9 @@ def test_only_recognized_host_methods_are_admitted_before_lowering(tmp_path: Pat
         )
 
     with pytest.raises(AglTypeError, match="invalid signature"):
-        check_agl_program(tmp_path, {"entry": "builtin def print(value: text) -> text\n()"})
+        check_agl_program(
+            tmp_path, {"entry": "builtin def print(@arg-pos value: text) -> text\n()"}
+        )
 
 
 def test_builtin_def_result_type_argument_mismatch_is_rejected(tmp_path: Path) -> None:
@@ -4713,10 +4717,10 @@ def test_builtin_def_result_type_argument_mismatch_is_rejected(tmp_path: Path) -
 @pytest.mark.parametrize(
     "declaration",
     [
-        "builtin def parse[T](value: text) -> T",
-        "builtin def try-parse[T](value: text) -> Result[T, ValueParseError]",
-        "builtin def parse[T]{Eq[T]}(value: text) -> T",
-        "builtin def parse[T]{Decodable[T], Eq[T]}(value: text) -> T",
+        "builtin def parse[T](@arg-pos value: text) -> T",
+        "builtin def try-parse[T](@arg-pos value: text) -> Result[T, ValueParseError]",
+        "builtin def parse[T]{Eq[T]}(@arg-pos value: text) -> T",
+        "builtin def parse[T]{Decodable[T], Eq[T]}(@arg-pos value: text) -> T",
     ],
 )
 def test_builtin_def_constraint_block_must_match_the_canonical_signature(
@@ -4731,8 +4735,8 @@ def test_builtin_def_constraint_block_must_match_the_canonical_signature(
 @pytest.mark.parametrize(
     "declaration",
     [
-        "builtin def exec[T](command: text) -> T",
-        "builtin def exec[T]{Eq[T]}(command: text) -> T",
+        "builtin def exec[T](@arg-pos command: text) -> T",
+        "builtin def exec[T]{Eq[T]}(@arg-pos command: text) -> T",
     ],
 )
 def test_exec_builtin_def_constraint_block_must_match_the_canonical_signature(
@@ -4746,8 +4750,41 @@ def test_exec_builtin_def_constraint_block_must_match_the_canonical_signature(
 def test_builtin_def_with_the_canonical_constraint_block_is_accepted(tmp_path: Path) -> None:
     check_agl_program(
         tmp_path,
-        {"entry": ("scope s\n  builtin def parse[T]{Decodable[T]}(value: text) -> T\nend s\n\n()")},
+        {
+            "entry": (
+                "scope s\n  builtin def parse[T]{Decodable[T]}(@arg-pos value: text) -> T\nend s\n"
+                "\n()"
+            )
+        },
     )
+
+
+@pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        ("builtin def print[T](value: T) -> unit", "builtin def print[T](@arg-pos value: T)"),
+        (
+            "builtin def render[T](@arg-pos value: T, pretty: bool = true) -> text",
+            "@arg-named pretty: bool",
+        ),
+        ("builtin def parse[T]{Decodable[T]}(@arg-named value: text) -> T", "@arg-pos value"),
+    ],
+)
+def test_builtin_def_must_declare_the_zones_of_its_host_signature(
+    tmp_path: Path, declaration: str, expected: str
+) -> None:
+    """A special built-in's zones are part of its host signature, and the rejection spells it."""
+    with pytest.raises(AglTypeError, match="invalid signature") as caught:
+        check_agl_program(tmp_path, {"entry": f"scope s\n  {declaration}\nend s\n()"})
+    assert expected in str(caught.value)
+
+
+def test_builtin_method_must_declare_the_zones_of_its_host_signature(tmp_path: Path) -> None:
+    with pytest.raises(AglTypeError, match="invalid signature") as caught:
+        check_agl_program(
+            tmp_path, {"entry": "builtin def Agent::ask[T]{Decodable[T]}(self, prompt: text) -> T"}
+        )
+    assert "Agent::ask[T]{Decodable[T]}(self, @arg-pos prompt: text," in str(caught.value)
 
 
 def test_builtin_def_result_type_ordinary_exception_is_rejected(tmp_path: Path) -> None:
@@ -4786,7 +4823,7 @@ def test_builtin_def_result_type_scoped_builtin_exception_is_accepted(tmp_path: 
                 "    target-type: text\n"
                 "    raw: text\n"
                 "  builtin def try-parse[T]{Decodable[T]}"
-                "(value: text) -> Result[T, ValueParseError]\n"
+                "(@arg-pos value: text) -> Result[T, ValueParseError]\n"
                 "end s\n"
                 "\n"
                 's::try-parse::[bool]("true")'
@@ -5059,8 +5096,8 @@ def test_root_builtin_declared_in_two_modules_is_rejected(tmp_path: Path) -> Non
         check_agl_program(
             tmp_path,
             {
-                "lib": "builtin def print[T](value: T) -> unit\n",
-                "entry": "import lib\nbuiltin def print[T](value: T) -> unit\n()\n",
+                "lib": "builtin def print[T](@arg-pos value: T) -> unit\n",
+                "entry": "import lib\nbuiltin def print[T](@arg-pos value: T) -> unit\n()\n",
             },
             default_stdlib=False,
         )

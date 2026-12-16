@@ -260,6 +260,7 @@ from agnette.agl.syntax.types import (
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.arguments import bind_call_args, bind_constructor_args, bind_pattern_args
 from agnette.agl.typecheck.builder import _TypeBuilder, reject_builtin_type_name
+from agnette.agl.typecheck.builtin_contracts import expected_signature
 from agnette.agl.typecheck.builtins import (
     BuiltinCallChecker,
     PendingBuiltinObligation,
@@ -887,6 +888,16 @@ def _std_param(name: str, typ: Type, has_default: bool = False) -> ParamSpec:
     return ParamSpec(name=name, type=typ, kind=ParamZone.STANDARD, has_default=has_default)
 
 
+def _subject_param(name: str, typ: Type) -> ParamSpec:
+    """Create the required positional-only subject of a special built-in."""
+    return ParamSpec(name=name, type=typ, kind=ParamZone.POSITIONAL_ONLY, has_default=False)
+
+
+def _option_param(name: str, typ: Type) -> ParamSpec:
+    """Create a defaulted named-only option of a special built-in."""
+    return ParamSpec(name=name, type=typ, kind=ParamZone.NAMED_ONLY, has_default=True)
+
+
 def _self_param(receiver_type: RecordType | EnumType) -> ParamSpec:
     """Create the positional-only receiver for a builtin method."""
     return ParamSpec(
@@ -967,17 +978,13 @@ def _ask_signature(name: str) -> FunctionSignature:
     """Return the root signature of ``ask`` or, for any other *name*, ``ask-request``."""
     return FunctionSignature(
         params=(
-            _std_param("prompt", TextType()),
-            _std_param("agent", BUILTIN_PRELUDE_TYPES["Agent"], has_default=True),
-            _std_param("format", TextType(), has_default=True),
-            _std_param("strict-json", BoolType(), has_default=True),
-            _std_param("parse-error-retries", IntType(), has_default=True),
-            _std_param("sandbox", BUILTIN_PRELUDE_TYPES["AgentSandbox"], has_default=True),
-            *(
-                (_std_param("env", RecordType(name="Environ"), has_default=True),)
-                if name == "ask"
-                else ()
-            ),
+            _subject_param("prompt", TextType()),
+            _option_param("agent", BUILTIN_PRELUDE_TYPES["Agent"]),
+            _option_param("format", TextType()),
+            _option_param("strict-json", BoolType()),
+            _option_param("parse-error-retries", IntType()),
+            _option_param("sandbox", BUILTIN_PRELUDE_TYPES["AgentSandbox"]),
+            *((_option_param("env", RecordType(name="Environ")),) if name == "ask" else ()),
         ),
         result=TypeVarType("T") if name == "ask" else BUILTIN_PRELUDE_TYPES["AgentRequest"],
         type_params=("T",),
@@ -1036,32 +1043,36 @@ def _builtin_function_signature(
     match name:
         case "print":
             return FunctionSignature(
-                params=(_std_param("value", t),), result=UnitType(), type_params=("T",)
+                params=(_subject_param("value", t),), result=UnitType(), type_params=("T",)
             )
         case "render":
             return FunctionSignature(
                 params=(
-                    _std_param("value", t),
-                    _std_param("pretty", BoolType(), has_default=True),
-                    _std_param("quote-strings", BoolType(), has_default=True),
+                    _subject_param("value", t),
+                    _option_param("pretty", BoolType()),
+                    _option_param("quote-strings", BoolType()),
                 ),
                 result=TextType(),
                 type_params=("T",),
             )
         case "copy":
-            return FunctionSignature(params=(_std_param("value", t),), result=t, type_params=("T",))
+            return FunctionSignature(
+                params=(_subject_param("value", t),), result=t, type_params=("T",)
+            )
         case "shallow-copy":
-            return FunctionSignature(params=(_std_param("value", t),), result=t, type_params=("T",))
+            return FunctionSignature(
+                params=(_subject_param("value", t),), result=t, type_params=("T",)
+            )
         case "parse":
             return FunctionSignature(
-                params=(_std_param("value", TextType()),),
+                params=(_subject_param("value", TextType()),),
                 result=t,
                 type_params=("T",),
                 constraints=_DECODABLE_T,
             )
         case "try-parse":
             return FunctionSignature(
-                params=(_std_param("value", TextType()),),
+                params=(_subject_param("value", TextType()),),
                 result=EnumType(
                     name="Result", type_args=(t, BUILTIN_EXCEPTIONS["ValueParseError"])
                 ),
@@ -1069,7 +1080,9 @@ def _builtin_function_signature(
                 constraints=_DECODABLE_T,
             )
         case "resource":
-            return FunctionSignature(params=(_std_param("path", TextType()),), result=TextType())
+            return FunctionSignature(
+                params=(_subject_param("path", TextType()),), result=TextType()
+            )
         case "resource-dir":
             return FunctionSignature(params=(), result=TextType())
         case "ask" | "ask-request":
@@ -1077,18 +1090,16 @@ def _builtin_function_signature(
         case "exec":
             return FunctionSignature(
                 params=(
-                    _std_param("command", TextType()),
-                    _std_param("env", RecordType(name="Environ"), has_default=True),
-                    _std_param("cwd", OPTION_TEXT_TYPE, has_default=True),
-                    _std_param("timeout", OPTION_TEXT_TYPE, has_default=True),
-                    _std_param(
-                        "sandbox",
-                        standard_option_type(BUILTIN_PRELUDE_TYPES["Sandbox"]),
-                        has_default=True,
+                    _subject_param("command", TextType()),
+                    _option_param("env", RecordType(name="Environ")),
+                    _option_param("cwd", OPTION_TEXT_TYPE),
+                    _option_param("timeout", OPTION_TEXT_TYPE),
+                    _option_param(
+                        "sandbox", standard_option_type(BUILTIN_PRELUDE_TYPES["Sandbox"])
                     ),
-                    _std_param("format", TextType(), has_default=True),
-                    _std_param("strict-json", BoolType(), has_default=True),
-                    _std_param("parse-error-retries", IntType(), has_default=True),
+                    _option_param("format", TextType()),
+                    _option_param("strict-json", BoolType()),
+                    _option_param("parse-error-retries", IntType()),
                 ),
                 result=t,
                 type_params=("T",),
@@ -1141,7 +1152,7 @@ def _builtin_function_signature_alternates(
             expected,
             replace(expected, params=tuple(p for p in expected.params if p.name != "env")),
             FunctionSignature(
-                params=(_std_param("prompt", TextType()),),
+                params=(_subject_param("prompt", TextType()),),
                 result=TypeVarType("T"),
                 type_params=("T",),
                 constraints=_DECODABLE_T,
@@ -1151,7 +1162,7 @@ def _builtin_function_signature_alternates(
         return (
             expected,
             FunctionSignature(
-                params=(_std_param("command", TextType()),),
+                params=(_subject_param("command", TextType()),),
                 result=TypeVarType("T"),
                 type_params=("T",),
                 constraints=_DECODABLE_T,
@@ -1161,7 +1172,7 @@ def _builtin_function_signature_alternates(
         return (
             expected,
             FunctionSignature(
-                params=(_std_param("value", TypeVarType("T")),),
+                params=(_subject_param("value", TypeVarType("T")),),
                 result=TextType(),
                 type_params=("T",),
             ),
@@ -1677,8 +1688,15 @@ class _Checker:
                 _signature_matches(rerooted_sig, expected_sig, self._env.type_table)
                 for expected_sig in expected_sigs
             ):
+                owner = own_path[-1:] if is_method or static_kind is not None else ()
+                spelled = "::".join((*owner, node.name))
+                expected = (
+                    f"; expected {expected_signature(spelled, expected_sigs[0])}"
+                    if expected_sigs
+                    else ""
+                )
                 raise AglTypeError(
-                    f"Builtin function '{node.name}' has an invalid signature.",
+                    f"Builtin function '{node.name}' has an invalid signature{expected}.",
                     span=node.span,
                 )
         if not node.is_synthetic:

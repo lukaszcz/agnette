@@ -11,7 +11,7 @@ import std/random::{below, choice}
 import std/text
 
 scope Host
-  builtin def print[T](value: T) -> unit
+  builtin def print[T](@arg-pos value: T) -> unit
 end Host
 
 def touch(surface: text) -> text =

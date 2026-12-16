@@ -151,8 +151,7 @@ that parameter in its zone; in front of the declaration it sets the zone of
 every parameter that does not name one itself. Without one, the zone depends
 on the declaration:
 
-- parameters of a `def`, `extern def`, or `builtin def` are standard (the
-  [special built-ins](#built-in-functions) excepted);
+- parameters of a `def`, `extern def`, or `builtin def` are standard;
 - a method receiver [`self`](#the-receiver-parameter-self) is positional-only;
 - parameters of a `program def` are named-only (its CLI projection is
   described in [Host environment](host-environment.md#program-arguments)).
@@ -224,7 +223,8 @@ write a `let`/`var` binding declared later, in a module with a static root
 - it has no body, and its return type annotation is required;
 - `builtin` is a declaration modifier: it may precede `def` on the same line
   or on the line directly above it;
-- the declared name and signature must match a recognized built-in exactly.
+- the declared name and signature, parameter zones included, must match a
+  recognized built-in exactly.
 
 The standard library makes these declarations; programs call them through the
 default standard-library import.
@@ -278,14 +278,6 @@ host method:
 
 Host methods follow the ordinary [selection](#method-selection),
 bound-method, and specialization rules.
-
-**Argument binding.** The special built-ins `print`, `render`, `copy`,
-`shallow-copy`, `parse`, `try-parse`, `resource`, `ask`, `ask-request`, and
-`exec`, and the `Agent::ask`, `Agent::ask-request`, and `Session::ask`
-methods, take their subject positionally only and every option by name only:
-`print(value = 1)`, `exec(command = "ls")`, and `ask("Hi", AgentClaude())`
-are static errors. `Session::open` and the other `Session` operations bind
-arguments like an ordinary `def`.
 
 **Decodable targets.** The generic target `T` of `parse`, `try-parse`, `ask`,
 `ask-request`, `exec`, `Agent::ask`, `Agent::ask-request`, and `Session::ask`
@@ -1075,7 +1067,7 @@ program def main() -> unit =
 marker only in a parenthesized call:
 
 - A standalone `?`, `f(? + 1)`, and the sugar `f ?` do not parse.
-- Free special built-in calls such as `print(?)` and `ask(?)` reject
+- Free built-in calls such as `print(?)` and `ask(?)` reject
   placeholders — reference the built-in directly for its defaulted function
   value instead — while a receiver method first produces a bound value, so
   `reviewer.ask::[text](?)` works.

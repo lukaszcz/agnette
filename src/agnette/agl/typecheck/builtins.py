@@ -8,7 +8,7 @@ delegates the built-in dispatch branches to the public entry points.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, cast
@@ -48,12 +48,7 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.resources import ResourceError, resource_path
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.typecheck.arguments import (
-    bind_call_args,
-    missing_argument,
-    too_many_positional,
-    unknown_argument,
-)
+from agnette.agl.typecheck.arguments import bind_call_args
 from agnette.agl.typecheck.env import (
     AglTypeError,
     FunctionSignature,
@@ -261,37 +256,33 @@ class BuiltinCallChecker:
     # --- print ---
 
     def check_print(self, node: CompleteCall) -> Type:
-        arg = self._single_positional_argument(node, "print")
-        self._check_arg_with_optional_explicit_target(node, arg, "print")
+        value, _options = self._bind_declared(node, "print", self._declared_signature(node))
+        self._check_arg_with_optional_explicit_target(node, value, "print")
         return UnitType()
 
     # --- render ---
 
     def check_render(self, node: CompleteCall) -> Type:
-        if len(node.args) != 1:
-            raise AglTypeError(
-                "'render' requires exactly one positional argument.",
-                span=node.span,
-            )
-        for named in self._declared_named_arguments(
-            node, "render", self._declared_signature(node)
-        ).values():
+        value, options = self._bind_declared(node, "render", self._declared_signature(node))
+        for named in options.values():
             option_type = self._ctx._check_expr(named.value, expected=BoolType())
             self._ctx._assert_assignable_from(
                 option_type, BoolType(), named.value.span, named.value
             )
-        self._check_arg_with_optional_explicit_target(node, node.args[0], "render")
+        self._check_arg_with_optional_explicit_target(node, value, "render")
         return TextType()
 
     # --- copy / shallow_copy ---
 
     def check_copy(self, node: CompleteCall) -> Type:
-        arg = self._single_positional_argument(node, "copy")
-        return self._check_arg_with_optional_explicit_target(node, arg, "copy")
+        return self._check_copy_like(node, "copy")
 
     def check_shallow_copy(self, node: CompleteCall) -> Type:
-        arg = self._single_positional_argument(node, "shallow-copy")
-        return self._check_arg_with_optional_explicit_target(node, arg, "shallow-copy")
+        return self._check_copy_like(node, "shallow-copy")
+
+    def _check_copy_like(self, node: CompleteCall, name: str) -> Type:
+        value, _options = self._bind_declared(node, name, self._declared_signature(node))
+        return self._check_arg_with_optional_explicit_target(node, value, name)
 
     def _check_arg_with_optional_explicit_target(
         self, node: CompleteCall, arg_expr: Expr, name: str
@@ -321,39 +312,31 @@ class BuiltinCallChecker:
         return self._ctx._env.function_signature_of(ref.decl_node_id)
 
     @staticmethod
-    def _declared_named_arguments(
-        node: CompleteCall, callee: str, signature: FunctionSignature
-    ) -> dict[str, NamedArg[Expr]]:
-        """Return *node*'s named arguments by name; each must be an option *signature* declares.
+    def _bind_declared(
+        node: CompleteCall, callee: str, signature: FunctionSignature, *, method: bool = False
+    ) -> tuple[Expr, dict[str, NamedArg[Expr]]]:
+        """Bind *node*'s arguments by the zones *signature* declares, like any ``def`` call.
 
-        Its options are its defaulted parameters; a built-in takes the others positionally.
+        Returns the subject, the first parameter after a *method*'s receiver (which the call
+        supplies apart), and each supplied option by name, a bare-name shorthand as a
+        ``NamedArg`` of itself.
         """
-        options = {param.name: param.has_default for param in signature.params}
-        named = {argument.name: argument for argument in node.named_args}
-        for name, argument in named.items():
-            if name not in options:
-                raise unknown_argument(name, f"call to '{callee}'", argument.span)
-            if not options[name]:
-                raise AglTypeError(
-                    f"Parameter '{name}' must be passed positionally in call to '{callee}'.",
-                    span=argument.span,
-                )
-        return named
-
-    @staticmethod
-    def _single_operand(node: CompleteCall, callee: str, signature: FunctionSignature) -> Expr:
-        """Return the sole positional argument of *node*, which *callee* requires.
-
-        It binds *signature*'s last parameter without a default.
-        """
-        if not node.args:
-            operand = next(param for param in reversed(signature.params) if not param.has_default)
-            raise missing_argument(operand.name, f"call to '{callee}'", node.span)
-        if len(node.args) > 1:
-            raise too_many_positional(
-                f"call to '{callee}'", node.args[1].span, expected=1, got=len(node.args)
-            )
-        return node.args[0]
+        params = signature.params[1:] if method else signature.params
+        subject, *options = bind_call_args(
+            params,
+            node.args,
+            node.named_args,
+            call_span=node.span,
+            context_desc=f"call to '{callee}'",
+        )
+        written = {argument.name: argument for argument in node.named_args}
+        named = {
+            param.name: written.get(param.name)
+            or NamedArg(param.name, argument, span=argument.span, node_id=argument.node_id)
+            for param, argument in zip(params[1:], options, strict=True)
+            if argument is not None
+        }
+        return cast(Expr, subject), named
 
     def _register_declared_bound(
         self,
@@ -447,8 +430,11 @@ class BuiltinCallChecker:
         signature: FunctionSignature,
     ) -> Type:
         """Type-check ``Session.ask``: its declaration omits the receiver-owned options."""
-        self._reject_session_fixed_args(node, "'Session::ask'", "a session")
-        return self._check_ask_call(node, expected=expected, signature=signature)
+        self._reject_session_fixed_args(
+            node, (argument.name for argument in node.named_args), "'Session::ask'", "a session"
+        )
+        prompt, named = self._bind_declared(node, "ask", signature, method=True)
+        return self._check_ask_call(node, prompt, named, expected=expected, signature=signature)
 
     def check_session_chat(
         self,
@@ -591,6 +577,7 @@ class BuiltinCallChecker:
     # --- resources ---
 
     def check_resource(self, node: CompleteCall) -> Type:
+        self._bind_declared(node, "resource", self._declared_signature(node))
         try:
             resource_path(node, is_directory=False)
         except ResourceError as exc:
@@ -676,7 +663,7 @@ class BuiltinCallChecker:
         """
         if target_type is None:
             raise AglTypeError(missing_hint, span=node.span)
-        arg = self._single_positional_argument(node, name)
+        arg, _options = self._bind_declared(node, name, self._declared_signature(node))
         arg_type = self._ctx._check_expr(arg, expected=TextType())
         self._ctx._assert_assignable_from(arg_type, TextType(), arg.span, arg)
         kind = parse_classification(target_type, self._ctx._env.type_table)
@@ -712,15 +699,6 @@ class BuiltinCallChecker:
         index = declared_result.type_args.index(TypeVarType(type_param))
         return expected.type_args[index]
 
-    @staticmethod
-    def _single_positional_argument(node: CompleteCall, name: str) -> Expr:
-        """Require and return *node*'s sole positional argument."""
-        if len(node.args) != 1 or node.named_args:
-            raise AglTypeError(
-                f"'{name}' requires exactly one positional argument.", span=node.span
-            )
-        return node.args[0]
-
     # --- ask ---
 
     def check_ask(
@@ -742,22 +720,31 @@ class BuiltinCallChecker:
         an explicit ``sandbox``/``env`` here would be silently ineffective, so
         each is rejected the same way ``Session.ask`` rejects them.
         """
-        if receiver_type is None and not any(
-            argument.name == "agent" for argument in node.named_args
-        ):
+        signature = signature or self._declared_signature(node)
+        prompt, named = self._bind_declared(
+            node, "ask", signature, method=receiver_type is not None
+        )
+        if receiver_type is None and "agent" not in named:
             self._reject_session_fixed_args(
-                node, "'ask' without 'agent'", "the default session it dispatches through"
+                node, named, "'ask' without 'agent'", "the default session it dispatches through"
             )
         return self._check_ask_call(
-            node, expected=expected, receiver_type=receiver_type, signature=signature
+            node,
+            prompt,
+            named,
+            expected=expected,
+            receiver_type=receiver_type,
+            signature=signature,
         )
 
-    def _reject_session_fixed_args(self, node: CompleteCall, form: str, session: str) -> None:
+    def _reject_session_fixed_args(
+        self, node: CompleteCall, options: Iterable[str], form: str, session: str
+    ) -> None:
         """Reject an option of *node*, a call of *form*, that *session* fixed at open."""
-        for argument in node.named_args:
-            if argument.name in self._SESSION_FIXED_ASK_ARGS:
+        for option in options:
+            if option in self._SESSION_FIXED_ASK_ARGS:
                 raise AglTypeError(
-                    f"{form} does not accept '{argument.name}': {session} fixes its sandbox "
+                    f"{form} does not accept '{option}': {session} fixes its sandbox "
                     "mode and environment when it opens.",
                     span=node.span,
                 )
@@ -765,10 +752,12 @@ class BuiltinCallChecker:
     def _check_ask_call(
         self,
         node: CompleteCall,
+        prompt: Expr,
+        named: dict[str, NamedArg[Expr]],
         *,
         expected: Type | None,
+        signature: FunctionSignature,
         receiver_type: Type | None = None,
-        signature: FunctionSignature | None = None,
     ) -> Type:
         """Resolve the target of an ``ask`` of any form and register its obligation."""
         # Target type: explicit type argument overrides context.
@@ -780,15 +769,15 @@ class BuiltinCallChecker:
                 expected, self.default_target(BuiltinKind.ASK), node.span, "ask"
             )
         )
-        signature = signature or self._declared_signature(node)
         self._register_declared_bound(node, "ask", target_type, signature)
         self._register_ask_like_obligation(
             node,
+            prompt,
+            named,
             target_type=target_type,
             result_type=target_type,
             kind=BuiltinObligationKind.ASK,
             receiver_type=receiver_type,
-            signature=signature,
         )
         return target_type
 
@@ -826,15 +815,19 @@ class BuiltinCallChecker:
         target_type: Type = explicit if explicit is not None else TextType()
         signature = signature or self._declared_signature(node)
         self._register_declared_bound(node, "ask-request", target_type, signature)
+        prompt, named = self._bind_declared(
+            node, "ask-request", signature, method=receiver_type is not None
+        )
         # The contract resolved above is threaded through so the coherence walk
         # does not run a second time for this call site.
         self._register_ask_like_obligation(
             node,
+            prompt,
+            named,
             target_type=target_type,
             result_type=agent_request_type,
             kind=BuiltinObligationKind.ASK_REQUEST,
             receiver_type=receiver_type,
-            signature=signature,
             agent_request_type=agent_request_type,
         )
         return agent_request_type
@@ -842,19 +835,21 @@ class BuiltinCallChecker:
     def _register_ask_like_obligation(
         self,
         node: CompleteCall,
+        prompt: Expr,
+        named: dict[str, NamedArg[Expr]],
         *,
         target_type: Type,
         result_type: Type,
         kind: BuiltinObligationKind,
         receiver_type: Type | None,
-        signature: FunctionSignature,
         agent_request_type: RecordType | None = None,
     ) -> None:
-        """Check target-independent syntax, then queue contract materialization."""
-        named = self._validate_ask_like_arguments(
+        """Check the bound arguments, then queue contract materialization."""
+        self._validate_ask_like_arguments(
             node,
             kind.value,
-            signature,
+            prompt,
+            named,
             receiver_type=receiver_type,
             agent_request_type=agent_request_type,
         )
@@ -876,15 +871,13 @@ class BuiltinCallChecker:
         self,
         node: CompleteCall,
         callee: str,
-        signature: FunctionSignature,
+        prompt: Expr,
+        named: dict[str, NamedArg[Expr]],
         *,
         receiver_type: Type | None = None,
         agent_request_type: RecordType | None = None,
-    ) -> dict[str, NamedArg[Expr]]:
-        """Check syntax and value arguments that do not need the target type.
-
-        *signature* is the resolved declaration, whose defaulted parameters are the
-        named options.
+    ) -> None:
+        """Check the *prompt* and *named* option values, which do not need the target type.
 
         Every ``ask``/``ask-request`` call resolves the ``AgentRequest``
         contract unconditionally, whether or not ``agent`` is itself supplied:
@@ -906,8 +899,6 @@ class BuiltinCallChecker:
         named argument, and *receiver_type* for a receiver call
         (``x.ask(...)``), whose receiver IS the agent.
         """
-        named = self._declared_named_arguments(node, callee, signature)
-        prompt = self._single_operand(node, callee, signature)
         prompt_type = self._ctx._check_expr(prompt, expected=TextType())
         self._ctx._assert_assignable_from(prompt_type, TextType(), prompt.span, prompt)
         if agent_request_type is None:
@@ -942,7 +933,6 @@ class BuiltinCallChecker:
             env_type_actual = self._ctx._check_expr(env_na.value, expected=env_type)
             self._ctx._assert_assignable_from(env_type_actual, env_type, env_na.span, env_na.value)
         self._check_parse_option_values(named)
-        return named
 
     def finalize(self, obligation: PendingBuiltinObligation) -> None:
         """Materialize one fully zonked built-in obligation at region close."""
@@ -1003,8 +993,7 @@ class BuiltinCallChecker:
             )
         )
         self._register_declared_bound(node, "exec", target_type, signature)
-        named = self._declared_named_arguments(node, "exec", signature)
-        command = self._single_operand(node, "exec", signature)
+        command, named = self._bind_declared(node, "exec", signature)
         cmd_type = self._ctx._check_expr(command, expected=TextType())
         self._ctx._assert_assignable_from(cmd_type, TextType(), command.span, command)
         self._check_exec_spawn_options(named)

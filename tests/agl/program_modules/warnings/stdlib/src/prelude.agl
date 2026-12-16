@@ -1,4 +1,4 @@
-builtin def print[T](value: T) -> unit
+builtin def print[T](@arg-pos value: T) -> unit
 
 def answer() -> int =
   # This comment carries a TAB:	the warning belongs to the standard library.

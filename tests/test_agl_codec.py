@@ -149,12 +149,12 @@ def _ask_builtin_items() -> tuple[Item, ...]:
         "\n"
         "builtin trait Decodable[A]\n"
         "builtin def ask[T]{Decodable[T]}(\n"
-        "  prompt: text,\n"
-        '  agent: Agent = AgentCommand(command = "x"),\n'
-        '  format: text = "",\n'
-        "  strict-json: bool = false,\n"
-        "  parse-error-retries: int = 0,\n"
-        "  sandbox: AgentSandbox = Disabled,\n"
+        "  @arg-pos prompt: text,\n"
+        '  @arg-named agent: Agent = AgentCommand(command = "x"),\n'
+        '  @arg-named format: text = "",\n'
+        "  @arg-named strict-json: bool = false,\n"
+        "  @arg-named parse-error-retries: int = 0,\n"
+        "  @arg-named sandbox: AgentSandbox = Disabled,\n"
         ") -> T\n",
         start_id=500_000,
     )

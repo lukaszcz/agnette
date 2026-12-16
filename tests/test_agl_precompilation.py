@@ -73,7 +73,8 @@ def _check(root: Path, source: str) -> subprocess.CompletedProcess[str]:
 
 def test_compiled_library_is_reused_by_different_programs(tmp_path: Path) -> None:
     (tmp_path / "helper.agl").write_text(
-        "builtin def print[T](value: T) -> unit\ndef double(value: int) -> int = value * 2\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
+        "def double(value: int) -> int = value * 2\n"
     )
     first = _run(tmp_path, "import helper::*\nprint(double(21))")
     assert first.returncode == 0, first.stderr
@@ -90,7 +91,8 @@ def test_dependency_interface_edits_recompile_importers(tmp_path: Path) -> None:
     dependency = tmp_path / "dependency.agl"
     dependency.write_text("def value() = 21\n")
     (tmp_path / "helper.agl").write_text(
-        "import dependency::*\nbuiltin def print[T](value: T) -> unit\ndef answer() = value()\n"
+        "import dependency::*\nbuiltin def print[T](@arg-pos value: T) -> unit\n"
+        "def answer() = value()\n"
     )
     source = "import helper::*\nprint(answer())"
     first = _run(tmp_path, source)
@@ -115,7 +117,7 @@ def test_rehydrated_library_checks_across_fresh_processes(tmp_path: Path) -> Non
         'def helper(task: text) -> text = AgentCommand("impl").ask(task)\n'
     )
     checked_source = (
-        "import library::*\nbuiltin def print[T](value: T) -> unit\n"
+        "import library::*\nbuiltin def print[T](@arg-pos value: T) -> unit\n"
         'program def main() -> unit = print(helper("do it"))'
     )
     first_check = _check(tmp_path, checked_source)
@@ -134,7 +136,9 @@ def test_rehydrated_library_checks_across_fresh_processes(tmp_path: Path) -> Non
         path: path.stat().st_mtime_ns for path in (tmp_path / "cache").rglob("*.checked")
     } == checked_entries
 
-    program = "import library::*\nbuiltin def print[T](value: T) -> unit\nprint(double(21))"
+    program = (
+        "import library::*\nbuiltin def print[T](@arg-pos value: T) -> unit\nprint(double(21))"
+    )
     executed = _run(tmp_path, program)
     assert executed.returncode == 0, executed.stderr
     assert executed.stdout == "42\n"
@@ -179,13 +183,15 @@ def test_a_shared_cyclic_dependency_reattaches_to_fresh_resolved_modules_under_a
         "import left::*\ndef right_value() -> int = via_left() + 2\n"
     )
     first = compile_again(
-        "import left::*\nbuiltin def print[T](value: T) -> unit\nprint(via_right() + via_left())"
+        "import left::*\nbuiltin def print[T](@arg-pos value: T) -> unit\n"
+        "print(via_right() + via_left())"
     )
     assert first.ok, first.diagnostics
     assert capsys.readouterr().out == "4\n"
 
     second = compile_again(
-        "import right::*\nbuiltin def print[T](value: T) -> unit\nprint(right_value() * 10)"
+        "import right::*\nbuiltin def print[T](@arg-pos value: T) -> unit\n"
+        "print(right_value() * 10)"
     )
     assert second.ok, second.diagnostics
     assert capsys.readouterr().out == "30\n"
@@ -215,7 +221,9 @@ def test_precompiled_type_interfaces_and_bodies_agree(
     expression: str,
     expected: str,
 ) -> None:
-    (tmp_path / "library.agl").write_text("builtin def print[T](value: T) -> unit\n" + declarations)
+    (tmp_path / "library.agl").write_text(
+        "builtin def print[T](@arg-pos value: T) -> unit\n" + declarations
+    )
     for _ in range(2):
         result = compile_again(f"import library::*\nprint({expression})")
         assert result.ok, result.diagnostics
@@ -237,7 +245,7 @@ def test_invalid_dependency_edits_are_rejected_and_repairable(
     path.write_text("def value() -> int = 21\n")
     (tmp_path / "library.agl").write_text(
         "import dependency::*\n"
-        "builtin def print[T](value: T) -> unit\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
         "def answer() -> int = value()\n"
     )
     source = "import library::*\nprint(answer())"
@@ -262,7 +270,7 @@ def test_damaged_compiled_artifacts_rebuild_safely(
     payload: bytes,
 ) -> None:
     (tmp_path / "library.agl").write_text(
-        "builtin def print[T](value: T) -> unit\ndef answer() -> int = 21\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\ndef answer() -> int = 21\n"
     )
     source = "import library::*\nprint(answer())"
     assert compile_again(source).ok
@@ -283,7 +291,8 @@ def test_cached_ir_revalidates_resources(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "library.agl").write_text(
-        "builtin def print[T](value: T) -> unit\nbuiltin def resource(path: text) -> text\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
+        "builtin def resource(@arg-pos path: text) -> text\n"
         'def asset() -> text = resource("asset.txt")\n'
     )
     asset = tmp_path / "asset.txt"
@@ -304,7 +313,7 @@ def test_precompiled_module_initializers_run_for_each_execution(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "library.agl").write_text(
-        "builtin def print[T](value: T) -> unit\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
         "var count: int = 0\n"
         "def tick() -> int =\n  count := count + 1\n  count\n"
     )
@@ -320,7 +329,7 @@ def test_precompiled_externs_use_current_companion_code(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "library.agl").write_text(
-        "builtin def print[T](value: T) -> unit\nextern def current() -> int\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\nextern def current() -> int\n"
     )
     companion = tmp_path / "library.py"
     for value in (21, 42):
@@ -363,7 +372,7 @@ def test_precompiled_extern_target_contracts_round_trip(
 ) -> None:
     """A reloaded library still delivers its type-directed extern calls' ``TypeContract``s."""
     (tmp_path / "library.agl").write_text(
-        "builtin def print[T](value: T) -> unit\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
         "builtin trait Decodable[A]\n"
         "extern def query[T]{Decodable[T]}(question: text, context: text) -> T\n"
         "record Pair\n"
@@ -410,7 +419,7 @@ def test_precompiled_extern_contracts_deliver_the_same_type_trees(
         "  | Technical\n"
         "enum Tree\n  | Leaf(team: Team)\n  | Node(children: array[Tree])\n"
         'record Ticket\n  @doc("Who owns it.") team: Team\n  title: text\n'
-        "builtin def print[T](value: T) -> unit\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
         "builtin trait Decodable[A]\n"
         "extern def query[T]{Decodable[T]}(question: text) -> T\n"
         'def tree() -> Tree = query("q")\n'
@@ -455,7 +464,8 @@ def test_cached_ir_tracks_resource_symlink_targets(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "library.agl").write_text(
-        "builtin def print[T](value: T) -> unit\nbuiltin def resource(path: text) -> text\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\n"
+        "builtin def resource(@arg-pos path: text) -> text\n"
         'def asset() -> text = resource("asset.txt")\n'
     )
     asset = tmp_path / "asset.txt"
@@ -478,7 +488,7 @@ def test_cache_eviction_does_not_invalidate_an_inflight_compilation(
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     (tmp_path / "library.agl").write_text(
-        "builtin def print[T](value: T) -> unit\ndef answer() -> int = 42\n"
+        "builtin def print[T](@arg-pos value: T) -> unit\ndef answer() -> int = 42\n"
     )
     driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     source = "import library::*\nprogram def main() -> unit = print(answer())"
@@ -505,7 +515,7 @@ def test_missing_home_directory_does_not_prevent_compilation(
         raise OSError("home directory is unavailable")
 
     monkeypatch.setattr(Path, "home", unavailable)
-    (tmp_path / "library.agl").write_text("builtin def print[T](value: T) -> unit\n")
+    (tmp_path / "library.agl").write_text("builtin def print[T](@arg-pos value: T) -> unit\n")
     result = compile_again("import library::*\nprint(42)")
     assert result.ok, result.diagnostics
     assert capsys.readouterr().out == "42\n"
@@ -519,7 +529,7 @@ def test_compiled_artifacts_cannot_execute_cached_callables(
 ) -> None:
     import shlex
 
-    (tmp_path / "library.agl").write_text("builtin def print[T](value: T) -> unit\n")
+    (tmp_path / "library.agl").write_text("builtin def print[T](@arg-pos value: T) -> unit\n")
     source = "import library::*\nprint(42)"
     assert compile_again(source).ok
     assert capsys.readouterr().out == "42\n"
@@ -546,7 +556,7 @@ def test_compiled_artifacts_with_invalid_source_references_are_rebuilt(
 ) -> None:
     import io
 
-    (tmp_path / "library.agl").write_text("builtin def print[T](value: T) -> unit\n")
+    (tmp_path / "library.agl").write_text("builtin def print[T](@arg-pos value: T) -> unit\n")
     source = "import library::*\nprint(42)"
     assert compile_again(source).ok
     assert capsys.readouterr().out == "42\n"
