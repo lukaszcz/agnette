@@ -232,6 +232,11 @@ def static_root_message(
     )
 
 
+def sentence(fragment: str) -> str:
+    """Return a message *fragment* as a diagnostic sentence: capitalized, with a period."""
+    return f"{fragment[:1].upper()}{fragment[1:]}."
+
+
 def dollar_spacing_hint(name: str) -> str | None:
     """Return a spacing hint for *name* if it looks like a mistyped verbatim literal.
 
@@ -257,7 +262,7 @@ def piping_hint() -> str:
     (``f x y``) or a `$` literal (``f x $ y``). The hint suggests piping the
     literal in instead, e.g. ``print <| exec $ date``.
     """
-    return " Juxtaposition never chains; pipe the `$` literal instead, e.g. `print <| exec $ date`."
+    return " Juxtaposition never chains; pipe the '$' literal instead, e.g. 'print <| exec $ date'."
 
 
 class AglError(Exception):

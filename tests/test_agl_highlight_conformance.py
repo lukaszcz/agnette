@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import pytest
 
+from agnette.agl.diagnostics import sentence
 from agnette.agl.highlight.agl_grammar import AGL_GRAMMAR
 from agnette.agl.highlight.categories import Category, Span
 from agnette.agl.highlight.grammar_eval import evaluate
@@ -387,7 +388,7 @@ def _native_owner_evidence(text: str, tail: int, delimiter: str) -> dict[int, Ca
             try:
                 decode_escape(probe, position)
             except ValueSyntaxError as invalid:
-                if str(error) == invalid.message:
+                if str(error) == sentence(invalid.message):
                     end = probe.find("\n", position)
                     end = end if end >= 0 else len(probe)
                     colors[position:end] = [Category.ERROR] * (end - position)
@@ -486,7 +487,7 @@ def _allowed_differences(
             try:
                 decode_escape(text, position)
             except ValueSyntaxError as invalid:
-                if str(error) == invalid.message:
+                if str(error) == sentence(invalid.message):
                     invalid_escapes.add(position)
     online: list[Category] | None = None
     significant = [

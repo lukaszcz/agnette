@@ -55,9 +55,8 @@ class ModuleRouteError(LexError):
 
     def __init__(self, route: str, *, divides: bool, span: SourceSpan) -> None:
         advice = f"'{route}' is a module route: import the module and reach its names with '::'"
-        super().__init__(
-            f"{advice}, or write ' / ' with spaces to divide" if divides else advice, span=span
-        )
+        division = ", or write ' / ' with spaces to divide" if divides else ""
+        super().__init__(f"{advice}{division}.", span=span)
         self.route = route
         self.divides = divides
 

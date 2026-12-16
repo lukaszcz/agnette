@@ -148,7 +148,7 @@ def group_infix(
             if _grouped_comparison(left, comparisons) or _grouped_comparison(right, comparisons):
                 raise AglSyntaxError(
                     "Comparisons are non-associative; parenthesize explicitly, "
-                    "e.g. `(x == y) == z`.",
+                    "e.g. '(x == y) == z'.",
                     span=operator.span,
                 )
             comparisons.add(operator.node_id)
