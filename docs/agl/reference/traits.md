@@ -181,8 +181,8 @@ A member, a [derived method](#derived-methods) and a member defined in an
 or method of that shape ([function names](lexical-structure.md#identifiers)), so
 a name is valid for one exactly when it is valid for the other:
 
-- A member that does not lead with `self` cannot be named after a built-in type,
-  as a function cannot; a self-member may, as a method may.
+- A member may be named after a built-in type, as any function beneath a scope
+  may; its bare name is then [not injected](#calling-a-member).
 - An operator name is legal. It is reached as `Trait::+++`, bare where the member
   is [injected](#calling-a-member), and as an infix operator when the declaring
   module gives it a fixity. An operator-named member or derived method cannot be

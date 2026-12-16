@@ -122,11 +122,16 @@ from agnette.agl.zones import ParamZone
 # ---------------------------------------------------------------------------
 
 
-def reject_builtin_type_name(node: FuncDef, what: str, *, is_method: bool) -> None:
-    """Reject *node*, a *what*, named after a built-in type unless it is a method."""
-    if not is_method and node.name in RESERVED_BUILTIN_TYPE_NAMES:
+def reject_builtin_type_name(node: FuncDef) -> None:
+    """Reject function *node* declared at the module root under a built-in type name.
+
+    As for a type (``_TypeBuilder._reject_reserved_name``), only the root is
+    reserved: beneath a scope the function is reached by its path, and a bare
+    use inside that scope is ordinary lexical shadowing.
+    """
+    if not node.scope_path and node.name in RESERVED_BUILTIN_TYPE_NAMES:
         raise AglTypeError(
-            f"'{node.name}' is a built-in type name and cannot be used as a {what} name.",
+            f"'{node.name}' is a built-in type name and cannot be used as a function name.",
             span=node.span,
         )
 

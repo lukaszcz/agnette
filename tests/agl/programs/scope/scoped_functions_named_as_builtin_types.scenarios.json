@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "scoped_functions_take_type_names",
+     "expect": {"stdout": "[3, 3] abort 3 2\n2\n4\n1\nbuilt-in\n"}}
+  ]
+}

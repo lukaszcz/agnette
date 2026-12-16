@@ -27,7 +27,6 @@ from agnette.agl.semantics.types import (
 )
 from agnette.agl.syntax.nodes import FuncDef, scope_names, static_trait_items
 from agnette.agl.syntax.nodes import TraitDef as TraitDeclaration
-from agnette.agl.typecheck.builder import reject_builtin_type_name
 from agnette.agl.typecheck.env import (
     AglTypeError,
     ConstructorSignature,
@@ -74,8 +73,6 @@ def register_trait_members(
     """Resolve *trait*'s member signatures into *records* and its registered members.
 
     A ``builtin trait`` declaration registers nothing: its seeded def has no members.
-    A member that does not lead with `self` cannot be named after a built-in type, as for
-    a function; a method may be.
     """
     if builtin_trait_of(trait) is not None:
         return
@@ -83,7 +80,6 @@ def register_trait_members(
     assert shell is not None
     members: list[TraitMember] = []
     for node in trait.members:
-        reject_builtin_type_name(node, "trait member", is_method=node.leads_with_self)
         signature, member = resolve_trait_member_header(env, shell, node, attributes=attributes)
         records[node.node_id] = declared_signature_record(
             mid, node, signature, trait.member_scope_path

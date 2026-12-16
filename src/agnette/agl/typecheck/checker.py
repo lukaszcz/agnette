@@ -1510,7 +1510,7 @@ class _Checker:
         static_kind = _builtin_static_kind(
             self._resolved, self._env.type_table, self._module_id, node
         )
-        reject_builtin_type_name(node, "function", is_method=is_method)
+        reject_builtin_type_name(node)
         if not is_method and node.is_builtin and node.name not in _BUILTIN_FUNC_NAMES:
             if static_kind is None and builtin_call_kind(node.name) is None:
                 raise AglTypeError(

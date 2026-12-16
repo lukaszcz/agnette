@@ -3496,6 +3496,19 @@ def test_graph_func_def_builtin_type_name_error(tmp_path: Path) -> None:
         check_agl_program(tmp_path, modules)
 
 
+def test_graph_scoped_func_def_builtin_type_name_is_callable(tmp_path: Path) -> None:
+    """A library function beneath a scope may be named after a built-in type and called."""
+    modules = {
+        "lib": (
+            "scope region\n  def int(x: int) -> int = x + 1\nend region\n\n"
+            "record Holder\n  x: int\n\n"
+            'def Holder::text(x: int) -> text = "h%{x}"'
+        ),
+        "entry": "import lib\nlet shown: text = lib::Holder::text(lib::region::int(1))\nshown",
+    }
+    check_agl_program(tmp_path, modules)
+
+
 # ---------------------------------------------------------------------------
 # Regression tests: cross-module same-name function signature collision
 # ---------------------------------------------------------------------------

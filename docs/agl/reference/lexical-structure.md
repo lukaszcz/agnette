@@ -360,12 +360,14 @@ name.
 
 **Built-in type names** — `text`, `json`, `bool`, `int`, `decimal`, `array`,
 `dict`, and `unit` — denote the built-in types in type positions. A function
-that is not a method may not be named after one of them, nor after a built-in
-exception or built-in record or enum type (`Abort`, `ExecResult`, …); a method
-may. A type parameter ([Generics](generics.md#declaring-type-parameters)) and
-a type or trait declared at the module root ([Declaration
-validity](types.md#declaration-validity)) may not be named after a built-in
-type either.
+declared at the module root may not be named after one of them, nor after a
+built-in exception or built-in record or enum type (`Abort`, `ExecResult`, …),
+and neither may a type or trait declared there ([Declaration
+validity](types.md#declaration-validity)). A declaration beneath a
+[scope](scopes.md) may, since its path reaches it; a function so named is also
+called bare inside its scope ([Lookup steps](scopes.md#lookup-steps)). A type
+parameter ([Generics](generics.md#declaring-type-parameters)) may not be named
+after a built-in type.
 
 **`Eq` and `Hashable`** are ordinary names of the builtin [traits](traits.md)
 the standard library declares; a constraint block (`{Eq[T]}`, `{Hashable[K]}`)

@@ -1,2 +1,0 @@
-trait Named[A]
-  def text(x: A) -> text

@@ -2270,7 +2270,10 @@ _ROOT_TYPE_NAME_DECLARATIONS = {
 
 
 class TestBuiltinTypeNamesAreReserved:
-    """A built-in type name, container or not, names nothing a module root declares."""
+    """A built-in type name, container or not, names no type, trait or function at a module root.
+
+    Beneath a scope the name is free: the declaration is reached by its path.
+    """
 
     @pytest.mark.parametrize("name", ["int", "unit", "array", "dict"])
     @pytest.mark.parametrize(
@@ -2292,8 +2295,23 @@ class TestBuiltinTypeNamesAreReserved:
             "scope region\n  record NAME\n    x: int\nend region\n\nregion::NAME(1).x",
             "enum Shape\n  | NAME(x: int)\n  | Other\n\nShape::NAME(1).x",
             "record Holder\n  x: int\n\ndef Holder::NAME(self) -> int = self.x\n\nHolder(1).NAME()",
+            "scope region\n  def NAME(x: int) -> int = x\n\n"
+            "  def twice(x: int) -> int = NAME(NAME(x))\nend region\n\n"
+            "region::twice(1) + region::NAME(1)",
+            "def region::NAME(x: int) -> int = x\n\nregion::NAME(1)",
+            "record Holder\n  x: int\n\ndef Holder::NAME(x: int) -> int = x\n\nHolder::NAME(1)",
+            "trait Cast[A]\n  def NAME(x: A) -> int\n\n"
+            'instance Cast[text]\n  def NAME(x) = 5\n\nCast::NAME("a")',
         ],
-        ids=["region-record", "enum-member", "method"],
+        ids=[
+            "region-record",
+            "enum-member",
+            "method",
+            "region-function",
+            "path-function",
+            "type-static",
+            "trait-member",
+        ],
     )
     def test_scoped_declaration_is_accepted(self, source: str, name: str) -> None:
         resolve_and_check_repl_entry(source.replace("NAME", name))

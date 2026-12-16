@@ -1,0 +1,19 @@
+# A trait member is declared beneath its trait, so one that takes no `self` may be named after
+# a built-in type too. It is not injected bare: the bare name keeps its built-in meaning and
+# the member is reached as `Trait::name`.
+trait Cast[A]
+  def decimal(source: A) -> decimal
+  def Abort(source: A) -> text
+
+instance Cast[int]
+  def decimal(source) = source + 0.5
+  def Abort(source) = "aborted %{source}"
+
+program def main() -> unit =
+  let half: decimal = Cast::decimal(2)
+  print(half)
+  print(Cast::Abort(3))
+  try
+    raise Abort(message = "built-in")
+  catch Abort as e =>
+    print(e.message)

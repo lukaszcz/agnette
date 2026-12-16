@@ -1,0 +1,33 @@
+# A function declared beneath a scope may be named after a built-in type: inside the scope the
+# bare name calls it, outside its path does, and the type itself keeps its meaning in type
+# positions, type arguments, casts and, outside the scope, as a constructor.
+def same[T](value: T) -> T = value
+
+scope convert
+  def int(source: text) -> int = source.size()
+
+  def array(item: int) -> array[int] = [item, item]
+
+  def Abort(code: int) -> text = "abort %{code}"
+
+  def summary(source: text) -> text =
+    let size: int = int(source)
+    let pair: array[int] = array(same::[int](size))
+    "%{pair} %{Abort(size)} %{2.0 as int}"
+end convert
+
+record Holder
+  size: int
+
+def Holder::int(source: text) -> Holder = Holder(convert::int(source))
+
+program def main() -> unit =
+  print(convert::summary("abc"))
+  print(convert::int("ab"))
+  print(Holder::int("abcd").size)
+  let apply: (text) -> int = convert::int
+  print(apply("a"))
+  try
+    raise Abort(message = "built-in")
+  catch Abort as e =>
+    print(e.message)

@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "static_members_take_type_names",
+     "expect": {"stdout": "2.5\naborted 3\nbuilt-in\n"}}
+  ]
+}

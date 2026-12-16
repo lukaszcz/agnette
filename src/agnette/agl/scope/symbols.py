@@ -238,9 +238,8 @@ class BuiltinStaticKind(enum.Enum):
     SESSION_DEFAULT = "SESSION_DEFAULT"
 
 
-# The single source of truth for the built-in type names a root type declaration or a
-# function that is not a method may not take: the built-in types, built-in exceptions and
-# prelude types.
+# The single source of truth for the built-in type names no type, trait or function declared
+# at a module root may take: the built-in types, built-in exceptions and prelude types.
 RESERVED_BUILTIN_TYPE_NAMES: frozenset[str] = (
     BUILTIN_TYPE_NAMES | BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES
 )
