@@ -60,7 +60,7 @@ def install_requirements(
     try:
         returncode = process.run_foreground_unless_dry_run(cmd)
     except OSError as exc:
-        raise RequirementInstallError(f"cannot run {cmd[0]}: {exc}{hint}") from exc
+        raise RequirementInstallError(f"{process.spawn_error_message(cmd, exc)}{hint}") from exc
     if returncode != 0:
         raise RequirementInstallError(f"{cmd[0]} exited with status {returncode}{hint}")
 

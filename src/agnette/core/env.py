@@ -13,7 +13,8 @@ from pathlib import Path
 from dotenv.main import DotEnv
 from dotenv.variables import parse_variables
 
-from agnette.core.process import exit_with_output
+from agnette.core.path import display_path
+from agnette.core.process import exit_for_spawn_error
 
 #: The widest and narrowest help AgM renders itself, whatever the terminal
 #: reports: wide help grows unreadable, and a very narrow one leaves no room
@@ -130,19 +131,26 @@ def source_env_files(
         "agm-capture-env",
         *existing_paths,
     ]
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        cwd=cwd,
-        env=base_env,
-        check=False,
-    )
-    if result.returncode != 0:
-        exit_with_output(
-            result.returncode,
-            result.stdout.decode("utf-8", errors="replace"),
-            result.stderr.decode("utf-8", errors="replace"),
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            cwd=cwd,
+            env=base_env,
+            check=False,
         )
+    except OSError as error:
+        exit_for_spawn_error(command, error)
+    if result.returncode != 0:
+        # bash's own diagnostic, which names the file and line, comes first.
+        sys.stdout.write(result.stdout.decode("utf-8", errors="replace"))
+        sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
+        sourced = ", ".join(display_path(Path(path)) for path in existing_paths)
+        print(
+            f"error: cannot source {sourced}: bash exited with status {result.returncode}",
+            file=sys.stderr,
+        )
+        raise SystemExit(result.returncode)
 
     sourced_env: dict[str, str] = {}
     for entry in result.stdout.split(b"\0"):

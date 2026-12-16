@@ -1051,6 +1051,17 @@ class TestCpConfig:
 class TestConfigEnv:
     """agm config env: print shell statements for current workspace config."""
 
+    def test_a_failing_env_script_is_named(self, tmp_path: Path, env: dict[str, str]) -> None:
+        """Regression: a script that failed without output made the command exit silently."""
+        project = _make_workspace_project(tmp_path, env)
+        (project / "config" / "env.sh").write_text("false\n", encoding="utf-8")
+
+        result = run_agm(["config", "env"], env=env, cwd=str(project), check=False)
+
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert result.stderr.startswith("error: cannot source config/env.sh")
+
     def test_eval_refreshes_current_shell_from_project_config(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:

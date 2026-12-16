@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -9,11 +10,12 @@ from pathlib import Path
 
 from agnette.core.path import display_path
 from agnette.core.process import (
-    exit_with_output,
+    capture_or_exit,
+    exit_for_command_failure,
+    foreground_or_exit,
     require_capture,
     require_success,
     run_capture,
-    run_foreground,
 )
 
 
@@ -27,15 +29,30 @@ def _git_args(repo_dir: Path) -> list[str]:
     return ["git", "-C", str(repo_dir)]
 
 
+def require_git() -> None:
+    """Exit when git is not installed, which leaves nothing recognizable as a repository."""
+
+    if shutil.which("git") is None:
+        print("error: git is not installed or not in PATH", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def _probe(cmd: list[str], *, env: dict[str, str] | None = None) -> tuple[int, str, str]:
+    """Run a git query whose failure means "no"; an absent git answers the same.
+
+    Project discovery runs for every command, including those that need no git.
+    """
+
+    try:
+        return run_capture(cmd, env=env)
+    except FileNotFoundError:
+        return 127, "", ""
+
+
 def is_git_repo(path: Path) -> bool:
     """Return whether *path* is inside a git work tree."""
 
-    return (
-        run_capture(
-            ["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"],
-        )[0]
-        == 0
-    )
+    return _probe(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"])[0] == 0
 
 
 def checkout_root(cwd: Path | None = None) -> Path:
@@ -53,8 +70,9 @@ def checkout_root(cwd: Path | None = None) -> Path:
             ["git", "-C", str(repo_dir), "rev-parse", "--show-toplevel"],
         ).strip()
         return Path(top_level)
+    require_git()
     print(
-        "Error: current directory is not a git repository and repo/ is not a git repository.",
+        "error: current directory is not a git repository and repo/ is not a git repository",
         file=sys.stderr,
     )
     raise SystemExit(1)
@@ -65,7 +83,7 @@ def containing_root(path: Path, *, env: dict[str, str] | None = None) -> Path | 
 
     if not path.exists():
         return None
-    returncode, stdout, _stderr = run_capture(
+    returncode, stdout, _stderr = _probe(
         ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
         env=env,
     )
@@ -90,7 +108,7 @@ def has_commits(repo_dir: Path, *, env: dict[str, str] | None = None) -> bool:
     """Return whether *repo_dir* has a commit reachable from ``HEAD``."""
 
     return (
-        run_capture(
+        capture_or_exit(
             [*_git_args(repo_dir), "rev-parse", "--verify", "HEAD"],
             env=env,
         )[0]
@@ -106,12 +124,10 @@ def has_staged_changes(
 ) -> bool:
     """Return whether any *paths* have staged changes in *repo_dir*."""
 
-    returncode, stdout, stderr = run_capture(
-        ["git", "-C", str(repo_dir), "diff", "--cached", "--quiet", "--", *map(str, paths)],
-        env=env,
-    )
+    cmd = ["git", "-C", str(repo_dir), "diff", "--cached", "--quiet", "--", *map(str, paths)]
+    returncode, stdout, stderr = capture_or_exit(cmd, env=env)
     if returncode not in {0, 1}:
-        exit_with_output(returncode, stdout, stderr)
+        exit_for_command_failure(cmd, returncode, stdout=stdout, stderr=stderr)
     return returncode == 1
 
 
@@ -268,7 +284,7 @@ def _branch_upstream(
 ) -> str | None:
     """Return the upstream branch name for *branch*, or None if not set."""
 
-    returncode, stdout, _ = run_capture(
+    returncode, stdout, _ = capture_or_exit(
         [*_git_args(repo_dir), "rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}"],
         env=env,
     )
@@ -287,7 +303,7 @@ def _is_ancestor(
     """Return whether *ancestor* is an ancestor of *descendant*."""
 
     return (
-        run_foreground(
+        foreground_or_exit(
             [*_git_args(repo_dir), "merge-base", "--is-ancestor", ancestor, descendant],
             env=env,
         )
@@ -315,7 +331,7 @@ def branch_can_delete(
 
 def local_branch_exists(repo_dir: Path, branch: str, *, env: dict[str, str] | None = None) -> bool:
     return (
-        run_foreground(
+        foreground_or_exit(
             [*_git_args(repo_dir), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
             env=env,
         )
@@ -338,7 +354,7 @@ def remotes_with_branch(
     return [
         remote
         for remote in remote_names(repo_dir, env=env)
-        if run_foreground(
+        if foreground_or_exit(
             [
                 *_git_args(repo_dir),
                 "show-ref",
@@ -537,4 +553,4 @@ def fetch_output(
 ) -> tuple[int, str, str]:
     """Run a git-related command and capture output."""
 
-    return run_capture(args, cwd=cwd, env=env)
+    return capture_or_exit(args, cwd=cwd, env=env)

@@ -138,7 +138,9 @@ class TestGenericGitProbeHelpers:
     def test_has_staged_changes_exits_on_unexpected_status(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("agnette.vcs.git.run_capture", lambda *_a, **_kw: (128, "", "fatal"))
+        monkeypatch.setattr(
+            "agnette.vcs.git.capture_or_exit", lambda *_a, **_kw: (128, "", "fatal")
+        )
 
         with pytest.raises(SystemExit):
             has_staged_changes(tmp_path, [Path("config.toml")])
@@ -182,6 +184,15 @@ class TestIsGitRepo:
         plain.mkdir()
         assert is_git_repo(plain) is False
 
+    def test_an_absent_git_answers_no_quietly(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Discovery probes run for commands that need no git, so they must not exit."""
+        monkeypatch.setenv("PATH", str(tmp_path))
+        assert is_git_repo(tmp_path) is False
+        assert containing_root(tmp_path) is None
+        assert capsys.readouterr().err == ""
+
 
 # ---------------------------------------------------------------------------
 # checkout_root
@@ -219,13 +230,27 @@ class TestCheckoutRoot:
             checkout_root(cwd=plain)
         assert exc_info.value.code == 1
 
-    def test_exits_when_cwd_not_git_and_repo_subdir_not_git(self, tmp_path: Path) -> None:
+    def test_exits_when_cwd_not_git_and_repo_subdir_not_git(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         project = tmp_path / "project"
         project.mkdir()
         (project / "repo").mkdir()  # repo/ exists but is not a git repo
         with pytest.raises(SystemExit) as exc_info:
             checkout_root(cwd=project)
         assert exc_info.value.code == 1
+        assert "not a git repository" in capsys.readouterr().err
+
+    def test_an_absent_git_is_reported_as_the_cause(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("PATH", str(tmp_path))
+        with pytest.raises(SystemExit) as exc_info:
+            checkout_root(cwd=tmp_path)
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert "git is not installed" in err
+        assert "not a git repository" not in err
 
 
 # ---------------------------------------------------------------------------
@@ -848,7 +873,7 @@ class TestBranchUpstream:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         monkeypatch.setattr(
-            "agnette.vcs.git.run_capture",
+            "agnette.vcs.git.capture_or_exit",
             lambda cmd, **kwargs: (0, "\n", ""),
         )
         result = _branch_upstream(tmp_path, "feature")
