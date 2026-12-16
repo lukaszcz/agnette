@@ -1,0 +1,2 @@
+# `judge` is a dependency of this package, so it may be imported.
+def judged() -> unit = judge/main::main()

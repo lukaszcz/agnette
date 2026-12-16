@@ -1,0 +1,5 @@
+# An unknown qualifier naming a module of a declared dependency is advised to
+# import it.
+import peer_declared/lib
+
+program def main() -> unit = peer_declared/lib::judged()

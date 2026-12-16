@@ -1,0 +1,4 @@
+{
+  "packages": ["packages/peer_declared", "packages/judge"],
+  "diagnostic": {"line": 2, "message_contains": ["'import judge/main'"]}
+}

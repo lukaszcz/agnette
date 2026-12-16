@@ -1,0 +1,6 @@
+[package]
+name = "peer_declared"
+version = "1.0.0"
+
+[dependencies]
+judge = { version = "0.1", path = "../judge" }

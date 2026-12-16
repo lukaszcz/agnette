@@ -1109,8 +1109,9 @@ def resolve_program(
 ) -> ResolvedProgram:
     """Run the full scope-resolution pass (:func:`_resolve_program`).
 
-    An unknown qualifier whose module route names a module *graph* locates, other than the
-    module it is written in, is reported with the advice to import it.
+    An unknown qualifier whose module route names a module the module it is written in could
+    import (:meth:`ModuleGraph.import_target`), other than itself, is reported with the advice
+    to import it.
     """
     try:
         return _resolve_program(
@@ -1123,9 +1124,19 @@ def resolve_program(
             resolutions=resolutions,
         )
     except UnknownQualifierError as error:
-        found = graph.module_file(ModuleId(error.route)) if error.route else None
         # A module's source is labelled by its file's canonical path.
-        if found is not None and str(found) != error.site.source.label:
+        importer = next(
+            (
+                loaded.path
+                for loaded in graph.modules.values()
+                if loaded.path is not None and str(loaded.path) == error.site.source.label
+            ),
+            None,
+        )
+        found = (
+            graph.import_target(ModuleId(error.route), importer=importer) if error.route else None
+        )
+        if found is not None and found != importer:
             raise error.importing() from None
         raise
 

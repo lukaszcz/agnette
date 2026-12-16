@@ -1584,3 +1584,15 @@ class TestUnknownQualifierNamingAModule:
         )
         assert "Unknown qualifier '::b'" in message
         assert "'import" not in message
+
+    def test_the_entry_program_is_not_advised(self, tmp_path: Path) -> None:
+        message = _scope_message(
+            tmp_path,
+            {
+                "main": "import b\n\ndef f() -> int = 1\n\nprogram def main() -> unit =\n"
+                "  print(b::g())\n",
+                "b": "def g() -> int = main::f()\n",
+            },
+        )
+        assert "Unknown qualifier 'main'" in message
+        assert "'import" not in message
