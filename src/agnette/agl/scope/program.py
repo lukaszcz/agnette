@@ -1125,7 +1125,7 @@ def resolve_program(
     except UnknownQualifierError as error:
         found = graph.module_file(ModuleId(error.route)) if error.route else None
         # A module's source is labelled by its file's canonical path.
-        if found is not None and str(found) != error.span.source.label:
+        if found is not None and str(found) != error.site.source.label:
             raise error.importing() from None
         raise
 

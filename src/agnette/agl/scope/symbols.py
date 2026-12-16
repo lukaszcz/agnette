@@ -1504,10 +1504,12 @@ def _declaration_notes(
 ) -> tuple[tuple[str, SourceSpan], ...]:
     """A note at each of *ordered*'s distinct declarations that *sites* locates."""
     spans = dict(sites)
-    firsts = {origin.declaration: origin for origin in reversed(ordered)}
+    firsts: dict[QName, QualificationOrigin] = {}
+    for origin in ordered:
+        firsts.setdefault(origin.declaration, origin)
     return tuple(
-        (f"'{_origin_spelling(firsts[declaration], reader=reader)}' is declared here", span)
-        for declaration in dict.fromkeys(origin.declaration for origin in ordered)
+        (f"'{_origin_spelling(origin, reader=reader)}' is declared here", span)
+        for declaration, origin in firsts.items()
         if (span := spans.get(declaration)) is not None
     )
 
@@ -1779,11 +1781,12 @@ class UnknownQualifierError(AglScopeError):
         self.qualifier = qualifier
         self.repair = repair
         self.route = route
+        self.site = span
 
     def importing(self) -> UnknownQualifierError:
         """This error, advising to import the module its route names."""
         return UnknownQualifierError(
-            self.qualifier, span=self.span, repair=self.repair, route=self.route, importable=True
+            self.qualifier, span=self.site, repair=self.repair, route=self.route, importable=True
         )
 
 

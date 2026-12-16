@@ -45,6 +45,7 @@ from agnette.agl.scope.symbols import (
     ContributionLayer,
     DeclarationKey,
     DeclarationSelection,
+    DeclarationSites,
     Layers,
     OwnerMemberSelection,
     QName,
@@ -348,6 +349,10 @@ class PathSources(DeclarationNames, Protocol):
 
     def reader(self) -> Reader:
         """The module spellings are written in, as an ambiguity spells its declarations."""
+        ...
+
+    def declaration_sites(self, origins: Iterable[QualificationOrigin]) -> DeclarationSites:
+        """Where each of *origins*' declarations is written, for those this lookup can locate."""
         ...
 
 
