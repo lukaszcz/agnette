@@ -10,7 +10,7 @@ from agnette.agl.runtime.messages import (
     counted,
     os_error_text,
     quoted_excerpt,
-    stderr_note,
+    quoted_tail,
 )
 
 
@@ -50,9 +50,9 @@ def test_counted_agrees_in_number() -> None:
     assert counted(3, "attempt") == "3 attempts"
 
 
-def test_stderr_note_quotes_the_end_of_stderr_on_one_line() -> None:
-    assert stderr_note("  \n") == ""
-    assert stderr_note("a\nb\n") == '; stderr: "a\\nb"'
-    long = stderr_note("x" * 300 + "end", limit=10)
+def test_quoted_tail_quotes_the_end_of_text_on_one_line() -> None:
+    assert quoted_tail("  \n") == ""
+    assert quoted_tail("a\nb\n") == '"a\\nb"'
+    long = quoted_tail("x" * 300 + "end", limit=10)
     assert long.endswith('"xxxxxxxend"')
     assert "293" in long

@@ -55,7 +55,7 @@ from agnette.agl.runtime.codec import OutputSource, ParseResult, violations_summ
 from agnette.agl.runtime.engine_config import restamp_engine_setting
 from agnette.agl.runtime.externs import ActiveCall, ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.messages import counted, quoted_excerpt, stderr_note
+from agnette.agl.runtime.messages import counted, quoted_excerpt, quoted_tail
 from agnette.agl.runtime.option import none_value, option_text, some_value
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.request import (
@@ -162,6 +162,17 @@ class EffectCtx(Protocol):
         effective_strict: bool,
         source: OutputSource,
     ) -> ParseResult: ...
+
+
+def _tail_note(prefix: str, text: str) -> str:
+    """*prefix* and the quoted end of *text*, or nothing when *text* is blank."""
+    tail = quoted_tail(text)
+    return f"{prefix}{tail}" if tail else ""
+
+
+def _exec_failure_message(message: str, note: str, stderr: str) -> str:
+    """*message*, then *note* on undecodable output, then the end of *stderr*."""
+    return (message if not note else f"{message}; {note}") + _tail_note("; stderr: ", stderr)
 
 
 def _undecodable_message(cmd: str, note: str) -> str:
@@ -413,7 +424,7 @@ class EffectHandlers:
                         f"Agent '{agent_label}' failed: {error.cause}"
                         + (f" (exit {error.exit_code})" if error.exit_code is not None else "")
                         + (f": {error.detail}" if error.detail else "")
-                        + stderr_note(error.stderr_tail)
+                        + _tail_note(": ", error.stderr_tail)
                     ),
                     "agent": agent,
                     "cause": TextValue(error.cause),
@@ -1226,7 +1237,7 @@ class EffectHandlers:
         stdout_text, stderr_text, note = _decode_exec_streams(stdout, stderr)
         message = f"Shell command exited with code {returncode}: {quoted_excerpt(cmd)}"
         self._raise_exec_error(
-            (message if not note else f"{message}; {note}") + stderr_note(stderr_text),
+            _exec_failure_message(message, note, stderr_text),
             command=cmd,
             exit_code=returncode,
             stdout=stdout_text,
@@ -1340,7 +1351,7 @@ class EffectHandlers:
             stdout_text, stderr_text, note = _decode_exec_streams(result.stdout, result.stderr)
             message = f"Shell command timed out (idle timeout exceeded): {quoted_excerpt(cmd)}"
             self._raise_exec_error(
-                (message if not note else f"{message}; {note}") + stderr_note(stderr_text),
+                _exec_failure_message(message, note, stderr_text),
                 command=cmd,
                 exit_code=exit_code,
                 stdout=stdout_text,
