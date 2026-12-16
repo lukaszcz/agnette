@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import NamedTuple
 
 from agnette.config.general import GeneralConfig, PathAnchor
@@ -40,12 +41,14 @@ _MISSING = object()
 class ConfiguredValue(NamedTuple):
     """A configured value with the :class:`PathAnchor` of the layer that supplied it.
 
-    ``key`` is the dotted table and leaf that set it, as written.
+    ``key`` is the dotted table and leaf that set it, as written; ``file`` the
+    file it is written in, when known.
     """
 
     value: object
     anchor: PathAnchor | None
     key: str
+    file: Path | None = None
 
 
 class QualifiedConfigLookupError(ValueError):
@@ -126,13 +129,15 @@ class ConfigSource:
     ``anchors`` run parallel to ``layers``. A table at a leaf position is a nested
     route, not a value, when its path is in ``nested_routes``. ``manifest`` selects
     the index's manifest claims: a manifest source holds the package ``[config]``
-    table under ``config``, so its table paths are ``config``-prefixed.
+    table under ``config``, so its table paths are ``config``-prefixed. Each layer's
+    file is ``file_name`` in its anchor's directory.
     """
 
     layers: tuple[TomlDict, ...]
     anchors: tuple[PathAnchor | None, ...]
     nested_routes: frozenset[Table]
     manifest: bool = False
+    file_name: str = "config.toml"
 
     @classmethod
     def from_config(cls, config: GeneralConfig, nested_routes: frozenset[Table]) -> ConfigSource:
@@ -147,7 +152,29 @@ class ConfigSource:
         nested_routes: frozenset[Table],
     ) -> ConfigSource:
         """Return a package manifest's ``[config]`` table as a single layer."""
-        return cls(({"config": manifest_config},), (anchor,), nested_routes, manifest=True)
+        return cls(
+            ({"config": manifest_config},),
+            (anchor,),
+            nested_routes,
+            manifest=True,
+            file_name="package.toml",
+        )
+
+    def file_of(self, anchor: PathAnchor | None) -> Path | None:
+        """Return the file of the layer anchored at *anchor*; ``None`` when unanchored."""
+        return None if anchor is None else anchor.config_dir / self.file_name
+
+    def defining_file(self, table: Table, leaf: str) -> Path | None:
+        """Return the file of the most specific layer setting *leaf* in *table*, when known."""
+        layers = zip(reversed(self.layers), reversed(self.anchors), strict=True)
+        return next(
+            (
+                self.file_of(anchor)
+                for layer, anchor in layers
+                if leaf in (_table_at(layer, table) or {})
+            ),
+            None,
+        )
 
     def set_leaves(self, tables: Iterable[Table]) -> Iterator[tuple[str, Table]]:
         """Yield ``(leaf, table)`` for each key of *tables* in the layers that is no route."""
@@ -287,7 +314,9 @@ class ClaimsIndex:
                         f"config key {claimant.label} is set by conflicting tables: "
                         f"{', '.join(keys)}"
                     )
-                resolved[claimant] = ConfiguredValue(found[0][2], anchor, keys[0])
+                resolved[claimant] = ConfiguredValue(
+                    found[0][2], anchor, keys[0], source.file_of(anchor)
+                )
         return resolved
 
     def _tables(self, manifest: bool) -> dict[Table, dict[str, list[Claim]]]:

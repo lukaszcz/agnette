@@ -1797,6 +1797,30 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
 
         assert tiers.upper == {program.param_key("data"): str(config_dir / "data.txt")}
 
+    def test_origins_and_ignored_key_warnings_name_the_defining_file(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        config_dir, cwd = self._dirs(tmp_path)
+        program = _program(parameters=(_argument("data", type_=TextType()),))
+        data = program.param_key("data")
+
+        tiers = resolve_param_values(
+            self._file_config(config_dir, cwd, {"workflow": {"run": {"data": "x", "typo": 1}}}),
+            program,
+            {},
+            entry_segments=("workflow",),
+            command_paths=(("devel", "review"),),
+            surface=_surface(program, ()),
+            declared_params=(),
+            package_config={"devel": {"review": {"stray": 1}}},
+            manifest_anchor=PathAnchor(config_dir, cwd),
+        )
+
+        assert tiers.origins[data].endswith(str(config_dir / "config.toml"))
+        stray, typo = sorted(capsys.readouterr().err.splitlines(), key=lambda line: "typo" in line)
+        assert "typo" in typo and str(config_dir / "config.toml") in typo
+        assert "stray" in stray and str(config_dir / "package.toml") in stray
+
     def test_a_group_table_argument_anchors_to_its_config_file(self, tmp_path: Path) -> None:
         config_dir, cwd = self._dirs(tmp_path)
         program = _program(parameters=(_argument("data", type_=TextType(), is_path=True),))

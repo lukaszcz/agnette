@@ -6,6 +6,7 @@ import sys
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from types import MappingProxyType
 from typing import NamedTuple
 
@@ -55,6 +56,7 @@ from agnette.config.qualified_keys import (
     manifest_routes,
     manifest_table_tiers,
 )
+from agnette.core.path import display_path
 from agnette.core.toml import TomlDict
 from agnette.host_params.inherit import (
     InheritRequest,
@@ -154,11 +156,18 @@ _LOOSE_ENTRY = (
 _EXEC_ROUTE = ConfigRoute.in_section(EXEC_CONFIG_SECTION)
 
 
-def _warn_ignored_config_key(leaf: str, table_name: str, reason: str) -> None:
-    """Print the warning that config key *leaf* in table *table_name* is ignored."""
+def _file_suffix(word: str, file: Path | None) -> str:
+    """Return the ``WORD FILE`` suffix naming where a config key is written, when known."""
+    return "" if file is None else f" {word} {display_path(file)}"
+
+
+def _warn_ignored_config_key(
+    source: ConfigSource, table: Table, leaf: str, kind: str, reason: str
+) -> None:
+    """Print the warning that the *kind* key *leaf* *source* sets in *table* is ignored."""
     print(
-        f"warning: config key '{leaf}' in the '{table_name}' configuration table "
-        f"{reason} and will be ignored",
+        f"warning: {kind} '{leaf}' in the '{display_table_path(table)}' table"
+        f"{_file_suffix('of', source.defining_file(table, leaf))} {reason} and will be ignored",
         file=sys.stderr,
     )
 
@@ -194,7 +203,7 @@ def _report_undeclared_config_keys(
                 reason = _LOOSE_ENTRY
             else:
                 reason = _POSITIONAL_ONLY if leaf in positional_only else _UNDECLARED
-            _warn_ignored_config_key(leaf, display_table_path(table), reason)
+            _warn_ignored_config_key(source, table, leaf, "config key", reason)
 
 
 def _report_unused_manifest_leaves(
@@ -222,11 +231,7 @@ def _report_unused_manifest_leaves(
         if table not in own_tables or index.consumed(source, table, leaf):
             continue
         reason = _POSITIONAL_ONLY if leaf in positional_only else _NOT_A_PARAMETER
-        print(
-            f"warning: manifest config key '{leaf}' in the '{display_table_path(table)}' "
-            f"table {reason} and will be ignored",
-            file=sys.stderr,
-        )
+        _warn_ignored_config_key(source, table, leaf, "manifest config key", reason)
 
 
 def resolve_param_values(
@@ -551,7 +556,7 @@ class _Claims:
         """Return what set each of :meth:`values`, as diagnostics name it."""
         domain = "manifest configuration key" if kind is RouteKind.MANIFEST else "configuration key"
         return {
-            key: f"{domain} {configured.key}"
+            key: f"{domain} {configured.key}{_file_suffix('in', configured.file)}"
             for key, _param, configured in self._configured(resolved, kind)
         }
 
