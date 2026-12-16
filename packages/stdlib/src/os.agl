@@ -1,5 +1,6 @@
 import std/env::Environ
-# `chdir` raises `FsError`; imported so the companion can construct it.
+# `exit` raises `RangeError` and `chdir` `FsError`; imported so the companion can construct them.
+import std/errors::RangeError
 import std/fs::FsError
 import std/option::Option
 import std/path::path
@@ -7,7 +8,8 @@ import std/path::path
 @doc("""
   End the AgL host process with portable status `code`.
 
-  Enclosing `finally` bodies run before the process ends.
+  Raises `RangeError` when `code` is outside `0..255`. Enclosing `finally` bodies run before the
+  process ends.
 """)
 extern def exit(code: int = 0) -> unit
 

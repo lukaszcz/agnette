@@ -31,7 +31,8 @@
   A `timeout` is a positive plain number (seconds) or a positive number
   suffixed with `s`, `m`, or `h`; text that is not a duration, a zero
   duration, or one too large to wait for raises `std/errors::TypeError` when a
-  request uses it.
+  request uses it. A negative `max-retries` likewise raises
+  `std/errors::RangeError`.
 
   Traces `jev_request` (model, state, questions), `jev_response` (model,
   answers, usage, request id), and `jev_failure` (error type, status, request
@@ -185,7 +186,8 @@ exception JevTargetError extends JevError
   Ask the named questions about the state in one request and return raw answers.
 
   Raises `JevError` for SDK failures or `JevResponseError` for invalid answers. A non-positive,
-  unparseable, or excessively large `timeout` raises `std/errors::TypeError` before a request.
+  unparseable, or excessively large `timeout` raises `std/errors::TypeError`, and a negative
+  `max-retries` `std/errors::RangeError`, before a request.
 
   Questions and answers are keyed by question name. Instructions and criteria accept structured
   JSON. Request settings default to the module settings; `None` uses the SDK's environment and
@@ -199,7 +201,8 @@ extern def system-one(state: json, questions: dict[text, Question],
 @doc("""
   Ask the named questions about the state, returning `JevError` failures as `Err`.
 
-  Uses `system-one`; `std/errors::TypeError` for an invalid timeout still propagates.
+  Uses `system-one`; `std/errors::TypeError` for an invalid timeout and `std/errors::RangeError`
+  for a negative `max-retries` still propagate.
 """)
 def try-system-one(state: json, questions: dict[text, Question], model: Option[text] = ::model,
                    timeout: Option[text] = ::timeout, api-key: Option[text] = ::api-key,
@@ -213,7 +216,8 @@ def try-system-one(state: json, questions: dict[text, Question], model: Option[t
   Ask a noul (yes/no) question and return its probability.
 
   Raises `JevError` for SDK failures or `JevResponseError` for an invalid answer.
-  An invalid timeout raises `std/errors::TypeError`.
+  An invalid timeout raises `std/errors::TypeError`; a negative `max-retries` raises
+  `std/errors::RangeError`.
 
   `criteria`, when supplied, describes the yes and no outcomes. Settings default to the module
   settings, as in `system-one`.
@@ -226,7 +230,8 @@ extern def ask-noul(instructions: text, state: json = "", criteria: Option[NoulC
 @doc("""
   Ask a noul question, returning `JevError` failures as `Err`.
 
-  Uses `ask-noul`; `std/errors::TypeError` for an invalid timeout still propagates.
+  Uses `ask-noul`; `std/errors::TypeError` for an invalid timeout and `std/errors::RangeError`
+  for a negative `max-retries` still propagate.
 """)
 def try-ask-noul(instructions: text, state: json = "", criteria: Option[NoulCriteria] = None,
                  model: Option[text] = ::model, timeout: Option[text] = ::timeout,
@@ -244,7 +249,8 @@ def try-ask-noul(instructions: text, state: json = "", criteria: Option[NoulCrit
 
   Raises `JevTargetError` unless `C` is an enum with at least two fieldless members, or
   `JevResponseError` when the answer's labels do not match `C`. Other SDK failures raise `JevError`;
-  an invalid timeout raises `std/errors::TypeError`.
+  an invalid timeout raises `std/errors::TypeError` and a negative `max-retries`
+  `std/errors::RangeError`.
 
   Each option uses its member's JSON tag and `@doc`, or `null` when undocumented. Probabilities
   are keyed by members of `C`. The target is inferred from the call site; settings follow
@@ -263,7 +269,8 @@ extern def ask-choice[C]{Decodable[C]}(instructions: text, state: json = "",
 
   Raises `JevTargetError` unless `L` is an enum with 2-10 fieldless members, or `JevResponseError`
   when probabilities do not cover exactly its level indices. Other SDK failures raise `JevError`;
-  an invalid timeout raises `std/errors::TypeError`.
+  an invalid timeout raises `std/errors::TypeError` and a negative `max-retries`
+  `std/errors::RangeError`.
 
   Levels follow declaration order; each description is its member's `@doc`, else its JSON tag.
   The result includes the most probable member, choosing the lowest index on a tie, the score,
@@ -281,7 +288,8 @@ extern def ask-score[L]{Decodable[L]}(instructions: text, state: json = "",
   Ask one question selected by the target type and return its typed answer.
 
   Raises `JevTargetError` for an unsupported target or `JevResponseError` when the answer cannot
-  fit it. Other SDK failures raise `JevError`; an invalid timeout raises `std/errors::TypeError`.
+  fit it. Other SDK failures raise `JevError`; an invalid timeout raises `std/errors::TypeError`
+  and a negative `max-retries` `std/errors::RangeError`.
 
   `bool` and `Noul` select a noul question; `bool` uses `noul-threshold`. A fieldless enum or
   `Choice[C]` selects a choice question; `Score[L]` selects a score question. Choice and score
@@ -302,7 +310,7 @@ extern def ask[T]{Decodable[T]}(instructions: text, state: json = "",
   Raises `JevTargetError` for a non-record target, an empty record, or an unsupported field;
   a field error names `<record>.<field>`. An answer that cannot fit its field raises
   `JevResponseError`. Other SDK failures raise `JevError`; an invalid timeout raises
-  `std/errors::TypeError`.
+  `std/errors::TypeError` and a negative `max-retries` `std/errors::RangeError`.
 
   Each field uses the target rules of `ask`. Questions are keyed by the field's JSON name;
   instructions are its `@doc`, else its declared name. The target is inferred from the call site;

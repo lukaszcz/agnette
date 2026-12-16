@@ -672,7 +672,9 @@ Raised for a number or call option the runtime rejects:
 - a negative `parse-error-retries` option of an `ask` or `exec` call, raised
   before dispatch ([Agent calls](agent-calls.md#parse-error-retries));
 - a computed `format` or `strict-json` option of an `ask` or `exec` call that
-  conflicts with the target ([Agent calls](agent-calls.md#format)).
+  conflicts with the target ([Agent calls](agent-calls.md#format));
+- a numeric argument outside the range a library function accepts, such as a
+  bound, count, or exit code, where the function's documentation says so.
 
 Carries only `message`.
 
@@ -703,7 +705,7 @@ binding before it is set, directly or indirectly. Carries only `message`. See
 | Session prompt transport failure | `AgentCallError` |
 | Extern companion raised, or its return value violated the contract | `ExternError` |
 | `[n]` loop bound exhausted | `MaxIterationsExceeded` |
-| Non-positive range `step`; negative `parse-error-retries` write or call option; computed `format`/`strict-json` conflicting with the target | `RangeError` |
+| Non-positive range `step`; negative `parse-error-retries` write or call option; computed `format`/`strict-json` conflicting with the target; library function's numeric argument out of its range | `RangeError` |
 | Call-depth limit exceeded | `RecursionError` |
 | Division by zero; decimal result or `int`-to-`decimal` conversion outside the decimal range | `ArithmeticError` |
 | Engine-setting write the host rejects (unparseable `timeout`, blank `trace-file`); an `exec` `timeout` option that is not a duration; a `Decodable` instantiation whose composed target has no wire form | `TypeError` |

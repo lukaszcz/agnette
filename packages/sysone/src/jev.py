@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 
 _jev = nominals.sysone.jev
 Option = nominals.std.option.Option
+RangeError = nominals.std.errors.RangeError
 TypeError = nominals.std.errors.TypeError
 
 _POOL_KEY = "sysone/jev/client"
@@ -350,6 +351,10 @@ def _send(
     """Ask wire *questions* about the AgL json *state*; the rest are the extern's settings."""
     model_name = _unwrap(model)
     seconds = _timeout_seconds(_unwrap(timeout))
+    if max_retries < 0:
+        raise AglException(
+            RangeError(message=f"Max retries must be non-negative, got {max_retries}")
+        )
     wire_state = _to_wire(state.value)
     runtime.trace("jev_request", {"model": model_name, "state": wire_state, "questions": questions})
     settings = Settings(_unwrap(api_key), _unwrap(base_url), max_retries)

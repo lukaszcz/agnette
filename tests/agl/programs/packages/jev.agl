@@ -1,8 +1,8 @@
 # `sysone/jev` through the package mount: every `ask` target kind, the typed
 # trio, raw `system-one`, an `ask-many` record of `Noul`, `Choice`, and `bool`
 # fields, the `try-` twins, `JevError` subtypes caught by type and by the root,
-# target errors raised before any request, and settings written in source then
-# overridden per call.
+# target errors raised before any request, a negative retry count rejected
+# before any request, and settings written in source then overridden per call.
 import sysone/jev
 import sysone/jev::{JevError, JevApiError, JevRateLimitError, JevTargetError}
 
@@ -113,5 +113,13 @@ program def main(scenario: text) -> unit =
         let per-call: bool = jev::ask("Is it urgent?", state, model = Some("jev-3"),
           timeout = Some("5s"), noul-threshold = 0.6)
         print([first, written, per-call])
+    | "negative_retries" =>
+        try
+          let _ = jev::ask-noul("Is it urgent?", state, max-retries = -1)
+        catch RangeError => print("ask-noul: RangeError")
+        jev::max-retries := -2
+        try
+          let _ = jev::try-system-one(state, {})
+        catch RangeError => print("try-system-one: RangeError")
     | _ =>
         ()

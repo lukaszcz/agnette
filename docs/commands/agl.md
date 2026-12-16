@@ -999,7 +999,7 @@ source write > CLI > program table > @config > manifest [config] > [exec] > engi
 | `128+N` | Terminated by signal `N` (SIGTERM → `143`, SIGHUP → `129`), after the run's cleanup |
 
 `std/os::exit` accepts only the portable range `0..255`, so every supported host preserves
-the status; an out-of-range value is a runtime error, not a termination.
+the status; an out-of-range value raises `RangeError` instead of terminating.
 
 ### Forked processes
 
