@@ -489,7 +489,7 @@ class TestBinders:
         """A non-indexed target that is neither a variable nor an indexed
         expression -- a bare call, field access, or literal -- is rejected: it
         can be neither rebound (not a name) nor mutated in place (no index)."""
-        with pytest.raises(AglSyntaxError, match="assignment target"):
+        with pytest.raises(AglSyntaxError, match="Assignment target"):
             parse(source)
 
     def test_type_qualified_assignment_target_rejected(self) -> None:
@@ -1228,7 +1228,7 @@ class TestScopeRegions:
         assert (inner.segment.span.start_col, inner.segment.span.end_col) == (10, 11)
 
     def test_region_path_rejects_module_path_separators(self) -> None:
-        with pytest.raises(AglSyntaxError, match="scope paths"):
+        with pytest.raises(AglSyntaxError, match="Scope paths"):
             parse("scope foo/bar::Point\nend foo")
 
     def test_repeated_region_paths_remain_distinct_ast_regions(self) -> None:
@@ -1298,7 +1298,7 @@ class TestScopeRegions:
         ),
     )
     def test_region_rejects_non_declaration_items(self, item: str) -> None:
-        with pytest.raises(AglSyntaxError, match="scope regions"):
+        with pytest.raises(AglSyntaxError, match="Scope regions"):
             parse(f"scope Point\n{item}\nend Point")
 
     @pytest.mark.parametrize(
@@ -2376,7 +2376,7 @@ class TestCalls:
         assert isinstance(callee, FieldAccess)
 
     def test_duplicate_named_arg_raises(self) -> None:
-        with pytest.raises(AglSyntaxError, match="duplicate"):
+        with pytest.raises(AglSyntaxError, match="Duplicate argument"):
             parse("f(a = 1, a = 2)")
 
 
@@ -3912,7 +3912,7 @@ class TestNegativeCases:
         assert e.op == BinOp.EQ
 
     def test_duplicate_constructor_arg_raises(self) -> None:
-        with pytest.raises(AglSyntaxError, match="duplicate"):
+        with pytest.raises(AglSyntaxError, match="Duplicate argument"):
             parse("Issue(title = a, title = b)")
 
     def test_braced_constructor_arg_raises(self) -> None:
@@ -4133,19 +4133,18 @@ class TestSyntaxErrorSpans:
 
 
 class TestInlineCompoundInExpressionPosition:
-    """An `if` used as an operand is rejected with the inline-compound advice.
+    """An `if` used as an operand is rejected with advice that works there.
 
-    The same guidance must appear whether the compound form is met in statement
-    position or nested inside an expression.
+    No indented block can stand in an operand position, so only parentheses are advised.
     """
 
-    @pytest.mark.parametrize("src", ["1 + if x => y", "not if x => y"])
+    @pytest.mark.parametrize("src", ["1 + if x => y", "- if x => y"])
     def test_inline_if_as_an_operand_is_rejected(self, src: str) -> None:
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program(src)
         msg = str(exc_info.value)
-        assert "`if` is not allowed inline here" in msg
-        assert "indented block" in msg
+        assert "'if' is not allowed here unparenthesized" in msg
+        assert "indented block" not in msg
 
 
 class TestLarkErrorMapping:
@@ -4247,9 +4246,150 @@ class TestLarkErrorMapping:
 
         span = exc_info.value.span
         assert span is not None
-        assert span.start_line == 1
-        assert span.start_offset == len("let x = raise")
+        assert span.start_line == 3
+        assert span.start_offset == len("let x = raise\n\n  ")
         assert "''" not in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "source",
+        ["let x = 1\n    let y = 2\n", "let\n    x = 1\n"],
+        ids=("after_an_item", "inside_an_item"),
+    )
+    def test_stray_indentation_points_at_the_indented_line(self, source: str) -> None:
+        """The indent token sits at the line break; the diagnostic names the line that is off."""
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program(source)
+
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col) == (2, 5)
+
+    @pytest.mark.parametrize(
+        ("source", "alternatives"),
+        [
+            pytest.param("def f(x: int) -> int:\n", ("'='", "an indented block"), id="def_colon"),
+            pytest.param("if x == 1:\n", ("'=>'",), id="if_colon"),
+            pytest.param("while x < 3:\n", ("'do'", "a newline"), id="while_colon"),
+            pytest.param("let xs = [1, 2}\n", ("','", "']'"), id="wrong_closer"),
+            pytest.param("let mut x = 1\n", ("':'", "'='"), id="let_mut"),
+            pytest.param("let x = 1 +\nlet y = 2\n", ("an expression",), id="operand"),
+            pytest.param("x = 5\n", ("':='", "an operator", "an argument"), id="operator"),
+            pytest.param("@param\nx: int = 1\n", ("a declaration",), id="declaration"),
+            pytest.param("let (a, b) = pair\n", ("a name",), id="binder_name"),
+            pytest.param("f(1,", ("')'",), id="end_of_input"),
+        ],
+    )
+    def test_unexpected_token_lists_what_would_be_accepted(
+        self, source: str, alternatives: tuple[str, ...]
+    ) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program(source)
+
+        _unexpected, _separator, expected = str(exc_info.value).partition("; expected ")
+        for alternative in alternatives:
+            assert alternative in expected
+
+    def test_a_name_position_does_not_list_operator_spellings_of_names(self) -> None:
+        """An operator name and ``not`` spell names there; they are not listed beside one."""
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program("let (a, b) = pair\n")
+
+        assert "operator" not in str(exc_info.value)
+        assert "'not'" not in str(exc_info.value)
+
+    def test_too_many_alternatives_are_not_listed(self) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program("record R { a: int }\n")
+
+        assert "; expected" not in str(exc_info.value)
+
+    def test_every_terminal_has_a_display_name(self) -> None:
+        """The expected list names any terminal the parser can accept."""
+        from agnette.agl.parser import errors, parser
+
+        states = parser._PARSER.parser.parser._parse_table.states
+        terminals = {name for actions in states.values() for name in actions if name.isupper()}
+
+        assert terminals <= errors._TERMINAL_DISPLAY.keys()
+
+    @pytest.mark.parametrize(
+        "source",
+        ["let x = 1;\nlet y = 2\n", "def f() -> int =\n  let x = 1;  # note\n  x\n"],
+        ids=("module", "block"),
+    )
+    def test_semicolon_ending_a_line_is_named_at_the_semicolon(self, source: str) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program(source)
+
+        span = exc_info.value.span
+        assert source[span.start_offset : span.end_offset] == ";"
+        assert "';'" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            'let y = case x of\n  1 => "a"\n  2 => "b"\n',
+            "enum Color\n  Red\n  Green\n",
+        ],
+        ids=("case", "enum"),
+    )
+    def test_unbarred_second_branch_or_member_is_told_to_start_with_a_bar(
+        self, source: str
+    ) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program(source)
+
+        assert exc_info.value.span.start_line == 3
+        assert "'|'" in str(exc_info.value)
+
+    def test_else_if_is_pointed_at_the_branch_form(self) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program("if a =>\n  1\nelse if b =>\n  2\n")
+
+        assert "'| cond => ...'" in str(exc_info.value)
+
+    def test_else_without_arrow_alone_gets_no_branch_advice(self) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program("if a =>\n  1\nelse:\n  2\n")
+
+        assert "'=>'" in str(exc_info.value)
+        assert "cond" not in str(exc_info.value)
+
+    def test_postfix_conditional_is_pointed_at_the_leading_form(self) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program("let x = 1 if a else 2\n")
+
+        assert "'if cond => a else => b'" in str(exc_info.value)
+
+    @pytest.mark.parametrize("source", ["print(1) if c\n", "not if x => y else => z\n"])
+    def test_an_if_after_an_operand_without_a_bare_else_gets_no_conditional_advice(
+        self, source: str
+    ) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program(source)
+
+        assert "Unexpected 'if'" in str(exc_info.value)
+        assert "conditional" not in str(exc_info.value)
+
+    def test_inline_compound_in_an_arrow_body_may_be_a_block_or_parenthesized(self) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program("if a => if b => 1 else => 2 else => 3\n")
+
+        assert "indented block" in str(exc_info.value)
+        assert "parenthesize" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "source",
+        ["let x == 5\n", "case x of\n  A(y) if y > 1 => 1\n"],
+        ids=("comparison", "guard"),
+    )
+    def test_a_misplaced_token_is_not_explained_as_another_mistake(self, source: str) -> None:
+        """Neither a chained comparison nor an inline compound: just what was expected."""
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program(source)
+
+        assert "; expected " in str(exc_info.value)
+        assert "non-associative" not in str(exc_info.value)
+        assert "not allowed" not in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------

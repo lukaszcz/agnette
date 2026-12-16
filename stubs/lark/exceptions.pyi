@@ -18,6 +18,8 @@ class _ParserState:
 class _InteractiveParser:
     parser_state: _ParserState
 
+    def accepts(self) -> set[str]: ...
+
 class UnexpectedToken(UnexpectedInput):
     token: Token
     expected: set[str]

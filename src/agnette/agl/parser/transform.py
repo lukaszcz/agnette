@@ -144,7 +144,7 @@ _SCOPED_DECLARATIONS = (
 # binder path, which reuses `decl_head`; a `let` binder path never raises
 # this — a chain that fails the spellable-as-a-declaration-head test simply
 # keeps its constructor-pattern meaning instead.
-_MODULE_ROUTE_MESSAGE = "scope paths use '::' between name segments."
+_MODULE_ROUTE_MESSAGE = "Scope paths use '::' between name segments."
 
 #: What separates the segments of a module route and, written first, anchors it.
 _ROUTE_SEPARATOR = "/"
@@ -189,7 +189,7 @@ class _ModuleBody:
 
 
 MISPLACED_INNER_ATTRIBUTE_MESSAGE = (
-    "inner attribute must precede every other item of its module or scope region."
+    "An inner attribute must precede every other item of its module or scope region."
 )
 
 
@@ -562,7 +562,7 @@ class AstBuilder(Transformer):
         block = body.block
         stray_end = next((item for item in block.items if _is_stray_scope_end(item)), None)
         if stray_end is not None:
-            raise AglSyntaxError("stray 'end'; no scope region is open.", span=stray_end.span)
+            raise AglSyntaxError("Stray 'end'; no scope region is open.", span=stray_end.span)
         span = self._span_from_meta(meta)
         return syntax.Program(
             body=block, span=span, node_id=self._next_id(), attributes=body.attributes
@@ -614,7 +614,7 @@ class AstBuilder(Transformer):
             if isinstance(item, syntax.UseDecl):
                 if seen_non_header:
                     raise AglSyntaxError(
-                        "use declarations must precede non-header items.",
+                        "'use' declarations must precede non-header items.",
                         span=item.span,
                     )
             elif not isinstance(item, (syntax.ImportDecl, syntax.ExportDecl)):
@@ -628,7 +628,7 @@ class AstBuilder(Transformer):
         )
         if misplaced_use is not None:
             raise AglSyntaxError(
-                "use declarations are only allowed at module root or in scope regions.",
+                "'use' declarations are only allowed at module root or in scope regions.",
                 span=misplaced_use.span,
             )
         return block
@@ -704,7 +704,7 @@ class AstBuilder(Transformer):
         ):
             closer_span = closer.segments[0][1]
             raise AglSyntaxError(
-                f"scope closer does not match; expected 'end {header.spelling}'.",
+                f"Scope closer does not match; expected 'end {header.spelling}'.",
                 span=closer_span,
             )
 
@@ -722,7 +722,7 @@ class AstBuilder(Transformer):
         if disallowed is not None:
             form, span = _rejected_scope_item(cast(_RejectedScopeItem, disallowed))
             raise AglSyntaxError(
-                f"scope regions cannot contain {form}.",
+                f"Scope regions cannot contain {form}.",
                 span=span,
             )
 
@@ -801,7 +801,7 @@ class AstBuilder(Transformer):
     def _require_infix_at_keyword(self, meta: Meta, args: _Args) -> None:
         first_name = _typed_token(args, "NAME")
         if first_name is None or str(first_name) != "at":
-            raise syntax_error_from_meta(meta, "infix priority must start with 'at'.")
+            raise syntax_error_from_meta(meta, "Infix priority must start with 'at'.")
 
     def priority_delta_plus(self, meta: Meta, args: _Args) -> int:
         tok = _required_token(args, "INT")
@@ -1245,7 +1245,7 @@ class AstBuilder(Transformer):
             )
         else:
             raise AglSyntaxError(
-                "assignment target must be a variable, indexed expression, or field.",
+                "Assignment target must be a variable, indexed expression, or field.",
                 span=lhs.span,
             )
         span = self._span_from_meta(meta)
@@ -1270,7 +1270,7 @@ class AstBuilder(Transformer):
             return None
         if any(segment.type_args is not None for segment in chain.segments):
             raise AglSyntaxError(
-                "a qualified assignment target cannot apply type arguments to a qualifier "
+                "A qualified assignment target cannot apply type arguments to a qualifier "
                 "segment; type-qualified constructor forms are not assignment targets.",
                 span=ref.span,
             )
@@ -1302,11 +1302,11 @@ class AstBuilder(Transformer):
             if name == "array":
                 if len(type_args) == 1:
                     return ArrayT(elem=type_args[0], span=span, node_id=nid)
-                raise syntax_error_from_meta(meta, "array[] takes exactly one type argument")
+                raise syntax_error_from_meta(meta, "'array' takes exactly one type argument.")
             if name == "dict":
                 if len(type_args) == 2:
                     return DictT(key=type_args[0], value=type_args[1], span=span, node_id=nid)
-                raise syntax_error_from_meta(meta, "dict[] takes exactly two type arguments")
+                raise syntax_error_from_meta(meta, "'dict' takes exactly two type arguments.")
             return AppliedT(name=name, args=type_args, span=span, node_id=nid)
         if name == "text":
             return TextT(span=span, node_id=nid)
@@ -1638,7 +1638,7 @@ class AstBuilder(Transformer):
             # The bound, not the value: an out-of-range literal can carry
             # well over a million digits, and *span* already identifies the
             # rejected source text.
-            raise AglSyntaxError("decimal literal is out of range", span=span)
+            raise AglSyntaxError("Decimal literal is out of range.", span=span)
         return syntax.DecimalLit(value=value, span=span, node_id=self._next_id())
 
     def lit_decimal(self, meta: Meta, args: _Args) -> syntax.DecimalLit:
@@ -1928,12 +1928,12 @@ class AstBuilder(Transformer):
         ]
         for digits, span in numbered:
             if digits == "0":
-                raise AglSyntaxError("placeholder index must be positive.", span=span)
+                raise AglSyntaxError("Placeholder index must be positive.", span=span)
             if digits.startswith("0"):
-                raise AglSyntaxError("placeholder index must not have a leading zero.", span=span)
+                raise AglSyntaxError("Placeholder index must not have a leading zero.", span=span)
         if bare and numbered:
             raise AglSyntaxError(
-                "placeholder arguments cannot mix bare and numbered forms in one call.",
+                "Placeholder arguments cannot mix bare and numbered forms in one call.",
                 span=numbered[0][1],
             )
         if not numbered:
@@ -1943,16 +1943,16 @@ class AstBuilder(Transformer):
         for digits, span in numbered:
             index = int(digits)
             if index in seen:
-                raise AglSyntaxError(f"placeholder numbered index ?{index} is repeated.", span=span)
+                raise AglSyntaxError(f"Numbered placeholder '?{index}' is repeated.", span=span)
             seen[index] = span
         expected = set(range(1, len(numbered) + 1))
         actual = set(seen)
         if actual != expected:
             missing = sorted(expected - actual)
-            detail = f" missing ?{missing[0]}." if missing else ""
+            detail = f" ('?{missing[0]}' is missing)" if missing else ""
             raise AglSyntaxError(
-                "numbered placeholder arguments must not have a gap; "
-                f"use each index from ?1 to ?{len(numbered)} exactly once.{detail}",
+                "Numbered placeholder arguments must not have a gap; "
+                f"use each index from '?1' to '?{len(numbered)}' exactly once{detail}.",
                 span=call_span,
             )
 
@@ -1975,7 +1975,7 @@ class AstBuilder(Transformer):
             if isinstance(a, (syntax.NamedArg, _RawNamedArg)):
                 if a.name in seen_names:
                     raise AglSyntaxError(
-                        f"duplicate argument {a.name!r}.",
+                        f"Duplicate argument '{a.name}'.",
                         span=a.span,
                     )
                 seen_names[a.name] = a.span
@@ -2053,7 +2053,7 @@ class AstBuilder(Transformer):
             segment.type_args is not None for segment in key.qualifier.segments
         ):
             raise AglSyntaxError(
-                "an attribute key names a binding; type arguments have no meaning here.",
+                "An attribute key names a binding; type arguments have no meaning here.",
                 span=key.span,
             )
         # A raw infix chain is grouped later, by scope resolution.
@@ -2553,8 +2553,8 @@ class AstBuilder(Transformer):
         for clause in clauses:
             if finalizer is not None:
                 raise AglSyntaxError(
-                    "a `finally` clause must be the last clause of a `try`; "
-                    "no `catch` or `finally` may follow it.",
+                    "A 'finally' clause must be the last clause of a 'try'; "
+                    "no 'catch' or 'finally' may follow it.",
                     span=cast(syntax.CatchClause | _Finalizer, clause).span,
                 )
             if isinstance(clause, _Finalizer):
@@ -3602,7 +3602,7 @@ def _reject_positional_after_keyed(pos_arg_span: SourceSpan, *, seen_keyed: bool
     """
     if seen_keyed:
         raise AglSyntaxError(
-            "positional argument after named argument is not allowed.",
+            "A positional argument cannot follow a named argument.",
             span=pos_arg_span,
         )
 
