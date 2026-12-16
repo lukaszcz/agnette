@@ -2494,9 +2494,16 @@ class _Lowerer:
                                     fields=(
                                         (
                                             "message",
-                                            IrConstText(
+                                            IrRenderTemplate(
                                                 location=loc,
-                                                value="loop step must be positive",
+                                                segments=(
+                                                    IrTemplateText(
+                                                        "Loop step must be positive, got "
+                                                    ),
+                                                    IrTemplateValue(
+                                                        IrLoad(location=loc, symbol=step_sym)
+                                                    ),
+                                                ),
                                             ),
                                         ),
                                     ),
@@ -2681,9 +2688,10 @@ class _Lowerer:
                                         IrRenderTemplate(
                                             location=loc,
                                             segments=(
-                                                IrTemplateText("Loop exhausted after "),
+                                                IrTemplateText(
+                                                    "Loop exhausted its iteration limit of "
+                                                ),
                                                 IrTemplateValue(IrLoad(location=loc, symbol=n_sym)),
-                                                IrTemplateText(" iterations"),
                                             ),
                                         ),
                                     ),

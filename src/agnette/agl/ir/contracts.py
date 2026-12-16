@@ -763,14 +763,17 @@ class TypeDescriptor:
         """
         if self.decode is None or self.is_structured_exec(exec_result):
             if format_name:
-                return f"format {format_name!r} is not accepted by a {self.label} target"
+                return f"Format {format_name!r} is not accepted by a {self.label} target"
             if strict_json:
-                return f"strict-json is not accepted by a {self.label} target"
+                return f"Argument 'strict-json' is not accepted by a {self.label} target"
             return None
         if format_name not in ("", self.codec):
-            return f"format {format_name!r} does not match the {self.codec!r} codec of {self.label}"
+            return f"Format {format_name!r} does not match the {self.codec!r} codec of {self.label}"
         if strict_json and self.codec != "json":
-            return f"strict-json requires the 'json' codec, but {self.label} uses {self.codec!r}"
+            return (
+                f"Argument 'strict-json' requires the 'json' codec, "
+                f"but {self.label} uses {self.codec!r}"
+            )
         return None
 
     def output_contract(
