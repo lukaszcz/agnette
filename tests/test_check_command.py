@@ -28,6 +28,7 @@ from typer.main import get_command
 import agnette.agm.cli as cli
 import agnette.agm.commands.check as check_command
 from agnette.agm.cli_support.args import CheckArgs
+from agnette.core.path import display_path
 from agnette.packages.store import global_store
 
 # Building the Typer app's Click command tree costs more than the assertions in
@@ -674,9 +675,9 @@ def test_check_searches_the_development_std_checkout_holding_the_entry(
 
     # The entry's own path is stripped first, so the checkout is proven present
     # as a searched root rather than as the name of the file being checked.
-    searched = capsys.readouterr().err.replace(str(entry.resolve()), "").replace(str(entry), "")
-    assert str(checkout.resolve()) in searched
-    assert str(store_root.resolve()) not in searched
+    searched = capsys.readouterr().err.replace(display_path(entry.resolve()), "")
+    assert display_path(checkout.resolve()) in searched
+    assert display_path(store_root.resolve()) not in searched
 
 
 _CONSTRUCTOR_FORMS = """\

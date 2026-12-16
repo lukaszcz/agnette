@@ -13,10 +13,15 @@ class UnexpectedInput(LarkError):
     pos_in_stream: int
 
 class _ParserState:
+    state_stack: list[int]
     value_stack: list[Tree | Token]
 
 class _InteractiveParser:
     parser_state: _ParserState
+
+    def accepts(self) -> set[str]: ...
+    def copy(self, deepcopy_values: bool = ...) -> _InteractiveParser: ...
+    def feed_token(self, token: Token) -> object: ...
 
 class UnexpectedToken(UnexpectedInput):
     token: Token

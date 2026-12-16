@@ -102,11 +102,11 @@ def _read_hex4(source: str, offset: int, pos: int) -> tuple[int, int]:
     digits = ""
     for _ in range(4):
         if pos >= len(source):
-            raise ValueSyntaxError("Incomplete \\uXXXX escape", offset, pos)
+            raise ValueSyntaxError("incomplete \\uXXXX escape", offset, pos)
         digit = source[pos]
         pos += 1
         if digit not in _HEX_DIGITS:
-            raise ValueSyntaxError(f"Invalid hex digit in \\uXXXX escape: {digit!r}", offset, pos)
+            raise ValueSyntaxError(f"invalid hex digit {digit!r} in \\uXXXX escape", offset, pos)
         digits += digit
     return int(digits, 16), pos
 
@@ -145,7 +145,7 @@ def decode_escape(source: str, offset: int) -> tuple[str, int]:
     """
     pos = offset + 1
     if pos >= len(source):
-        raise ValueSyntaxError("Unexpected end of input after backslash", offset, pos)
+        raise ValueSyntaxError("unexpected end of input after backslash", offset, pos)
     ch = source[pos]
     pos += 1
     if ch in ESCAPE_DECODE:
@@ -153,12 +153,12 @@ def decode_escape(source: str, offset: int) -> tuple[str, int]:
     if ch == "u":
         hi, pos = _read_hex4(source, offset, pos)
         if 0xDC00 <= hi <= 0xDFFF:
-            raise ValueSyntaxError(f"Lone low surrogate escape: \\u{hi:04x}", offset, pos)
+            raise ValueSyntaxError(f"lone low surrogate escape \\u{hi:04x}", offset, pos)
         if 0xD800 <= hi <= 0xDBFF:
             pair = _try_low_surrogate(source, pos)
             if pair is None:
                 raise ValueSyntaxError(
-                    f"High surrogate escape \\u{hi:04x} must be followed by a low "
+                    f"high surrogate escape \\u{hi:04x} must be followed by a low "
                     "surrogate \\uXXXX escape",
                     offset,
                     pos,
@@ -166,7 +166,7 @@ def decode_escape(source: str, offset: int) -> tuple[str, int]:
             lo, pos = pair
             return chr(0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)), pos
         return chr(hi), pos
-    raise ValueSyntaxError(f"Unknown escape sequence: \\{ch}", offset, pos)
+    raise ValueSyntaxError(f"unknown escape sequence '\\{ch}'", offset, pos)
 
 
 def scan_number(source: str, offset: int) -> tuple[bool, int]:

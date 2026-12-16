@@ -4,16 +4,14 @@ This module maps Lark's ``UnexpectedToken`` (the only error the LALR parser
 raises over the AgL lexer) and lexer ``LexError`` to ``AglSyntaxError``
 carrying a ``SourceSpan`` and a user-facing message.
 
-Special cases:
-- If the unexpected token is any comparison operator (``==``, ``!=``, ``<``,
-  ``<=``, ``>``, ``>=``) and that operator is NOT in the expected set, the
-  parser has already consumed one complete comparison expression and a second
-  one was chained, which is non-associative in AgL.  A targeted
-  "comparisons are non-associative; parenthesize" message is emitted instead of
-  the generic "Unexpected token" fallback.
-- The fallback quotes the unexpected token's spelling, so a token that has none
-  is named instead: end of input, end of block, and indentation all reach the
-  parser as zero-width layout tokens.
+- A handful of recognizable mistakes get a message of their own (a missing
+  ``=>`` after ``else``, an unclosed scope region, a misplaced placeholder, a
+  compound form in an inline body, a ``try`` without clauses, a stray ``;``).
+- The fallback names the unexpected token; one with no spelling is named
+  instead: end of input, end of block, newline and indentation all reach the
+  parser as zero-width layout tokens.  It then lists what the parser would have
+  accepted there, when that is few enough alternatives to read (see
+  :func:`_expected_clause`).
 - Every message produced from a Lark exception (not a ``LexError``) gets a
   uniform final pass: a spacing hint is appended when a NAME token ending in
   ``$`` appears on the offending token's line before it, e.g. ``exec$ date``
@@ -30,52 +28,79 @@ import re
 from typing import TYPE_CHECKING, Sequence
 
 from lark import Tree
+from lark.lexer import Token
 
 from agnette.agl.diagnostics import AglSyntaxError as AglSyntaxError
 from agnette.agl.diagnostics import dollar_spacing_hint, piping_hint
+from agnette.agl.keywords import KEYWORDS, SOFT_KEYWORDS
 from agnette.agl.lexer.operators import OPERAND_END_TYPES, scanner_token_type
 from agnette.agl.lexer.positions import token_span
-from agnette.agl.lexer.tokens import LAYOUT_TOKENS, NAME, VERBATIM_END, VERBATIM_START
+from agnette.agl.lexer.scanner import OPERATOR_TOKEN_SPELLINGS
+from agnette.agl.lexer.tokens import (
+    ARROW,
+    AT,
+    CALL_LBRACE,
+    DCOLON,
+    DECIMAL,
+    DEDENT,
+    DO_LSQB,
+    DOT,
+    END,
+    ENV_HOLE,
+    EQ_EQ,
+    EXPORT,
+    GE,
+    GRAMMAR_TOKEN_REMAP,
+    GT,
+    IMPORT,
+    INDENT,
+    INDEX_LSQB,
+    INNER_AT,
+    INT,
+    INTERP_END,
+    INTERP_START,
+    LAYOUT_TOKENS,
+    LBRACE,
+    LE,
+    LPAR,
+    LSQB,
+    LT,
+    MINUS,
+    MODPATH,
+    MODQUAL,
+    NAME,
+    NEQ,
+    NEWLINE,
+    NOT,
+    OP_NAME,
+    PLACEHOLDER_NUM,
+    PLUS,
+    QUOTED_ENV_HOLE,
+    SCOPE,
+    SEMICOLON,
+    SLASH,
+    STAR,
+    STRING_FRAGMENT,
+    TEMPLATE_END,
+    TEMPLATE_START,
+    TYPEARG_LSQB,
+    USE,
+    VERBATIM_END,
+    VERBATIM_START,
+    WILDCARD,
+)
 from agnette.agl.syntax.spans import SourceSpan
+from agnette.util.text import one_of
 
 if TYPE_CHECKING:
     from lark.exceptions import UnexpectedToken
-    from lark.lexer import Token
 
-# All comparison operator token types (mirrors tokens.py).  Equality is ``==``
-# (``EQ_EQ``); ``=`` (``EQ``) is a binder / named-arg separator, not a comparison.
-_CMP_OPS: frozenset[str] = frozenset({"EQ_EQ", "NEQ", "LT", "LE", "GT", "GE"})
-
-# Compound forms (``if`` / ``case`` / ``try``) whose statement spelling is only
-# valid in an indented block (a *suite*), never inline after ``=>``, ``until``,
-# or in a ``case`` *expression* branch.  When
-# one of these tokens is the unexpected token, the parser was at a position
-# where the grammar's bar-safe inline forms forbid a nested compound statement.
+# Compound forms (``if`` / ``case`` / ``try``) that no inline position admits
+# unparenthesized: an inline ``=>``/``catch`` body, an ``until`` condition, an
+# operand.
 _INLINE_BLOCKED: frozenset[str] = frozenset({"IF", "CASE", "TRY"})
 
-# Lark terminal names that begin a *statement* (a suite element).  When any of
-# these is in the expected set, the parser was expecting an indented block /
-# statement position — so a blocked compound there should be written as an
-# indented block (a suite), not parenthesized as an expression.  ``_INDENT``
-# itself signals "a suite may begin here".
-_STMT_STARTERS: frozenset[str] = frozenset(
-    {
-        "LET",
-        "VAR",
-        "SET",
-        "PASS",
-        "PRINT",
-        "RAISE",
-        "DO",
-        "INPUT",
-        "ENUM",
-        "RECORD",
-        "TYPE",
-        "TRAIT",
-        "INSTANCE",
-        "_INDENT",
-    }
-)
+_END_OF_INPUT = "$END"
 
 _ELSE_BEFORE_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])else\s*$")
 # A genuine placeholder token (`?` or `?N`) starts a fresh token, so it is only
@@ -95,10 +120,144 @@ _ITEM_ENDERS: frozenset[str] = frozenset({"$END", "_DEDENT", "_NEWLINE", "SEMICO
 # indented block reaches ``_DEDENT`` first.  Layout tokens with a message of
 # their own are handled ahead of this fallback naming.
 _ZERO_WIDTH_TOKEN_NAMES: dict[str, str] = {
-    "$END": "end of input",
-    "_DEDENT": "end of block",
-    "_INDENT": "indentation",
+    _END_OF_INPUT: "end of input",
+    DEDENT: "end of block",
+    INDENT: "indentation",
+    NEWLINE: "newline",
 }
+
+# How an "expected ..." list shows each terminal: its spelling in quotes, or a
+# phrase for a token class.  Total over the grammar's terminals.
+_TERMINAL_DISPLAY: dict[str, str] = {
+    **{GRAMMAR_TOKEN_REMAP[keyword]: f"'{keyword}'" for keyword in KEYWORDS},
+    **{keyword.upper(): f"'{keyword}'" for keyword in SOFT_KEYWORDS},
+    **{token: f"'{spelling}'" for token, spelling in OPERATOR_TOKEN_SPELLINGS.items()},
+    INDEX_LSQB: "'['",
+    TYPEARG_LSQB: "'['",
+    DO_LSQB: "'['",
+    CALL_LBRACE: "'{'",
+    INTERP_END: "'}'",
+    INNER_AT: "'@!'",
+    WILDCARD: "'/*'",
+    PLACEHOLDER_NUM: "'?'",
+    VERBATIM_START: "'$'",
+    NAME: "a name",
+    MODQUAL: "a name",
+    MODPATH: "a module path",
+    OP_NAME: "an operator",
+    INT: "a number",
+    DECIMAL: "a number",
+    TEMPLATE_START: "a string",
+    STRING_FRAGMENT: "string text",
+    INTERP_START: "'%{'",
+    ENV_HOLE: "'%${'",
+    QUOTED_ENV_HOLE: "'%!${'",
+    TEMPLATE_END: "the end of the string",
+    VERBATIM_END: "the end of the string",
+    NEWLINE: "a newline",
+    INDENT: "an indented block",
+    DEDENT: "the end of the block",
+    _END_OF_INPUT: "the end of input",
+}
+
+# Tokens that begin an operand, and the further ones that begin an expression.
+_OPERAND_STARTS: frozenset[str] = frozenset(
+    {
+        NAME,
+        MODQUAL,
+        DCOLON,
+        DOT,
+        INT,
+        DECIMAL,
+        "TRUE",
+        "FALSE",
+        "NULL",
+        TEMPLATE_START,
+        VERBATIM_START,
+        LPAR,
+        LSQB,
+        LBRACE,
+        MINUS,
+        NOT,
+        OP_NAME,
+        "BREAK",
+        "CONTINUE",
+    }
+)
+_EXPRESSION_STARTS: frozenset[str] = _OPERAND_STARTS | {
+    "IF",
+    "CASE",
+    "TRY",
+    "DO",
+    "FOR",
+    "WHILE",
+    "FN",
+    "RAISE",
+    "RETURN",
+}
+# Tokens that continue an operand: infix operators, record update and postfix forms.
+_OPERATORS: frozenset[str] = frozenset(
+    {
+        "AND",
+        "OR",
+        "IN",
+        "IS",
+        "AS",
+        "AS_QUESTION",
+        "WITH",
+        EQ_EQ,
+        NEQ,
+        LT,
+        LE,
+        GT,
+        GE,
+        PLUS,
+        MINUS,
+        STAR,
+        SLASH,
+        OP_NAME,
+        DOT,
+        DCOLON,
+        LPAR,
+        INDEX_LSQB,
+        TYPEARG_LSQB,
+        CALL_LBRACE,
+    }
+)
+# Tokens that begin a declaration, attributes included.
+_DECLARATION_STARTS: frozenset[str] = frozenset(
+    {
+        "LET",
+        "VAR",
+        "DEF",
+        "PROGRAM",
+        "RECORD",
+        "ENUM",
+        "EXCEPTION",
+        "TYPE",
+        "TRAIT",
+        "INSTANCE",
+        "INFIXL",
+        "INFIXR",
+        "BUILTIN",
+        "EXTERN",
+        IMPORT,
+        USE,
+        EXPORT,
+        SCOPE,
+        AT,
+        INNER_AT,
+    }
+)
+# Membership of these decides the parser's position: every operand start is
+# accepted with the first, every infix operator with the second, every
+# declaration with the third.
+_OPERAND_PROBE: frozenset[str] = frozenset({NAME, INT, TEMPLATE_START})
+_OPERATOR_PROBE: frozenset[str] = frozenset({EQ_EQ, PLUS, "AND"})
+_DECLARATION_PROBE: frozenset[str] = frozenset({"LET", "DEF"})
+
+# An "expected ..." list longer than this is noise rather than guidance.
+_MAX_ALTERNATIVES = 6
 
 
 # An inline `=>` body is a single item: no binders, no `;` sequence.  Both are
@@ -130,47 +289,23 @@ def _end_of_source_span(source_text: str) -> SourceSpan:
     )
 
 
-def _make_chained_comparison_error(span: SourceSpan) -> AglSyntaxError:
-    """Targeted diagnostic for chained comparisons.
+def _make_inline_compound_error(keyword: str, span: SourceSpan, *, suite: bool) -> AglSyntaxError:
+    """Targeted diagnostic for a compound form where only an inline operand may stand.
 
-    All comparison operators (``==``, ``!=``, ``<``, ``<=``, ``>``, ``>=``) are
-    non-associative in AgL: ``x == y == z``, ``1 < 2 < 3``, ``a <= b != c`` are
-    all parse errors.  When the parser sees a comparison operator as the
-    *unexpected* token AND that operator is absent from the *expected* set, a
-    full comparison expression was already consumed and a second was chained —
-    the friendly message below is emitted instead of the generic fallback.
+    ``if`` / ``case`` / ``try`` are open forms: unparenthesized, they extend
+    rightwards past an inline position.  *suite* is whether an indented block
+    may stand here instead (an ``=>`` or ``catch`` body); parentheses work
+    everywhere.
     """
-    return AglSyntaxError(
-        "Comparisons are non-associative; parenthesize explicitly, e.g. `(x == y) == z`.",
-        span=span,
-    )
-
-
-def _make_inline_compound_error(
-    keyword: str, span: SourceSpan, *, stmt_context: bool
-) -> AglSyntaxError:
-    """Targeted diagnostic for a compound form blocked inline.
-
-    ``if`` / ``case`` / ``try`` may not appear directly in a bar-safe inline
-    position (an inline ``=>`` branch body, an inline ``catch`` body, after
-    ``until``, or as a ``case`` *expression* branch).  ``stmt_context`` selects
-    the honest, actionable guidance:
-
-    - ``True``: a statement was expected here, so the compound must be written
-      as an indented block (a suite).
-    - ``False``: an expression was expected here, so a ``case`` expression must
-      be parenthesized; ``if``/``try`` have no expression form at all.
-    """
-    if stmt_context:
-        guidance = f"`{keyword}` is not allowed inline here; write it as an indented block instead."
-    elif keyword == "case":
-        guidance = (
-            "`case` is not allowed inline here; "
-            "parenthesize the case expression, e.g. `(case x of ...)`."
+    if suite:
+        return AglSyntaxError(
+            f"'{keyword}' is not allowed inline here; "
+            "write it as an indented block or parenthesize it.",
+            span=span,
         )
-    else:
-        guidance = f"`{keyword}` is not allowed inline here; write it as an indented block instead."
-    return AglSyntaxError(guidance, span=span)
+    return AglSyntaxError(
+        f"'{keyword}' is not allowed here unparenthesized; write '({keyword} ...)'.", span=span
+    )
 
 
 def _completed_try(exc: UnexpectedToken) -> bool:
@@ -199,19 +334,119 @@ def _inline_body_guidance(value: str, source_text: str, token_pos: int) -> str |
     if source_text[arrow + 2 : token_pos].strip():
         return None
     return (
-        f"a `{value}` binding cannot be an inline `=>` body; "
-        f"parenthesize it (`({value} x = ...; x)`) or use an indented block."
+        f"A '{value}' binding cannot be an inline '=>' body; "
+        f"parenthesize it ('({value} x = ...; x)') or use an indented block."
     )
 
 
-def _make_missing_else_arrow_error(span: SourceSpan) -> AglSyntaxError:
-    return AglSyntaxError("Missing `=>` after `else`.", span=span)
+def _make_missing_else_arrow_error(span: SourceSpan, *, else_if: bool) -> AglSyntaxError:
+    """*else_if* is whether an ``if`` follows the ``else``: a further condition is a branch."""
+    advice = "; write a further condition as a '| cond => ...' branch before 'else'"
+    return AglSyntaxError(f"Missing '=>' after 'else'{advice if else_if else ''}.", span=span)
 
 
 def _make_placeholder_position_error(span: SourceSpan) -> AglSyntaxError:
     return AglSyntaxError(
-        "placeholder is only allowed as a whole parenthesized call argument.",
+        "A '?' placeholder is only allowed as a whole parenthesized call argument.",
         span=span,
+    )
+
+
+def _alternatives(accepted: frozenset[str]) -> list[str]:
+    """Name what *accepted*, the terminals the parser would take, stand for.
+
+    A whole token class reads as one alternative: the starts of an expression
+    where an operand may begin, operators (and a juxtaposed argument) where one
+    may continue, the starts of a declaration.  A newline covers the end of the
+    block and of the input.
+    """
+    rest = set(accepted)
+    classes: set[str] = set()
+    if _OPERAND_PROBE <= rest and EQ_EQ not in rest:
+        classes.add("an expression")
+        rest -= _EXPRESSION_STARTS
+    elif _OPERATOR_PROBE <= rest:
+        classes.add("an operator")
+        if INT in rest:
+            classes.add("an argument")
+        rest -= _OPERATORS | _OPERAND_STARTS
+    if _DECLARATION_PROBE <= rest:
+        classes.add("a declaration")
+        rest -= _DECLARATION_STARTS
+    if NEWLINE in rest:
+        rest -= {DEDENT, _END_OF_INPUT}
+    if NAME in rest:
+        # Where a name is declared or a type written, these spell names too.
+        rest -= {OP_NAME, NOT}
+    return sorted(classes | {_TERMINAL_DISPLAY[terminal] for terminal in rest}, key=_spelled_last)
+
+
+def _spelled_last(alternative: str) -> tuple[bool, str]:
+    """Order quoted spellings before phrases, each alphabetically."""
+    return not alternative.startswith("'"), alternative
+
+
+def _expected_clause(accepted: frozenset[str]) -> str:
+    """``; expected A, B or C`` for *accepted*, or nothing when that is too many to read."""
+    alternatives = _alternatives(accepted)
+    return f"; expected {one_of(alternatives)}" if len(alternatives) <= _MAX_ALTERNATIVES else ""
+
+
+def _accepted_instead(exc: UnexpectedToken, tokens: Sequence[Token]) -> frozenset[str]:
+    """The terminals the parser would have taken in place of the unexpected token.
+
+    The parser rejects a token only after making every reduction it allows, which
+    can rule out continuations (an operator after an operand) that were valid
+    before them. So the token stream is replayed up to the unexpected token from
+    a copy reset to its bottom, start state.
+    """
+    replay = exc.interactive_parser.copy(deepcopy_values=False)
+    state = replay.parser_state
+    del state.state_stack[1:]
+    state.value_stack.clear()
+    end = (
+        len(tokens)
+        if exc.token.type == _END_OF_INPUT
+        else next(index for index, tok in enumerate(tokens) if tok is exc.token)
+    )
+    for tok in tokens[:end]:
+        replay.feed_token(tok)
+    return frozenset(replay.accepts())
+
+
+def _last_token(exc: UnexpectedToken, token_type: str) -> Token | None:
+    """The token the parser shifted last, if it is a *token_type* not yet reduced."""
+    top = exc.interactive_parser.parser_state.value_stack[-1]
+    return top if isinstance(top, Token) and top.type == token_type else None
+
+
+def _trailing_else(tokens: Sequence[Token], span: SourceSpan) -> bool:
+    """Whether a bare ``else`` follows *span* on its line, as in ``a if c else b``.
+
+    AgL's own ``else`` is followed by ``=>``.
+    """
+    rest = [
+        tok
+        for tok in tokens
+        if (at := token_span(tok)).start_line == span.start_line
+        and at.start_offset > span.start_offset
+    ]
+    return any(
+        tok.type == "ELSE" and following.type != ARROW
+        for tok, following in zip(rest, rest[1:], strict=False)
+    )
+
+
+def _first_token_after(tokens: Sequence[Token], span: SourceSpan) -> SourceSpan:
+    """The span of the first real token after *span*'s start, else *span*."""
+    return next(
+        (
+            following
+            for tok in tokens
+            if tok.type not in _LAYOUT_TOKEN_TYPES
+            and (following := token_span(tok)).start_offset > span.start_offset
+        ),
+        span,
     )
 
 
@@ -231,7 +466,7 @@ def _is_placeholder_position_error(*, token_type: str, source_text: str, token_p
 # Zero-width layout/end token types that carry no line of their own: the
 # spacing hint's anchor line for one of these is borrowed from the last real
 # token before it, the same way Lark borrows $END's reported position.
-_LAYOUT_TOKEN_TYPES: frozenset[str] = LAYOUT_TOKENS | {"$END"}
+_LAYOUT_TOKEN_TYPES: frozenset[str] = LAYOUT_TOKENS | {_END_OF_INPUT}
 
 
 def _dollar_spacing_hint(
@@ -320,7 +555,7 @@ def syntax_error_from_lark(
     :func:`~agnette.agl.lexer.token_collector`); every message gets one uniform
     final pass appending :func:`_dollar_spacing_hint` or :func:`_piping_hint`.
     """
-    error = _unexpected_token_error(exc, source_text=source_text)
+    error = _unexpected_token_error(exc, source_text=source_text, tokens=tokens)
     offending_type = exc.token.type
     hint = _dollar_spacing_hint(
         tokens,
@@ -338,10 +573,12 @@ def syntax_error_from_lark(
     return AglSyntaxError(f"{error}{hint}", span=error.span)
 
 
-def _unexpected_token_error(exc: UnexpectedToken, *, source_text: str) -> AglSyntaxError:
+def _unexpected_token_error(
+    exc: UnexpectedToken, *, source_text: str, tokens: Sequence[Token]
+) -> AglSyntaxError:
     """Build the syntax error for an unexpected token, without the spacing hint."""
     tok = exc.token
-    if tok.type == "$END" and tok.end_pos is None:
+    if tok.type == _END_OF_INPUT and tok.end_pos is None:
         # Lark borrows $END's position from the last token unless that
         # token is falsy (zero-width, e.g. VERBATIM_END); its synthetic
         # (1, 1) fallback has no end position.
@@ -352,8 +589,8 @@ def _unexpected_token_error(exc: UnexpectedToken, *, source_text: str) -> AglSyn
     if _is_missing_arrow_after_else(
         source_text=source_text, token_pos=pos, expected=set(exc.expected)
     ):
-        return _make_missing_else_arrow_error(span)
-    if tok.type == "$END" and "END" in exc.expected:
+        return _make_missing_else_arrow_error(span, else_if=tok.type == "IF")
+    if tok.type == _END_OF_INPUT and END in exc.expected:
         from agnette.agl.lexer import unclosed_scope_path
 
         return AglSyntaxError(
@@ -362,24 +599,15 @@ def _unexpected_token_error(exc: UnexpectedToken, *, source_text: str) -> AglSyn
         )
     if _is_placeholder_position_error(token_type=tok.type, source_text=source_text, token_pos=pos):
         return _make_placeholder_position_error(span)
-    # Chained comparison detection: the unexpected token is
-    # a comparison operator AND that operator is NOT in the expected set.
-    # When the operator IS expected, we are still before the first comparison
-    # (valid start of, e.g., ``x == y``); when it is absent, a full comparison
-    # expression was already consumed and the parser cannot continue — the
-    # user chained comparisons such as ``x == y == z``, ``1 < 2 < 3``, or
-    # ``a <= b != c``.
-    if tok.type in _CMP_OPS and tok.type not in exc.expected:
-        return _make_chained_comparison_error(span)
-    # Bar-safe inline-form rejections: a
-    # nested ``if`` / ``case`` / ``try`` appears where the grammar's inline
-    # forms forbid it (inline ``=>``/``catch`` body, after ``until``, or a
-    # ``case`` expression branch).  Differentiate "needs a suite" (a
-    # statement position) from "needs parentheses" (an expression position)
-    # by whether the expected set contains any statement starter.
-    if tok.type in _INLINE_BLOCKED:
-        stmt_context = bool(_STMT_STARTERS & set(exc.expected))
-        return _make_inline_compound_error(tok.value, span, stmt_context=stmt_context)
+    # What the parser would take here instead.  Unlike ``exc.expected``, which
+    # lists the state's lookaheads, this leaves out every token that would only
+    # fail a few reductions later.
+    accepted = _accepted_instead(exc, tokens)
+    operand_position = _OPERAND_PROBE <= accepted and EQ_EQ not in accepted
+    # An open compound form where an operand may begin: an inline `=>`/`catch`
+    # body (which a suite may replace), an `until` condition, an infix operand.
+    if tok.type in _INLINE_BLOCKED and operand_position:
+        return _make_inline_compound_error(tok.value, span, suite=INDENT in accepted)
     # A binder written directly in an inline `=>` body, which takes a
     # single item.  It is legal parenthesized or as an indented block.
     if tok.value in _INLINE_BODY_OPENERS:
@@ -389,33 +617,53 @@ def _unexpected_token_error(exc: UnexpectedToken, *, source_text: str) -> AglSyn
     # The `try` body ended while a `catch` was still expected.
     if tok.type in _TRY_BODY_ENDERS and "CATCH" in exc.expected:
         return AglSyntaxError(
-            "a `try` expression requires a `catch` or `finally` clause.",
+            "A 'try' expression requires a 'catch' or 'finally' clause.",
             span=span,
         )
     # A nested `try` closed a marked body's final item: it consumed every
     # `catch`/`finally`, so the enclosing `try` has none and the body has no value.
-    if tok.type in _TRY_BODY_ENDERS and "SEMICOLON" in exc.expected and _completed_try(exc):
+    if tok.type in _TRY_BODY_ENDERS and SEMICOLON in exc.expected and _completed_try(exc):
         return AglSyntaxError(
-            "a nested `try` at the end of a `try` body takes the enclosing "
-            "`catch`/`finally` clauses; parenthesize it.",
+            "A nested 'try' at the end of a 'try' body takes the enclosing "
+            "'catch'/'finally' clauses; parenthesize it.",
             span=span,
         )
-    if tok.type == "_INDENT" and bool(_ITEM_ENDERS & set(exc.expected)):
-        # A complete item was already in hand (its terminators are expected),
-        # so this indentation is stray — never a misplaced `$` literal,
-        # whose payload the lexer would have consumed on the header line.
-        return AglSyntaxError(
-            "Unexpected indentation; this line is more indented than its block.",
-            span=span,
-        )
-    if tok.type == "_NEWLINE":
-        if "_INDENT" in exc.expected:
+    if tok.type == INDENT:
+        # The token sits at the line break; the indented line is what is wrong.
+        span = _first_token_after(tokens, span)
+        if _ITEM_ENDERS & set(exc.expected):
+            # A complete item was already in hand (its terminators are expected),
+            # so this indentation is stray — never a misplaced `$` literal,
+            # whose payload the lexer would have consumed on the header line.
+            return AglSyntaxError(
+                "Unexpected indentation; this line is more indented than its block.",
+                span=span,
+            )
+    if tok.type == NEWLINE:
+        if INDENT in exc.expected:
             return AglSyntaxError(
                 "Expected an indented block or inline expression after this line.",
                 span=span,
             )
-        return AglSyntaxError("Unexpected newline.", span=span)
-    zero_width = _ZERO_WIDTH_TOKEN_NAMES.get(tok.type)
-    if zero_width is not None:
-        return AglSyntaxError(f"Unexpected {zero_width}.", span=span)
-    return AglSyntaxError(f"Unexpected {tok.value!r}.", span=span)
+        separator = _last_token(exc, SEMICOLON)
+        if separator is not None:
+            return AglSyntaxError(
+                "Unexpected ';' at the end of a line; "
+                "';' only separates items written on one line, so remove it.",
+                span=token_span(separator),
+            )
+    found = _ZERO_WIDTH_TOKEN_NAMES.get(tok.type) or repr(tok.value)
+    if accepted == {DEDENT} and _last_token(exc, NEWLINE) is not None:
+        # Only the `|`-separated bodies admit nothing after a line break.
+        return AglSyntaxError(
+            f"Unexpected {found}; a further case branch or enum member starts with '|'.",
+            span=span,
+        )
+    conditional = (
+        " A conditional is written 'if cond => a else => b'."
+        if tok.type == "IF" and _trailing_else(tokens, span)
+        else ""
+    )
+    return AglSyntaxError(
+        f"Unexpected {found}{_expected_clause(accepted)}.{conditional}", span=span
+    )

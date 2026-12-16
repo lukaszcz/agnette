@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 2, "message_contains": ["positional argument after named"]}}
+{"diagnostic": {"line": 2, "message_contains": ["positional argument cannot follow a named"]}}

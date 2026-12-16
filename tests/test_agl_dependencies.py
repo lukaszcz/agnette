@@ -331,7 +331,7 @@ def test_host_params_load_no_cli() -> None:
         ("artifact_storage.py", ("agnette.core.signals",)),
         ("keywords.py", ("agnette.util.ident",)),
         ("builtin_traits.py", ()),
-        ("warnings.py", ()),
+        ("warnings.py", ("agnette.util.text",)),
         ("highlight/categories.py", ()),
     ],
 )
@@ -347,8 +347,8 @@ def test_shared_leaves_sit_below_every_pass(leaf: str, allowed: tuple[str, ...])
     every disk cache writes through and imports only the stdlib-only signal
     primitives that keep its prune thread from taking signals; ``keywords``
     names only the identifier grammar leaf its plain-name predicate
-    cross-checks; ``warnings`` is the static warning
-    catalog and, like ``zones``, imports nothing under ``agnette``.
+    cross-checks; ``warnings`` is the static warning catalog and imports only
+    the dependency-free text leaf that spells its alternatives.
     """
     violations = [
         f"{leaf} imports {module}"

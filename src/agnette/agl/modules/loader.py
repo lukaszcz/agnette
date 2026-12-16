@@ -44,6 +44,7 @@ from agnette.agl.modules.errors import (
     ImportEntryError,
     MissingExternCompanion,
     ModuleNotFound,
+    ModuleReadError,
     PackageImportVisibilityError,
 )
 from agnette.agl.modules.ids import (
@@ -605,7 +606,13 @@ def _load_into_graph(
             raise ImportEntryError(mid, canonical_entry_path, span=_import_error_span(decl))
 
         build = partial(_parse_imported_module, mid, canon_path, default_stdlib=default_stdlib)
-        loaded = cached_parsed_module(mid, canon_path, default_stdlib=default_stdlib, build=build)
+        try:
+            loaded = cached_parsed_module(
+                mid, canon_path, default_stdlib=default_stdlib, build=build
+            )
+        except ModuleReadError as error:
+            error.span = _import_error_span(decl)
+            raise
         modules[mid] = loaded
         newly_loaded[mid] = loaded
         _resolve_dependencies(mid, (*loaded.imports, *loaded.export_decls))

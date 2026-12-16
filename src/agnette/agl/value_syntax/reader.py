@@ -54,8 +54,13 @@ def read_value(source: str) -> ValueNode:
     except RecursionError as exc:
         raise ValueSyntaxError("value is nested too deeply", 0, len(source)) from exc
     if pos != len(source):
-        raise ValueSyntaxError("unexpected trailing input", pos, len(source))
+        raise ValueSyntaxError(f"unexpected {_got(source, pos)} after the value", pos, len(source))
     return value
+
+
+def _got(source: str, pos: int) -> str:
+    """Name what stands at *pos* where something else was expected."""
+    return repr(source[pos]) if pos < len(source) else "end of input"
 
 
 def _skip_ws(source: str, pos: int) -> int:
@@ -67,7 +72,7 @@ def _skip_ws(source: str, pos: int) -> int:
 def _parse_value(source: str, pos: int) -> tuple[ValueNode, int]:
     pos = _skip_ws(source, pos)
     if pos >= len(source):
-        raise ValueSyntaxError("unexpected end of input", pos, pos)
+        raise ValueSyntaxError("expected a value, got end of input", pos, pos)
     ch = source[pos]
     if lexical.is_ascii_digit(ch):
         return _parse_number(source, pos)
@@ -103,7 +108,9 @@ def _parse_number(source: str, pos: int) -> tuple[ValueNode, int]:
 def _parse_negative(source: str, pos: int) -> tuple[ValueNode, int]:
     digit_pos = _skip_ws(source, pos + 1)
     if digit_pos >= len(source) or not lexical.is_ascii_digit(source[digit_pos]):
-        raise ValueSyntaxError("expected a digit after '-'", pos, digit_pos)
+        raise ValueSyntaxError(
+            f"expected a digit after '-', got {_got(source, digit_pos)}", pos, digit_pos
+        )
     is_decimal, end = lexical.scan_number(source, digit_pos)
     text = "-" + source[digit_pos:end]
     if is_decimal:
@@ -174,7 +181,9 @@ def _parse_delimited[T](
             continue
         if source[scan_pos] == close:
             return tuple(items), scan_pos + 1
-        raise ValueSyntaxError(f"expected ',' or {close!r}", scan_pos, scan_pos + 1)
+        raise ValueSyntaxError(
+            f"expected ',' or {close!r}, got {_got(source, scan_pos)}", scan_pos, scan_pos + 1
+        )
 
 
 def _parse_array(source: str, pos: int) -> tuple[ValueNode, int]:
@@ -192,7 +201,9 @@ def _parse_dict_entry(source: str, pos: int) -> tuple[DictEntry, int]:
     scan_pos = _skip_ws(source, scan_pos)
     if scan_pos >= len(source) or source[scan_pos] != ":":
         end = min(scan_pos + 1, len(source))
-        raise ValueSyntaxError("expected ':' after dict key", scan_pos, end)
+        raise ValueSyntaxError(
+            f"expected ':' after dict key, got {_got(source, scan_pos)}", scan_pos, end
+        )
     scan_pos = _skip_ws(source, scan_pos + 1)
     value, scan_pos = _parse_value(source, scan_pos)
     return DictEntry(key, value, pos, scan_pos), scan_pos
@@ -218,7 +229,11 @@ def _read_ctor_qualifier(
     member_start = _skip_ws(source, dcolon_pos + 2)
     member_end = lexical.scan_name(source, member_start)
     if member_end is None:
-        raise ValueSyntaxError("expected a name after '::'", member_start, member_start)
+        raise ValueSyntaxError(
+            f"expected a name after '::', got {_got(source, member_start)}",
+            member_start,
+            member_start,
+        )
     member_word = source[member_start:member_end]
     if not is_plain_name(member_word):
         raise ValueSyntaxError(

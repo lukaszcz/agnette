@@ -12,6 +12,22 @@ from pathlib import Path
 from agnette.agl.diagnostics import AglError
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.syntax.spans import SourceSpan
+from agnette.core.path import display_path
+
+
+def _paths(paths: tuple[Path, ...]) -> str:
+    """Spell *paths* as a diagnostic lists them."""
+    return ", ".join(display_path(path) for path in paths)
+
+
+def _not_found_reason(module_id: ModuleId, tried: tuple[Path, ...]) -> str:
+    """Why *module_id* names no file: the files *tried*, else what alone is reachable."""
+    if tried:
+        return f"no file at {_paths(tried)}"
+    package, *rest = module_id.segments
+    if rest:
+        return f"no available package is named '{package}'"
+    return f"only package modules are reachable here, as 'PACKAGE/{package}'"
 
 
 class ModuleNotFound(AglError):
@@ -19,7 +35,8 @@ class ModuleNotFound(AglError):
 
     ``module_id`` is the id that was not found.  ``searched_roots`` lists the
     loose roots searched, followed by the module trees mounted for the id's
-    leading segment, each group sorted for deterministic diagnostics.
+    leading segment, each group sorted for deterministic diagnostics; ``tried``
+    is the file looked for under each of them, in the same order.
     ``span`` is the :class:`~agnette.agl.syntax.spans.SourceSpan` of the
     ``import`` declaration that triggered the lookup, when available.
     """
@@ -28,14 +45,17 @@ class ModuleNotFound(AglError):
         self,
         module_id: ModuleId,
         searched_roots: tuple[Path, ...],
+        tried: tuple[Path, ...],
         *,
         span: SourceSpan | None = None,
     ) -> None:
-        roots_str = ", ".join(str(r) for r in searched_roots)
-        msg = f"module '{module_id.display()}' not found; searched roots: [{roots_str}]"
-        super().__init__(msg, span=span)
+        super().__init__(
+            f"Module '{module_id.display()}' not found: {_not_found_reason(module_id, tried)}.",
+            span=span,
+        )
         self.module_id = module_id
         self.searched_roots = searched_roots
+        self.tried = tried
 
 
 class AmbiguousModule(AglError):
@@ -53,12 +73,10 @@ class AmbiguousModule(AglError):
         *,
         span: SourceSpan | None = None,
     ) -> None:
-        candidates_str = ", ".join(str(c) for c in candidates)
-        msg = (
-            f"module '{module_id.display()}' is ambiguous; "
-            f"found in multiple roots: [{candidates_str}]"
+        super().__init__(
+            f"Module '{module_id.display()}' is ambiguous: it resolves to {_paths(candidates)}.",
+            span=span,
         )
-        super().__init__(msg, span=span)
         self.candidates = candidates
 
 
@@ -75,15 +93,16 @@ class ModulePrefixNotFound(AglError):
         span: SourceSpan | None = None,
     ) -> None:
         slash_prefix = "/".join(prefix)
-        msg = f"wildcard prefix '{slash_prefix}/*' matched no module"
-        super().__init__(msg, span=span)
+        super().__init__(f"Wildcard import '{slash_prefix}/*' matches no module.", span=span)
 
 
 class ModuleReadError(AglError):
-    """A module file could not be read as UTF-8 text."""
+    """A module file could not be read as UTF-8 text; *reason* says why, as a fragment."""
 
     def __init__(self, module_id: ModuleId, path: Path, reason: str) -> None:
-        super().__init__(f"cannot read module '{module_id.display()}' at '{path}': {reason}")
+        super().__init__(
+            f"Cannot read module '{module_id.display()}' at {display_path(path)}: {reason}."
+        )
 
 
 class MissingExternCompanion(AglError):
@@ -102,8 +121,8 @@ class MissingExternCompanion(AglError):
         span: SourceSpan,
     ) -> None:
         msg = (
-            f"module '{module_id.display()}' declares an extern function but its "
-            f"companion file '{companion_path}' does not exist"
+            f"Module '{module_id.display()}' declares an extern function but its "
+            f"companion file {display_path(companion_path)} does not exist."
         )
         super().__init__(msg, span=span)
 
@@ -124,8 +143,8 @@ class PackageImportVisibilityError(AglError):
         span: SourceSpan | None,
     ) -> None:
         super().__init__(
-            f"package {importer!r} imports package {target!r} without a "
-            f"[dependencies] entry for {target!r}",
+            f"Package '{importer}' imports package '{target}' without a "
+            f"[dependencies] entry for '{target}' in its manifest.",
             span=span,
         )
         self.importer = importer
@@ -147,5 +166,8 @@ class ImportEntryError(AglError):
         *,
         span: SourceSpan | None,
     ) -> None:
-        msg = f"cannot import '{module_id.display()}': it resolves to the entry file '{entry_path}'"
-        super().__init__(msg, span=span)
+        super().__init__(
+            f"Cannot import '{module_id.display()}': "
+            f"it resolves to the entry file {display_path(entry_path)}.",
+            span=span,
+        )

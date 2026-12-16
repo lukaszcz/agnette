@@ -1011,6 +1011,12 @@ class TestSingleQuotedStrings:
         with pytest.raises(UnterminatedTripleQuotedStringError):
             tok(f"{quote}hello")
 
+    def test_unterminated_triple_quoted_string_names_where_it_opens(self) -> None:
+        """Reported at end of input, the literal's opening is what the reader must find."""
+        with pytest.raises(UnterminatedTripleQuotedStringError) as exc_info:
+            tok('let a = 1\nlet b = """hello\nmore\nlet c = 2\n')
+        assert "line 2, column 9" in str(exc_info.value)
+
 
 # ---------------------------------------------------------------------------
 # `$` verbatim text literal
@@ -3944,3 +3950,25 @@ class TestLexReplay:
         assert not lexed.tokens
         assert direct_tabs
         assert replayed_tabs == direct_tabs
+
+
+@pytest.mark.parametrize(
+    ("character", "name"),
+    [("\x01", "U+0001"), (" ", "U+00A0"), ("²", "'²'")],
+    ids=("control", "no_break_space", "printable"),
+)
+def test_unexpected_character_is_named_readably(character: str, name: str) -> None:
+    """A character that does not print as itself is named by code point, never by Python escape."""
+    with pytest.raises(LexError) as exc_info:
+        tok(f"let x = {character} 1")
+    assert name in str(exc_info.value)
+    assert "\\x" not in str(exc_info.value)
+
+
+def test_misaligned_dedent_names_both_enclosing_levels() -> None:
+    """Staying in the block is as valid as leaving it, so both indentations are offered."""
+    with pytest.raises(LexError) as exc_info:
+        tok("def f() -> int =\n    1\n  2\n")
+    message = str(exc_info.value)
+    assert "0" in message and "4" in message
+    assert exc_info.value.span.start_line == 3

@@ -32,13 +32,14 @@ original bytes.  Offsets are 0-based and end-exclusive; lines and columns are
 from __future__ import annotations
 
 import re
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import cast
 
 from lark.lexer import Token
 
-from agnette.agl.diagnostics import Diagnostic, SourceSpan, warning_diagnostic
+from agnette.agl.diagnostics import Diagnostic, SourceSpan, sentence, warning_diagnostic
 from agnette.agl.keywords import KEYWORDS
 from agnette.agl.lexer.errors import (
     IncompleteInputError,
@@ -133,7 +134,9 @@ _PAYLOAD_RUN_STOP_RE = re.compile(rf"[\\{re.escape(INTERP_TRIGGER)}]")
 
 # Raised when a `$` verbatim literal's payload is empty, whether immediately
 # (nothing but spaces before the newline or end of input) or as an empty block.
-_EMPTY_VERBATIM_ERROR = "empty verbatim text literal"
+_EMPTY_VERBATIM_ERROR = (
+    "Empty verbatim literal; write its text after the '$' or as an indented block below it."
+)
 
 
 # Single-char operator table (must not overlap with maximal-munch multi-char ops).
@@ -176,13 +179,22 @@ _RESERVED_OPERATOR_NAMES: dict[str, str] = {
 }
 #: Spellings the scanner retypes from a maximal-munch operator run or punctuation.
 RESERVED_OPERATOR_SPELLINGS: frozenset[str] = frozenset(_RESERVED_OPERATOR_NAMES)
+#: The spelling of each operator and punctuation token type, for diagnostics.
+OPERATOR_TOKEN_SPELLINGS: Mapping[str, str] = MappingProxyType(
+    {token_type: spelling for spelling, token_type in _RESERVED_OPERATOR_NAMES.items()}
+)
+
+
+def _character_name(ch: str) -> str:
+    """Name *ch* for a diagnostic: quoted if it prints as itself, else by code point."""
+    return f"'{ch}'" if ch.isprintable() and not ch.isspace() else f"U+{ord(ch):04X}"
 
 
 def tab_warning(line: int, col: int) -> Diagnostic:
     """Return the TAB advisory for the ``\\t`` at *line* and 1-based lexer column *col*."""
     return warning_diagnostic(
         TAB_INDENTATION,
-        "TAB character outside string content; use spaces instead",
+        "TAB character outside string content; use spaces instead.",
         SourceSpan(line, col, line, col + 1, 0, 0),
     )
 
@@ -456,7 +468,7 @@ class _Scanner:
                 # Keep the strict diagnostic, but leave the break for layout.
                 # Restore measured columns, including tab-expanded indentation.
                 self._pos, self._line, self._col, self._line_start_pos = newline_state
-            raise LexError(exc.message, span=span) from None
+            raise LexError(sentence(exc.message), span=span) from None
         while self._pos < end_offset:
             self._advance()
         return decoded
@@ -485,7 +497,7 @@ class _Scanner:
 
         try:
             if triple:
-                yield from self._scan_triple_template(quote)
+                yield from self._scan_triple_template(start_line, start_col, quote)
             else:
                 yield from self._scan_single_template(quote)
         except IncompleteInputError:
@@ -503,7 +515,7 @@ class _Scanner:
         while True:
             if self._at_end():
                 span = self._span_here()
-                raise LexError("Unterminated string literal", span=span)
+                raise LexError("Unterminated string literal.", span=span)
             ch = self._peek()
             if ch == quote:
                 # End of template. Emit the literal fragment *before* consuming
@@ -525,7 +537,11 @@ class _Scanner:
                 span = SourceSpan(
                     self._line, self._col, self._line, self._col, self._pos, self._pos
                 )
-                raise LexError("Unterminated single-line string literal", span=span)
+                raise LexError(
+                    "Unterminated single-line string literal; "
+                    "text spanning lines must be triple-quoted.",
+                    span=span,
+                )
             if ch == "\\":
                 buf.append(self._decode_template_escape())
             elif (interpolation := self._template_interpolation()) is not None:
@@ -617,7 +633,7 @@ class _Scanner:
         while True:
             if self._at_end():
                 span = self._span_here()
-                raise LexError("Unterminated interpolation", span=span)
+                raise LexError("Unterminated interpolation; expected '}'.", span=span)
             # Skip horizontal whitespace
             if self._peek() in (" ", "\t"):
                 self._advance()
@@ -627,7 +643,7 @@ class _Scanner:
                 span = SourceSpan(
                     self._line, self._col, self._line, self._col, self._pos, self._pos
                 )
-                raise LexError("newline is not allowed inside an interpolation", span=span)
+                raise LexError("A newline is not allowed inside an interpolation.", span=span)
             if self._peek() == "{":
                 depth += 1
                 start_pos = self._pos
@@ -661,8 +677,10 @@ class _Scanner:
                 yield token
                 self._track_code_token(token)
 
-    def _scan_triple_template(self, quote: str = '"') -> Iterator[Token]:
-        """Scan the body of a triple-quoted template, yielding tokens.
+    def _scan_triple_template(
+        self, start_line: int, start_col: int, quote: str = '"'
+    ) -> Iterator[Token]:
+        """Scan the body of a triple-quoted template opened at *start_line*:*start_col*.
 
         Triple-quoted dedent rule:
         1. Collect decoded literal runs until the closing triple-quote, tracking
@@ -695,7 +713,9 @@ class _Scanner:
             if self._at_end():
                 span = self._span_here()
                 raise UnterminatedTripleQuotedStringError(
-                    "Unterminated triple-quoted string literal", span=span
+                    "Unterminated triple-quoted string literal "
+                    f"(it opens at line {start_line}, column {start_col}).",
+                    span=span,
                 )
             ch = self._peek()
             if ch == quote and self._peek(1) == quote and self._peek(2) == quote:
@@ -1005,7 +1025,7 @@ class _Scanner:
                     margin = indent
                 elif indent < margin:
                     error = self._payload_error(
-                        "block line is under-indented; align it with the first block line.",
+                        "Block line is under-indented; align it with the first block line.",
                         line_start + indent_chars,
                         line_no,
                         line_col + indent,
@@ -1114,7 +1134,7 @@ class _Scanner:
         yield self._make_token(VERBATIM_START, "$", start_pos, start_line, start_col)
         if self._bracket_depth > 0:
             self._defer_bracketed_error(
-                "`$` verbatim literals are not allowed inside brackets; use a quoted string.",
+                "'$' verbatim literals are not allowed inside brackets; use a quoted string.",
                 start_pos,
                 start_line,
                 start_col,
@@ -1234,7 +1254,7 @@ class _Scanner:
 
         # Unknown character
         span = SourceSpan(start_line, start_col, self._line, self._col, start_pos, self._pos)
-        error = LexError(f"Unexpected character: {ch!r}", span=span)
+        error = LexError(f"Unexpected character {_character_name(ch)}.", span=span)
         if self._recover:
             self._record_recovery_error(error)
             yield self._make_token(ERROR, ch, start_pos, start_line, start_col)
@@ -1359,7 +1379,7 @@ class _Scanner:
         """Reject the surrogate just advanced over from *start* ``(pos, line, col)``."""
         pos, line, col = start
         return LexError(
-            f"Invalid character in source: U+{ord(self._src[pos]):04X}",
+            f"Invalid character in source: U+{ord(self._src[pos]):04X}.",
             span=SourceSpan(line, col, self._line, self._col, pos, self._pos),
         )
 
@@ -1572,7 +1592,7 @@ def _apply_triple_dedent(
 # ---------------------------------------------------------------------------
 
 
-_RECURSION_MESSAGE = "Interpolation nesting exceeds the scanner's recursion capacity"
+_RECURSION_MESSAGE = "Interpolations are nested too deeply."
 
 
 def scan(source: str) -> Iterator[Token]:

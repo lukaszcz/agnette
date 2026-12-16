@@ -232,6 +232,11 @@ def static_root_message(
     )
 
 
+def sentence(fragment: str) -> str:
+    """Return a message *fragment* as a diagnostic sentence: capitalized, with a period."""
+    return f"{fragment[:1].upper()}{fragment[1:]}."
+
+
 def dollar_spacing_hint(name: str) -> str | None:
     """Return a spacing hint for *name* if it looks like a mistyped verbatim literal.
 
@@ -257,7 +262,7 @@ def piping_hint() -> str:
     (``f x y``) or a `$` literal (``f x $ y``). The hint suggests piping the
     literal in instead, e.g. ``print <| exec $ date``.
     """
-    return " Juxtaposition never chains; pipe the `$` literal instead, e.g. `print <| exec $ date`."
+    return " Juxtaposition never chains; pipe the '$' literal instead, e.g. 'print <| exec $ date'."
 
 
 class AglError(Exception):
@@ -324,7 +329,7 @@ def type_name_not_a_value(name: str, span: SourceSpan, *, is_trait: bool = False
         return AglTypeError(f"'{name}' is a trait, not a value.", span=span)
     return AglTypeError(
         f"'{name}' is a type name, not a value; "
-        "use it with a constructor call (e.g. 'EnumName::Variant' or 'RecordName(...)').",
+        "use it with a constructor call (e.g. 'EnumName::Member' or 'RecordName(...)').",
         span=span,
     )
 

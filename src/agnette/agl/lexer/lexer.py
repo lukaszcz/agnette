@@ -1017,7 +1017,7 @@ def _clinging_slash_error(
     bounds = _tight_route(tokens, index)
     if bounds is None:
         return LexError(
-            "'/' is a module path separator here; write ' / ' with spaces to divide", span=span
+            "'/' is a module path separator here; write ' / ' with spaces to divide.", span=span
         )
     first, last = bounds
     route = "".join(str(tok) for tok in tokens[first : last + 1])

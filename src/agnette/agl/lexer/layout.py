@@ -227,7 +227,7 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
         if width >= base or line_token is None:
             return max(width - base, 0)
         error = LexError(
-            f"Misaligned dedent: indentation {width} is below the source's base {base}",
+            f"Misaligned dedent: indentation {width} is less than the first line's, {base}.",
             span=token_span(line_token),
         )
         if errors is None:
@@ -406,7 +406,9 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
             yield tok
         else:
             # Dedent: pop levels and emit _DEDENT for each
+            deeper = current_level
             while len(indent_stack) > 1 and indent_stack[-1] > indent_width:
+                deeper = indent_stack[-1]
                 yield from _pop_level(sig)
 
             if indent_stack[-1] != indent_width:
@@ -415,8 +417,8 @@ def layout(tokens: Iterator[Token], *, errors: list[LexError] | None = None) -> 
                 # on the *offending* line rather than the preceding ``_NEWLINE``
                 # (which sits on the line before the misaligned content).
                 error = LexError(
-                    f"Misaligned dedent: expected indentation {indent_stack[-1]}, "
-                    f"got {indent_width}",
+                    f"Misaligned dedent: indentation {indent_width} matches no enclosing "
+                    f"block; the nearest are {indent_stack[-1]} and {deeper}.",
                     span=token_span(sig if sig is not None else tok),
                 )
                 if errors is None:

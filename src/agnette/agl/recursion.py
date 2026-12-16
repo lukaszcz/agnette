@@ -42,4 +42,4 @@ def frontend_recursion_boundary() -> Iterator[None]:
     try:
         yield
     except RecursionError:
-        raise NestingTooDeepError("Source nesting is too deep to compile") from None
+        raise NestingTooDeepError("Source nesting is too deep to compile.") from None
