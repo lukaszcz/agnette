@@ -3152,6 +3152,20 @@ class TestFetch:
         assert result.returncode == 0
         assert "Fetching repo" in result.stdout
 
+    def test_reports_an_origin_without_a_recorded_default_branch(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: the command exited 1 without saying anything."""
+        bare = make_bare_repo(tmp_path / "origin.git", env)
+        project = _make_project(tmp_path, bare, env)
+        _git("remote", "set-head", "origin", "--delete", cwd=str(project / "repo"), env=env)
+
+        result = run_agm(["sync", "fetch"], env=env, cwd=str(project), check=False)
+
+        assert result.returncode == 1
+        assert "error: cannot determine the default branch" in result.stderr
+        assert "remote set-head origin --auto" in result.stderr
+
     def test_fetches_dependencies(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare_main = make_bare_repo(tmp_path / "main.git", env)
         bare_dep = make_bare_repo(tmp_path / "dep.git", env)

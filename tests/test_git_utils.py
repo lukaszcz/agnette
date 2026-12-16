@@ -977,18 +977,29 @@ class TestDefaultRemoteBranchRef:
         _source, clone = clone_local_remote(tmp_path, env, default_branch="develop")
         assert default_remote_branch_ref(clone, env=env) == "origin/develop"
 
-    # Kept as a behavioral fake: git's symbolic-ref either resolves the ref or
-    # fails, so the empty-answer guard cannot be reached through a real repo.
-    def test_exits_when_symbolic_ref_returns_empty(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    def test_a_repo_without_origin_says_so(
+        self, tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: "   \n",
-        )
+        repo = tmp_path / "repo"
+        init_repo(repo, env)
         with pytest.raises(SystemExit) as exc_info:
-            default_remote_branch_ref(tmp_path)
+            default_remote_branch_ref(repo, env=env)
         assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert err.startswith("error: ")
+        assert "no remote named 'origin'" in err
+
+    def test_an_origin_without_a_recorded_head_names_the_fix(
+        self, tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _source, clone = clone_local_remote(tmp_path, env)
+        git_run(clone, ["remote", "set-head", "origin", "--delete"], env)
+        with pytest.raises(SystemExit) as exc_info:
+            default_remote_branch_ref(clone, env=env)
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert "origin/HEAD is not set" in err
+        assert "remote set-head origin --auto" in err
 
 
 # ---------------------------------------------------------------------------

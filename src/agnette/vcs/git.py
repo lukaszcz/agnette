@@ -395,18 +395,28 @@ def unique_remote_branch_ref(
 
 
 def default_remote_branch_ref(repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
-    """Return the local remote-tracking ref for origin's default branch."""
+    """Return the local remote-tracking ref for origin's default branch, or exit.
 
-    default_ref = require_capture(
+    The ref is ``refs/remotes/origin/HEAD``, which ``git clone`` records and a remote
+    added later lacks until ``git remote set-head`` sets it.
+    """
+
+    returncode, stdout, _ = capture_or_exit(
         [*_git_args(repo_dir), "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
         env=env,
-    ).strip()
+    )
+    default_ref = stdout.strip() if returncode == 0 else ""
     if default_ref:
         return default_ref
-    print(
-        f"error: could not determine default branch for repo at {repo_dir}",
-        file=sys.stderr,
-    )
+    path = display_path(repo_dir)
+    if "origin" not in remote_names(repo_dir, env=env):
+        reason = "it has no remote named 'origin'"
+    else:
+        reason = (
+            "refs/remotes/origin/HEAD is not set; "
+            f"set it with 'git -C {path} remote set-head origin --auto'"
+        )
+    print(f"error: cannot determine the default branch of {path}: {reason}", file=sys.stderr)
     raise SystemExit(1)
 
 
@@ -457,32 +467,18 @@ def default_branch_from_remote(repo_url: str, *, env: dict[str, str] | None = No
             parts = line.split()
             if len(parts) >= 2:
                 return parts[1].removeprefix("refs/heads/")
-    print(f"error: could not determine default branch for {repo_url}", file=sys.stderr)
+    print(
+        f"error: cannot determine the default branch of {repo_url}: "
+        "the remote advertises none (it is empty or its HEAD is detached)",
+        file=sys.stderr,
+    )
     raise SystemExit(1)
 
 
 def default_branch_from_repo(repo_path: Path, *, env: dict[str, str] | None = None) -> str:
-    """Return the default branch for a local repository."""
+    """Return the default branch of the local repository's origin, or exit."""
 
-    returncode, stdout, _ = run_capture(
-        [
-            "git",
-            "-C",
-            str(repo_path),
-            "symbolic-ref",
-            "--quiet",
-            "--short",
-            "refs/remotes/origin/HEAD",
-        ],
-        env=env,
-    )
-    branch = stdout.strip().removeprefix("origin/") if returncode == 0 else ""
-    if branch:
-        return branch
-    path = display_path(repo_path)
-    message = f"error: could not determine default branch for dependency repo at {path}"
-    print(message, file=sys.stderr)
-    raise SystemExit(1)
+    return default_remote_branch_ref(repo_path, env=env).removeprefix("origin/")
 
 
 def repo_name_from_url(repo_url: str) -> str:
