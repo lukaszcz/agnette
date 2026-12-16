@@ -804,7 +804,9 @@ def _emit(obj: JsonShaped, *, indent: int | None, level: int) -> str:
         return json.dumps(obj, ensure_ascii=False)
     if isinstance(obj, list):
         return _emit_array(obj, indent=indent, level=level)
-    return _emit_dict(obj, indent=indent, level=level)
+    if isinstance(obj, dict):
+        return _emit_dict(obj, indent=indent, level=level)
+    raise TypeError(f"{type(obj).__name__} has no JSON form")
 
 
 #: Above this many characters, a decimal's exact fixed-point JSON-number text
