@@ -9,6 +9,7 @@ from typing import Protocol
 import click
 import pytest
 from click.testing import CliRunner, Result
+from typer import Abort as TyperAbort
 from typer import Exit as TyperExit
 from typer._click import Context as TyperContext
 from typer.core import TyperCommand, TyperGroup
@@ -37,6 +38,7 @@ import agnette.agm.commands.worktree.new as worktree_new_command
 import agnette.agm.commands.worktree.remove as worktree_remove_command
 import agnette.agm.parser as parser_helpers
 from agnette.core import dry_run as dry_run_state
+from agnette.core.toml import TomlFileError
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._help_helpers import assert_lists_engine_settings, assert_lists_execution_options
 
@@ -1169,7 +1171,7 @@ class TestHelp:
     def test_help_with_unknown(self, runner: CliRunner) -> None:
         result = invoke(runner, ["help", "bogus"])
         assert result.exit_code != 0
-        assert "unknown command" in result.output
+        assert "no such command 'bogus'" in result.output
 
     def test_help_with_unknown_multi_segment_path(self, runner: CliRunner) -> None:
         result = invoke(runner, ["help", "nonexistent", "sub"])
@@ -1428,7 +1430,18 @@ class TestParserHelpers:
             parser_helpers.print_command_help("totally-unknown")
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "unknown command" in captured.err
+        assert "no such command 'totally-unknown'" in captured.err
+
+    def test_usage_error_for_a_path_without_a_help_page_still_points_at_help(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            parser_helpers.exit_with_usage_error(["pkg-command", "sub"], "error: bad argument")
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert err.startswith("error: bad argument\n")
+        assert "usage:" not in err
+        assert "agm help pkg-command sub" in err
 
     def test_print_help_for_command_path_with_file_param(self) -> None:
         output = io.StringIO()
@@ -1484,6 +1497,20 @@ class TestConfigCopyCommand:
         assert len(calls) == 1
 
 
+def _aborted_by_end_of_input() -> click.Abort:
+    """The abort Click raises when a prompt reads end of input."""
+    error = click.Abort()
+    error.__cause__ = EOFError()
+    return error
+
+
+class _LookalikeError(Exception):
+    """Shares a Click class name without being Click's."""
+
+
+_LookalikeError.__name__ = "UsageError"
+
+
 class TestMainEntryPoint:
     """main() entry point delegates to app()."""
 
@@ -1515,7 +1542,7 @@ class TestMainEntryPoint:
         ]
         for failure, exit_code, message in failures:
 
-            def raise_failure(error: Exception = failure) -> None:
+            def raise_failure(error: Exception = failure, **_: object) -> None:
                 raise error
 
             monkeypatch.setattr(cli, "app", raise_failure)
@@ -1526,13 +1553,87 @@ class TestMainEntryPoint:
             assert message in captured.err
             assert "Traceback" not in captured.err
 
-    def test_main_reraises_unrelated_python_errors(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        def fail() -> None:
-            raise RuntimeError("internal bug")
+    @pytest.mark.parametrize("bug", [RuntimeError("internal bug"), _LookalikeError("internal bug")])
+    def test_main_reraises_unrelated_python_errors(
+        self, bug: Exception, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A defect keeps its traceback, even one whose class is named like a Click error."""
+
+        def fail(**_: object) -> None:
+            raise bug
 
         monkeypatch.setattr(cli, "app", fail)
-        with pytest.raises(RuntimeError, match="internal bug"):
+        with pytest.raises(type(bug), match="internal bug"):
             cli.main()
+
+    @pytest.mark.parametrize(
+        ("argv", "pins"),
+        [
+            (["open", "--bogus"], ["error: no such option: --bogus", "usage: agm open"]),
+            (["open", "-n"], ["error: option '-n' requires an argument", "agm help"]),
+            (["bogus"], ["error: no such command 'bogus'", "agm help"]),
+        ],
+    )
+    def test_main_reports_parse_errors_in_the_usage_error_shape(
+        self,
+        argv: list[str],
+        pins: list[str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A rejected command line reads like AgM's own usage errors, with their exit status."""
+        monkeypatch.setattr("sys.argv", ["agm", *argv])
+        with pytest.raises(SystemExit) as exc_info:
+            cli.main()
+        assert exc_info.value.code == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        for pin in pins:
+            assert pin in captured.err
+        assert captured.err.startswith("error: ")
+        assert "Traceback" not in captured.err
+
+    @pytest.mark.parametrize(
+        ("failure", "pin"),
+        [
+            (click.ClickException("Cannot comply."), "error: cannot comply\n"),
+            (click.Abort(), "error: aborted\n"),
+            (_aborted_by_end_of_input(), "error: unexpected end of input\n"),
+            (TyperAbort(), "error: aborted\n"),
+            (TomlFileError(Path("/etc/agm/config.toml"), "bad key"), "/etc/agm/config.toml: bad"),
+            (
+                PermissionError(13, "Permission denied", "/etc/agm/secret"),
+                "error: Permission denied: /etc/agm/secret\n",
+            ),
+        ],
+    )
+    def test_main_reports_environment_failures_as_one_error_line(
+        self,
+        failure: Exception,
+        pin: str,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        def raise_failure(**_: object) -> None:
+            raise failure
+
+        monkeypatch.setattr(cli, "app", raise_failure)
+        with pytest.raises(SystemExit) as exc_info:
+            cli.main()
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert pin in err
+        assert err.startswith("error: ")
+        assert err.count("\n") == 1
+
+    @pytest.mark.parametrize(("status", "exit_code"), [(3, 3), (None, 0), ("text", 0)])
+    def test_main_exits_with_the_status_a_command_returned(
+        self, status: object, exit_code: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(cli, "app", lambda **_: status)
+        with pytest.raises(SystemExit) as exc_info:
+            cli.main()
+        assert exc_info.value.code == exit_code
 
     def test_main_module_entry_point(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The `if __name__ == '__main__': main()` block delegates to main()."""

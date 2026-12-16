@@ -2029,7 +2029,9 @@ def test_malformed_activation_index_fallback_is_a_clean_cli_error(
 
     result = invoke(CliRunner(), ["unknown"])
 
-    assert result.exit_code != 0
+    assert result.exit_code == 1
+    assert "error: " in result.output
+    assert "'unknown'" in result.output
     assert "malformed index" in result.output
     assert "Traceback" not in result.output
 

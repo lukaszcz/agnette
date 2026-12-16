@@ -1584,14 +1584,71 @@ app.add_typer(dev_app, name="dev")
 app.add_typer(tmux_app, name="tmux")
 
 
+class _ClickError(Protocol):
+    """The parts of a Click exception AgM renders itself."""
+
+    ctx: typer.Context | None
+
+    def format_message(self) -> str: ...
+
+
+def _exit_for_click_error(error: _ClickError, *, usage: bool) -> NoReturn:
+    """Report a Click error in AgM's own shape and exit with status 1.
+
+    Click's sentence becomes an ``error:`` line; a usage error adds the usage lines of the
+    command it was raised in.
+    """
+    sentence = error.format_message().removesuffix(".")
+    message = f"error: {sentence[:1].lower()}{sentence[1:]}"
+    if not usage:
+        print(message, file=sys.stderr)
+        raise SystemExit(1)
+    command_path = [] if error.ctx is None else _command_path_from_context(error.ctx)
+    exit_with_usage_error(command_path, message)
+
+
+def _exit_for_cli_error(error: BaseException) -> None:
+    """Report a usage or environment failure as an ``error:`` line and exit 1, else return.
+
+    Covers what a command line or its surroundings can cause -- bad arguments, an
+    unparsable TOML file, a failed filesystem or process operation -- so that only a
+    defect in AgM itself still ends in a traceback.
+    """
+    from agnette.agm.cli_dispatch import is_click_error
+    from agnette.core.fs import os_error_text
+    from agnette.core.path import display_path
+    from agnette.core.toml import TomlFileError
+
+    if is_click_error(error):
+        _exit_for_click_error(cast(_ClickError, error), usage=is_click_error(error, "UsageError"))
+    if is_click_error(error, "Abort"):
+        # Click aborts when a prompt reads end of input.
+        message = "unexpected end of input" if isinstance(error.__cause__, EOFError) else "aborted"
+    elif isinstance(error, TomlFileError):
+        message = f"cannot load {display_path(error.path)}: {error}"
+    elif isinstance(error, OSError):
+        message = os_error_text(error)
+    else:
+        return
+    print(f"error: {message}", file=sys.stderr)
+    raise SystemExit(1) from None
+
+
 def main() -> None:
+    """Run the CLI, exiting with the command's status.
+
+    Click runs non-standalone so its usage errors reach :func:`_exit_for_cli_error`
+    rather than Click's own renderer; the status it returns is then the exit code.
+    """
     try:
-        app()
+        status = app(standalone_mode=False)
     except (Exception, KeyboardInterrupt) as exc:
         from agnette.agm.cli_support.agl_errors import exit_for_agl_exception
 
         exit_for_agl_exception(exc)
+        _exit_for_cli_error(exc)
         raise
+    raise SystemExit(status if isinstance(status, int) else 0)
 
 
 if __name__ == "__main__":

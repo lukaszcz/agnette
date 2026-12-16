@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -901,6 +902,19 @@ def test_complete_tmux_session_reads_tmux_output(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     assert completion.complete_tmux_session("a") == ["alpha"]
+
+
+def test_a_completer_that_exits_with_an_error_leaves_the_prompt_alone(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Commands report why they exit on stderr; completion must not print that over the prompt."""
+
+    def exits() -> list[str]:
+        print("error: not a project", file=sys.stderr)
+        raise SystemExit(1)
+
+    assert completion._advisory(exits, ["fallback"]) == ["fallback"]
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.usefixtures("self_validation_disabled")

@@ -2422,7 +2422,8 @@ class TestClose:
         assert not worktree.exists()
         branches = _git("branch", cwd=str(project / "repo"), env=env).stdout
         assert "feat/keep-branch" in branches
-        assert "kill-session -t =proj/feat/keep-branch" in tmux_log.read_text()
+        # The workspace never had a session: there is none to kill, and close succeeds.
+        assert "kill-session" not in tmux_log.read_text()
 
     def test_keep_workspace_keeps_worktree_config_and_branch(
         self, tmp_path: Path, env: dict[str, str]
