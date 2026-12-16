@@ -342,7 +342,7 @@ def warning_levels_from_merged(merged: TomlDict) -> dict[str, WarningLevel]:
         try:
             levels[name] = warning_level_setting(name, value)
         except ValueError as exc:
-            raise ValueError(f"[warnings] {exc}") from exc
+            raise ValueError(f"[warnings] {name}: {exc}") from exc
     return levels
 
 

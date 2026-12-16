@@ -90,6 +90,12 @@ class TestFlagParsing:
         with pytest.raises(WarningFlagError):
             parse_warning_flags(flags)
 
+    @pytest.mark.parametrize("flag", ["no-such-warning=deny", f"{_NAME}=loud"])
+    def test_a_rejected_flag_names_its_warning_once(self, flag: str) -> None:
+        with pytest.raises(WarningFlagError) as exc_info:
+            parse_warning_flags([flag])
+        assert str(exc_info.value).count(flag.partition("=")[0]) == 1
+
 
 class TestConfigReading:
     def test_the_table_sets_levels_by_name(self) -> None:

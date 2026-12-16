@@ -76,14 +76,15 @@ EXEMPTABLE_WARNINGS = frozenset(name for name, entry in WARNING_CATALOG.items() 
 def warning_level_setting(name: str, level: object) -> WarningLevel:
     """Validate one configured level: *name* must be a catalog warning, *level* a level.
 
-    The one validator behind ``[warnings]`` and ``--warning``; raises :class:`ValueError`.
+    The one validator behind ``[warnings]`` and ``--warning``; raises :class:`ValueError`
+    whose message leaves the setting itself for the caller to name.
     """
     if name not in WARNING_CATALOG:
-        raise ValueError(f"unknown warning {name!r}; expected {one_of(WARNING_CATALOG)}")
+        raise ValueError(f"unknown warning; expected {one_of(WARNING_CATALOG)}")
     for known in WARNING_LEVELS:
         if known == level:
             return known
-    raise ValueError(f"{name}: expected level {one_of(WARNING_LEVELS)}, got {_shown(level)}")
+    raise ValueError(f"expected level {one_of(WARNING_LEVELS)}, got {_shown(level)}")
 
 
 def _shown(level: object) -> str:
