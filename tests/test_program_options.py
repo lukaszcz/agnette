@@ -596,6 +596,23 @@ class TestParseText:
         with pytest.raises(ValueError, match=r"'--name'"):
             _command(_param("name", TextType())).parse(["--name", "a", "--name", "b"])
 
+    @pytest.mark.parametrize(
+        "param",
+        [
+            _param("name", TextType(), ParamZone.POSITIONAL_ONLY),
+            _param("name", TextType(), ParamZone.STANDARD, cli_positional=True),
+        ],
+    )
+    def test_an_option_spelling_a_positional_argument_says_it_is_positional(
+        self, param: ProgramParamInfo
+    ) -> None:
+        command = _command(param, _param("count", IntType()))
+        with pytest.raises(ValueError, match="positional"):
+            command.parse(["--name", "a"])
+        with pytest.raises(ValueError, match="No such option") as unknown:
+            command.parse(["--nam", "a"])
+        assert "positional" not in str(unknown.value)
+
 
 class TestParseShortOptions:
     def test_separate_value(self) -> None:

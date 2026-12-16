@@ -1179,7 +1179,8 @@ class ProgramCommand:
             help, so a caller that has not already recognized the request —
             a ``-h`` bundled into a short group, say — renders it rather than
             running the program.
-        :raises ValueError: for any Click usage error (unknown option,
+        :raises ValueError: for any Click usage error (unknown option — one spelling
+            a positional argument's name says so —
             missing value, a value given to a flag), for a parameter supplied
             more than once, for a surplus positional token after tokens routed
             by name, or for an optional-enum parameter given both
@@ -1194,7 +1195,7 @@ class ProgramCommand:
         except _HelpSignal as exc:
             raise ProgramHelpRequested(self) from exc
         except click.UsageError as exc:
-            raise ValueError(exc.format_message()) from exc
+            raise ValueError(self._usage_message(exc)) from exc
         values = cast(dict[str, object], ctx.params)
         cli_tokens = cast(tuple[str, ...], values[_POSITIONAL_DEST])
         flagged = frozenset(
@@ -1276,6 +1277,19 @@ class ProgramCommand:
             positionally_filled=positionally_filled,
             flags=surface_flags,
         )
+
+    def _usage_message(self, error: click.UsageError) -> str:
+        """Render *error*; an unknown option spelling a positional argument's name says so."""
+        if isinstance(error, click.NoSuchOption):
+            for param in self.positional:
+                if (
+                    param.kind is ParamZone.POSITIONAL_ONLY or param.cli.cli_positional
+                ) and error.option_name in {f"--{name}" for name in param.cli.names}:
+                    return (
+                        f"No such option {error.option_name!r}: program argument {param.name!r} "
+                        "is positional, so supply its value without an option"
+                    )
+        return error.format_message()
 
     def value_token_indexes(
         self, tokens: Sequence[str], *, host_options: OptionValueMap = frozenset()
