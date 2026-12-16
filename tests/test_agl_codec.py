@@ -2208,6 +2208,15 @@ class TestStructuredValidationErrors:
         assert self._categories(result) == ["unknown_field"]
         assert result.errors[0].field == "junk"
 
+    @pytest.mark.parametrize(
+        "reply", [{"$case": "No\tpe"}, {"$case": "Pass", "No\tpe": 1}], ids=["case", "field"]
+    )
+    def test_an_enum_object_spells_its_own_text_as_json(self, reply: dict[str, object]) -> None:
+        """Text the reply wrote — a ``$case`` or a field name — reads as JSON, not Python."""
+        result = _parse_typed(json.dumps(reply), _make_review_type(), strict_json=False)
+        assert result.ok is False
+        assert json.dumps("No\tpe") in result.errors[0].message
+
     def test_nested_enum_wrong_type_path(self) -> None:
         """Type-directed enum resolution works under a record field path."""
         typ, typedef = record_type("Wrapper", {"review": _make_review_type()})

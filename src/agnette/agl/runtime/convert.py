@@ -69,7 +69,7 @@ from agnette.util.decimal import (
     narrows_to_int,
     parse_json_decimal,
 )
-from agnette.util.text import bounded
+from agnette.util.text import bounded, quoted
 from agnette.util.unicode import loads_exact_json
 
 if TYPE_CHECKING:
@@ -236,7 +236,7 @@ def enum_member_mismatch(schema: EnumDecode, instance: object) -> str:
     """Say that *instance* names no member of the enum *schema*, listing its members."""
     members = ", ".join(v.json_name for v in schema.variants)
     return (
-        f"expected a member of enum {schema.display_name!r} ({members}), "
+        f"expected a member of enum {quoted(schema.display_name)} ({members}), "
         f"got {json_excerpt(instance)}"
     )
 
@@ -337,7 +337,7 @@ def decode_value(
             for rfield in fields:
                 if rfield.json_name not in obj:
                     if rfield.default_index is None or default_resolver is None:
-                        raise ValueError(f"missing field {rfield.json_name!r}")
+                        raise ValueError(f"missing field {quoted(rfield.json_name)}")
                     record_fields[rfield.name] = default_resolver(nominal, rfield.default_index)
                     continue
                 record_fields[rfield.name] = decode_value(
@@ -350,11 +350,14 @@ def decode_value(
                     raise ValueError(enum_member_mismatch(schema, obj))
                 return RecordValue(nominal=_enum_variant(schema, obj).nominal, fields={})
             if not isinstance(obj, dict):
-                raise _mismatch(f"an object naming a member of enum {schema.display_name!r}", obj)
+                raise _mismatch(
+                    f"an object naming a member of enum {quoted(schema.display_name)}", obj
+                )
             case_val = obj.get("$case")
             if not isinstance(case_val, str):
                 raise ValueError(
-                    f'object has no text "$case" naming a member of enum {schema.display_name!r}'
+                    'object has no text "$case" naming a member of enum '
+                    f"{quoted(schema.display_name)}"
                 )
             variant = _enum_variant(schema, case_val)
             payload: dict[str, Value] = {}
@@ -362,7 +365,8 @@ def decode_value(
                 if vfield.json_name not in obj:
                     if vfield.default_index is None or default_resolver is None:
                         raise ValueError(
-                            f"enum member {case_val!r} is missing field {vfield.json_name!r}"
+                            f"enum member {quoted(case_val)} is missing field "
+                            f"{quoted(vfield.json_name)}"
                         )
                     payload[vfield.name] = default_resolver(variant.nominal, vfield.default_index)
                     continue
