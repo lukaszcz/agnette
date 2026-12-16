@@ -10620,6 +10620,15 @@ class TestAskSandboxArgument:
         err = reject_type('ask("Q", sandbox = AgentSandbox::Native)')
         assert "sandbox" in str(err).lower()
 
+    def test_session_ask_rejects_an_explicit_sandbox_as_its_own_sessions(self) -> None:
+        # The explicit session fixed the sandbox, not the default session of a bare ``ask``.
+        err = reject_type(
+            'let s = Session::open(agent = AgentCommand("a"))\n'
+            's.ask("Q", sandbox = AgentSandbox::Native)'
+        )
+        assert "sandbox" in str(err).lower()
+        assert "default" not in str(err).lower()
+
     def test_bare_ask_with_explicit_agent_accepts_sandbox(self) -> None:
         # An explicit ``agent`` routes directly to the agent, not the default
         # session, so ``sandbox`` is meaningful here.
@@ -10691,6 +10700,7 @@ class TestAskEnvArgument:
             's.ask("Q", env = std/env::environ)'
         )
         assert "env" in str(err).lower()
+        assert "default" not in str(err).lower()
 
     def test_session_open_accepts_env(self) -> None:
         resolve_and_check_repl_entry(

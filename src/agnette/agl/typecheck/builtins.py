@@ -188,8 +188,8 @@ class BuiltinCallChecker:
     """
 
     # ask arguments meaningful only when the call carries its own agent: a
-    # bare 'ask' with no 'agent' dispatches through the fixed-at-open default
-    # session, so neither has any effect there.
+    # session ask, explicit or through the default session of a bare 'ask' with
+    # no 'agent', runs under what its session fixed at open.
     _SESSION_FIXED_ASK_ARGS: frozenset[str] = frozenset({"sandbox", "env"})
 
     def __init__(self, ctx: BuiltinCheckCtx) -> None:
@@ -417,7 +417,8 @@ class BuiltinCallChecker:
         signature: FunctionSignature,
     ) -> Type:
         """Type-check ``Session.ask``: its declaration omits the receiver-owned options."""
-        return self.check_ask(node, expected=expected, signature=signature)
+        self._reject_session_fixed_args(node, "Session::ask", "a session")
+        return self._check_ask_call(node, expected=expected, signature=signature)
 
     def check_session_chat(
         self,
@@ -714,14 +715,32 @@ class BuiltinCallChecker:
         if receiver_type is None and not any(
             argument.name == "agent" for argument in node.named_args
         ):
-            for argument in node.named_args:
-                if argument.name in self._SESSION_FIXED_ASK_ARGS:
-                    raise AglTypeError(
-                        f"ask does not accept an explicit {argument.name!r} without an "
-                        "explicit agent: without 'agent', ask dispatches through the default "
-                        "session, which fixes its sandbox mode and environment at open.",
-                        span=node.span,
-                    )
+            self._reject_session_fixed_args(
+                node, "ask without 'agent'", "the default session it dispatches through"
+            )
+        return self._check_ask_call(
+            node, expected=expected, receiver_type=receiver_type, signature=signature
+        )
+
+    def _reject_session_fixed_args(self, node: CompleteCall, form: str, session: str) -> None:
+        """Reject an option of *node*, a call of *form*, that *session* fixed at open."""
+        for argument in node.named_args:
+            if argument.name in self._SESSION_FIXED_ASK_ARGS:
+                raise AglTypeError(
+                    f"{form} does not accept {argument.name!r}: {session} fixes its sandbox "
+                    "mode and environment when it opens.",
+                    span=node.span,
+                )
+
+    def _check_ask_call(
+        self,
+        node: CompleteCall,
+        *,
+        expected: Type | None,
+        receiver_type: Type | None = None,
+        signature: FunctionSignature | None = None,
+    ) -> Type:
+        """Resolve the target of an ``ask`` of any form and register its obligation."""
         # Target type: explicit type argument overrides context.
         explicit = self._resolve_explicit_target(node, "ask")
         target_type: Type = (
