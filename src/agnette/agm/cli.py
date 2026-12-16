@@ -211,8 +211,9 @@ def _warning_option() -> list[str]:
     )
 
 
-def _missing_arguments(command_path: Sequence[str], names: Sequence[str]) -> NoReturn:
-    joined = ", ".join(names)
+def _missing_arguments(command_path: Sequence[str], arguments: dict[str, object]) -> NoReturn:
+    """Exit with a usage error naming each of *arguments* (metavar to value) left out."""
+    joined = ", ".join(name for name, value in arguments.items() if value is None)
     exit_with_usage_error(command_path, f"error: the following arguments are required: {joined}")
 
 
@@ -223,7 +224,7 @@ def _require_value(
     name: str,
 ) -> str:
     if value is None:
-        _missing_arguments(command_path, [name])
+        _missing_arguments(command_path, {name: None})
     return str(value)
 
 
@@ -893,7 +894,7 @@ def check_cmd(
 ) -> None:
     del _help
     if not file:
-        _missing_arguments(["check"], ["FILE"])
+        _missing_arguments(["check"], {"FILE": None})
     # Imported lazily: pulls in the AgL DSL (runtime, jsonschema), which would
     # otherwise slow every non-AgL ``agm`` invocation's startup.
     import agnette.agm.commands.check as check_command
@@ -1032,7 +1033,7 @@ def dep_switch(
     del _help
     del _dry_run
     if dep is None or branch is None:
-        _missing_arguments(["dep", "switch"], ["DEP", "BRANCH"])
+        _missing_arguments(["dep", "switch"], {"DEP": dep, "BRANCH": branch})
     dep_switch_command.run(
         DepSwitchArgs(
             dep=dep,
@@ -1115,7 +1116,7 @@ def dev_definition(
 ) -> None:
     del _help
     if file is None or line is None or column is None:
-        _missing_arguments(["dev", "definition"], ["FILE", "LINE", "COLUMN"])
+        _missing_arguments(["dev", "definition"], {"FILE": file, "LINE": line, "COLUMN": column})
     import agnette.agm.commands.dev.definition as definition_command
 
     definition_command.run(

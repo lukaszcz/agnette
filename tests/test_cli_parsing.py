@@ -554,6 +554,21 @@ class TestDep:
         assert calls[0].branch == "feat/x"
         assert calls[0].create_branch is False
 
+    @pytest.mark.parametrize(
+        ("argv", "missing"),
+        [
+            (["dep", "switch", "mylib"], "required: BRANCH\n"),
+            (["dep", "switch"], "required: DEP, BRANCH\n"),
+            (["dev", "definition", "f.agl", "3"], "required: COLUMN\n"),
+        ],
+    )
+    def test_missing_arguments_name_only_those_left_out(
+        self, argv: list[str], missing: str, runner: CliRunner
+    ) -> None:
+        result = invoke(runner, argv)
+        assert result.exit_code == 1
+        assert missing in result.output
+
     def test_dep_switch_create(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = make_recorder(monkeypatch, dep_switch_command)
         result = invoke(runner, ["dep", "switch", "-b", "mylib", "feat/x"])
