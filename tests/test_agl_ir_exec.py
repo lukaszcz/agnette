@@ -908,6 +908,26 @@ def test_sandboxed_exec_preparation_failure_raises_exec_error(
     assert ir_exc.fields["timed-out"] is False
 
 
+def test_sandboxed_exec_in_a_removed_working_directory_raises_exec_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A working directory removed under the program fails the preparation: ``ExecError``."""
+    home = tmp_path / "home"
+    write_sandbox_home(home)
+    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
+    get_context = session_sandbox_context(home)
+    removed = tmp_path / "removed"
+    removed.mkdir()
+    monkeypatch.chdir(removed)
+    removed.rmdir()
+
+    source = 'exec("echo hi", sandbox = Some(Sandbox()))\n()'
+    ir_exc = evaluate_ir_raises_with_shell(source, {}, get_sandbox_context=get_context)
+    assert ir_exc.type_name == "ExecError"
+    assert ir_exc.fields["exit-code"] == -1
+    assert "working directory" in ir_exc.fields["stderr"]
+
+
 def test_sandboxed_exec_without_a_host_sandbox_context_raises_exec_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

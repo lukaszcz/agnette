@@ -2096,7 +2096,7 @@ def assert_program_scenario(
     compilations: CompilationCache | None,
     read_stderr: Callable[[], str] | None = None,
 ) -> None:
-    # Pinned so a sandboxed exec's ``cwd or Path.cwd()`` fallback never picks
+    # Pinned so a sandboxed exec's process-cwd fallback never picks
     # up the real process cwd -- a checkout with a real ``.sandbox/`` would
     # otherwise merge in extra settings candidates non-hermetically.
     monkeypatch.chdir(tmp_path)

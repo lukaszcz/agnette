@@ -108,7 +108,7 @@ from agnette.agl.semantics.values import (
     Value,
 )
 from agnette.core.process import CapturedOutput
-from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError
+from agnette.sandbox.backend import SANDBOX_PREPARATION_ERRORS
 from agnette.sandbox.profile import profile_name_for_shell
 from agnette.sandbox.request import (
     PreparedSandboxCommand,
@@ -1299,8 +1299,8 @@ class EffectHandlers:
                 )
             context = get_context()
             try:
-                prepared = context.prepare(argv, spec, env=env, cwd=cwd or Path.cwd())
-            except (SandboxUnavailableError, SandboxSettingsError) as exc:
+                prepared = context.prepare(argv, spec, env=env, cwd=cwd)
+            except SANDBOX_PREPARATION_ERRORS as exc:
                 self._raise_sandbox_preparation_error(str(exc), cmd, location)
             argv = prepared.argv
             run_env = prepared.env

@@ -13,7 +13,6 @@ from collections.abc import Callable
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
-from pathlib import Path
 from typing import IO, Literal, Self, TypeVar, cast
 from uuid import uuid4
 
@@ -41,7 +40,7 @@ from agnette.agent.transport import (
 from agnette.core.cleanup import cleanup_on_failure, preserve_primary_error
 from agnette.core.process import CapturedOutput, deferred_interrupts, stop_process
 from agnette.core.signals import SignalWakeup, held_signals, signal_wakeup
-from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError
+from agnette.sandbox.backend import SANDBOX_PREPARATION_ERRORS
 from agnette.sandbox.prepare import sandbox_run_for
 from agnette.sandbox.profile import profile_name
 from agnette.sandbox.request import PreparedSandboxCommand
@@ -800,8 +799,8 @@ def _spawn(
     if sandbox_run is not None:
         spec = sandbox_run.limits.for_command(profile_name(command[0]) if command else None)
         try:
-            prepared = sandbox_run.context.prepare(command, spec, env=env, cwd=Path.cwd())
-        except (SandboxUnavailableError, SandboxSettingsError, FileNotFoundError) as exc:
+            prepared = sandbox_run.context.prepare(command, spec, env=env)
+        except SANDBOX_PREPARATION_ERRORS as exc:
             raise SessionHostError(f"Could not start Pi RPC session: {exc}", operation) from exc
         argv = prepared.argv
     started: list[_RpcChild] = []
