@@ -427,7 +427,7 @@ def duplicate_binder_message(name: str) -> str:
     """Return the canonical duplicate-pattern-binder rejection for *name*.
 
     Scope rejects duplicates it can already prove (neither spelling can be a
-    bare nullary enum pattern) and checking rejects the rest, so the wording
+    bare fieldless constructor pattern) and checking rejects the rest, so the wording
     lives here and is identical whichever pass reports it.
     """
     return f"Name '{name}' is bound more than once in this pattern."
@@ -684,7 +684,7 @@ class SlotCandidate:
 
     ``pattern_node_id`` identifies the candidate pattern.
     ``can_match_bare_pattern`` records whether a bare pattern name can
-    directly match a known nullary enum variant.
+    directly match a known fieldless enum member or record.
     """
 
     pattern_node_id: int

@@ -103,7 +103,7 @@ A pattern has no free variable binder: a bare name `n` does not match
 | Position | A bare name `n` is |
 | -------- | ------------------ |
 | `case` branch root | a constructor pattern: `n` must denote a visible fieldless constructor |
-| sub-pattern assigned to field `f` | a binder for the field when `n` is `f`; a constructor pattern when `n` is a fieldless member of `f`'s enum type; otherwise a static error |
+| sub-pattern assigned to field `f` | a binder for the field when `n` is `f`; a constructor pattern when `n` is a fieldless constructor of `f`'s type; otherwise a static error |
 | after `as` | always a binder |
 
 So a name is bound in exactly two ways:
@@ -267,12 +267,15 @@ position, a named-only field only by a named sub-pattern or the shorthand.
 assigned to a field:
 
 - the field's own name binds the field;
-- a nullary constructor of the field's enum type matches that constructor;
+- a fieldless constructor of the field's type matches that constructor, as at
+  a branch root: a fieldless member of its enum type, or its record type when
+  that has no fields;
 - any other bare name is a static error.
 
-A spelling that is both the field name and a constructor of its type is
+A spelling that is both the field name and a constructor of its enum type is
 ambiguous; write `name()` (or a qualified name) for the constructor and
-`_ as name` for the binder.
+`_ as name` for the binder. A field named like its own record type binds: a
+record has one constructor, so both readings match the same values.
 
 A bare name never moves to another field: for a member
 `Err(reason: text, fatal: bool)`, the pattern `Err(fatal)` assigns `fatal` to

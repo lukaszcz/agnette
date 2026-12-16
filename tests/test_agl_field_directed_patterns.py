@@ -218,3 +218,51 @@ def test_named_only_pattern_shorthand_uses_the_same_field_rule() -> None:
         "      @arg-named on: Flag\n"
         "let item = packet(on = on())\ncase item of | packet(on) => 1"
     )
+
+
+_RECORD_FIELDS = (
+    "record Marker\nrecord Other\ntype Mark = Marker\n"
+    "record Point\n  x: int\n"
+    "record Holder\n  marker: Marker\n  point: Point\n  count: int\n"
+    "let item = Holder(Marker, Point(1), 2)\n"
+)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["Holder(Marker)", "Holder(Mark)", "Holder(marker = Marker)", "Holder(Mark, point = point)"],
+)
+def test_a_bare_fieldless_record_matches_a_field_of_its_type(pattern: str) -> None:
+    result = evaluate_ir(f"{_RECORD_FIELDS}let result = case item of | {pattern} => 1\nresult")
+
+    assert result["result"].value == 1
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["Holder(Other)", "Holder(_, Point)", "Holder(_, Marker)", "Holder(count = Marker)"],
+    ids=["another-record", "record-with-fields", "another-field's-record", "non-record-field"],
+)
+def test_a_bare_record_that_cannot_match_its_field_is_rejected(pattern: str) -> None:
+    _reject_type(f"{_RECORD_FIELDS}case item of | {pattern} => 1")
+
+
+def test_a_bare_fieldless_record_repeats_within_one_pattern() -> None:
+    _check(
+        "record Marker\ntype Mark = Marker\n"
+        "record Pair\n  first: Marker\n  second: Marker\n  third: Marker\n  fourth: Marker\n"
+        "let item = Pair(Marker, Marker, Marker, Marker)\n"
+        "case item of | Pair(Marker, Marker, Mark, Mark) => 1"
+    )
+
+
+def test_a_field_named_like_its_fieldless_record_binds() -> None:
+    result = evaluate_ir(
+        "record Marker\nrecord Holder\n  Marker: Marker\n"
+        "def probe(Marker: int, item: Holder) -> bool =\n"
+        "  case item of | Holder(Marker) => Marker == ::Marker\n"
+        "let result = probe(7, Holder(Marker))\n"
+        "result"
+    )
+
+    assert result["result"].value is True

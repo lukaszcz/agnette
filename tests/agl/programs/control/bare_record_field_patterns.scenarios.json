@@ -1,0 +1,24 @@
+{
+  "scenarios": [
+    {
+      "name": "literal_weight_selects_the_empty_node",
+      "params": {
+        "weight": 0
+      },
+      "expect": {
+        "stdout": "leaf\nempty node\nboxed marker\nfree\nfilled 0\nMarker x0\n7\n",
+        "calls": {}
+      }
+    },
+    {
+      "name": "other_weight_binds_the_remaining_fields",
+      "params": {
+        "weight": 3
+      },
+      "expect": {
+        "stdout": "leaf\nnode 3 Marker\nboxed marker\nfree\nfilled 3\nMarker x3\n7\n",
+        "calls": {}
+      }
+    }
+  ]
+}

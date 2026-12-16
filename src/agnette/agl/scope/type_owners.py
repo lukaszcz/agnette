@@ -609,15 +609,22 @@ class TypeOwnerIndex:
         )
         self._owners[qname] = presumed
         self._resolving.add(qname)
-        owner = self._resolve_alias(qname, declaration, presumed)
+        owner = self._resolve_alias(qname, declaration, constructor, presumed)
         self._resolving.discard(qname)
         return owner
 
     def _resolve_alias(
-        self, qname: QName, declaration: TypeAlias, presumed: TypeOwner
+        self,
+        qname: QName,
+        declaration: TypeAlias,
+        constructor: ConstructorRef,
+        presumed: TypeOwner,
     ) -> TypeOwner:
-        """Return what alias *declaration* at *qname* selects, *presumed* meanwhile."""
-        constructor, arity = presumed.constructor, presumed.arity
+        """Return what alias *declaration* at *qname*, built by *constructor*, selects.
+
+        It is *presumed* meanwhile.
+        """
+        arity = presumed.arity
         denoted, type_expr, through = self._alias_selection(qname, declaration)
         if not is_nominal_type_expr(type_expr, declaration.type_params):
             structural = TypeOwner(
@@ -629,6 +636,11 @@ class TypeOwnerIndex:
         if denoted is None or target is None or through is None or reached is None:
             return replace(presumed, stands_for=type_expr)
         reachable, hidden = self._projection(qname, through[1], reached, every_use=True)
+        if target.constructor is not None:
+            # An alias leading to a fieldless record matches bare as that record does.
+            constructor = replace(
+                constructor, can_match_bare_pattern=target.constructor.can_match_bare_pattern
+            )
         return TypeOwner(
             constructor,
             declaration.node_id,

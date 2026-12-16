@@ -7602,16 +7602,22 @@ class _Checker:
     def _candidate_for_field_type(
         self, pattern: VarPattern, field_type: Type
     ) -> tuple[ConstructorRef, RecordType] | None:
-        """Return the unique candidate spelling that belongs to this enum field, with its member."""
-        if not isinstance(field_type, EnumType):
-            return None
-        return self._enum_member_candidate(
-            pattern.name,
-            pattern.span,
-            field_type,
-            self._pattern_constructor_candidates(pattern),
-            subject="Constructor pattern",
-        )
+        """Return the unique candidate spelling that constructs this field's type, with its record.
+
+        An enum field selects among its members; a record field has its own constructor only.
+        """
+        if isinstance(field_type, EnumType):
+            return self._enum_member_candidate(
+                pattern.name,
+                pattern.span,
+                field_type,
+                self._pattern_constructor_candidates(pattern),
+                subject="Constructor pattern",
+            )
+        if isinstance(field_type, RecordType):
+            candidate = self._record_constructor_pattern_ref(pattern, field_type)
+            return None if candidate is None else (candidate, field_type)
+        return None
 
     def _check_top_level_bare_constructor(self, pattern: VarPattern, subj_type: Type) -> None:
         """Finalize a top-level bare pattern as a nullary constructor.
@@ -7713,9 +7719,12 @@ class _Checker:
             and self._pattern_constructor_candidates(pattern)
         ):
             field_type = self._known_operand_type(field_type)
-        selected = self._candidate_for_field_type(pattern, field_type)
         if pattern.name == field_name:
-            if selected is not None:
+            # A record has one constructor, so both readings match the same values: it binds.
+            if (
+                isinstance(field_type, EnumType)
+                and self._candidate_for_field_type(pattern, field_type) is not None
+            ):
                 raise AglTypeError(
                     f"'{pattern.name}' is both field '{field_name}' and a constructor of its type. "
                     f"Write '{pattern.name}()' for the constructor or '_ as {pattern.name}' "
@@ -7724,6 +7733,7 @@ class _Checker:
                 )
             self._bind_pattern_name(pattern.node_id, field_type, candidate_provenance)
             return
+        selected = self._candidate_for_field_type(pattern, field_type)
         if selected is not None:
             candidate, member = selected
             self._require_nullary_bare_constructor(pattern, member)
@@ -7741,7 +7751,7 @@ class _Checker:
         )
 
     def _require_nullary_bare_constructor(self, pattern: VarPattern, member: RecordType) -> None:
-        """Require a bare constructor spelling to be a nullary matched enum variant."""
+        """Require a bare constructor spelling to match a fieldless record or enum member."""
         if self._env.type_table.record_fields(member):
             raise AglTypeError(
                 f"'{pattern.name}' has fields; write '{pattern.name}(...)' to match it.",

@@ -1,0 +1,58 @@
+# A bare name in a field position matches the fieldless record of the field's
+# type, as at a branch root. A field named like that record binds.
+
+record Marker
+
+type Mark = Marker
+
+record Pair
+  first: Marker
+  second: Marker
+
+record Box[T]
+  value: T
+
+record Tagged
+  Marker: Marker
+  count: int
+
+enum Tree
+  | Leaf(marker: Marker)
+  | Node(pair: Pair, weight: int)
+
+enum Slot
+  | ::Marker
+  | Filled(count: int)
+
+def shape(tree: Tree) -> text =
+  case tree of
+    | Leaf(Marker) => "leaf"
+    | Node(Pair(Marker, Mark), weight = 0) => "empty node"
+    | Node(Pair(first, second = Mark), weight) => "node %{weight} %{first}"
+
+def boxed(box: Box[Marker]) -> text =
+  case box of
+    | Box(Marker) => "boxed marker"
+
+def slot(box: Box[Slot]) -> text =
+  case box of
+    | Box(Marker) => "free"
+    | Box(Filled(count)) => "filled %{count}"
+
+def tagged(value: Tagged) -> text =
+  case value of
+    | Tagged(Marker, count) => "%{Marker} x%{count}"
+
+def shadowed(box: Box[Marker]) -> int =
+  let Marker = 7
+  case box of
+    | Box(Marker) => Marker
+
+program def main(weight: int) -> unit =
+  print(shape(Leaf(Marker)))
+  print(shape(Node(Pair(Marker, Marker), weight)))
+  print(boxed(Box(Marker)))
+  print(slot(Box(Marker)))
+  print(slot(Box(Filled(weight))))
+  print(tagged(Tagged(Marker, weight)))
+  print(shadowed(Box(Marker)))

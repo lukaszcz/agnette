@@ -419,6 +419,8 @@ def _member_record_constructor_refs(
                 owner_decl_node_id=declaration.node_id,
                 type_params=declaration.type_params,
                 owner_module_id=module_id,
+                can_match_bare_pattern=isinstance(declaration, RecordDef)
+                and not declaration.fields,
                 owner_path=path[:-1],
                 is_builtin=declaration.is_builtin,
             )
