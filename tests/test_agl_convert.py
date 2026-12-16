@@ -8,7 +8,7 @@ Covers:
    Decimal as ``integer`` (including through ``$ref``/``$defs``), rejects a
    non-integral Decimal and bool, caches by schema string, and loads
    ``jsonschema`` only when something is validated.
-4. _clean_validation_message: Decimal repr is stripped from jsonschema messages.
+4. validation_message / json_path: expected-then-got wording free of Python reprs.
 5. decode_value / _decode_scalar: all ScalarKind branches, array/dict/record/enum
    happy-path and every ValueError branch for 100% coverage.
 """
@@ -38,10 +38,11 @@ from agnette.agl.ir.contracts import (
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.runtime.convert import (
     StrictJsonParseError,
-    _clean_validation_message,
     _decode_scalar,
     decode_value,
+    json_path,
     parse_json_strict,
+    validation_message,
     validator_for_schema,
 )
 from agnette.agl.semantics.values import (
@@ -292,26 +293,52 @@ class TestAglValidator:
 
 
 # ---------------------------------------------------------------------------
-# 4. _clean_validation_message
+# 4. validation_message / json_path
 # ---------------------------------------------------------------------------
 
 
-class TestCleanValidationMessage:
-    def _make_error(self, message: str) -> JsonschemaValidationError:
-        err = JsonschemaValidationError(message)
-        return err
+def _violation(schema: dict[str, object], instance: object) -> JsonschemaValidationError:
+    """The single violation of *schema* by *instance*."""
+    (error,) = validator_for_schema(json.dumps(schema)).iter_errors(instance)
+    return error
 
-    def test_no_decimal_repr_unchanged(self) -> None:
-        err = self._make_error("3.5 is not of type 'integer'")
-        assert _clean_validation_message(err) == "3.5 is not of type 'integer'"
 
-    def test_decimal_repr_stripped(self) -> None:
-        err = self._make_error("Decimal('3.5') is not of type 'integer'")
-        assert _clean_validation_message(err) == "3.5 is not of type 'integer'"
+class TestValidationMessage:
+    @pytest.mark.parametrize(
+        ("schema", "instance", "expected", "got"),
+        [
+            ({"type": "integer"}, Decimal("3.5"), "integer", "3.5"),
+            ({"type": ["integer", "null"]}, {"a": True}, "integer or null", '{"a": true}'),
+            ({"enum": ["Red", "Green"]}, None, '"Red", "Green"', "null"),
+            ({"const": "Red"}, [Decimal("1.50")], '"Red"', "[1.50]"),
+        ],
+    )
+    def test_states_the_expectation_then_the_json_value(
+        self, schema: dict[str, object], instance: object, expected: str, got: str
+    ) -> None:
+        message = validation_message(_violation(schema, instance))
+        assert message.index(expected) < message.index(got)
+        assert "Decimal(" not in message and "None" not in message and "True" not in message
 
-    def test_multiple_decimal_reprs_stripped(self) -> None:
-        err = self._make_error("Decimal('1.5') and Decimal('2.5') are not integers")
-        assert _clean_validation_message(err) == "1.5 and 2.5 are not integers"
+    @pytest.mark.parametrize("keyword", ["oneOf", "anyOf"])
+    def test_alternatives_quote_the_json_value(self, keyword: str) -> None:
+        schema = {keyword: [{"type": "string"}, {"type": "integer"}]}
+        message = validation_message(_violation(schema, {"a": None}))
+        assert '{"a": null}' in message
+        assert "schemas" not in message
+
+    def test_other_messages_lose_only_decimal_reprs(self) -> None:
+        error = JsonschemaValidationError("Decimal('1.5') and Decimal('2.5') are not integers")
+        assert validation_message(error) == "1.5 and 2.5 are not integers"
+
+    def test_long_value_is_cut(self) -> None:
+        message = validation_message(_violation({"type": "integer"}, "x" * 500))
+        assert len(message) < 200
+        assert "more characters" in message
+
+    def test_json_path_spells_fields_and_indices(self) -> None:
+        assert json_path(()) == "$"
+        assert json_path(("items", 2, "name")) == "$.items[2].name"
 
 
 # ---------------------------------------------------------------------------

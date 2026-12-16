@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, cast
 
@@ -30,11 +30,13 @@ from agnette.agl.runtime.convert import (
     _EMPTY_DEFS,
     DefaultResolver,
     StrictJsonParseError,
-    _clean_validation_message,
     agl_validator_class,
     decode_value,
+    json_excerpt,
+    json_path,
     parse_json_strict,
     resolve_decode,
+    validation_message,
 )
 from agnette.agl.runtime.request import ValidationError
 from agnette.agl.semantics.values import TextValue, Value
@@ -433,9 +435,9 @@ def _make_validation_error(
     if not isinstance(error, JsonschemaValidationError):
         return ValidationError(category="wrong_type", message=str(error), path="$", field=None)
 
-    path = "$" + "".join(f".{p}" if isinstance(p, str) else f"[{p}]" for p in error.path)
+    path = json_path(error.path)
 
-    message = _clean_validation_message(error)
+    message = validation_message(error)
     if error.validator == "required":
         required = error.validator_value
         instance = error.instance
@@ -457,6 +459,24 @@ def _make_validation_error(
     return ValidationError(category="wrong_type", message=message, path=path, field=None)
 
 
+def classify_violations(
+    errors: Iterable[JsonschemaValidationError],
+    decode_schema: DecodeSchema,
+    defs: Mapping[str, DecodeSchema] = _EMPTY_DEFS,
+) -> tuple[ValidationError, ...]:
+    """Return jsonschema *errors*, in order, each worded against *decode_schema*.
+
+    The one wording of a schema violation, whichever boundary found it: agent or
+    command output, a cast, or a host parameter value.
+    """
+    return tuple(_make_validation_error(error, decode_schema, defs) for error in errors)
+
+
+def violations_summary(errors: Iterable[ValidationError]) -> str:
+    """Join *errors* into one line, each naming the path of the value it rejects."""
+    return "; ".join(error.describe() for error in errors)
+
+
 def _classify_enum_failure(
     error: JsonschemaValidationError,
     path: str,
@@ -465,7 +485,8 @@ def _classify_enum_failure(
 ) -> ValidationError:
     """Classify an enum validation failure using the typeless ``DecodeSchema``.
 
-    Covers a tagged enum's ``oneOf`` and a plain enum's ``oneOf``/``enum``.
+    Covers a tagged enum's ``oneOf`` and a plain enum's ``oneOf``/``enum``. A failure
+    at no enum of *decode_schema* keeps the generic wording.
     """
     instance = error.instance
     enum_decode = _find_enum_decode_at_path(
@@ -474,19 +495,29 @@ def _classify_enum_failure(
         defs,
         at_key="propertyNames" in error.relative_schema_path,
     )
-    if enum_decode is not None and is_plain_enum(enum_decode):
-        valid = ", ".join(v.json_name for v in enum_decode.variants)
+    if enum_decode is None:
         return ValidationError(
             category="bad_case",
-            message=f"Value does not name a member of enum {enum_decode.display_name!r}. "
-            f"Valid members: {valid}.",
+            message=validation_message(error),
+            path=path,
+            field="$case" if isinstance(instance, dict) else None,
+        )
+    valid = ", ".join(v.json_name for v in enum_decode.variants)
+    name = enum_decode.display_name
+    if is_plain_enum(enum_decode):
+        return ValidationError(
+            category="bad_case",
+            message=f"expected a member of enum {name!r} ({valid}), got {json_excerpt(instance)}",
             path=path,
             field=None,
         )
     if not isinstance(instance, dict):
         return ValidationError(
             category="bad_case",
-            message="Enum object did not match any known variant.",
+            message=(
+                f'expected an object whose "$case" names a variant of enum {name!r} ({valid}), '
+                f"got {json_excerpt(instance)}"
+            ),
             path=path,
             field=None,
         )
@@ -495,26 +526,16 @@ def _classify_enum_failure(
     if not isinstance(case_val, str):
         return ValidationError(
             category="bad_case",
-            message='Enum object is missing a string "$case" tag.',
-            path=path,
-            field="$case",
-        )
-
-    if enum_decode is None:
-        return ValidationError(
-            category="bad_case",
-            message='Enum object is missing a string "$case" tag.',
+            message=f'object has no text "$case" naming a variant of enum {name!r} ({valid})',
             path=path,
             field="$case",
         )
 
     known_variants = {v.json_name: v for v in enum_decode.variants}
     if case_val not in known_variants:
-        valid = ", ".join(v.json_name for v in enum_decode.variants)
         return ValidationError(
             category="bad_case",
-            message=f'Unknown "$case" {case_val!r} for enum {enum_decode.display_name!r}. '
-            f"Valid variants: {valid}.",
+            message=f'unknown "$case" {case_val!r} for enum {name!r} (valid variants: {valid})',
             path=path,
             field="$case",
         )
@@ -525,7 +546,7 @@ def _classify_enum_failure(
         if field_name not in instance:
             return ValidationError(
                 category="missing_field",
-                message=f"Enum variant {case_val!r} is missing field {field_name!r}.",
+                message=f"enum variant {case_val!r} is missing field {field_name!r}",
                 path=path,
                 field=field_name,
             )
@@ -534,14 +555,14 @@ def _classify_enum_failure(
         if key not in declared:
             return ValidationError(
                 category="unknown_field",
-                message=f"Enum variant {case_val!r} has an unexpected field {key!r}.",
+                message=f"enum variant {case_val!r} has an unexpected field {key!r}",
                 path=path,
                 field=key,
             )
 
     return ValidationError(
         category="bad_case",
-        message="Enum object did not match the selected variant schema.",
+        message=f"a field of enum variant {case_val!r} has a value of the wrong type",
         path=path,
         field=None,
     )
@@ -611,9 +632,7 @@ def _parse_recovered_json(
             "exactly one is required."
         )
     if json_text is None or not isinstance(json_text, str):
-        return ParseResult.failure(
-            f"Could not extract a JSON value from the {source.value}: {raw!r}"
-        )
+        return ParseResult.failure(f"Could not extract a JSON value from the {source.value}")
     try:
         parsed_obj = parse_json_strict(json_text)
     except StrictJsonParseError as exc:
@@ -633,13 +652,12 @@ def _validate_and_decode_core(
 ) -> ParseResult:
     """Validate *parsed_obj* against *schema_dict*, then decode to typed ``Value``."""
     validator = agl_validator_class()(schema_dict)
-    raw_errors: list[JsonschemaValidationError] = list(validator.iter_errors(parsed_obj))
-    if raw_errors:
-        errors_sorted = sorted(raw_errors, key=_path_sort_key)
-        errors = tuple(_make_validation_error(e, decode_schema, defs) for e in errors_sorted)
-        summary = "; ".join(e.message for e in errors)
+    errors = classify_violations(
+        sorted(validator.iter_errors(parsed_obj), key=_path_sort_key), decode_schema, defs
+    )
+    if errors:
         return ParseResult.failure(
-            f"Schema validation failed: {summary}",
+            f"Schema validation failed: {violations_summary(errors)}",
             errors=errors,
             normalized_raw=json_text,
         )

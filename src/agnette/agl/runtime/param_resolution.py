@@ -220,7 +220,7 @@ def resolve_program_params(
 
     others, engine_config = split_engine_values(config)
     valid_engine_config, config_diagnostics = prepare_engine_config(
-        engine_config, nominals=executable.builtin_nominals
+        engine_config, nominals=executable.builtin_nominals, span=program.span
     )
 
     kind = cache(partial(_kind, program))

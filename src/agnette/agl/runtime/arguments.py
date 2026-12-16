@@ -236,12 +236,7 @@ def decode_param_value(
     :raises ValueError: on a type/shape mismatch, schema-validation failure, or a raw
         string that is not valid Unicode (:class:`~agnette.util.unicode.LoneSurrogateError`).
     """
-    from agnette.agl.runtime.convert import (
-        _clean_validation_message,
-        decode_value,
-        parse_json_strict,
-        validator_for_schema,
-    )
+    from agnette.agl.runtime.convert import decode_value, parse_json_strict, validator_for_schema
     from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
     from agnette.agl.runtime.value_decode import (
         host_data_to_json,
@@ -285,7 +280,12 @@ def decode_param_value(
         obj = native_to_json(raw, decoder.decode)
     validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(obj))
     if validation_errors:
-        raise ValueError(_clean_validation_message(validation_errors[0]))
+        # On the failure path only: the codec's JSON-recovery dependency is costly to import.
+        from agnette.agl.runtime.codec import classify_violations, violations_summary
+
+        raise ValueError(
+            violations_summary(classify_violations(validation_errors, decoder.decode, defs))
+        )
     return decode_value(decoder.decode, obj, defs, default_resolver=default_resolver)
 
 

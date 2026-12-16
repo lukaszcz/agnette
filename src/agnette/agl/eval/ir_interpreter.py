@@ -232,6 +232,11 @@ def _debug_setting(settings: Mapping[str, Value]) -> bool:
     return cast(BoolValue, settings["debug"]).value
 
 
+def _conversion_label(source_label: str, target_label: str) -> str:
+    """Name a conversion in a cast failure message: ``'text' to 'int'``."""
+    return f"'{source_label}' to '{target_label}'"
+
+
 class HostConfigurationError(Exception):
     """A host-backed value cannot be materialized as a valid AgL binding.
 
@@ -830,7 +835,7 @@ class IrInterpreter:
             return self._on_cast_failure(
                 failure_mode,
                 AglCastConversion(
-                    f"cannot cast '{node.source_label}' to '{target_label}': {exc}",
+                    str(exc),
                     source_label=node.source_label,
                     target_label=target_label,
                     raw=self._cast_raw(source_value),
@@ -875,12 +880,18 @@ class IrInterpreter:
 
         Shared by ``RAISE_CAST_ERROR`` (``CastError``) and
         ``RAISE_VALUE_PARSE_ERROR`` (``ValueParseError``): both exceptions carry
-        the identical ``source-type``/``target-type``/``raw`` field shape.
+        the identical ``source-type``/``target-type``/``raw`` field shape, and a
+        message naming the conversion before *exc*'s reason.
         """
+        conversion = (
+            f"cast {_conversion_label(exc.source_label, exc.target_label)}"
+            if exception_name == "CastError"
+            else f"parse '{exc.source_label}' as '{exc.target_label}'"
+        )
         return AglRaise(
             _make_exc_value(
                 exception_name,
-                exc.message,
+                f"Cannot {conversion}: {exc.message}",
                 nominals=self._program.builtin_nominals,
                 fields={
                     "source-type": TextValue(exc.source_label),
@@ -1824,10 +1835,12 @@ class IrInterpreter:
                         return self._option_some(value) if test_only else value
                     if test_only:
                         return self._option_none()
+                    found = self._program.nominals[value.nominal].display_name
                     raise AglRaise(
                         _make_exc_value(
                             "CastError",
-                            f"cannot cast '{source_label}' to '{target_label}'",
+                            f"Cannot cast {_conversion_label(source_label, target_label)}: "
+                            f"the value is a '{found}'",
                             nominals=self._program.builtin_nominals,
                             fields={
                                 "source-type": TextValue(source_label),
@@ -2111,7 +2124,8 @@ class IrInterpreter:
         try:
             decode_agent_value(value, self._program.builtin_nominals).argv()
         except ValueError as exc:
-            raise HostConfigurationError(str(exc)) from exc
+            rendered = render_value(value, self._descriptors)
+            raise HostConfigurationError(f"invalid agent setting {rendered}: {exc}") from exc
 
     # ------------------------------------------------------------------
     # Builtin-var register access
@@ -2188,7 +2202,7 @@ class IrInterpreter:
         try:
             validate_engine_value(name, value, nominals=self._program.builtin_nominals)
         except ValueError as exc:
-            raise self._engine_setting_raise(exc) from exc
+            raise self._engine_setting_raise(name, exc) from exc
         if name in RUNTIME_LIVE_ENGINE_KEYS:
             self._apply_config_effect(name, value)
             if name == "timeout":
@@ -2231,12 +2245,12 @@ class IrInterpreter:
     # Engine-setting effect
     # ------------------------------------------------------------------
 
-    def _engine_setting_raise(self, exc: ValueError) -> AglRaise:
-        """Map an engine-value validation failure to its catchable AgL exception."""
+    def _engine_setting_raise(self, name: str, exc: ValueError) -> AglRaise:
+        """Map engine setting *name*'s validation failure to its catchable AgL exception."""
         return AglRaise(
             _make_exc_value(
                 "RangeError" if isinstance(exc, EngineRangeError) else "TypeError",
-                str(exc),
+                f"Invalid value for setting '{name}': {exc}",
                 nominals=self._program.builtin_nominals,
             )
         )
@@ -2255,7 +2269,7 @@ class IrInterpreter:
             try:
                 self._shell_exec_timeout = None if raw is None else _parse_timeout(raw)
             except ValueError as exc:
-                raise self._engine_setting_raise(exc) from exc
+                raise self._engine_setting_raise(public_name, exc) from exc
 
     # ------------------------------------------------------------------
     # Result collection

@@ -51,6 +51,10 @@ class ValidationError:
             "field": self.field,
         }
 
+    def describe(self) -> str:
+        """The message, followed by the path of a value below the root."""
+        return self.message if self.path == "$" else f"{self.message} (at {self.path})"
+
 
 class AgentCallHostError(Exception):
     """Python-level transport failure mapped to catchable ``AgentCallError``."""

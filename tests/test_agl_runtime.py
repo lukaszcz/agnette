@@ -2012,7 +2012,7 @@ class TestRuntimeErrorPaths:
         from agnette.agl.semantics.types import IntType
         from tests._agl_helpers import convert_host_value
 
-        with pytest.raises(ValueError, match="'integer'"):
+        with pytest.raises(ValueError, match="integer"):
             convert_host_value("n", "1.5", IntType(), type_table_for())
 
     def test_decimal_param_from_int(self) -> None:
@@ -2032,7 +2032,7 @@ class TestRuntimeErrorPaths:
         from agnette.agl.semantics.types import DecimalType
         from tests._agl_helpers import convert_host_value
 
-        with pytest.raises(ValueError, match="'number'"):
+        with pytest.raises(ValueError, match="number"):
             convert_host_value("d", "true", DecimalType(), type_table_for())
 
     def test_bool_param_invalid_type_fails(self) -> None:
@@ -2040,7 +2040,7 @@ class TestRuntimeErrorPaths:
         from agnette.agl.semantics.types import BoolType
         from tests._agl_helpers import convert_host_value
 
-        with pytest.raises(ValueError, match="'boolean'"):
+        with pytest.raises(ValueError, match="boolean"):
             convert_host_value("b", "1", BoolType(), type_table_for())
 
     def test_bool_param_true_succeeds(self) -> None:
@@ -2345,18 +2345,19 @@ class TestRuntimeErrorPaths:
 
     def test_non_json_shaped_object_yields_clean_diagnostic(self) -> None:
         """A non-JSON-shaped object (e.g. a set) must yield a clean
-        param-validation error naming the param, not a stringified value or
-        traceback.
+        validation reason for the caller to attach to the setting it names, not a
+        stringified value or traceback.
         """
         from agnette.agl.semantics.types import ArrayType, TextType
         from tests._agl_helpers import convert_host_value
 
-        with pytest.raises(ValueError, match="xs") as exc_info:
+        with pytest.raises(ValueError) as exc_info:
             convert_host_value("xs", {1, 2, 3}, ArrayType(elem=TextType()), type_table_for())
-        # The error message must name the param and mention the type, not
-        # contain a raw repr of the set or a json.dumps traceback.
+        # The reason names the offending type, not a raw repr of the set or a
+        # json.dumps traceback.
         msg = str(exc_info.value)
-        assert "set" in msg  # type name named
+        assert "set" in msg
+        assert "{1, 2, 3}" not in msg
 
     def test_decimal_native_in_array_end_to_end(self, capsys: pytest.CaptureFixture[str]) -> None:
         """E2e: a program argument xs: array[decimal] with Decimal values binds and prints."""

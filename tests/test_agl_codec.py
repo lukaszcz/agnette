@@ -3387,15 +3387,15 @@ class TestValidationErrorClassification:
         from agnette.agl.runtime.codec import _make_validation_error
 
         err = MagicMock(spec=JVE)
-        err.validator = "const"
+        err.validator = "pattern"
         err.validator_value = "X"
         err.instance = "Y"
-        err.message = "const mismatch"
+        err.message = "pattern mismatch"
         err.path = []
         decode = ScalarDecode(ScalarKind.TEXT)
         ve = _make_validation_error(err, decode)
         assert ve.category == "wrong_type"
-        assert ve.message == "const mismatch"
+        assert ve.message == "pattern mismatch"
 
     def test_unknown_record_field_in_path_matches_no_enum(self) -> None:
         """A path naming a field the record does not have matches no enum."""
@@ -3497,6 +3497,7 @@ class TestValidationErrorClassification:
         decode = ScalarDecode(ScalarKind.INT)
         err = MagicMock(spec=JVE)
         err.validator = "oneOf"
+        err.validator_value = []
         err.instance = {"$case": "X"}
         err.absolute_path = []
         err.relative_schema_path = []

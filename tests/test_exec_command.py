@@ -5757,3 +5757,18 @@ class TestExecConfigAttributeValidation:
         result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
 
         assert result.exit_code == 1, result.output
+
+    def test_invalid_value_is_reported_at_its_program(
+        self, runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _config_home(tmp_path, monkeypatch, "")
+        agl_file = tmp_path / "prog.agl"
+        agl_file.write_text(
+            "import std/config\n\n@config(config::parse-error-retries = -3)\n"
+            "program def main() -> unit = ()\n"
+        )
+
+        result = invoke(runner, ["exec", "--no-trace", str(agl_file)])
+
+        assert result.exit_code == 1, result.output
+        assert re.search(r"prog\.agl:3:\d+", result.output), result.output

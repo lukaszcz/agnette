@@ -15,8 +15,8 @@ host parameter decoding:
 - :func:`agl_validator_class` / :func:`validator_for_schema` — the Draft
   2020-12 validator AgL uses everywhere, with a Decimal-aware ``integer``
   check.
-- :func:`_clean_validation_message` — strip Python ``Decimal(...)`` reprs from
-  jsonschema error messages before surfacing them to users.
+- :func:`validation_message` — word a jsonschema error for users, free of
+  Python reprs; :func:`json_path` — the ``$.field[0]`` spelling of its path.
 - :func:`decode_value` / :func:`_decode_scalar` — the typeless
   ``DecodeSchema``-driven decode walk.  The single decode path shared by
   casts, the agent/exec codec, and host param decoding.  Raises ``ValueError``
@@ -50,6 +50,8 @@ from agnette.agl.ir.contracts import (
     resolve_schema_ref,
 )
 from agnette.agl.ir.ids import NominalId
+from agnette.agl.runtime.messages import bounded
+from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
 from agnette.agl.semantics.arithmetic import checked_decimal
 from agnette.agl.semantics.values import (
     ArrayValue,
@@ -198,19 +200,43 @@ def parse_json_strict(text: str) -> object:
 
 
 # ---------------------------------------------------------------------------
-# _clean_validation_message
+# validation_message / json_path
 # ---------------------------------------------------------------------------
 
+#: Characters of an offending JSON value a validation message quotes.
+_INSTANCE_LIMIT = 80
 
-def _clean_validation_message(error: JsonschemaValidationError) -> str:
-    """Return a clean validation error message without Python internal reprs.
 
-    jsonschema error messages embed the Python repr of the ``instance``
-    (e.g. ``Decimal('3.5') is not of type 'integer'``).  We reconstruct
-    a cleaner message from the error's ``message`` with Decimal reprs
-    replaced by their string equivalents.
+def json_path(elements: Iterable[object]) -> str:
+    """Spell jsonschema path *elements* as ``$.field[0]``; ``$`` is the whole value."""
+    return "$" + "".join(f".{p}" if isinstance(p, str) else f"[{p}]" for p in elements)
+
+
+def json_excerpt(instance: object) -> str:
+    """Return the JSON-shaped *instance* as bounded one-line JSON text."""
+    return bounded(dumps_exact(cast(JsonShaped, instance), indent=None), limit=_INSTANCE_LIMIT)
+
+
+def validation_message(error: JsonschemaValidationError) -> str:
+    """Word one jsonschema *error* as expected-then-got, without Python reprs.
+
+    jsonschema's own messages embed the ``repr`` of the offending instance
+    (``Decimal('3.5')``, ``{'a': 1}``, ``None``). A ``type``, ``enum`` or
+    ``oneOf``/``anyOf`` failure is reworded around the instance's JSON text; any
+    other message is kept, with ``Decimal(...)`` reprs reduced to the number.
     """
-    # Replace occurrences of Decimal('...') with the bare number string.
+    validator = cast("str | None", error.validator)
+    expected: object = error.validator_value
+    if validator == "type":
+        names = [expected] if isinstance(expected, str) else cast("list[str]", expected)
+        return f"expected {' or '.join(names)}, got {json_excerpt(error.instance)}"
+    if validator == "enum":
+        members = ", ".join(json_excerpt(member) for member in cast("list[object]", expected))
+        return f"expected one of {members}, got {json_excerpt(error.instance)}"
+    if validator == "const":
+        return f"expected {json_excerpt(expected)}, got {json_excerpt(error.instance)}"
+    if validator in ("oneOf", "anyOf"):
+        return f"{json_excerpt(error.instance)} matches none of the accepted forms"
     return re.sub(r"Decimal\('([^']*)'\)", r"\1", error.message)
 
 

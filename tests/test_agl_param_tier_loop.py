@@ -238,7 +238,7 @@ def test_an_invalid_engine_config_value_is_reported_even_when_overridden(tmp_pat
     failure = _failure(engine, tmp_path, {ParamTier.CONFIG: -1, ParamTier.SUPPLIED: 2})
 
     (diagnostic,) = failure.result.diagnostics
-    assert diagnostic.line is None
+    assert diagnostic.line is not None
     assert not failure.usage_diagnostics
 
 

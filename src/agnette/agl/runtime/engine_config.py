@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeAlias, cast
 
 from agnette.agent.spec import AGENT_SPECS
-from agnette.agl.diagnostics import Diagnostic
+from agnette.agl.diagnostics import Diagnostic, diagnostic_from_span
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS, BuiltinNominals
 from agnette.agl.ir.builtin_vars import is_engine_builtin_var_key
 from agnette.agl.ir.reserved_nominals import AGENT_SANDBOX_MEMBERS
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.ids import NominalId
     from agnette.agl.runtime.types import HostParamInfo
     from agnette.agl.semantics.values import Value
+    from agnette.agl.syntax.spans import SourceSpan
 
 __all__ = [
     "AgentSandboxResolver",
@@ -263,13 +264,16 @@ def engine_setting_name(key: HostParamKey) -> str | None:
 
 
 def prepare_engine_config(
-    config: "Mapping[StaticBindingKey, Value]", *, nominals: BuiltinNominals
+    config: "Mapping[StaticBindingKey, Value]",
+    *,
+    nominals: BuiltinNominals,
+    span: "SourceSpan",
 ) -> "tuple[dict[StaticBindingKey, Value], list[Diagnostic]]":
     """Restamp a program's ``@config`` engine values onto the standard identity and validate them.
 
     *config* holds the values already decoded onto *nominals*' identity. Every one is
     validated, whether or not a higher tier overrides it; returns the valid ones, then a
-    diagnostic for each invalid one.
+    diagnostic for each invalid one, at *span* (the program's declaration).
     """
     valid: dict[StaticBindingKey, Value] = {}
     diagnostics: list[Diagnostic] = []
@@ -281,7 +285,9 @@ def prepare_engine_config(
         try:
             validate_engine_value(name, value)
         except ValueError as exc:
-            diagnostics.append(Diagnostic(message=_invalid_engine_message(name, "@config", exc)))
+            diagnostics.append(
+                diagnostic_from_span(_invalid_engine_message(name, "@config", exc), span)
+            )
         else:
             valid[key] = value
     return valid, diagnostics
@@ -346,8 +352,10 @@ def _reserved_default_resolver(nominal: "NominalId", field_index: int) -> "Value
     return reserved_field_default(nominal.value, field_index)
 
 
-def _decode_host_value(name: str, raw: object, decoder: "ParamDecoder") -> "Value":
-    """Decode a raw host value through *decoder*, raising ``ValueError`` naming setting *name*.
+def _decode_host_value(raw: object, decoder: "ParamDecoder") -> "Value":
+    """Decode a raw host value through *decoder*, raising ``ValueError`` with the reason.
+
+    The caller names the setting and the origin of its value.
 
     Runs the shared :func:`~agnette.agl.runtime.arguments.decode_param_value` path over
     the decoder shape the lowerer embeds in the compiled IR
@@ -361,9 +369,7 @@ def _decode_host_value(name: str, raw: object, decoder: "ParamDecoder") -> "Valu
     try:
         return decode_param_value(decoder, raw, default_resolver=_reserved_default_resolver)
     except (StrictJsonParseError, ValueError) as exc:
-        raise ValueError(
-            f"Setting {name!r}: could not parse as {decoder.target_type_label}: {exc}"
-        ) from exc
+        raise ValueError(f"could not parse as {decoder.target_type_label}: {exc}") from exc
 
 
 def decode_engine_raw(name: str, raw: object, decoder: "ParamDecoder") -> "Value":
@@ -374,7 +380,7 @@ def decode_engine_raw(name: str, raw: object, decoder: "ParamDecoder") -> "Value
     for an ``Option`` setting), as the host-parameter surfaces produce it. *decoder* is the
     setting's (:func:`~agnette.agl.type_schema.engine_setting_decoders`).
     """
-    value = _decode_host_value(name, raw, decoder)
+    value = _decode_host_value(raw, decoder)
     validate_engine_value(name, value)
     return value
 
@@ -387,6 +393,8 @@ def validate_engine_value(
     name: str, value: "Value", *, nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
 ) -> None:
     """Check one decoded engine setting *value*, raising ``ValueError`` when it is invalid.
+
+    The message is the reason alone; the caller names the setting.
 
     The one post-decode rule shared by host decoding (CLI, config tables,
     manifest, ``@config``) and a runtime source write: a present
@@ -403,8 +411,8 @@ def validate_engine_value(
 
         text = option_text(value, nominals=nominals)
         if text is not None and not text.strip():
-            raise ValueError(f"Setting {name!r}: value must not be blank.")
+            raise ValueError("must not be blank")
         if text is not None and name == "timeout":
             parse_positive_timeout(text)
     if name in NON_NEGATIVE_ENGINE_KEYS and isinstance(value, IntValue) and value.value < 0:
-        raise EngineRangeError(f"setting {name!r} must not be negative, got {value.value}")
+        raise EngineRangeError(f"must not be negative, got {value.value}")

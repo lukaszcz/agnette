@@ -39,12 +39,8 @@ from agnette.agl.ir.contracts import (
 from agnette.agl.ir.nodes import IrConvert, IrDecode
 from agnette.agl.ir.program import ValueDescriptors
 from agnette.agl.ir.wire_casts import WireCast, wire_cast, wire_target_of_term
-from agnette.agl.runtime.convert import (
-    DefaultResolver,
-    _clean_validation_message,
-    decode_value,
-    validator_for_schema,
-)
+from agnette.agl.runtime.codec import classify_violations, violations_summary
+from agnette.agl.runtime.convert import DefaultResolver, decode_value, validator_for_schema
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.serialize import encode_value
 from agnette.agl.runtime.value_decode import host_text_to_json
@@ -68,8 +64,9 @@ _INT_RECIPE = DecodeRecipe(
 class AglCastConversion(Exception):
     """Sentinel: a fallible cast conversion failed for an expected reason.
 
-    Carries the message, source/target labels, and raw value text used by the
-    evaluator to build a ``CastError`` or ``ValueParseError``.
+    Carries the reason (a clause the evaluator appends to the cast it names),
+    source/target labels, and raw value text used to build a ``CastError`` or
+    ``ValueParseError``.
     """
 
     def __init__(self, message: str, *, source_label: str, target_label: str, raw: str) -> None:
@@ -149,7 +146,7 @@ def run_decode(
             return TextValue(render_value(value, descriptors))
         case WireCast.REJECT:
             raise AglCastConversion(
-                f"Cannot decode a {node.source.value} value into '{target.label}'",
+                f"a {node.source.value} value cannot be decoded into this type",
                 source_label=node.source_label,
                 target_label=target.label,
                 raw=render_value(value, descriptors),
@@ -181,7 +178,7 @@ def _decode_wire(
             )
         except ValueError as exc:
             raise AglCastConversion(
-                f"Failed to parse text: {exc}",
+                str(exc),
                 source_label=node.source_label,
                 target_label=target.label,
                 raw=render_value(value, descriptors),
@@ -207,23 +204,23 @@ def _decode_from_json(
     default_resolver: DefaultResolver,
 ) -> Value:
     """JSON-Schema validate → decode."""
-    errors = list(validator_for_schema(recipe.json_schema).iter_errors(obj))
+    defs = dict(recipe.defs)
+    errors = classify_violations(
+        validator_for_schema(recipe.json_schema).iter_errors(obj), recipe.decode, defs
+    )
     if errors:
-        msgs = "; ".join(_clean_validation_message(e) for e in errors)
         raise AglCastConversion(
-            f"Schema validation failed: {msgs}",
+            violations_summary(errors),
             source_label=source_label,
             target_label=target_label,
             raw=render_value(value, descriptors),
         )
 
     try:
-        return decode_value(
-            recipe.decode, obj, dict(recipe.defs), default_resolver=default_resolver
-        )
+        return decode_value(recipe.decode, obj, defs, default_resolver=default_resolver)
     except ValueError as exc:
         raise AglCastConversion(
-            f"Value conversion failed: {exc}",
+            str(exc),
             source_label=source_label,
             target_label=target_label,
             raw=render_value(value, descriptors),

@@ -474,13 +474,14 @@ class TestStdConfigQualified:
             "std/config::parse-error-retries := 2\n"
             "let caught = try\n"
             "    std/config::parse-error-retries := -1\n"
-            "    false\n"
+            '    ""\n'
             "  catch RangeError as e =>\n"
-            "    true\n"
+            "    e.message\n"
             "let n = std/config::parse-error-retries\n"
         )
         assert result.ok, result.diagnostics
-        assert result.bindings["caught"] == BoolValue(True)
+        caught = cast(TextValue, result.bindings["caught"]).value
+        assert "parse-error-retries" in caught and "-1" in caught
         assert result.bindings["n"] == IntValue(2)
 
     def test_trace_file_some_round_trips(self) -> None:
