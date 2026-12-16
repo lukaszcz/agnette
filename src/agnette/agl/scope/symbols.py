@@ -1669,8 +1669,9 @@ class DuplicateDeclarationError(AglScopeError):
 
     *name* spells the path as written. *reexports* spells each distinct
     declaration the module exports under that name, when a re-export
-    conflict is the duplicate. *previous* is where the module's source
-    first declared the name, noted when given.
+    conflict is the duplicate; *beside_scope* spells the declaration it
+    exports under the name of an exported scope. *previous* is where the
+    module's source first declared the name, noted when given.
     """
 
     def __init__(
@@ -1678,19 +1679,22 @@ class DuplicateDeclarationError(AglScopeError):
         name: str,
         *,
         reexports: tuple[str, ...] = (),
+        beside_scope: str | None = None,
         previous: SourceSpan | None = None,
         span: SourceSpan,
     ) -> None:
-        message = (
-            f"Name '{name}' is exported for two declarations: "
-            f"{_join_list([_quoted(item) for item in reexports], comma_pair=False)}."
-            if reexports
-            else f"Name '{name}' is already declared in this scope."
-        )
+        if reexports:
+            listed = _join_list([_quoted(item) for item in reexports], comma_pair=False)
+            message = f"Name '{name}' is exported for two declarations: {listed}."
+        elif beside_scope is not None:
+            message = f"Name '{name}' is exported both as a scope and for '{beside_scope}'."
+        else:
+            message = f"Name '{name}' is already declared in this scope."
         related = () if previous is None else ((f"'{name}' is declared here", previous),)
         super().__init__(message, span=span, related=related)
         self.name = name
         self.reexports = reexports
+        self.beside_scope = beside_scope
 
 
 def _spelling_hint(spelling: str) -> str:

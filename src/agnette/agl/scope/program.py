@@ -471,8 +471,13 @@ def _raise_reexport_conflict(
     )
 
 
-def _raise_reexport_scope_conflict(exposed: NameAtom, decl: ExportDecl) -> None:
-    raise DuplicateDeclarationError(spell_scope_path(_path(exposed)), span=decl.span)
+def _raise_reexport_scope_conflict(exposed: NameAtom, declaration: QName, decl: ExportDecl) -> None:
+    module_id, atom = declaration
+    raise DuplicateDeclarationError(
+        spell_scope_path(_path(exposed)),
+        beside_scope=spell_declaration(module_id, _path(atom)),
+        span=decl.span,
+    )
 
 
 Through = Callable[[ModuleId, PathAtom], Mapping[PathAtom, QName]]
@@ -614,7 +619,7 @@ def _resolve_reexports(
                     found = additions(decl, target_mid, allow_missing=True)
                     for exposed, qname in found.declarations.items():
                         if exposed in scope_export_maps[mid] and qname not in type_origins:
-                            _raise_reexport_scope_conflict(exposed, decl)
+                            _raise_reexport_scope_conflict(exposed, qname, decl)
                         existing = export_maps[mid].get(exposed)
                         if existing is None:
                             export_maps[mid][exposed] = qname
@@ -628,7 +633,7 @@ def _resolve_reexports(
                     for exposed, origins in found.scopes.items():
                         existing = export_maps[mid].get(exposed)
                         if existing is not None and existing not in type_origins:
-                            _raise_reexport_scope_conflict(exposed, decl)
+                            _raise_reexport_scope_conflict(exposed, existing, decl)
                         existing_origins = scope_export_maps[mid].get(exposed, frozenset())
                         merged_origins = existing_origins | origins
                         if merged_origins != existing_origins:
