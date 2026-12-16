@@ -37,7 +37,8 @@ Conventions shared by these commands:
   `install`, `switch`, `uninstall`, `sync`); read-only `check`, `list`, and `info` do not accept
   it. A dry run prints its plan as `dry-run:` lines and never a result line such as
   `installed NAME VERSION`.
-- **Failure.** A command that fails reports the reason on stderr and exits with status 1.
+- **Failure.** A command that fails reports the reason on stderr as `error: ...` and exits with
+  status 1.
 
 ## Concepts
 

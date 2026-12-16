@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import sys
-
 from agnette.agm.cli_support.args import PkgSyncArgs
-from agnette.agm.cli_support.pkg_store import pkg_target
+from agnette.agm.cli_support.pkg_store import fail, pkg_target
 from agnette.config.context import current_config_context
 from agnette.core import dry_run
 from agnette.packages.install import PackageInstallError, sync_active_python_dependencies
@@ -18,8 +16,7 @@ def run(args: PkgSyncArgs) -> None:
         layers = pkg_target(current_config_context(), project=args.project)
         installed = sync_active_python_dependencies(layers.stores[0])
     except PackageInstallError as exc:
-        print(f"pkg sync: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+        fail(exc)
     if not installed:
         print("python requirements satisfied")
     for spec in installed:

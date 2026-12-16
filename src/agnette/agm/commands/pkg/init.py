@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 from agnette.agm.cli_support.args import PkgInitArgs
+from agnette.agm.cli_support.pkg_store import fail
 from agnette.core import dry_run, fs
 from agnette.core.toml import dumps_toml, empty_toml_doc, set_toml_table_value
 from agnette.packages.discipline import DisciplineError, validate_unreserved_package_name
@@ -29,7 +29,7 @@ def run(args: PkgInitArgs) -> None:
         validate_unreserved_package_name(manifest.name)
         manifest_path = root / MANIFEST_NAME
         if fs.exists(manifest_path):
-            raise ManifestError(f"{manifest_path} already exists")
+            raise ManifestError(f"{manifest_path} already exists; {root} is already a package")
         module_path = root / MODULE_TREE_DIRNAME / STARTER_MODULE_NAME
         created = (manifest_path,) if fs.exists(module_path) else (manifest_path, module_path)
         if dry_run.enabled():
@@ -40,9 +40,10 @@ def run(args: PkgInitArgs) -> None:
         fs.write_text(manifest_path, content)
         if module_path in created:
             fs.write_text(module_path, STARTER_MODULE_SOURCE)
-    except (DisciplineError, ManifestError, OSError) as exc:
-        print(f"pkg init: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+    except (DisciplineError, ManifestError) as exc:
+        fail(exc)
+    except OSError as exc:
+        fail(exc, doing=f"cannot initialize a package in {root}")
     for path in created:
         print(path)
 

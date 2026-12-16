@@ -21,6 +21,7 @@ from agnette.packages.distribution import (
     normalized_manifest,
     source_paths,
 )
+from agnette.packages.errors import error_detail
 from agnette.packages.manifest import (
     ManifestError,
     PackageManifest,
@@ -66,7 +67,21 @@ _WRITE_FAILURES = (
     zlib.error,
 )
 
+_MIB = 1024 * 1024
 T = TypeVar("T")
+
+
+def _too_many_entries() -> str:
+    return f"package archive exceeds the {MAX_ARCHIVE_ENTRIES}-entry limit"
+
+
+def _entry_too_large(name: object = None) -> str:
+    entry = "an entry" if name is None else f"entry {name}"
+    return f"package archive {entry} exceeds the {MAX_ARCHIVE_ENTRY_SIZE // _MIB} MiB size limit"
+
+
+def _total_too_large() -> str:
+    return f"package archive exceeds the {MAX_ARCHIVE_TOTAL_SIZE // _MIB} MiB total size limit"
 
 
 class ArchiveError(ValueError):
@@ -171,7 +186,7 @@ def validate_archive_source(
         )
         validate_distribution_view(resolution, manifest, distribution_paths=contents)
     except DisciplineError as exc:
-        raise ArchiveError(f"archive package violates discipline: {exc}") from exc
+        raise ArchiveError(str(exc)) from exc
     return manifest
 
 
@@ -234,7 +249,9 @@ def _write_archive_in_open_parent(
         _remove_temporary_at(temporary, parent_fd, exc)
         _remove_temporary_at(replaced, parent_fd, exc)
         if isinstance(exc, _WRITE_FAILURES):
-            raise ArchiveError(f"cannot write package archive {destination}: {exc}") from exc
+            raise ArchiveError(
+                f"cannot write package archive {destination}: {error_detail(exc)}"
+            ) from exc
         raise
     finally:
         _close_parent(parent_fd)
@@ -278,7 +295,7 @@ def _rollback_published_archive(
                 dst_dir_fd=parent_fd,
             )
     except OSError as exc:
-        error.add_note(f"cannot roll back package archive publication: {exc}")
+        error.add_note(f"cannot roll back package archive publication: {error_detail(exc)}")
 
 
 def _reject_open_parent_within_root(
@@ -293,9 +310,7 @@ def _reject_open_parent_within_root(
             while True:
                 current_identity = _directory_identity(os.fstat(current_fd))
                 if current_identity == source_identity:
-                    raise ArchiveError(
-                        f"package archive destination is inside package root {destination}"
-                    )
+                    raise _destination_inside_root(destination)
                 ancestor_fd = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=current_fd)
                 ancestor_identity = _directory_identity(os.fstat(ancestor_fd))
                 if ancestor_identity == current_identity:
@@ -308,9 +323,33 @@ def _reject_open_parent_within_root(
     except ArchiveError:
         raise
     except OSError as exc:
-        raise ArchiveError(
-            f"cannot inspect package archive destination {destination}: {exc}"
-        ) from exc
+        raise _uninspectable_destination(destination, exc) from exc
+
+
+def _destination_inside_root(destination: Path) -> ArchiveError:
+    return ArchiveError(
+        f"package archive destination {destination} is inside the package root; "
+        "write the archive outside it with -o"
+    )
+
+
+def _uninspectable_destination(destination: Path, exc: OSError) -> ArchiveError:
+    return ArchiveError(
+        f"cannot inspect package archive destination {destination}: "
+        f"{error_detail(exc, at=destination)}"
+    )
+
+
+def _record_difference(recorded: tuple[RecordEntry, ...], actual: tuple[RecordEntry, ...]) -> str:
+    """Name the archive paths whose presence or digest *recorded* and *actual* disagree on."""
+
+    listed = {entry.path: entry.digest for entry in recorded}
+    present = {entry.path: entry.digest for entry in actual}
+    return ", ".join(
+        sorted(
+            path for path in listed.keys() | present.keys() if listed.get(path) != present.get(path)
+        )
+    )
 
 
 def _create_temporary(destination_name: str, parent_fd: int) -> tuple[str, int]:
@@ -345,7 +384,9 @@ def _remove_temporary_at(
     except FileNotFoundError:
         pass
     except OSError as exc:
-        write_error.add_note(f"cannot remove temporary package archive {temporary}: {exc}")
+        write_error.add_note(
+            f"cannot remove temporary package archive {temporary}: {error_detail(exc)}"
+        )
 
 
 def verify_archive_discipline(
@@ -368,7 +409,7 @@ def verify_archive_discipline(
                 dependency_packages=dependency_packages,
             )
         except DisciplineError as exc:
-            raise ArchiveError(f"archive package violates discipline: {exc}") from exc
+            raise ArchiveError(str(exc)) from exc
         return metadata
 
     return _read_archive(archive_path, verify_and_validate)
@@ -427,7 +468,10 @@ def _verify_open_archive(archive: zipfile.ZipFile) -> ArchiveMetadata:
     if manifest_bytes != normalized_manifest(manifest):
         raise ArchiveError("archive package manifest is not normalized")
     if entries != expected_entries:
-        raise ArchiveError("archive contents do not match RECORD")
+        raise ArchiveError(
+            "archive contents do not match RECORD for: "
+            f"{_record_difference(entries, expected_entries)}"
+        )
     return ArchiveMetadata(manifest, content_hash(entries))
 
 
@@ -443,7 +487,10 @@ def _read_archive(archive_path: Path, operation: Callable[[zipfile.ZipFile], T])
             _validate_central_directory_limits(archive_file)
             with zipfile.ZipFile(archive_file) as archive:
                 if archive.comment:
-                    raise ArchiveError("package archive has noncanonical ZIP metadata")
+                    raise ArchiveError(
+                        "package archive has a ZIP comment; archives must be written by "
+                        "`agm pkg create`"
+                    )
                 return operation(archive)
     except ArchiveError:
         raise
@@ -458,7 +505,9 @@ def _read_archive(archive_path: Path, operation: Callable[[zipfile.ZipFile], T])
         zipfile.LargeZipFile,
         zlib.error,
     ) as exc:
-        raise ArchiveError(f"cannot read package archive {archive_path}: {exc}") from exc
+        raise ArchiveError(
+            f"not a readable package archive: {error_detail(exc, at=archive_path)}"
+        ) from exc
 
 
 def _validate_central_directory_limits(archive: IO[bytes]) -> None:
@@ -480,9 +529,12 @@ def _validate_central_directory_limits(archive: IO[bytes]) -> None:
                 if tail[offset - 20 : offset - 16] == _ZIP64_LOCATOR_SIGNATURE:
                     raise ArchiveError("ZIP64 package archives are not supported")
                 if entries == 0xFFFF or entries > MAX_ARCHIVE_ENTRIES:
-                    raise ArchiveError("package archive exceeds the entries limit")
+                    raise ArchiveError(_too_many_entries())
                 if directory_size > MAX_ARCHIVE_CENTRAL_DIRECTORY_SIZE:
-                    raise ArchiveError("package archive central directory exceeds the size limit")
+                    raise ArchiveError(
+                        "package archive ZIP metadata exceeds the "
+                        f"{MAX_ARCHIVE_CENTRAL_DIRECTORY_SIZE // _MIB} MiB limit"
+                    )
                 directory_start = file_size - tail_size + offset - directory_size
                 if directory_start < 0:
                     raise ArchiveError("package archive has an invalid central directory")
@@ -505,7 +557,7 @@ def _validate_central_directory_limits(archive: IO[bytes]) -> None:
                         raise ArchiveError("package archive has an invalid central directory")
                     actual_entries += 1
                     if actual_entries > MAX_ARCHIVE_ENTRIES:
-                        raise ArchiveError("package archive exceeds the entries limit")
+                        raise ArchiveError(_too_many_entries())
                     archive.seek(variable_size, os.SEEK_CUR)
                     remaining -= record_size
                 if actual_entries != entries:
@@ -516,9 +568,9 @@ def _validate_central_directory_limits(archive: IO[bytes]) -> None:
 
 def _package_root(path: Path) -> Path:
     if path.is_symlink():
-        raise ArchiveError(f"package root is a symlink {path}")
+        raise ArchiveError(f"package root {path} is a symbolic link")
     if not path.is_dir():
-        raise ArchiveError(f"package root is not a directory {path}")
+        raise ArchiveError(f"package root {path} is not a directory")
     return path.resolve()
 
 
@@ -533,7 +585,9 @@ def _capture_source_root(root: Path) -> _SourceRoot:
     except OSError as exc:
         if source_fd is not None:
             os.close(source_fd)
-        raise ArchiveError(f"cannot inspect package root {root}: {exc}") from exc
+        raise ArchiveError(
+            f"cannot inspect package root {root}: {error_detail(exc, at=root)}"
+        ) from exc
 
 
 def _directory_identity(result: os.stat_result) -> _DirectoryIdentity:
@@ -561,21 +615,21 @@ def _validate_destination(root: Path, destination: Path) -> None:
     """Reject destinations that could overwrite a source-tree file."""
 
     if destination.resolve().is_relative_to(root):
-        raise ArchiveError(f"package archive destination is inside package root {destination}")
+        raise _destination_inside_root(destination)
     try:
         destination_stat = destination.stat()
     except FileNotFoundError:
         return
     except OSError as exc:
-        raise ArchiveError(
-            f"cannot inspect package archive destination {destination}: {exc}"
-        ) from exc
+        raise _uninspectable_destination(destination, exc) from exc
     destination_identity = (destination_stat.st_dev, destination_stat.st_ino)
     for source in _source_paths(root):
         try:
             source_stat = source.stat()
         except OSError as exc:
-            raise ArchiveError(f"cannot inspect package source {source}: {exc}") from exc
+            raise ArchiveError(
+                f"cannot inspect package source {source}: {error_detail(exc, at=source)}"
+            ) from exc
         if (
             stat.S_ISREG(source_stat.st_mode)
             and (
@@ -584,7 +638,10 @@ def _validate_destination(root: Path, destination: Path) -> None:
             )
             == destination_identity
         ):
-            raise ArchiveError(f"package archive destination aliases package source {source}")
+            raise ArchiveError(
+                f"package archive destination {destination} is the same file as package "
+                f"source {source}"
+            )
 
 
 def _source_distribution_manifest(root: Path) -> tuple[PackageManifest, PackageManifest, str]:
@@ -603,10 +660,8 @@ def _source_distribution_manifest(root: Path) -> tuple[PackageManifest, PackageM
 
     try:
         source_manifest = package_with_source_commands(PackageInfo.live_source(root)).manifest
-    except ManifestError as exc:
-        raise ArchiveError(f"cannot load package manifest from {root}: {exc}") from exc
-    except DisciplineError as exc:
-        raise ArchiveError(f"package at {root} violates discipline: {exc}") from exc
+    except (DisciplineError, ManifestError) as exc:
+        raise ArchiveError(str(exc)) from exc
     manifest = distribution_manifest(source_manifest)
     return source_manifest, manifest, _entry_prefix(manifest)
 
@@ -627,7 +682,9 @@ def _archive_contents(root: Path, manifest: PackageManifest) -> dict[str, bytes]
         try:
             size = path.stat().st_size
         except OSError as exc:
-            raise ArchiveError(f"cannot inspect package file {path}: {exc}") from exc
+            raise ArchiveError(
+                f"cannot inspect package file {path}: {error_detail(exc, at=path)}"
+            ) from exc
         selected.append((relative, path, size))
 
     manifest_content = normalized_manifest(manifest)
@@ -663,10 +720,12 @@ def _read_source_file(path: Path, limit: int, *, total_limited: bool) -> bytes:
                 content.extend(chunk)
                 if len(content) > limit:
                     if total_limited:
-                        raise ArchiveError("package archive exceeds the total size limit")
-                    raise ArchiveError("package archive entry exceeds the size limit")
+                        raise ArchiveError(_total_too_large())
+                    raise ArchiveError(_entry_too_large(path))
     except OSError as exc:
-        raise ArchiveError(f"cannot read package file {path}: {exc}") from exc
+        raise ArchiveError(
+            f"cannot read package file {path}: {error_detail(exc, at=path)}"
+        ) from exc
     return bytes(content)
 
 
@@ -729,14 +788,14 @@ def _validate_size_limits(entry_count: int, sizes: Iterable[int]) -> None:
     """Apply the archive reader's entry and expanded-size limits."""
 
     if entry_count > MAX_ARCHIVE_ENTRIES:
-        raise ArchiveError("package archive has too many entries")
+        raise ArchiveError(_too_many_entries())
     total_size = 0
     for size in sizes:
         if size > MAX_ARCHIVE_ENTRY_SIZE:
-            raise ArchiveError("package archive entry exceeds the size limit")
+            raise ArchiveError(_entry_too_large())
         total_size += size
         if total_size > MAX_ARCHIVE_TOTAL_SIZE:
-            raise ArchiveError("package archive exceeds the total size limit")
+            raise ArchiveError(_total_too_large())
 
 
 def _validate_zip_info(info: zipfile.ZipInfo) -> None:
@@ -755,7 +814,10 @@ def _validate_zip_info(info: zipfile.ZipInfo) -> None:
         or info.volume != 0
         or info.reserved != 0
     ):
-        raise ArchiveError("package archive entry has noncanonical ZIP metadata")
+        raise ArchiveError(
+            f"package archive entry {info.filename!r} has noncanonical ZIP metadata; "
+            "archives must be written by `agm pkg create`"
+        )
 
 
 def _archive_path(value: str) -> PurePosixPath:
@@ -763,7 +825,10 @@ def _archive_path(value: str) -> PurePosixPath:
         raise ArchiveError(f"invalid package archive entry {value!r}")
     path = PurePosixPath(value)
     if len(path.parts) > MAX_ARCHIVE_PATH_COMPONENTS:
-        raise ArchiveError(f"package archive entry exceeds path depth limit: {value!r}")
+        raise ArchiveError(
+            f"package archive entry exceeds the {MAX_ARCHIVE_PATH_COMPONENTS}-component "
+            f"path depth limit: {value!r}"
+        )
     _validate_portable_components(path.parts, value)
     return path
 
@@ -791,7 +856,10 @@ def _validate_content_paths(prefix: str, contents: dict[str, bytes]) -> None:
 def _validate_prefix(prefix: str, manifest: PackageManifest) -> None:
     _archive_path(prefix + MANIFEST_NAME)
     if prefix != _entry_prefix(manifest):
-        raise ArchiveError("package archive prefix does not match its manifest")
+        raise ArchiveError(
+            f"package archive entries are under {prefix!r}, but its manifest "
+            f"requires {_entry_prefix(manifest)!r}"
+        )
 
 
 def _manifest_from_bytes(content: bytes) -> PackageManifest:
@@ -831,10 +899,13 @@ def _stream_entry(
         while chunk := file.read(_HASH_CHUNK_SIZE):
             size += len(chunk)
             if size > MAX_ARCHIVE_ENTRY_SIZE:
-                raise ArchiveError("package archive entry exceeds the size limit")
+                raise ArchiveError(_entry_too_large(repr(info.filename)))
             sink(chunk)
     if size != info.file_size:
-        raise ArchiveError("package archive entry size does not match its metadata")
+        raise ArchiveError(
+            f"package archive entry {info.filename!r} holds {size} bytes, "
+            f"not the {info.file_size} its ZIP metadata declares"
+        )
 
 
 def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:

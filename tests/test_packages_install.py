@@ -1037,6 +1037,16 @@ def test_dry_run_archive_install_refuses_a_package_requiring_a_newer_agm(
         install_archive(archive, home=tmp_path / "home", env={})
 
 
+def test_uninstall_without_an_active_version_names_the_stored_versions(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    install_directory(_package(tmp_path / "one", "alpha", "1.0.0"), home=home, env={})
+    install_directory(_package(tmp_path / "two", "alpha", "2.0.0"), home=home, env={})
+    uninstall_package(global_layers(home, {}), "alpha")
+
+    with pytest.raises(PackageInstallError, match=r"alpha@VERSION.*1\.0\.0"):
+        uninstall_package(global_layers(home, {}), "alpha")
+
+
 def test_uninstall_tolerates_an_absent_provenance_sidecar(tmp_path: Path) -> None:
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     home = tmp_path / "home"
@@ -1149,7 +1159,7 @@ def test_uninstall_rejects_interrupted_tombstone_with_wrong_identity(
     )
     write_record(tombstone)
 
-    with pytest.raises(PackageInstallError, match="identity"):
+    with pytest.raises(PackageInstallError, match="interrupted uninstall"):
         uninstall_package(global_layers(home, {}), "alpha")
 
 
@@ -1295,7 +1305,7 @@ def test_uninstall_refuses_a_redirected_retry_tombstone(tmp_path: Path) -> None:
     package_root.mkdir(parents=True)
     (package_root / ".uninstalling").symlink_to(outside, target_is_directory=True)
 
-    with pytest.raises(PackageInstallError, match="tombstone"):
+    with pytest.raises(PackageInstallError, match="interrupted uninstall"):
         uninstall_package(global_layers(home, {}), "alpha")
 
     assert marker.read_text(encoding="utf-8") == "keep"
@@ -3113,7 +3123,7 @@ def test_archive_install_wraps_activation_and_extraction_failures(
         lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
     )
 
-    with pytest.raises(PackageInstallError, match="activation"):
+    with pytest.raises(PackageInstallError, match="broken"):
         install_archive(archive, home=tmp_path / "home", env={})
 
     monkeypatch.setattr(
@@ -3142,7 +3152,7 @@ def test_failed_activation_does_not_leave_package_provenance(
         lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
     )
 
-    with pytest.raises(PackageInstallError, match="activation"):
+    with pytest.raises(PackageInstallError, match="broken"):
         install_directory(source, home=home, env={})
 
     assert not (home / ".agm" / "packages" / "alpha" / ".provenance" / "1.0.0.toml").exists()
@@ -3162,7 +3172,7 @@ def test_failed_activation_restores_existing_package_provenance(
         lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
     )
 
-    with pytest.raises(PackageInstallError, match="activation"):
+    with pytest.raises(PackageInstallError, match="broken"):
         install_directory(source, home=home, env={})
 
     assert provenance.read_bytes() == original
@@ -3196,7 +3206,7 @@ def test_provenance_snapshot_and_restore_wrap_io_errors(
     provenance.write_text("original", encoding="utf-8")
     monkeypatch.setattr(Path, "read_bytes", lambda _: (_ for _ in ()).throw(OSError("broken")))
 
-    with pytest.raises(PackageActivationError, match="snapshot"):
+    with pytest.raises(PackageActivationError, match="cannot read package provenance"):
         package_install._snapshot_package_provenance(
             global_store(home=tmp_path / "home", env={}), index
         )
@@ -3218,7 +3228,7 @@ def test_fetch_and_activation_failures_become_package_errors(
         "load_activation_index",
         lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
     )
-    with pytest.raises(PackageInstallError, match="activation"):
+    with pytest.raises(PackageInstallError, match="broken"):
         install_directory(source, home=tmp_path / "home", env={})
 
     monkeypatch.setattr(
@@ -3231,7 +3241,7 @@ def test_fetch_and_activation_failures_become_package_errors(
         "write_activation_index",
         lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
     )
-    with pytest.raises(PackageInstallError, match="activation"):
+    with pytest.raises(PackageInstallError, match="broken"):
         install_directory(source, home=tmp_path / "home", env={})
     assert not (tmp_path / "home" / ".agm" / "packages" / "alpha" / "1.0.0").exists()
 
@@ -3244,7 +3254,7 @@ def test_installed_package_enumeration_rejects_invalid_store_identity(tmp_path: 
     (root / "package.toml").write_text(
         '[package]\nname = "bravo"\nversion = "1.0.0"\n', encoding="utf-8"
     )
-    with pytest.raises(PackageInstallError, match="identity"):
+    with pytest.raises(PackageInstallError, match="does not match its store location"):
         installed_packages(global_store(home=home, env={}))
 
 
@@ -3262,7 +3272,7 @@ def test_uninstall_reports_unknown_and_activation_errors(
         "load_activation_index",
         lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
     )
-    with pytest.raises(PackageInstallError, match="activation"):
+    with pytest.raises(PackageInstallError, match="broken"):
         uninstall_package(global_layers(tmp_path / "home", {}), "alpha")
 
 
@@ -3277,7 +3287,7 @@ def test_uninstall_reports_activation_write_failure(
         "write_activation_index",
         lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
     )
-    with pytest.raises(PackageInstallError, match="activation"):
+    with pytest.raises(PackageInstallError, match="broken"):
         uninstall_package(global_layers(home, {}), "alpha")
 
     assert (home / ".agm" / "packages" / "alpha" / "1.0.0").is_dir()

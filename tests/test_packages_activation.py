@@ -482,7 +482,7 @@ def test_effective_command_index_rejects_a_pinned_command_conflict_without_prove
 
     # bravo is newly pinned and has no provenance sidecar, so reconciling its
     # colliding command has no shadow history to consult.
-    with pytest.raises(PackageActivationError, match="missing"):
+    with pytest.raises(PackageActivationError, match="no recorded activation"):
         effective_command_index(home=home, proj_dir=project, cwd=project, env=env)
 
 
@@ -1185,7 +1185,7 @@ def test_active_immutable_package_must_match_exact_build_metadata(tmp_path: Path
         ActivationIndex({"alpha": ActivePackage(semver.Version.parse("1.0.0+selected"))}),
     )
 
-    with pytest.raises(PackageActivationError, match="mismatched"):
+    with pytest.raises(PackageActivationError, match="selected at version"):
         select_active_packages(home=home, proj_dir=None, cwd=tmp_path, env=env)
 
 

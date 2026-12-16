@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from agnette.core import http as core_http
 from agnette.packages.errors import FetchError as FetchError
+from agnette.packages.errors import error_detail
 from agnette.packages.manifest import parse_sha256
 
 # Bounds one connect or read of the transport, and how long the archive's first
@@ -46,13 +47,16 @@ def fetch_archive[T](
     """
 
     expected_digest = _expected_digest(requirement, expected_hash)
+    requirement = f"{requirement} from {url}"
     archive = scratch_dir / f"agm-fetch-{uuid4().hex}.agmpkg"
     primary_failure = False
     try:
         with _connect_alarm(requirement, _FETCH_TIMEOUT_SECONDS) as connected:
             digest = _download(requirement, url, archive, on_headers=connected)
         if digest != expected_digest:
-            raise FetchError(f"hash mismatch for {requirement}")
+            raise FetchError(
+                f"hash mismatch for {requirement}: expected sha256 {expected_digest}, got {digest}"
+            )
         return handoff(archive)
     except BaseException:
         primary_failure = True
@@ -75,19 +79,29 @@ def _download(requirement: str, url: str, archive: Path, *, on_headers: Callable
         response = core_http.perform(session, spec, on_headers=on_headers)
     except core_http.TransportError as exc:
         if exc.kind == "timeout":
-            raise FetchError(f"fetch timed out for {requirement}") from exc
-        raise FetchError(f"fetch failed for {requirement}: {exc}") from exc
+            raise FetchError(_timed_out(requirement)) from exc
+        raise FetchError(f"fetch failed for {requirement}: {exc.kind} error: {exc}") from exc
     except core_http.SizeLimitExceeded as exc:
         raise FetchError(
-            f"fetch failed for {requirement}: package archive exceeds the download size limit"
+            f"fetch failed for {requirement}: package archive exceeds the "
+            f"{MAX_ARCHIVE_DOWNLOAD_SIZE // (1024 * 1024)} MiB download size limit"
         ) from exc
     except core_http.SaveFailure as exc:
-        raise FetchError(f"fetch failed for {requirement}: {exc.error}") from exc
+        raise FetchError(
+            f"fetch failed for {requirement}: cannot save the download: {error_detail(exc.error)}"
+        ) from exc
     finally:
         session.close()
     if response.status >= 400:
         raise FetchError(f"fetch failed for {requirement}: HTTP status {response.status}")
     return response.body_sha256
+
+
+def _timed_out(requirement: str) -> str:
+    return (
+        f"fetch timed out for {requirement}: no data received for "
+        f"{_FETCH_TIMEOUT_SECONDS:g} seconds"
+    )
 
 
 def _discard_archive(archive: Path, requirement: str, *, primary_failure: bool) -> None:
@@ -100,7 +114,10 @@ def _discard_archive(archive: Path, requirement: str, *, primary_failure: bool) 
         archive.unlink(missing_ok=True)
     except OSError as exc:
         if not primary_failure:
-            raise FetchError(f"fetch failed for {requirement}: cleanup failed: {exc}") from exc
+            raise FetchError(
+                f"fetch failed for {requirement}: cannot remove the downloaded archive: "
+                f"{error_detail(exc)}"
+            ) from exc
 
 
 @contextmanager
@@ -121,7 +138,7 @@ def _connect_alarm(requirement: str, budget: float) -> Iterator[Callable[[], Non
 
     def expire(_signum: int, _frame: object) -> None:
         signal.setitimer(signal.ITIMER_REAL, 0)
-        raise FetchError(f"fetch timed out for {requirement}")
+        raise FetchError(_timed_out(requirement))
 
     def connected() -> None:
         signal.setitimer(signal.ITIMER_REAL, 0)

@@ -94,7 +94,7 @@ class TestPackageDiscipline:
         package = _custom_package(tmp_path)
         (package.module_root / "main.agl").write_text("import custom/missing\n")
 
-        with pytest.raises(DisciplineError):
+        with pytest.raises(DisciplineError, match=r"main\.agl:1:1"):
             validate_package(package)
 
     def test_rejects_undeclared_import_from_mounted_dependency(self, tmp_path: Path) -> None:
@@ -436,7 +436,7 @@ class TestPackageDiscipline:
             "program def main() -> unit = ()\n"
         )
 
-        with pytest.raises(DisciplineError):
+        with pytest.raises(DisciplineError, match=r"main\.agl:4:16"):
             validate_package(package)
 
     def test_rejects_missing_resource_through_an_open_alias(self, tmp_path: Path) -> None:

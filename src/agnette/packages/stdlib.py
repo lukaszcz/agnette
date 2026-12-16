@@ -25,6 +25,7 @@ from agnette import stdlib_locator
 from agnette.core import dry_run, fs
 from agnette.packages.activation import PackageActivationError, load_activation_index
 from agnette.packages.development import containing_development_package
+from agnette.packages.errors import error_detail
 from agnette.packages.manifest import ManifestError, load_manifest
 from agnette.packages.model import (
     STD_PACKAGE_NAME,
@@ -46,8 +47,8 @@ class StdlibVersionMismatchError(StdlibResolutionError):
 
     def __init__(self, installed_version: str, running_version: str) -> None:
         super().__init__(
-            f"Active std package version {installed_version} does not match running AgM version "
-            f"{running_version}. Re-run `just install` to install the matching std package."
+            f"active std package version {installed_version} does not match the running AgM "
+            f"version {running_version}; re-run `just install` to install the matching std package"
         )
 
 
@@ -129,7 +130,9 @@ def _shipped_tree_signature(root: Path) -> TreeSignature:
     try:
         return _tree_signature(root)
     except OSError as exc:
-        raise StdlibResolutionError(f"cannot read the shipped standard library: {exc}") from exc
+        raise StdlibResolutionError(
+            f"cannot read the shipped standard library: {error_detail(exc)}"
+        ) from exc
 
 
 def _shipped_file_digests(root: Path, signature: TreeSignature, observed_ns: int) -> dict[str, str]:
@@ -331,12 +334,11 @@ def select_std_package(store: PackageStore, *, anchor: Path | None = None) -> St
                     manifest.name, manifest.version
                 ) != canonical_package_identity(STD_PACKAGE_NAME, active.version):
                     raise StdlibResolutionError(
-                        f"active std package at {store_stdlib} does not match its activation"
+                        f"active std package at {store_stdlib} declares {manifest.name!r} version "
+                        f"{manifest.version}, not the activated std {active.version}"
                     )
             except ManifestError as exc:
-                raise StdlibResolutionError(
-                    f"cannot read active std package manifest at {store_stdlib}: {exc}"
-                ) from exc
+                raise StdlibResolutionError(f"cannot load the active std package: {exc}") from exc
             shipped = _shipped_selection()
             if _matches_shipped(store, active.version, shipped.root):
                 return StdlibSelection(store_stdlib, installed=True)

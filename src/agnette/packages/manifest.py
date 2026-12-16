@@ -18,11 +18,14 @@ from agnette.command_catalog import (
     invalid_command_path,
     is_subcommand_path,
 )
+from agnette.core.path import display_path
 from agnette.core.toml import TomlDict, parse_toml_doc, toml_data, toml_dict
+from agnette.packages.errors import error_detail
 from agnette.packages.record import is_sha256_hex
 from agnette.util.text import normalize_newlines
 
 _SHA256_PREFIXES = ("sha256=", "sha256:", "sha256-")
+_SHA256_FORM = "'sha256=' followed by 64 hexadecimal digits"
 _COMMAND_FIELDS = frozenset({"program", "doc"})
 
 
@@ -71,6 +74,7 @@ class UnknownField:
 
     context: str
     name: str
+    allowed: tuple[str, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +178,10 @@ def validate_command_set(manifest: PackageManifest) -> None:
     commands = manifest.commands
     for path, spec in commands.items():
         if spec.program is None and not has_subcommands(path, commands):
-            raise ManifestError(f"command group {path!r} requires subcommands")
+            raise ManifestError(
+                f"command {path!r} names no program and has no subcommands; "
+                "give it a 'program' or a subcommand"
+            )
     if not manifest.aliases:
         return
     canonical_paths = _canonical_paths(commands)
@@ -266,16 +273,28 @@ def load_installed_manifest(path: Path, *, commands_complete: bool = True) -> Pa
 def load_manifest_with_bytes(
     path: Path, *, commands_complete: bool, allow_legacy_dev_aliases: bool
 ) -> tuple[PackageManifest, bytes]:
-    """Load the manifest and return the unmodified bytes it was parsed from."""
+    """Load the manifest and return the unmodified bytes it was parsed from.
+
+    Every failure names the manifest file.
+    """
+    shown = display_path(path)
     try:
         content = path.read_bytes()
+        text = normalize_newlines(content.decode("utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ManifestError(
+            f"cannot read package manifest {shown}: {error_detail(exc, at=path)}"
+        ) from exc
+    try:
         manifest = _parse_manifest(
-            normalize_newlines(content.decode("utf-8")),
+            text,
             commands_complete=commands_complete,
             allow_legacy_dev_aliases=allow_legacy_dev_aliases,
         )
-    except (OSError, TOMLKitError, UnicodeDecodeError) as exc:
-        raise ManifestError(f"cannot load package manifest {path}: {exc}") from exc
+    except TOMLKitError as exc:
+        raise ManifestError(f"cannot parse package manifest {shown}: {exc}") from exc
+    except ManifestError as exc:
+        raise ManifestError(f"invalid package manifest {shown}: {exc}") from exc
     return manifest, content
 
 
@@ -302,20 +321,20 @@ def _parse_manifest(
     unknown += _unknown_keys(
         package,
         {"name", "version", "description", "license", "authors", "repository", "keywords"},
-        "package",
+        "[package]",
     )
-    name = validate_package_name(_required_str(package, "name", "package"))
+    name = validate_package_name(_required_str(package, "name", "[package]"))
     aliases = _optional_table(raw, "aliases")
-    alias_map = {path: _required_str(aliases, path, "aliases") for path in aliases}
+    alias_map = {path: _required_str(aliases, path, "[aliases]") for path in aliases}
     _validate_alias_syntax(alias_map, allow_legacy_dev_aliases=allow_legacy_dev_aliases)
     manifest = PackageManifest(
         name=name,
-        version=_version(_required_str(package, "version", "package"), "package version"),
-        description=_optional_str(package, "description", "package"),
-        license=_optional_str(package, "license", "package"),
-        authors=_optional_str_list(package, "authors", "package"),
-        repository=_optional_str(package, "repository", "package"),
-        keywords=_optional_str_list(package, "keywords", "package"),
+        version=_version(_required_str(package, "version", "[package]"), "[package] version"),
+        description=_optional_str(package, "description", "[package]"),
+        license=_optional_str(package, "license", "[package]"),
+        authors=_optional_str_list(package, "authors", "[package]"),
+        repository=_optional_str(package, "repository", "[package]"),
+        keywords=_optional_str_list(package, "keywords", "[package]"),
         dependencies=_dependencies(_optional_table(raw, "dependencies"), unknown),
         commands=_commands(_optional_table(raw, "commands"), unknown),
         aliases=alias_map,
@@ -338,12 +357,19 @@ def validate_package_name(value: str) -> str:
     try:
         module_id = ModuleId.from_path(value)
     except ValueError as exc:
-        raise ManifestError(f"package name {value!r} is not a valid module segment") from exc
+        raise _invalid_package_name(value) from exc
     if len(module_id.segments) != 1:
-        raise ManifestError(f"package name {value!r} is not a valid module segment")
+        raise _invalid_package_name(value)
     if not is_plain_name(value):
         raise ManifestError(f"package name {value!r} is a reserved AgL keyword")
     return value
+
+
+def _invalid_package_name(value: str) -> ManifestError:
+    return ManifestError(
+        f"package name {value!r} is not one identifier segment "
+        "(a letter or '_', then letters, digits, '_' or '-')"
+    )
 
 
 def _dependencies(raw: TomlDict, unknown: list[UnknownField]) -> dict[str, DependencySpec]:
@@ -375,11 +401,14 @@ def _dependency_table(name: str, raw: TomlDict, unknown: list[UnknownField]) -> 
     if path is not None and url is not None:
         raise ManifestError(f"dependency {name!r} cannot specify both path and url")
     if url is not None and content_hash is None:
-        raise ManifestError(f"URL dependency {name!r} requires a hash")
+        raise ManifestError(f"dependency {name!r} with a url requires a hash ({_SHA256_FORM})")
     if content_hash is not None and url is None:
-        raise ManifestError(f"dependency {name!r} hash requires a URL source")
+        raise ManifestError(f"dependency {name!r} hash requires a url")
     if content_hash is not None and parse_sha256(content_hash) is None:
-        raise ManifestError(f"URL dependency {name!r} hash must be a SHA-256 digest")
+        raise ManifestError(
+            f"dependency {name!r} hash {content_hash!r} is not a SHA-256 digest "
+            f"(expected {_SHA256_FORM})"
+        )
     return DependencySpec(version, path=path, url=url, hash=content_hash)
 
 
@@ -389,8 +418,8 @@ def _python_dependencies(raw: TomlDict, unknown: list[UnknownField]) -> tuple[st
     A marker must evaluate as a requirement's: no ``extra``, ``extras``, or
     ``dependency_groups``, and no incomparable comparison.
     """
-    unknown += _unknown_keys(raw, {"dependencies"}, "python")
-    specs = _optional_str_list(raw, "dependencies", "python")
+    unknown += _unknown_keys(raw, {"dependencies"}, "[python]")
+    specs = _optional_str_list(raw, "dependencies", "[python]")
     if not specs:
         return specs
     from packaging.requirements import InvalidRequirement, Requirement
@@ -473,14 +502,18 @@ def _version(value: str, label: str) -> semver.Version:
     try:
         return semver.Version.parse(value)
     except ValueError as exc:
-        raise ManifestError(f"{label} must be semantic versioning syntax") from exc
+        raise ManifestError(
+            f"{label} {value!r} is not a complete semantic version (expected MAJOR.MINOR.PATCH)"
+        ) from exc
 
 
 def _minimum_version(value: str, label: str) -> semver.Version:
     try:
         return semver.Version.parse(value, optional_minor_and_patch=True)
     except ValueError as exc:
-        raise ManifestError(f"{label} must be minimum-version syntax") from exc
+        raise ManifestError(
+            f"{label} {value!r} is not a minimum version (expected MAJOR[.MINOR[.PATCH]])"
+        ) from exc
 
 
 def _required_table(raw: TomlDict, key: str) -> TomlDict:
@@ -495,7 +528,7 @@ def _optional_table(raw: TomlDict, key: str) -> TomlDict:
         return {}
     value = raw[key]
     if not isinstance(value, dict):
-        raise ManifestError(f"manifest {key!r} must be a table")
+        raise ManifestError(f"manifest [{key}] must be a table")
     return toml_dict(value)
 
 
@@ -522,15 +555,17 @@ def _optional_str_list(raw: TomlDict, key: str, context: str) -> tuple[str, ...]
 
 
 def _unknown_keys(raw: TomlDict, allowed: set[str], context: str) -> list[UnknownField]:
-    return [UnknownField(context, name) for name in sorted(set(raw).difference(allowed))]
+    accepted = tuple(sorted(allowed))
+    return [UnknownField(context, name, accepted) for name in sorted(set(raw).difference(allowed))]
 
 
 def describe_unknown_fields(fields: Iterable[UnknownField]) -> str:
     """Render *fields* as one message, a clause per context that carries any."""
-    by_context: dict[str, list[str]] = {}
+    by_context: dict[str, tuple[list[str], tuple[str, ...]]] = {}
     for unknown in fields:
-        by_context.setdefault(unknown.context, []).append(unknown.name)
+        by_context.setdefault(unknown.context, ([], unknown.allowed))[0].append(unknown.name)
     return "; ".join(
         f"{context} has unsupported fields: {', '.join(sorted(names))}"
-        for context, names in by_context.items()
+        f" (accepted: {', '.join(allowed)})"
+        for context, (names, allowed) in by_context.items()
     )

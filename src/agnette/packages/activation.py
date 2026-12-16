@@ -23,6 +23,7 @@ from agnette.config.general import (
 )
 from agnette.core.fs import mkdir, write_text_atomic
 from agnette.core.toml import TomlDict, dumps_toml, empty_toml_doc, load_toml_file, toml_dict
+from agnette.packages.errors import error_detail
 from agnette.packages.layout import MODULE_TREE_DIRNAME, StoreScope
 from agnette.packages.manifest import (
     ManifestError,
@@ -38,7 +39,7 @@ from agnette.packages.model import (
     is_std_package_name,
     unmet_std_requirement,
 )
-from agnette.packages.store import PackageStore, StoreLayers, context_layers
+from agnette.packages.store import PackageStore, StoreLayers, context_layers, describe_store
 
 
 class PackageActivationError(ValueError):
@@ -136,8 +137,13 @@ def _read_activation_index(path: Path) -> ActivationIndex:
     try:
         raw = load_toml_file(path)
     except (OSError, TOMLKitError, UnicodeDecodeError) as exc:
-        raise PackageActivationError(f"cannot load package activation index {path}: {exc}") from exc
-    return _parse_activation_index(raw)
+        raise PackageActivationError(
+            f"cannot load package activation index {path}: {error_detail(exc, at=path)}"
+        ) from exc
+    try:
+        return _parse_activation_index(raw)
+    except PackageActivationError as exc:
+        raise PackageActivationError(f"invalid package activation index {path}: {exc}") from exc
 
 
 def activating_store(layers: StoreLayers, package: PackageInfo) -> PackageStore | None:
@@ -197,7 +203,7 @@ def write_activation_index(store: PackageStore, index: ActivationIndex) -> Path:
         write_text_atomic(path, dumps_toml(doc))
     except OSError as exc:
         raise PackageActivationError(
-            f"cannot write package activation index {path}: {exc}"
+            f"cannot write package activation index {path}: {error_detail(exc, at=path)}"
         ) from exc
     invalidate_context_cache()
     return path
@@ -229,7 +235,9 @@ def load_package_provenance(
     try:
         raw = load_toml_file(path)
     except (OSError, TOMLKitError, UnicodeDecodeError) as exc:
-        raise PackageActivationError(f"cannot load package provenance {path}: {exc}") from exc
+        raise PackageActivationError(
+            f"cannot load package provenance {path}: {error_detail(exc, at=path)}"
+        ) from exc
     return _parse_package_provenance(raw, path)
 
 
@@ -249,7 +257,9 @@ def write_package_provenance(store: PackageStore, name: str, active: ActivePacka
         mkdir(path.parent)
         write_text_atomic(path, dumps_toml(doc))
     except OSError as exc:
-        raise PackageActivationError(f"cannot write package provenance {path}: {exc}") from exc
+        raise PackageActivationError(
+            f"cannot write package provenance {path}: {error_detail(exc, at=path)}"
+        ) from exc
     invalidate_context_cache()
     return path
 
@@ -340,23 +350,16 @@ def _read_package_pins(
     if raw_pins is None:
         return {}
     if not isinstance(raw_pins, dict):
-        raise PackageActivationError("[packages] must be a table")
+        raise PackageActivationError("config [packages] must be a table of version pins")
 
     pins: dict[str, semver.Version] = {}
     for name, value in toml_dict(raw_pins).items():
         _validate_package_name(name)
         if is_std_package_name(name):
             raise PackageActivationError(
-                f"package {name!r} is managed with AgM and cannot be pinned"
+                f"config [packages] pins {name!r}, which is managed with AgM and cannot be pinned"
             )
-        if not isinstance(value, str):
-            raise PackageActivationError(f"package pin {name!r} must be a semantic version string")
-        try:
-            pins[name] = semver.Version.parse(value)
-        except ValueError as exc:
-            raise PackageActivationError(
-                f"package pin {name!r} must be complete semantic versioning syntax"
-            ) from exc
+        pins[name] = _complete_version(value, f"config [packages] pin {name!r}")
     return pins
 
 
@@ -850,15 +853,18 @@ def _validate_command_conflict_provenance(
                 metadata = provenance.get(name)
                 if metadata is None:
                     raise PackageActivationError(
-                        f"cannot reconcile command {path_name!r}: its package provenance is missing"
+                        f"command {path_name!r} is registered by more than one selected "
+                        f"package, and package {name!r} has no recorded activation to rank it by"
                     )
                 registered_owners.append((name, metadata))
             registered_owners.sort(key=_command_provenance_order)
+            earlier = registered_owners[0][0]
             for name, metadata in registered_owners[1:]:
                 if not metadata.shadow:
                     raise PackageActivationError(
-                        f"cannot reconcile command {path_name!r}: later registration from "
-                        f"package {name!r} lacks shadow intent"
+                        f"command {path_name!r} is registered by packages {earlier!r} and "
+                        f"{name!r}; {name!r} was activated later without --shadow, so it "
+                        "cannot take the command over"
                     )
 
 
@@ -879,10 +885,12 @@ def _parse_activation_index(raw: TomlDict) -> ActivationIndex:
     unexpected = set(raw).difference({"packages", "commands"})
     if unexpected:
         names = ", ".join(sorted(unexpected))
-        raise PackageActivationError(f"package activation index has unsupported sections: {names}")
+        raise PackageActivationError(
+            f"unsupported sections: {names} (accepted: packages, commands)"
+        )
     packages_raw = raw.get("packages", {})
     if not isinstance(packages_raw, dict):
-        raise PackageActivationError("package activation index [packages] must be a table")
+        raise PackageActivationError("[packages] must be a table")
 
     packages: dict[str, ActivePackage] = {}
     for name, value in toml_dict(packages_raw).items():
@@ -890,8 +898,12 @@ def _parse_activation_index(raw: TomlDict) -> ActivationIndex:
         if not isinstance(value, dict):
             raise PackageActivationError(f"activation for package {name!r} must be a table")
         table = toml_dict(value)
-        if set(table).difference({"version", "editable", "shadow", "registration-order"}):
-            raise PackageActivationError(f"activation for package {name!r} has unsupported fields")
+        unsupported = set(table).difference({"version", "editable", "shadow", "registration-order"})
+        if unsupported:
+            raise PackageActivationError(
+                f"activation for package {name!r} has unsupported fields: "
+                f"{', '.join(sorted(unsupported))}"
+            )
         version = _complete_version(table.get("version"), f"activation for package {name!r}")
         editable_raw = table.get("editable")
         if editable_raw is not None and (
@@ -924,7 +936,7 @@ def _parse_activation_index(raw: TomlDict) -> ActivationIndex:
         )
     commands_raw = raw.get("commands", {})
     if not isinstance(commands_raw, dict):
-        raise PackageActivationError("package activation index [commands] must be a table")
+        raise PackageActivationError("[commands] must be a table")
     commands: dict[str, CommandRegistration] = {}
     for path_name, value in toml_dict(commands_raw).items():
         if not isinstance(value, dict):
@@ -1024,7 +1036,12 @@ def resolve_active_package(
 
     if active.editable is not None:
         root = active.editable
-        manifest = _load_installed_manifest(root, commands_complete=False)
+        manifest = _load_installed_manifest(
+            root,
+            f"editable package {name!r}",
+            commands_complete=False,
+            remedy=f"; restore its source directory or run `agm pkg uninstall {name}`",
+        )
         package = _checked_active_package(
             name, active, root, manifest, store, commands_complete=False
         )
@@ -1037,7 +1054,13 @@ def resolve_active_package(
         raise PackageActivationError(
             f"active package {name!r} resolves outside the package store root"
         ) from exc
-    return _checked_active_package(name, active, root, _load_installed_manifest(root), store)
+    if not root.is_dir():
+        raise PackageActivationError(
+            f"package {name!r} version {active.version} is selected but not installed "
+            f"in the {describe_store(store)}"
+        )
+    manifest = _load_installed_manifest(root, f"selected package {name!r}")
+    return _checked_active_package(name, active, root, manifest, store)
 
 
 def _with_editable_source_commands(
@@ -1094,12 +1117,15 @@ def _checked_active_package(
 
     if manifest.name != name:
         raise PackageActivationError(
-            f"active package {name!r} has a manifest for {manifest.name!r}"
+            f"package {name!r} is selected, but the manifest at {root} names {manifest.name!r}"
         )
     if active.editable is None and canonical_package_identity(
         manifest.name, manifest.version
     ) != canonical_package_identity(name, active.version):
-        raise PackageActivationError(f"active package {name!r} has a mismatched installed version")
+        raise PackageActivationError(
+            f"package {name!r} is selected at version {active.version}, but the manifest "
+            f"at {root} declares {manifest.version}"
+        )
     return PackageInfo(
         root,
         manifest,
@@ -1227,8 +1253,10 @@ def _resolve_indexed_packages(
     return tuple(packages)
 
 
-def _load_installed_manifest(root: Path, *, commands_complete: bool = True) -> PackageManifest:
-    """Load an active package's manifest.
+def _load_installed_manifest(
+    root: Path, subject: str, *, commands_complete: bool = True, remedy: str = ""
+) -> PackageManifest:
+    """Load an active package's manifest; a failure names *subject* and ends in *remedy*.
 
     A store tree's command table is complete, baked in at install time. An
     editable root's is not — its groups and aliases may be satisfied only by
@@ -1242,7 +1270,7 @@ def _load_installed_manifest(root: Path, *, commands_complete: bool = True) -> P
             commands_complete=commands_complete,
         )
     except ManifestError as exc:
-        raise PackageActivationError(f"cannot load active package at {root}: {exc}") from exc
+        raise PackageActivationError(f"cannot load {subject}: {exc}{remedy}") from exc
 
 
 def _validate_requirements(packages: tuple[PackageInfo, ...]) -> None:
@@ -1259,24 +1287,25 @@ def _validate_requirements(packages: tuple[PackageInfo, ...]) -> None:
             dependency = selected.get(name)
             if dependency is None:
                 raise PackageActivationError(
-                    f"selected package {package.manifest.name!r} requires package {name!r} "
-                    f"at least {requirement.version}, but it is not selected"
+                    f"selected package {package.manifest.name!r} requires {name!r} >= "
+                    f"{requirement.version}, but no version of {name!r} is selected"
                 )
             if dependency.manifest.version < requirement.version:
                 raise PackageActivationError(
-                    f"selected package {package.manifest.name!r} requires package {name!r} "
-                    f"at least {requirement.version}, but selected {dependency.manifest.version}"
+                    f"selected package {package.manifest.name!r} requires {name!r} >= "
+                    f"{requirement.version}, but {name!r} version "
+                    f"{dependency.manifest.version} is selected"
                 )
 
 
 def _complete_version(value: object, context: str) -> semver.Version:
     if not isinstance(value, str):
-        raise PackageActivationError(f"{context} requires a semantic version string")
+        raise PackageActivationError(f"{context} must be a version string (MAJOR.MINOR.PATCH)")
     try:
         return semver.Version.parse(value)
     except ValueError as exc:
         raise PackageActivationError(
-            f"{context} requires complete semantic versioning syntax"
+            f"{context} {value!r} is not a complete semantic version (expected MAJOR.MINOR.PATCH)"
         ) from exc
 
 

@@ -29,7 +29,7 @@ from agnette.agl.modules.loader import load_parsed_module
 from agnette.agl.scope import recognize_program_registration
 from agnette.agl.syntax.module_constants import ModuleConstants
 from agnette.agl.syntax.nodes import FuncDef, Program, scope_names, static_function_items
-from agnette.packages.discipline import DisciplineError, package_module_files
+from agnette.packages.discipline import DisciplineError, located, package_module_files
 from agnette.packages.manifest import (
     CommandSpec,
     ManifestError,
@@ -88,7 +88,10 @@ def package_with_source_commands(package: PackageInfo) -> PackageInfo:
     aliases = dict(manifest.aliases)
     for alias, target in source_aliases.items():
         if alias in aliases and aliases[alias] != target:
-            raise DisciplineError(f"command alias {alias!r} has conflicting targets")
+            raise DisciplineError(
+                f"command alias {alias!r} names {aliases[alias]!r} in the package manifest "
+                f"but {target!r} in a program's @command"
+            )
         aliases[alias] = target
     if commands != manifest.commands or aliases != manifest.aliases:
         manifest = replace(manifest, commands=commands, aliases=aliases)
@@ -176,7 +179,10 @@ def _source_commands(
             specs[registration.command] = CommandSpec(program=reference, doc=registration.doc)
             for alias in registration.command_aliases:
                 if alias in aliases:
-                    raise DisciplineError(f"command alias {alias!r} is registered more than once")
+                    raise DisciplineError(
+                        f"command alias {alias!r} is registered for both "
+                        f"{aliases[alias]!r} and {registration.command!r}"
+                    )
                 aliases[alias] = registration.command
     return specs, aliases, docs
 
@@ -192,7 +198,7 @@ def _module_programs(module_id: ModuleId, path: Path) -> Iterator[tuple[str, Pro
             if function.is_program
         ]
     except AglError as exc:
-        raise DisciplineError(f"invalid attribute in {path}: {exc}") from exc
+        raise DisciplineError(f"invalid attribute: {located(exc)}") from exc
     for function, registration in registrations:
         yield _declaration_reference(module_id, function), registration
 
@@ -207,9 +213,9 @@ def _parse_module(module_id: ModuleId, path: Path) -> Program:
     try:
         return load_parsed_module(module_id, path).program
     except ModuleReadError as exc:
-        raise DisciplineError(f"cannot read package module {path}: {exc}") from exc
+        raise DisciplineError(str(exc)) from exc
     except AglError as exc:
-        raise DisciplineError(f"cannot parse package module {path}: {exc}") from exc
+        raise DisciplineError(f"cannot parse package module: {located(exc)}") from exc
 
 
 def _declaration_reference(module_id: ModuleId, function: FuncDef) -> str:
