@@ -29,6 +29,10 @@ Only signals with a Python handler are held; helper threads take none (`start_si
 
 `core/fs.py` is the dry-run-aware filesystem interface; `toml.py` reads through the stdlib parser (floats as exact `Decimal`s) and edits round-trip, so updating one key preserves the rest of a file; `dotenv.py` writes dotenv files (reads live in `env.py`). Atomic writes (temporary sibling, then replace) go through one byte-writer, `write_bytes_atomic`, shared with streamed destinations such as HTTP downloads; plain `write_text` is not atomic.
 
+## Startup
+
+`core/dataclass_code.py` caches the compiled methods `dataclasses` generates (a third of a cold start otherwise) in a per-interpreter marshal file under `core/cache.py`'s `$XDG_CACHE_HOME/agm`; the `agm` executable (`agm/main.py`) installs it before importing the CLI.
+
 ## HTTP Transport
 
 `core/http.py` is the only importer of `requests`: pooled sessions, streamed requests and atomic downloads with optional digest and size cap, transport failures classified into one typed error, and strict charset decoding. It never persists cookies or reads `~/.netrc`. Higher layers (`std/http`'s companion, the package fetcher) never import `requests`.

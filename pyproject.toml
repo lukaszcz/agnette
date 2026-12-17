@@ -30,7 +30,7 @@ dependencies = [
 highlight = ["pygments>=2.20", "markdown>=3.6", "pymdown-extensions>=10"]
 
 [project.scripts]
-agm = "agnette.agm.cli:main"
+agm = "agnette.agm.main:main"
 
 [project.entry-points."pygments.lexers"]
 agl = "agnette.agl.highlight.pygments_lexer:AglLexer"

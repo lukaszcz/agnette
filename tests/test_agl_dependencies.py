@@ -327,7 +327,7 @@ def test_host_params_load_no_cli() -> None:
                 "agnette.command_catalog",
             ),
         ),
-        ("artifact_storage.py", ("agnette.core.signals",)),
+        ("artifact_storage.py", ("agnette.core.cache", "agnette.core.signals")),
         ("keywords.py", ("agnette.util.ident",)),
         ("builtin_traits.py", ()),
         ("warnings.py", ("agnette.util.text",)),
@@ -344,7 +344,7 @@ def test_shared_leaves_sit_below_every_pass(leaf: str, allowed: tuple[str, ...])
     warning catalog its ``@allow``/``@exempts`` name sets are derived from, all
     pure data leaves, and nothing else; ``artifact_storage`` is the disk envelope
     every disk cache writes through and imports only the stdlib-only signal
-    primitives that keep its prune thread from taking signals; ``keywords``
+    primitives that keep its prune thread from taking signals and the cache directory; ``keywords``
     names only the identifier grammar leaf its plain-name predicate
     cross-checks; ``warnings`` is the static warning catalog and imports only
     the dependency-free text leaf that spells its alternatives.

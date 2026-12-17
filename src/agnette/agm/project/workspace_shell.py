@@ -36,6 +36,7 @@ import re
 from pathlib import Path
 from shlex import quote as shlex_quote
 
+from agnette.core.cache import agm_cache_dir
 from agnette.core.env import resolve_env
 from agnette.core.fs import chmod, mkdir, rmtree, write_text
 
@@ -52,12 +53,7 @@ def workspace_shell_root() -> Path:
     Honors ``$XDG_CACHE_HOME``; falls back to ``~/.cache`` when unset.
     """
 
-    xdg = os.environ.get("XDG_CACHE_HOME")
-    if xdg:
-        base = Path(xdg)
-    else:
-        base = Path.home() / ".cache"
-    return base / "agm" / SHELL_SUBDIR
+    return agm_cache_dir() / SHELL_SUBDIR
 
 
 def _sanitize_session_key(session_name: str) -> str:
