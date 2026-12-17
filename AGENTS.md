@@ -27,7 +27,8 @@ Use `just` for the standard workflow:
 - `just agl-style` checks the layout style of every AgL source, doc snippet, and embedded test snippet; `just agl-style-fix` rewrites them into it
 - `just test` runs the test suite
 - `just typecheck` runs strict `mypy`
-- `just check` runs linting, tests, and type checking together
+- `just check-packages` runs `agm pkg check` and `agm check` on every bundled package in `packages/`
+- `just check` runs linting, tests, type checking, and the package checks together
 - `just install` installs the `agm` CLI and copies default config into `~/.agm/`
 
 Run the CLI locally with `uv run agm ...` when iterating on a command.

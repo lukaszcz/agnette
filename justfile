@@ -95,6 +95,21 @@ agl-style-fix:
 vulture:
     uv run python tools/vulture_check.py
 
+# Files per `agm check` process: more share one start-up, fewer balance better
+check_packages_batch := "4"
+
+# An empty AgM home makes the packages resolve the checkout's standard library
+# rather than one installed in the user's store.
+#
+# Run `agm pkg check` and `agm check` on every bundled package, in parallel
+check-packages:
+    @agm_home=$(mktemp -d); \
+    trap 'rm -rf "$agm_home"' EXIT; \
+    { \
+        for manifest in packages/*/package.toml; do echo "pkg check ${manifest%/package.toml}"; done; \
+        find packages -name '*.agl' | sort | xargs -n {{check_packages_batch}} echo check; \
+    } | env -u AGM_STDLIB AGM_HOME="$agm_home" xargs -L 1 -P {{num_cpus()}} uv run agm
+
 # Install the AgL Emacs mode into the user's Emacs (requires emacs)
 setup-emacs *args:
     uv run python tools/install_emacs_mode.py {{args}}
@@ -150,7 +165,7 @@ test-sublime:
 typecheck:
     uv run mypy src/agnette/ tools/
 
-# Run the strict docs build, type-checking, linting, dead-code checks, and tests
+# Run the strict docs build, type-checking, linting, dead-code and package checks, and tests
 #
 # The static checks read the tree while the suite runs it, so they are
 # independent and run alongside it: on a green tree their cost disappears behind
@@ -164,7 +179,7 @@ check:
     @static_log=$(mktemp); \
     trap 'rm -f "$static_log"' EXIT; \
     kill_tree() { local kid; for kid in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$kid"; done; kill "$1" 2>/dev/null || true; }; \
-    ( just docs-build && just typecheck && just lint && just vulture ) > "$static_log" 2>&1 & \
+    ( just docs-build && just typecheck && just lint && just vulture && just check-packages ) > "$static_log" 2>&1 & \
     static=$!; \
     just test & \
     tests=$!; \
