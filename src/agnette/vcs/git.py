@@ -59,21 +59,23 @@ def is_git_repo(path: Path) -> bool:
     return returncode == 0 and stdout.strip() == "true"
 
 
+def find_checkout_root(path: Path) -> Path | None:
+    """Return the root of the git work tree containing *path*, if any."""
+
+    returncode, stdout, _stderr = _probe(["git", "-C", str(path), "rev-parse", "--show-toplevel"])
+    return Path(stdout.strip()) if returncode == 0 else None
+
+
 def checkout_root(cwd: Path | None = None) -> Path:
     """Return the git working-tree root for the checkout containing *cwd*."""
 
     current = Path.cwd() if cwd is None else cwd.resolve()
-    if is_git_repo(current):
-        top_level = require_capture(
-            ["git", "-C", str(current), "rev-parse", "--show-toplevel"],
-        ).strip()
-        return Path(top_level)
+    root = find_checkout_root(current)
     repo_dir = current / "repo"
-    if repo_dir.is_dir() and is_git_repo(repo_dir):
-        top_level = require_capture(
-            ["git", "-C", str(repo_dir), "rev-parse", "--show-toplevel"],
-        ).strip()
-        return Path(top_level)
+    if root is None and repo_dir.is_dir():
+        root = find_checkout_root(repo_dir)
+    if root is not None:
+        return root
     require_git()
     print(
         "error: current directory is not a git repository and repo/ is not a git repository",

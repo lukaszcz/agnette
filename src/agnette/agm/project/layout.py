@@ -131,9 +131,7 @@ def current_workspace_or_project_root(
         project_dir = _project_dir_from_workspace(candidate, env=env)
         if project_dir is not None:
             return project_dir
-    if not git_helpers.is_git_repo(current):
-        return current
-    return git_helpers.checkout_root(current)
+    return git_helpers.find_checkout_root(current) or current
 
 
 def discover_current_project_dir(
@@ -241,11 +239,9 @@ def current_workspace(
     workspace_dir: Path | None = None
     repo_dir_var = resolved_env.get("REPO_DIR", "").strip()
     if repo_dir_var:
-        candidate = Path(repo_dir_var).resolve(strict=False)
-        if git_helpers.is_git_repo(candidate):
-            workspace_dir = _enclosing_workspace_dir(
-                project_dir, git_helpers.checkout_root(candidate).resolve(strict=False)
-            )
+        checkout = git_helpers.find_checkout_root(Path(repo_dir_var).resolve(strict=False))
+        if checkout is not None:
+            workspace_dir = _enclosing_workspace_dir(project_dir, checkout.resolve(strict=False))
 
     # --- Fall back to cwd-based detection ---
     if workspace_dir is None:
@@ -254,19 +250,15 @@ def current_workspace(
         if current_project is None or current_project.resolve(strict=False) != resolved_project_dir:
             return None
 
-        if not git_helpers.is_git_repo(current):
-            if current.resolve(strict=False) == resolved_project_dir and git_helpers.is_git_repo(
-                repo_dir
-            ):
-                workspace_dir = repo_dir
-            else:
-                return None
-        else:
-            workspace_dir = _enclosing_workspace_dir(
-                project_dir, git_helpers.checkout_root(current).resolve(strict=False)
-            )
-            if workspace_dir is None:
-                return None
+        checkout = git_helpers.find_checkout_root(current)
+        if checkout is not None:
+            workspace_dir = _enclosing_workspace_dir(project_dir, checkout.resolve(strict=False))
+        elif current.resolve(strict=False) == resolved_project_dir and git_helpers.is_git_repo(
+            repo_dir
+        ):
+            workspace_dir = repo_dir
+        if workspace_dir is None:
+            return None
 
     # --- Determine workspace branch ---
     # Embedded worktrees live below the main checkout but are distinct checkouts.

@@ -13,7 +13,9 @@ from tomlkit.exceptions import TOMLKitError
 
 from agnette.agl.warnings import WarningLevel, warning_level_setting
 from agnette.agm.project.layout import current_workspace, project_config_dir
+from agnette.config.context import context_cached
 from agnette.config.home import agm_home_dir, agm_path_candidates
+from agnette.core.env import resolve_env
 from agnette.core.fs import mkdir, write_text
 from agnette.core.path import display_path
 from agnette.core.toml import (
@@ -188,6 +190,21 @@ def _merge_config(base: TomlDict, override: TomlDict) -> TomlDict:
     return merged
 
 
+def _workspace_branch(proj_dir: Path, cwd: Path, env: Mapping[str, str] | None) -> str | None:
+    """Return the branch of the current branch workspace, fixed for the process at first use.
+
+    One invocation reads its config layers several times, and finding the workspace runs git.
+    """
+
+    def find() -> str | None:
+        workspace = current_workspace(proj_dir, cwd=cwd, env=None if env is None else dict(env))
+        return None if workspace is None else workspace.branch
+
+    variables = resolve_env(env)
+    located_by = tuple(map(variables.get, ("REPO_DIR", "PROJ_DIR", "AGM_HOME", "HOME")))
+    return context_cached(("workspace-branch", proj_dir, cwd, located_by), None, find)
+
+
 def config_file_candidates(
     *,
     home: Path,
@@ -205,9 +222,9 @@ def config_file_candidates(
         config_dir = project_config_dir(proj_dir)
         candidates.append(config_dir / CONFIG_FILE_NAME)
         if cwd is not None:
-            workspace = current_workspace(proj_dir, cwd=cwd, env=None if env is None else dict(env))
-            if workspace is not None and workspace.branch is not None:
-                candidates.append(config_dir / workspace.branch / CONFIG_FILE_NAME)
+            branch = _workspace_branch(proj_dir, cwd, env)
+            if branch is not None:
+                candidates.append(config_dir / branch / CONFIG_FILE_NAME)
     if cwd is not None:
         candidates.append(cwd / ".agm" / CONFIG_FILE_NAME)
     return candidates
