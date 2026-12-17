@@ -305,6 +305,22 @@ class TestRequirementStatus:
         assert status == RequirementStatus(RequirementState.NOT_APPLICABLE)
         assert status.satisfied
 
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            "not a requirement!",
+            "requests @ https://example.test/requests.whl",
+            "rich; extra == 'cli'",
+            "rich; os_name ~= 'posix'",
+        ],
+    )
+    def test_a_requirement_no_manifest_may_declare_is_invalid(self, spec: str) -> None:
+        """An editable package's manifest can change after it was accepted."""
+        status = requirement_status(spec)
+
+        assert status == RequirementStatus(RequirementState.INVALID)
+        assert not status.satisfied
+
 
 class TestOverlayLookup:
     """A requirement is looked up in the overlay first, then in the interpreter."""

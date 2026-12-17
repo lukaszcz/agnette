@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import math
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 import tomlkit
-from tomlkit.exceptions import ParseError
 
 from agnette.config.general import ConfigFileError, load_run_config
 from agnette.core.toml import (
+    TomlError,
     TomlFileError,
     dumps_toml,
     load_toml_doc,
     load_toml_file,
+    parse_toml,
     parse_toml_doc,
     set_toml_table_value,
     toml_dict,
@@ -93,27 +96,25 @@ class TestLoadTomlFile:
     @pytest.mark.parametrize(
         ("text", "location"),
         [
-            ("a = 1\na = 2\n", "line 2, column 1"),
+            ("a = 1\na = 2\n", "line 2, column 6"),
             ("a = 1 2\n", "line 1, column 7"),
         ],
     )
     def test_locates_a_syntax_error_by_one_based_line_and_column(
         self, text: str, location: str, tmp_path: Path
     ) -> None:
-        """tomlkit counts columns from 0."""
         toml_file = tmp_path / "config.toml"
         toml_file.write_text(text, encoding="utf-8")
         with pytest.raises(TomlFileError) as raised:
             load_toml_file(toml_file)
-        assert str(raised.value).endswith(location)
+        assert location in str(raised.value)
 
-    def test_reports_end_of_file_not_tomlkit_sentinel(self, tmp_path: Path) -> None:
+    def test_reports_the_end_of_the_file(self, tmp_path: Path) -> None:
         toml_file = tmp_path / "config.toml"
         toml_file.write_text("key = ", encoding="utf-8")
         with pytest.raises(TomlFileError) as raised:
             load_toml_file(toml_file)
-        assert "x00" not in str(raised.value)
-        assert "end of file" in str(raised.value)
+        assert "end of" in str(raised.value)
 
     def test_names_the_file_holding_invalid_utf8(self, tmp_path: Path) -> None:
         toml_file = tmp_path / "config.toml"
@@ -173,44 +174,47 @@ class TestSetTomlTableValue:
         }
 
 
+class TestParseToml:
+    def test_reads_every_float_exactly(self) -> None:
+        data = parse_toml("a = 1.00000000000000000001\nb = 1e400\nc = 1_000.5\n")
+        assert data == {
+            "a": Decimal("1.00000000000000000001"),
+            "b": Decimal("1e400"),
+            "c": Decimal("1000.5"),
+        }
+
+    def test_keeps_non_finite_floats_as_floats(self) -> None:
+        data = parse_toml("a = inf\nb = -inf\nc = nan\n")
+        assert data["a"] == math.inf
+        assert data["b"] == -math.inf
+        assert isinstance(data["c"], float)
+        assert math.isnan(data["c"])
+
+    def test_rejects_an_unrepresentable_number(self) -> None:
+        with pytest.raises(TomlError):
+            parse_toml("a = 1e9999999999999999999\n")
+
+    @pytest.mark.parametrize("escape", ["\\uD800", "\\U0000D800"])
+    def test_rejects_a_lone_surrogate_escape(self, escape: str) -> None:
+        with pytest.raises(TomlError):
+            parse_toml(f'a = "{escape}"')
+
+    def test_accepts_eight_digit_non_surrogate_escape(self) -> None:
+        assert parse_toml('a = "' + "\\U0001" + 'F600"') == {"a": "\U0001f600"}
+
+    def test_escaped_backslash_before_surrogate_digits_is_literal_text(self) -> None:
+        data = parse_toml('a = "\\\\U0000D800 (escaped backslash, literal text)"')
+        assert data == {"a": "\\U0000D800 (escaped backslash, literal text)"}
+
+
 class TestParseTomlDoc:
     def test_parses_clean_toml(self) -> None:
         doc = parse_toml_doc(DEPS_SIMPLE)
         assert doc.unwrap() == {"deps": {"mylib": "main"}}
 
-    def test_rejects_four_digit_lone_surrogate_escape(self) -> None:
-        """tomlkit already rejects this form; parse_toml_doc must not weaken it."""
-        with pytest.raises(ParseError):
-            parse_toml_doc('a = "' + "\\u" + 'D800"')
-
-    def test_rejects_eight_digit_lone_surrogate_escape(self) -> None:
-        """tomlkit accepts \\U0000D800 on its own; parse_toml_doc closes that gap."""
-        with pytest.raises(ParseError):
+    def test_rejects_what_parse_toml_rejects(self) -> None:
+        with pytest.raises(TomlError):
             parse_toml_doc('a = "' + "\\U0000" + 'D800"')
-
-    def test_reports_the_same_position_tomlkit_reports_for_the_four_digit_form(self) -> None:
-        """The 8-digit escape's reported (line, col) matches tomlkit's own report
-        for the 4-digit escape at the same position, including on a later line."""
-        text = 'a = 1\nb = "' + "\\U0000" + 'D800"\n'
-        reference = 'a = 1\nb = "' + "\\u" + 'D800"\n'
-        with pytest.raises(ParseError) as raised:
-            parse_toml_doc(text)
-        with pytest.raises(ParseError) as reference_raised:
-            tomlkit.parse(reference)
-        assert (raised.value.line, raised.value.col) == (
-            reference_raised.value.line,
-            reference_raised.value.col,
-        )
-
-    def test_accepts_eight_digit_non_surrogate_escape(self) -> None:
-        doc = parse_toml_doc('a = "' + "\\U0001" + 'F600"')
-        assert doc.unwrap() == {"a": "\U0001f600"}
-
-    def test_eight_digit_escape_text_without_a_surrogate_result_is_not_flagged(self) -> None:
-        """A backslash-U-0000-D-digit substring that is not itself the escape
-        (e.g. inside an already-decoded value) must not trip the check."""
-        doc = parse_toml_doc('a = "\\\\U0000D800 (escaped backslash, literal text)"')
-        assert doc.unwrap() == {"a": "\\U0000D800 (escaped backslash, literal text)"}
 
 
 class TestLoadTomlFileAndDocRejectEightDigitSurrogateEscape:

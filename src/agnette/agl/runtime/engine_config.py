@@ -185,8 +185,8 @@ def restamp_engine_setting(
 def engine_default_settings() -> "dict[str, Value]":
     """Build the typed engine-default value for every defaulted engine key.
 
-    Decodes the shared engine-key catalog's defaults through :func:`decode_engine_raw` against
-    the reserved defs; a ``None`` default is an ``Option`` setting's none.
+    Decodes the shared engine-key catalog's defaults against the reserved defs, unvalidated:
+    they are fixed data. A ``None`` default is an ``Option`` setting's none.
     ``agent`` and ``sandbox`` have no host-side default: they come from the ``std/config``
     ``builtin var`` declarations like any other declared default.
     """
@@ -195,10 +195,10 @@ def engine_default_settings() -> "dict[str, Value]":
 
     decoders = engine_setting_decoders({})
     return {
-        spec.name: decode_engine_raw(
-            spec.name,
+        spec.name: _decode_host_value(
             option_none_raw() if spec.default is None else spec.default,
             decoders[spec.name],
+            trusted=True,
         )
         for spec in ENGINE_KEYS
         if spec.has_default
@@ -355,7 +355,7 @@ def _reserved_default_resolver(nominal: "NominalId", field_index: int) -> "Value
     return reserved_field_default(nominal.value, field_index)
 
 
-def _decode_host_value(raw: object, decoder: "ParamDecoder") -> "Value":
+def _decode_host_value(raw: object, decoder: "ParamDecoder", *, trusted: bool = False) -> "Value":
     """Decode a raw host value through *decoder*, raising ``ValueError`` with the reason.
 
     The caller names the setting and the origin of its value.
@@ -370,7 +370,9 @@ def _decode_host_value(raw: object, decoder: "ParamDecoder") -> "Value":
     from agnette.agl.runtime.convert import StrictJsonParseError
 
     try:
-        return decode_param_value(decoder, raw, default_resolver=_reserved_default_resolver)
+        return decode_param_value(
+            decoder, raw, default_resolver=_reserved_default_resolver, trusted=trusted
+        )
     except (StrictJsonParseError, ValueError) as exc:
         raise ValueError(f"could not parse as {decoder.target_type_label}: {exc}") from exc
 

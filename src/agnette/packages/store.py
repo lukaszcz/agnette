@@ -340,7 +340,7 @@ def satisfying_installed_package(
     if selected is not None or active is None or active.editable is None:
         return selected
     # Live source, selected on identity alone; its commands are not read here.
-    editable = PackageInfo.live_source(active.editable, legacy_aliases=True)
+    editable = PackageInfo.live_source(active.editable, accepted=True)
     return (
         editable
         if editable.manifest.name == name and editable.manifest.version >= requirement.version

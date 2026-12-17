@@ -108,21 +108,22 @@ class PackageInfo:
         return None if self.store is None else self.store.scope
 
     @classmethod
-    def live_source(cls, root: Path, *, legacy_aliases: bool = False) -> PackageInfo:
+    def live_source(cls, root: Path, *, accepted: bool = False) -> PackageInfo:
         """Load the live source package at *root*, its command table still incomplete.
 
-        ``legacy_aliases`` accepts aliases from older AgM versions.
+        An *accepted* package's manifest loads as
+        :func:`~agnette.packages.manifest.load_installed_manifest` describes.
         """
-        package, _ = cls.live_source_with_manifest_bytes(root, legacy_aliases=legacy_aliases)
+        package, _ = cls.live_source_with_manifest_bytes(root, accepted=accepted)
         return package
 
     @classmethod
     def live_source_with_manifest_bytes(
-        cls, root: Path, *, legacy_aliases: bool = False
+        cls, root: Path, *, accepted: bool = False
     ) -> tuple[PackageInfo, bytes]:
         """Load live source and retain the original manifest bytes for hashing."""
         manifest, content = load_manifest_with_bytes(
-            root / "package.toml", commands_complete=False, allow_legacy_dev_aliases=legacy_aliases
+            root / "package.toml", commands_complete=False, accepted=accepted
         )
         return cls(root, manifest, commands_complete=False), content
 

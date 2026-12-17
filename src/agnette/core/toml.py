@@ -1,99 +1,68 @@
 """Shared TOML parsing and manipulation helpers.
 
-:func:`parse_toml_doc` is the one place a TOML document from outside is read,
-so config, manifests and dependency files all get the same lone-surrogate
-rejection; :func:`toml_data` is the one place its values become plain data,
-with exact numbers.
+:func:`parse_toml` is the one place a TOML document from outside is read: the
+standard library's strict parser rejects every lone-surrogate escape, and every
+float keeps its exact value. ``tomlkit`` is imported only to edit a document in
+place, preserving its formatting (:func:`parse_toml_doc`).
 """
 
 from __future__ import annotations
 
-import re
+import tomllib
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
-
-import tomlkit
-from tomlkit.exceptions import InvalidUnicodeValueError, ParseError, TOMLKitError
-from tomlkit.items import Float, Item, Table
-from tomlkit.toml_document import TOMLDocument
+from typing import TYPE_CHECKING, cast
 
 from agnette.util.decimal import parse_json_decimal
-from agnette.util.unicode import holds_surrogate
+
+if TYPE_CHECKING:
+    from tomlkit.items import Table
+    from tomlkit.toml_document import TOMLDocument
 
 TomlDict = dict[str, object]
 
-# A TOML ``\U0000Dxxx`` escape: the 8-digit spelling of a lone surrogate that
-# tomlkit accepts even though it rejects the 4-digit ``\uDxxx`` form.
-_TOML_SURROGATE_ESCAPE = re.compile(r"\\U0000[dD][89a-fA-F]")
 
-
-def _toml_linecol(text: str, index: int) -> tuple[int, int]:
-    """Locate the escape whose backslash is at *index* in *text* as tomlkit does.
-
-    That is the 1-based line and the 0-based column of the escape letter after the
-    backslash, which equals the backslash's 1-based column.
-    """
-    line = text.count("\n", 0, index) + 1
-    col = index - text.rfind("\n", 0, index)
-    return line, col
-
-
-def parse_toml_doc(text: str) -> TOMLDocument:
-    """Parse *text* as TOML, rejecting a lone surrogate spelled as ``\\U0000Dxxx``.
-
-    tomlkit already rejects the 4-digit ``\\uD800`` escape but decodes the
-    8-digit ``\\U0000D800`` spelling of the same code point, so this raises
-    the same :exc:`~tomlkit.exceptions.InvalidUnicodeValueError` for that form.
-    """
-    doc = tomlkit.parse(text)
-    match = _TOML_SURROGATE_ESCAPE.search(text)
-    if match is not None and holds_surrogate(doc.unwrap()):
-        line, col = _toml_linecol(text, match.start())
-        raise InvalidUnicodeValueError(line, col)
-    return doc
-
-
-class TomlNumberError(ValueError, TOMLKitError):
-    """A TOML float no decimal can hold, reported like a TOML parse error."""
+class TomlError(ValueError):
+    """TOML text that does not parse; ``str()`` is the located detail."""
 
 
 #: TOML's non-finite float spellings, which stay ``float`` (exact already).
 _NON_FINITE_FLOATS = frozenset({"inf", "+inf", "-inf", "nan", "+nan", "-nan"})
 
 
-def _exact_float(item: Float) -> float | Decimal:
-    """*item*'s exact value: a ``Decimal`` from its source text, or a non-finite ``float``.
+def _exact_float(text: str) -> float | Decimal:
+    """The float spelled *text*: a ``Decimal``, or a non-finite ``float``.
 
     Mirrors ``json.loads(parse_float=...)``, which leaves ``NaN``/``Infinity``
-    to its constant hook. Raises :exc:`TomlNumberError` for an exponent no
-    decimal can hold.
+    to its constant hook. Raises :exc:`TomlError` for an exponent no decimal can hold.
     """
-    text = item.as_string()
     if text in _NON_FINITE_FLOATS:
-        return float(item)
+        return float(text)
     try:
         return parse_json_decimal(text)
     except ValueError as exc:
-        raise TomlNumberError(f"unrepresentable number {text!r}") from exc
+        raise TomlError(f"unrepresentable number {text!r}") from exc
 
 
-def toml_data(value: object) -> object:
-    """Unwrap a parsed TOML *value* into plain data, reading every float exactly.
+def parse_toml(text: str) -> TomlDict:
+    """Parse *text* as TOML into plain data, reading every float exactly.
 
-    ``unwrap()`` would read a float through the binary ``float`` type, losing
-    digits (``1.00000000000000000001``) and range (``1e400``).
+    Raises :exc:`TomlError` located by 1-based line and column.
     """
-    if isinstance(value, Float):
-        return _exact_float(value)
-    if isinstance(value, dict):
-        entries: dict[object, object] = value
-        return {str(key): toml_data(item) for key, item in entries.items()}
-    if isinstance(value, list):
-        elements: list[object] = value
-        return [toml_data(item) for item in elements]
-    if isinstance(value, Item):
-        return value.unwrap()
-    return value
+    try:
+        return cast("TomlDict", tomllib.loads(text, parse_float=_exact_float))
+    except tomllib.TOMLDecodeError as exc:
+        detail = str(exc)
+        raise TomlError(detail[:1].lower() + detail[1:]) from exc
+
+
+def parse_toml_doc(text: str) -> TOMLDocument:
+    """Parse *text* for an edit that preserves its formatting; raises like :func:`parse_toml`."""
+    parse_toml(text)
+    import tomlkit
+
+    return tomlkit.parse(text)
 
 
 def toml_dict(value: object) -> TomlDict:
@@ -104,7 +73,7 @@ def toml_dict(value: object) -> TomlDict:
     return {}
 
 
-class TomlFileError(ValueError, TOMLKitError):
+class TomlFileError(TomlError):
     """A TOML file that is not UTF-8 text or does not parse.
 
     ``str()`` is the parser's detail alone, for a caller that names the file itself;
@@ -116,67 +85,60 @@ class TomlFileError(ValueError, TOMLKitError):
         self.path = path
 
 
-# tomlkit's rendering of a ParseError's location, after its message.
-_PARSE_ERROR_LOCATION = re.compile(r"\.? at line \d+ col \d+$")
-
-
-def toml_error_detail(error: TOMLKitError) -> str:
-    """Describe a TOML parse *error*.
-
-    A syntax error is located by 1-based line and column (tomlkit counts columns from 0),
-    and tomlkit's end-of-input sentinel is spelled as what it means.
-    """
-    detail = str(error).replace("Unexpected character: '\\x00'", "Unexpected end of file")
-    if isinstance(error, ParseError):
-        detail = _PARSE_ERROR_LOCATION.sub("", detail)
-        detail = f"{detail} at line {error.line}, column {error.col + 1}"
-    return detail[:1].lower() + detail[1:]
-
-
-def toml_file_error(path: Path, error: TOMLKitError) -> TomlFileError:
-    """*error* as a failure to parse *path* (:func:`toml_error_detail`)."""
-    return TomlFileError(path, toml_error_detail(error))
-
-
-def load_toml_doc(path: Path) -> TOMLDocument:
-    """Parse the TOML file at *path*; raises :exc:`TomlFileError` or ``OSError``."""
+def _load[T](path: Path, parse: Callable[[str], T]) -> T:
+    """*parse* the text of the TOML file at *path*; raises :exc:`TomlFileError` or ``OSError``."""
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
         raise TomlFileError(path, "file is not valid UTF-8 text") from exc
     try:
-        return parse_toml_doc(text)
-    except TOMLKitError as exc:
-        raise toml_file_error(path, exc) from exc
+        return parse(text)
+    except TomlError as exc:
+        raise TomlFileError(path, str(exc)) from exc
+
+
+def load_toml_doc(path: Path) -> TOMLDocument:
+    """Parse the TOML file at *path* for an edit (:func:`parse_toml_doc`)."""
+    return _load(path, parse_toml_doc)
 
 
 def load_toml_file(path: Path) -> TomlDict:
-    """Load the TOML file at *path* as plain data; raises like :func:`load_toml_doc`."""
-    doc = load_toml_doc(path)
-    try:
-        return toml_dict(toml_data(doc))
-    except TomlNumberError as exc:
-        raise toml_file_error(path, exc) from exc
+    """Load the TOML file at *path* as plain data (:func:`parse_toml`)."""
+    return _load(path, parse_toml)
 
 
 def _get_or_create_table(doc: TOMLDocument, table_name: str) -> Table:
-    if table_name in doc:
-        existing: Item = doc[table_name]
-        if isinstance(existing, Table):
-            return existing
-    new_table = tomlkit.table()
-    doc.add(table_name, new_table)
-    return new_table
+    from tomlkit.items import Table
+
+    if table_name not in doc:
+        new_table = new_toml_table()
+        doc.add(table_name, new_table)
+        return new_table
+    existing = doc[table_name]
+    if not isinstance(existing, Table):
+        raise TomlError(f"{table_name!r} is not a table")
+    return existing
 
 
 def set_toml_table_value(doc: TOMLDocument, table_name: str, key: str, value: str | bool) -> None:
+    """Set *key* in table *table_name* of *doc*; raises :exc:`TomlError` if that is no table."""
     table = _get_or_create_table(doc, table_name)
     table[key] = value
 
 
 def empty_toml_doc() -> TOMLDocument:
+    import tomlkit
+
     return tomlkit.document()
 
 
+def new_toml_table() -> Table:
+    import tomlkit
+
+    return tomlkit.table()
+
+
 def dumps_toml(doc: TOMLDocument) -> str:
+    import tomlkit
+
     return tomlkit.dumps(doc)

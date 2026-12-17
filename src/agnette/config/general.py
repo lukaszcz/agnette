@@ -9,8 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Generic, NamedTuple, TypeVar
 
-from tomlkit.exceptions import TOMLKitError
-
 from agnette.agl.warnings import WarningLevel, warning_level_setting
 from agnette.agm.project.layout import current_workspace, project_config_dir
 from agnette.config.context import context_cached
@@ -20,6 +18,7 @@ from agnette.core.fs import mkdir, write_text
 from agnette.core.path import display_path
 from agnette.core.toml import (
     TomlDict,
+    TomlError,
     dumps_toml,
     empty_toml_doc,
     load_toml_doc,
@@ -91,7 +90,7 @@ def config_file_access(path: Path, action: str) -> Iterator[None]:
         yield
     except OSError as exc:
         raise ConfigFileError(f"cannot {action} config file {name}: {exc.strerror or exc}") from exc
-    except TOMLKitError as exc:
+    except TomlError as exc:
         # Text that is not UTF-8 or does not parse as TOML.
         raise ConfigFileError(f"invalid config file {name}: {exc}") from exc
 

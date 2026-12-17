@@ -32,7 +32,7 @@ def containing_development_package(stores: StoreLayers, anchor: Path) -> Package
     if package_root is None:
         return None
     canonical_root = package_root.resolve()
-    package = PackageInfo.live_source(canonical_root, legacy_aliases=True)
+    package = PackageInfo.live_source(canonical_root, accepted=True)
     manifest = package.manifest
     if stores.is_package_root(canonical_root, manifest.name, manifest.version):
         return None
@@ -96,7 +96,7 @@ def _declared_dependency(
 ) -> PackageInfo:
     """Load the package at *owner*'s declared path source, checking identity and floor."""
 
-    package = PackageInfo.live_source(root, legacy_aliases=True)
+    package = PackageInfo.live_source(root, accepted=True)
     manifest = package.manifest
     declared = f"dependency {name!r} of package {owner!r}"
     if manifest.name != name:

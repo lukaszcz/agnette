@@ -8,8 +8,6 @@ from functools import partial
 from pathlib import Path
 
 import semver
-import tomlkit
-from tomlkit.exceptions import TOMLKitError
 
 from agnette.command_catalog import (
     LEGACY_RESERVED_COMMAND_NAMES,
@@ -23,7 +21,15 @@ from agnette.config.general import (
 )
 from agnette.core.fs import mkdir, write_text_atomic
 from agnette.core.path import display_path
-from agnette.core.toml import TomlDict, dumps_toml, empty_toml_doc, load_toml_file, toml_dict
+from agnette.core.toml import (
+    TomlDict,
+    TomlError,
+    dumps_toml,
+    empty_toml_doc,
+    load_toml_file,
+    new_toml_table,
+    toml_dict,
+)
 from agnette.packages.errors import error_detail
 from agnette.packages.layout import MODULE_TREE_DIRNAME, StoreScope
 from agnette.packages.manifest import (
@@ -137,7 +143,7 @@ def _read_activation_index(path: Path) -> ActivationIndex:
         return ActivationIndex()
     try:
         raw = load_toml_file(path)
-    except (OSError, TOMLKitError, UnicodeDecodeError) as exc:
+    except (OSError, TomlError) as exc:
         raise PackageActivationError(
             f"cannot load package activation index {display_path(path)}: "
             f"{error_detail(exc, at=path)}"
@@ -177,10 +183,10 @@ def write_activation_index(store: PackageStore, index: ActivationIndex) -> Path:
     path = store.index_path
     doc = empty_toml_doc()
 
-    packages_table = tomlkit.table()
+    packages_table = new_toml_table()
     for name, active in sorted(index.packages.items()):
         _validate_active_package(name, active)
-        package_table = tomlkit.table()
+        package_table = new_toml_table()
         package_table["version"] = str(active.version)
         if active.editable is not None:
             package_table["editable"] = str(active.editable)
@@ -190,10 +196,10 @@ def write_activation_index(store: PackageStore, index: ActivationIndex) -> Path:
         packages_table[name] = package_table
     doc["packages"] = packages_table
 
-    commands_table = tomlkit.table()
+    commands_table = new_toml_table()
     for path_name, command in sorted(index.commands.items()):
         _validate_command_registration(path_name, command, index.packages)
-        command_table = tomlkit.table()
+        command_table = new_toml_table()
         command_table["package"] = command.package
         if command.program is not None:
             command_table["program"] = command.program
@@ -239,7 +245,7 @@ def load_package_provenance(
         return None
     try:
         raw = load_toml_file(path)
-    except (OSError, TOMLKitError, UnicodeDecodeError) as exc:
+    except (OSError, TomlError) as exc:
         raise PackageActivationError(
             f"cannot load package provenance {display_path(path)}: {error_detail(exc, at=path)}"
         ) from exc
@@ -254,7 +260,7 @@ def write_package_provenance(store: PackageStore, name: str, active: ActivePacka
         raise PackageActivationError(f"editable package {name!r} has no store provenance")
     path = checked_provenance_path(store, name, active.version)
     doc = empty_toml_doc()
-    activation_table = tomlkit.table()
+    activation_table = new_toml_table()
     activation_table["registration-order"] = active.registration_order
     activation_table["shadow"] = active.shadow
     doc["activation"] = activation_table

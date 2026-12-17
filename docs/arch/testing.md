@@ -18,6 +18,7 @@ Tests assert behavior, never exact help, warning, or error text. The e2e harness
 
 - **Static typing** — strict mypy, configured in `pyproject.toml`.
 - **Package layering** — `tests/test_agl_dependencies.py` asserts the AgL import contract ([agl/index.md](agl/index.md)) and keeps `core`/`util` below both subsystems.
+- **Startup imports** — `tests/test_startup_imports.py` keeps costly third-party modules out of a trivial `agm` run.
 - **Coverage** — 100% line and branch coverage of `src/` and `packages/stdlib/src/` via `sys.monitoring` (hence Python 3.14); `packages/sysone` is outside the gates. Every measured process guards coverage against signal handlers (`tests/_coverage_signals.py`): its locks are reentrant, and its save at `os._exit` holds signals.
 - **Command coverage** — `tests/_command_coverage.py` observes real command dispatch through a private child descriptor; help and parser rejections do not count. No application instrumentation is required.
 - **Documented examples compile** — every `agl` fence under `docs/agl/reference/` runs through the static pipeline with adjacent hidden context (`tests/test_agl_doc_snippets.py`); shared metadata parsing is covered by `tests/test_agl_highlight_context.py`.

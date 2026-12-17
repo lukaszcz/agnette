@@ -27,7 +27,7 @@ Only signals with a Python handler are held; helper threads take none (`start_si
 
 ## Filesystem, TOML, and Dotenv I/O
 
-`core/fs.py` is the dry-run-aware filesystem interface; `toml.py` parses round-trip through a single entry, so updating one key preserves the rest of a file, and loads floats as exact `Decimal`s; `dotenv.py` writes dotenv files (reads live in `env.py`). Atomic writes (temporary sibling, then replace) go through one byte-writer, `write_bytes_atomic`, shared with streamed destinations such as HTTP downloads; plain `write_text` is not atomic.
+`core/fs.py` is the dry-run-aware filesystem interface; `toml.py` reads through the stdlib parser (floats as exact `Decimal`s) and edits round-trip, so updating one key preserves the rest of a file; `dotenv.py` writes dotenv files (reads live in `env.py`). Atomic writes (temporary sibling, then replace) go through one byte-writer, `write_bytes_atomic`, shared with streamed destinations such as HTTP downloads; plain `write_text` is not atomic.
 
 ## HTTP Transport
 

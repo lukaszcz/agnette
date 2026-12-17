@@ -143,7 +143,7 @@ def _parsed(config_file: Path) -> dict[str, object]:
         return tomllib.load(file)
 
 
-# A lone surrogate spelled as an 8-digit escape, which plain tomlkit.parse accepts.
+# A lone surrogate spelled as an 8-digit escape.
 _LONE_SURROGATE = "\\U0000D800"
 
 

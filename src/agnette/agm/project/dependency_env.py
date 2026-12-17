@@ -9,10 +9,6 @@ from functools import partial
 from pathlib import Path
 from typing import cast
 
-import tomlkit
-from tomlkit.exceptions import TOMLKitError
-from tomlkit.items import InlineTable, Table
-
 import agnette.vcs.git as git_helpers
 from agnette.agm.project.dependency_checkout import find_main_dep_repo
 from agnette.agm.project.layout import (
@@ -24,12 +20,15 @@ from agnette.agm.project.layout import (
 )
 from agnette.core.fs import exists, is_dir, is_file, iterdir, mkdir, read_text, rglob, write_text
 from agnette.core.toml import (
+    TomlError,
+    TomlFileError,
+    dumps_toml,
+    empty_toml_doc,
     load_toml_doc,
     load_toml_file,
     parse_toml_doc,
     set_toml_table_value,
     toml_dict,
-    toml_file_error,
 )
 
 
@@ -126,17 +125,17 @@ def load_dependency_env(
 def _set_toml_deps_value(content: str, dep_name: str, dep_branch: str) -> str:
     """Set *dep_name* = *dep_branch* in ``[deps]``, preserving formatting and comments."""
 
-    doc = parse_toml_doc(content) if content.strip() else tomlkit.document()
+    doc = parse_toml_doc(content) if content.strip() else empty_toml_doc()
     set_toml_table_value(doc, "deps", dep_name, dep_branch)
-    return tomlkit.dumps(doc)
+    return dumps_toml(doc)
 
 
 def _set_toml_project_name(content: str, name: str) -> str:
     """Set ``name`` in ``[project]``, preserving formatting and comments."""
 
-    doc = parse_toml_doc(content) if content.strip() else tomlkit.document()
+    doc = parse_toml_doc(content) if content.strip() else empty_toml_doc()
     set_toml_table_value(doc, "project", "name", name)
-    return tomlkit.dumps(doc)
+    return dumps_toml(doc)
 
 
 def _rewrite_config_toml(config_file: Path, update: Callable[[str], str]) -> None:
@@ -148,8 +147,8 @@ def _rewrite_config_toml(config_file: Path, update: Callable[[str], str]) -> Non
     content = read_text(config_file, encoding="utf-8") if exists(config_file) else ""
     try:
         updated = update(content)
-    except TOMLKitError as error:
-        raise toml_file_error(config_file, error) from error
+    except TomlError as error:
+        raise TomlFileError(config_file, str(error)) from error
     mkdir(config_file.parent)
     write_text(config_file, updated, encoding="utf-8")
 
@@ -283,13 +282,15 @@ def _edit_dependency_entries(
         if checkout is None or not matches(checkout):
             continue
         doc = load_toml_doc(config_file)
+        from tomlkit.items import InlineTable, Table
+
         # A non-empty table was read from it, so ``deps`` is a (possibly inline) table.
         deps_table = cast(Table | InlineTable, doc["deps"])
         if replacement is None:
             del deps_table[dep_name]
         else:
             deps_table[dep_name] = replacement
-        write_text(config_file, tomlkit.dumps(doc), encoding="utf-8")
+        write_text(config_file, dumps_toml(doc), encoding="utf-8")
         changed.append(config_file)
     return changed
 

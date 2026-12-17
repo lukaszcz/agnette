@@ -11,11 +11,14 @@ from agnette.agl.ir.reserved_nominals import (
     require_reserved_enum_member_id,
     require_reserved_nominal_id,
 )
+from agnette.agl.runtime.arguments import option_none_raw
 from agnette.agl.runtime.engine_config import (
+    decode_engine_raw,
     engine_default_settings,
 )
 from agnette.agl.runtime.option import option_text
 from agnette.agl.semantics.values import BoolValue, IntValue, RecordValue, TextValue
+from agnette.agl.type_schema import engine_setting_decoders
 from agnette.config.engine_keys import (
     ENGINE_KEYS,
     TRACE_REGISTER,
@@ -278,6 +281,21 @@ def test_engine_defaults_cover_exactly_the_catalog_keys_with_defaults() -> None:
     """A catalog addition cannot leave interpreter defaults without a value."""
     expected = {spec.name for spec in ENGINE_KEYS if spec.has_default}
     assert set(engine_default_settings()) == expected
+
+
+def test_engine_defaults_pass_the_validation_a_supplied_value_gets() -> None:
+    """The defaults are fixed data decoded unvalidated at run time; this is their check."""
+    decoders = engine_setting_decoders({})
+    validated = {
+        spec.name: decode_engine_raw(
+            spec.name,
+            option_none_raw() if spec.default is None else spec.default,
+            decoders[spec.name],
+        )
+        for spec in ENGINE_KEYS
+        if spec.has_default
+    }
+    assert engine_default_settings() == validated
 
 
 # ---------------------------------------------------------------------------

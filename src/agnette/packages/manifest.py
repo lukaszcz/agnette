@@ -7,7 +7,6 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import semver
-from tomlkit.exceptions import TOMLKitError
 
 from agnette.agl.keywords import is_plain_name
 from agnette.agl.modules.ids import ModuleId
@@ -19,7 +18,7 @@ from agnette.command_catalog import (
     is_subcommand_path,
 )
 from agnette.core.path import display_path
-from agnette.core.toml import TomlDict, parse_toml_doc, toml_data, toml_dict, toml_error_detail
+from agnette.core.toml import TomlDict, TomlError, parse_toml, toml_dict
 from agnette.packages.errors import error_detail
 from agnette.packages.record import is_sha256_hex
 from agnette.util.text import normalize_newlines
@@ -254,7 +253,7 @@ def load_manifest(path: Path, *, commands_complete: bool = True) -> PackageManif
     here.
     """
     manifest, _ = load_manifest_with_bytes(
-        path, commands_complete=commands_complete, allow_legacy_dev_aliases=False
+        path, commands_complete=commands_complete, accepted=False
     )
     return manifest
 
@@ -262,20 +261,21 @@ def load_manifest(path: Path, *, commands_complete: bool = True) -> PackageManif
 def load_installed_manifest(path: Path, *, commands_complete: bool = True) -> PackageManifest:
     """:func:`load_manifest` for an accepted package (store or live tree).
 
-    Accepts aliases that predate AgM's built-in ``dev`` command.
+    Accepts aliases that predate AgM's built-in ``dev`` command, and trusts its
+    ``[python] dependencies``: they were checked when it was accepted, ``pkg check``
+    checks them, and a companion load reports one no package may declare.
     """
-    manifest, _ = load_manifest_with_bytes(
-        path, commands_complete=commands_complete, allow_legacy_dev_aliases=True
-    )
+    manifest, _ = load_manifest_with_bytes(path, commands_complete=commands_complete, accepted=True)
     return manifest
 
 
 def load_manifest_with_bytes(
-    path: Path, *, commands_complete: bool, allow_legacy_dev_aliases: bool
+    path: Path, *, commands_complete: bool, accepted: bool
 ) -> tuple[PackageManifest, bytes]:
     """Load the manifest and return the unmodified bytes it was parsed from.
 
-    Every failure names the manifest file.
+    Every failure names the manifest file. An *accepted* package's manifest loads as
+    :func:`load_installed_manifest` describes.
     """
     shown = display_path(path)
     try:
@@ -289,12 +289,10 @@ def load_manifest_with_bytes(
         manifest = _parse_manifest(
             text,
             commands_complete=commands_complete,
-            allow_legacy_dev_aliases=allow_legacy_dev_aliases,
+            accepted=accepted,
         )
-    except TOMLKitError as exc:
-        raise ManifestError(
-            f"cannot parse package manifest {shown}: {toml_error_detail(exc)}"
-        ) from exc
+    except TomlError as exc:
+        raise ManifestError(f"cannot parse package manifest {shown}: {exc}") from exc
     except ManifestError as exc:
         raise ManifestError(f"invalid package manifest {shown}: {exc}") from exc
     return manifest, content
@@ -305,17 +303,17 @@ def load_manifest_text(content: str, *, commands_complete: bool = True) -> Packa
 
     try:
         return _parse_manifest(content, commands_complete=commands_complete)
-    except TOMLKitError as exc:
-        raise ManifestError(f"cannot parse package manifest: {toml_error_detail(exc)}") from exc
+    except TomlError as exc:
+        raise ManifestError(f"cannot parse package manifest: {exc}") from exc
 
 
 def _parse_manifest(
     content: str,
     *,
     commands_complete: bool,
-    allow_legacy_dev_aliases: bool = False,
+    accepted: bool = False,
 ) -> PackageManifest:
-    raw = toml_dict(toml_data(parse_toml_doc(content)))
+    raw = parse_toml(content)
     unknown = _unknown_keys(
         raw, {"package", "dependencies", "commands", "aliases", "python", "config"}, "manifest"
     )
@@ -328,7 +326,7 @@ def _parse_manifest(
     name = validate_package_name(_required_str(package, "name", "[package]"))
     aliases = _optional_table(raw, "aliases")
     alias_map = {path: _required_str(aliases, path, "[aliases]") for path in aliases}
-    _validate_alias_syntax(alias_map, allow_legacy_dev_aliases=allow_legacy_dev_aliases)
+    _validate_alias_syntax(alias_map, allow_legacy_dev_aliases=accepted)
     manifest = PackageManifest(
         name=name,
         version=parse_package_version(
@@ -342,7 +340,9 @@ def _parse_manifest(
         dependencies=_dependencies(_optional_table(raw, "dependencies"), unknown),
         commands=_commands(_optional_table(raw, "commands"), unknown),
         aliases=alias_map,
-        python_dependencies=_python_dependencies(_optional_table(raw, "python"), unknown),
+        python_dependencies=_python_dependencies(
+            _optional_table(raw, "python"), unknown, checked=not accepted
+        ),
         config=_optional_table(raw, "config"),
         unknown_fields=tuple(unknown),
     )
@@ -416,30 +416,23 @@ def _dependency_table(name: str, raw: TomlDict, unknown: list[UnknownField]) -> 
     return DependencySpec(version, path=path, url=url, hash=content_hash)
 
 
-def _python_dependencies(raw: TomlDict, unknown: list[UnknownField]) -> tuple[str, ...]:
-    """Validate ``[python] dependencies`` as PEP 508 requirements; keep them verbatim.
+def _python_dependencies(
+    raw: TomlDict, unknown: list[UnknownField], *, checked: bool
+) -> tuple[str, ...]:
+    """Read ``[python] dependencies`` verbatim.
 
-    A marker must evaluate as a requirement's: no ``extra``, ``extras``, or
-    ``dependency_groups``, and no incomparable comparison.
+    *checked* validates each (:func:`~agnette.core.pyenv.requirement_defect`).
     """
     unknown += _unknown_keys(raw, {"dependencies"}, "[python]")
     specs = _optional_str_list(raw, "dependencies", "[python]")
-    if not specs:
+    if not specs or not checked:
         return specs
-    from packaging.requirements import InvalidRequirement, Requirement
-
-    from agnette.core.pyenv import marker_value
+    from agnette.core.pyenv import requirement_defect
 
     for spec in specs:
-        try:
-            requirement = Requirement(spec)
-        except InvalidRequirement as exc:
-            raise ManifestError(f"python dependency is not a PEP 508 requirement: {exc}") from exc
-        if requirement.url is not None:
-            raise ManifestError(f"python dependency {spec!r} must not be a direct URL reference")
-        marker = requirement.marker
-        if marker is not None and marker_value(marker, context="requirement") is None:
-            raise ManifestError(f"python dependency {spec!r} has a marker it cannot evaluate")
+        defect = requirement_defect(spec)
+        if defect is not None:
+            raise ManifestError(f"python dependency {spec!r} {defect}")
     return specs
 
 

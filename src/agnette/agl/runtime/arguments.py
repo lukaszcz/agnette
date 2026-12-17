@@ -217,7 +217,11 @@ class OptionSome:
 
 
 def decode_param_value(
-    decoder: "ParamDecoder", raw: object, *, default_resolver: "DefaultResolver | None" = None
+    decoder: "ParamDecoder",
+    raw: object,
+    *,
+    default_resolver: "DefaultResolver | None" = None,
+    trusted: bool = False,
 ) -> "Value":
     """Decode a raw host param value against *decoder* into a typed ``Value``.
 
@@ -240,7 +244,8 @@ def decode_param_value(
     ordinary missing-field error. The host engine-config decode path supplies
     its own resolver, reading a reserved record's field defaults as host-side
     constants rather than evaluating IR (no program exists yet there) — see
-    ``runtime.engine_config.decode_engine_raw``.
+    ``runtime.engine_config.decode_engine_raw``. A *trusted* value (fixed host data
+    known to fit) skips JSON-Schema validation, which costs a ``jsonschema`` import.
 
     :raises ValueError: on a type/shape mismatch, schema-validation failure, or a raw
         string that is not valid Unicode (:class:`~agnette.util.unicode.LoneSurrogateError`).
@@ -287,7 +292,9 @@ def decode_param_value(
         obj = host_param_text_to_json(require_scalar_text(raw), decoder.decode, defs)
     else:
         obj = native_to_json(raw, decoder.decode)
-    validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(obj))
+    validation_errors = (
+        [] if trusted else list(validator_for_schema(decoder.json_schema).iter_errors(obj))
+    )
     if validation_errors:
         # On the failure path only: the codec's JSON-recovery dependency is costly to import.
         from agnette.agl.runtime.codec import classify_violations, violations_summary

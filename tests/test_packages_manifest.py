@@ -19,6 +19,7 @@ from agnette.packages.manifest import (
     UnknownField,
     distribution_manifest,
     expanded_commands,
+    load_installed_manifest,
     load_manifest,
     load_manifest_text,
     validate_command_set,
@@ -684,7 +685,7 @@ agent = { agent = "claude", model = "opus" }
 
 
 class TestManifestRejectsLoneSurrogateEscapes:
-    """A manifest value must be valid Unicode; tomlkit's 8-digit ``\\U0000Dxxx``
+    """A manifest value must be valid Unicode; the 8-digit ``\\U0000Dxxx``
     escape can spell the same lone surrogate its 4-digit ``\\uDxxx`` form is
     already rejected for, so both must fail manifest loading the same way."""
 
@@ -751,6 +752,16 @@ class TestPythonDependencies:
     def test_rejects_malformed_requirements(self, table: str) -> None:
         with pytest.raises(ManifestError):
             load_manifest_text(self._HEADER + table)
+
+    def test_an_accepted_package_keeps_its_requirements_unchecked(self, tmp_path: Path) -> None:
+        """Checked on acceptance and by ``pkg check``; a run does not pay for it."""
+        root = self._package(tmp_path, "['not a requirement!']")
+
+        manifest = load_installed_manifest(root / "package.toml")
+
+        assert manifest.python_dependencies == ("not a requirement!",)
+        with pytest.raises(ManifestError):
+            load_manifest(root / "package.toml")
 
     def test_rejects_a_non_table_python_entry(self) -> None:
         with pytest.raises(ManifestError):

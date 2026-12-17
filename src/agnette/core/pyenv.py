@@ -6,6 +6,9 @@ environment. A project's requirements may instead be installed into an
 *overlay* directory ahead of AgM's own libraries: a check consults the overlay's
 distributions first, and :func:`installed_pins` lets the installer keep the
 overlay from holding a different version of any distribution AgM has.
+
+``packaging`` is imported on first use: a run that loads no companion of a
+package with requirements never needs it.
 """
 
 from __future__ import annotations
@@ -17,18 +20,13 @@ from dataclasses import dataclass
 from enum import Enum
 from importlib import metadata
 from pathlib import Path
-
-from packaging.markers import (
-    EvaluateContext,
-    Marker,
-    UndefinedComparison,
-    UndefinedEnvironmentName,
-)
-from packaging.requirements import InvalidRequirement, Requirement
-from packaging.utils import canonicalize_name
-from packaging.version import InvalidVersion, Version
+from typing import TYPE_CHECKING
 
 from agnette.core import process
+
+if TYPE_CHECKING:
+    from packaging.markers import EvaluateContext, Marker
+    from packaging.requirements import Requirement
 
 
 class RequirementInstallError(RuntimeError):
@@ -73,6 +71,8 @@ def installed_versions(path: Sequence[str] | None = None) -> dict[str, str]:
     without a name or version is skipped.
     """
 
+    from packaging.utils import canonicalize_name
+
     versions: dict[str, str] = {}
     for distribution in metadata.distributions(path=list(sys.path if path is None else path)):
         name = distribution.metadata.get("Name")
@@ -101,6 +101,8 @@ def installed_pins(path: Sequence[str] | None = None) -> tuple[str, ...]:
 
 
 def _pin_operator(version: str) -> str:
+    from packaging.version import InvalidVersion, Version
+
     try:
         Version(version)
     except InvalidVersion:
@@ -115,6 +117,7 @@ def marker_value(
     context: EvaluateContext = "metadata",
 ) -> bool | None:
     """*marker*'s value; ``None`` when it names an undefined variable or compares incomparably."""
+    from packaging.markers import UndefinedComparison, UndefinedEnvironmentName
 
     try:
         return marker.evaluate(environment, context=context)
@@ -130,6 +133,7 @@ class RequirementState(Enum):
     MISSING = "missing"
     NOT_APPLICABLE = "not applicable"
     STALE = "stale overlay"
+    INVALID = "not a requirement a package may declare"
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +157,32 @@ class RequirementStatus:
         return f"installed {self.version}{suffix}"
 
 
+def _parse_requirement(spec: str) -> Requirement | str:
+    """*spec* as a requirement a package may declare, or why it is not one.
+
+    A marker must evaluate as a requirement's: no ``extra``, ``extras``, or
+    ``dependency_groups``, and no incomparable comparison.
+    """
+    from packaging.requirements import InvalidRequirement, Requirement
+
+    try:
+        requirement = Requirement(spec)
+    except InvalidRequirement as exc:
+        return f"is not a PEP 508 requirement: {exc}"
+    if requirement.url is not None:
+        return "must not be a direct URL reference"
+    marker = requirement.marker
+    if marker is not None and marker_value(marker, context="requirement") is None:
+        return "has a marker it cannot evaluate"
+    return requirement
+
+
+def requirement_defect(spec: str) -> str | None:
+    """Why *spec* is not a requirement a package may declare, or ``None``."""
+    parsed = _parse_requirement(spec)
+    return parsed if isinstance(parsed, str) else None
+
+
 def requirement_status(spec: str, overlay: Path | None = None) -> RequirementStatus:
     """Status of a manifest's PEP 508 *spec* in the running interpreter's environment.
 
@@ -162,10 +192,14 @@ def requirement_status(spec: str, overlay: Path | None = None) -> RequirementSta
     A marker is evaluated as a requirement's (no ``extra``). An installed
     pre-release matches when the specifier admits it, as an installer treats it.
     Each requested extra holds when every requirement the distribution declares
-    only for it is satisfied, extras included.
+    only for it is satisfied, extras included. A *spec* no package may declare
+    (:func:`requirement_defect`) is invalid: a live package tree may change after
+    it was accepted.
     """
 
-    requirement = Requirement(spec)
+    requirement = _parse_requirement(spec)
+    if isinstance(requirement, str):
+        return RequirementStatus(RequirementState.INVALID)
     marker = requirement.marker
     if marker is not None and not marker.evaluate(context="requirement"):
         return RequirementStatus(RequirementState.NOT_APPLICABLE)
@@ -193,6 +227,8 @@ def _installed_holds(
     *seen* holds the ``(distribution, extra)`` pairs already being checked. A
     declared requirement that cannot be parsed or evaluated is not satisfied.
     """
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.utils import canonicalize_name
 
     if not requirement.specifier.contains(installed, prereleases=True):
         return False
