@@ -1416,8 +1416,12 @@ def test_qualified_member_alias_at_other_arguments_is_rejected(tmp_path: Path, e
 
 @pytest.mark.parametrize(
     ("own", "spelled"),
-    [("", "lib::Color"), ("scope lib\n  def x() -> int = 1\nend lib\n", "/lib::Color")],
-    ids=["unshadowed", "own-scope-of-the-route-name"],
+    [
+        ("", "lib::Color"),
+        ("scope lib\n  def x() -> int = 1\nend lib\n", "lib::Color"),
+        ("scope lib\n  enum Color\n    | Red\nend lib\n", "/lib::Color"),
+    ],
+    ids=["unshadowed", "own-scope-of-the-route-name", "own-scope-declaring-the-enum-name"],
 )
 def test_owner_naming_another_enum_is_spelled_where_it_selects(
     tmp_path: Path, own: str, spelled: str

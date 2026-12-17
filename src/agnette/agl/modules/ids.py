@@ -283,12 +283,14 @@ def site_spellings(spell: SiteSpelling) -> ScopedVar[SiteSpelling]:
     return ScopedVar(_SITE_SPELLINGS, spell)
 
 
-def _labelled(path: Sequence[str], decl_id: int | None) -> Sequence[str]:
-    """Return *path* with the active labels of declaration *decl_id* appended to its segments."""
+def _labels(decl_id: int | None) -> NominalLabels:
+    """Return the active labels of declaration *decl_id*; none without a labelling."""
     active = _SPELLING.get()
-    if decl_id is None or active is None:
-        return path
-    labels = active.labels_of(decl_id)
+    return NominalLabels() if decl_id is None or active is None else active.labels_of(decl_id)
+
+
+def _labelled(path: Sequence[str], labels: NominalLabels) -> Sequence[str]:
+    """Return *path* with *labels* appended to its segments."""
     if labels == NominalLabels():
         return path
     segments = list(path)
@@ -321,9 +323,15 @@ def spell_declaration(
     A nominal declaration passes its *decl_id*: while a labelling is installed
     (:func:`diagnostic_spelling`), a superseded one is marked in the spelling.
     """
-    if decl_id is not None and (spelled := _SITE_SPELLINGS.get()(decl_id)) is not None:
+    labels = _labels(decl_id)
+    # A superseded declaration's name now denotes its successor, so no site writes it.
+    if (
+        decl_id is not None
+        and labels == NominalLabels()
+        and (spelled := _SITE_SPELLINGS.get()(decl_id)) is not None
+    ):
         return spelled
-    scoped = spell_scope_path(_labelled(path, decl_id))
+    scoped = spell_scope_path(_labelled(path, labels))
     if module_id.is_reserved or bare or (reader is not None and module_id == reader.module):
         return scoped
     label = module_id.display()
