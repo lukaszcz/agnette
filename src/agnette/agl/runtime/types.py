@@ -79,7 +79,6 @@ class ProgramParamInfo:
     ``kind``         — the parameter's AgL zone (positional-only, standard,
                         named-only); ``cli`` may override its CLI projection.
     ``type``         — the parameter's checked type.
-    ``type_label``   — that type as the declaring module writes it.
     ``has_default``  — ``True`` when the parameter has a default expression.
     ``span``         — the parameter's declaration span, the anchor for a
                         binding or decode diagnostic naming this parameter.
@@ -98,7 +97,6 @@ class ProgramParamInfo:
     name: str
     kind: "ParamZone"
     type: "AglType"
-    type_label: str
     has_default: bool
     span: "SourceSpan"
     cli: "ProgramOptionSpec"

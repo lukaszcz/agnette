@@ -140,8 +140,7 @@ class ProgramParameter:
 
     ``name``, ``kind``, and ``has_default`` drive zone binding; ``span`` is
     its declaration span, the anchor for a diagnostic naming this parameter; ``decoder`` decodes one
-    raw host-supplied value into this parameter's checked type, which a diagnostic names by
-    ``type_label``.
+    raw host-supplied value into this parameter's checked type.
     """
 
     name: str
@@ -149,7 +148,6 @@ class ProgramParameter:
     has_default: bool
     span: "SourceSpan"
     decoder: "ParamDecoder"
-    type_label: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,7 +190,6 @@ class ProgramSignature:
                     has_default=info.has_default,
                     span=info.span,
                     decoder=param.external_decoder,
-                    type_label=info.type_label,
                 )
             )
         return cls(parameters=tuple(parameters), span=span)
@@ -383,7 +380,7 @@ def decode_program_argument(
             invalid_value_message(
                 f"program argument '{param.name}'",
                 origin,
-                _unparsable(raw, param.type_label, exc),
+                _unparsable(raw, param.decoder.target_type_label, exc),
             ),
             param.span,
         )

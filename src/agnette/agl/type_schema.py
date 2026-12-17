@@ -342,7 +342,9 @@ def build_type_descriptor(target: Type, builder: ShapeBuilder) -> TypeDescriptor
     return derive_descriptor(term, builder.closure([term]))
 
 
-def build_param_decoder(typ: Type, builder: ShapeBuilder) -> ParamDecoder:
+def build_param_decoder(
+    typ: Type, builder: ShapeBuilder, *, label: str | None = None
+) -> ParamDecoder:
     """Compile a checker ``Type`` into the typeless ``ParamDecoder`` used to
     decode one host-supplied entry parameter.
 
@@ -356,13 +358,14 @@ def build_param_decoder(typ: Type, builder: ShapeBuilder) -> ParamDecoder:
     round-trips through the canonical JSON boundary
     (:func:`~agnette.agl.type_derivation.derive_descriptor`: schema validation, then the
     typeless decode walk).
-    *builder* resolves record/enum shapes.
+    *builder* resolves record/enum shapes. *label* names the type to the host, its
+    runtime name when omitted.
     """
     descriptor = build_type_descriptor(typ, builder)
     recipe = descriptor.decode
     assert recipe is not None, f"compiler bug: parameter type {descriptor.label} has no decoder"
     return ParamDecoder(
-        target_type_label=descriptor.label,
+        target_type_label=descriptor.label if label is None else label,
         json_schema=recipe.json_schema,
         decode=recipe.decode,
         defs=recipe.defs,

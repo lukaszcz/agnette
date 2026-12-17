@@ -365,6 +365,7 @@ class EntryPipeline:
             text=text,
             orig_program=orig_program,
             checked=checked,
+            resolved_program=resolved_program,
             checked_program=checked_program,
             compiled=compiled,
             host_env=host_env,
@@ -640,6 +641,7 @@ class EntryPipeline:
         text: str,
         orig_program: Program,
         checked: CheckedModule,
+        resolved_program: ResolvedProgram,
         checked_program: CheckedProgram,
         compiled: MatchCompiledProgram,
         host_env: HostEnvironment,
@@ -670,6 +672,7 @@ class EntryPipeline:
         from agnette.agl.runtime.trace import TraceStore
         from agnette.agl.semantics.exceptions import AglRaise
         from agnette.agl.syntax.resources import ResourceError
+        from agnette.agl.typecheck.program import top_level_type_labeller
 
         # Companion paths for every module the checked program can reach: prior
         # entries' cached library modules plus this entry's newly linked ones.
@@ -698,6 +701,7 @@ class EntryPipeline:
                     compiled,
                     image=self._ctx._link_image,
                     source_text=text,
+                    label_type=top_level_type_labeller(resolved_program, checked_program),
                 )
         except AglError as exc:
             self._ctx._link_image.restore_state(link_snapshot)

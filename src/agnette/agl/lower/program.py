@@ -51,6 +51,7 @@ from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import instance_decls
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
+from agnette.agl.semantics.types import Type
 from agnette.agl.syntax.nodes import (
     BuiltinVarDecl,
     FuncDef,
@@ -65,7 +66,7 @@ from agnette.agl.type_schema import (
     build_param_decoder,
 )
 from agnette.agl.typecheck.env import CheckedModule, FunctionSignature
-from agnette.agl.typecheck.program import program_funcdefs
+from agnette.agl.typecheck.program import TypeLabeller, program_funcdefs
 from agnette.util.text import normalize_newlines
 
 __all__ = ["lower_program"]
@@ -200,14 +201,23 @@ def _defaulted_members_constructed(cm: CheckedModule, type_table: TypeTable) -> 
     }
 
 
-def _program_signature(sig: FunctionSignature, builder: ShapeBuilder) -> tuple[IrProgramParam, ...]:
+def _runtime_labels(_module_id: ModuleId, _typ: Type) -> None:
+    """Leave every host parameter type its runtime name."""
+    return None
+
+
+def _program_signature(
+    sig: FunctionSignature, builder: ShapeBuilder, module_id: ModuleId, label_type: TypeLabeller
+) -> tuple[IrProgramParam, ...]:
     """Build one program's host-facing parameter signature from its checked type."""
     return tuple(
         IrProgramParam(
             name=param.name,
             kind=param.kind,
             required=not param.has_default,
-            external_decoder=build_param_decoder(param.type, builder),
+            external_decoder=build_param_decoder(
+                param.type, builder, label=label_type(module_id, param.type)
+            ),
         )
         for param in sig.params
     )
@@ -217,12 +227,13 @@ def _program_signatures(
     modules: Mapping[ModuleId, CheckedModule],
     fn_node_to_sym: Mapping[int, SymbolId],
     builder: ShapeBuilder,
+    label_type: TypeLabeller,
 ) -> dict[SymbolId, tuple[IrProgramParam, ...]]:
     """Build every linked ``program def``'s host-facing parameter signature."""
     result: dict[SymbolId, tuple[IrProgramParam, ...]] = {}
-    for _mid, cm, item in program_funcdefs(modules):
+    for mid, cm, item in program_funcdefs(modules):
         sig = cm.type_env.function_signature_of(item.node_id)
-        result[fn_node_to_sym[item.node_id]] = _program_signature(sig, builder)
+        result[fn_node_to_sym[item.node_id]] = _program_signature(sig, builder, mid, label_type)
     return result
 
 
@@ -231,6 +242,7 @@ def _param_tables(
     decl_to_sym: Mapping[int, SymbolId],
     fn_node_to_id: Mapping[int, FunctionId],
     builder: ShapeBuilder,
+    label_type: TypeLabeller,
 ) -> tuple[
     dict[StaticBindingKey, SymbolId],
     dict[FunctionParamKey, tuple[FunctionId, int]],
@@ -251,7 +263,9 @@ def _param_tables(
             key = static_binding_key(module_id, binding.scope_path, name)
             bindings[key] = decl_to_sym[binding.node_id]
             binding_type = checked_module.type_env.binding_type_of(binding.node_id)
-            decoders[key] = build_param_decoder(binding_type, builder)
+            decoders[key] = build_param_decoder(
+                binding_type, builder, label=label_type(module_id, binding_type)
+            )
             spans[key] = binding.item.span
         for function_binding in checked_module.resolved.function_param_bindings():
             param_key = FunctionParamKey(
@@ -263,8 +277,9 @@ def _param_tables(
             decl_node_id = function_binding.function.node_id
             function_bindings[param_key] = (fn_node_to_id[decl_node_id], function_binding.index)
             signature = checked_module.type_env.function_signature_of(decl_node_id)
+            param_type = signature.params[function_binding.index].type
             decoders[param_key] = build_param_decoder(
-                signature.params[function_binding.index].type, builder
+                param_type, builder, label=label_type(module_id, param_type)
             )
             spans[param_key] = function_binding.param.span
     return bindings, function_bindings, decoders, spans
@@ -311,17 +326,21 @@ def lower_program(
     _link: _LinkState | None = None,
     _already_linked: frozenset[ModuleId] = frozenset(),
     _entry_source_text: str | None = None,
+    label_type: TypeLabeller | None = None,
 ) -> ExecutableProgram:
     """Lower a whole-program match-compiled artifact to an
     :class:`~agnette.agl.ir.program.ExecutableProgram`.
 
     :param compiled: the statically match-compiled program to lower.
+    :param label_type: names a host parameter's type, as its declaring module
+        would, to the host; runtime names where it gives none or is omitted.
     :returns: the linked ``ExecutableProgram`` ready for evaluation.
     """
     # ``compiled`` validated itself when it was constructed; lowering adds
     # the IR self-check over its own output below.
     checked = compiled.checked
     link = _link if _link is not None else _LinkState()
+    label = label_type if label_type is not None else _runtime_labels
 
     # Every per-module TypeEnvironment shares one TypeTable instance (built
     # during checking); pick the entry module's env to reach it.
@@ -622,7 +641,7 @@ def lower_program(
         for _mid, _cm, item in program_funcdefs(checked.modules)
     }
     param_bindings, function_param_bindings, param_decoders, param_spans = _param_tables(
-        checked.modules, link.decl_to_sym, link.fn_node_to_id, shape_builder
+        checked.modules, link.decl_to_sym, link.fn_node_to_id, shape_builder, label
     )
     program = ExecutableProgram(
         entry_module=checked.entry_id,
@@ -645,7 +664,9 @@ def lower_program(
             ),
             None,
         ),
-        program_signatures=_program_signatures(checked.modules, link.fn_node_to_sym, shape_builder),
+        program_signatures=_program_signatures(
+            checked.modules, link.fn_node_to_sym, shape_builder, label
+        ),
         param_bindings=param_bindings,
         function_param_bindings=function_param_bindings,
         param_decoders=param_decoders,
