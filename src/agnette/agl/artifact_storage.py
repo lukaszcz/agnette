@@ -5,7 +5,7 @@ identity by compiler digest plus that key and an optional validator, and
 reads/writes payloads atomically. Reclaims unused entries on a background
 thread, so a prune never delays compilation; :func:`finish_prune` awaits it, as
 a fork must. Shared by the AgL disk caches;
-imports no other Agnette module but :mod:`agnette.core.signals`.
+imports no other Agnette module but :mod:`agnette.core.signals` and :mod:`agnette.core.cache`.
 """
 
 from __future__ import annotations
@@ -15,11 +15,13 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
-from importlib.metadata import version
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from agnette.core.cache import agm_cache_dir
 from agnette.core.signals import start_signal_free
 
 _COMPILER_DIGEST: bytes | None = None
@@ -35,18 +37,44 @@ _PRUNE_MARKER = ".last-prune"
 _PRUNE_THREAD_NAME = "agl-cache-prune"
 
 
+#: Parser dependencies whose code shapes artifacts.
+_DEPENDENCIES = ("lark", "immutables")
+
+
+def fingerprint(files: Iterable[Path]) -> bytes:
+    """Digest *files* by path, size and modification time, as CPython validates bytecode.
+
+    Reading them all would cost every run more than most reuse saves.
+    """
+    digest = hashlib.sha256()
+    for path in files:
+        stat = path.stat()
+        digest.update(f"{path}\0{stat.st_size}\0{stat.st_mtime_ns}\0".encode())
+    return digest.digest()
+
+
+def _compiler_sources() -> Iterator[Path]:
+    """Agnette's code and grammar, then each parser dependency's package marker."""
+    root = Path(__file__).resolve().parents[1]
+    for directory, subdirectories, names in os.walk(root):
+        subdirectories[:] = sorted(name for name in subdirectories if name != "__pycache__")
+        for name in sorted(names):
+            if name.endswith((".py", ".lark")):
+                yield Path(directory, name)
+    for name in _DEPENDENCIES:
+        spec = find_spec(name)
+        # Installed with Agnette, as packages.
+        assert spec is not None and spec.origin is not None
+        yield Path(spec.origin)
+
+
 def _compiler_digest() -> bytes:
     """Invalidate artifacts when Agnette code, grammar, Python, or parser dependencies change."""
     global _COMPILER_DIGEST
-    if _COMPILER_DIGEST is not None:
-        return _COMPILER_DIGEST
-    root = Path(__file__).resolve().parents[1]
-    digest = hashlib.sha256((sys.version + version("lark") + version("immutables")).encode())
-    for path in sorted(root.rglob("*")):
-        if path.suffix in {".py", ".lark"}:
-            digest.update(path.relative_to(root).as_posix().encode())
-            digest.update(path.read_bytes())
-    _COMPILER_DIGEST = digest.digest()
+    if _COMPILER_DIGEST is None:
+        _COMPILER_DIGEST = hashlib.sha256(
+            sys.version.encode() + fingerprint(_compiler_sources())
+        ).digest()
     return _COMPILER_DIGEST
 
 
@@ -56,11 +84,9 @@ def artifact_entry(key: bytes, kind: str, *, validator: bytes = b"") -> tuple[Pa
     *validator* extends the identity without moving the slot, for a caller
     whose reuse condition is not fully captured by *key* alone.
     """
-    cache_home = os.environ.get("XDG_CACHE_HOME")
-    root = Path(cache_home) if cache_home else Path.home() / ".cache"
     slot = hashlib.sha256(key).hexdigest()
     identity = hashlib.sha256(_compiler_digest() + key + validator).digest()
-    return root / "agm" / "agl" / (slot + "." + kind), identity
+    return agm_cache_dir() / "agl" / (slot + "." + kind), identity
 
 
 def read_payload(entry: Path, identity: bytes) -> bytes | None:

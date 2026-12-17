@@ -248,3 +248,35 @@ def test_an_undeletable_entry_does_not_stop_the_prune(cache: Path) -> None:
     _prune_now(cache)
     assert undeletable.exists()
     assert not stale.exists()
+
+
+class TestCompilerFingerprint:
+    """Artifacts are invalidated by any change to a compiler source, without reading it."""
+
+    @pytest.fixture
+    def source(self, tmp_path: Path) -> Path:
+        path = tmp_path / "module.py"
+        path.write_text("x = 1\n", encoding="utf-8")
+        _age(path, _DAY)
+        return path
+
+    def test_is_stable_for_unchanged_sources(self, source: Path) -> None:
+        assert artifact_storage.fingerprint([source]) == artifact_storage.fingerprint([source])
+
+    def test_changes_when_a_source_is_edited(self, source: Path) -> None:
+        before = artifact_storage.fingerprint([source])
+        source.write_text("x = 2\n", encoding="utf-8")
+
+        assert artifact_storage.fingerprint([source]) != before
+
+    def test_changes_when_a_source_is_touched(self, source: Path) -> None:
+        before = artifact_storage.fingerprint([source])
+        _age(source, 0)
+
+        assert artifact_storage.fingerprint([source]) != before
+
+    def test_changes_when_a_source_moves(self, source: Path) -> None:
+        before = artifact_storage.fingerprint([source])
+        moved = source.rename(source.with_name("other.py"))
+
+        assert artifact_storage.fingerprint([moved]) != before
