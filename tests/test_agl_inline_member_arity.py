@@ -85,16 +85,16 @@ def test_a_member_naming_itself_settles() -> None:
 def test_a_member_that_keeps_a_parameter_still_requires_its_argument() -> None:
     source = "enum E[t]\n  | M(x: t)\n  | Q\nenum F\n  | A(v: E::M)\n  | B\n()"
 
-    assert _rejected(source) == (5, "v: E::M")
+    assert _rejected(source) == (5, "E::M")
 
 
 def test_type_arguments_for_an_alias_erased_member_are_still_rejected() -> None:
     source = _ERASING_ALIAS + _GENERIC_ENUM + "enum F\n  | A(v: E::M[int])\n  | B\n()"
 
-    assert _rejected(source) == (6, "v: E::M[int]")
+    assert _rejected(source) == (6, "E::M[int]")
 
 
 def test_a_member_applied_to_too_many_arguments_is_rejected() -> None:
     source = "enum E[t]\n  | M(x: E::Q[int, int])\n  | Q(y: t)\n()"
 
-    assert _rejected(source) == (2, "x: E::Q[int, int]")
+    assert _rejected(source) == (2, "E::Q[int, int]")

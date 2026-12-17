@@ -1863,6 +1863,23 @@ class TestExecFFI:
         captured = capsys.readouterr()
         assert captured.out == "42\n"
 
+    def test_a_companion_that_fails_to_import_stops_the_program_before_it_runs(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(
+            agl_file, 'print("started")\nextern def add_one(x: int) -> int\nprint(add_one(41))\n'
+        )
+        (tmp_path / "prog.py").write_text('raise ImportError("unavailable")\n')
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(exec_file_args(agl_file))
+
+        captured = capsys.readouterr()
+        assert exc_info.value.code == 1
+        assert captured.out == ""
+        assert "prog.py" in captured.err
+
     def test_exec_calls_an_extern_backed_orphan_method(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

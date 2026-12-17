@@ -15,6 +15,7 @@ import agnette.agm.commands.pkg.check as check_command
 import agnette.agm.commands.pkg.create as create_command
 import agnette.agm.commands.pkg.install as install_command
 from agnette.agm.cli_support.args import PkgCheckArgs, PkgCreateArgs, PkgInstallArgs
+from agnette.core.path import display_path
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 
 
@@ -97,4 +98,4 @@ def test_check_reports_an_unreadable_activation_index(
     assert exc_info.value.code == 1
     error = capsys.readouterr().err
     assert error.startswith("error: ")
-    assert str(index) in error
+    assert display_path(index) in error
