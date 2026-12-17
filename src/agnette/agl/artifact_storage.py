@@ -38,7 +38,7 @@ _PRUNE_THREAD_NAME = "agl-cache-prune"
 
 
 #: Parser dependencies whose code shapes artifacts.
-_DEPENDENCIES = ("lark", "immutables")
+_DEPENDENCIES = ("lark", "immutables", "jsonschema")
 
 
 def fingerprint(files: Iterable[Path]) -> bytes:
@@ -54,7 +54,7 @@ def fingerprint(files: Iterable[Path]) -> bytes:
 
 
 def _compiler_sources() -> Iterator[Path]:
-    """Agnette's code and grammar, then each parser dependency's package marker."""
+    """Agnette's code and grammar, then each parser or validator dependency's package marker."""
     root = Path(__file__).resolve().parents[1]
     for directory, subdirectories, names in os.walk(root):
         subdirectories[:] = sorted(name for name in subdirectories if name != "__pycache__")
@@ -69,7 +69,7 @@ def _compiler_sources() -> Iterator[Path]:
 
 
 def _compiler_digest() -> bytes:
-    """Invalidate artifacts when Agnette code, grammar, Python, or parser dependencies change."""
+    """Invalidate artifacts when Agnette code, grammar, Python, or its dependencies change."""
     global _COMPILER_DIGEST
     if _COMPILER_DIGEST is None:
         _COMPILER_DIGEST = hashlib.sha256(

@@ -13,6 +13,8 @@ from __future__ import annotations
 import datetime
 import json
 from decimal import Decimal
+from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -246,6 +248,42 @@ class TestDecodeProgramArgument:
         failure = decode_program_argument(count, "nope", origin="@inherit address 'a.b'")
         assert isinstance(failure, Diagnostic)
         assert failure.line == 4
+
+
+class TestAcceptedValues:
+    """A value its schema accepted is accepted again, in a later process, without checking."""
+
+    @pytest.fixture(autouse=True)
+    def _cache(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    def _refuse_validating(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def refuse(json_schema: str) -> NoReturn:
+            raise AssertionError("validated")
+
+        monkeypatch.setattr("agnette.agl.runtime.convert.validator_for_schema", refuse)
+
+    def test_an_accepted_value_is_not_checked_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
+        assert _decoded(count, 5) == IntValue(5)
+
+        self._refuse_validating(monkeypatch)
+
+        assert _decoded(count, 5) == IntValue(5)
+        with pytest.raises(AssertionError):
+            _decoded(count, 6)
+
+    def test_a_rejected_value_is_rejected_every_time(self) -> None:
+        count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
+        for _ in range(2):
+            assert isinstance(decode_program_argument(count, "1.5"), Diagnostic)
+
+    def test_unavailable_storage_still_checks_every_value(self, tmp_path: Path) -> None:
+        (tmp_path / "cache").write_text("a file cannot hold a cache directory")
+        count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
+
+        assert _decoded(count, 5) == IntValue(5)
+        assert isinstance(decode_program_argument(count, "1.5"), Diagnostic)
 
 
 class TestCompleteProgramArguments:

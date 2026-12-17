@@ -55,6 +55,10 @@ def test_a_repeated_trivial_run_imports_no_deferred_module(
     installed_std: bool,
 ) -> None:
     run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    # Configured settings are validated on every run, so a repeated one validates its values again.
+    config = Path(env["HOME"]) / ".agm" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('[agent.claude]\nsandbox = "native"\n', encoding="utf-8")
     if installed_std:
         install_store_stdlib(global_store(home=Path(env["HOME"]), env=env))
         # The suite pins the shipped tree; a user's run selects the installed copy.
