@@ -1151,7 +1151,11 @@ class _TypeBuilder:
         """
         bare_name = _bare_name(stmt.name)
         expected = expected_contracts[bare_name]
-        invalid = _invalid_builtin(stmt.name, expected_shape(expected), stmt.span)
+
+        def invalid() -> AglTypeError:
+            # Built on failure only: spelling the expected shape costs every run.
+            return _invalid_builtin(stmt.name, expected_shape(expected), stmt.span)
+
         if isinstance(stmt, EnumDef):
             referenced = any(isinstance(member, VariantRef) for member in stmt.members)
             if bare_name == "Optional":
@@ -1169,7 +1173,7 @@ class _TypeBuilder:
                     for member in stmt.members
                 )
                 if not shares_option or not default_is_inline:
-                    raise invalid
+                    raise invalid()
             elif bare_name == "AgentSandbox":
                 sandbox = self._env.type_table.builtin_declaration("Sandbox")
                 actual_members = {member.name: member for member in typedef.members}
@@ -1184,12 +1188,12 @@ class _TypeBuilder:
                     if not (isinstance(member, VariantRef) and member.chain.member == "Sandbox")
                 )
                 if not shares_sandbox or not other_members_inline:
-                    raise invalid
+                    raise invalid()
             elif referenced:
-                raise invalid
+                raise invalid()
         actual = contract_for_typedef(typedef, self._env.type_table, base_type=base_type)
         if actual != expected:
-            raise invalid
+            raise invalid()
 
     def _resolve_field_type(self, fd: Param, type_vars: frozenset[str] = frozenset()) -> Type:
         """Resolve a field's TypeExpr to a semantic Type.
