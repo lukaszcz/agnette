@@ -55,15 +55,15 @@ def revise-issue-prompt(issue: Issue) -> text =
 def Agentic::revise-issue(self, issue: Issue) -> ReviseIssueResponse =
   self.ask(revise-issue-prompt(issue))
 
-# Reports valid HIGH or CRITICAL issues, also counting MEDIUM if requested.
-def Agentic::revise-review(self, review: Review, include-medium: bool = false) -> bool =
+# Returns true if at least one valid issue is MEDIUM, HIGH or CRITICAL.
+def Agentic::revise-review(self, review: Review) -> bool =
   var ct: bool = false
   for issue in review.issues do
     log::info(issue as json)
     let r = self.revise-issue(issue)
     log::info(r as json)
     log::info-nl()
-    let counts = issue.severity is HIGH or issue.severity is CRITICAL or (include-medium and issue.severity is MEDIUM)
+    let counts = issue.severity is HIGH or issue.severity is CRITICAL or issue.severity is MEDIUM
     if r is Valid and counts =>
       ct := true
   done
@@ -89,8 +89,8 @@ def revise-whole-review-prompt(review: text) -> text =
 
   After fixing ALL valid issues, respond with the following.
 
-  - If at least one HIGH or CRITICAL issue was valid, return `true`.
-  - If no HIGH or CRITICAL issue was valid, return `false`.
+  - If at least one MEDIUM, HIGH or CRITICAL issue was valid, return `true`.
+  - If no MEDIUM, HIGH or CRITICAL issue was valid, return `false`.
   """
 
 def Agentic::revise-whole-review(self, review: text) -> bool =
@@ -104,7 +104,7 @@ def refine[R, V]{Agentic[R], Agentic[V]}(scope: text, aspects: text, review-agen
     let review = review-agent.review(scope, aspects)
     if save-reviews =>
       fs::write(utils::new-path("reviews/review", ".json"), "%{review as json}")
-    let ct = revise-agent.revise-review(review, include-medium=true)
+    let ct = revise-agent.revise-review(review)
   until not ct
 
 def refine-tests-prompt() -> text =
@@ -152,21 +152,21 @@ program def review-main(
   print <| agent.review(scope, aspects') as json
 
 @command("devel revise")
-@doc("Fix all valid review issues and report whether any HIGH or CRITICAL issue was valid.")
+@doc("Revise based on a review - fix all valid review issues.")
 program def revise-main(
   review-file: path,
   agent: Agent = config::agent
 ) -> unit =
   let txt: text = fs::read(review-file)
-  let high-valid: bool =
+  let med-valid: bool =
     case txt as? Review of
       | Some(value) =>
         agent.revise-review(value)
       | None =>
         agent.revise-whole-review(txt)
   if
-    | high-valid => print "At least one HIGH or CRITICAL issue was valid."
-    | else => print "There were no valid HIGH or CRITICAL issues."
+    | med-valid => print "At least one MEDIUM, HIGH or CRITICAL issue was valid."
+    | else => print "There were no valid MEDIUM, HIGH or CRITICAL issues."
 
 @command("devel refine")
 @doc("""
@@ -183,7 +183,9 @@ program def refine-main(
   scope: text,
   aspects: text = default-aspects,
   extra-aspects: text = "",
+  @inherit("devel.review.agent")
   review-agent: Agent = config::agent,
+  @inherit("devel.revise.agent")
   revise-agent: Agent = config::agent,
   max-steps: int = 8,
   save-reviews: bool = true
