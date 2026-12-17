@@ -116,7 +116,6 @@ def apply-cleanups-prompt(scope: text, reviews: array[AspectFindings], focus: te
   - Merge findings that describe the same problem.
   - When findings conflict, apply the one that follows the principles better. If neither does, skip both.
   - Keep changes minimal and validate them. Revert a cleanup that breaks validation and report it as skipped.
-  - Do NOT commit. Leave the cleanups in the working tree, and do not discard changes that were there before.
 
   %{principles-prompt()}
 
