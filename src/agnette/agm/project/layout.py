@@ -88,13 +88,8 @@ def _project_dir_from_workspace(
         return candidate_agm_dir
     if (workspace_dir / "repo").is_dir():
         return workspace_dir
-    if workspace_dir.name == "repo" and (
-        (workspace_dir.parent / "worktrees").is_dir()
-        or (workspace_dir.parent / ".worktrees").is_dir()
-    ):
+    if workspace_dir.name == "repo" and (workspace_dir.parent / "worktrees").is_dir():
         return workspace_dir.parent
-    if workspace_dir.parent.name == ".worktrees":
-        return workspace_dir.parent.parent
     if workspace_dir.parent.name == "worktrees" and workspace_dir.parent.parent.name == ".agm":
         return workspace_dir.parent.parent
     if workspace_dir.parent.name == "worktrees" and (workspace_dir.parent.parent / "repo").is_dir():

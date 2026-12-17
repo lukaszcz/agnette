@@ -72,25 +72,6 @@ def test_project_dir_from_workspace_finds_parent_via_repo_name(tmp_path: Path) -
     assert _project_dir_from_workspace(repo_dir) == project
 
 
-def test_project_dir_from_workspace_finds_parent_via_repo_name_with_worktrees_hidden(
-    tmp_path: Path,
-) -> None:
-    project = tmp_path / "myproject"
-    repo_dir = project / "repo"
-    (project / ".worktrees").mkdir(parents=True)
-    repo_dir.mkdir(parents=True)
-    assert _project_dir_from_workspace(repo_dir) == project
-
-
-def test_project_dir_from_workspace_finds_parent_from_worktree_in_hidden_worktrees(
-    tmp_path: Path,
-) -> None:
-    project = tmp_path / "myproject"
-    worktree_dir = project / ".worktrees" / "feat"
-    worktree_dir.mkdir(parents=True)
-    assert _project_dir_from_workspace(worktree_dir) == project
-
-
 def test_project_dir_from_workspace_finds_parent_from_worktree_in_worktrees(
     tmp_path: Path,
 ) -> None:

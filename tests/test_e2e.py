@@ -929,7 +929,7 @@ class TestCpConfig:
 
         assert (dest / ".env").read_text() == "FROM_CUSTOM_WT=1"
 
-    def test_auto_detects_embedded_project_from_dot_worktrees_subdir(
+    def test_auto_detects_embedded_project_from_its_worktrees_subdir(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
