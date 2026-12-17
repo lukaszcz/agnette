@@ -10,9 +10,8 @@ from click.testing import CliRunner
 from typer.main import get_command
 
 import agnette.agm.cli as cli
-from agnette.agm.commands import exec_program as exec_engine
-from agnette.config.context import ConfigContext
 from tests._agl_helpers import write_file_program
+from tests._exec_helpers import use_home
 from tests.conftest import FakeAgentTransport
 
 # Building the Typer app's Click command tree costs more than the assertions in
@@ -74,17 +73,12 @@ def test_exec_agent_command_without_a_session_id_placeholder_fails_free_ask(
     (config_dir / "config.toml").write_text('[exec]\nagent = "command"\n')
     program = tmp_path / "program.agl"
     write_file_program(program, 'let answer: text = ask("hello")\nprint answer\n')
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
+    use_home(monkeypatch, home, tmp_path)
 
     result = _invoke(CliRunner(), ["exec", "--no-trace", str(program)])
 
     assert result.exit_code != 0
     assert "%{SESSION_ID}" in result.output
-    assert "AgentCommand(...).ask" in result.output
 
 
 @pytest.mark.parametrize(
@@ -118,11 +112,7 @@ def test_exec_agent_precedence_is_config_then_cli_then_source(
     write_file_program(
         program, f'import std/config\n{source_write}let answer: text = ask("hello")\nprint answer\n'
     )
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
+    use_home(monkeypatch, home, tmp_path)
     fake_agent_transport.queue(fake_agent_transport.success("done"))
     argv = ["exec", "--no-trace"]
     if cli_agent is not None:

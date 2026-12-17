@@ -90,6 +90,10 @@ _SCENARIOS = {
             **type_positions_rejected("item", "missing::Item", UnknownQualifierError),
             **type_positions_rejected("nested", "missing::A::Item", UnknownQualifierError),
             "value": rejected("missing::Item", UnknownQualifierError, "missing::Item"),
+            **type_positions_rejected(
+                "applied", "missing::Item[int]", UnknownQualifierError, "missing::Item"
+            ),
+            "constructor": rejected("missing::Item(x = 1)", UnknownQualifierError, "missing::Item"),
         },
     ),
     "imported-scalar-alias": Scenario(

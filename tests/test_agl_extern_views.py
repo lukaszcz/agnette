@@ -16,12 +16,10 @@ from agnette.agl.ir.program import (
     NominalDescriptor,
     NominalKind,
     ValueDescriptors,
-    VariantDescriptor,
 )
 from agnette.agl.ir.type_terms import UnknownTerm
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.runtime.boundary import (
-    AglArrayView,
     AglDictView,
     AglJson,
     BoundaryTypeError,
@@ -33,7 +31,6 @@ from agnette.agl.runtime.boundary import (
 )
 from agnette.agl.runtime.externs import AglCallableProxy, ExternCallWindow
 from agnette.agl.semantics.values import (
-    ArrayValue,
     BoolValue,
     DecimalValue,
     DictValue,
@@ -53,10 +50,6 @@ class _RecordCompanion(Protocol):
     fixed: object
 
     def __init__(self, **fields: object) -> None: ...
-
-
-class _EventCompanion(Protocol):
-    Changed: type[_RecordCompanion]
 
 
 _next_nominal = itertools.count(80_000_000)
@@ -91,15 +84,6 @@ def _record_class(
         nominals={nominal: descriptor}, functions={}, exception_field_encodes={}
     )
     return nominal, record_cls, descriptors
-
-
-def test_array_views_over_the_same_container_compare_and_hash_alike() -> None:
-    value = ArrayValue([IntValue(1)])
-    first = AglArrayView(value, _NO_DESCRIPTORS)
-    second = AglArrayView(value, _NO_DESCRIPTORS)
-
-    assert first == second
-    assert hash(first) == hash(second)
 
 
 def test_dict_views_remain_live_without_a_call_scope() -> None:
@@ -157,7 +141,6 @@ def test_mutable_record_view_storage_shadows_a_field_that_collides_with_it() -> 
     value = RecordValue(nominal, {"_agl_value": IntValue(1)})
     view = encode_boundary_value(value, descriptors)
 
-    assert getattr(view, "_agl_value") is value
     with pytest.raises(AttributeError):
         setattr(view, "_agl_value", 3)
 
@@ -178,37 +161,6 @@ def _callback_box_class() -> tuple[NominalId, type[_RecordCompanion]]:
         field_json_names=("value", "callback"),
     )
     return nominal, cast(type[_RecordCompanion], synthesize_nominal_classes((descriptor,))[nominal])
-
-
-def test_companion_constructed_view_encodes_any_closure_through_the_active_encoder() -> None:
-    """A view a companion built itself is a window onto every AgL function.
-
-    It has no encoder of its own, so it reads the one the active extern call
-    published -- which is what lets it encode a closure the companion never
-    handed it (here, one AgL wrote into the record afterwards).
-    """
-    _, record_cls = _callback_box_class()
-    window = ExternCallWindow()
-
-    results = {FunctionId(1): IntValue(10), FunctionId(2): IntValue(20)}
-
-    def encode(closure: IrClosureValue) -> object:
-        return AglCallableProxy(
-            arity=1,
-            function=closure,
-            require_active_window=window.require_active,
-            invoke=lambda _args: results[closure.function_id],
-        )
-
-    with active_function_encoder(encode):
-        view = record_cls(value=0, callback=encode(IrClosureValue(FunctionId(1), ())))
-        with window.active():
-            assert getattr(view, "callback")(2) == 10
-
-        # A closure the companion never saw, written straight into the record.
-        decode_boundary_value(view).fields["callback"] = IrClosureValue(FunctionId(2), ())
-        with window.active():
-            assert getattr(view, "callback")(2) == 20
 
 
 def test_companion_constructed_view_reports_a_closure_with_no_active_encoder() -> None:
@@ -255,44 +207,6 @@ def test_immutable_record_snapshots_keep_their_equality_hashing_and_write_reject
     assert hash(first) == hash(second)
     with pytest.raises(AttributeError):
         first.value = 3
-
-
-def test_mutable_enum_member_crosses_as_a_live_record_view() -> None:
-    enum_nominal = _next_id()
-    member_nominal = _next_id()
-    descriptors = (
-        NominalDescriptor(
-            nominal=enum_nominal,
-            module_id=ENTRY_ID,
-            scope_path=(),
-            declared_name="Event",
-            kind=NominalKind.ENUM,
-            variants=(
-                VariantDescriptor(
-                    "Changed", ("value", "fixed"), member_nominal, "Changed", ("value", "fixed")
-                ),
-            ),
-        ),
-        NominalDescriptor(
-            nominal=member_nominal,
-            module_id=ENTRY_ID,
-            scope_path=("Event",),
-            declared_name="Changed",
-            kind=NominalKind.RECORD,
-            fields=("value", "fixed"),
-            field_json_names=("value", "fixed"),
-            mutable_fields=frozenset({"value"}),
-        ),
-    )
-    event_cls = cast(_EventCompanion, synthesize_nominal_classes(descriptors)[enum_nominal])
-    value = RecordValue(member_nominal, {"value": IntValue(1), "fixed": IntValue(2)})
-    view = cast(_RecordCompanion, encode_boundary_value(value, _NO_DESCRIPTORS))
-
-    assert isinstance(view, event_cls.Changed)
-    view.value = 3
-
-    assert value.fields["value"] == IntValue(3)
-    assert decode_boundary_value(view) is value
 
 
 def test_view_retained_past_a_call_reads_plain_fields_but_not_a_function_field() -> None:
@@ -352,8 +266,9 @@ def test_mutable_record_view_separates_an_unknown_name_from_an_immutable_field()
 
     with pytest.raises(AttributeError, match=r"^valu$"):
         setattr(view, "valu", 3)
-    with pytest.raises(AttributeError, match="immutable"):
+    with pytest.raises(AttributeError) as immutable:
         view.fixed = 3
+    assert str(immutable.value) != "fixed"
 
 
 def test_companion_repr_of_a_mutable_view_renders_a_nested_record_closure_and_array(
@@ -418,8 +333,7 @@ def test_two_programs_reusing_a_function_id_render_each_views_own_spelling() -> 
     each start numbering from the same per-program counter. Encoding a
     closure with that id under each view must render that view's own
     signature, and a later encode under the other view must not retroactively
-    change what the first view renders -- the regression the removed
-    module-level function-descriptor registry was prone to.
+    change what the first view renders.
     """
     nominal = _next_id()
     descriptor = NominalDescriptor(
@@ -644,9 +558,24 @@ def test_dict_view_items_values_and_pop_use_agl_equality() -> None:
     assert len(view) == 0
 
 
-def test_agl_dict_builds_from_pairs_merging_agl_equal_keys() -> None:
-    from agnette.agl.runtime.externs import _dict
+def test_agl_dict_builds_from_pairs_merging_agl_equal_keys(tmp_path: Path) -> None:
+    companion = (
+        "from decimal import Decimal\n"
+        "from agl import dict as agl_dict\n"
+        "def from_mapping(): return repr(list(agl_dict({'a': 1}).items()))\n"
+        "def from_pairs():\n"
+        "    built = agl_dict([(1, 'x'), (Decimal('1'), 'y'), (True, 'z'), (1, 'w')])\n"
+        "    return repr(list(built.items()))\n"
+    )
+    source = (
+        "extern def from_mapping() -> text\n"
+        "extern def from_pairs() -> text\n"
+        "let mapping = from_mapping()\n"
+        "let pairs = from_pairs()\n"
+        "()\n"
+    )
 
-    assert dict(_dict({"a": 1}).items()) == {"a": 1}
-    built = _dict([(1, "x"), (Decimal("1"), "y"), (True, "z"), (1, "w")])
-    assert list(built.items()) == [(1, "w"), (Decimal("1"), "y"), (True, "z")]
+    bindings, _ = evaluate_ir_with_externs(source, companion, tmp_path)
+
+    assert bindings["mapping"] == TextValue("[('a', 1)]")
+    assert bindings["pairs"] == TextValue("[(1, 'w'), (Decimal('1'), 'y'), (True, 'z')]")

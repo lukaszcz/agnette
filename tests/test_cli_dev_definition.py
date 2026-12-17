@@ -92,15 +92,13 @@ def test_exits_1_without_a_declaration(project: Path, argv: list[str], stderr: b
     assert bool(result.stderr) is stderr
 
 
-def test_invalid_module_roots_exit_1(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from agnette.agm.cli_support import exec_roots as exec_roots_module
-
-    def broken(**_: object) -> exec_roots_module.ExecRoots:
-        raise ValueError("bad root")
-
-    monkeypatch.setattr(exec_roots_module, "effective_exec_roots", broken)
+def test_invalid_module_roots_exit_1(project: Path) -> None:
+    config = project / ".agm" / "config.toml"
+    config.parent.mkdir()
+    config.write_text("packages = 1\n", encoding="utf-8")
     result = invoke(["dev", "definition", "main.agl", "4", "9"])
     assert result.exit_code == 1
+    assert result.stdout == ""
     assert result.stderr
 
 
@@ -111,4 +109,3 @@ def test_a_malformed_config_file_exits_1_naming_the_file(project: Path) -> None:
     result = invoke(["dev", "definition", "main.agl", "4", "9"])
     assert result.exit_code == 1
     assert ".agm/config.toml" in result.stderr
-    assert "module roots" not in result.stderr

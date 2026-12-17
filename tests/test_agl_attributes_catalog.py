@@ -1,244 +1,173 @@
-"""Contract tests for the built-in AgL attribute catalog.
+"""Where each built-in attribute may sit and which arguments it takes.
 
-The catalog is pure data: it names every built-in attribute, the declaration
-kinds each one may sit on, the shape of its arguments, whether it may repeat,
-and which attributes it excludes. Recognition itself lives in the scope pass,
-so these tests pin the data rather than any validation behaviour.
+Each case places an attribute in a standard-library module (so ``extern`` and
+``builtin var`` targets are legal) and checks that name resolution accepts it
+or rejects it at the attribute.
 """
 
 from __future__ import annotations
 
-import dataclasses
-import operator
+from pathlib import Path
 
 import pytest
 
-from agnette.agl.attributes import (
-    BUILTIN_ATTRIBUTES,
-    CONFIG_ATTRIBUTE,
-    INHERIT_ATTRIBUTE,
-    PARAM_ATTRIBUTE,
-    AttributeArguments,
-    AttributeSpec,
-    AttributeTarget,
+from agnette.agl import PipelineDriver
+from agnette.agl.modules.roots import RootSet
+
+#: One declaration per attribute target; ``{a}`` is where the attribute goes.
+_TARGETS = {
+    "function": "{a}\ndef f() -> unit = ()\n",
+    "program": "{a}\nprogram def main(x: int = 0) -> unit = ()\n",
+    "extern": "{a}\nextern def f() -> unit\n",
+    "builtin function": "{a}\nbuiltin def print[T](value: T) -> unit\n",
+    "record": "{a}\nrecord R\n  x: int\n",
+    "enum": "{a}\nenum E\n  | A\n",
+    "enum member": "enum E\n  | {a} A(x: int)\n",
+    "exception": "{a}\nexception Oops\n  x: int\n",
+    "type alias": "{a}\ntype T = int\n",
+    "trait": "{a}\ntrait Show[A]\n  def show(x: A) -> text\n",
+    "trait member": "trait Show[A]\n  {a}\n  def show(x: A) -> text\n",
+    "instance": (
+        "trait Show[A]\n  def show(x: A) -> text\n"
+        '{a}\ninstance Show[int]\n  def show(x: int) -> text = ""\n'
+    ),
+    "instance member": (
+        "trait Show[A]\n  def show(x: A) -> text\n"
+        'instance Show[int]\n  {a}\n  def show(x: int) -> text = ""\n'
+    ),
+    "instance member parameter": (
+        "trait Show[A]\n  def show(x: A) -> text\n"
+        'instance Show[int]\n  def show({a} x: int) -> text = ""\n'
+    ),
+    "binding": "{a}\nlet x: int = 1\n",
+    "param binding": "{a}\n@param let x: int = 1\n",
+    "param parameter": "def f({a} @param x: int = 1) -> unit = ()\n",
+    "builtin var": "{a}\nbuiltin var setting: int = 1\n",
+    "parameter": "def f({a} x: int) -> unit = ()\n",
+    "lambda parameter": "let g = fn({a} x: int) => x\n",
+    "field": "record R\n  {a} x: int\n",
+    "program parameter": "program def main({a} x: int) -> unit = ()\n",
+    "module": "{a}\nlet x = 1\n",
+    "scope region": "scope S\n  {a}\n  let x = 1\nend S\n",
+}
+_INNER_TARGETS = ("module", "scope region")
+
+_DEF_FORMS = ("function", "program", "extern", "builtin function", "trait member")
+_HOST_PARAMETERS = ("program parameter", "param binding", "param parameter")
+_ZONED = (*_DEF_FORMS, "parameter", "program parameter", "param parameter", "field", "record")
+_ZONED += ("exception", "enum member")
+_NAMED = ("field", "enum member", "record")
+
+#: Each attribute as written, the targets it sits on, and some it may not.
+_PLACEMENTS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    ("arg-pos", _ZONED, ("enum", "lambda parameter", "binding", "builtin var", "module")),
+    ("arg-std", _ZONED, ("type alias", "instance member parameter")),
+    ("arg-named", _ZONED, ("trait", "instance member")),
+    ('opt-short("x")', _HOST_PARAMETERS, ("parameter", "field")),
+    ('opt-name("flag")', _HOST_PARAMETERS, ("parameter", "binding")),
+    ('opt-env("FLAG")', _HOST_PARAMETERS, ("parameter",)),
+    ('opt-metavar("N")', _HOST_PARAMETERS, ("parameter",)),
+    ("opt-hidden", _HOST_PARAMETERS, ("parameter",)),
+    ('inherit("a.b")', _HOST_PARAMETERS, ("parameter", "binding")),
+    ('extern-name("g")', ("extern",), ("function", "builtin function")),
+    ("param", ("binding",), ("record", "function", "scope region")),
+    ("config(main::x = 1)", ("program",), ("function", "extern")),
+    ('command("tool")', ("program",), ("function",)),
+    ('doc("d")', tuple(_TARGETS), ()),
+    ('allow("tab-indentation")', tuple(_TARGETS), ()),
+    ('exempts("unquoted-exec-hole")', _DEF_FORMS, ("record", "instance member", "module")),
+    ("shell-quoted", _DEF_FORMS, ("field", "binding")),
+    ('name("n")', _NAMED, ("enum", "function")),
+    ('json-name("n")', _NAMED, ("enum", "type alias")),
+    ("opaque", ("record",), ("enum", "exception")),
 )
-from agnette.agl.warnings import EXEMPTABLE_WARNINGS, WARNING_CATALOG
-
-ZONE_ATTRIBUTES = ("arg-pos", "arg-std", "arg-named")
-OPTION_ATTRIBUTES = ("opt-short", "opt-name", "opt-env", "opt-metavar", "opt-hidden")
-COMMAND_ATTRIBUTE = "command"
 
 
-class TestCatalogContents:
-    def test_every_builtin_attribute_is_listed(self) -> None:
-        assert set(BUILTIN_ATTRIBUTES) == {
-            *ZONE_ATTRIBUTES,
-            *OPTION_ATTRIBUTES,
-            COMMAND_ATTRIBUTE,
-            "extern-name",
-            PARAM_ATTRIBUTE,
-            CONFIG_ATTRIBUTE,
-            "doc",
-            "name",
-            "json-name",
-            "allow",
-            "exempts",
-            "inherit",
-            "shell-quoted",
-            "opaque",
-        }
-
-    def test_opaque_sits_on_records_without_arguments(self) -> None:
-        spec = BUILTIN_ATTRIBUTES["opaque"]
-        assert spec.targets == {AttributeTarget.RECORD}
-        assert spec.arguments is AttributeArguments.NONE
-
-    @pytest.mark.parametrize("name", ["name", "json-name"])
-    def test_external_name_attributes_sit_on_fields_members_and_records(self, name: str) -> None:
-        spec = BUILTIN_ATTRIBUTES[name]
-        assert spec.targets == {
-            AttributeTarget.FIELD,
-            AttributeTarget.ENUM_MEMBER,
-            AttributeTarget.RECORD,
-        }
-        expected = AttributeArguments.TEXT_LIST if name == "name" else AttributeArguments.ONE_TEXT
-        assert spec.arguments is expected
-
-    def test_specs_are_keyed_by_their_own_name(self) -> None:
-        assert all(name == spec.name for name, spec in BUILTIN_ATTRIBUTES.items())
-
-    def test_specs_are_frozen_and_hashable(self) -> None:
-        spec = BUILTIN_ATTRIBUTES["doc"]
-        with pytest.raises(dataclasses.FrozenInstanceError):
-            setattr(spec, "name", "other")
-        assert hash(spec) == hash(BUILTIN_ATTRIBUTES["doc"])
-
-    def test_the_catalog_is_read_only(self) -> None:
-        with pytest.raises(TypeError):
-            operator.setitem(BUILTIN_ATTRIBUTES, "doc", BUILTIN_ATTRIBUTES["arg-pos"])
+def _diagnostic_positions(tmp_path: Path, source: str) -> list[tuple[int, int]]:
+    """Resolve *source* as standard-library module ``std/probe``; return its error positions."""
+    module = tmp_path / "src" / "probe.agl"
+    module.parent.mkdir(exist_ok=True)
+    module.write_text(source, encoding="utf-8")
+    module.with_suffix(".py").write_text("", encoding="utf-8")
+    prepared = PipelineDriver.prepare_program(
+        "import std/probe\n",
+        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({tmp_path})),
+        default_stdlib=False,
+    )
+    assert all(Path(d.source_label).name == "probe.agl" for d in prepared.diagnostics)
+    return [(d.line, d.column) for d in prepared.diagnostics]
 
 
-class TestZoneAttributes:
-    @pytest.mark.parametrize("name", ZONE_ATTRIBUTES)
-    def test_zone_attributes_take_no_arguments(self, name: str) -> None:
-        assert BUILTIN_ATTRIBUTES[name].arguments is AttributeArguments.NONE
-
-    @pytest.mark.parametrize("name", ZONE_ATTRIBUTES)
-    def test_zone_attributes_sit_on_entries_and_their_owners(self, name: str) -> None:
-        assert BUILTIN_ATTRIBUTES[name].targets == frozenset(
-            {
-                AttributeTarget.PARAMETER,
-                AttributeTarget.PROGRAM_PARAMETER,
-                AttributeTarget.PARAM_PARAMETER,
-                AttributeTarget.FIELD,
-                AttributeTarget.FUNCTION,
-                AttributeTarget.PROGRAM,
-                AttributeTarget.EXTERN,
-                AttributeTarget.BUILTIN_FUNCTION,
-                AttributeTarget.RECORD,
-                AttributeTarget.EXCEPTION,
-                AttributeTarget.ENUM_MEMBER,
-                AttributeTarget.TRAIT_MEMBER,
-            }
-        )
-
-    @pytest.mark.parametrize("name", ZONE_ATTRIBUTES)
-    def test_each_zone_attribute_excludes_the_other_two(self, name: str) -> None:
-        assert set(BUILTIN_ATTRIBUTES[name].conflicts) == {
-            other for other in ZONE_ATTRIBUTES if other != name
-        }
+def _placed(attribute: str, target: str) -> tuple[str, tuple[int, int]]:
+    """Return *target*'s declaration carrying *attribute* and the attribute's position."""
+    template = _TARGETS[target]
+    marker = "@!" if target in _INNER_TARGETS else "@"
+    before = template[: template.index("{a}")]
+    position = (before.count("\n") + 1, len(before) - before.rfind("\n"))
+    return template.replace("{a}", marker + attribute), position
 
 
-class TestExternAndOptionAttributes:
-    def test_extern_name_takes_one_text_on_externs_only(self) -> None:
-        spec = BUILTIN_ATTRIBUTES["extern-name"]
-        assert spec.targets == frozenset({AttributeTarget.EXTERN})
-        assert spec.arguments is AttributeArguments.ONE_TEXT
+@pytest.mark.parametrize(
+    ("attribute", "target"),
+    [(attribute, target) for attribute, admitted, _ in _PLACEMENTS for target in admitted],
+)
+def test_an_attribute_is_accepted_on_its_targets(
+    tmp_path: Path, attribute: str, target: str
+) -> None:
+    source, _ = _placed(attribute, target)
 
-    @pytest.mark.parametrize("name", OPTION_ATTRIBUTES)
-    def test_option_attributes_sit_on_host_facing_parameters(self, name: str) -> None:
-        assert BUILTIN_ATTRIBUTES[name].targets == frozenset(
-            {
-                AttributeTarget.PROGRAM_PARAMETER,
-                AttributeTarget.PARAM_BINDING,
-                AttributeTarget.PARAM_PARAMETER,
-            }
-        )
-
-    @pytest.mark.parametrize("name", ("opt-short", "opt-name", "opt-env", "opt-metavar"))
-    def test_valued_option_attributes_take_one_text(self, name: str) -> None:
-        expected = (
-            AttributeArguments.ONE_TEXT if name == "opt-metavar" else AttributeArguments.TEXT_LIST
-        )
-        assert BUILTIN_ATTRIBUTES[name].arguments is expected
-
-    def test_opt_hidden_is_a_bare_marker(self) -> None:
-        assert BUILTIN_ATTRIBUTES["opt-hidden"].arguments is AttributeArguments.NONE
-
-    def test_no_builtin_attribute_conflicts_outside_the_zone_family(self) -> None:
-        for name, spec in BUILTIN_ATTRIBUTES.items():
-            if name not in ZONE_ATTRIBUTES:
-                assert spec.conflicts == ()
+    assert _diagnostic_positions(tmp_path, source) == []
 
 
-class TestParamAttribute:
-    def test_param_is_a_bare_marker_on_bindings_and_def_parameters(self) -> None:
-        spec = BUILTIN_ATTRIBUTES[PARAM_ATTRIBUTE]
+@pytest.mark.parametrize(
+    ("attribute", "target"),
+    [(attribute, target) for attribute, _, refused in _PLACEMENTS for target in refused],
+)
+def test_an_attribute_is_rejected_on_other_targets(
+    tmp_path: Path, attribute: str, target: str
+) -> None:
+    source, position = _placed(attribute, target)
 
-        assert spec.targets == frozenset(
-            {AttributeTarget.PARAM_BINDING, AttributeTarget.PARAM_PARAMETER}
-        )
-        assert spec.arguments is AttributeArguments.NONE
-
-
-class TestInheritAttribute:
-    def test_inherit_takes_a_text_list_on_host_facing_parameters(self) -> None:
-        spec = BUILTIN_ATTRIBUTES[INHERIT_ATTRIBUTE]
-
-        assert spec.targets == frozenset(
-            {
-                AttributeTarget.PROGRAM_PARAMETER,
-                AttributeTarget.PARAM_BINDING,
-                AttributeTarget.PARAM_PARAMETER,
-            }
-        )
-        assert spec.arguments is AttributeArguments.TEXT_LIST
-        assert spec.pattern is not None
+    assert _diagnostic_positions(tmp_path, source) == [position]
 
 
-class TestConfigAttribute:
-    def test_config_takes_keyed_entries_on_programs_only(self) -> None:
-        spec = BUILTIN_ATTRIBUTES[CONFIG_ATTRIBUTE]
+@pytest.mark.parametrize(
+    ("attributes", "verdict"),
+    (
+        ("@opaque", []),
+        ('@opaque("x")', [(1, 1)]),
+        ('@doc("a", "b")', [(1, 1)]),
+        ("@doc", [(1, 1)]),
+        ('@name("a", "b")', []),
+        ('@json-name("a", "b")', [(1, 1)]),
+        ("@command", [(1, 1)]),
+        ("@unknown-attribute", [(1, 1)]),
+        ("@arg-pos @arg-std", [(1, 10)]),
+        ("@arg-named @arg-pos", [(1, 12)]),
+        ('@doc("a") @doc("b")', [(1, 11)]),
+    ),
+)
+def test_argument_shapes_conflicts_and_repeats(
+    tmp_path: Path, attributes: str, verdict: list[tuple[int, int]]
+) -> None:
+    source = f"{attributes}\nrecord R\n  x: int\n"
 
-        assert spec.targets == frozenset({AttributeTarget.PROGRAM})
-        assert spec.arguments is AttributeArguments.KEYED_ENTRIES
-        assert spec.conflicts == ()
-
-
-class TestCommandAttribute:
-    """The attribute registering a program as a package command."""
-
-    def test_the_command_attribute_sits_on_programs_only(self) -> None:
-        spec = BUILTIN_ATTRIBUTES[COMMAND_ATTRIBUTE]
-        assert spec.targets == frozenset({AttributeTarget.PROGRAM})
-
-    def test_the_command_attribute_takes_text_list(self) -> None:
-        spec = BUILTIN_ATTRIBUTES[COMMAND_ATTRIBUTE]
-        assert spec.arguments is AttributeArguments.TEXT_LIST
-
-
-class TestDocAttribute:
-    def test_doc_takes_one_text_on_every_target(self) -> None:
-        spec = BUILTIN_ATTRIBUTES["doc"]
-        assert spec.arguments is AttributeArguments.ONE_TEXT
-        assert spec.targets == frozenset(AttributeTarget)
-
-    @pytest.mark.parametrize("target", [AttributeTarget.MODULE, AttributeTarget.SCOPE_REGION])
-    def test_only_doc_and_allow_admit_the_inner_targets(self, target: AttributeTarget) -> None:
-        admitting = {name for name, spec in BUILTIN_ATTRIBUTES.items() if target in spec.targets}
-        assert admitting == {"doc", "allow"}
+    assert _diagnostic_positions(tmp_path, source) == verdict
 
 
-class TestWarningAttributes:
-    def test_allow_takes_a_text_list_on_every_target(self) -> None:
-        spec = BUILTIN_ATTRIBUTES["allow"]
-        assert spec.arguments is AttributeArguments.TEXT_LIST
-        assert spec.targets == frozenset(AttributeTarget)
+@pytest.mark.parametrize(
+    ("attribute", "verdict"),
+    (
+        ('@allow("noop-parse-retries", "unused-module-doc")', []),
+        ('@allow("no-such-warning")', [(1, 8)]),
+        ('@exempts("unquoted-exec-hole")', []),
+        ('@exempts("tab-indentation")', [(1, 10)]),
+        ('@exempts("no-such-warning")', [(1, 10)]),
+    ),
+)
+def test_warning_lists_name_catalog_warnings(
+    tmp_path: Path, attribute: str, verdict: list[tuple[int, int]]
+) -> None:
+    source = f"{attribute}\ndef f() -> unit = ()\n"
 
-    def test_exempts_takes_a_text_list_on_every_def_form_and_trait_member(self) -> None:
-        spec = BUILTIN_ATTRIBUTES["exempts"]
-        assert spec.arguments is AttributeArguments.TEXT_LIST
-        assert spec.targets == frozenset(
-            {
-                AttributeTarget.FUNCTION,
-                AttributeTarget.PROGRAM,
-                AttributeTarget.EXTERN,
-                AttributeTarget.BUILTIN_FUNCTION,
-                AttributeTarget.TRAIT_MEMBER,
-            }
-        )
-
-    def test_shell_quoted_is_a_bare_marker_on_every_def_form_and_trait_member(self) -> None:
-        spec = BUILTIN_ATTRIBUTES["shell-quoted"]
-        assert spec.arguments is AttributeArguments.NONE
-        assert spec.targets == BUILTIN_ATTRIBUTES["exempts"].targets
-
-    def test_the_lists_name_warnings_from_the_catalog(self) -> None:
-        allow, exempts = BUILTIN_ATTRIBUTES["allow"], BUILTIN_ATTRIBUTES["exempts"]
-        assert allow.known == exempts.known == frozenset(WARNING_CATALOG)
-        assert allow.admitted == frozenset(WARNING_CATALOG)
-        assert exempts.admitted == EXEMPTABLE_WARNINGS
-        assert allow.element == exempts.element == "warning"
-
-
-class TestSpecDefaults:
-    def test_a_spec_defaults_to_an_unconstrained_argument_without_conflicts(self) -> None:
-        spec = AttributeSpec(
-            name="example",
-            targets=frozenset({AttributeTarget.RECORD}),
-            arguments=AttributeArguments.NONE,
-        )
-        assert spec.conflicts == ()
-        assert spec.pattern is None
-        assert spec.expected is None
-        assert (spec.element, spec.known, spec.admitted) == ("name", None, None)
+    assert _diagnostic_positions(tmp_path, source) == verdict

@@ -590,11 +590,16 @@ def test_generic_lambda_widens_an_enum_result_before_function_constraint() -> No
 
 def test_generic_lambda_rejects_a_member_result_that_conflicts_with_prior_evidence() -> None:
     """Direct member widening still reports conflicts from an earlier generic argument."""
-    with pytest.raises(AglTypeError):
-        resolve_and_check_inline_entry(
-            "def apply[T](value: T, f: () -> Result[T, text]) -> Result[T, text] = f()\n"
-            'apply("text", fn() => Result::Ok(value = 1))',
-        )
+    source = (
+        "def apply[T](value: T, f: () -> Result[T, text]) -> Result[T, text] = f()\n"
+        'apply("text", fn() => Result::Ok(value = 1))'
+    )
+    with pytest.raises(AglTypeError) as raised:
+        resolve_and_check_inline_entry(source)
+
+    span = raised.value.span
+    assert span is not None
+    assert source[span.start_offset : span.end_offset] == "Result::Ok(value = 1)"
 
 
 def test_contextual_lambda_with_bottom_body_keeps_its_concrete_result_type() -> None:
@@ -691,8 +696,9 @@ class TestFinalizationAndProvenance:
         requirement = _origin(engine, 1, subject="id", type_param="T")
         engine.require_solved(variable, requirement)
 
-        with pytest.raises(InferenceError, match="T") as raised:
+        with pytest.raises(InferenceError) as raised:
             engine.check_requirements()
+        assert raised.value.span == requirement.span
         assert "inference-var" not in str(raised.value)
         with pytest.raises(AssertionError):
             engine.assert_no_inference_vars((FunctionType((variable,), IntType()),))
@@ -733,10 +739,12 @@ class TestFinalizationAndProvenance:
         outer = engine.fresh()
         inner = engine.fresh()
         engine.unify(outer, ArrayType(inner), _origin(engine, 1))
-        engine.require_solved(outer, _origin(engine, 2, type_param="T"))
+        requirement = _origin(engine, 2, type_param="T")
+        engine.require_solved(outer, requirement)
 
-        with pytest.raises(InferenceError, match="T"):
+        with pytest.raises(InferenceError) as raised:
             engine.check_requirements()
+        assert raised.value.span == requirement.span
         with pytest.raises(AssertionError):
             engine.assert_no_inference_vars((outer,))
 
@@ -752,21 +760,22 @@ class TestFinalizationAndProvenance:
 
         error = raised.value
         assert error.span == second.span
-        assert error.related == (
-            ("T was first constrained by function argument 'id'.", first.span),
-        )
+        assert error.origins == (first, second)
+        [(note, span)] = error.related
+        assert span == first.span
+        assert "'id'" in note
         assert "inference-var" not in str(error)
 
     @pytest.mark.parametrize(
-        ("role", "named", "note"),
+        ("role", "named", "quoted"),
         [
-            (ConstraintRole.EXPECTED_RESULT, False, "First constrained by expected result value."),
-            (ConstraintRole.LITERAL_ELEMENT, True, "First constrained by literal element value."),
-            (ConstraintRole.EXPECTED_RESULT, True, "First constrained by expected result 'value'."),
+            (ConstraintRole.EXPECTED_RESULT, False, False),
+            (ConstraintRole.LITERAL_ELEMENT, True, False),
+            (ConstraintRole.EXPECTED_RESULT, True, True),
         ],
     )
     def test_a_related_note_quotes_only_a_named_subject(
-        self, role: ConstraintRole, named: bool, note: str
+        self, role: ConstraintRole, named: bool, quoted: bool
     ) -> None:
         engine = InferenceEngine()
         variable = engine.fresh()
@@ -776,7 +785,10 @@ class TestFinalizationAndProvenance:
         with pytest.raises(InferenceError) as raised:
             engine.unify(variable, TextType(), _origin(engine, 2))
 
-        assert raised.value.related == ((note, first.span),)
+        [(note, span)] = raised.value.related
+        assert span == first.span
+        assert raised.value.origins[0] == first
+        assert ("'value'" in note) is quoted
 
     def test_conflict_related_note_prefers_a_binding_over_an_earlier_structural_merge(
         self,
@@ -834,14 +846,6 @@ class TestFinalizationAndProvenance:
             engine.unify(variable, TextType(), second)
 
         assert raised.value.related[0][1] == first.span
-
-    def test_origin_sequence_is_stable_and_roles_are_typed(self) -> None:
-        engine = InferenceEngine()
-        first = engine.origin(_span(1), role=ConstraintRole.LITERAL_ELEMENT, subject="array")
-        second = engine.origin(_span(2), role=ConstraintRole.EXPECTED_RESULT, subject="id")
-
-        assert (first.sequence, second.sequence) == (0, 1)
-        assert first.role is ConstraintRole.LITERAL_ELEMENT
 
 
 def test_conflicting_constructor_fields_cite_the_fields_they_constrain() -> None:

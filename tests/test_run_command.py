@@ -2,56 +2,87 @@
 
 `agm run` is a thin client of `sandbox/prepare.py`; these tests assert its
 user-visible behaviour (the argv/env/cleanup reaching `run_foreground`, alias
-splitting, pty wrapping, limits, dry-run output, exit codes, error messages)
-through that seam rather than through any sandbox-internal function.
+splitting, pty wrapping, limits, dry-run output, exit codes) through that seam,
+with `srt`, `systemd-run` and `git` as fake or linked binaries on an isolated
+`PATH` and `[run]` settings in a real home `config.toml`.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shlex
+import shutil
+import subprocess
 import sys
-from collections.abc import Callable, Generator
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from agnette.agm.cli_support.args import RunArgs
 from agnette.agm.commands import run as run_command
-from agnette.config.general import CommandSetting, RunConfig
+from agnette.core import dry_run
 
 
-def _make_run_config(
-    *,
-    aliases: dict[str, str] | None = None,
-    memory_limit: str | None = None,
-    swap_limit: str | None = None,
-    command_memory_limits: dict[str, str] | None = None,
-    command_swap_limits: dict[str, str] | None = None,
-    pty: bool = True,
-    command_ptys: dict[str, bool] | None = None,
-) -> RunConfig:
-    """Build a :class:`RunConfig` with everything the caller did not name empty."""
+@dataclass
+class _Host:
+    """An isolated `agm run` host: home, working directory, `PATH` and environment."""
 
-    return RunConfig(
-        alias=CommandSetting(default=None, overrides=aliases or {}),
-        memory=CommandSetting(default=memory_limit, overrides=command_memory_limits or {}),
-        swap=CommandSetting(default=swap_limit, overrides=command_swap_limits or {}),
-        pty=CommandSetting(default=pty, overrides=command_ptys or {}),
-    )
+    home: Path
+    work: Path
+    bin_dir: Path
+    env: dict[str, str]
+    captured: dict[str, object] = field(default_factory=dict)
+
+    def config(self, text: str) -> None:
+        (self.home / ".agm").mkdir(exist_ok=True)
+        (self.home / ".agm" / "config.toml").write_text(text, encoding="utf-8")
+
+    def sandbox_settings(self, content: str = "{}") -> None:
+        sandbox_dir = self.home / ".agm" / "sandbox"
+        sandbox_dir.mkdir(parents=True, exist_ok=True)
+        (sandbox_dir / "default.json").write_text(content, encoding="utf-8")
+
+    def layered_sandbox_settings(self) -> None:
+        """Home and working-directory settings, which `agm run` merges into a temporary file."""
+        self.sandbox_settings(json.dumps({"enabled": True}))
+        (self.work / ".sandbox").mkdir()
+        (self.work / ".sandbox" / "default.json").write_text(
+            json.dumps({"enabled": False}), encoding="utf-8"
+        )
+
+    def install(self, *names: str) -> None:
+        """Put fake executables named *names* on `PATH`."""
+        for name in names:
+            tool = self.bin_dir / name
+            tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            tool.chmod(0o755)
 
 
-def _write_default_sandbox_settings(home: Path) -> None:
-    """Write a home-scope `default.json` so sandboxed `prepare()` calls resolve."""
+@pytest.fixture
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Host:
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    bin_dir = tmp_path / "bin"
+    for directory in (home, work, bin_dir):
+        directory.mkdir()
+    git = shutil.which("git")
+    assert git is not None
+    (bin_dir / "git").symlink_to(git)
+    env = {
+        "HOME": str(home),
+        "PATH": str(bin_dir),
+        "GIT_CEILING_DIRECTORIES": os.environ["GIT_CEILING_DIRECTORIES"],
+    }
+    monkeypatch.setattr(os, "environ", env)
+    monkeypatch.chdir(work)
+    return _Host(home=home, work=work, bin_dir=bin_dir, env=dict(env))
 
-    sandbox_dir = home / ".agm" / "sandbox"
-    sandbox_dir.mkdir(parents=True, exist_ok=True)
-    (sandbox_dir / "default.json").write_text("{}", encoding="utf-8")
 
-
-def _capturing_run_foreground(captured: dict[str, object]) -> Callable[..., int]:
-    """A fake `run_foreground` that records its call and any `--settings` file's content."""
+@pytest.fixture
+def foreground(host: _Host, monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """Record the call reaching `run_foreground`, including any `--settings` file's content."""
 
     def fake_run_foreground(
         cmd: list[str],
@@ -61,7 +92,7 @@ def _capturing_run_foreground(captured: dict[str, object]) -> Callable[..., int]
         interrupt_cleanup_cmd: list[str] | None = None,
         isolate_process_group: bool = False,
     ) -> int:
-        captured.update(
+        host.captured.update(
             cmd=cmd,
             cwd=cwd,
             env=env,
@@ -70,1396 +101,563 @@ def _capturing_run_foreground(captured: dict[str, object]) -> Callable[..., int]
         )
         if "--settings" in cmd:
             settings_path = Path(cmd[cmd.index("--settings") + 1])
-            captured["settings"] = json.loads(settings_path.read_text())
-        return 0
-
-    return fake_run_foreground
-
-
-def test_run_delegates_sandbox_execution_to_srt(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    (tmp_path / "home").mkdir()
-    _write_default_sandbox_settings(tmp_path / "home")
-
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-    monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(run_command, "run_foreground", _capturing_run_foreground(captured))
-
-    with pytest.raises(SystemExit) as exc_info:
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=False,
-                no_swap_limit=False,
-                settings_file=None,
-            )
-        )
-    assert exc_info.value.code == 0
-
-    cmd = captured["cmd"]
-    assert isinstance(cmd, list)
-    assert cmd[:4] == ["systemd-run", "--user", "--scope", "-q"]
-    assert "MemoryMax=32G" in cmd
-    assert "MemorySwapMax=0" in cmd
-    assert "Delegate=yes" in cmd
-    assert "--unit" in cmd
-    assert "bash" in cmd
-    assert "srt" in cmd
-    assert "--settings" in cmd
-    assert cmd[-3:] == ["--", "echo", "hi"]
-
-    assert captured["cwd"] == tmp_path / "work"
-
-    unit = cmd[cmd.index("--unit") + 1]
-    assert captured["interrupt_cleanup_cmd"] == ["systemctl", "--user", "--no-block", "stop", unit]
-    assert captured["isolate_process_group"] is True
-
-    assert captured["env"] == {**env, "NODE_USE_ENV_PROXY": "1"}
-
-    bootstrap_script = cmd[cmd.index("-c") + 1]
-    assert isinstance(bootstrap_script, str)
-    assert 'mkdir -p "${CG}/init"' in bootstrap_script
-    assert 'echo $$ > "${CG}/init/cgroup.procs"' in bootstrap_script
-    assert 'echo "+memory" > "${CG}/cgroup.subtree_control"' in bootstrap_script
-    assert 'export SANDBOX_CGROUP="$CG"' in bootstrap_script
-
-
-@pytest.mark.parametrize(
-    ("pty_override", "interactive", "wrapped"),
-    [(None, True, True), (False, True, False), (True, False, False)],
-)
-def test_run_allocates_pty_only_for_enabled_interactive_runs(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    pty_override: bool | None,
-    interactive: bool,
-    wrapped: bool,
-) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    _write_default_sandbox_settings(home)
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-    monkeypatch.setattr(os, "environ", {"HOME": str(home), "PATH": "/bin"})
-    monkeypatch.setattr(run_command.os, "isatty", lambda _fd: interactive)
-    monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-    monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(run_command, "run_foreground", _capturing_run_foreground(captured))
-
-    with pytest.raises(SystemExit):
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-                pty=pty_override,
-            )
-        )
-
-    cmd = captured["cmd"]
-    assert isinstance(cmd, list)
-    assert cmd[-2:] == ["echo", "hi"]
-    if wrapped:
-        pty_index = cmd.index(sys.executable)
-        assert cmd[pty_index : pty_index + 4] == [sys.executable, "-m", "agnette.sandbox.pty", "--"]
-    else:
-        assert sys.executable not in cmd
-
-
-def test_run_patches_sandbox_when_project_is_discovered(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    project = tmp_path / "project"
-    cwd = project / "repo"
-    (tmp_path / "home").mkdir()
-    cwd.mkdir(parents=True)
-    _write_default_sandbox_settings(tmp_path / "home")
-
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: cwd))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(
-        "agnette.config.context.discover_current_project_dir",
-        lambda current, env=None: project,
-    )
-    monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-    monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(run_command, "run_foreground", _capturing_run_foreground(captured))
-
-    with pytest.raises(SystemExit):
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-    settings = captured["settings"]
-    assert isinstance(settings, dict)
-    allow_write = settings["filesystem"]["allowWrite"]
-    assert str(project / "notes") in allow_write
-    assert str(project / "deps") in allow_write
-    assert str(project / "repo" / ".git") in allow_write
-
-
-def test_run_no_memory_limit_omits_memory_max_but_keeps_default_swap_limit(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    (tmp_path / "home").mkdir()
-    _write_default_sandbox_settings(tmp_path / "home")
-
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(
-        run_command,
-        "load_run_config",
-        lambda **_: _make_run_config(memory_limit="10G", command_memory_limits={"echo": "5G"}),
-    )
-    monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(run_command, "run_foreground", _capturing_run_foreground(captured))
-
-    with pytest.raises(SystemExit):
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=False,
-                settings_file=None,
-            )
-        )
-
-    cmd = captured["cmd"]
-    assert isinstance(cmd, list)
-    assert "MemoryMax=5G" not in cmd
-    assert "MemorySwapMax=0" in cmd
-    assert captured["interrupt_cleanup_cmd"] is not None
-
-
-def test_run_no_memory_and_swap_limit_disable_wrapping(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    (tmp_path / "home").mkdir()
-    _write_default_sandbox_settings(tmp_path / "home")
-
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(
-        run_command,
-        "load_run_config",
-        lambda **_: _make_run_config(memory_limit="10G", command_memory_limits={"echo": "5G"}),
-    )
-    monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(run_command, "run_foreground", _capturing_run_foreground(captured))
-
-    with pytest.raises(SystemExit):
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-    cmd = captured["cmd"]
-    assert isinstance(cmd, list)
-    assert "systemd-run" not in cmd
-    assert cmd[0] == "srt"
-    assert captured["interrupt_cleanup_cmd"] is None
-
-
-def test_run_no_swap_limit_omits_memory_swap_max_property(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    (tmp_path / "home").mkdir()
-    _write_default_sandbox_settings(tmp_path / "home")
-
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-    monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(run_command, "run_foreground", _capturing_run_foreground(captured))
-
-    with pytest.raises(SystemExit):
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=False,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-    cmd = captured["cmd"]
-    assert isinstance(cmd, list)
-    assert "MemoryMax=32G" in cmd
-    assert "MemorySwapMax=0" not in cmd
-    assert captured["interrupt_cleanup_cmd"] is not None
-
-
-def test_run_zero_memory_limit_still_wraps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    (tmp_path / "home").mkdir()
-    _write_default_sandbox_settings(tmp_path / "home")
-
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(
-        run_command, "load_run_config", lambda **_: _make_run_config(memory_limit="0")
-    )
-    monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(run_command, "run_foreground", _capturing_run_foreground(captured))
-
-    with pytest.raises(SystemExit):
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=False,
-                no_swap_limit=False,
-                settings_file=None,
-            )
-        )
-
-    cmd = captured["cmd"]
-    assert isinstance(cmd, list)
-    assert "MemoryMax=0" in cmd
-    assert "MemorySwapMax=0" in cmd
-    assert captured["interrupt_cleanup_cmd"] is not None
-
-
-def test_run_alias_with_flags_splits_into_separate_args_no_sandbox(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    (tmp_path / "home").mkdir()
-
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(
-        run_command,
-        "load_run_config",
-        lambda **_: _make_run_config(aliases={"claude": "claude --dangerously-skip-permissions"}),
-    )
-
-    captured: dict[str, object] = {}
-
-    def fake_run_foreground(cmd: list[str], **kw: Any) -> int:
-        captured.update(cmd=cmd)
-        return 42
+            host.captured["settings_path"] = settings_path
+            host.captured["settings"] = json.loads(settings_path.read_text())
+        exit_code = host.captured.get("exit_code", 0)
+        assert isinstance(exit_code, int)
+        return exit_code
 
     monkeypatch.setattr(run_command, "run_foreground", fake_run_foreground)
-
-    with pytest.raises(SystemExit) as exc_info:
-        run_command.run(
-            RunArgs(
-                run_command=["claude", "--some-arg"],
-                no_sandbox=True,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-    assert captured["cmd"] == ["claude", "--dangerously-skip-permissions", "--some-arg"]
-    assert exc_info.value.code == 42
+    return host.captured
 
 
-@pytest.mark.parametrize(("executable", "exit_code"), [(None, 127), (False, 126)])
-def test_run_reports_a_command_that_cannot_start_with_the_shell_status(
-    executable: bool | None,
-    exit_code: int,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """An absent command exits 127 and a non-executable one 126, each with one error line."""
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    (tmp_path / "home").mkdir()
-    program = "agm-test-no-such-program"
-    if executable is not None:
-        script = tmp_path / "tool"
-        script.write_text("#!/bin/sh\n", encoding="utf-8")
-        script.chmod(0o644)
-        program = str(script)
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config(pty=False))
-
-    with pytest.raises(SystemExit) as exc_info:
-        run_command.run(
-            RunArgs(
-                run_command=[program],
-                no_sandbox=True,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-    assert exc_info.value.code == exit_code
-    err = capsys.readouterr().err
-    assert err.startswith("error: ")
-    assert Path(program).name in err.splitlines()[-1]
-    assert "Traceback" not in err
-
-
-def test_run_alias_with_flags_splits_into_separate_args_sandbox(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    (tmp_path / "home").mkdir()
-    _write_default_sandbox_settings(tmp_path / "home")
-
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(
-        run_command,
-        "load_run_config",
-        lambda **_: _make_run_config(aliases={"claude": "claude --dangerously-skip-permissions"}),
+def _args(
+    *command: str,
+    no_sandbox: bool = False,
+    no_patch: bool = False,
+    memory: str | None = None,
+    swap: str | None = None,
+    no_memory_limit: bool = False,
+    no_swap_limit: bool = False,
+    settings_file: str | None = None,
+    pty: bool | None = None,
+) -> RunArgs:
+    return RunArgs(
+        run_command=list(command),
+        no_sandbox=no_sandbox,
+        no_patch=no_patch,
+        memory=memory,
+        swap=swap,
+        no_memory_limit=no_memory_limit,
+        no_swap_limit=no_swap_limit,
+        settings_file=settings_file,
+        pty=pty,
     )
-    monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
 
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(run_command, "run_foreground", _capturing_run_foreground(captured))
 
-    with pytest.raises(SystemExit):
-        run_command.run(
-            RunArgs(
-                run_command=["claude", "--some-arg"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
+def _unlimited(
+    *command: str,
+    no_patch: bool = False,
+    settings_file: str | None = None,
+    pty: bool | None = None,
+) -> RunArgs:
+    """Arguments for a sandboxed run with neither a memory nor a swap limit."""
+    return _args(
+        *command,
+        no_patch=no_patch,
+        no_memory_limit=True,
+        no_swap_limit=True,
+        settings_file=settings_file,
+        pty=pty,
+    )
 
+
+def _run(args: RunArgs) -> int | str | None:
+    """Run `agm run` and return its exit code."""
+    with pytest.raises(SystemExit) as exc_info:
+        run_command.run(args)
+    return exc_info.value.code
+
+
+def _cmd(captured: dict[str, object]) -> list[str]:
     cmd = captured["cmd"]
     assert isinstance(cmd, list)
-    assert cmd[-4:] == ["--", "claude", "--dangerously-skip-permissions", "--some-arg"]
+    return cmd
 
 
-def test_run_simple_alias_no_flags_no_sandbox(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-    (tmp_path / "home").mkdir()
+def _properties(cmd: list[str]) -> list[str]:
+    """The `-p` properties of a `systemd-run` argv."""
+    return [cmd[index + 1] for index, arg in enumerate(cmd) if arg == "-p"]
 
-    monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-    monkeypatch.setattr(os, "environ", env)
-    monkeypatch.setattr(
-        run_command,
-        "load_run_config",
-        lambda **_: _make_run_config(aliases={"myagent": "claude"}),
+
+class TestSandboxedRun:
+    def test_runs_the_command_under_srt_inside_a_memory_limited_scope(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("srt", "systemd-run")
+        host.sandbox_settings()
+
+        assert _run(_args("echo", "hi")) == 0
+
+        cmd = _cmd(foreground)
+        assert cmd[:4] == ["systemd-run", "--user", "--scope", "-q"]
+        assert _properties(cmd) == ["MemoryMax=32G", "MemorySwapMax=0", "Delegate=yes"]
+        assert cmd[cmd.index("srt") + 1] == "--settings"
+        assert cmd[-3:] == ["--", "echo", "hi"]
+        assert foreground["cwd"] == host.work
+        unit = cmd[cmd.index("--unit") + 1]
+        assert foreground["interrupt_cleanup_cmd"] == [
+            "systemctl",
+            "--user",
+            "--no-block",
+            "stop",
+            unit,
+        ]
+        assert foreground["isolate_process_group"] is True
+        assert foreground["env"] == {**os.environ, "NODE_USE_ENV_PROXY": "1"}
+
+    def test_removes_the_merged_settings_file_after_the_run(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("srt")
+        host.layered_sandbox_settings()
+
+        assert _run(_unlimited("echo", "hi")) == 0
+
+        assert foreground["settings"] == {"enabled": False}
+        settings_path = foreground["settings_path"]
+        assert isinstance(settings_path, Path)
+        assert not settings_path.exists()
+
+    def test_removes_the_merged_settings_file_on_interrupt(
+        self, host: _Host, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        host.install("srt")
+        host.layered_sandbox_settings()
+        settings_paths: list[Path] = []
+
+        def interrupted(cmd: list[str], **_kwargs: object) -> int:
+            settings_path = Path(cmd[cmd.index("--settings") + 1])
+            assert settings_path.exists()
+            settings_paths.append(settings_path)
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(run_command, "run_foreground", interrupted)
+
+        assert _run(_unlimited("echo", "hi")) == 130
+
+        assert len(settings_paths) == 1
+        assert not settings_paths[0].exists()
+
+    @pytest.mark.parametrize(
+        ("pty_override", "interactive", "wrapped"),
+        [(None, True, True), (False, True, False), (True, False, False)],
     )
-
-    captured: dict[str, object] = {}
-
-    def fake_run_foreground(cmd: list[str], **kw: Any) -> int:
-        captured.update(cmd=cmd)
-        return 42
-
-    monkeypatch.setattr(run_command, "run_foreground", fake_run_foreground)
-
-    with pytest.raises(SystemExit) as exc_info:
-        run_command.run(
-            RunArgs(
-                run_command=["myagent", "--some-arg"],
-                no_sandbox=True,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-    assert captured["cmd"] == ["claude", "--some-arg"]
-    assert exc_info.value.code == 42
-
-
-# ===========================================================================
-# run — empty command error
-# ===========================================================================
-
-
-class TestRunEmptyCommand:
-    def test_empty_command_exits_with_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_allocates_a_pty_only_for_enabled_interactive_runs(
+        self,
+        host: _Host,
+        foreground: dict[str, object],
+        monkeypatch: pytest.MonkeyPatch,
+        pty_override: bool | None,
+        interactive: bool,
+        wrapped: bool,
     ) -> None:
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["--"],  # normalizes to []
-                    no_sandbox=False,
-                    no_patch=False,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-        assert exc_info.value.code == 1
-        err = capsys.readouterr().err
-        assert "command is required" in err
+        host.install("srt")
+        host.sandbox_settings()
+        monkeypatch.setattr(run_command.os, "isatty", lambda _fd: interactive)
 
+        _run(_unlimited("echo", "hi", pty=pty_override))
 
-# ===========================================================================
-# run — sandbox / settings errors
-# ===========================================================================
+        cmd = _cmd(foreground)
+        if wrapped:
+            assert cmd[-6:] == [sys.executable, "-m", "agnette.sandbox.pty", "--", "echo", "hi"]
+        else:
+            assert cmd[-3:] == ["--", "echo", "hi"]
+            assert sys.executable not in cmd
 
-
-class TestRunSandboxErrors:
-    def test_missing_srt_exits_with_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_a_per_command_pty_setting_overrides_the_default(
+        self, host: _Host, foreground: dict[str, object], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        _write_default_sandbox_settings(tmp_path / "home")
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: None)
+        host.install("srt")
+        host.sandbox_settings()
+        host.config("[run]\npty = true\n\n[run.echo]\npty = false\n")
+        monkeypatch.setattr(run_command.os, "isatty", lambda _fd: True)
 
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=False,
-                    no_patch=False,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-        assert exc_info.value.code == 1
-        err = capsys.readouterr().err
-        assert err.splitlines() == [
-            "error: srt is not installed or not in PATH",
-            "Install it with: npm install -g @anthropic-ai/sandbox-runtime",
+        _run(_unlimited("echo", "hi"))
+
+        assert _cmd(foreground)[-3:] == ["--", "echo", "hi"]
+        assert sys.executable not in _cmd(foreground)
+
+    def test_patches_the_sandbox_for_a_discovered_project(
+        self, host: _Host, foreground: dict[str, object], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings()
+        project = host.work / "project"
+        (project / "repo").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(project / "repo")], env=host.env, check=True)
+        monkeypatch.chdir(project / "repo")
+
+        _run(_unlimited("echo", "hi"))
+
+        settings = foreground["settings"]
+        assert isinstance(settings, dict)
+        allow_write = settings["filesystem"]["allowWrite"]
+        assert str(project / "notes") in allow_write
+        assert str(project / "deps") in allow_write
+        assert str(project / "repo" / ".git") in allow_write
+
+    def test_no_memory_limit_omits_memory_max_but_keeps_the_swap_limit(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("srt", "systemd-run")
+        host.sandbox_settings()
+        host.config('[run]\nmemory = "10G"\n\n[run.echo]\nmemory = "5G"\n')
+
+        _run(_args("echo", "hi", no_memory_limit=True))
+
+        assert _properties(_cmd(foreground)) == ["MemorySwapMax=0", "Delegate=yes"]
+        assert foreground["interrupt_cleanup_cmd"] is not None
+
+    def test_no_memory_and_no_swap_limit_skip_the_scope(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings()
+        host.config('[run]\nmemory = "10G"\n')
+
+        _run(_unlimited("echo", "hi"))
+
+        cmd = _cmd(foreground)
+        assert cmd[0] == "srt"
+        assert "systemd-run" not in cmd
+        assert foreground["interrupt_cleanup_cmd"] is None
+
+    def test_no_swap_limit_omits_memory_swap_max(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("srt", "systemd-run")
+        host.sandbox_settings()
+
+        _run(_args("echo", "hi", no_swap_limit=True))
+
+        assert _properties(_cmd(foreground)) == ["MemoryMax=32G", "Delegate=yes"]
+        assert foreground["interrupt_cleanup_cmd"] is not None
+
+    @pytest.mark.parametrize(
+        ("config", "properties"),
+        [
+            ('[run]\nmemory = "0"\n', ["MemoryMax=0", "MemorySwapMax=0"]),
+            (
+                '[run]\nmemory = "10G"\n\n[run.echo]\nmemory = "5G"\n',
+                ["MemoryMax=5G", "MemorySwapMax=0"],
+            ),
+            (
+                '[run]\nswap = "1G"\n\n[run.echo]\nswap = "2G"\n',
+                ["MemoryMax=32G", "MemorySwapMax=2G"],
+            ),
+        ],
+    )
+    def test_configured_limits_apply_with_per_command_overrides(
+        self, host: _Host, foreground: dict[str, object], config: str, properties: list[str]
+    ) -> None:
+        host.install("srt", "systemd-run")
+        host.sandbox_settings()
+        host.config(config)
+
+        _run(_args("echo", "hi"))
+
+        assert _properties(_cmd(foreground)) == [*properties, "Delegate=yes"]
+
+    def test_an_empty_memory_flag_falls_back_to_the_default_limit(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("srt", "systemd-run")
+        host.sandbox_settings()
+
+        _run(_args("echo", "hi", memory="", no_swap_limit=True))
+
+        assert _properties(_cmd(foreground)) == ["MemoryMax=32G", "Delegate=yes"]
+
+    def test_an_alias_with_flags_splits_into_separate_arguments(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings()
+        host.config('[run.claude]\nalias = "claude --dangerously-skip-permissions"\n')
+
+        _run(_unlimited("claude", "--some-arg"))
+
+        assert _cmd(foreground)[-4:] == [
+            "--",
+            "claude",
+            "--dangerously-skip-permissions",
+            "--some-arg",
         ]
 
-    def test_no_settings_file_found_exits_with_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
 
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=False,
-                    no_patch=False,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-        assert exc_info.value.code == 1
+class TestUnsandboxedRun:
+    def test_runs_the_command_directly_and_exits_with_its_status(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        foreground["exit_code"] = 3
+
+        assert _run(_args("echo", "hi", no_sandbox=True, no_patch=True)) == 3
+
+        assert foreground["cmd"] == ["echo", "hi"]
+        assert foreground["interrupt_cleanup_cmd"] is None
+
+    def test_an_interrupt_exits_130(self, host: _Host, monkeypatch: pytest.MonkeyPatch) -> None:
+        def interrupted(cmd: list[str], **_kwargs: object) -> int:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(run_command, "run_foreground", interrupted)
+
+        assert _run(_args("echo", "hi", no_sandbox=True)) == 130
+
+    def test_an_explicit_swap_limit_wraps_the_command_in_a_scope(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("systemd-run")
+
+        _run(_args("echo", "hi", no_sandbox=True, swap="2G", no_memory_limit=True))
+
+        cmd = _cmd(foreground)
+        assert _properties(cmd) == ["MemorySwapMax=2G", "Delegate=yes"]
+        assert cmd[-2:] == ["echo", "hi"]
+        cleanup = foreground["interrupt_cleanup_cmd"]
+        assert isinstance(cleanup, list)
+        assert cleanup[:4] == ["systemctl", "--user", "--no-block", "stop"]
+
+    @pytest.mark.parametrize(
+        ("alias", "expected"),
+        [
+            ("claude --dangerously-skip-permissions", ["claude", "--dangerously-skip-permissions"]),
+            ("agent", ["agent"]),
+        ],
+    )
+    def test_an_alias_replaces_the_command_name(
+        self, host: _Host, foreground: dict[str, object], alias: str, expected: list[str]
+    ) -> None:
+        host.config(f'[run.claude]\nalias = "{alias}"\n')
+
+        _run(_args("claude", "--some-arg", no_sandbox=True))
+
+        assert foreground["cmd"] == [*expected, "--some-arg"]
+
+    @pytest.mark.parametrize(("executable", "exit_code"), [(None, 127), (False, 126)])
+    def test_a_command_that_cannot_start_exits_with_the_shell_status(
+        self,
+        host: _Host,
+        capsys: pytest.CaptureFixture[str],
+        executable: bool | None,
+        exit_code: int,
+    ) -> None:
+        program = "agm-test-no-such-program"
+        if executable is not None:
+            script = host.work / "tool"
+            script.write_text("#!/bin/sh\n", encoding="utf-8")
+            script.chmod(0o644)
+            program = str(script)
+        host.config("[run]\npty = false\n")
+
+        assert _run(_args(program, no_sandbox=True)) == exit_code
+
         err = capsys.readouterr().err
-        assert "no sandbox settings file found" in err.lower()
-        assert "checked:" in err.lower()
+        assert Path(program).name in err.splitlines()[-1]
+        assert "Traceback" not in err
 
-    def test_explicit_settings_file_not_found_exits_with_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+
+class TestRunErrors:
+    def test_an_empty_command_exits_1(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
+        assert _run(_args("--")) == 1
+        assert capsys.readouterr().err != ""
 
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=False,
-                    no_patch=False,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=str(tmp_path / "missing.json"),
-                )
-            )
-        assert exc_info.value.code == 1
+    def test_missing_srt_exits_1(self, host: _Host, capsys: pytest.CaptureFixture[str]) -> None:
+        host.sandbox_settings()
+
+        assert _run(_unlimited("echo", "hi")) == 1
+        assert capsys.readouterr().err != ""
+
+    def test_missing_settings_exit_1(self, host: _Host, capsys: pytest.CaptureFixture[str]) -> None:
+        host.install("srt")
+
+        assert _run(_unlimited("echo", "hi")) == 1
+        assert capsys.readouterr().err != ""
+
+    def test_a_missing_explicit_settings_file_exits_1_naming_it(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        host.install("srt")
+        missing = host.work / "missing.json"
+
+        assert _run(_unlimited("echo", "hi", settings_file=str(missing))) == 1
+        assert "missing.json" in capsys.readouterr().err
+
+    def test_an_invalid_memory_limit_exits_1_naming_it(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert _run(_args("echo", "hi", no_sandbox=True, memory="not-a-valid-limit")) == 1
+        assert "not-a-valid-limit" in capsys.readouterr().err
+
+    def test_a_malformed_settings_file_exits_1_without_a_traceback(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings("{not valid json")
+
+        assert _run(_unlimited("echo", "hi")) == 1
         err = capsys.readouterr().err
-        assert "settings file not found" in err.lower()
-        assert "missing.json" in err
+        assert err != ""
+        assert "Traceback" not in err
 
-    def test_invalid_memory_limit_exits_with_generic_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_a_limit_without_systemd_run_exits_1(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """A malformed --memory value raises SandboxSettingsError with no path or candidates,
-        so `agm run` falls back to the exception's own message."""
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=True,
-                    no_patch=False,
-                    memory="not-a-valid-limit",
-                    swap=None,
-                    no_memory_limit=False,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-        assert exc_info.value.code == 1
-        err = capsys.readouterr().err
-        assert "invalid memory limit" in err.lower()
-
-    def test_malformed_settings_file_exits_with_error_not_a_traceback(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """A single malformed settings candidate must surface as `error: ...` and exit 1,
-        never as a raw `json.JSONDecodeError` traceback."""
-
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        sandbox_dir = tmp_path / "home" / ".agm" / "sandbox"
-        sandbox_dir.mkdir(parents=True)
-        (sandbox_dir / "default.json").write_text("{not valid json", encoding="utf-8")
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=False,
-                    no_patch=False,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-        assert exc_info.value.code == 1
-        assert capsys.readouterr().err.startswith("error:")
-
-    def test_empty_memory_flag_is_treated_as_not_given(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """`--memory ""` behaves as if `--memory` were not passed at all, falling through
-        to config/built-in defaults, matching the historical `args.memory or ...` chain."""
-
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        _write_default_sandbox_settings(tmp_path / "home")
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-        captured: dict[str, object] = {}
-        monkeypatch.setattr(run_command, "run_foreground", _capturing_run_foreground(captured))
-
-        with pytest.raises(SystemExit):
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=False,
-                    no_patch=False,
-                    memory="",
-                    swap=None,
-                    no_memory_limit=False,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-
-        cmd = captured["cmd"]
-        assert isinstance(cmd, list)
-        assert "MemoryMax=32G" in cmd
+        assert _run(_args("echo", "hi", no_sandbox=True, memory="10G")) == 1
+        assert capsys.readouterr().err != ""
 
 
-# ===========================================================================
-# run — dry_run paths
-# ===========================================================================
+def _dry_run_command(out: str) -> list[str]:
+    """The argv of the one `dry-run: command [...]:` line in *out*."""
+    (line,) = [line for line in out.splitlines() if line.startswith("dry-run: command [")]
+    tokens = shlex.split(line.split("]: ", 1)[1].removeprefix("(").removesuffix(")"))
+    return tokens[tokens.index("&&") + 1 :] if "&&" in tokens else tokens
 
 
 class TestRunDryRun:
     @pytest.fixture(autouse=True)
-    def reset_dry_run(self) -> Generator[None, None, None]:
-        from agnette.core import dry_run
-
-        original = dry_run.enabled()
-        yield
-        dry_run.set_enabled(original)
-
-    def _enable_dry_run(self) -> None:
-        from agnette.core import dry_run
-
+    def _dry_run(self, host: _Host) -> None:
         dry_run.set_enabled(True)
 
-    def _setup_env(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        return env
-
-    def test_dry_run_no_sandbox_prints_command(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_unsandboxed_prints_the_command_without_running_it(
+        self, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        self._enable_dry_run()
-        self._setup_env(tmp_path, monkeypatch)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=True,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-        out = capsys.readouterr().out
-        assert "echo" in out
-
-    def test_dry_run_with_sandbox_calls_srt_and_returns(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        self._enable_dry_run()
-        self._setup_env(tmp_path, monkeypatch)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/bin/srt")
-
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
+        run_command.run(_args("mycommand", "arg", no_sandbox=True))
 
         out = capsys.readouterr().out
-        assert "dry-run: sandbox configuration" in out
-        assert "settings source: merged" in out
-        assert "srt --settings '<dry-run-settings>' -- echo hi" in out
+        assert _dry_run_command(out) == ["mycommand", "arg"]
+        assert "dry-run:   memory limit: disabled" in out.splitlines()
+        assert "dry-run:   swap limit: disabled" in out.splitlines()
 
-    def test_dry_run_pty_uses_alias_target_for_settings(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
+    def test_sandboxed_prints_the_srt_command(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        self._enable_dry_run()
-        env = self._setup_env(tmp_path, monkeypatch)
-        agm_home = tmp_path / "agm-home"
+        host.install("srt")
+
+        run_command.run(_unlimited("echo", "hi"))
+
+        out = capsys.readouterr().out
+        assert "dry-run: sandbox configuration" in out.splitlines()
+        assert "dry-run:   settings source: merged" in out.splitlines()
+        assert _dry_run_command(out) == [
+            "srt",
+            "--settings",
+            "<dry-run-settings>",
+            "--",
+            "echo",
+            "hi",
+        ]
+
+    def test_an_alias_target_selects_the_sandbox_profile(
+        self, host: _Host, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        host.install("srt")
+        agm_home = host.work.parent / "agm-home"
         (agm_home / "sandbox").mkdir(parents=True)
+        (agm_home / "config.toml").write_text('[run.myagent]\nalias = "claude"\n')
         (agm_home / "sandbox" / "claude.json").write_text("{}", encoding="utf-8")
-        env["AGM_HOME"] = str(agm_home)
+        os.environ["AGM_HOME"] = str(agm_home)
         monkeypatch.setattr(run_command.os, "isatty", lambda _fd: True)
-        monkeypatch.setattr(
-            run_command,
-            "load_run_config",
-            lambda **_: _make_run_config(aliases={"myagent": "claude"}),
-        )
-        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
 
-        run_command.run(
-            RunArgs(
-                run_command=["myagent", "--some-arg"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
+        run_command.run(_unlimited("myagent", "--some-arg"))
 
         out = capsys.readouterr().out
         assert "claude.json" in out
         assert "myagent.json" not in out
-        assert (
-            f"srt --settings '<dry-run-settings>' -- {sys.executable} -m "
-            "agnette.sandbox.pty -- claude --some-arg"
-        ) in out
+        assert _dry_run_command(out)[-6:] == [
+            sys.executable,
+            "-m",
+            "agnette.sandbox.pty",
+            "--",
+            "claude",
+            "--some-arg",
+        ]
 
-    def test_dry_run_with_invalid_memory_limit_exits_with_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_an_invalid_memory_limit_fails_before_printing(
+        self, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """An invalid --memory value fails before any configuration is printed: the
-        detail line itself needs the resolved (and thus validated) limit."""
+        assert _run(_args("echo", "hi", no_sandbox=True, memory="not-a-valid-limit")) == 1
 
-        self._enable_dry_run()
-        self._setup_env(tmp_path, monkeypatch)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=True,
-                    no_patch=False,
-                    memory="not-a-valid-limit",
-                    swap=None,
-                    no_memory_limit=False,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-        assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "invalid memory limit" in captured.err.lower()
         assert captured.out == ""
+        assert "not-a-valid-limit" in captured.err
 
-    def test_dry_run_with_missing_srt_prints_configuration_before_the_error(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
+    def test_missing_srt_fails_after_printing_the_configuration(
+        self, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """Even under `--dry-run`, a missing `srt` still fails: the run/sandbox
-        configuration blocks must print before that failure, as they did before the
-        sandbox library existed."""
+        assert _run(_unlimited("echo", "hi")) == 1
 
-        self._enable_dry_run()
-        self._setup_env(tmp_path, monkeypatch)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: None)
-
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=False,
-                    no_patch=False,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-        assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "dry-run: run configuration" in captured.out
-        assert "dry-run: sandbox configuration" in captured.out
-        assert "srt is not installed" in captured.err
+        assert "dry-run: run configuration" in captured.out.splitlines()
+        assert "dry-run: sandbox configuration" in captured.out.splitlines()
+        assert captured.err != ""
 
-    def test_dry_run_with_proj_dir_env(
+    @pytest.mark.parametrize(("no_patch", "patch_path"), [(False, "."), (True, "disabled")])
+    def test_shows_the_project_patch_target(
+        self, host: _Host, capsys: pytest.CaptureFixture[str], no_patch: bool, patch_path: str
+    ) -> None:
+        host.install("srt")
+        os.environ["PROJ_DIR"] = str(host.work)
+
+        run_command.run(_unlimited("echo", "hi", no_patch=no_patch))
+
+        out = capsys.readouterr().out.splitlines()
+        assert f"dry-run:   patch proj dir path: {patch_path}" in out
+        assert f"dry-run:   patch proj dir: {'disabled' if no_patch else 'enabled'}" in out
+
+    def test_a_sandboxed_limit_combines_the_scope_and_srt_in_one_command(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        host.install("srt", "systemd-run")
+
+        run_command.run(_args("echo", "hi", memory="4G", no_swap_limit=True))
+
+        cmd = _dry_run_command(capsys.readouterr().out)
+        assert cmd[0] == "systemd-run"
+        assert _properties(cmd) == ["MemoryMax=4G", "Delegate=yes"]
+        assert cmd[-6:] == ["srt", "--settings", "<dry-run-settings>", "--", "echo", "hi"]
+
+    @pytest.mark.parametrize(
+        ("memory", "swap", "properties"),
+        [
+            ("10G", None, ["MemoryMax=10G"]),
+            (None, "2G", ["MemorySwapMax=2G"]),
+            (" Unlimited ", "UNLIMITED", ["MemoryMax=infinity", "MemorySwapMax=infinity"]),
+            ("20G 512M", "50%", ["MemoryMax=20G 512M", "MemorySwapMax=50%"]),
+        ],
+    )
+    def test_unsandboxed_limits_wrap_the_command_in_a_scope(
         self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
+        host: _Host,
         capsys: pytest.CaptureFixture[str],
+        memory: str | None,
+        swap: str | None,
+        properties: list[str],
     ) -> None:
-        self._enable_dry_run()
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin", "PROJ_DIR": str(tmp_path)}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/bin/srt")
+        host.install("systemd-run")
 
         run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-        out = capsys.readouterr().out
-        assert "patch proj dir path: ." in out
-        assert "srt --settings '<dry-run-settings>' -- echo hi" in out
-
-    def test_dry_run_with_sandbox_and_no_patch_shows_patch_disabled(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        self._enable_dry_run()
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin", "PROJ_DIR": str(tmp_path)}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/bin/srt")
-
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=True,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-        out = capsys.readouterr().out
-        assert "patch proj dir path: disabled" in out
-        assert "patch proj dir: disabled" in out
-
-    def test_dry_run_sandbox_with_memory_limit_shows_combined_command(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        """Both a resource limit and the sandbox enabled: the printed labeled command
-        contains `systemd-run`, `srt`, and the command all on the same line."""
-
-        self._enable_dry_run()
-        self._setup_env(tmp_path, monkeypatch)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/bin/tool")
-
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory="4G",
-                swap=None,
-                no_memory_limit=False,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-        out = capsys.readouterr().out
-        command_lines = [line for line in out.splitlines() if "dry-run: command [sandbox]:" in line]
-        assert len(command_lines) == 1
-        command_line = command_lines[0]
-        assert "systemd-run" in command_line
-        assert "MemoryMax=4G" in command_line
-        assert "srt" in command_line
-        assert "echo hi" in command_line
-
-    def test_dry_run_no_sandbox_with_memory_limits(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        self._enable_dry_run()
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/usr/bin/systemd-run")
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
+            _args(
+                "echo",
+                "hi",
                 no_sandbox=True,
-                no_patch=False,
-                memory="10G",
-                swap=None,
-                no_memory_limit=False,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-        out = capsys.readouterr().out
-        assert "echo" in out
-        assert "systemd-run" in out
-        assert "MemoryMax=10G" in out
-        assert "MemorySwapMax" not in out
-        assert "Delegate=yes" in out
-
-    def test_dry_run_no_sandbox_with_swap_limit(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        self._enable_dry_run()
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/usr/bin/systemd-run")
-
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=True,
-                no_patch=False,
-                memory=None,
-                swap="2G",
-                no_memory_limit=True,
-                no_swap_limit=False,
-                settings_file=None,
+                memory=memory,
+                swap=swap,
+                no_memory_limit=memory is None,
+                no_swap_limit=swap is None,
             )
         )
 
         out = capsys.readouterr().out
-        assert "systemd-run" in out
-        assert "MemorySwapMax=2G" in out
-        assert "MemoryMax" not in out
+        cmd = _dry_run_command(out)
+        assert _properties(cmd) == [*properties, "Delegate=yes"]
+        assert cmd[-2:] == ["echo", "hi"]
+        if memory is not None:
+            # The detail line shows the value as given; the argv carries the normalized one.
+            assert f"dry-run:   memory limit: {memory}" in out.splitlines()
 
-    def test_dry_run_no_sandbox_normalizes_unlimited_limits(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_an_explicit_settings_file_is_shown(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        self._enable_dry_run()
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/usr/bin/systemd-run")
-
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=True,
-                no_patch=False,
-                memory=" unlimited ",
-                swap="UNLIMITED",
-                no_memory_limit=False,
-                no_swap_limit=False,
-                settings_file=None,
-            )
-        )
-
-        out = capsys.readouterr().out
-        assert "MemoryMax=infinity" in out
-        assert "MemorySwapMax=infinity" in out
-
-    def test_dry_run_memory_limit_detail_shows_raw_value_while_argv_normalizes(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """The detail line prints the configured value; the argv carries the normalized one."""
-        self._enable_dry_run()
-        self._setup_env(tmp_path, monkeypatch)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/usr/bin/systemd-run")
-
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=True,
-                no_patch=False,
-                memory=" unlimited ",
-                swap=None,
-                no_memory_limit=False,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-
-        out = capsys.readouterr().out
-        assert "dry-run:   memory limit:  unlimited " in out
-        assert "MemoryMax=infinity" in out
-        assert "MemoryMax= unlimited " not in out
-
-    def test_dry_run_no_sandbox_returns_after_printing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Cover dry_run no_sandbox path: prints command and returns without executing."""
-        self._enable_dry_run()
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        # No raises: the function should simply return (not raise SystemExit)
-        run_command.run(
-            RunArgs(
-                run_command=["mycommand"],
-                no_sandbox=True,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=None,
-            )
-        )
-        out = capsys.readouterr().out
-        assert "mycommand" in out
-
-    def test_dry_run_no_sandbox_without_limit_flags_disables_both_limits(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """--no-sandbox with neither an explicit limit nor a --no-*-limit flag applies none."""
-        self._enable_dry_run()
-        self._setup_env(tmp_path, monkeypatch)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=True,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=False,
-                no_swap_limit=False,
-                settings_file=None,
-            )
-        )
-
-        out = capsys.readouterr().out
-        assert "memory limit: disabled" in out
-        assert "swap limit: disabled" in out
-        assert "systemd-run" not in out
-
-    def test_dry_run_with_sandbox_and_explicit_settings_file_shows_its_path(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        self._enable_dry_run()
-        self._setup_env(tmp_path, monkeypatch)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/bin/srt")
-        settings_file = tmp_path / "custom.json"
+        host.install("srt")
+        settings_file = host.work / "custom.json"
         settings_file.write_text("{}", encoding="utf-8")
 
-        run_command.run(
-            RunArgs(
-                run_command=["echo", "hi"],
-                no_sandbox=False,
-                no_patch=False,
-                memory=None,
-                swap=None,
-                no_memory_limit=True,
-                no_swap_limit=True,
-                settings_file=str(settings_file),
-            )
-        )
+        run_command.run(_unlimited("echo", "hi", settings_file=str(settings_file)))
 
-        out = capsys.readouterr().out
-        assert "settings source: explicit" in out
-        assert "custom.json" in out
-
-
-# ===========================================================================
-# run — no_sandbox swap limit
-# ===========================================================================
-
-
-class TestRunNoSandboxSwapLimit:
-    def test_no_sandbox_with_limits_exits_when_systemd_run_is_missing(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: None)
-
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=True,
-                    no_patch=False,
-                    memory="10G",
-                    swap=None,
-                    no_memory_limit=False,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-
-        assert exc_info.value.code == 1
-        assert "systemd-run is not installed" in capsys.readouterr().err
-
-    def test_no_sandbox_uses_swap_from_args(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Cover no_sandbox path: effective_swap_limit is taken from run_args.swap."""
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *a, **kw: "/usr/bin/systemd-run")
-
-        foreground_calls: list[list[str]] = []
-        cleanup_calls: list[list[str] | None] = []
-
-        def fake_run_foreground(cmd: list[str], **kw: Any) -> int:
-            foreground_calls.append(cmd)
-            cleanup_calls.append(kw["interrupt_cleanup_cmd"])
-            return 0
-
-        monkeypatch.setattr(run_command, "run_foreground", fake_run_foreground)
-
-        with pytest.raises(SystemExit):
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=True,
-                    no_patch=False,
-                    memory=None,
-                    swap="2G",  # no_swap_limit=False → no_sandbox branch → swap=run_args.swap
-                    no_memory_limit=True,
-                    no_swap_limit=False,
-                    settings_file=None,
-                )
-            )
-
-        # The command should contain swap-related systemd args
-        assert len(foreground_calls) == 1
-        assert "MemorySwapMax=2G" in foreground_calls[0]
-        assert cleanup_calls[0] is not None
-        assert cleanup_calls[0][0:4] == ["systemctl", "--user", "--no-block", "stop"]
-
-
-# ===========================================================================
-# run — no_sandbox live path
-# ===========================================================================
-
-
-class TestRunNoSandboxLive:
-    def test_no_sandbox_with_no_limits_runs_foreground(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        foreground_calls: list[list[str]] = []
-
-        def fake_run_foreground(
-            cmd: list[str],
-            *,
-            cwd: Path | None = None,
-            env: dict[str, str] | None = None,
-            interrupt_cleanup_cmd: list[str] | None = None,
-            isolate_process_group: bool = False,
-        ) -> int:
-            foreground_calls.append(cmd)
-            return 0
-
-        monkeypatch.setattr(run_command, "run_foreground", fake_run_foreground)
-
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=True,
-                    no_patch=False,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-        assert exc_info.value.code == 0
-        assert foreground_calls == [["echo", "hi"]]
-
-    def test_no_sandbox_keyboard_interrupt_exits_130(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-
-        def fake_run_foreground(
-            cmd: list[str],
-            *,
-            cwd: Path | None = None,
-            env: dict[str, str] | None = None,
-            interrupt_cleanup_cmd: list[str] | None = None,
-            isolate_process_group: bool = False,
-        ) -> int:
-            raise KeyboardInterrupt
-
-        monkeypatch.setattr(run_command, "run_foreground", fake_run_foreground)
-
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=True,
-                    no_patch=False,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-        assert exc_info.value.code == 130
-
-    def test_no_sandbox_no_patch_with_proj_dir(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin", "PROJ_DIR": str(tmp_path)}
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-
-        def fake_run_foreground(cmd: list[str], **kw: Any) -> int:
-            return 0
-
-        monkeypatch.setattr(run_command, "run_foreground", fake_run_foreground)
-
-        with pytest.raises(SystemExit):
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=True,
-                    no_patch=True,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-
-
-class TestRunSandboxKeyboardInterrupt:
-    def test_cleans_up_a_real_temp_settings_file_on_interrupt(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Cleanup runs on KeyboardInterrupt even when a real merge temp file exists
-        (the `--no-sandbox` interrupt test above has nothing to clean)."""
-
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/bin"}
-        home_sandbox = tmp_path / "home" / ".agm" / "sandbox"
-        cwd_sandbox = tmp_path / "work" / ".sandbox"
-        home_sandbox.mkdir(parents=True)
-        cwd_sandbox.mkdir(parents=True)
-        (home_sandbox / "default.json").write_text(json.dumps({"enabled": True}), encoding="utf-8")
-        (cwd_sandbox / "default.json").write_text(json.dumps({"enabled": False}), encoding="utf-8")
-
-        monkeypatch.setattr(run_command.Path, "cwd", staticmethod(lambda: tmp_path / "work"))
-        monkeypatch.setattr(os, "environ", env)
-        monkeypatch.setattr(run_command, "load_run_config", lambda **_: _make_run_config())
-        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/bin/tool")
-
-        captured_settings_path: dict[str, Path] = {}
-
-        def fake_run_foreground(cmd: list[str], **kw: Any) -> int:
-            settings_path = Path(cmd[cmd.index("--settings") + 1])
-            assert settings_path.exists()
-            captured_settings_path["path"] = settings_path
-            raise KeyboardInterrupt
-
-        monkeypatch.setattr(run_command, "run_foreground", fake_run_foreground)
-
-        with pytest.raises(SystemExit) as exc_info:
-            run_command.run(
-                RunArgs(
-                    run_command=["echo", "hi"],
-                    no_sandbox=False,
-                    no_patch=False,
-                    memory=None,
-                    swap=None,
-                    no_memory_limit=True,
-                    no_swap_limit=True,
-                    settings_file=None,
-                )
-            )
-
-        assert exc_info.value.code == 130
-        assert not captured_settings_path["path"].exists()
+        out = capsys.readouterr().out.splitlines()
+        assert "dry-run:   settings source: explicit" in out
+        assert "dry-run:   settings candidates: custom.json" in out

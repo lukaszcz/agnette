@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import stat
-import time
 from collections.abc import Callable, Generator
 from pathlib import Path
 
@@ -222,54 +221,19 @@ def test_backup_file_keeps_an_identical_existing_backup(tmp_path: Path) -> None:
     assert not (tmp_path / "config.toml.bak.bak").exists()
 
 
-_COPY_CASES: list[tuple[Callable[[Path, Path], None], str, str, str]] = [
-    (fs.copy_tree, "source", "destination", "copy-tree"),
-]
-
-
-@pytest.mark.parametrize(("copy", "source_name", "destination_name", "operation"), _COPY_CASES)
-def test_copy_primitives_log_and_do_not_write_when_dry_run_is_enabled(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    copy: Callable[[Path, Path], None],
-    source_name: str,
-    destination_name: str,
-    operation: str,
+def test_copy_tree_logs_and_does_not_write_when_dry_run_is_enabled(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source = tmp_path / source_name
-    if source.suffix:
-        source.write_text("contents", encoding="utf-8")
-    else:
-        source.mkdir()
-        (source / "file.txt").write_text("contents", encoding="utf-8")
-    destination = tmp_path / destination_name
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "file.txt").write_text("contents", encoding="utf-8")
+    destination = tmp_path / "destination"
     dry_run.set_enabled(True)
 
-    copy(source, destination)
+    fs.copy_tree(source, destination)
 
     assert not destination.exists()
-    assert capsys.readouterr().out == f"dry-run: agm {operation} {source} {destination}\n"
-
-
-def test_timestamp_is_settled_for_an_mtime_well_before_the_observed_instant() -> None:
-    observed = time.time_ns()
-    stamp = (observed - 3_600_000_000_000, 0, 0)
-
-    assert fs.is_settled(stamp[0], observed)
-
-
-def test_timestamp_is_settled_false_for_an_mtime_at_the_observed_instant() -> None:
-    observed = time.time_ns()
-    stamp = (observed, 0, 0)
-
-    assert not fs.is_settled(stamp[0], observed)
-
-
-def test_timestamp_is_settled_false_for_an_mtime_after_the_observed_instant() -> None:
-    observed = time.time_ns()
-    stamp = (observed + 3_600_000_000_000, 0, 0)
-
-    assert not fs.is_settled(stamp[0], observed)
+    assert capsys.readouterr().out == f"dry-run: agm copy-tree {source} {destination}\n"
 
 
 @pytest.mark.parametrize(
@@ -378,9 +342,17 @@ def test_write_all_handles_partial_writes(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_write_all_stops_if_write_makes_no_progress(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(os, "writev", lambda _fd, _data: 0)
+    calls: list[bytes] = []
+
+    def stalled(_fd: int, chunks: list[memoryview]) -> int:
+        calls.append(b"".join(chunks))
+        return 0
+
+    monkeypatch.setattr(os, "writev", stalled)
 
     fs.write_all(1, b"hello")
+
+    assert calls == [b"hello"]
 
 
 def test_write_all_resumes_across_chunk_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -421,3 +393,224 @@ def test_os_error_text_spells_out_undecodable_path_bytes() -> None:
 
     assert rendered.encode("utf-8")
     assert "\\udcff" in rendered
+
+
+def test_is_empty_dir(tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert fs.is_empty_dir(empty) is True
+    assert fs.is_empty_dir(tmp_path) is False
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(lambda path: path.write_bytes(b"\xff\xfe binary \x00"), id="not-utf8"),
+        pytest.param(lambda path: None, id="missing"),
+        pytest.param(lambda path: path.mkdir(), id="directory"),
+    ],
+)
+def test_an_unreadable_argument_file_is_reported_by_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], make: Callable[[Path], object]
+) -> None:
+    path = tmp_path / "prog.agl"
+    make(path)
+
+    assert fs.read_text_arg_or_none(path) is None
+    first = capsys.readouterr().err
+    with pytest.raises(SystemExit) as raised:
+        fs.read_text_arg(path)
+
+    assert raised.value.code == 1
+    assert capsys.readouterr().err == first
+    assert first.count("\n") == 1
+    assert str(path) in first
+
+
+def test_read_text_arg_returns_the_text(tmp_path: Path) -> None:
+    path = tmp_path / "prog.agl"
+    path.write_text("let x = 1\n", encoding="utf-8")
+    assert fs.read_text_arg(path) == "let x = 1\n"
+
+
+def test_an_os_error_without_a_reason_is_reported_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An OSError with strerror=None must not print 'None' as the reason."""
+    path = tmp_path / "prog.agl"
+
+    def fail(self: Path, encoding: str = "utf-8", **_: object) -> str:
+        error = OSError("unknown error")
+        error.strerror = None
+        raise error
+
+    monkeypatch.setattr(Path, "read_text", fail)
+
+    with pytest.raises(SystemExit) as raised:
+        fs.read_text_arg(path)
+    assert raised.value.code == 1
+    assert "None" not in capsys.readouterr().err
+
+
+class TestFsWriteNormal:
+    def test_mkdir_creates_directory(self, tmp_path: Path) -> None:
+        d = tmp_path / "new_dir"
+        fs.mkdir(d)
+        assert d.is_dir()
+
+    def test_mkdir_creates_missing_parents(self, tmp_path: Path) -> None:
+        d = tmp_path / "a" / "b" / "c"
+        fs.mkdir(d)
+        assert d.is_dir()
+
+    def test_mkdir_tolerates_an_existing_directory(self, tmp_path: Path) -> None:
+        existing = tmp_path / "existing.txt"
+        existing.write_text("keep", encoding="utf-8")
+        fs.mkdir(tmp_path)
+        assert existing.read_text(encoding="utf-8") == "keep"
+
+    def test_write_text_creates_file(self, tmp_path: Path) -> None:
+        f = tmp_path / "out.txt"
+        fs.write_text(f, "content")
+        assert f.read_text(encoding="utf-8") == "content"
+
+    def test_write_text_overwrites(self, tmp_path: Path) -> None:
+        f = tmp_path / "out.txt"
+        f.write_text("old", encoding="utf-8")
+        fs.write_text(f, "new")
+        assert f.read_text(encoding="utf-8") == "new"
+
+    def test_chmod_changes_mode(self, tmp_path: Path) -> None:
+        f = tmp_path / "script.sh"
+        f.write_text("#!/bin/sh\n", encoding="utf-8")
+        fs.chmod(f, 0o755)
+        mode = f.stat().st_mode & 0o777
+        assert mode == 0o755
+
+    def test_append_text_appends_content(self, tmp_path: Path) -> None:
+        f = tmp_path / "log.txt"
+        f.write_text("line1\n", encoding="utf-8")
+        fs.append_text(f, "line2\n")
+        assert f.read_text(encoding="utf-8") == "line1\nline2\n"
+
+    def test_append_text_creates_file_if_missing(self, tmp_path: Path) -> None:
+        f = tmp_path / "new.txt"
+        fs.append_text(f, "hello")
+        assert f.read_text(encoding="utf-8") == "hello"
+
+    def test_rmtree_removes_directory_tree(self, tmp_path: Path) -> None:
+        d = tmp_path / "tree"
+        (d / "sub").mkdir(parents=True)
+        (d / "sub" / "file.txt").write_text("x", encoding="utf-8")
+        fs.rmtree(d)
+        assert not d.exists()
+
+    def test_rmdir_removes_empty_directory(self, tmp_path: Path) -> None:
+        d = tmp_path / "empty"
+        d.mkdir()
+        fs.rmdir(d)
+        assert not d.exists()
+
+    def test_unlink_removes_file(self, tmp_path: Path) -> None:
+        f = tmp_path / "del.txt"
+        f.write_text("bye", encoding="utf-8")
+        fs.unlink(f)
+        assert not f.exists()
+
+    def test_unlink_missing_ok(self, tmp_path: Path) -> None:
+        sibling = tmp_path / "sibling.txt"
+        sibling.write_text("keep", encoding="utf-8")
+        fs.unlink(tmp_path / "ghost.txt", missing_ok=True)
+        assert list(tmp_path.iterdir()) == [sibling]
+        assert sibling.read_text(encoding="utf-8") == "keep"
+
+    def test_unlink_missing_raises_by_default(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            fs.unlink(tmp_path / "ghost.txt")
+
+
+class TestFsWriteDryRun:
+    def test_mkdir_dry_run_prints_and_skips(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        d = tmp_path / "new_dir"
+        dry_run.set_enabled(True)
+        fs.mkdir(d)
+        assert not d.exists()
+        captured = capsys.readouterr()
+        assert "dry-run: agm mkdir" in captured.out
+        assert str(d) in captured.out
+
+    def test_write_text_dry_run_prints_and_skips(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        f = tmp_path / "out.txt"
+        dry_run.set_enabled(True)
+        fs.write_text(f, "should not write")
+        assert not f.exists()
+        captured = capsys.readouterr()
+        assert "dry-run: agm write-file" in captured.out
+        assert str(f) in captured.out
+
+    def test_chmod_dry_run_prints_and_skips(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        f = tmp_path / "script.sh"
+        f.write_text("#!/bin/sh\n", encoding="utf-8")
+        original_mode = f.stat().st_mode & 0o777
+        dry_run.set_enabled(True)
+        fs.chmod(f, 0o755)
+        assert (f.stat().st_mode & 0o777) == original_mode
+        captured = capsys.readouterr()
+        assert "dry-run: agm chmod" in captured.out
+        assert "0o755" in captured.out
+        assert str(f) in captured.out
+
+    def test_append_text_dry_run_prints_and_skips(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        f = tmp_path / "log.txt"
+        f.write_text("original\n", encoding="utf-8")
+        dry_run.set_enabled(True)
+        fs.append_text(f, "extra")
+        assert f.read_text(encoding="utf-8") == "original\n"
+        captured = capsys.readouterr()
+        assert "dry-run: agm append-file" in captured.out
+        assert str(f) in captured.out
+
+    def test_rmtree_dry_run_prints_and_skips(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        d = tmp_path / "tree"
+        d.mkdir()
+        (d / "file.txt").write_text("x", encoding="utf-8")
+        dry_run.set_enabled(True)
+        fs.rmtree(d)
+        assert d.exists()
+        captured = capsys.readouterr()
+        assert "dry-run: agm remove-tree" in captured.out
+        assert str(d) in captured.out
+
+    def test_rmdir_dry_run_prints_and_skips(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        d = tmp_path / "empty"
+        d.mkdir()
+        dry_run.set_enabled(True)
+        fs.rmdir(d)
+        assert d.exists()
+        captured = capsys.readouterr()
+        assert "dry-run: agm rmdir" in captured.out
+        assert str(d) in captured.out
+
+    def test_unlink_dry_run_prints_and_skips(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        f = tmp_path / "keep.txt"
+        f.write_text("keep me", encoding="utf-8")
+        dry_run.set_enabled(True)
+        fs.unlink(f)
+        assert f.exists()
+        captured = capsys.readouterr()
+        assert "dry-run: agm unlink" in captured.out
+        assert str(f) in captured.out

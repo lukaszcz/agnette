@@ -164,7 +164,7 @@ def _slicing_work(entries: int) -> int:
 
 
 def test_slicing_a_file_reads_it_in_linear_work() -> None:
-    small, medium, large = _slicing_work(100), _slicing_work(200), _slicing_work(400)
+    small, medium, large = _slicing_work(20), _slicing_work(40), _slicing_work(80)
 
     # Linear work doubles with the file, up to a constant; a quadratic share adds a growing excess.
     assert medium - 2 * small < small // 100

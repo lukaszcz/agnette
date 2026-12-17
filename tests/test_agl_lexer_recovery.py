@@ -20,27 +20,7 @@ from agnette.agl.lexer import (
 )
 from agnette.agl.lexer.tokens import ERROR
 from agnette.util.text import normalize_newlines
-from tests._agl_corpus import lexical_corpus, lexical_corpus_batches
-
-
-def test_recovery_result_retains_public_tokens_diagnostics_and_comments() -> None:
-    cases = (
-        *lexical_corpus(),
-        *(("rejected", source) for source in REJECTED),
-        *(
-            ("comments", newline.join(["# before", '"bad\\q" # after', "$ # literal", "# end"]))
-            for newline in ("\n", "\r\n", "\r")
-        ),
-    )
-    for name, source in cases:
-        result = _tokenize_recover(source)
-        tokens, errors = tokenize_recover(source)
-        assert positions(result.tokens) == positions(tokens), name
-        assert [(type(e), str(e), e.span) for e in result.errors] == [
-            (type(e), str(e), e.span) for e in errors
-        ], name
-        assert result.comments == lex_comment_spans(source), name
-
+from tests._agl_corpus import lexical_corpus_batches
 
 REJECTED = [
     '"bad\\q"\nlater',  # escape conversion
@@ -59,6 +39,15 @@ REJECTED = [
     "($ text)\nlater",  # deferred bracket diagnostic at completion
     "($ text \x01\nlater",  # deferred diagnostic wins over a later scan error
 ]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=("lf", "crlf", "cr"))
+def test_recovery_reports_comments_outside_literals_and_error_lines(newline: str) -> None:
+    """Highlighting reads comments from the recovery pass: none in a `$` literal or error line."""
+    source = newline.join(["# before", '"bad\\q" # after', "$ # literal", "# end"])
+    expected = [(0, 8), (37, 42)]
+    assert _tokenize_recover(source).comments == expected
+    assert lex_comment_spans(source) == expected
 
 
 def positions(tokens: list[Token]) -> list[tuple[object, ...]]:

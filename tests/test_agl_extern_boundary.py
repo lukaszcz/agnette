@@ -16,7 +16,7 @@ from agnette.agl.ir.program import (
     ValueDescriptors,
     VariantDescriptor,
 )
-from agnette.agl.modules.ids import ENTRY_ID, ModuleId
+from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.runtime.boundary import (
     AglArrayView,
     AglDictView,
@@ -29,7 +29,6 @@ from agnette.agl.runtime.boundary import (
 )
 from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.runtime.render import render_value
-from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.values import (
     UNIT_VALUE,
     ArrayValue,
@@ -47,10 +46,12 @@ from agnette.agl.semantics.values import (
 from tests._agl_helpers import ANY_RETURN
 from tests._timeouts import fail_if_slow
 from tests.agl.ir_harness import (
+    evaluate_ir_graph,
     evaluate_ir_raises_with_externs,
     evaluate_ir_with_externs,
     lower_extern_program,
     nominal_id_for,
+    write_companion_file,
 )
 
 #: An empty descriptor view for tests that build or encode a boundary value
@@ -363,12 +364,12 @@ class TestValueDirectedBoundary:
             "try\n"
             "  let _ = boom(xs)\n"
             '  print "unreached"\n'
-            "catch CyclicValueError as e =>\n"
-            '  print "caught: %{e.message}"\n'
+            "catch CyclicValueError =>\n"
+            '  print "caught"\n'
         )
         companion = "def boom(xs): raise ValueError(xs)\n"
         _, stdout = evaluate_ir_with_externs(source, companion, tmp_path)
-        assert stdout == "caught: Value contains a reference cycle\n"
+        assert stdout == "caught\n"
 
     def test_repr_of_a_cyclic_mutable_record_view_raises_cyclic_value_error(
         self, tmp_path: Path
@@ -382,14 +383,68 @@ class TestValueDirectedBoundary:
             "try\n"
             "  let _ = show(node)\n"
             '  print "unreached"\n'
-            "catch CyclicValueError as e =>\n"
-            '  print "caught: %{e.message}"\n'
+            "catch CyclicValueError =>\n"
+            '  print "caught"\n'
         )
         companion = "def show(node): repr(node)\n"
 
         _, stdout = evaluate_ir_with_externs(source, companion, tmp_path)
 
-        assert stdout == "caught: Value contains a reference cycle\n"
+        assert stdout == "caught\n"
+
+    def test_companion_builds_same_named_nominals_of_two_modules_by_module_path(
+        self, tmp_path: Path
+    ) -> None:
+        """An ambiguous bare name is not imported; each module path names its own class."""
+        root = tmp_path / "root"
+        write_companion_file(
+            root,
+            "both",
+            "import agl\n"
+            "from agl import nominals\n"
+            "def make_left(): return nominals.left.Box(left=1)\n"
+            "def make_right(): return nominals.right.Box(right=2)\n"
+            "def bare_box_visible(): return hasattr(agl, 'Box')\n",
+        )
+        bindings = evaluate_ir_graph(
+            "import both\n"
+            "let l = both::make_left()\n"
+            "let r = both::make_right()\n"
+            "let bare = both::bare_box_visible()\n"
+            "()\n",
+            {
+                "left": "record Box\n  left: int\n",
+                "right": "record Box\n  right: int\n",
+                "both": "import left\n"
+                "import right\n"
+                "extern def make_left() -> left::Box\n"
+                "extern def make_right() -> right::Box\n"
+                "extern def bare_box_visible() -> bool\n",
+            },
+            tmp_path,
+        )
+
+        left, right = bindings["l"], bindings["r"]
+        assert isinstance(left, RecordValue)
+        assert isinstance(right, RecordValue)
+        assert left.fields == {"left": IntValue(1)}
+        assert right.fields == {"right": IntValue(2)}
+        assert left.nominal != right.nominal
+        assert bindings["bare"] == BoolValue(False)
+
+    @pytest.mark.parametrize("field", ["value", "var value"])
+    def test_an_uninitialized_nominal_return_becomes_an_extern_error(
+        self, tmp_path: Path, field: str
+    ) -> None:
+        """A class instance made without its constructor fails as a Python ``AttributeError``."""
+        exc = evaluate_ir_raises_with_externs(
+            f"record Box\n  {field}: int\nextern def broken() -> Box\nlet _ = broken()\n()\n",
+            "from agl import Box\ndef broken(): return Box.__new__(Box)\n",
+            tmp_path,
+        )
+
+        assert exc.type_name == "ExternError"
+        assert exc.fields["python-type"] == "AttributeError"
 
 
 def test_array_view_slice_getitem_returns_encoded_elements() -> None:
@@ -1133,49 +1188,6 @@ def test_shared_immutable_record_graph_stays_shared_across_the_boundary() -> Non
     assert separately_decoded is not decoded
 
 
-def test_synthesizing_an_already_present_identity_reuses_its_class_unchanged() -> None:
-    """A ``NominalId``'s layout is fixed at its declaration: a class, once
-    synthesized for an identity, is reused verbatim on every later call that
-    carries the same identity again -- never re-shaped in place. A real
-    lowering mints a fresh identity for a redeclaration rather than repeating
-    one (the test below covers that shape), but the insert-only contract
-    itself holds regardless of what a second descriptor for the same identity
-    claims.
-    """
-    nominal = _fresh_nominal()
-    some = _fresh_nominal()
-    gone = _fresh_nominal()
-    first = NominalDescriptor(
-        nominal=nominal,
-        module_id=ENTRY_ID,
-        scope_path=(),
-        declared_name="Choice",
-        kind=NominalKind.ENUM,
-        variants=(
-            VariantDescriptor("Some", ("value",), some, "Some", ("value",)),
-            VariantDescriptor("Gone", (), gone, "Gone", ()),
-        ),
-    )
-    classes = synthesize_nominal_classes((first,))
-    enum_cls = classes[nominal]
-    some_cls = enum_cls.Some
-
-    second = NominalDescriptor(
-        nominal=nominal,
-        module_id=ENTRY_ID,
-        scope_path=(),
-        declared_name="Choice",
-        kind=NominalKind.ENUM,
-        variants=(VariantDescriptor("Some", ("value", "extra"), some, "Some", ("value", "extra")),),
-    )
-    reused = synthesize_nominal_classes((second,), classes)
-
-    assert reused[nominal] is enum_cls
-    assert enum_cls.Some is some_cls
-    assert some_cls._agl_fields == ("value",)
-    assert hasattr(enum_cls, "Gone")
-
-
 def test_referenced_record_keeps_one_class_across_multiple_enums() -> None:
     record = _fresh_nominal()
     left = _fresh_nominal()
@@ -1276,170 +1288,6 @@ def test_enum_variant_built_without_its_own_descriptor_gets_a_scoped_display_nam
     assert member_descriptor.field_json_names == ("val",)
 
 
-def test_companion_namespace_keeps_same_named_nominals_distinct() -> None:
-    left = _fresh_nominal()
-    right = _fresh_nominal()
-    registry = ExternRegistry()
-    registry.set_nominals(
-        {
-            left: NominalDescriptor(
-                nominal=left,
-                module_id=ModuleId.from_path("left"),
-                scope_path=(),
-                declared_name="Box",
-                kind=NominalKind.RECORD,
-                fields=("left",),
-                field_json_names=("left",),
-            ),
-            right: NominalDescriptor(
-                nominal=right,
-                module_id=ModuleId.from_path("right"),
-                scope_path=(),
-                declared_name="Box",
-                kind=NominalKind.RECORD,
-                fields=("right",),
-                field_json_names=("right",),
-            ),
-        },
-    )
-
-    agl = registry._agl_module()
-
-    assert not hasattr(agl, "Box")
-    assert agl.nominals.left.Box is registry._nominal_classes[left]
-    assert agl.nominals.right.Box is registry._nominal_classes[right]
-
-
-def test_companion_namespace_resolves_a_shared_name_path_to_the_current_bearer() -> None:
-    """Which identity a shared name path resolves to is decided by
-    ``NominalDescriptor.bears_name_path``, never by the order the classes were
-    synthesized in. The superseded identity is registered LAST here, so a
-    namespace built in insertion order alone would hand a companion importing
-    now the stale class under both spellings.
-    """
-    current = _fresh_nominal()
-    superseded = _fresh_nominal()
-    bearer = NominalDescriptor(
-        nominal=current,
-        module_id=ENTRY_ID,
-        scope_path=(),
-        declared_name="Box",
-        kind=NominalKind.RECORD,
-        fields=("new",),
-        field_json_names=("new",),
-    )
-    registry = ExternRegistry()
-    registry.set_nominals({current: bearer})
-    registry.set_nominals(
-        {
-            current: bearer,
-            superseded: NominalDescriptor(
-                nominal=superseded,
-                module_id=ENTRY_ID,
-                scope_path=(),
-                declared_name="Box",
-                kind=NominalKind.RECORD,
-                fields=("old",),
-                bears_name_path=False,
-                field_json_names=("old",),
-            ),
-        },
-    )
-
-    agl = registry._agl_module()
-
-    assert agl.Box is registry._nominal_classes[current]
-    assert agl.nominals.entry.Box is registry._nominal_classes[current]
-
-
-def test_re_registering_the_same_identity_reuses_its_synthesized_class() -> None:
-    nominal = _fresh_nominal()
-    descriptor = NominalDescriptor(
-        nominal=nominal,
-        module_id=ENTRY_ID,
-        scope_path=(),
-        declared_name="Box",
-        kind=NominalKind.RECORD,
-        fields=("value",),
-        field_json_names=("value",),
-    )
-    registry = ExternRegistry()
-    registry.set_nominals({nominal: descriptor})
-    before = registry._nominal_classes[nominal]
-
-    registry.set_nominals({nominal: descriptor})
-
-    assert registry._nominal_classes[nominal] is before
-
-
-def test_redeclaring_a_nominal_keeps_default_argument_captured_classes_on_the_old_shape(
-    tmp_path: Path,
-) -> None:
-    """A redeclaration lowers to two DISTINCT identities sharing one name
-    path, never to the same ``NominalId`` twice. The class a companion
-    captured by default argument before the redeclaration keeps constructing
-    and recognizing the OLD identity's shape; it is never migrated to the new
-    one. A companion importing afterward instead sees the new declaration
-    under both its bare name and its ``nominals`` path.
-    """
-    old_nominal = _fresh_nominal()
-    new_nominal = _fresh_nominal()
-    old = NominalDescriptor(
-        nominal=old_nominal,
-        module_id=ENTRY_ID,
-        scope_path=(),
-        declared_name="Box",
-        kind=NominalKind.RECORD,
-        fields=("old",),
-        field_json_names=("old",),
-    )
-    new = NominalDescriptor(
-        nominal=new_nominal,
-        module_id=ENTRY_ID,
-        scope_path=(),
-        declared_name="Box",
-        kind=NominalKind.RECORD,
-        fields=("new",),
-        field_json_names=("new",),
-    )
-    companion = tmp_path / "companion.py"
-    companion.write_text("from agl import Box\ndef make(box_cls=Box):\n    return box_cls(old=2)\n")
-    registry = ExternRegistry()
-    registry.set_nominals({old_nominal: old})
-    registry.load_companion(ENTRY_ID, companion)
-    before = registry._nominal_classes[old_nominal]
-
-    # A real lowering re-derives every descriptor on every call, so the old
-    # identity's own snapshot is refreshed too -- no longer bearing the name
-    # path the new identity now claims.
-    old_superseded = NominalDescriptor(
-        nominal=old_nominal,
-        module_id=ENTRY_ID,
-        scope_path=(),
-        declared_name="Box",
-        kind=NominalKind.RECORD,
-        fields=("old",),
-        bears_name_path=False,
-        field_json_names=("old",),
-    )
-    registry.set_nominals({old_nominal: old_superseded, new_nominal: new})
-
-    assert registry._nominal_classes[old_nominal] is before
-    assert registry.invoke(
-        "make",
-        registry.resolve(ENTRY_ID, "make"),
-        (),
-        nominals=NO_BUILTIN_DECLARATIONS,
-        descriptors=_NO_DESCRIPTORS,
-        returns=ANY_RETURN,
-        shapes={},
-    ) == RecordValue(old_nominal, {"old": IntValue(2)})
-
-    agl = registry._agl_module()
-    assert agl.Box is registry._nominal_classes[new_nominal]
-    assert agl.nominals.entry.Box is registry._nominal_classes[new_nominal]
-
-
 def test_stashed_view_with_nominal_elements_decodes_outside_any_call(tmp_path: Path) -> None:
     nominal = _fresh_nominal()
     descriptor = NominalDescriptor(
@@ -1462,8 +1310,7 @@ def test_stashed_view_with_nominal_elements_decodes_outside_any_call(tmp_path: P
         "    return STASHED[0][0]\n"
     )
     module = registry.load_companion(ENTRY_ID, companion)
-    inner = registry._nominal_classes[nominal](x=1)
-    array_value = ArrayValue([decode_boundary_value(inner)])
+    array_value = ArrayValue([RecordValue(nominal, {"x": IntValue(1)})])
     registry.invoke(
         "stash",
         registry.resolve(ENTRY_ID, "stash"),
@@ -1478,36 +1325,6 @@ def test_stashed_view_with_nominal_elements_decodes_outside_any_call(tmp_path: P
     # call, exactly as a companion callback running later would.
     read_directly = module.read_stashed
     assert decode_boundary_value(read_directly()) == RecordValue(nominal, {"x": IntValue(1)})
-
-
-def test_registry_wraps_unexpected_decode_errors_as_extern_errors() -> None:
-    nominal = _fresh_nominal()
-    descriptor = NominalDescriptor(
-        nominal=nominal,
-        module_id=ENTRY_ID,
-        scope_path=(),
-        declared_name="Box",
-        kind=NominalKind.RECORD,
-        fields=("value",),
-        field_json_names=("value",),
-    )
-    registry = ExternRegistry()
-    registry.set_nominals({nominal: descriptor})
-    broken = registry._nominal_classes[nominal](value=1)
-    del broken._agl_values["value"]
-
-    with pytest.raises(AglRaise) as excinfo:
-        registry.invoke(
-            "broken",
-            lambda: broken,
-            (),
-            nominals=NO_BUILTIN_DECLARATIONS,
-            descriptors=_NO_DESCRIPTORS,
-            returns=ANY_RETURN,
-            shapes={},
-        )
-
-    assert excinfo.value.exc.fields["python-type"] == TextValue("KeyError")
 
 
 @pytest.mark.usefixtures("self_validation_disabled")

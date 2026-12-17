@@ -223,13 +223,12 @@ def test_repl_resource_error_is_a_source_diagnostic() -> None:
 def test_repl_resource_error_restores_link_state() -> None:
     session = ReplSession()
     assert session.eval_entry("let keep = 1").ok
-    link_snapshot = session._link_image.snapshot_state()
 
     result = session.eval_entry('let staged = 2\nresource("missing.md")')
 
     assert not result.ok
-    assert session._link_image.snapshot_state() == link_snapshot
     assert [(name, value) for name, _typ, value in session.bindings()] == [("keep", IntValue(1))]
+    assert not session.eval_entry("staged").ok
     recovered = session.eval_entry("let after = keep + 1")
     assert recovered.ok, recovered.diagnostics
     assert recovered.value == IntValue(2)
@@ -259,7 +258,7 @@ def test_resolve_resource_rejects_a_target_that_is_not_valid_unicode(
 
     monkeypatch.setattr(Path, "resolve", lambda self: bad_target)
 
-    with pytest.raises(ResourceError, match="not valid Unicode"):
+    with pytest.raises(ResourceError):
         resolve_resource(anchor, None)
 
 

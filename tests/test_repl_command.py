@@ -24,9 +24,9 @@ predicate) so they do not depend on whether the test runner has a tty either.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import NoReturn, Protocol
+from typing import Protocol
 
 import pytest
 from click.testing import CliRunner, Result
@@ -35,16 +35,11 @@ from typer.main import get_command
 import agnette.agm.cli as cli
 import agnette.agm.commands.repl as repl_command
 from agnette.agent.spec import AgentPi, AgentSpec, PermissionMode
-from agnette.agl.ir.static_keys import HostParamKey
 from agnette.agl.repl import ReplSession
 from agnette.agl.runtime.sessions import SessionSnapshot
-from agnette.agl.runtime.types import HostParamInfo
 from agnette.agm.cli_support.args import ReplArgs
-from agnette.config.general import GeneralConfig
-from agnette.core.log import TraceDecision
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.stdlib import StdlibSelection
-from agnette.packages.store import StoreLayers, global_store
 from agnette.sandbox.request import SandboxLimits
 from tests._engine_flags import engine_flag_tokens
 
@@ -174,13 +169,9 @@ def test_agent_cancellation_is_reported_without_traceback(
 ) -> None:
     from agnette.agl.runtime.request import AgentRequest, AgentResponse
     from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
-    from agnette.config.context import ConfigContext
 
-    monkeypatch.setattr(
-        repl_command,
-        "current_config_context",
-        lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-    )
+    _isolated_home(monkeypatch, tmp_path / "home")
+    monkeypatch.chdir(tmp_path)
 
     def interrupted_agent(_request: AgentRequest) -> AgentResponse:
         raise KeyboardInterrupt
@@ -293,6 +284,15 @@ def fake_console(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
     monkeypatch.setattr(console_mod, "run_console", fake_run_console)
     monkeypatch.setattr(repl_command, "plain_mode_engaged", lambda **_kwargs: False)
     return calls
+
+
+def _setting(console: list[dict[str, object]], key: str) -> object:
+    """The value of ``std/config::<key>`` in the first session *console* received."""
+    session = console[0]["session"]
+    assert isinstance(session, ReplSession)
+    result = session.eval_entry(f"import std/config\nstd/config::{key}")
+    assert result.ok, result.diagnostics
+    return result.value
 
 
 def _isolated_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
@@ -536,44 +536,24 @@ class TestReplRun:
         assert call["echo"] is True
         assert (home / ".agm").is_dir()
 
-    def test_on_setting_save_persists_the_theme_to_config(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        fake_plain_console: list[dict[str, object]],
+    def test_setting_meta_commands_persist_to_config(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """The ``on_setting_save`` callback passed to the front end persists to config.
+        """``:theme`` and ``:set`` in a live session save their values to the home config."""
+        import io
+        import tomllib
 
-        Both front ends receive the same callback (built once in ``repl.run``);
-        it is exercised here directly rather than by driving a live loop.
-        """
         home = _isolated_home(monkeypatch, tmp_path)
+        monkeypatch.setattr(
+            sys, "stdin", io.StringIO(":theme light\n:set echo off\n:set echo-unit on\n")
+        )
+        monkeypatch.setattr(sys, "stdout", io.StringIO())
+
         repl_command.run(_args())
 
-        on_setting_save = fake_plain_console[0]["on_setting_save"]
-        assert callable(on_setting_save)
-        on_setting_save("theme", "light")
-
-        config_text = (home / ".agm" / "config.toml").read_text(encoding="utf-8")
-        assert 'theme = "light"' in config_text
-
-    def test_on_setting_save_persists_echo_and_echo_unit_to_config(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        fake_plain_console: list[dict[str, object]],
-    ) -> None:
-        home = _isolated_home(monkeypatch, tmp_path)
-        repl_command.run(_args())
-
-        on_setting_save = fake_plain_console[0]["on_setting_save"]
-        assert callable(on_setting_save)
-        on_setting_save("echo", False)
-        on_setting_save("echo-unit", True)
-
-        config_text = (home / ".agm" / "config.toml").read_text(encoding="utf-8")
-        assert "echo = false" in config_text
-        assert "echo-unit = true" in config_text
+        with (home / ".agm" / "config.toml").open("rb") as handle:
+            saved = tomllib.load(handle)
+        assert saved["repl"] == {"theme": "light", "echo": False, "echo-unit": True}
 
     def test_persisted_echo_settings_are_loaded_at_repl_startup(
         self,
@@ -652,26 +632,6 @@ class TestReplRun:
             repl_command.run(_args())
 
         assert fake_plain_console == []
-
-    def test_repl_excludes_the_immutable_store_from_development_discovery(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        fake_plain_console: list[dict[str, object]],
-    ) -> None:
-        home = _isolated_home(monkeypatch, tmp_path)
-        calls: list[StoreLayers] = []
-        original = repl_command.discover_development_packages
-
-        def discover(store: StoreLayers, anchor: Path) -> tuple[object, ...]:
-            calls.append(store)
-            return original(store, anchor)
-
-        monkeypatch.setattr(repl_command, "discover_development_packages", discover)
-
-        repl_command.run(_args(no_stdlib=True))
-
-        assert [layers.global_store for layers in calls] == [global_store(home=home)]
 
     def test_repl_mounts_the_current_package_and_its_path_dependencies(
         self,
@@ -936,7 +896,6 @@ class TestReplRun:
         else:
             assert result.value.fields["value"] == TextValue(expected_seed)
         assert idle_timeouts == [expected_seconds]
-        assert session._shell_exec_timeout == expected_seconds
 
     def test_exec_config_seeds_each_configured_engine_setting(
         self,
@@ -944,6 +903,8 @@ class TestReplRun:
         tmp_path: Path,
         fake_plain_console: list[dict[str, object]],
     ) -> None:
+        from agnette.agl.semantics.values import BoolValue, RecordValue, TextValue
+
         home = _isolated_home(monkeypatch, tmp_path)
         agm_dir = home / ".agm"
         agm_dir.mkdir()
@@ -954,19 +915,20 @@ class TestReplRun:
             "trace = true\n"
             'trace-file = "configured.jsonl"\n'
         )
-        monkeypatch.setattr(
-            repl_command, "prepare_trace_log_from_decision", lambda *args, **kwargs: None
-        )
+        monkeypatch.chdir(tmp_path)
 
         repl_command.run(_args())
 
-        session: ReplSession = fake_plain_console[0]["session"]
-        assert set(session._engine_seed) == {
-            "strict-json",
-            "timeout",
-            "trace",
-            "trace-file",
-        }
+        assert _setting(fake_plain_console, "strict-json") == BoolValue(True)
+        timeout = _setting(fake_plain_console, "timeout")
+        assert isinstance(timeout, RecordValue)
+        assert timeout.fields == {"value": TextValue("2s")}
+        assert _setting(fake_plain_console, "trace") == BoolValue(True)
+        trace_file = _setting(fake_plain_console, "trace-file")
+        assert isinstance(trace_file, RecordValue)
+        assert trace_file.fields != {}
+        # Absent from its config directory, the relative path anchors to the cwd.
+        assert (tmp_path / "configured.jsonl").exists()
 
     def test_cli_false_strict_json_over_empty_exec_config_seeds_correctly(
         self,
@@ -983,8 +945,7 @@ class TestReplRun:
 
         repl_command.run(_args(strict_json=False))
 
-        session: ReplSession = fake_plain_console[0]["session"]
-        assert session._engine_seed["strict-json"] == BoolValue(False)
+        assert _setting(fake_plain_console, "strict-json") == BoolValue(False)
 
     def test_history_path_uses_agm_home_override(
         self,
@@ -1019,25 +980,16 @@ class TestReplRun:
         expected_file: str | None,
     ) -> None:
         from agnette.agl.semantics.values import BoolValue, RecordValue, TextValue
-        from agnette.config.engine_keys import HOST_CONSUMED_ENGINE_KEYS
 
         _isolated_home(monkeypatch, tmp_path)
-        monkeypatch.setattr(
-            repl_command, "prepare_trace_log_from_decision", lambda *args, **kwargs: None
-        )
+        monkeypatch.chdir(tmp_path)
         repl_command.run(args)
-        session: ReplSession = fake_plain_console[0]["session"]
-        host_settings = {
-            key: value
-            for key, value in session._current.items()
-            if key in HOST_CONSUMED_ENGINE_KEYS
-        }
-        assert host_settings["trace"] == BoolValue(expected_trace)
+        assert _setting(fake_plain_console, "trace") == BoolValue(expected_trace)
+        trace_file = _setting(fake_plain_console, "trace-file")
+        assert isinstance(trace_file, RecordValue)
         if expected_file is None:
-            assert "trace-file" not in host_settings
+            assert trace_file.fields == {}
         else:
-            trace_file = host_settings["trace-file"]
-            assert isinstance(trace_file, RecordValue)
             assert trace_file.fields["value"] == TextValue(expected_file)
 
     def test_shared_dry_run_state_does_not_affect_repl(
@@ -1393,32 +1345,6 @@ class TestReplFrontEndSelection:
         assert len(fake_console) == 1
         assert fake_plain_console == []
 
-    def test_predicate_receives_the_real_streams_and_environment(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        fake_plain_console: list[dict[str, object]],
-    ) -> None:
-        """``repl.run`` passes the live ``sys.stdin``/``sys.stdout``/``os.environ``."""
-        _isolated_home(monkeypatch, tmp_path)
-        received: dict[str, object] = {}
-
-        def fake_predicate(*, stdin: object, stdout: object, env: object) -> bool:
-            received["stdin"] = stdin
-            received["stdout"] = stdout
-            received["env"] = env
-            return True
-
-        monkeypatch.setattr(repl_command, "plain_mode_engaged", fake_predicate)
-
-        repl_command.run(_args(plain=False))
-
-        import os
-
-        assert received["stdin"] is sys.stdin
-        assert received["stdout"] is sys.stdout
-        assert received["env"] is os.environ
-
 
 # ---------------------------------------------------------------------------
 # Wiring: module roots and trace path resolution
@@ -1576,24 +1502,12 @@ class TestReplModuleParameterConfig:
             for diagnostic in result.diagnostics
         )
 
-    def test_importing_a_module_twice_resolves_its_config_once(
+    def test_importing_a_module_twice_keeps_its_configured_value(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         fake_plain_console: list[dict[str, object]],
     ) -> None:
-        calls: list[tuple[HostParamKey, ...]] = []
-        resolve = repl_command.resolve_declaration_route_values
-
-        def record_resolver(
-            config: GeneralConfig,
-            params: Sequence[HostParamInfo],
-            nested_routes: frozenset[tuple[str, ...]],
-        ) -> dict[HostParamKey, object]:
-            calls.append(tuple(param.key for param in params))
-            return resolve(config, params, nested_routes)
-
-        monkeypatch.setattr(repl_command, "resolve_declaration_route_values", record_resolver)
         session = self._open_session(
             monkeypatch,
             tmp_path,
@@ -1610,7 +1524,6 @@ class TestReplModuleParameterConfig:
         assert first.value.value == 7
         assert second.value is not None
         assert second.value.value == 7
-        assert len(calls) == 1
 
     def test_function_route_seeds_an_imported_function_parameter(
         self,
@@ -1916,28 +1829,6 @@ class TestReplTrace:
         # Nothing under .agent-files was created for a --no-trace session.
         assert not (tmp_path / ".agent-files").exists()
 
-    def test_shared_dry_run_state_does_not_suppress_trace_setup(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        fake_plain_console: list[dict[str, object]],
-    ) -> None:
-        from agnette.core import dry_run
-
-        _isolated_home(monkeypatch, tmp_path)
-        monkeypatch.setattr(dry_run, "enabled", lambda: True)
-        trace_file = tmp_path / "trace.log"
-
-        prepared: list[bool] = []
-
-        def prepare_trace(*args: object, **kwargs: object) -> Path:
-            prepared.append(True)
-            return trace_file
-
-        monkeypatch.setattr(repl_command, "prepare_trace_log_from_decision", prepare_trace)
-        repl_command.run(_args(trace_file=str(trace_file)))
-        assert prepared == [True]
-
     def test_unwritable_trace_file_exits_1(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -1967,26 +1858,15 @@ class TestReplEngineSettings:
     def _layers(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, home: str = "", cwd: str = ""
     ) -> Path:
-        """Write the AgM home and invocation-directory config layers; return the directory."""
-        from agnette.config.context import ConfigContext
-
+        """Write the AgM home and invocation-directory config layers; enter the latter."""
         home_dir = tmp_path / "home"
         work = tmp_path / "work"
         for root, text in ((home_dir, home), (work, cwd)):
             (root / ".agm").mkdir(parents=True)
             (root / ".agm" / "config.toml").write_text(text)
-        monkeypatch.setattr(
-            repl_command,
-            "current_config_context",
-            lambda: ConfigContext(home=home_dir, proj_dir=None, cwd=work),
-        )
+        _isolated_home(monkeypatch, home_dir)
+        monkeypatch.chdir(work)
         return work
-
-    @staticmethod
-    def _seed(console: list[dict[str, object]]) -> Mapping[str, object]:
-        session = console[0]["session"]
-        assert isinstance(session, ReplSession)
-        return session._engine_seed
 
     def test_exec_sets_a_value_and_a_cli_flag_overrides_it(
         self,
@@ -1998,10 +1878,10 @@ class TestReplEngineSettings:
 
         self._layers(monkeypatch, tmp_path, home="[exec]\nstrict-json = true\n")
         repl_command.run(_args())
-        assert self._seed(fake_plain_console)["strict-json"] == BoolValue(True)
+        assert _setting(fake_plain_console, "strict-json") == BoolValue(True)
 
         repl_command.run(_args(strict_json=False))
-        assert self._seed(fake_plain_console[1:])["strict-json"] == BoolValue(False)
+        assert _setting(fake_plain_console[1:], "strict-json") == BoolValue(False)
 
     @pytest.mark.parametrize("raw", ['""', "0", "-3"])
     def test_a_blank_or_non_positive_exec_timeout_is_an_explicit_none(
@@ -2016,7 +1896,7 @@ class TestReplEngineSettings:
         self._layers(monkeypatch, tmp_path, home=f"[exec]\ntimeout = {raw}\n")
         repl_command.run(_args())
 
-        seed = self._seed(fake_plain_console)["timeout"]
+        seed = _setting(fake_plain_console, "timeout")
         assert isinstance(seed, RecordValue)
         assert seed.fields == {}
 
@@ -2026,7 +1906,7 @@ class TestReplEngineSettings:
         tmp_path: Path,
         fake_plain_console: list[dict[str, object]],
     ) -> None:
-        from tests._agl_helpers import agent_value
+        from agnette.agl.semantics.values import RecordValue, TextValue
 
         self._layers(
             monkeypatch,
@@ -2036,9 +1916,9 @@ class TestReplEngineSettings:
         )
         repl_command.run(_args())
 
-        assert self._seed(fake_plain_console)["agent"] == agent_value(
-            "AgentCommand", command="worker"
-        )
+        agent = _setting(fake_plain_console, "agent")
+        assert isinstance(agent, RecordValue)
+        assert agent.fields == {"command": TextValue("worker")}
 
     def test_a_relative_exec_trace_file_anchors_to_its_config_directory(
         self,
@@ -2048,17 +1928,14 @@ class TestReplEngineSettings:
     ) -> None:
         work = self._layers(monkeypatch, tmp_path, home="[exec]\ntrace-file = 'layer.jsonl'\n")
         anchored = tmp_path / "home" / ".agm" / "layer.jsonl"
-        anchored.touch()
-        (work / "layer.jsonl").touch()
-        decisions: list[TraceDecision] = []
+        anchored.write_text("old")
+        (work / "layer.jsonl").write_text("old")
 
-        def record(decision: TraceDecision, **_: object) -> None:
-            decisions.append(decision)
-
-        monkeypatch.setattr(repl_command, "prepare_trace_log_from_decision", record)
         repl_command.run(_args())
 
-        assert [d.explicit_path for d in decisions] == [str(anchored)]
+        # Preparing the trace file truncates it.
+        assert anchored.read_text() == ""
+        assert (work / "layer.jsonl").read_text() == "old"
 
     def test_a_blank_exec_trace_file_is_none_and_keeps_debug_from_tracing(
         self,
@@ -2068,31 +1945,14 @@ class TestReplEngineSettings:
     ) -> None:
         from agnette.agl.semantics.values import RecordValue
 
-        self._layers(monkeypatch, tmp_path, home='[exec]\ndebug = true\ntrace-file = ""\n')
-        decisions: list[TraceDecision] = []
+        work = self._layers(monkeypatch, tmp_path, home='[exec]\ndebug = true\ntrace-file = ""\n')
 
-        def record(decision: TraceDecision, **_: object) -> None:
-            decisions.append(decision)
-
-        monkeypatch.setattr(repl_command, "prepare_trace_log_from_decision", record)
         repl_command.run(_args())
 
-        assert [(d.enabled, d.explicit_path) for d in decisions] == [(False, None)]
-        seed = self._seed(fake_plain_console)["trace-file"]
+        assert not (work / ".agent-files").exists()
+        seed = _setting(fake_plain_console, "trace-file")
         assert isinstance(seed, RecordValue)
         assert seed.fields == {}
-
-    @staticmethod
-    def _spy_usage_errors(monkeypatch: pytest.MonkeyPatch) -> list[Sequence[str]]:
-        """Record the command path of each usage error, still exiting 1."""
-        paths: list[Sequence[str]] = []
-
-        def exit_with_usage_error(command_path: Sequence[str], message: str) -> NoReturn:
-            paths.append(command_path)
-            raise SystemExit(1)
-
-        monkeypatch.setattr(repl_command, "exit_with_usage_error", exit_with_usage_error)
-        return paths
 
     @pytest.mark.parametrize("timeout", ["forever", "0"])
     def test_an_invalid_cli_value_is_a_usage_error(
@@ -2100,16 +1960,16 @@ class TestReplEngineSettings:
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         fake_plain_console: list[dict[str, object]],
+        capsys: pytest.CaptureFixture[str],
         timeout: str,
     ) -> None:
         self._layers(monkeypatch, tmp_path, home="[exec]\ntimeout = '5s'\n")
-        usage_errors = self._spy_usage_errors(monkeypatch)
 
         with pytest.raises(SystemExit) as exc_info:
             repl_command.run(_args(timeout=timeout))
 
         assert exc_info.value.code == 1
-        assert usage_errors == [["repl"]]
+        assert "usage:" in capsys.readouterr().err
         assert fake_plain_console == []
 
     def test_an_invalid_configured_value_is_an_error_not_a_usage_error(
@@ -2117,13 +1977,15 @@ class TestReplEngineSettings:
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         fake_plain_console: list[dict[str, object]],
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         self._layers(monkeypatch, tmp_path, home="[exec]\ntimeout = 'forever'\n")
-        usage_errors = self._spy_usage_errors(monkeypatch)
 
         with pytest.raises(SystemExit) as exc_info:
             repl_command.run(_args())
 
         assert exc_info.value.code == 1
-        assert usage_errors == []
+        err = capsys.readouterr().err
+        assert err != ""
+        assert "usage:" not in err
         assert fake_plain_console == []

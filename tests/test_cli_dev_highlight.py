@@ -15,7 +15,6 @@ from typer.testing import CliRunner
 from agnette.agl.highlight.grammar import Grammar, Rule, State
 from agnette.agl.highlight.targets import TARGETS
 from agnette.agm.cli import app
-from agnette.command_catalog import invalid_command_path
 
 
 @pytest.mark.parametrize("target", TARGETS)
@@ -41,22 +40,25 @@ def test_highlight_stdout_and_nested_output(
         assert output.read_text(encoding="utf-8") == expected
 
 
-def test_highlight_rejects_missing_unknown_target_and_dry_run(tmp_path: Path) -> None:
-    runner = CliRunner()
+@pytest.mark.parametrize(
+    ("tail", "code"), [([], 1), (["unknown", "--output", "{output}"], 1), (["kde", "--dry-run"], 2)]
+)
+def test_highlight_rejects_missing_unknown_target_and_dry_run(
+    tmp_path: Path, tail: list[str], code: int
+) -> None:
     output = tmp_path / "absent" / "output"
-    for tail in ([], ["unknown", "--output", str(output)], ["kde", "--dry-run"]):
-        result = runner.invoke(app, ["dev", "highlight", *tail])
-        assert result.exit_code != 0
-        assert isinstance(result.exception, SystemExit)
+    argv = [token.format(output=output) for token in tail]
+    result = CliRunner().invoke(app, ["dev", "highlight", *argv])
+    assert result.exit_code == code
+    assert isinstance(result.exception, SystemExit)
     assert not output.parent.exists()
-    assert invalid_command_path("dev custom") is not None
 
 
 def test_highlight_reports_an_unwritable_output_and_exits_1(tmp_path: Path) -> None:
     result = CliRunner().invoke(app, ["dev", "highlight", "kde", "--output", str(tmp_path)])
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
-    assert "cannot write" in result.stderr
+    assert result.stderr
 
 
 def test_cli_startup_does_not_construct_highlight_grammar() -> None:

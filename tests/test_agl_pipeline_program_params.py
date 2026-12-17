@@ -378,36 +378,6 @@ def test_each_program_has_its_own_reachable_params(tmp_path: Path) -> None:
 
 
 class TestParamSeeds:
-    def test_executable_exposes_a_binding_and_decoder_for_every_inventory_key(
-        self, tmp_path: Path
-    ) -> None:
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = _prepared(
-            """
-@param let root: int = 1
-scope Tuning
-  @param var retries: int = 2
-end Tuning
-
-program def main() -> unit =
-  let _ = root
-  let _ = Tuning::retries
-""",
-            tmp_path,
-        )
-        discovery = runtime.discover_programs(prepared)
-
-        preflight = _preflight(runtime, prepared, discovery)
-
-        assert preflight.result.ok
-        assert preflight.executable is not None
-        expected_keys = {param.key for param in _module_params(discovery, discovery.programs[0])}
-        assert set(preflight.executable.param_bindings) == expected_keys
-        assert set(preflight.executable.param_decoders) == expected_keys
-        assert set(preflight.executable.param_bindings.values()) <= set(
-            preflight.executable.symbols
-        )
-
     def test_preflight_decodes_all_param_values_and_reports_all_failures(
         self, tmp_path: Path
     ) -> None:

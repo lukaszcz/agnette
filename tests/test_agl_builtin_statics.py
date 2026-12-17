@@ -15,10 +15,13 @@ from agnette.agl.typecheck.program import check_program
 from tests.agl.module_graph import resolve_and_check_repl_entry
 
 
-def _reject(source: str) -> str:
+def _reject(source: str) -> tuple[int, str]:
+    """Check *source*, expecting a static error; return its line and the source text it spans."""
     with pytest.raises((AglScopeError, AglTypeError)) as raised:
         resolve_and_check_repl_entry(source)
-    return str(raised.value)
+    span = raised.value.span
+    assert span is not None
+    return span.start_line, source[span.start_offset : span.end_offset]
 
 
 def test_session_statics_type_as_session_with_defaults_and_named_arguments() -> None:
@@ -50,21 +53,25 @@ def test_session_statics_type_as_session_with_defaults_and_named_arguments() -> 
 
 
 @pytest.mark.parametrize(
-    "source",
+    ("source", "offender"),
     [
-        "Session::default(1)",
-        "Session::default::[text]()",
-        'Session::open("agent")',
-        'Session::open(Agent::AgentCommand(command = "agent"), transport = SessionTransport::Cli)',
-        'Session::open(Agent::AgentCommand(command = "agent"), name = 1)',
+        ("Session::default(1)", "1"),
+        ("Session::default::[text]()", "Session::default::[text]()"),
+        ('Session::open("agent")', '"agent"'),
+        (
+            'Session::open(Agent::AgentCommand(command = "agent"), '
+            "transport = SessionTransport::Cli)",
+            "SessionTransport::Cli",
+        ),
+        ('Session::open(Agent::AgentCommand(command = "agent"), name = 1)', "1"),
     ],
 )
-def test_session_statics_reject_invalid_arguments(source: str) -> None:
-    _reject(source)
+def test_session_statics_reject_invalid_arguments(source: str, offender: str) -> None:
+    assert _reject(source) == (1, offender)
 
 
 def test_session_open_rejects_lookalike_option_some_record() -> None:
-    _reject(
+    rejected = _reject(
         "scope Fake\n"
         "  record Some[T]\n"
         "    foo: T\n"
@@ -73,6 +80,7 @@ def test_session_open_rejects_lookalike_option_some_record() -> None:
         'let agent = Agent::AgentCommand(command = "agent")\n'
         "Session::open(agent, transport = Fake::Some(SessionTransport::Rpc))"
     )
+    assert rejected == (7, "Fake::Some(SessionTransport::Rpc)")
 
 
 def test_session_unknown_static_raises_unknown_member() -> None:
@@ -113,7 +121,8 @@ def test_user_scope_named_session_can_call_its_own_members(call: str) -> None:
 
 
 def test_non_prelude_type_cannot_use_builtin_static_syntax() -> None:
-    _reject("record SomeUserType\n  name: text\nSomeUserType::open()")
+    rejected = _reject("record SomeUserType\n  name: text\nSomeUserType::open()")
+    assert rejected == (3, "SomeUserType::open")
 
 
 @pytest.mark.parametrize(
@@ -144,10 +153,10 @@ def test_nested_user_session_does_not_shadow_prelude_session_static(
 
 
 def test_non_prelude_session_static_header_is_not_a_builtin() -> None:
-    message = _reject(
+    rejected = _reject(
         "scope User\n  record Session\n  builtin def Session::open() -> Session\nend User"
     )
-    assert "unknown builtin" in message.lower()
+    assert rejected == (3, "builtin def Session::open() -> Session")
 
 
 def test_replacement_std_core_scope_is_not_the_session_static_owner(tmp_path: Path) -> None:
@@ -167,8 +176,11 @@ def test_replacement_std_core_scope_is_not_the_session_static_owner(tmp_path: Pa
     assert prepared.resolved is not None
     entry = prepared.resolved.modules[prepared.resolved.entry_id].resolved
     assert entry.builtin_static_calls == {}
-    with pytest.raises(AglTypeError, match="Unknown builtin"):
+    with pytest.raises(AglTypeError) as raised:
         check_program(prepared.resolved)
+    span = raised.value.span
+    assert span is not None
+    assert (span.start_line, span.start_col, span.end_line, span.end_col) == (2, 3, 2, 31)
 
 
 def test_prelude_session_constructor_spelling_is_rejected_as_an_unknown_static(
@@ -195,8 +207,7 @@ def test_prelude_session_constructor_spelling_is_rejected_as_an_unknown_static(
 
 
 def test_builtin_static_cannot_be_partially_applied() -> None:
-    partial = _reject("Session::open(?)")
-    assert "partial" in partial.lower()
+    assert _reject("Session::open(?)") == (1, "Session::open(?)")
 
 
 def test_builtin_statics_can_be_called_through_values() -> None:

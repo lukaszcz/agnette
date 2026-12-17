@@ -1,7 +1,7 @@
 """Unit tests for the ``Decodable`` predicate, wire forms and the evidence terms.
 
 End-to-end behavior (parse, casts, forwarding) lives in the ``traits/`` and ``casts/``
-programs; here the semantic layer is exercised directly on types and a checked module.
+programs; here the semantic layer is exercised directly on types.
 """
 
 from __future__ import annotations
@@ -693,54 +693,18 @@ class TestEvidenceTerms:
         )
 
 
-_PROGRAM = """\
-def decode[T]{Decodable[T]}(source: text) -> T = parse(source)
-
-def decode-array[T]{Hashable[T], Decodable[T]}(source: text) -> array[T] = decode(source)
-
-def use-int() -> int = decode::[int]::{_}("1")
-
-def use-nested[A]{Decodable[A]}(source: text) -> array[array[A]] = decode(source)
-"""
-
-
 def test_decodable_rejects_explicit_evidence_expression(tmp_path: Path) -> None:
     source = """\
 def parse-it[T]{Decodable[T]}(source: text) -> T = parse(source)
 
 def use() -> int = parse-it::[int]::{raise Abort(message = "wrong")}("4")
 """
-    with pytest.raises(AglTypeError):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, {"entry": source})
 
-
-class TestCheckedEvidence:
-    @pytest.fixture
-    def evidence(self, tmp_path: Path) -> list[tuple[EvidenceKey, ...]]:
-        checked = check_agl_program(tmp_path, {"entry": _PROGRAM})
-        module = checked.modules[ENTRY_ID]
-        return [tuple(terms) for terms in module.evidence.values()]
-
-    def test_every_constrained_occurrence_records_one_term_per_evidence_entry(
-        self, evidence: list[tuple[EvidenceKey, ...]]
-    ) -> None:
-        assert all(len(terms) == 1 for terms in evidence)
-        assert len(evidence) == 4
-
-    def test_closed_occurrences_record_closed_descriptors(
-        self, evidence: list[tuple[EvidenceKey, ...]]
-    ) -> None:
-        assert (DecodableEv(IntType(), ()),) in evidence
-
-    def test_generic_occurrences_forward_the_enclosing_given(
-        self, evidence: list[tuple[EvidenceKey, ...]]
-    ) -> None:
-        assert (GivenEv(0),) in evidence
-        # A given is named by its constraint-block entry, erased entries included.
-        assert any(
-            isinstance(terms[0], DecodableEv) and terms[0].args == (GivenEv(1),)
-            for terms in evidence
-        )
+    span = raised.value.span
+    assert span is not None
+    assert source[span.start_offset : span.end_offset] == 'raise Abort(message = "wrong")'
 
 
 def test_given_entries_look_inside_instance_and_decodable_terms() -> None:

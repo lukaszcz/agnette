@@ -7048,10 +7048,12 @@ class TestPackageInstall:
             installed = run_agm(["pkg", "install", str(alpha)], env=env, cwd=tmp_path)
 
         executed = run_agm(["exec", str(program)], env=env, cwd=tmp_path)
-        assert created.returncode == 0
-        assert direct.returncode == 0
-        assert installed.returncode == 0
+        listing = run_agm(["pkg", "list"], env=env, cwd=tmp_path)
+
+        assert created.returncode == direct.returncode == installed.returncode == 0
         assert executed.returncode == 0
+        # bravo was uninstalled before alpha's install, so only the URL fetch restored it.
+        assert listing.stdout.splitlines() == ["alpha 1.0.0 active", "bravo 1.0.0 active"]
 
     def test_url_dependency_refuses_a_wrong_declared_sha256(
         self, tmp_path: Path, env: dict[str, str]
@@ -7569,6 +7571,7 @@ class TestProjectPackages:
         result = run_agm(["pkg", command, str(source)], env=as_home, cwd=project)
 
         assert result.returncode == 0
+        assert (tmp_path / "alpha-1.0.0.agmpkg").is_file() == (command == "create")
 
     def test_a_global_change_that_breaks_the_project_selection_warns(
         self, tmp_path: Path, scene: tuple[Path, dict[str, str], dict[str, str]]
@@ -9038,12 +9041,12 @@ class TestExecCommand:
         alpha, module = _write_development_package_pair(tmp_path)
         module.write_text(
             "import std/config\nimport bravo/shared\n"
-            "program def main() -> unit =\n  let _ = bravo/shared::answer()\n"
+            "program def main() -> unit =\n  print bravo/shared::answer()\n"
         )
 
         result = run_agm(["exec", str(module)], env=env, cwd=alpha)
 
-        assert result.returncode == 0
+        assert result.stdout == "42\n"
 
     def test_exec_and_check_multi_module_orphan_methods(
         self, tmp_path: Path, env: dict[str, str]
@@ -10352,6 +10355,39 @@ class TestDryRun:
         run_agm(["tmux", "close", "absent"], env=env, cwd=tmp_path, check=False)
 
         self._assert_only_plans(_STANDALONE_DRY_RUNS, tmp_path, env)
+
+
+class TestStdOsProcess:
+    def test_exec_program_sees_its_own_process_and_exits_with_the_requested_code(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        program = tmp_path / "exit.agl"
+        program.write_text(
+            "import std/os\n"
+            "program def main() -> unit =\n"
+            "  print(os::pid())\n"
+            '  print(exec::[text]("echo $PPID").trim())\n'
+            "  print(os::cwd())\n"
+            "  os::exit(255)\n",
+            encoding="utf-8",
+        )
+        trace_path = tmp_path / "trace.jsonl"
+
+        result = run_agm(
+            ["exec", "--trace-file", str(trace_path), str(program)],
+            env=env,
+            cwd=tmp_path,
+            check=False,
+        )
+
+        assert result.returncode == 255
+        pid, shell_parent, cwd = result.stdout.splitlines()
+        assert pid == shell_parent
+        assert cwd == str(tmp_path)
+        records = [json.loads(line) for line in trace_path.read_text().splitlines()]
+        assert [records[0]["kind"], records[-1]["kind"]] == ["run_start", "run_end"]
+        assert records[-1]["ok"] is False
+        assert records[-1]["pid"] == int(pid)
 
 
 # ── the e2e command-coverage gate ────────────────────────────────────────────

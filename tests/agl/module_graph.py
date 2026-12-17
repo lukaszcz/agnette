@@ -565,25 +565,6 @@ def resolve_program_ast(
     return resolved_program.modules[graph.entry_id].resolved
 
 
-def resolve_inline_program_ast(
-    program: Program,
-    *,
-    next_node_id: int = 1_000_000,
-    origin_path: Path | None = None,
-    parent_scope: ScopeNode | None = None,
-    retained_type_owners: Mapping[ScopePath, TypeOwner] | None = None,
-) -> ModuleResolution:
-    """Resolve test-only hand-built inline AST with the command entry transform."""
-    wrapped, _ = wrap_inline_program(program, next_node_id=next_node_id)
-    graph = _single_module_graph(wrapped, origin_path=origin_path)
-    resolved_program = resolve_program(
-        graph,
-        entry_repl_session_type_paths=retained_type_owners,
-        entry_repl_session_scope=parent_scope,
-    )
-    return resolved_program.modules[graph.entry_id].resolved
-
-
 def resolve_and_check_inline_program_ast(
     program: Program,
     *,

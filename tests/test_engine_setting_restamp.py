@@ -8,7 +8,7 @@ and ``test_sandbox_setting.py``.
 
 from __future__ import annotations
 
-from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
+from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS, BuiltinNominals
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.semantics.engine_keys import ENGINE_KEY_TYPES
 from agnette.agl.semantics.type_table import TypeTable, create_seeded_type_table
@@ -16,34 +16,26 @@ from agnette.agl.semantics.types import ArrayType, DictType, EnumType, RecordTyp
 from agnette.agl.semantics.values import RecordValue
 from tests._agl_helpers import agent_value
 
+#: A program table whose ``Sandbox`` identity differs from the reserved fallback.
+_PROGRAM_TABLE = BuiltinNominals(declared={"Sandbox": NominalId(-424_242)})
+
 
 def test_restamp_engine_setting_ignores_non_enum_backed_keys() -> None:
-    """A boolean-kind or unrecognized key carries no host-enum identity to restamp.
-
-    ``trace``/``strict-json`` are boolean-kind and an unrecognized name is not a
-    key at all, so :func:`restamp_engine_setting` leaves such a value untouched
-    regardless of the ``from``/``to`` tables given.
-    """
+    """A boolean-kind or unrecognized key carries no host-enum identity to restamp."""
     from agnette.agl.runtime.engine_config import restamp_engine_setting
 
     stray = agent_value("AgentCommand", command="unused")
     for key in ("trace", "strict-json", "not-an-engine-key"):
         assert (
             restamp_engine_setting(
-                key, stray, from_table=NO_BUILTIN_DECLARATIONS, to_table=NO_BUILTIN_DECLARATIONS
+                key, stray, from_table=NO_BUILTIN_DECLARATIONS, to_table=_PROGRAM_TABLE
             )
             is stray
         )
 
 
-def test_restamp_engine_setting_leaves_an_unrecognized_nested_field_identity_alone() -> None:
-    """A nested field identity neither table recognizes crosses through unchanged.
-
-    ``Sandbox``'s own fields are always host-known (``Optional``/``Option``),
-    so this exercises the general fallback directly: any nested ``RecordValue``
-    field ``_restamp_value_tree`` cannot place in ``from_table`` keeps its
-    original nominal rather than being restamped.
-    """
+def test_restamp_engine_setting_restamps_the_member_but_not_an_unrecognized_nested_field() -> None:
+    """The outer member moves to *to_table*'s identity; a field neither table names stays."""
     from agnette.agl.runtime.engine_config import restamp_engine_setting
 
     sandbox_nominal = NO_BUILTIN_DECLARATIONS.resolve_standard_member("AgentSandbox", "Sandbox")
@@ -51,14 +43,10 @@ def test_restamp_engine_setting_leaves_an_unrecognized_nested_field_identity_alo
     value = RecordValue(nominal=sandbox_nominal, fields={"memory": stray_field})
 
     result = restamp_engine_setting(
-        "sandbox",
-        value,
-        from_table=NO_BUILTIN_DECLARATIONS,
-        to_table=NO_BUILTIN_DECLARATIONS,
+        "sandbox", value, from_table=NO_BUILTIN_DECLARATIONS, to_table=_PROGRAM_TABLE
     )
 
-    assert isinstance(result, RecordValue)
-    assert result.fields["memory"] == stray_field
+    assert result == RecordValue(nominal=NominalId(-424_242), fields={"memory": stray_field})
 
 
 def _contains_collection(typ: Type, type_table: TypeTable, seen: set[Type]) -> bool:

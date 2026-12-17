@@ -24,21 +24,15 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.diagnostics import AglTypeError, HiddenMemberError, ReferencedMemberError
-from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.scope.symbols import (
     AglScopeError,
     AmbiguousConstructorError,
     AmbiguousQualificationError,
-    DeclarationSelection,
     DuplicateDeclarationError,
-    OwnerMemberSelection,
     TypeArgumentsError,
     UnknownMemberError,
     UnknownQualifierError,
 )
-from agnette.agl.syntax.types import NameT
-from agnette.agl.syntax.visitor import walk
-from tests.agl.module_graph import resolve_inline_entry
 from tests.agl.qualifier_support import (
     Probe,
     Scenario,
@@ -811,35 +805,6 @@ _SCENARIOS = {
             ),
         },
     ),
-    "scoped-use-beats-root-own-declaration": Scenario(
-        modules={"s": _S},
-        header=("import s", "record R\n  x: int"),
-        probes={
-            "value": accepted(
-                'scope r\n  use s::*\n  def v() = R(y = "a")\nend r\n\nr::v()',
-                "record s::R\n  y: text",
-            ),
-            "annotation": accepted(
-                "scope r\n  use s::*\n  def v() = fn(p: R) => p.y\nend r\n\nr::v()", "s::R -> text"
-            ),
-            "pattern": accepted(
-                'scope r\n  use s::*\n  def v() = case R(y = "a") of\n    | R(y) => y\nend r'
-                "\n\nr::v()",
-                "text",
-            ),
-            "receiver": accepted(
-                "scope r\n  use s::*\n  def R::m(self) -> text = self.y\n"
-                '  def v() = R(y = "a").m()\nend r\n\nr::v()',
-                "text",
-            ),
-            "root-own-outside-region": accepted("R(x = 1)", "record R\n  x: int"),
-            "own-in-region-beats-use": accepted(
-                "scope r\n  use s::*\n  record R\n    w: int\n  def v() = R(w = 1)\nend r"
-                "\n\nr::v()",
-                "record r::R\n  w: int",
-            ),
-        },
-    ),
     "a-route-and-an-imported-scope-of-its-name-reaching-one-declaration-are-one": Scenario(
         modules={
             "lib": "def f() -> int = 1\n",
@@ -1083,8 +1048,6 @@ _SCENARIOS = {
         # One entry: a REPL entry re-importing a module supersedes its earlier import.
         header=("import tl\nimport tl::* hiding Geo::Inner",),
         probes={
-            "hidden-value": rejected("Geo::Inner(y = 1)", HiddenMemberError, "Geo::Inner"),
-            **type_positions_rejected("hidden", "Geo::Inner", HiddenMemberError),
             **type_positions("route-not-hidden", "tl::Geo::Inner", "tl::Geo::Inner"),
             **type_positions_rejected("unknown-member", "Geo::Nope", UnknownMemberError),
             **type_positions_rejected("unknown-qualifier", "Nope::Inner", UnknownQualifierError),
@@ -1174,6 +1137,9 @@ _SCENARIOS = {
         header=(_NESTED_UNDER_GENERICS, "type Rows[A] = E[array[A]]"),
         probes={
             "inline-member-value": accepted("E[int]::A(a = 1)", "record E::A[int]\n  a: int"),
+            "inline-member-beside-nested-record": accepted(
+                "fn(p: E[int]::A, q: E::Inner) => q.x", "(E::A[int], E::Inner) -> int"
+            ),
             "alias-inline-member-annotation": accepted(
                 "fn(p: Rows[int]::A) => p.a", "E::A[array[int]] -> array[int]"
             ),
@@ -1776,22 +1742,3 @@ class TestFullPathLookup:
     @pytest.mark.parametrize("scenario", scenario_params(_SCENARIOS))
     def test_semantics_and_entry_boundaries(self, tmp_path: Path, scenario: Scenario) -> None:
         assert_scenario(tmp_path, scenario)
-
-
-def test_scope_records_whether_a_spelling_selects_an_inline_member_or_a_declaration() -> None:
-    """``E[int]::A`` selects enum ``E``'s inline member; ``E::Inner`` the record at that path."""
-    source = (
-        "enum E[T]\n  | A(a: T)\n  | B\nrecord E::Inner\n  x: int\n"
-        "fn(p: E[int]::A, q: E::Inner) => q.x"
-    )
-    entry = resolve_inline_entry(source)
-    names: list[NameT] = []
-    walk(entry.program, lambda node: names.append(node) if isinstance(node, NameT) else None)
-    member, nested = (
-        entry.owner_declarations[node.qualifier.node_id]
-        for node in names
-        if node.qualifier is not None
-    )
-
-    assert member == OwnerMemberSelection((ENTRY_ID, (), "E"), "A")
-    assert nested == DeclarationSelection((ENTRY_ID, ("E",), "Inner"))

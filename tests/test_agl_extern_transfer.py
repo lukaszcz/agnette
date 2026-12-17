@@ -6,6 +6,7 @@ import itertools
 import pickle
 from collections.abc import Callable
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 import pytest
@@ -114,7 +115,7 @@ def _enum(
 class _World:
     """A registry with one nominal of each shape, plus a round-trip driver."""
 
-    def __init__(self) -> None:
+    def __init__(self, directory: Path) -> None:
         self.registry = ExternRegistry()
         self.point = _nominal(self.registry, "Point", NominalKind.RECORD, ("x", "y"))
         self.node = _nominal(
@@ -125,7 +126,10 @@ class _World:
         chain = _enum(self.registry, "Chain", {"End": (), "Link": ("value", "rest")})
         self.end = chain["End"]
         self.link = chain["Link"]
-        self.transfer = cast(_Transfer, getattr(self.registry._agl_module(), "transfer"))
+        companion = directory / "transfer_companion.py"
+        companion.write_text("from agl import transfer\n")
+        loaded = self.registry.load_companion(ENTRY_ID, companion)
+        self.transfer = cast(_Transfer, getattr(loaded, "transfer"))
 
     def call(
         self,
@@ -160,8 +164,8 @@ def _proxy(function: FunctionValue) -> AglCallableProxy:
 
 
 @pytest.fixture
-def world() -> _World:
-    return _World()
+def world(tmp_path: Path) -> _World:
+    return _World(tmp_path)
 
 
 def _header(transfer: _Transfer) -> bytes:
@@ -461,8 +465,10 @@ def test_carrier_value_is_a_copy(world: _World) -> None:
     assert seen[0].fields["message"] is seen[0].fields["why"]
 
 
-def test_foreign_image_token_is_rejected(world: _World) -> None:
-    other = _World()
+def test_foreign_image_token_is_rejected(world: _World, tmp_path: Path) -> None:
+    other_directory = tmp_path / "other"
+    other_directory.mkdir()
+    other = _World(other_directory)
 
     def companion(transfer: _Transfer, arg: object) -> object:
         data = other.transfer.dumps(arg)

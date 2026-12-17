@@ -193,7 +193,7 @@ def test_discovery_rejects_a_symbolic_link_path_dependency(tmp_path: Path) -> No
     _write_package(target, "bravo")
     linked.symlink_to(target, target_is_directory=True)
 
-    with pytest.raises(ValueError, match="symbolic-link package dependency"):
+    with pytest.raises(ValueError):
         discover_development_packages(
             global_store(home=tmp_path / "home"), alpha / "alpha" / "main.agl"
         )

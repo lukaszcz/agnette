@@ -20,15 +20,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.runtime.processes import ProcessHostError
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
 from agnette.core.process import terminating_signals_exit
 from tests._agl_helpers import agl_roots, repl_session_with_root, run_inline_code
+from tests._signal_helpers import before_each_poll
 from tests.agl.isolated_runner import run_callable
 
 _LIBRARY_AGL = """\
@@ -37,6 +36,9 @@ extern def spawn(tag: text) -> text
 
 @extern-name("spawn_finisher")
 extern def finisher(tag: text) -> text
+
+@extern-name("spawn_stubborn")
+extern def stubborn() -> text
 
 @extern-name("spawn_marker")
 extern def marker(path: text) -> text
@@ -59,6 +61,9 @@ extern def consume(id: text) -> unit
 @extern-name("detach_process")
 extern def detach(id: text) -> unit
 
+@extern-name("record_id")
+extern def save-id(id: text, path: text) -> unit
+
 @extern-name("touch_state")
 extern def touch() -> unit
 
@@ -77,6 +82,7 @@ extern def sigint-when-blocked() -> unit
 
 _LIBRARY_PY = """\
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -105,6 +111,23 @@ def spawn_sleeper(tag):
         finally:
             _say(f"{tag} terminated")
         return b""
+
+    info = runtime.processes.fork(child, ())
+    os.close(announce)
+    os.read(ready, 1)
+    os.close(ready)
+    return info.id
+
+
+def spawn_stubborn():
+    # Returns once the child ignores SIGTERM, so only a SIGKILL ends it.
+    ready, announce = os.pipe()
+
+    def child():
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.write(announce, b"r")
+        while True:
+            time.sleep(60)
 
     info = runtime.processes.fork(child, ())
     os.close(announce)
@@ -178,6 +201,11 @@ def consume_outcome(id):
 
 def detach_process(id):
     runtime.processes.detach(id)
+
+
+def record_id(id, path):
+    with open(path, "w") as file:
+        file.write(id)
 
 
 def touch_state():
@@ -428,47 +456,39 @@ def _drive_repl(
     """Evaluate the entries among *steps*, recording each one's success.
 
     Directives act on the session directly: ``!close``, ``!reset``, ``!mark X`` (announce X),
-    ``!load PATH`` (record each loaded entry's success),
-    ``!interrupted-reset`` (a reset during which ending the processes is interrupted; records
-    whether the interrupt escaped), ``!fork-handle`` (fork and settle a child through the
-    session's process host) and ``!handle-known`` (records whether that handle is still known).
+    ``!load PATH`` (record each loaded entry's success), ``!interrupted-reset`` (a reset
+    whose wait for the ending processes gets a SIGINT; records whether the interrupt escaped)
+    and ``!consume-recorded PATH`` (an entry consuming the process id ``save-id`` wrote to PATH).
     """
     sessions = _MarkingSessions() if marking else None
     session = repl_session_with_root(workdir, session_host=sessions, trace_path=trace)
-    roots = session._roots
     outcomes = []
-    handle = ""
     try:
         for step in steps:
             if step == "!close":
                 session.close()
             elif step == "!reset":
                 session.reset()
-                # The reset forgets the root the helper installed.
-                session._roots = roots
             elif step == "!interrupted-reset":
-                with mock.patch.object(
-                    session._host.processes, "end", side_effect=KeyboardInterrupt
-                ):
+                interrupts = [signal.SIGINT]
+
+                def interrupt(call: int) -> None:
+                    if interrupts:
+                        os.kill(os.getpid(), interrupts.pop())
+
+                with before_each_poll(interrupt):
                     try:
                         session.reset()
                         outcomes.append(False)
                     except KeyboardInterrupt:
                         outcomes.append(True)
-                session._roots = roots
             elif step.startswith("!load "):
                 outcomes.extend(result.ok for result in session.load_file(Path(step[6:])))
             elif step.startswith("!mark "):
                 os.write(1, f"--{step.removeprefix('!mark ')}--\n".encode())
-            elif step == "!fork-handle":
-                handle = session._host.processes.fork(lambda: b"", ()).id
-                session._host.processes.settle(handle)
-            elif step == "!handle-known":
-                try:
-                    session._host.processes.settle(handle)
-                    outcomes.append(True)
-                except ProcessHostError:
-                    outcomes.append(False)
+            elif step.startswith("!consume-recorded "):
+                recorded = Path(step.removeprefix("!consume-recorded ")).read_text()
+                outcomes.append(session.eval_entry(f'{_IMPORT}\nconsume("{recorded}")').ok)
             else:
                 outcomes.append(session.eval_entry(step).ok)
     finally:
@@ -570,6 +590,7 @@ def _reset_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
     pids = workdir / "pids"
     trace = workdir / "trace.jsonl"
     survivor = workdir / "survivor"
+    handled = workdir / "handled"
     plans: _Plans = {
         "reset": (
             [
@@ -577,10 +598,10 @@ def _reset_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
                 "touch()",
                 'spawn("before")',
                 f'detach(marker("{survivor}"))',
-                "!fork-handle",
-                "!handle-known",
+                f'let handled = marker("{handled}.done")\nsave-id(handled, "{handled}")',
+                "consume(handled)",
                 "!reset",
-                "!handle-known",
+                f"!consume-recorded {handled}",
                 "!mark reset done",
                 _IMPORT,
                 'spawn("after")',
@@ -588,7 +609,7 @@ def _reset_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
             {"marking": True},
         ),
         "interrupted_reset": (
-            [_IMPORT, "touch()", "let kept = 1", "!interrupted-reset", "kept"],
+            [_IMPORT, "touch()", "stubborn()", "let kept = 1", "!interrupted-reset", "kept"],
             {"marking": True},
         ),
         "nested_failure": ([_IMPORT, f'nested-failure("{pids}")', "!close"], {"trace": trace}),
@@ -669,7 +690,7 @@ def test_reset_ends_processes_then_sessions_then_state_and_the_session_stays_usa
 
 
 def test_reset_forgets_the_handles_of_the_processes_it_ended(resets: _Scenarios) -> None:
-    known_before, known_after = resets.results["reset"][4:6]
+    known_before, known_after = resets.results["reset"][5:7]
     assert (known_before, known_after) == (True, False)
 
 
@@ -683,7 +704,7 @@ def test_reset_completes_when_ending_the_processes_is_interrupted_again(
     name = "interrupted_reset"
     interrupted = _run_scenarios(_reset_family, tmp_path_factory, name, [name])
     # The interrupt escapes, yet the sessions and companion state closed and the session cleared.
-    assert interrupted.results[name] == [True, True, True, True, False]
+    assert interrupted.results[name] == [True, True, True, True, True, False]
     assert interrupted.output[name] == _RUN_END_CLEANUP
 
 

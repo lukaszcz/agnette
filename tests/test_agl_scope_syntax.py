@@ -618,21 +618,6 @@ def test_scoped_declarations_do_not_generate_runtime_initializers() -> None:
     assert result.ok
 
 
-def test_library_scope_regions_apply_entry_only_declaration_restrictions(tmp_path: Path) -> None:
-    root = tmp_path / "modules"
-    root.mkdir()
-    write_module_file(root, "library", "scope A\n  agent bot\nend A")
-
-    result = run_inline_code(
-        PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
-        "import library\n()",
-        roots=RootSet(roots=frozenset({root})),
-        default_stdlib=False,
-    )
-
-    assert not result.ok
-
-
 @pytest.mark.parametrize(
     ("entry", "library", "rejected"),
     (

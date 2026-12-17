@@ -17,7 +17,9 @@ program def main(root: path, scenario: text) -> unit =
         print(head-response.status)
         print(head-response.body)
         print(http::request(http::Method::Options, "https://x/y").status)
-        print(http::request(http::Method::Other("PURGE"), "https://x/y").status)
+        let other = http::request(http::Method::Other("PURGE"), "https://x/y")
+        print(other.status)
+        print(other.method.render())
     | "query_appended_to_existing_query" =>
         let response = http::get("https://x/y?a=1", query = {"b": "2"})
         print(response.status)
@@ -33,6 +35,8 @@ program def main(root: path, scenario: text) -> unit =
         print(http::post("https://x/y", body = http::Body::Text("hi", "text/plain")).status)
         print(http::post("https://x/y", body = http::Body::Json({"a": 1})).status)
         print(http::post("https://x/y", body = http::Body::Form({"a": "1"})).status)
+        print(http::post("https://x/y", body = http::Body::Json({"amount": 0.10})).status)
+        print(http::post("https://x/y", body = http::Body::Form({"a b": "c&d"})).status)
     | "receive_kinds_decode_ignore_and_save" =>
         print(http::get("https://x/y").body)
         print(http::get("https://x/y", receive = http::Receive::Ignore).body)
@@ -40,6 +44,9 @@ program def main(root: path, scenario: text) -> unit =
         let saved = http::get("https://x/y", receive = http::Receive::Save(destination))
         print(saved.body)
         print(fs::read(destination))
+        let downloaded = path::join([root, "downloaded.bin"])
+        print(http::download("https://x/y", downloaded).status)
+        print(fs::read(downloaded))
     | "cookies_in_and_out" =>
         let response = http::get("https://example.org/y", cookies = {"req": "in"})
         print(response.cookies)
@@ -49,6 +56,7 @@ program def main(root: path, scenario: text) -> unit =
         print(http::get("https://x/y",
           headers = http::headers({"Authorization": "stale"}),
           auth = http::Auth::Bearer("tok2")).status)
+        print(http::get("https://x/y", auth = http::Auth::Basic("user", "pä")).status)
     | "redirect_followed_to_final_url" =>
         let response = http::get("https://x/start")
         print(response.status)

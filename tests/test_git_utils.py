@@ -10,9 +10,6 @@ import pytest
 
 from agnette.vcs.git import (
     WorktreeInfo,
-    _branch_upstream,
-    _git_args,
-    _is_ancestor,
     branch_can_delete,
     branch_delete,
     checkout_root,
@@ -25,6 +22,7 @@ from agnette.vcs.git import (
     fetch_output,
     fetch_prune_all,
     find_first_git_repo,
+    first_git_repo,
     git_common_dir,
     has_commits,
     has_staged_changes,
@@ -42,6 +40,7 @@ from agnette.vcs.git import (
     worktree_remove,
 )
 from tests._git_helpers import (
+    add_linked_worktree,
     clone_local_remote,
     clone_with_fork_remote,
     commit_file,
@@ -49,22 +48,6 @@ from tests._git_helpers import (
     git_run,
     init_repo,
 )
-
-# ---------------------------------------------------------------------------
-# _git_args — pure function, no mocking needed
-# ---------------------------------------------------------------------------
-
-
-class TestGitArgs:
-    def test_repo_dir_returns_git_with_C_flag(self, tmp_path: Path) -> None:
-        result = _git_args(tmp_path)
-        assert result == ["git", "-C", str(tmp_path)]
-
-    def test_repo_dir_string_representation(self, tmp_path: Path) -> None:
-        repo = tmp_path / "my-repo"
-        result = _git_args(repo)
-        assert result[2] == str(repo)
-
 
 # ---------------------------------------------------------------------------
 # containing_root / exact_repo_root
@@ -131,19 +114,17 @@ class TestGenericGitProbeHelpers:
 
         assert has_commits(repo, env=env) is True
 
-    # has_staged_changes: the error-exit path (unexpected returncode → SystemExit)
-    # is kept as a behavioral fake because triggering a real git error exit with
-    # returncode ≥ 2 from `git diff --cached --quiet` requires contriving a broken
-    # git state that is impractical in a deterministic test environment.
-    def test_has_staged_changes_exits_on_unexpected_status(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_has_staged_changes_exits_when_git_fails(
+        self, tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setattr(
-            "agnette.vcs.git.capture_or_exit", lambda *_a, **_kw: (128, "", "fatal")
-        )
+        repo = init_repo(tmp_path / "repo", env)
+        outside = tmp_path / "outside"
 
-        with pytest.raises(SystemExit):
-            has_staged_changes(tmp_path, [Path("config.toml")])
+        with pytest.raises(SystemExit) as raised:
+            has_staged_changes(repo, [outside], env=env)
+
+        assert raised.value.code == 128
+        assert str(outside) in capsys.readouterr().err
 
     def test_has_staged_changes_returns_false_when_nothing_staged(
         self, tmp_path: Path, env: dict[str, str]
@@ -163,9 +144,60 @@ class TestGenericGitProbeHelpers:
         subprocess.run(["git", "add", "new.txt"], cwd=repo, env=env, check=True)
         assert has_staged_changes(repo, [new_file], env=env) is True
 
-    def test_repo_name_from_url_rejects_empty_name(self) -> None:
+
+# ---------------------------------------------------------------------------
+# repo_name_from_url
+# ---------------------------------------------------------------------------
+
+
+class TestRepoNameFromUrl:
+    """The name `agm init --clone` and `agm dep new` give a repository's directory."""
+
+    @pytest.mark.parametrize(
+        ("url", "name"),
+        [
+            ("https://github.com/org/mylib", "mylib"),
+            ("https://github.com/org/mylib.git", "mylib"),
+            ("https://github.com/org/mylib/", "mylib"),
+            ("https://github.com/org/mylib.git//", "mylib"),
+            ("https://github.com/org/mylib.git.git", "mylib.git"),
+            ("ssh://git@github.com/org/my-lib.git", "my-lib"),
+            ("git://example.com/my_lib", "my_lib"),
+            ("git@github.com:org/mylib.git", "mylib"),
+            ("git@github.com:org/mylib", "mylib"),
+            ("git@github.com:mylib.git", "mylib"),
+            ("host:mylib", "mylib"),
+            ("/home/user/repos/mylib", "mylib"),
+            ("../repos/mylib.git", "mylib"),
+            ("./dir:with-colon/mylib", "mylib"),
+            ("mylib.git", "mylib"),
+            ("mylib", "mylib"),
+            ("projekt-żółw", "projekt-żółw"),
+        ],
+    )
+    def test_names_the_last_path_segment_without_its_git_suffix(self, url: str, name: str) -> None:
+        assert repo_name_from_url(url) == name
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "",
+            "/",
+            "///",
+            ".",
+            "..",
+            ".git",
+            "..git",
+            "https://github.com/org/..",
+            "https://github.com/org/../",
+            "https://github.com/org/.git",
+            "git@github.com:",
+            "git@github.com:..",
+        ],
+    )
+    def test_rejects_a_url_naming_no_directory_of_its_own(self, url: str) -> None:
         with pytest.raises(ValueError):
-            repo_name_from_url("/")
+            repo_name_from_url(url)
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +215,14 @@ class TestIsGitRepo:
         plain = tmp_path / "notarepo"
         plain.mkdir()
         assert is_git_repo(plain) is False
+
+    def test_returns_false_inside_the_git_directory(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Git answers "false" with success inside ``.git``, which is no work tree."""
+        repo = tmp_path / "repo"
+        init_repo(repo, env)
+        assert is_git_repo(repo / ".git") is False
 
     def test_an_absent_git_answers_no_quietly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -765,43 +805,6 @@ class TestWorktreeList:
         assert len(result) == 1
         assert result[0] == WorktreeInfo(path=Path("/repo"), branch="main")
 
-    def test_skips_prunable_worktree(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        """Worktrees whose directory git reports as prunable (gitdir points to a
-        non-existent location) must be omitted so callers never operate on a
-        missing directory."""
-        porcelain = (
-            "worktree /repo\nbranch refs/heads/main\n\n"
-            "worktree /repo-wt/gone\nbranch refs/heads/gone\n"
-            "prunable gitdir file points to non-existent location\n\n"
-            "worktree /repo-wt/feature\nbranch refs/heads/feature\n\n"
-        )
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: porcelain,
-        )
-        result = worktree_list(tmp_path)
-        assert result == [
-            WorktreeInfo(path=Path("/repo"), branch="main"),
-            WorktreeInfo(path=Path("/repo-wt/feature"), branch="feature"),
-        ]
-
-    def test_skips_prunable_last_worktree_without_trailing_blank_line(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """A prunable entry that is the final block (no trailing blank line) must
-        also be dropped rather than flushed by the end-of-output handling."""
-        porcelain = (
-            "worktree /repo\nbranch refs/heads/main\n\n"
-            "worktree /repo-wt/gone\nbranch refs/heads/gone\n"
-            "prunable gitdir file points to non-existent location\n"
-        )
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: porcelain,
-        )
-        result = worktree_list(tmp_path)
-        assert result == [WorktreeInfo(path=Path("/repo"), branch="main")]
-
     def test_lists_real_worktrees(self, tmp_path: Path, env: dict[str, str]) -> None:
         repo = tmp_path / "repo"
         init_repo(repo, env)
@@ -815,6 +818,21 @@ class TestWorktreeList:
         result = worktree_list(repo, env=env)
         by_path = {info.path: info.branch for info in result}
         assert by_path == {repo: "main", wt: "feature"}
+
+    @pytest.mark.parametrize("gone_last", [True, False])
+    def test_skips_a_worktree_whose_directory_is_gone(
+        self, tmp_path: Path, env: dict[str, str], gone_last: bool
+    ) -> None:
+        """git lists a vanished worktree as prunable; callers must never operate on it."""
+        repo = init_repo(tmp_path / "repo", env)
+        kept = add_linked_worktree(repo, tmp_path / ("a" if gone_last else "z"), env, branch="kept")
+        gone = add_linked_worktree(repo, tmp_path / "m", env, branch="gone")
+        shutil.rmtree(gone)
+
+        assert worktree_list(repo, env=env) == [
+            WorktreeInfo(path=repo, branch="main"),
+            WorktreeInfo(path=kept, branch="kept"),
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -854,44 +872,6 @@ class TestBranchDelete:
         assert local_branch_exists(repo, "unmerged", env=env) is False
 
 
-class TestBranchUpstream:
-    def test_returns_upstream_of_a_tracking_branch(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        _source, clone = clone_local_remote(tmp_path, env)
-        assert _branch_upstream(clone, "main", env=env) == "origin/main"
-
-    def test_returns_none_when_the_branch_tracks_nothing(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        repo = init_repo(tmp_path / "repo", env)
-        assert _branch_upstream(repo, "main", env=env) is None
-
-    # Kept as a behavioral fake: git either resolves ``@{upstream}`` or fails,
-    # so a successful call returning empty output cannot be produced for real.
-    def test_returns_none_when_output_is_empty(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.setattr(
-            "agnette.vcs.git.capture_or_exit",
-            lambda cmd, **kwargs: (0, "\n", ""),
-        )
-        result = _branch_upstream(tmp_path, "feature")
-        assert result is None
-
-
-class TestIsAncestor:
-    def test_reports_ancestry_in_one_direction_only(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        repo = init_repo(tmp_path / "repo", env)
-        git_run(repo, ["checkout", "-b", "feature", "-q"], env)
-        commit_file(repo, env, name="feature.txt")
-
-        assert _is_ancestor(repo, "main", "feature", env=env) is True
-        assert _is_ancestor(repo, "feature", "main", env=env) is False
-
-
 class TestBranchCanDelete:
     def test_absent_branch_is_never_deletable(self, tmp_path: Path, env: dict[str, str]) -> None:
         repo = init_repo(tmp_path / "repo", env)
@@ -915,7 +895,6 @@ class TestBranchCanDelete:
     ) -> None:
         repo = init_repo(tmp_path / "repo", env)
         git_run(repo, ["branch", "merged"], env)
-        assert _branch_upstream(repo, "merged", env=env) is None
 
         assert branch_can_delete(repo, "merged", env=env) is True
 
@@ -1028,13 +1007,6 @@ class TestRemoteUnmergedBranches:
 
     # Kept as a behavioral fake: real `git for-each-ref` never emits empty
     # lines, so the filtering guard can only be exercised on synthetic output.
-    def test_filters_empty_lines(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: "\norigin/branch\n\n",
-        )
-        result = remote_unmerged_branches(tmp_path, base_ref="origin/main")
-        assert result == ["origin/branch"]
 
 
 # ---------------------------------------------------------------------------
@@ -1060,7 +1032,9 @@ class TestCreateTrackingBranch:
         assert git_output(clone, ["rev-parse", "feature"], env) == git_output(
             clone, ["rev-parse", "origin/feature"], env
         )
-        assert _branch_upstream(clone, "feature", env=env) == "origin/feature"
+        assert git_output(clone, ["rev-parse", "--abbrev-ref", "feature@{upstream}"], env) == (
+            "origin/feature"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1115,6 +1089,47 @@ class TestFindFirstGitRepo:
         monkeypatch.chdir(tmp_path)
 
         assert find_first_git_repo(Path("deps")) == nested
+
+    def test_prefers_a_shallower_repo_to_an_earlier_deeper_one(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        init_repo(tmp_path / "a" / "x" / "repo", env)
+        shallow = init_repo(tmp_path / "b", env)
+
+        assert find_first_git_repo(tmp_path) == shallow
+
+    def test_skips_a_stray_git_marker_that_is_no_repository(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        (tmp_path / "a-stray" / ".git").mkdir(parents=True)
+        repo = init_repo(tmp_path / "b-repo", env)
+
+        assert find_first_git_repo(tmp_path) == repo
+
+    def test_main_only_skips_a_linked_worktree(self, tmp_path: Path, env: dict[str, str]) -> None:
+        main = init_repo(tmp_path / "b-main", env)
+        linked = add_linked_worktree(main, tmp_path / "a-linked", env, branch="feature")
+
+        assert find_first_git_repo(tmp_path) == linked
+        assert find_first_git_repo(tmp_path, main_only=True) == main
+
+    def test_include_parent_returns_the_parent_checkout_itself(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        parent = init_repo(tmp_path / "parent", env)
+        init_repo(parent / "child", env)
+
+        assert first_git_repo(parent, include_parent=True) == parent
+        assert first_git_repo(parent) == parent / "child"
+
+    def test_include_parent_with_main_only_passes_over_a_linked_parent(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        main = init_repo(tmp_path / "main", env)
+        linked = add_linked_worktree(main, tmp_path / "linked", env, branch="feature")
+
+        assert first_git_repo(linked, include_parent=True) == linked
+        assert first_git_repo(linked, main_only=True, include_parent=True) is None
 
     def test_exits_when_no_git_repo_found(self, tmp_path: Path) -> None:
         (tmp_path / "notarepo").mkdir()

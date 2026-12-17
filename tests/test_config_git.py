@@ -77,7 +77,8 @@ class TestCommitConfigDirChanges:
         assert git_output(config_dir, ["show", "HEAD:feature/config.toml"], env) == "[deps]"
         assert git_output(config_dir, ["status", "--porcelain"], env) == ""
 
-    def test_dry_run_leaves_index_and_history_untouched(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("scoped", [True, False], ids=["add-paths", "all-configs"])
+    def test_dry_run_leaves_index_and_history_untouched(self, tmp_path: Path, scoped: bool) -> None:
         project_dir, env = self._make_repo(tmp_path)
         config_dir = project_dir / "config"
         workspace_config = self._write_workspace_config(project_dir)
@@ -87,7 +88,7 @@ class TestCommitConfigDirChanges:
             commit_config_dir_changes(
                 project_dir,
                 "chore: add config for feature",
-                add_paths=[workspace_config],
+                add_paths=[workspace_config] if scoped else None,
                 env=env,
             )
         finally:
@@ -245,6 +246,17 @@ class TestCommitConfigDirChanges:
         assert git_rev(config_dir, env) == before
         assert git_output(config_dir, ["diff", "--cached", "--name-only"], env) == "unrelated.txt"
         assert (config_dir / "unrelated.txt").read_text(encoding="utf-8") == "keep staged\n"
+
+    def test_no_changes_to_any_config_make_no_commit(self, tmp_path: Path) -> None:
+        project_dir, env = self._make_repo(tmp_path)
+        config_dir = project_dir / "config"
+        commit_file(config_dir, env, name="config.toml", content="[deps]\n")
+        before = git_rev(config_dir, env)
+
+        commit_config_dir_changes(project_dir, "chore: test", env=env)
+
+        assert git_rev(config_dir, env) == before
+        assert git_output(config_dir, ["status", "--porcelain"], env) == ""
 
     def test_git_add_failure_preserves_index_and_history(self, tmp_path: Path) -> None:
         project_dir, env = self._make_repo(tmp_path)

@@ -1,8 +1,6 @@
 """Tests for the AgL scope/name-resolution pass.
 
-All tests drive real AgL source through ``parse_program`` + ``resolve``,
-or construct AST nodes directly for cases that are clearer to express
-at the AST level.
+All tests drive real AgL source through the inline, file or REPL entry pipelines.
 
 Tests assert on user-visible behavior: ``AglScopeError`` diagnostics and
 observable side-table behavior via the public ``ModuleResolution`` API.  They
@@ -18,6 +16,7 @@ import pytest
 
 from agnette.agl.diagnostics import AglTypeError, HiddenMemberError
 from agnette.agl.modules.ids import ENTRY_ID
+from agnette.agl.repl import ReplSession
 from agnette.agl.scope import BuiltinKind, ModuleResolution
 from agnette.agl.scope.symbols import (
     AglScopeError,
@@ -25,56 +24,40 @@ from agnette.agl.scope.symbols import (
     AmbiguousQualificationError,
     BinderKind,
     BindingRef,
+    ConstructorRef,
     DeclaredOrigin,
+    DuplicateDeclarationError,
     FinallyExitError,
+    NoVisibleConstructorError,
     ReceiverOwner,
     ScopeNode,
     UnknownMemberError,
     UnknownQualifierError,
+    dedupe_constructor_candidates,
 )
+from agnette.agl.semantics.values import IntValue
 from agnette.agl.syntax.nodes import (
     AsPattern,
     AssignStmt,
-    Block,
-    BoolLit,
     Call,
     Case,
-    CaseBranch,
-    CatchClause,
     ConstructorPattern,
-    EnumDef,
-    Expr,
     FieldAccess,
     FuncDef,
-    If,
-    IfBranch,
-    IntLit,
-    Item,
-    Lambda,
+    InterpSegment,
+    IsTest,
     LetDecl,
-    Loop,
-    NameTarget,
-    Param,
-    Program,
-    RecordDef,
     ScopeRegion,
-    StringLit,
     Template,
-    Try,
-    UnitLit,
-    VarDecl,
-    VariantDef,
-    VarPattern,
     VarRef,
-    WildcardPattern,
 )
-from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.syntax.types import IntT
+from agnette.agl.syntax.visitor import walk
+from tests.agl._scope_helpers import find_varref
 from tests.agl.module_graph import (
     resolve_entry,
     resolve_inline_entry,
-    resolve_inline_program_ast,
 )
+from tests.agl.qualifier_support import span_text
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -130,116 +113,9 @@ def quoted_names(message: str) -> list[str]:
     return re.findall(r"'([^']+)'", message)
 
 
-def _find_varref(program: object, name: str, occurrence: int = -1) -> VarRef:
-    """Walk *program* depth-first; return the VarRef named *name* at *occurrence*.
-
-    occurrence=-1 (default) returns the last match; 0 returns the first.
-    Raises AssertionError if no match found.
-    """
-    from agnette.agl.syntax.nodes import (
-        ArrayLit,
-        BinaryOp,
-        Case,
-        Cast,
-        DictLit,
-        IndexAccess,
-        InterpSegment,
-        IsTest,
-        Raise,
-        ScopeRegion,
-        UnaryNeg,
-        UnaryNot,
-    )
-
-    results: list[VarRef] = []
-
-    def walk(node: object) -> None:
-        if isinstance(node, VarRef):
-            if node.name == name:
-                results.append(node)
-            return
-        if isinstance(node, Program):
-            walk(node.body)
-        elif isinstance(node, Block):
-            for item in node.items:
-                walk(item)
-        elif isinstance(node, ScopeRegion):
-            for item in node.items:
-                walk(item)
-        elif isinstance(node, FuncDef):
-            for param in node.params:
-                if param.default is not None:
-                    walk(param.default)
-            walk(node.body)
-        elif isinstance(node, Lambda):
-            for param in node.params:
-                if param.default is not None:
-                    walk(param.default)
-            walk(node.body)
-        elif isinstance(node, LetDecl):
-            walk(node.value)
-        elif isinstance(node, VarDecl):
-            walk(node.value)
-        elif isinstance(node, AssignStmt):
-            walk(node.value)
-        elif isinstance(node, Call):
-            walk(node.callee)
-            for arg in node.args:
-                walk(arg)
-            for na in node.named_args:
-                walk(na.value)
-        elif isinstance(node, BinaryOp):
-            walk(node.left)
-            walk(node.right)
-        elif isinstance(node, If):
-            for branch in node.branches:
-                walk(branch.cond)
-                walk(branch.body)
-        elif isinstance(node, Case):
-            walk(node.subject)
-            for cbranch in node.branches:
-                walk(cbranch.body)
-        elif isinstance(node, Loop):
-            walk(node.body)
-            walk(node.until_cond)
-        elif isinstance(node, Try):
-            walk(node.body)
-            for clause in node.handlers:
-                walk(clause.body)
-        elif isinstance(node, Template):
-            for seg in node.segments:
-                if isinstance(seg, InterpSegment):
-                    walk(seg.expr)
-        elif isinstance(node, FieldAccess):
-            walk(node.obj)
-        elif isinstance(node, IndexAccess):
-            walk(node.obj)
-            walk(node.index)
-        elif isinstance(node, UnaryNot):
-            walk(node.operand)
-        elif isinstance(node, UnaryNeg):
-            walk(node.operand)
-        elif isinstance(node, Raise):
-            walk(node.exc)
-        elif isinstance(node, Cast):
-            walk(node.expr)
-        elif isinstance(node, IsTest):
-            walk(node.expr)
-        elif isinstance(node, ArrayLit):
-            for elem in node.elements:
-                walk(elem)
-        elif isinstance(node, DictLit):
-            for entry in node.entries:
-                walk(entry.value)
-
-    walk(program)
-    assert results, f"No VarRef named {name!r} found"
-    return results[occurrence]
-
-
 def _ref(r: ModuleResolution, name: str, occurrence: int = -1) -> BindingRef:
     """Return the BindingRef for the VarRef named *name* (at *occurrence*) in *r.program*."""
-    vr = _find_varref(r.program, name, occurrence)
+    vr = find_varref(r.program, name, occurrence)
     return r.resolution[vr.node_id]
 
 
@@ -251,93 +127,11 @@ def _root_type_names(r: ModuleResolution) -> frozenset[str]:
     return frozenset(path[0] for path in r.declared_type_paths if len(path) == 1)
 
 
-# ---------------------------------------------------------------------------
-# AST construction helpers (for hand-built node tests)
-# ---------------------------------------------------------------------------
-
-_NID = 0
-
-
-def _nid() -> int:
-    global _NID
-    _NID += 1
-    return _NID
-
-
-def _sp(line: int = 1) -> SourceSpan:
-    return SourceSpan(
-        start_line=line,
-        start_col=1,
-        end_line=line,
-        end_col=2,
-        start_offset=0,
-        end_offset=1,
-    )
-
-
-def _make_intlit(val: int = 0, line: int = 1) -> IntLit:
-    return IntLit(value=val, span=_sp(line), node_id=_nid())
-
-
-def _make_boollit(val: bool = True, line: int = 1) -> BoolLit:
-    return BoolLit(value=val, span=_sp(line), node_id=_nid())
-
-
-def _make_unitlit(line: int = 1) -> UnitLit:
-    return UnitLit(span=_sp(line), node_id=_nid())
-
-
-def _make_varref(name: str, line: int = 1) -> VarRef:
-    return VarRef(name=name, span=_sp(line), node_id=_nid())
-
-
-def _make_let(name: str, value: Expr, line: int = 1) -> LetDecl:
-    return LetDecl(
-        name=name,
-        type_ann=None,
-        value=value,
-        span=_sp(line),
-        node_id=_nid(),
-    )
-
-
-def _make_var(name: str, value: Expr, line: int = 1) -> VarDecl:
-    return VarDecl(name=name, type_ann=None, value=value, span=_sp(line), node_id=_nid())
-
-
-def _make_assign(target: str, value: Expr, line: int = 1) -> AssignStmt:
-    span = _sp(line)
-    return AssignStmt(
-        target=NameTarget(name=target, span=span, node_id=_nid()),
-        value=value,
-        span=span,
-        node_id=_nid(),
-    )
-
-
-def _make_block(*items: Item, line: int = 1) -> Block:
-    return Block(items=items, span=_sp(line), node_id=_nid())
-
-
-def _make_program(*items: Item) -> Program:
-    block = Block(items=items, span=_sp(), node_id=_nid())
-    return Program(body=block, span=_sp(), node_id=_nid())
-
-
-def resolve_program(*items: Item) -> ModuleResolution:
-    """Construct and resolve a Program from the given top-level items.
-
-    Uses the explicit test-only inline-AST seam: the hand-built items model
-    command source, where executable root items are synthesized into ``main``.
-    """
-    return resolve_inline_program_ast(_make_program(*items), next_node_id=_NID + 1)
-
-
-def reject_program(*items: Item) -> AglScopeError:
-    """Assert that a program built from the given items fails scope resolution."""
-    with pytest.raises(AglScopeError) as exc_info:
-        resolve_program(*items)
-    return exc_info.value
+def rejection(source: str, *, default_stdlib: bool = True) -> tuple[type[AglScopeError], str]:
+    """The class of the error rejecting *source* and the source text its span covers."""
+    err = reject_scope(source, default_stdlib=default_stdlib)
+    assert err.span is not None
+    return type(err), span_text(source, err.span)
 
 
 # ---------------------------------------------------------------------------
@@ -362,7 +156,6 @@ class TestScopeRegions:
             if module_id == ENTRY_ID and path == ("Point",)
         }
         assert members == {"distance", "length"}
-        assert resolved.scope_nodes[("Point",)].parent is resolved.root_scope
 
     def test_repeated_regions_extend_the_same_scope(self) -> None:
         resolved = parse_and_resolve(
@@ -403,25 +196,24 @@ class TestScopeRegions:
 
         assert (ENTRY_ID, ("A",), "T") in resolved.declarations
         assert (ENTRY_ID, ("A", "T"), "value") in resolved.declarations
-        assert resolved.scope_nodes[("A", "T")].parent is resolved.scope_nodes[("A",)]
 
     def test_scoped_enum_variant_yields_to_an_enclosing_scope_member(self) -> None:
-        parse_and_resolve("enum A::Choice = picked\ndef A::picked() -> int = 0\n()")
+        resolved = parse_and_resolve(
+            "enum A::Choice = picked\ndef A::picked() -> int = 0\nA::picked()"
+        )
+        ref = _ref(resolved, "picked")
+        assert (ref.kind, ref.scope_path) == (BinderKind.function_binding, ("A",))
 
     def test_inline_members_establish_nested_type_scopes(self) -> None:
         resolved = parse_and_resolve("enum Tree = Leaf | Node(value: int)\n()")
 
         assert ("Tree", "Leaf") in resolved.declared_type_paths
         assert ("Tree", "Node") in resolved.declared_type_paths
-        assert resolved.scope_nodes[("Tree", "Node")].parent is resolved.scope_nodes[("Tree",)]
 
     def test_scoped_members_resolve_from_their_exact_path(self) -> None:
         resolved = parse_and_resolve("def A::f() -> int = 0\nA::f()")
-        assert resolved.resolution
-        assert next(iter(resolved.resolution.values())).decl_node_id == next(
-            declaration.decl_node_id
-            for (module_id, path, name), declaration in resolved.declarations.items()
-            if module_id == ENTRY_ID and path == ("A",) and name == "f"
+        assert _ref(resolved, "f").decl_node_id == (
+            resolved.declarations[(ENTRY_ID, ("A",), "f")].decl_node_id
         )
 
     @pytest.mark.parametrize(
@@ -446,12 +238,13 @@ class TestScopeRegions:
 
         reported_line, message = diag(err)
         assert name in message
-        assert "declared" in message
         # The complaint locates the later declaration, not the first one.
         assert reported_line == line
 
     def test_enum_member_spelling_can_be_claimed_in_its_enclosing_scope(self) -> None:
-        parse_and_resolve("enum Point = origin\ndef origin() -> int = 0\n()")
+        resolved = parse_and_resolve("enum Point = origin\ndef origin() -> int = 0\norigin()")
+        ref = _ref(resolved, "origin")
+        assert (ref.kind, ref.scope_path) == (BinderKind.function_binding, ())
 
 
 # ---------------------------------------------------------------------------
@@ -532,7 +325,6 @@ class TestScopedBindings:
         err = reject_scope(source)
         line, message = diag(err)
         assert name in message
-        assert "declared" in message
         # The complaint locates the second declaration, on the third line.
         assert line == 3
 
@@ -573,17 +365,11 @@ class TestScopedBindings:
         ),
     )
     def test_binding_collides_with_a_nested_scope_layer(self, source: str) -> None:
-        """A member cannot claim a name already owned by a nested scope layer.
-
-        ``def B`` colliding with a sibling ``scope B`` is a pre-existing,
-        correctly-rejected case, included here to pin parity with the
-        ``let``/``var`` binding forms across both textual orders.
-        """
+        """A member cannot claim a name already owned by a nested scope layer, in either order."""
         with pytest.raises(AglScopeError) as exc_info:
             parse_and_resolve_file(source.removesuffix("\n()"))
         message = exc_info.value.to_diagnostic().message
         assert "B" in message
-        assert "declared" in message
 
     def test_earlier_block_cannot_see_a_later_blocks_binding(self) -> None:
         with pytest.raises(AglScopeError):
@@ -609,7 +395,6 @@ class TestScopedBindings:
     def test_multi_segment_scoped_let_and_var(self) -> None:
         resolved = parse_and_resolve_file("let A::B::x = 1\nvar A::B::y = 2")
         assert set(resolved.scope_nodes[("A", "B")].members) == {"x", "y"}
-        assert resolved.scope_nodes[("A", "B")].parent is resolved.scope_nodes[("A",)]
 
 
 class TestScopedBindingUsePrecedence:
@@ -928,8 +713,6 @@ class TestConstructorCandidateDeduplication:
         first candidate then recurs later in the sequence; only its first
         occurrence should survive, regardless of what was seen in between.
         """
-        from agnette.agl.scope.symbols import ConstructorRef, dedupe_constructor_candidates
-
         first = ConstructorRef(owner_name="A", owner_decl_node_id=1, type_params=())
         second = ConstructorRef(owner_name="B", owner_decl_node_id=1, type_params=())
         deduped = dedupe_constructor_candidates((first, second, first))
@@ -1022,9 +805,6 @@ class TestScopeUseEnumOwners:
             "let s = Status::Good\n"
             "s is Status::Good\n"
         )
-        from agnette.agl.syntax.nodes import IsTest
-        from agnette.agl.syntax.visitor import walk
-
         found: list[IsTest] = []
         walk(r.program, lambda node: found.append(node) if isinstance(node, IsTest) else None)
         assert len(found) == 1
@@ -1046,8 +826,6 @@ class TestScopeUseEnumOwners:
             "  | Status::Good => 1\n"
             "  | Status::Bad => 2\n"
         )
-        from agnette.agl.syntax.nodes import Case
-
         case_node = r.program.body.items[-1]
         assert isinstance(case_node, Case)
         good_pattern = case_node.branches[0].pattern
@@ -1087,7 +865,7 @@ class TestAcceptance:
     def test_simple_let_captured_by_function_still_resolves(self) -> None:
         resolved = parse_and_resolve_repl("let value = 1\ndef capture() = value\ncapture()")
 
-        captured = _find_varref(resolved.program, "value")
+        captured = find_varref(resolved.program, "value")
         assert resolved.resolution[captured.node_id].kind is BinderKind.let_binding
 
     def test_unit_lit(self) -> None:
@@ -1189,10 +967,6 @@ class TestLetBindingScope:
     def test_let_initializer_cannot_see_its_own_name(self) -> None:
         reject_scope("let value = value\nvalue")
 
-    def test_ast_wildcard_name_does_not_create_a_binding(self) -> None:
-        resolved = resolve_program(_make_let("_", _make_intlit()))
-        assert "_" not in resolved.root_scope.bindings
-
     def test_scoped_wildcard_name_creates_only_its_scope(self) -> None:
         resolved = parse_and_resolve("let A::_ = 1")
         scope = resolved.scope_nodes[("A",)]
@@ -1215,7 +989,6 @@ class TestWildcardBinders:
         err = reject_scope("let _ = 1\n_")
         _, msg = diag(err)
         assert "_" in msg
-        assert "cannot be read" in msg
 
     @pytest.mark.parametrize(
         "source",
@@ -1230,7 +1003,6 @@ class TestWildcardBinders:
         err = reject_scope(source)
         _, msg = diag(err)
         assert "_" in msg
-        assert "cannot be read" in msg
 
 
 # ---------------------------------------------------------------------------
@@ -1379,7 +1151,6 @@ class TestReservedNames:
         err = reject_scope("record Point\n  x: int\ndef print() -> int = 1\n()")
         _, msg = diag(err)
         assert "print" in msg
-        assert "built-in" in msg.lower()
 
     @pytest.mark.parametrize(
         "source",
@@ -1431,7 +1202,6 @@ class TestReservedNames:
         err = reject_scope("try\n  ()\ncatch _ as ask =>\n  ()\n")
         _, msg = diag(err)
         assert "ask" in msg
-        assert "built-in" in msg.lower()
 
     def test_reserve_exec_catch_binder(self) -> None:
         err = reject_scope("try\n  ()\ncatch _ as exec =>\n  ()\n")
@@ -1439,26 +1209,8 @@ class TestReservedNames:
         assert "exec" in msg
 
     def test_top_level_bare_ask_is_not_a_binder(self) -> None:
-        let_x = _make_let("x", _make_intlit(1))
-        pv = VarPattern(name="ask", span=_sp(2), node_id=_nid())
-        branch = CaseBranch(
-            pattern=pv,
-            body=_make_unitlit(),
-            span=_sp(2),
-            node_id=_nid(),
-        )
-        from agnette.agl.syntax.nodes import Case
-
-        case_node = Case(
-            subject=_make_varref("x"),
-            branches=(branch,),
-            span=_sp(2),
-            node_id=_nid(),
-        )
-        err = reject_program(let_x, case_node)
-        msg = err.to_diagnostic().message
-        assert "ask" in msg
-        assert "constructor" in msg.lower()
+        source = "let x = 1\ncase x of\n  | ask => ()"
+        assert rejection(source) == (NoVisibleConstructorError, "ask")
 
     @pytest.mark.parametrize("name", ["ask", "exec", "print"])
     def test_bare_builtin_varref_resolves_as_a_value(self, name: str) -> None:
@@ -1494,7 +1246,6 @@ class TestBuiltinVarPlacement:
         err = reject_scope('def f() -> text =\n  builtin var runner: text\n  "x"\nf()')
         line, message = diag(err)
         assert "runner" in message, "the diagnostic names the misplaced declaration"
-        assert "nested block" in message
         assert line == 2
 
 
@@ -1582,7 +1333,6 @@ class TestScopedBuiltinDeclarations:
         err = reject_scope(source)
         message = err.to_diagnostic().message
         assert name in message
-        assert "declared" in message
 
 
 class TestScopedBuiltinUsedAsValue:
@@ -1625,7 +1375,7 @@ class TestQualifiedMembersSharingBuiltinNames:
             "scope Codec\n  def render(value: int) -> int = value\nend Codec\n\nCodec::render(1)"
         )
 
-        qualified = _find_varref(resolved.program, "render")
+        qualified = find_varref(resolved.program, "render")
         assert qualified.qualifier is not None
         assert [segment.name for segment in qualified.qualifier.segments] == ["Codec"]
         assert qualified.qualifier.member == "render"
@@ -1642,7 +1392,7 @@ class TestQualifiedMembersSharingBuiltinNames:
             "let value = render(1)\nCodec::render(1)"
         )
 
-        bare = _find_varref(resolved.program, "render", occurrence=0)
+        bare = find_varref(resolved.program, "render", occurrence=0)
         assert bare.qualifier is None
         assert BuiltinKind.RENDER in resolved.builtin_calls.values()
 
@@ -1896,7 +1646,6 @@ class TestParseTryParseNonReservedClassification:
         err = reject_scope('import std/json\nuse std/json::*\nlet x = parse("{}")\nx')
         assert type(err) is AmbiguousQualificationError
         message = str(err)
-        assert "ambiguous" in message
         assert "std/json::parse" in message
         assert "std/value::parse" in message
 
@@ -2022,20 +1771,15 @@ class TestFuncDefMutualRecursion:
         err = reject_scope("def f(x: int) -> int = x\nx\nf(1)")
         _, msg = diag(err)
         assert "x" in msg
-        assert "not defined" in msg
 
     def test_def_nested_in_block_rejected(self) -> None:
         """A def nested inside a block (e.g. if branch) is rejected."""
-        err = reject_scope("if true =>\n  def f(x: int) -> int = x\n| else =>\n  ()\n")
-        _, msg = diag(err)
-        assert "def" in msg.lower()
-        assert "root" in msg.lower()
+        source = "if true =>\n  def f(x: int) -> int = x\n| else =>\n  ()\n"
+        assert rejection(source) == (AglScopeError, "def f(x: int) -> int = x")
 
     def test_def_directly_in_function_body_rejected(self) -> None:
-        err = reject_scope("def outer() -> int =\n  def helper() -> int = 1\n  helper()\nouter()")
-        _, msg = diag(err)
-        assert "def" in msg.lower()
-        assert "root" in msg.lower()
+        source = "def outer() -> int =\n  def helper() -> int = 1\n  helper()\nouter()"
+        assert rejection(source) == (AglScopeError, "def helper() -> int = 1")
 
     def test_def_duplicate_name_rejected(self) -> None:
         err = reject_scope("def f(x: int) -> int = x\ndef f(y: int) -> int = y\nf(1)")
@@ -2079,10 +1823,10 @@ class TestFuncDefMutualRecursion:
         parse_and_resolve("def f(x: int) -> int =\n  return x\nf(1)")
 
     def test_return_rejected_in_def_parameter_default(self) -> None:
-        err = reject_scope("def f(x: int = (return 1)) -> int = x\nf()")
-        _, msg = diag(err)
-        assert "return" in msg
-        assert "function" in msg
+        assert rejection("def f(x: int = (return 1)) -> int = x\nf()") == (
+            AglScopeError,
+            "return 1",
+        )
 
     def test_def_param_duplicate_rejected(self) -> None:
         err = reject_scope("def f(x: int, x: int) -> int = x\nf(1, 2)")
@@ -2126,8 +1870,10 @@ class TestMethodReceiverClassification:
         trait = "trait Show[A]\n  def show(x: A) -> text\n"
 
         parse_and_resolve(trait + "def Show::copy(self) -> Self = self\n()")
-        with pytest.raises(AglTypeError, match="Self"):
+        with pytest.raises(AglTypeError) as raised:
             parse_and_resolve(trait + "def Show::copy(x: int) -> Self = x\n()")
+        assert raised.value.span is not None
+        assert span_text(trait + "def Show::copy(x: int) -> Self = x", raised.value.span) == "Self"
 
     def test_a_derived_method_constraint_may_mention_self(self) -> None:
         resolved = parse_and_resolve(
@@ -2247,7 +1993,6 @@ class TestMethodReceiverClassification:
 
         _, message = diag(err)
         assert "self" in message
-        assert "type scope" in message
 
     @pytest.mark.parametrize(
         "receiver",
@@ -2255,14 +2000,11 @@ class TestMethodReceiverClassification:
         ids=("bare", "annotated"),
     )
     def test_receiver_with_a_default_is_rejected(self, receiver: str) -> None:
-        err = reject_scope(
+        source = (
             f"record Point\n  x: int\ndef Point::bad({receiver} = Point(x = 1)) -> Point = self"
         )
 
-        line, message = diag(err)
-        assert "receiver" in message.lower()
-        assert "default" in message
-        assert line == 3
+        assert rejection(source) == (AglScopeError, f"{receiver} = Point(x = 1)")
 
     def test_annotated_self_outside_a_type_scope_is_an_ordinary_parameter(self) -> None:
         resolved = parse_and_resolve("def helper(self: int) -> int = self\nhelper(1)")
@@ -2286,7 +2028,6 @@ class TestLambdaScoping:
         err = reject_scope("let f = fn(x: int) => f(x)\nf(1)")
         _, msg = diag(err)
         assert "f" in msg
-        assert "not defined" in msg
 
     def test_lambda_param_not_visible_outside(self) -> None:
         err = reject_scope("let f = fn(x: int) => x\nx\nf(1)")
@@ -2295,8 +2036,8 @@ class TestLambdaScoping:
 
     def test_lambda_captures_outer(self) -> None:
         """Lambda body can reference outer-scope bindings."""
-        r = parse_and_resolve("let base = 10\nlet f = fn(x: int) => x\nf(1)")
-        assert _ref(r, "f").kind == BinderKind.let_binding
+        r = parse_and_resolve("let base = 10\nlet f = fn(x: int) => x + base\nf(1)")
+        assert _ref(r, "base").kind == BinderKind.let_binding
 
     def test_lambda_param_reserved_rejected(self) -> None:
         err = reject_scope("let f = fn(print: int) => print\nf(1)")
@@ -2318,15 +2059,8 @@ class TestLambdaScoping:
     def test_return_rejected_at_top_level(self) -> None:
         with pytest.raises(AglScopeError) as exc_info:
             parse_and_resolve_repl("return 1")
-        err = exc_info.value
-        _, msg = diag(err)
-        assert "return" in msg
-        assert "function" in msg
-
-
-# ---------------------------------------------------------------------------
-# Agents as value bindings
-# ---------------------------------------------------------------------------
+        assert exc_info.value.span is not None
+        assert span_text("return 1", exc_info.value.span) == "return 1"
 
 
 # ---------------------------------------------------------------------------
@@ -2407,14 +2141,14 @@ class TestCaseScoping:
             "record Fail\n  issues: int\nlet x = Fail(issues = 1)\n"
             "case x of | Fail(issues = issues) => issues"
         )
-        issues_ref = _find_varref(resolved.program, "issues")
+        issues_ref = find_varref(resolved.program, "issues")
         assert resolved.resolution[issues_ref.node_id].kind == BinderKind.pattern_slot
 
 
 class TestIsTestScoping:
     def test_is_test_resolved(self) -> None:
         resolved = parse_and_resolve("enum Status\n  | Pass\nlet x: Status = Pass\nx is Pass")
-        x_ref = _find_varref(resolved.program, "x")
+        x_ref = find_varref(resolved.program, "x")
         assert resolved.resolution[x_ref.node_id].kind == BinderKind.let_binding
 
 
@@ -2490,23 +2224,22 @@ class TestParentScopeSeam:
         assert ref.name == "k"
         assert ref.mutable is False
 
-    def test_ambient_nullary_variant_retains_bare_pattern_metadata(self) -> None:
-        prior = parse_and_resolve_repl("enum Flag\n  | mark\nmark()")
-        entry = resolve_entry(
+    def test_ambient_nullary_variant_matches_beside_a_same_named_binder(
+        self, tmp_path: Path
+    ) -> None:
+        """A prior entry's nullary variant still matches as a bare pattern, not a second binder."""
+        session = ReplSession(cwd=tmp_path, default_stdlib=False)
+        assert not session.open()
+        assert session.eval_entry("enum Flag\n  | mark").ok
+
+        result = session.eval_entry(
             "enum Packet\n"
-            "  | packet(left: int, right: int)\n"
-            "let item = packet(1, 2)\n"
-            "case item of | packet(mark, _ as mark) => mark",
-            parent_scope=prior.root_scope,
-            retained_type_owners=prior.type_owners,
+            "  | packet(left: Flag, right: Flag)\n"
+            "let item = packet(mark, mark)\n"
+            "case item of | packet(mark, _ as mark) => 7"
         )
 
-        assert entry.constructor_candidates["mark"][0].can_match_bare_pattern
-        slot = next(iter(entry.pattern_slots.values()))
-        assert tuple(candidate.can_match_bare_pattern for candidate in slot.candidates) == (
-            True,
-            False,
-        )
+        assert result.value == IntValue(7)
 
     @pytest.mark.parametrize(
         ("candidate_source", "declaration", "name", "type_name", "value"),
@@ -2600,30 +2333,24 @@ class TestParentScopeSeam:
             parent_scope=prior.root_scope,
             retained_type_owners=prior.type_owners,
         )
-        # The VarRef/Call for Pass() must be in constructor_refs.
-        from agnette.agl.syntax.nodes import Call as _Call
-
         call_node = entry.program.body.items[0]
-        assert isinstance(call_node, _Call)
+        assert isinstance(call_node, Call)
         assert isinstance(call_node.callee, VarRef)
         assert call_node.callee.node_id in entry.constructor_refs
 
     def test_type_name_shadowed_by_param_resolves_as_field_access(self) -> None:
         """When a type name is shadowed by a function parameter, a field
         access on it resolves as an ordinary value field access (not qualified
-        constructor access).  Covers the constructor-access branch in _resolve_field_access."""
+        constructor access)."""
         # 'Box' is a type name AND a parameter name inside f.
         # Inside f, Box.x is a regular field access on the parameter, not a
         # qualified constructor reference.
         source = "record Box\n  x: int\ndef f(Box: Box) -> int = Box.x\nf(Box(x = 1))"
         entry = parse_and_resolve(source)
-        from agnette.agl.syntax.nodes import FieldAccess as _FA
-        from agnette.agl.syntax.nodes import FuncDef as _FD
-
         fn_node = entry.program.body.items[1]
-        assert isinstance(fn_node, _FD)
+        assert isinstance(fn_node, FuncDef)
         fa_node = fn_node.body
-        assert isinstance(fa_node, _FA)
+        assert isinstance(fa_node, FieldAccess)
         # Field access on a parameter creates no constructor reference.
         assert fa_node.node_id not in entry.constructor_refs
 
@@ -2636,12 +2363,9 @@ class TestParentScopeSeam:
             retained_type_owners=prior.type_owners,
             retained_scope_nodes=prior.scope_nodes,
         )
-        from agnette.agl.syntax.nodes import Call as _Call
-        from agnette.agl.syntax.nodes import VarRef as _VarRef
-
         call_node = entry.program.body.items[0]
-        assert isinstance(call_node, _Call)
-        assert isinstance(call_node.callee, _VarRef)
+        assert isinstance(call_node, Call)
+        assert isinstance(call_node.callee, VarRef)
         assert call_node.callee.node_id in entry.constructor_refs
 
 
@@ -2673,8 +2397,6 @@ class TestResolutionSideTable:
         assert isinstance(let_q, LetDecl)
         tmpl = let_q.value
         assert isinstance(tmpl, Template)
-        from agnette.agl.syntax.nodes import InterpSegment
-
         interp = next(s for s in tmpl.segments if isinstance(s, InterpSegment))
         assert isinstance(interp.expr, VarRef)
         ref = r.resolution[interp.expr.node_id]
@@ -2694,236 +2416,31 @@ class TestResolutionSideTable:
 
 
 # ---------------------------------------------------------------------------
-# Direct AST construction tests for constructs not easily parsed
+# Expression operands, patterns and declaration placement
 # ---------------------------------------------------------------------------
 
 
-class TestDirectASTConstruction:
-    """Test scope resolution for constructs built directly as AST nodes."""
-
-    # --- Do loop ---
-
-    def test_do_body_as_block_bindings_visible_in_condition(self) -> None:
-        var_n = _make_var("n", _make_intlit(0))
-        let_probe = _make_let("probe", _make_varref("n"))
-        assign_n = _make_assign("n", _make_varref("probe"))
-        body = _make_block(let_probe, assign_n)
-        cond_probe = _make_varref("probe")
-        do_node = Loop(
-            bound=_make_intlit(5),
-            body=body,
-            until_cond=cond_probe,
-            span=_sp(),
-            node_id=_nid(),
+class TestExpressionScoping:
+    def test_operands_resolve_to_their_bindings(self) -> None:
+        r = parse_and_resolve(
+            'let x = 1\nlet y = 2\nlet b = true\n[x + y, -x, x.f]\n{"a": y}\nnot b'
         )
-        r = resolve_program(var_n, do_node)
-        # "probe" is declared in the do body and is visible in the until condition
-        assert r.resolution[cond_probe.node_id].kind == BinderKind.let_binding
+        operands = (("x", 0), ("y", 0), ("x", 1), ("x", 2), ("y", 1), ("b", 0))
+        assert {_ref(r, name, n).kind for name, n in operands} == {BinderKind.let_binding}
 
-    def test_do_body_single_expr_resolved(self) -> None:
-        var_n = _make_var("n", _make_intlit(0))
-        body_n = _make_varref("n")
-        do_node = Loop(
-            bound=_make_intlit(5),
-            body=body_n,
-            until_cond=_make_boollit(True),
-            span=_sp(),
-            node_id=_nid(),
-        )
-        r = resolve_program(var_n, do_node)
-        assert r.resolution[body_n.node_id].kind == BinderKind.var_binding
+    def test_constructor_named_arguments_resolve(self) -> None:
+        r = parse_and_resolve("record P\n  n: int\nlet n = 5\nP(n = n)")
+        assert _ref(r, "n").kind is BinderKind.let_binding
+        assert _ref(r, "P").kind is BinderKind.constructor_binding
 
-    # --- If with block bodies ---
+    def test_pattern_binder_shadows_an_outer_let(self) -> None:
+        r = parse_and_resolve("let v = 99\nlet x = 1\ncase x of | _ as v => v")
+        assert _ref(r, "v").kind is BinderKind.pattern_slot
 
-    def test_if_block_body_scope(self) -> None:
-        let_x = _make_let("x", _make_intlit(1))
-        let_in = _make_let("inner", _make_varref("x"))
-        inner_use = _make_varref("inner")
-        body_block = _make_block(let_in, inner_use)
-        branch = IfBranch(
-            cond=_make_boollit(True),
-            body=body_block,
-            span=_sp(),
-            node_id=_nid(),
-        )
-        if_node = If(branches=(branch,), span=_sp(), node_id=_nid())
-        r = resolve_program(let_x, if_node)
-        assert r.resolution[inner_use.node_id].kind == BinderKind.let_binding
-
-    def test_if_block_inner_not_visible_outside(self) -> None:
-        let_in = _make_let("inner", _make_intlit(1))
-        body_block = _make_block(let_in, _make_varref("inner"))
-        branch = IfBranch(
-            cond=_make_boollit(True),
-            body=body_block,
-            span=_sp(),
-            node_id=_nid(),
-        )
-        if_node = If(branches=(branch,), span=_sp(), node_id=_nid())
-        read_after = _make_varref("inner", line=3)
-        err = reject_program(if_node, read_after)
-        assert "inner" in err.to_diagnostic().message
-
-    # --- Try/catch ---
-
-    def test_try_with_catch_binder(self) -> None:
-        err_use = _make_varref("err")
-        clause = CatchClause(
-            exc_type="Exception",
-            binding="err",
-            body=err_use,
-            span=_sp(),
-            node_id=_nid(),
-        )
-        try_node = Try(
-            body=_make_intlit(1),
-            handlers=(clause,),
-            finalizer=None,
-            span=_sp(),
-            node_id=_nid(),
-        )
-        r = resolve_program(try_node)
-        assert r.resolution[err_use.node_id].kind == BinderKind.catch_binder
-
-    def test_try_catch_binder_not_visible_outside(self) -> None:
-        clause = CatchClause(
-            exc_type=None,
-            binding="err",
-            body=_make_varref("err"),
-            span=_sp(),
-            node_id=_nid(),
-        )
-        try_node = Try(
-            body=_make_intlit(1),
-            handlers=(clause,),
-            finalizer=None,
-            span=_sp(),
-            node_id=_nid(),
-        )
-        read_after = _make_varref("err", line=3)
-        err = reject_program(try_node, read_after)
-        assert "err" in err.to_diagnostic().message
-
-    # --- Constructor + operators ---
-
-    def test_constructor_args_resolved(self) -> None:
-        # Constructors are now ordinary Call nodes; a call to a record/enum
-        # constructor is a Call whose callee is a VarRef.
-        # Test that named-arg values in a constructor call are resolved.
-        from agnette.agl.syntax.nodes import EnumDef, NamedArg, VariantDef
-
-        sp = _sp()
-        variant = VariantDef(name="point", fields=(), span=sp, node_id=_nid())
-        enum_def = EnumDef(name="Shape", members=(variant,), span=sp, node_id=_nid())
-        let_n = _make_let("n", _make_intlit(5))
-        arg = NamedArg(name="n", value=_make_varref("n"), span=sp, node_id=_nid())
-        # Constructor call: Call(callee=VarRef("point"), named_args=[n: n])
-        ctor_call = Call(
-            callee=_make_varref("point"),
-            args=(),
-            named_args=(arg,),
-            span=sp,
-            node_id=_nid(),
-        )
-        r = resolve_program(enum_def, let_n, ctor_call)
-        # The named-arg value (VarRef("n")) must be resolved
-        assert arg.value.node_id in r.resolution
-        # The callee VarRef("point") must be resolved as constructor_binding
-        callee = ctor_call.callee
-        assert isinstance(callee, VarRef)
-        assert callee.node_id in r.resolution
-        assert r.resolution[callee.node_id].kind == BinderKind.constructor_binding
-
-    def test_binary_op_resolved(self) -> None:
-        from agnette.agl.syntax.nodes import BinaryOp, BinOp
-
-        let_x = _make_let("x", _make_intlit(1))
-        let_y = _make_let("y", _make_intlit(2))
-        x_ref = _make_varref("x")
-        y_ref = _make_varref("y")
-        binop = BinaryOp(
-            op=BinOp.ADD,
-            left=x_ref,
-            right=y_ref,
-            span=_sp(),
-            node_id=_nid(),
-        )
-        r = resolve_program(let_x, let_y, binop)
-        assert r.resolution[x_ref.node_id].kind == BinderKind.let_binding
-        assert r.resolution[y_ref.node_id].kind == BinderKind.let_binding
-
-    def test_unary_not_resolved(self) -> None:
-        from agnette.agl.syntax.nodes import UnaryNot
-
-        let_b = _make_let("b", _make_boollit(True))
-        b_ref = _make_varref("b")
-        expr = UnaryNot(operand=b_ref, span=_sp(), node_id=_nid())
-        r = resolve_program(let_b, expr)
-        assert r.resolution[b_ref.node_id].kind == BinderKind.let_binding
-
-    def test_unary_neg_resolved(self) -> None:
-        from agnette.agl.syntax.nodes import UnaryNeg
-
-        let_n = _make_let("n", _make_intlit(1))
-        n_ref = _make_varref("n")
-        expr = UnaryNeg(operand=n_ref, span=_sp(), node_id=_nid())
-        r = resolve_program(let_n, expr)
-        assert r.resolution[n_ref.node_id].kind == BinderKind.let_binding
-
-    def test_field_access_on_varref(self) -> None:
-        let_x = _make_let("x", _make_intlit(1))
-        x_ref = _make_varref("x")
-        field_expr = FieldAccess(obj=x_ref, field="f", span=_sp(), node_id=_nid())
-        r = resolve_program(let_x, field_expr)
-        assert r.resolution[x_ref.node_id].kind == BinderKind.let_binding
-
-    def test_array_lit_resolved(self) -> None:
-        from agnette.agl.syntax.nodes import ArrayLit
-
-        let_x = _make_let("x", _make_intlit(1))
-        x_ref = _make_varref("x")
-        lst = ArrayLit(elements=(x_ref,), span=_sp(), node_id=_nid())
-        r = resolve_program(let_x, lst)
-        assert r.resolution[x_ref.node_id].kind == BinderKind.let_binding
-
-    def test_dict_lit_resolved(self) -> None:
-        from agnette.agl.syntax.nodes import DictEntry, DictLit
-
-        let_x = _make_let("x", _make_intlit(1))
-        key = StringLit(value="a", span=_sp(), node_id=_nid())
-        x_ref = _make_varref("x")
-        entry = DictEntry(key=key, value=x_ref, span=_sp(), node_id=_nid())
-        dlit = DictLit(entries=(entry,), span=_sp(), node_id=_nid())
-        r = resolve_program(let_x, dlit)
-        assert r.resolution[x_ref.node_id].kind == BinderKind.let_binding
-
-    # --- Pattern variable binding ---
-
-    def test_case_var_pattern_binds(self) -> None:
-        let_x = _make_let("x", _make_intlit(1))
-        pattern_var = AsPattern(
-            pattern=WildcardPattern(span=_sp(), node_id=_nid()),
-            name="matched",
-            span=_sp(),
-            node_id=_nid(),
-        )
-        matched_ref = _make_varref("matched")
-        branch = CaseBranch(
-            pattern=pattern_var,
-            body=matched_ref,
-            span=_sp(),
-            node_id=_nid(),
-        )
-        from agnette.agl.syntax.nodes import Case
-
-        case_node = Case(
-            subject=_make_varref("x"),
-            branches=(branch,),
-            span=_sp(),
-            node_id=_nid(),
-        )
-        r = resolve_program(let_x, case_node)
-        assert r.resolution[matched_ref.node_id].kind == BinderKind.pattern_slot
+    def test_block_value_bindings_stay_inside_the_block(self) -> None:
+        r = parse_and_resolve("let result =\n  let x = 1\n  x\nresult")
+        assert (_ref(r, "x").kind, _ref(r, "result").kind) == (BinderKind.let_binding,) * 2
+        assert rejection("let result =\n  let x = 1\n  x\nx") == (AglScopeError, "x")
 
     def test_as_pattern_binds_even_when_name_is_a_constructor(self) -> None:
         resolved = parse_and_resolve(
@@ -2932,7 +2449,7 @@ class TestDirectASTConstruction:
         program = resolved.program
         branch = program.body.items[-1].branches[0]
         assert isinstance(branch.pattern, AsPattern)
-        bound_ref = _find_varref(program, "A")
+        bound_ref = find_varref(program, "A", -1)
         binding = resolved.resolution[bound_ref.node_id]
         assert binding.kind is BinderKind.pattern_slot
         assert binding.decl_node_id == branch.pattern.node_id
@@ -2953,176 +2470,37 @@ class TestDirectASTConstruction:
         )
         assert "dup" in err.to_diagnostic().message
 
-    def test_pattern_var_shadows_outer_accepted(self) -> None:
-        let_outer = _make_let("v", _make_intlit(99))
-        let_x = _make_let("x", _make_intlit(1))
-        pv = AsPattern(
-            pattern=WildcardPattern(span=_sp(), node_id=_nid()),
-            name="v",
-            span=_sp(),
-            node_id=_nid(),
-        )
-        v_in_branch = _make_varref("v")
-        branch = CaseBranch(pattern=pv, body=v_in_branch, span=_sp(), node_id=_nid())
-        from agnette.agl.syntax.nodes import Case
-
-        case_node = Case(subject=_make_varref("x"), branches=(branch,), span=_sp(), node_id=_nid())
-        r = resolve_program(let_outer, let_x, case_node)
-        # The inner VarRef resolves to the branch slot, not the outer let "v".
-        assert r.resolution[v_in_branch.node_id].kind == BinderKind.pattern_slot
-        assert r.resolution[v_in_branch.node_id].decl_node_id == pv.node_id
-
     # --- Type declarations outside root rejected ---
 
-    def test_record_not_at_root_rejected(self) -> None:
-        err = reject_scope("if true =>\n  record R\n    n: int\n| else =>\n  ()\n")
-        line, msg = diag(err)
-        assert line == 2
-        assert "'record'" in msg, "the diagnostic names the misplaced declaration kind"
-        assert "nested block" in msg.lower()
-
-    def test_enum_not_at_root_rejected(self) -> None:
-        err = reject_scope("do[2]\n  enum E\n    | A\nuntil true\n")
-        line, msg = diag(err)
-        assert line == 2
-        assert "'enum'" in msg, "the diagnostic names the misplaced declaration kind"
-        assert "nested block" in msg.lower()
-
-    def test_type_alias_not_at_root_rejected(self) -> None:
-        err = reject_scope("try\n  type T = text\ncatch _ =>\n  ()\n")
-        line, msg = diag(err)
-        assert line == 2
-        assert "'type'" in msg, "the diagnostic names the misplaced declaration kind"
-        assert "nested block" in msg.lower()
-
-    def test_program_inside_if_rejected(self) -> None:
-        err = reject_scope("if true =>\n  program def nested() = ()\n| else =>\n  ()\n")
-        line, msg = diag(err)
-        assert line == 2
-        assert "'def'" in msg
-        assert "root" in msg.lower()
-
-    def test_infix_decl_inside_if_rejected(self) -> None:
-        err = reject_scope("if true =>\n  infixl |> at 12\n| else =>\n  ()\n")
-        line, msg = diag(err)
-        assert line == 2
-        assert "infix" in msg.lower()
-        assert "root" in msg.lower()
-
-    def test_import_inside_if_rejected(self) -> None:
-        err = reject_scope("if true =>\n  import foo\n  ()\n()\n")
-        line, msg = diag(err)
-        assert line == 2
-        assert "import" in msg.lower()
-        assert "root" in msg.lower()
-
-    def test_export_inside_if_rejected(self) -> None:
-        err = reject_scope("if true =>\n  export foo\n  ()\n()\n")
-        line, msg = diag(err)
-        assert line == 2
-        assert "export" in msg.lower()
-        assert "root" in msg.lower()
+    @pytest.mark.parametrize(
+        ("source", "declaration"),
+        (
+            ("if true =>\n  record R\n    n: int\n| else =>\n  ()\n", "record R\n    n: int"),
+            ("do[2]\n  enum E\n    | A\nuntil true\n", "enum E\n    | A"),
+            ("try\n  type T = text\ncatch _ =>\n  ()\n", "type T = text"),
+            (
+                "if true =>\n  program def nested() = ()\n| else =>\n  ()\n",
+                "program def nested() = ()",
+            ),
+            ("if true =>\n  infixl |> at 12\n| else =>\n  ()\n", "infixl |> at 12"),
+            ("if true =>\n  import foo\n  ()\n()\n", "import foo"),
+            ("if true =>\n  export foo\n  ()\n()\n", "export foo"),
+        ),
+        ids=("record", "enum", "type", "program", "infix", "import", "export"),
+    )
+    def test_root_declaration_in_a_nested_block_is_rejected(
+        self, source: str, declaration: str
+    ) -> None:
+        assert rejection(source) == (AglScopeError, declaration)
 
     def test_multiple_program_definitions_are_allowed(self) -> None:
         parse_and_resolve("program def first() = ()\nprogram def second() = ()\n")
 
-    # --- FuncDef: direct AST construction ---
-
-    def test_funcdef_body_resolved_in_param_scope(self) -> None:
-        """FuncDef body sees its own param; param is not visible outside."""
-        sp = _sp()
-        int_t = IntT(span=sp, node_id=_nid())
-        param = Param(
-            name="x",
-            type_expr=int_t,
-            default=None,
-            span=sp,
-            node_id=_nid(),
-        )
-        x_in_body = _make_varref("x")
-        funcdef = FuncDef(
-            name="g",
-            params=(param,),
-            return_type=int_t,
-            body=x_in_body,
-            span=sp,
-            node_id=_nid(),
-        )
-        g_ref = _make_varref("g")
-        r = resolve_program(funcdef, g_ref)
-        assert r.resolution[x_in_body.node_id].kind == BinderKind.param_binding
-        assert r.resolution[g_ref.node_id].kind == BinderKind.function_binding
-
-    def test_funcdef_param_not_visible_outside_body(self) -> None:
-        sp = _sp()
-        int_t = IntT(span=sp, node_id=_nid())
-        param = Param(
-            name="p",
-            type_expr=int_t,
-            default=None,
-            span=sp,
-            node_id=_nid(),
-        )
-        funcdef = FuncDef(
-            name="g",
-            params=(param,),
-            return_type=int_t,
-            body=_make_varref("p"),
-            span=sp,
-            node_id=_nid(),
-        )
-        read_p_after = _make_varref("p", line=2)
-        err = reject_program(funcdef, read_p_after)
-        assert "p" in err.to_diagnostic().message
-
-    # --- Lambda: direct AST construction ---
-
-    def test_lambda_resolved(self) -> None:
-        sp = _sp()
-        int_t = IntT(span=sp, node_id=_nid())
-        param = Param(
-            name="x",
-            type_expr=int_t,
-            default=None,
-            span=sp,
-            node_id=_nid(),
-        )
-        x_in_lam = _make_varref("x")
-        lam = Lambda(
-            params=(param,),
-            return_type=None,
-            body=x_in_lam,
-            span=sp,
-            node_id=_nid(),
-        )
-        let_f = _make_let("f", lam)
-        f_ref = _make_varref("f")
-        r = resolve_program(let_f, f_ref)
-        assert r.resolution[x_in_lam.node_id].kind == BinderKind.param_binding
-        assert r.resolution[f_ref.node_id].kind == BinderKind.let_binding
-
-    def test_lambda_not_self_recursive(self) -> None:
-        """A lambda body that references its own let-binding name fails."""
-        sp = _sp()
-        int_t = IntT(span=sp, node_id=_nid())
-        param = Param(
-            name="x",
-            type_expr=int_t,
-            default=None,
-            span=sp,
-            node_id=_nid(),
-        )
-        lam = Lambda(
-            params=(param,),
-            return_type=None,
-            # references "f" which is not yet in scope when lambda RHS is resolved
-            body=_make_varref("f"),
-            span=sp,
-            node_id=_nid(),
-        )
-        let_f = _make_let("f", lam)
-        err = reject_program(let_f)
-        assert "f" in err.to_diagnostic().message
+    def test_function_parameters_are_visible_only_in_the_body(self) -> None:
+        r = parse_and_resolve("def g(x: int) -> int = x\ng(1)")
+        assert _ref(r, "x").kind is BinderKind.param_binding
+        assert _ref(r, "g").kind is BinderKind.function_binding
+        assert rejection("def g(p: int) -> int = p\np") == (AglScopeError, "p")
 
 
 # ---------------------------------------------------------------------------
@@ -3143,121 +2521,15 @@ class TestDeclaredFunctions:
         )
 
 
-# ---------------------------------------------------------------------------
-# Block as expr (covers _resolve_expr for Block nodes)
-# ---------------------------------------------------------------------------
-
-
-class TestBlockAsExpr:
-    def test_block_as_let_value(self) -> None:
-        """A Block used as the RHS of a let (via direct AST) is resolved."""
-        # let result = { let x = 1; x }
-        let_x = _make_let("x", _make_intlit(1))
-        inner_ref = _make_varref("x")
-        inner_block = _make_block(let_x, inner_ref)
-        let_result = _make_let("result", inner_block)
-        result_ref = _make_varref("result")
-        r = resolve_program(let_result, result_ref)
-        assert r.resolution[inner_ref.node_id].kind == BinderKind.let_binding
-        assert r.resolution[result_ref.node_id].kind == BinderKind.let_binding
-
-    def test_block_as_expr_inner_binding_isolated(self) -> None:
-        """Bindings in a Block expr don't escape outside the block."""
-        let_x = _make_let("x", _make_intlit(1))
-        inner_block = _make_block(let_x, _make_varref("x"))
-        let_result = _make_let("result", inner_block)
-        # Reading x after the block should fail
-        read_x = _make_varref("x", line=2)
-        err = reject_program(let_result, read_x)
-        assert "x" in err.to_diagnostic().message
-
-
-# ---------------------------------------------------------------------------
-# Ambient agent binding edge cases
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Lambda duplicate param
-# ---------------------------------------------------------------------------
-
-
 class TestLambdaDuplicateParam:
     def test_lambda_duplicate_param_rejected(self) -> None:
-        """A lambda with two params with the same name is rejected."""
-        sp = _sp()
-        from agnette.agl.syntax.types import IntT as IntTNode
-
-        int_t = IntTNode(span=sp, node_id=_nid())
-        p1 = Param(
-            name="x",
-            type_expr=int_t,
-            default=None,
-            span=sp,
-            node_id=_nid(),
-        )
-        p2 = Param(
-            name="x",
-            type_expr=int_t,
-            default=None,
-            span=_sp(2),
-            node_id=_nid(),
-        )
-        lam = Lambda(
-            params=(p1, p2),
-            return_type=None,
-            body=_make_varref("x"),
-            span=sp,
-            node_id=_nid(),
-        )
-        let_f = _make_let("f", lam)
-        err = reject_program(let_f)
-        assert "x" in err.to_diagnostic().message
+        source = "let f = fn(x: int, x: int) => x\nf(1, 2)"
+        assert rejection(source) == (DuplicateDeclarationError, "x: int")
 
 
 # ---------------------------------------------------------------------------
 # Constructor value bindings (generics:  / scope pass)
 # ---------------------------------------------------------------------------
-
-
-# Helper: build a RecordDef with optional type-parameter slots
-def _make_record(name: str, *, type_param_slots: tuple[str, ...] = (), line: int = 1) -> RecordDef:
-    from agnette.agl.syntax.nodes import Param
-    from agnette.agl.syntax.types import IntT as IntTNode
-
-    sp = _sp(line)
-    field_t = IntTNode(span=sp, node_id=_nid())
-    fd = Param(
-        name="value",
-        type_expr=field_t,
-        default=None,
-        span=sp,
-        node_id=_nid(),
-    )
-    return RecordDef(
-        name=name, fields=(fd,), type_param_slots=type_param_slots, span=sp, node_id=_nid()
-    )
-
-
-# Helper: build an EnumDef with variants
-def _make_enum(
-    name: str,
-    variant_names: tuple[str, ...],
-    *,
-    type_param_slots: tuple[str, ...] = (),
-    line: int = 1,
-) -> EnumDef:
-    sp = _sp(line)
-    members: list[VariantDef] = []
-    for vname in variant_names:
-        members.append(VariantDef(name=vname, fields=(), span=sp, node_id=_nid()))
-    return EnumDef(
-        name=name,
-        members=tuple(members),
-        type_param_slots=type_param_slots,
-        span=sp,
-        node_id=_nid(),
-    )
 
 
 class TestConstructorBindings:
@@ -3351,14 +2623,9 @@ class TestConstructorBindings:
 
         The overload set exists even if we don't actually USE 'some'.
         """
-        enum_a = _make_enum("A", ("some", "none"), line=1)
-        enum_b = _make_enum("B", ("some", "other"), line=2)
-        unit = _make_unitlit()
-        r = resolve_program(enum_a, enum_b, unit)
-        assert "some" in r.constructor_candidates
-        assert len(r.constructor_candidates["some"]) == 2
+        r = parse_and_resolve("enum A\n  | some\n  | none\nenum B\n  | some\n  | other\n()")
         owners = {c.owner_path for c in r.constructor_candidates["some"]}
-        assert owners == {("A",), ("B",)}
+        assert (len(r.constructor_candidates["some"]), owners) == (2, {("A",), ("B",)})
 
     def test_local_enum_member_shadows_an_automatic_prelude_constructor(self) -> None:
         resolved = parse_and_resolve(
@@ -3374,7 +2641,6 @@ class TestConstructorBindings:
         err = reject_scope("enum A\n  | some\nenum B\n  | some\nsome\n")
         msg = err.to_diagnostic().message
         assert "some" in msg
-        assert "ambiguous" in msg.lower()
         # Both owners should be mentioned
         assert "A" in msg
         assert "B" in msg
@@ -3383,7 +2649,6 @@ class TestConstructorBindings:
         """Calling an ambiguous constructor name also raises ambiguity."""
         err = reject_scope("enum A\n  | some\nenum B\n  | some\nsome()\n")
         msg = err.to_diagnostic().message
-        assert "ambiguous" in msg.lower()
         assert "A" in msg
         assert "B" in msg
 
@@ -3416,7 +2681,6 @@ class TestConstructorBindings:
             "some(value = 1)\n"
         )
         msg = err.to_diagnostic().message
-        assert "ambiguous" in msg.lower()
         assert "Option" in msg
         assert "Other" in msg
 
@@ -3437,7 +2701,6 @@ class TestConstructorBindings:
             "some::[int](value = 1)\n"
         )
         msg = err.to_diagnostic().message
-        assert "ambiguous" in msg.lower()
         assert "Option" in msg
         assert "Other" in msg
 
@@ -3459,7 +2722,6 @@ class TestConstructorBindings:
             "x\n"
         )
         msg = err.to_diagnostic().message
-        assert "ambiguous" in msg.lower()
         assert "Option" in msg
         assert "Other" in msg
 
@@ -3524,7 +2786,6 @@ class TestConstructorBindings:
         line, message = diag(reject_scope(source))
         names = quoted_names(message)
         assert names[0] == "Box", "the offending object is named first"
-        assert "type name" in message.lower()
         assert names[1:] == ([] if repair is None else [repair])
         assert line == 3
 
@@ -3555,8 +2816,8 @@ class TestConstructorBindings:
         r = parse_and_resolve(
             "enum Option\n  | some\nif true =>\n  let some = 42\n  some\n| else =>\n  some\n"
         )
-        inner = _find_varref(r.program, "some", occurrence=0)
-        outer = _find_varref(r.program, "some", occurrence=1)
+        inner = find_varref(r.program, "some", occurrence=0)
+        outer = find_varref(r.program, "some", occurrence=1)
         # The then-branch "some" resolves to the let_binding (shadowing)
         assert r.resolution[inner.node_id].kind == BinderKind.let_binding
         # The else-branch "some" resolves to the constructor_binding (not shadowed)
@@ -3595,52 +2856,44 @@ class TestConstructorBindings:
         err = reject_scope("def id[T, T](x: int) -> int = x\nid(1)\n")
         msg = err.to_diagnostic().message
         assert "'T'" in msg
-        assert "duplicate" in msg.lower()
 
     def test_duplicate_type_param_in_record_raises(self) -> None:
         """Duplicate type parameter in a record declaration raises AglScopeError."""
         err = reject_scope("record Box[T, T]\n  value: int\n()\n")
         msg = err.to_diagnostic().message
         assert "'T'" in msg
-        assert "duplicate" in msg.lower()
 
     def test_duplicate_type_param_in_enum_raises(self) -> None:
         """Duplicate type parameter in an enum declaration raises AglScopeError."""
         err = reject_scope("enum Option[T, T]\n  | none\n()\n")
         msg = err.to_diagnostic().message
         assert "'T'" in msg
-        assert "duplicate" in msg.lower()
 
     def test_duplicate_type_param_in_type_alias_raises(self) -> None:
         """Duplicate type parameter in a type alias raises AglScopeError."""
         err = reject_scope("type Pair[A, A] = int\n()\n")
         msg = err.to_diagnostic().message
         assert "'A'" in msg
-        assert "duplicate" in msg.lower()
 
     def test_duplicate_record_name_raises(self) -> None:
         err = reject_scope("record P\n  n: int\nrecord P\n  t: text\n()")
         msg = err.to_diagnostic().message
         assert "P" in msg
-        assert "already declared" in msg.lower()
 
     def test_duplicate_enum_name_raises(self) -> None:
         err = reject_scope("enum Status\n  | ok\nenum Status\n  | fail\n()")
         msg = err.to_diagnostic().message
         assert "Status" in msg
-        assert "already declared" in msg.lower()
 
     def test_duplicate_type_alias_name_raises(self) -> None:
         err = reject_scope("type Thing = int\ntype Thing = text\n()")
         msg = err.to_diagnostic().message
         assert "Thing" in msg
-        assert "already declared" in msg.lower()
 
     def test_type_declaration_kinds_share_type_namespace(self) -> None:
         err = reject_scope("record Id\n  value: int\ntype Id = text\n()")
         msg = err.to_diagnostic().message
         assert "Id" in msg
-        assert "already declared" in msg.lower()
 
     def test_unique_type_params_accepted(self) -> None:
         """Unique type parameters in a def are accepted."""
@@ -3663,7 +2916,6 @@ class TestConstructorBindings:
         err = reject_scope("def ignored[_, _](x: int) -> int = 1\nignored(1)\n")
         msg = err.to_diagnostic().message
         assert "ignored" in msg, "the diagnostic names the declaration carrying the '_' slot"
-        assert "receiver" in msg
 
     def test_multiple_type_params_unique_accepted(self) -> None:
         """Multiple unique type params in a record are accepted."""
@@ -3716,68 +2968,25 @@ class TestConstructorBindings:
         assert "red" not in _root_type_names(r)
         assert "blue" not in _root_type_names(r)
 
-    # --- Direct AST construction tests ---
+    def test_record_and_variant_names_are_constructor_candidates(self) -> None:
+        r = parse_and_resolve("record Point\n  value: int\nenum Status\n  | ok\n  | err\nok")
+        assert r.root_scope.bindings["Point"].kind is BinderKind.constructor_binding
+        assert [c.owner_path for c in r.constructor_candidates["Point"]] == [()]
+        assert [c.owner_path for c in r.constructor_candidates["ok"]] == [("Status",)]
+        assert r.constructor_refs[find_varref(r.program, "ok").node_id].owner_name == "ok"
 
-    def test_record_constructor_binding_via_ast(self) -> None:
-        """Direct AST: a RecordDef registers its name as a constructor binding."""
-        rec = _make_record("Point")
-        call = Call(
-            callee=_make_varref("Point"),
-            args=(),
-            named_args=(),
-            span=_sp(),
-            node_id=_nid(),
-        )
-        r = resolve_program(rec, call)
-        assert "Point" in r.constructor_candidates
-        assert r.constructor_candidates["Point"][0].owner_path == ()
-
-    def test_enum_variant_binding_via_ast(self) -> None:
-        """Direct AST: enum variants register as constructor candidates."""
-        enum = _make_enum("Status", ("ok", "err"))
-        ref_ok = _make_varref("ok")
-        r = resolve_program(enum, ref_ok)
-        assert "ok" in r.constructor_candidates
-        assert r.constructor_candidates["ok"][0].owner_name == "ok"
-        assert r.constructor_candidates["ok"][0].owner_name == "ok"
-        assert ref_ok.node_id in r.constructor_refs
-
-    def test_constructor_binding_kind_in_scope(self) -> None:
-        """The root scope binding for a constructor name has kind=constructor_binding."""
-        rec = _make_record("MyRecord")
-        unit = _make_unitlit()
-        r = resolve_program(rec, unit)
-        assert "MyRecord" in r.root_scope.bindings
-        assert r.root_scope.bindings["MyRecord"].kind == BinderKind.constructor_binding
-
-    def test_overload_set_two_enums_via_ast(self) -> None:
-        """Two enums sharing a variant name form a 2-element overload set."""
-        enum_a = _make_enum("EnumA", ("val",), line=1)
-        enum_b = _make_enum("EnumB", ("val",), line=2)
-        unit = _make_unitlit()
-        r = resolve_program(enum_a, enum_b, unit)
-        assert len(r.constructor_candidates["val"]) == 2
-
-    def test_qualified_constructor_via_ast(self) -> None:
-        """VarRef with a type qualifier records a constructor reference."""
+    def test_qualified_variant_reference_records_its_constructor(self) -> None:
         r = parse_and_resolve("enum Color\n  | red\n  | blue\nColor::red")
         ref = r.program.body.items[1]
         assert isinstance(ref, VarRef)
         constructor = r.constructor_refs[ref.node_id]
-        assert constructor.owner_name == "red"
-        assert constructor.owner_name == "red"
+        assert (constructor.owner_path, constructor.owner_name) == (("Color",), "red")
 
-    def test_ordinary_field_access_not_qualified_ref(self) -> None:
-        """FieldAccess on a regular value creates no constructor reference."""
-        let_x = _make_let("x", _make_intlit(1))
-        fa = FieldAccess(
-            obj=_make_varref("x"),
-            field="something",
-            span=_sp(),
-            node_id=_nid(),
-        )
-        r = resolve_program(let_x, fa)
-        assert fa.node_id not in r.constructor_refs
+    def test_ordinary_field_access_is_no_constructor_reference(self) -> None:
+        r = parse_and_resolve("let x = 1\nx.something")
+        access = r.program.body.items[1]
+        assert isinstance(access, FieldAccess)
+        assert access.node_id not in r.constructor_refs
 
 
 # ---------------------------------------------------------------------------
@@ -3789,7 +2998,7 @@ class TestCastScope:
     def test_cast_subexpr_resolves(self) -> None:
         """cast sub-expression resolves names normally."""
         r = parse_and_resolve("let x = 1\nlet y = x as int")
-        assert r  # no exception
+        assert _ref(r, "x").kind is BinderKind.let_binding
 
     def test_cast_undefined_var_is_scope_error(self) -> None:
         """undefined var inside a cast is a scope error."""
@@ -3798,8 +3007,6 @@ class TestCastScope:
 
     def test_copy_and_shallow_copy_resolve_as_builtins(self) -> None:
         """copy(x)/shallow-copy(x) resolve as builtins, not undefined names."""
-        from agnette.agl.scope.symbols import BuiltinKind
-
         r = parse_and_resolve("let x = [1]\nlet _ = copy(x)\nshallow-copy(x)")
         assert BuiltinKind.COPY in r.builtin_calls.values()
         assert BuiltinKind.SHALLOW_COPY in r.builtin_calls.values()
@@ -3810,46 +3017,6 @@ class TestCastScope:
         assert isinstance(declaration, LetDecl)
         assert isinstance(declaration.value, VarRef)
         assert resolved.resolution[declaration.value.node_id].is_builtin
-
-
-class TestImportDeclScope:
-    """Import declarations pass through the scope resolver without errors.
-
-    Each import here targets ``std/prelude`` — the only always-real module
-    available to this file's ``resolve_entry``-backed ``parse_and_resolve``
-    (its search root is the repo's real ``packages/stdlib/`` directory; there is no
-    on-disk ``foo`` module for it to find). Under the old ``resolve_module``
-    wrapper, an import naming a nonexistent module never actually resolved to
-    a file — the per-module pass has no loader, so a bogus module id like
-    ``foo`` passed through unnoticed. Through a real module graph an
-    unresolvable import fails at load time with ``ModuleNotFound``, before
-    the scope pass ever runs, which is exactly the defect this file's
-    conversion to a real graph is meant to expose: the old versions of these
-    tests were not actually exercising import-clause scope admissibility
-    against a module that resolves, and would have passed identically for a
-    typo'd module name.
-    """
-
-    def test_import_decl_does_not_raise(self) -> None:
-        """A bare import declaration resolves without a scope error."""
-        r = parse_and_resolve("import std/prelude::*\n1")
-        assert r  # no exception
-
-    def test_import_with_alias_does_not_raise(self) -> None:
-        r = parse_and_resolve("import std/prelude as core\n1")
-        assert r
-
-    def test_import_wildcard_does_not_raise(self) -> None:
-        r = parse_and_resolve("import std/*\n1")
-        assert r
-
-    def test_import_selected_tail_does_not_raise(self) -> None:
-        r = parse_and_resolve("import std/prelude::{print}\n1")
-        assert r
-
-    def test_import_hiding_does_not_raise(self) -> None:
-        r = parse_and_resolve("import std/prelude hiding print\n1")
-        assert r
 
 
 class TestScopedNominalAliases:

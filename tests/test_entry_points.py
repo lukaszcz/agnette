@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import os
 import stat
 import subprocess
-from collections.abc import Generator
 from pathlib import Path
 
 import pytest
 
 import agnette.agm.commands.config.copy as config_copy_cmd
 import agnette.agm.commands.config.env as config_env_cmd
-import agnette.agm.commands.dep.new as dep_new_cmd
 import agnette.agm.commands.tmux.close as tmux_close_cmd
 import agnette.agm.commands.tmux.layout as tmux_layout_cmd
 import agnette.agm.commands.tmux.open as tmux_open_cmd
@@ -23,7 +20,6 @@ import agnette.agm.tmux.layout as tmux_layout
 from agnette.agm.cli_support.args import (
     ConfigCopyArgs,
     ConfigEnvArgs,
-    DepNewArgs,
     TmuxCloseArgs,
     TmuxLayoutArgs,
     TmuxOpenArgs,
@@ -32,7 +28,7 @@ from agnette.agm.cli_support.args import (
 )
 from agnette.core import dry_run as dry_run_module
 from tests._dry_run_helpers import unplanned_lines
-from tests._git_helpers import init_repo
+from tests._git_helpers import commit_file, git_output, git_rev, init_repo
 
 # ---------------------------------------------------------------------------
 # agnette.agm.commands.tmux.close
@@ -105,70 +101,39 @@ class TestTmuxLayoutRun:
 
 
 class TestWorktreeNewRun:
-    def test_creates_git_worktree(
+    def test_creates_git_worktree_outside_a_project(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
     ) -> None:
-        repo = tmp_path / "repo"
+        """A plain repository gets the worktree and no project config commit."""
+        repo = tmp_path / "app"
         init_repo(repo, env)
+        head = git_rev(repo, env)
         monkeypatch.chdir(repo)
 
         worktrees_dir = tmp_path / "external-worktrees"
         worktree_new_cmd.run(WorktreeNewArgs(branch="feature", worktrees_dir=str(worktrees_dir)))
 
         assert (worktrees_dir / "feature" / "README.md").is_file()
+        assert git_rev(repo, env) == head
 
-    def test_commits_config_when_project_dir_found(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    def test_commits_the_new_workspace_config_in_a_project(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
     ) -> None:
-        fake_worktree_path = tmp_path / "worktrees" / "feature"
-        fake_project_dir = tmp_path / "project"
-        worktree_calls: list[dict[str, object]] = []
+        """The branch config inherits the main workspace's dependency and is committed."""
+        project = tmp_path / "project"
+        init_repo(project / "repo", env)
+        init_repo(project / "deps" / "mylib" / "main", env)
+        config = init_repo(project / "config", env)
+        commit_file(config, env, name="config.toml", content='[deps]\nmylib = "main"\n')
+        monkeypatch.chdir(project / "repo")
 
-        def fake_ensure_worktree(**kwargs: object) -> Path:
-            worktree_calls.append(kwargs)
-            return fake_worktree_path
-
-        monkeypatch.setattr(
-            worktree_new_cmd,
-            "ensure_worktree",
-            fake_ensure_worktree,
-        )
-        monkeypatch.setattr(
-            worktree_new_cmd,
-            "discover_current_project_dir",
-            lambda *a, **kw: fake_project_dir,
-        )
-        commit_calls: list[dict[str, object]] = []
-        monkeypatch.setattr(
-            worktree_new_cmd,
-            "commit_config_dir_changes",
-            lambda *a, **kw: commit_calls.append({"args": a, "kwargs": kw}),
-        )
-        monkeypatch.setattr(
-            worktree_new_cmd,
-            "project_config_dir",
-            lambda pd: pd / "config",
-        )
         worktree_new_cmd.run(WorktreeNewArgs(branch="feature", worktrees_dir=None, no_fetch=True))
-        assert len(commit_calls) == 1
-        assert worktree_calls[0]["fetch"] is False
 
-    def test_skips_config_commit_outside_project(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.setattr(
-            worktree_new_cmd,
-            "ensure_worktree",
-            lambda **kw: tmp_path / "standalone-worktree",
+        assert (project / "worktrees" / "feature" / "README.md").is_file()
+        assert git_output(config, ["log", "-1", "--format=%s"], env) == (
+            "chore: add config for feature"
         )
-        monkeypatch.setattr(worktree_new_cmd, "discover_current_project_dir", lambda *a, **kw: None)
-
-        def fail_commit(*_args: object, **_kwargs: object) -> None:
-            raise AssertionError("commit should not run outside an AgM project")
-
-        monkeypatch.setattr(worktree_new_cmd, "commit_config_dir_changes", fail_commit)
-
-        worktree_new_cmd.run(WorktreeNewArgs(branch="feature", worktrees_dir=None))
+        assert git_output(config, ["ls-files", "feature"], env) != ""
 
 
 # ---------------------------------------------------------------------------
@@ -271,127 +236,19 @@ class TestConfigCopyRun:
 
 
 class TestConfigEnvRun:
-    def test_run_prints_shell_statements(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_prints_the_statements_that_load_the_workspace_env(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        env: dict[str, str],
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
-        before = {"PATH": "/usr/bin", "OLD_VAR": "x"}
-        after = {"PATH": "/usr/local/bin", "NEW_VAR": "y"}
-        monkeypatch.setattr(os, "environ", dict(before))
-        monkeypatch.setattr(
-            config_env_cmd,
-            "load_current_workspace_env",
-            lambda env: after,
-        )
+        project = tmp_path / "project"
+        init_repo(project / "repo", env)
+        (project / "config").mkdir()
+        (project / "config" / ".env").write_text("AGM_TEST_VAR='a b'\n", encoding="utf-8")
+        monkeypatch.chdir(project / "repo")
+
         config_env_cmd.run(ConfigEnvArgs())
-        out = capsys.readouterr().out
-        assert "unset OLD_VAR" in out
-        assert "export NEW_VAR=y" in out
 
-    def test_run_empty_delta_produces_no_output(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        env = {"PATH": "/bin"}
-        monkeypatch.setattr(os, "environ", dict(env))
-        monkeypatch.setattr(
-            config_env_cmd,
-            "load_current_workspace_env",
-            lambda env: dict(env),
-        )
-        config_env_cmd.run(ConfigEnvArgs())
-        out = capsys.readouterr().out
-        assert out == ""
-
-
-# ---------------------------------------------------------------------------
-# agnette.agm.commands.dep.new — dry_run branch (cleanup skipped)
-# ---------------------------------------------------------------------------
-
-
-class TestDepNewDryRun:
-    @pytest.fixture(autouse=True)
-    def reset_dry_run(self) -> Generator[None, None, None]:
-        original = dry_run_module.enabled()
-        yield
-        dry_run_module.set_enabled(original)
-
-    def test_dry_run_propagates_system_exit_without_cleanup(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        dry_run_module.set_enabled(True)
-        project_dir = tmp_path / "proj"
-        project_dir.mkdir()
-
-        monkeypatch.setattr(dep_new_cmd, "require_current_project_dir", lambda: project_dir)
-        monkeypatch.setattr(dep_new_cmd, "derive_dep_name", lambda url: "mylib")
-        monkeypatch.setattr(dep_new_cmd, "exists", lambda p: False)
-        monkeypatch.setattr(dep_new_cmd, "mkdir", lambda p, **kw: None)
-        monkeypatch.setattr(
-            dep_new_cmd.git_helpers, "default_branch_from_remote", lambda url: "main"
-        )
-
-        def fail_require_success(cmd: list[str]) -> None:
-            raise SystemExit(1)
-
-        monkeypatch.setattr(dep_new_cmd, "require_success", fail_require_success)
-
-        rmdir_calls: list[Path] = []
-        monkeypatch.setattr(dep_new_cmd, "rmdir", lambda p: rmdir_calls.append(p))
-
-        with pytest.raises(SystemExit):
-            dep_new_cmd.run(DepNewArgs(branch=None, repo_url="https://github.com/org/mylib"))
-
-        # In dry_run mode, cleanup (rmdir) should NOT be called
-        assert rmdir_calls == []
-
-    def test_dep_new_run_with_branch_and_dep_missing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Cover resolved_branch = args.branch with branch provided."""
-        project_dir = tmp_path / "proj"
-        project_dir.mkdir()
-
-        monkeypatch.setattr(dep_new_cmd, "require_current_project_dir", lambda: project_dir)
-        monkeypatch.setattr(dep_new_cmd, "derive_dep_name", lambda url: "mylib")
-        monkeypatch.setattr(dep_new_cmd, "exists", lambda p: False)
-        monkeypatch.setattr(dep_new_cmd, "mkdir", lambda p, **kw: None)
-
-        require_success_calls: list[list[str]] = []
-        monkeypatch.setattr(
-            dep_new_cmd, "require_success", lambda cmd: require_success_calls.append(cmd)
-        )
-        monkeypatch.setattr(dep_new_cmd, "update_dependency_config", lambda **kw: None)
-        monkeypatch.setattr(dep_new_cmd, "current_config_branch", lambda pd: None)
-
-        dep_new_cmd.run(DepNewArgs(branch="develop", repo_url="https://github.com/org/mylib"))
-
-        assert len(require_success_calls) == 1
-        assert "develop" in require_success_calls[0]
-
-    def test_cleanup_handles_os_error_silently(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """OSError during rmdir cleanup is silenced."""
-        project_dir = tmp_path / "proj"
-        project_dir.mkdir()
-
-        monkeypatch.setattr(dep_new_cmd, "require_current_project_dir", lambda: project_dir)
-        monkeypatch.setattr(dep_new_cmd, "derive_dep_name", lambda url: "mylib")
-        monkeypatch.setattr(dep_new_cmd, "exists", lambda p: False)
-        monkeypatch.setattr(dep_new_cmd, "mkdir", lambda p, **kw: None)
-        monkeypatch.setattr(
-            dep_new_cmd.git_helpers, "default_branch_from_remote", lambda url: "main"
-        )
-
-        def fail_require_success(cmd: list[str]) -> None:
-            raise SystemExit(1)
-
-        monkeypatch.setattr(dep_new_cmd, "require_success", fail_require_success)
-
-        def raise_os_error(p: Path) -> None:
-            raise OSError("permission denied")
-
-        monkeypatch.setattr(dep_new_cmd, "rmdir", raise_os_error)
-
-        # Should still raise SystemExit, just silences the OSError
-        with pytest.raises(SystemExit):
-            dep_new_cmd.run(DepNewArgs(branch=None, repo_url="https://github.com/org/mylib"))
+        assert "export AGM_TEST_VAR='a b'" in capsys.readouterr().out.splitlines()

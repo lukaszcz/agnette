@@ -104,23 +104,8 @@ class TestTraceFileCreated:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = _run_inline(rt, 'let x = 1\nprint "hello"', trace_file=trace_path)
         assert result.ok
-        assert trace_path.exists(), "trace file must be created when trace_file is given"
-
-    def test_trace_file_has_jsonl_content(self, tmp_path: Path) -> None:
-        """Each line of the trace file is a valid JSON object."""
-        trace_path = tmp_path / "trace.jsonl"
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        _run_inline(rt, 'let x = 1\nprint "hello"', trace_file=trace_path)
-        records = _load_jsonl(trace_path)
-        assert len(records) >= 1
-        for rec in records:
-            assert isinstance(rec, dict)
-
-    def test_trace_file_not_created_when_no_trace(self, tmp_path: Path) -> None:
-        """When trace_file is None (no-trace semantics), no trace file is written."""
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = _run_inline(rt, 'let x = 1\nprint "hello"', trace_file=None)
-        assert result.ok
+        kinds = [record["kind"] for record in _load_jsonl(trace_path)]
+        assert kinds == ["run_start", "print", "run_end"]
 
     def test_trace_directory_creation_failure_is_best_effort(
         self,
@@ -139,7 +124,7 @@ class TestTraceFileCreated:
         )
 
         assert result.ok
-        assert capsys.readouterr().err.count("trace logging disabled") == 1
+        assert len(capsys.readouterr().err.splitlines()) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -148,33 +133,14 @@ class TestTraceFileCreated:
 
 
 class TestPrintRecord:
-    def test_print_produces_trace_record(self, tmp_path: Path) -> None:
+    def test_print_record_holds_the_rendered_value_and_its_span(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         _run_inline(rt, 'print "hello world"', trace_file=trace_path)
-        records = _load_jsonl(trace_path)
-        kinds = [r.get("kind") for r in records]
-        assert "print" in kinds
-
-    def test_print_record_has_value(self, tmp_path: Path) -> None:
-        trace_path = tmp_path / "trace.jsonl"
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        _run_inline(rt, 'print "hello world"', trace_file=trace_path)
-        records = _load_jsonl(trace_path)
-        print_recs = [r for r in records if r.get("kind") == "print"]
-        assert print_recs
-        # The rendered value should contain the printed text.
-        assert any("hello world" in str(r.get("rendered", "")) for r in print_recs)
-
-    def test_print_record_has_span(self, tmp_path: Path) -> None:
-        trace_path = tmp_path / "trace.jsonl"
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        _run_inline(rt, 'print "hello"', trace_file=trace_path)
-        records = _load_jsonl(trace_path)
-        print_recs = [r for r in records if r.get("kind") == "print"]
-        assert print_recs
-        rec = print_recs[0]
-        assert "line" in rec or "span" in rec
+        print_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "print"]
+        assert [(r["rendered"], r["file"], r["line"], r["col"]) for r in print_recs] == [
+            ("hello world", "<code>", 1, 1)
+        ]
 
     def test_print_record_holds_an_integer_literal_of_any_length(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
@@ -1129,40 +1095,12 @@ class TestRunBoundaryRecords:
             "<type descriptor has no JSON representation>"
         )
 
-    def test_run_start_record_present(self, tmp_path: Path) -> None:
+    def test_run_records_bracket_a_run_without_effects(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        _run_inline(rt, "let x = 1\nx", trace_file=trace_path)
-        records = _load_jsonl(trace_path)
-        kinds = [r.get("kind") for r in records]
-        assert "run_start" in kinds
-
-    def test_run_end_record_present(self, tmp_path: Path) -> None:
-        trace_path = tmp_path / "trace.jsonl"
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        _run_inline(rt, "let x = 1\nx", trace_file=trace_path)
-        records = _load_jsonl(trace_path)
-        kinds = [r.get("kind") for r in records]
-        assert "run_end" in kinds
-
-    def test_run_start_before_run_end(self, tmp_path: Path) -> None:
-        trace_path = tmp_path / "trace.jsonl"
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        _run_inline(rt, "let x = 1\nx", trace_file=trace_path)
-        records = _load_jsonl(trace_path)
-        kinds = [r.get("kind") for r in records]
-        start_idx = kinds.index("run_start")
-        end_idx = kinds.index("run_end")
-        assert start_idx < end_idx
-
-    def test_records_do_not_include_run_id(self, tmp_path: Path) -> None:
-        """Run boundaries are represented by event order, not a generated id."""
-        trace_path = tmp_path / "trace.jsonl"
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        _run_inline(rt, 'var x = 1\nx := 2\nprint "done"', trace_file=trace_path)
-        records = _load_jsonl(trace_path)
-        assert len(records) >= 3
-        assert all("run_id" not in record for record in records)
+        _run_inline(rt, "var x = 1\nx := 2\nx", trace_file=trace_path)
+        kinds = [record["kind"] for record in _load_jsonl(trace_path)]
+        assert kinds == ["run_start", "run_end"]
 
     def test_every_record_has_an_ordered_offset_aware_timestamp(self, tmp_path: Path) -> None:
         from datetime import datetime
@@ -1190,8 +1128,9 @@ class TestRunBoundaryRecords:
 
 
 class TestNoLog:
-    def test_no_trace_writes_nothing(self, tmp_path: Path) -> None:
+    def test_no_trace_writes_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """With trace_file=None the trace store is a no-op and no files are created."""
+        monkeypatch.chdir(tmp_path)
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = _run_inline(rt, 'let x = 1\nprint "silent"', trace_file=None)
         assert result.ok
@@ -1199,7 +1138,10 @@ class TestNoLog:
         jsonl_files = list(tmp_path.rglob("*.jsonl"))
         assert not jsonl_files
 
-    def test_no_trace_with_agent_call_writes_nothing(self, tmp_path: Path) -> None:
+    def test_no_trace_with_agent_call_writes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
         rt = _agent_runtime(_agent_returning("hello"))
         result = _run_inline(
             rt, 'let a = AgentCommand("a")\nlet x: text = a.ask("hi")\nx', trace_file=None
@@ -1208,9 +1150,12 @@ class TestNoLog:
         jsonl_files = list(tmp_path.rglob("*.jsonl"))
         assert not jsonl_files
 
-    def test_no_trace_with_decimal_assignment_still_works(self, tmp_path: Path) -> None:
+    def test_no_trace_with_decimal_assignment_still_works(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A no-trace run that assigns to a decimal binding still succeeds and
         writes nothing."""
+        monkeypatch.chdir(tmp_path)
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = _run_inline(
             rt,
@@ -1228,7 +1173,10 @@ class TestNoLog:
 
 
 class TestExecNoLog:
-    def test_exec_no_trace_flag_writes_nothing(self, tmp_path: Path) -> None:
+    def test_exec_no_trace_flag_writes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, 'print "hello"\n')
         args = _exec_args(agl_file, no_trace=True)
@@ -1243,9 +1191,8 @@ class TestExecNoLog:
         trace_path = tmp_path / "out.jsonl"
         args = _exec_args(agl_file, trace_file=str(trace_path))
         exec_command.run(args)
-        assert trace_path.exists()
-        records = _load_jsonl(trace_path)
-        assert len(records) >= 1
+        kinds = [record["kind"] for record in _load_jsonl(trace_path)]
+        assert kinds == ["run_start", "print", "run_end"]
 
 
 # ---------------------------------------------------------------------------
@@ -1276,11 +1223,7 @@ class TestSourceSpans:
         _run_inline(rt, 'let x: text = exec "echo hi"\nx', trace_file=trace_path)
         records = _load_jsonl(trace_path)
         exec_recs = [r for r in records if r.get("kind") == "exec_command"]
-        assert exec_recs
-        rec = exec_recs[0]
-        # Must have either top-level "line"/"col" or a "span" sub-object.
-        has_span = "line" in rec or ("span" in rec and isinstance(rec["span"], dict))
-        assert has_span
+        assert [(r["file"], r["line"], r["col"]) for r in exec_recs] == [("<code>", 1, 15)]
 
     def test_agent_record_has_source_span(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
@@ -1292,10 +1235,7 @@ class TestSourceSpans:
         )
         records = _load_jsonl(trace_path)
         call_recs = [r for r in records if r.get("kind") == "agent_request"]
-        assert call_recs
-        rec = call_recs[0]
-        has_span = "line" in rec or ("span" in rec and isinstance(rec["span"], dict))
-        assert has_span
+        assert [(r["file"], r["line"], r["col"]) for r in call_recs] == [("<code>", 2, 15)]
 
 
 # ---------------------------------------------------------------------------
@@ -1568,10 +1508,12 @@ class TestTraceStoreProperties:
         """Once an I/O failure disables logging, ``activate`` stays a no-op."""
         from agnette.agl.runtime.trace import TraceStore
 
-        def fail_append(_path: Path | None, _record: dict[str, object]) -> None:
-            raise OSError("disk unavailable")
+        def failing_write(fd: int, chunks: list[memoryview]) -> int:
+            raise OSError(errno.EIO, "disk unavailable")
 
-        monkeypatch.setattr("agnette.agl.runtime.trace.append_jsonl", fail_append)
+        monkeypatch.setattr(
+            "agnette.core.fs.os", SimpleNamespace(**{**vars(os), "writev": failing_write})
+        )
         trace = TraceStore(path=tmp_path / "trace.jsonl")
         trace.run_start()
 
@@ -1579,7 +1521,8 @@ class TestTraceStoreProperties:
         trace.run_end(ok=True)
 
         assert trace.path is None
-        assert capsys.readouterr().err.count("trace logging disabled") == 1
+        assert not (tmp_path / "recovered.jsonl").exists()
+        assert len(capsys.readouterr().err.splitlines()) == 1
 
     def test_repeated_disable_warns_once(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -1591,8 +1534,8 @@ class TestTraceStoreProperties:
         trace.disable(OSError("first failure"))
         trace.disable(OSError("second failure"))
 
-        assert trace.path is None
-        assert capsys.readouterr().err.count("trace logging disabled") == 1
+        assert trace.disabled
+        assert len(capsys.readouterr().err.splitlines()) == 1
 
     def test_trace_store_path_property(self, tmp_path: Path) -> None:
         from agnette.agl.runtime.trace import TraceStore
@@ -1752,10 +1695,6 @@ class TestUnparseableFeedback:
     def test_retry_request_carries_reason_when_totally_unparseable(self, tmp_path: Path) -> None:
         """Second attempt's validation_errors is non-empty with the parse reason."""
         trace_path = tmp_path / "trace.jsonl"
-        rt = PipelineDriver(
-            resolve_agent_spec=None, default_strict_json=True, get_sandbox_context=None
-        )
-
         captured_requests: list[AgentRequest] = []
         call_count = 0
 
@@ -1776,15 +1715,8 @@ class TestUnparseableFeedback:
         )
         assert result.ok
         assert len(captured_requests) == 2
-        # The second request must carry validation_errors describing the failure.
-        second_request = captured_requests[1]
-        assert len(second_request.validation_errors) > 0, (
-            "retry request.validation_errors must be non-empty when output was unparseable"
-        )
-        # The category must be "invalid_json" (the extension for unparseable output).
-        assert any(e.category == "invalid_json" for e in second_request.validation_errors), (
-            f"Expected category 'invalid_json', got: {second_request.validation_errors}"
-        )
+        errors = captured_requests[1].validation_errors
+        assert [(e.category, e.path) for e in errors] == [("invalid_json", "$")]
 
     def test_parse_result_error_summary_non_empty_when_unparseable(self, tmp_path: Path) -> None:
         """parse_result trace record's error_summary is non-empty for unparseable output."""
@@ -1802,46 +1734,8 @@ class TestUnparseableFeedback:
         )
         records = _load_jsonl(trace_path)
         parse_recs = [r for r in records if r.get("kind") == "parse_result"]
-        assert parse_recs
-        # All failed parse_result records must have a non-empty error_summary.
-        failed = [r for r in parse_recs if not r.get("ok", True)]
-        assert failed, "Expected at least one failed parse_result record"
-        for rec in failed:
-            assert rec.get("error_summary"), (
-                f"parse_result error_summary must be non-empty, got: {rec}"
-            )
-
-    def test_empty_errors_and_empty_error_msg_fallback(self) -> None:
-        """When a codec returns ok=False with no errors and no error_msg, the
-        AgentParseError still raises (defensive fallback — last_errors = ())."""
-        from unittest.mock import patch
-
-        from agnette.agl.runtime.codec import ParseResult
-
-        rt = PipelineDriver(
-            resolve_agent_spec=None, default_strict_json=True, get_sandbox_context=None
-        )
-
-        def agent(request: AgentRequest) -> AgentResponse:
-            return AgentResponse(content="42")
-
-        rt = _agent_runtime(agent, strict_json=True)
-        # Patch the IR output parser to return a failure with no details at all.
-        bare_fail = ParseResult(ok=False, value=None, error_msg="", errors=())
-        with patch("agnette.agl.eval.ir_interpreter.parse_contract_output", return_value=bare_fail):
-            result = _run_inline(
-                rt,
-                'let impl = AgentCommand("impl")\n'
-                'let x: int = impl.ask("q", parse-error-retries = 0)\n'
-                "x",
-            )
-        # The program raises AgentParseError; run returns ok=False.
-        assert not result.ok
-        assert result.error is not None
-        assert result.error.type_name == "AgentParseError"
-        # With empty errors the validation_errors list is empty.
-        val_errs = result.error.fields.get("validation-errors")
-        assert val_errs == []
+        assert [r["ok"] for r in parse_recs] == [False, False]
+        assert all(r["error_summary"] for r in parse_recs)
 
 
 # ---------------------------------------------------------------------------

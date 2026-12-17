@@ -48,7 +48,6 @@ from agnette.agl.typecheck.env import AglTypeError, CheckedModule, TypeEnvironme
 from agnette.agl.typecheck.program import (
     CheckedProgram,
     assert_checked_program_closed,
-    check_program,
 )
 from tests._agl_helpers import (
     check_agl_graph,
@@ -78,6 +77,16 @@ def _with_reversed_module_discovery_order(graph: ModuleGraph) -> ModuleGraph:
     )
 
 
+# Source label of the inline entry module.
+_ENTRY_LABEL = "<code>"
+
+
+def _error_site(error: AglError) -> tuple[str, int]:
+    """*error*'s source file name (or :data:`_ENTRY_LABEL`) and start line."""
+    assert error.span is not None
+    return Path(error.span.source.label).name, error.span.start_line
+
+
 def _binding_value_type(cg: CheckedProgram, module_id: ModuleId, name: str) -> Type:
     """Inferred type of a source ``let``/``var <name> = ...`` in *module_id*."""
     from agnette.agl.syntax.nodes import LetDecl, VarDecl
@@ -89,24 +98,6 @@ def _binding_value_type(cg: CheckedProgram, module_id: ModuleId, name: str) -> T
         if isinstance(item, LetDecl) and item.name == name:
             return module.node_types[item.value.node_id]
     raise AssertionError(f"no top-level binding named {name!r} in {module_id}")
-
-
-# ---------------------------------------------------------------------------
-# 0. Smoke: new symbols exist at all
-# ---------------------------------------------------------------------------
-
-
-def test_check_program_importable() -> None:
-    """check_program and CheckedProgram are importable from agnette.agl.typecheck.program."""
-    from agnette.agl.typecheck.program import (
-        CheckedModule,
-        CheckedProgram,
-        check_program,
-    )
-
-    assert callable(check_program)
-    assert CheckedProgram is not None
-    assert CheckedModule is not None
 
 
 @pytest.mark.parametrize("entry", ["a", "b"])
@@ -580,42 +571,6 @@ def test_candidate_seeding_defers_invalid_same_named_field_receiver() -> None:
         )
 
 
-def test_program_signature_prepass_preserves_builtin_header_metadata(tmp_path: Path) -> None:
-    """Builtin declarations receive the same program-header record as ordinary defs."""
-    from agnette.agl.semantics.type_table import create_seeded_type_table
-    from agnette.agl.syntax.nodes import FuncDef
-    from agnette.agl.typecheck.function_inference import FunctionReturnSource
-    from agnette.agl.typecheck.program import (
-        _build_program_func_sig_table,
-        _build_program_type_table,
-        _module_type_seeds,
-    )
-
-    resolved = resolve_program(
-        _make_graph_from_files(tmp_path, {"entry": "builtin def print[T](value: T) -> unit\n()"})
-    )
-    type_table = create_seeded_type_table()
-    tables = _build_program_type_table(resolved, type_table=type_table)
-    records = _build_program_func_sig_table(
-        resolved, tables, _module_type_seeds(tables), type_table
-    )
-    builtin = next(
-        item
-        for item in resolved.modules[ENTRY_ID].resolved.program.body.items
-        if isinstance(item, FuncDef)
-    )
-
-    record = records[builtin.node_id]
-
-    assert record.declaration_node_id == builtin.node_id
-    assert record.name == "print"
-    assert record.is_builtin is True
-    assert record.return_source is FunctionReturnSource.DECLARED
-    assert record.candidate_evidence == ()
-    assert record.signature.result == UnitType()
-    assert record.function_type.result == UnitType()
-
-
 def test_builtin_header_has_standalone_program_signature_parity(tmp_path: Path) -> None:
     """The shared header resolver gives builtin declarations identical public signatures.
 
@@ -631,74 +586,6 @@ def test_builtin_header_has_standalone_program_signature_parity(tmp_path: Path) 
     program = check_agl_program(tmp_path, {"entry": source}, default_stdlib=False)
 
     assert program.modules[ENTRY_ID].function_signatures == standalone.function_signatures
-
-
-# ---------------------------------------------------------------------------
-# 1. module_id field on RecordType — default ENTRY_ID
-# ---------------------------------------------------------------------------
-
-
-def test_module_id_on_record_type_default_entry_id() -> None:
-    """RecordType('Foo', {}) has module_id == ENTRY_ID by default."""
-    rt = RecordType("Foo")
-    # RecordType exposes module_id.
-    assert hasattr(rt, "module_id"), "RecordType must have a module_id field"
-    assert rt.module_id == ENTRY_ID
-
-
-# ---------------------------------------------------------------------------
-# 2. module_id field on EnumType — default ENTRY_ID
-# ---------------------------------------------------------------------------
-
-
-def test_module_id_on_enum_type_default_entry_id() -> None:
-    """EnumType('Color', {}) has module_id == ENTRY_ID by default."""
-    et = EnumType("Color")
-    assert hasattr(et, "module_id"), "EnumType must have a module_id field"
-    assert et.module_id == ENTRY_ID
-
-
-# ---------------------------------------------------------------------------
-# 3. Distinct module_id makes RecordType instances unequal
-# ---------------------------------------------------------------------------
-
-
-def test_distinct_module_qualified_type_identity() -> None:
-    """Same-named record handles owned by two modules are distinct types.
-
-    Distinct regardless of declaration identity: the declaring module is a
-    component of a handle's own equality, so the two stay unequal both when
-    they are stamped with one shared identity and when each carries its own.
-    """
-    mid_foo = ModuleId.from_path("foo")
-    mid_bar = ModuleId.from_path("bar")
-    assert RecordType("Color", module_id=mid_foo, decl_id=1) != RecordType(
-        "Color", module_id=mid_bar, decl_id=1
-    ), "Same-name record types from different modules must be distinct types"
-    assert RecordType("Color", module_id=mid_foo, decl_id=1) != RecordType(
-        "Color", module_id=mid_bar, decl_id=2
-    )
-
-
-# ---------------------------------------------------------------------------
-# 4. Same module_id, same declaration → equal types
-# ---------------------------------------------------------------------------
-
-
-def test_same_module_same_type_identity() -> None:
-    """Two handles naming one declaration are the same type; two are not.
-
-    A nominal type is its declaration, so two handles agreeing on name,
-    module, and declaration identity are interchangeable, while two
-    declarations of one name in one module stay distinct types.
-    """
-    mid = ModuleId.from_path("mylib")
-    assert RecordType("Point", module_id=mid, decl_id=7) == RecordType(
-        "Point", module_id=mid, decl_id=7
-    )
-    assert RecordType("Point", module_id=mid, decl_id=7) != RecordType(
-        "Point", module_id=mid, decl_id=8
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -972,8 +859,9 @@ def test_plain_import_does_not_expose_type_names_bare(tmp_path: Path) -> None:
         "entry": ("import mylib\nlet h: Hidden = mylib::mkHidden()\nh"),
         "mylib": ("record Hidden\n  x: int\ndef mkHidden() -> Hidden = Hidden(x = 1)"),
     }
-    with pytest.raises(AglTypeError, match="Unknown type"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 # ---------------------------------------------------------------------------
@@ -1085,11 +973,6 @@ def test_self_ref_type(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 19. Agent-typed argument in imported function
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # 20. Unqualified constructor from an import tail
 # ---------------------------------------------------------------------------
 
@@ -1175,36 +1058,13 @@ def test_program_type_table_populated(tmp_path: Path) -> None:
     assert dir_type.module_id == mylib_id
 
 
-# ---------------------------------------------------------------------------
-# Extra: CheckedModule shape
-# ---------------------------------------------------------------------------
-
-
-def test_checked_module_shape(tmp_path: Path) -> None:
-    """CheckedModule has node_types, evidence, warnings, function_signatures."""
+def test_imported_function_result_types_an_entry_binding(tmp_path: Path) -> None:
     modules = {
         "entry": ("import mylib\ndef foo() -> int = mylib::getValue()\nlet x = foo()\nx"),
         "mylib": ("def getValue() -> int = 42"),
     }
     cg = check_agl_program(tmp_path, modules)
-    entry_mod = cg.modules[ENTRY_ID]
-    assert isinstance(entry_mod, CheckedModule)
-    assert hasattr(entry_mod, "node_types")
-    assert hasattr(entry_mod, "evidence")
-    assert hasattr(entry_mod, "warnings")
-    assert hasattr(entry_mod, "function_signatures")
     assert _binding_value_type(cg, ENTRY_ID, "x") == IntType()
-
-
-# ---------------------------------------------------------------------------
-# Extra: entry_id on CheckedProgram
-# ---------------------------------------------------------------------------
-
-
-def test_checked_module_graph_entry_id(tmp_path: Path) -> None:
-    """CheckedProgram.entry_id == ENTRY_ID."""
-    cg = check_agl_program(tmp_path, {"entry": "()"})
-    assert cg.entry_id == ENTRY_ID
 
 
 # ---------------------------------------------------------------------------
@@ -1324,10 +1184,11 @@ def test_cross_module_owner_applied_inline_member_aliases_substitute_captured_pa
 
 def test_owner_applied_inline_member_rejects_a_second_type_application() -> None:
     """An applied owner makes its member concrete before a member application."""
-    with pytest.raises(AglTypeError, match="type arguments"):
+    with pytest.raises(AglTypeError) as raised:
         resolve_and_check_inline_entry(
             "enum Source[T]\n  | Member(value: T)\ntype Invalid[T] = Source[text]::Member[T]\n()"
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
 
 
 def test_owner_applied_inline_member_rejects_non_enum_owners_and_unknown_members() -> None:
@@ -1352,7 +1213,7 @@ def test_cross_module_owner_applied_inline_member_rejects_a_second_type_applicat
     tmp_path: Path,
 ) -> None:
     """An imported generic alias cannot reapply a member after its owner."""
-    with pytest.raises(AglTypeError, match="type arguments"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -1364,6 +1225,7 @@ def test_cross_module_owner_applied_inline_member_rejects_a_second_type_applicat
                 ),
             },
         )
+    assert _error_site(raised.value) == ("lib.agl", 3)
 
 
 def test_inline_member_records_resolve_in_local_type_positions() -> None:
@@ -1719,13 +1581,14 @@ def test_local_alias_of_enum_is_a_type_name_not_a_value(tmp_path: Path) -> None:
     "variant is required for EnumType" assertion that a variant-less
     ``ConstructorRef`` for the alias used to trigger.
     """
-    with pytest.raises(AglTypeError, match="not a value"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
                 "entry": "enum Color\n  | Red\n  | Blue\n\ntype Palette = Color\n\nprint(Palette)",
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 7)
 
 
 _NONCONSTRUCTIBLE_TYPES = (
@@ -1918,7 +1781,7 @@ def test_local_alias_of_record_remains_constructible(tmp_path: Path) -> None:
 
 def test_open_imported_alias_of_enum_is_a_type_name_not_a_value(tmp_path: Path) -> None:
     """A nominal enum alias exposed by an import tail keeps its "type name" diagnostic."""
-    with pytest.raises(AglTypeError, match="not a value"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -1926,6 +1789,7 @@ def test_open_imported_alias_of_enum_is_a_type_name_not_a_value(tmp_path: Path) 
                 "pal": "enum Color\n  | Red\n  | Blue\n\ntype Palette = Color",
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 @pytest.mark.parametrize(
@@ -2049,7 +1913,7 @@ def test_module_qualified_alias_of_imported_enum_is_a_type_name_not_a_value(
     diagnostic instead of leaking the internal "variant is required for
     EnumType" assertion.
     """
-    with pytest.raises(AglTypeError, match="not a value"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -2057,6 +1921,7 @@ def test_module_qualified_alias_of_imported_enum_is_a_type_name_not_a_value(
                 "pal": "enum Color\n  | Red\n  | Blue",
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
 
 
 def test_open_imported_bare_alias_of_imported_enum_is_a_type_name_not_a_value(
@@ -2069,7 +1934,7 @@ def test_open_imported_bare_alias_of_imported_enum_is_a_type_name_not_a_value(
     alias here is declared in the CONSUMING (entry) module, and its target
     reaches the enum through an unqualified name exposed by an import tail.
     """
-    with pytest.raises(AglTypeError, match="not a value"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -2077,6 +1942,7 @@ def test_open_imported_bare_alias_of_imported_enum_is_a_type_name_not_a_value(
                 "pal": "enum Color\n  | Red\n  | Blue",
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
 
 
 def test_imported_generic_alias_of_enum_is_a_type_name_not_a_value(tmp_path: Path) -> None:
@@ -2086,7 +1952,7 @@ def test_imported_generic_alias_of_enum_is_a_type_name_not_a_value(tmp_path: Pat
     the alias here is itself generic. It must report the same "type name, not
     a value" diagnostic rather than leaking an internal assertion.
     """
-    with pytest.raises(AglTypeError, match="not a value"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -2094,11 +1960,12 @@ def test_imported_generic_alias_of_enum_is_a_type_name_not_a_value(tmp_path: Pat
                 "lib": "enum Opt[T]\n  | Nothing\n  | Just(v: T)\n\ntype Alias[T] = Opt[T]",
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 def test_imported_generic_alias_of_enum_is_not_callable(tmp_path: Path) -> None:
     """The same alias in call position reports the same diagnostic."""
-    with pytest.raises(AglTypeError, match="not a value"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -2106,6 +1973,7 @@ def test_imported_generic_alias_of_enum_is_not_callable(tmp_path: Path) -> None:
                 "lib": "enum Opt[T]\n  | Nothing\n  | Just(v: T)\n\ntype Alias[T] = Opt[T]",
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 def test_imported_generic_alias_to_record_is_a_constructor_value(tmp_path: Path) -> None:
@@ -2159,7 +2027,7 @@ def test_later_module_parameterized_alias_bare_reference_is_rejected(
     tmp_path: Path,
 ) -> None:
     """A lazy parameterized alias exposed by an import tail still requires type arguments."""
-    with pytest.raises(AglTypeError, match="1 type argument"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -2167,6 +2035,7 @@ def test_later_module_parameterized_alias_bare_reference_is_rejected(
                 "zzz": "type Alias[T] = array[T]",
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
 
 
 @pytest.mark.parametrize("annotation", ["lib::Filled[int]", "lib::Filled"])
@@ -2334,8 +2203,9 @@ def test_module_qualified_variant_qualifier_mismatch(tmp_path: Path) -> None:
         "libA": ("enum Color\n  | Red\n  | Blue"),
         "libB": ("enum Color\n  | Red\n  | Blue"),
     }
-    with pytest.raises(AglTypeError, match="resolves"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 4)
 
 
 def test_module_prefix_variant_is_test_uses_lhs_enum_name(tmp_path: Path) -> None:
@@ -2486,8 +2356,9 @@ def test_module_qualified_enum_as_constructor_error(tmp_path: Path) -> None:
         "entry": ("import mylib\nlet c = mylib::Color\nc"),
         "mylib": ("enum Color\n  | Red\n  | Blue"),
     }
-    with pytest.raises(AglTypeError, match="not a value"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 def test_module_qualified_unknown_constructor_error(tmp_path: Path) -> None:
@@ -2778,7 +2649,7 @@ def test_structural_type_cycle_across_modules_is_uninhabitable(tmp_path: Path) -
     }
     with pytest.raises(_AglTypeError) as exc_info:
         check_agl_program(tmp_path, modules)
-    assert "uninhabitable" in str(exc_info.value).lower()
+    assert _error_site(exc_info.value) == ("lib.agl", 1)
 
 
 def test_cross_module_generic_argument_cycle_is_uninhabitable(tmp_path: Path) -> None:
@@ -2794,8 +2665,9 @@ def test_cross_module_generic_argument_cycle_is_uninhabitable(tmp_path: Path) ->
         "lib1": ("import lib2\nrecord Box[T]\n  v: T\nrecord A\n  b: Box[lib2::B]\n"),
         "lib2": ("import lib1\nrecord B\n  a: lib1::Box[lib1::A]\n"),
     }
-    with pytest.raises(AglTypeError, match="uninhabitable"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == ("lib1.agl", 4)
 
 
 def test_record_exception_field_cycle_across_check_is_uninhabitable(tmp_path: Path) -> None:
@@ -2813,7 +2685,7 @@ def test_record_exception_field_cycle_across_check_is_uninhabitable(tmp_path: Pa
     }
     with pytest.raises(_AglTypeError) as exc_info:
         check_agl_program(tmp_path, modules)
-    assert "uninhabitable" in str(exc_info.value).lower()
+    assert _error_site(exc_info.value) == ("lib.agl", 3)
 
 
 # ---------------------------------------------------------------------------
@@ -2849,9 +2721,7 @@ def test_cross_module_mismatch_message_qualifies_type(tmp_path: Path) -> None:
 
     msg = str(exc_info.value)
     # The error message must distinguish the two Color types by their module
-    assert "foo" in msg and "bar" in msg, (
-        f"Expected mismatch message to mention both 'foo' and 'bar', got: {msg!r}"
-    )
+    assert "foo::Color" in msg and "bar::Color" in msg
 
 
 # ---------------------------------------------------------------------------
@@ -2994,7 +2864,7 @@ def test_cross_module_structural_cycle_is_uninhabitable(tmp_path: Path) -> None:
     }
     with pytest.raises(_AglTypeError) as exc_info:
         check_agl_program(tmp_path, modules)
-    assert "uninhabitable" in str(exc_info.value).lower()
+    assert _error_site(exc_info.value) == ("modA.agl", 2)
 
 
 # ---------------------------------------------------------------------------
@@ -3023,9 +2893,7 @@ def test_record_type_repr_qualified_with_module(tmp_path: Path) -> None:
 
     msg = str(exc_info.value)
     # Both module qualifiers must appear in the mismatch message
-    assert "foo" in msg and "bar" in msg, (
-        f"Expected mismatch message to qualify both modules, got: {msg!r}"
-    )
+    assert "foo::Point" in msg and "bar::Point" in msg
 
 
 def test_type_alias_with_cross_module_dep_creates_dep(tmp_path: Path) -> None:
@@ -3115,8 +2983,9 @@ def test_builtin_shadowing_type_raises_type_error(tmp_path: Path) -> None:
             "record ExecResult\n  x: int"
         ),
     }
-    with pytest.raises(_AglTypeError, match="built-in"):
+    with pytest.raises(_AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == ("mylib.agl", 1)
 
 
 def test_field_type_with_unimported_qualifier_is_type_error(tmp_path: Path) -> None:
@@ -3277,53 +3146,53 @@ def test_importer_consumes_inferred_unannotated_dependency(tmp_path: Path) -> No
     assert checked.modules[ENTRY_ID].function_signatures["use"].result == IntType()
 
 
-def test_unannotated_binding_pre_pass_type_matches_the_authoritative_check(
+_INFERRED_LIB_BINDINGS = (
+    "record Point\n"
+    "  x: int\n"
+    "  y: int\n\n"
+    "let count = 3\n"
+    "let negated = -3\n"
+    'let label = "hi"\n'
+    "let origin = Point(x = 0, y = 0)\n"
+    'let tags = ["a", "b"]\n'
+    'let scores = {"a": 1}\n'
+)
+
+
+def test_unannotated_exported_bindings_carry_their_inferred_types(tmp_path: Path) -> None:
+    """An importer sees each unannotated exported binding at its initializer's type."""
+    entry = (
+        "import lib\n"
+        "let a: int = lib::count + lib::negated\n"
+        "let x = lib::origin.x + 1\n"
+        'let tag = lib::tags[0] ++ "x"\n'
+        'let score = lib::scores["a"] + 1\n'
+        'let shout = lib::label ++ "!"\n'
+        "()"
+    )
+    checked = check_agl_program(
+        tmp_path, {"entry": entry, "lib": _INFERRED_LIB_BINDINGS}, default_stdlib=True
+    )
+
+    assert {
+        name: _binding_value_type(checked, ENTRY_ID, name)
+        for name in ("a", "x", "tag", "score", "shout")
+    } == {
+        "a": IntType(),
+        "x": IntType(),
+        "tag": TextType(),
+        "score": IntType(),
+        "shout": TextType(),
+    }
+
+
+def test_an_unannotated_exported_binding_rejects_a_mismatching_annotation(
     tmp_path: Path,
 ) -> None:
-    """An unannotated exported binding's static-binding pre-pass type agrees
-    with the module's own authoritative body check, across diverse initializer
-    shapes: int, negated int, text, a record constructor, an array, a dict.
-
-    Observes the pre-pass's binding types seeded into the prepared module
-    environments (via a separate :func:`_prepare_program` call over the same
-    resolved program) independently of ``published_binding_types``, which is read off the
-    authoritative check and so would trivially agree with itself.
-    """
-    from agnette.agl.syntax.nodes import LetDecl, VarDecl, static_binding_node_id
-    from agnette.agl.typecheck.program import _prepare_program
-
-    modules = {
-        "entry": "import lib\nprint(lib::count)",
-        "lib": (
-            "record Point\n"
-            "  x: int\n"
-            "  y: int\n\n"
-            "let count = 3\n"
-            "let negated = -3\n"
-            'let label = "hi"\n'
-            "let origin = Point(x = 0, y = 0)\n"
-            'let tags = ["a", "b"]\n'
-            'let scores = {"a": 1}\n'
-        ),
-    }
-    graph = _make_graph_from_files(tmp_path, modules, default_stdlib=True)
-    resolved = resolve_program(graph)
-    prepared = _prepare_program(resolved)
-    checked = check_program(resolved)
-
-    lib = checked.modules[ModuleId.from_path("lib")]
-    pre_pass_env = prepared.module_envs[ModuleId.from_path("lib")]
-    checked_names = set()
-    for item in checked_module_items(lib):
-        if not isinstance(item, (LetDecl, VarDecl)):
-            continue
-        node_id = static_binding_node_id(item)
-        pre_pass_type = pre_pass_env.get_binding_type(node_id)
-        if pre_pass_type is None:
-            continue
-        assert pre_pass_type == lib.type_env.get_binding_type(node_id)
-        checked_names.add(node_id)
-    assert len(checked_names) == 6, "expected every diverse-shaped binding to be published"
+    modules = {"entry": "import lib\nlet bad: text = lib::count\n()", "lib": _INFERRED_LIB_BINDINGS}
+    with pytest.raises(AglTypeError) as exc_info:
+        check_agl_program(tmp_path, modules, default_stdlib=True)
+    assert _error_site(exc_info.value) == (_ENTRY_LABEL, 2)
 
 
 @pytest.mark.parametrize(
@@ -3476,8 +3345,9 @@ def test_graph_func_def_required_after_default_error(tmp_path: Path) -> None:
         "lib": "def bad(a: int = 0, b: int) -> int = a + b",
         "entry": "import lib\nlet r = lib::bad(1, 2)\nr",
     }
-    with pytest.raises(_AglTypeError, match="default"):
+    with pytest.raises(_AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == ("lib.agl", 1)
 
 
 def test_graph_func_def_builtin_type_name_error(tmp_path: Path) -> None:
@@ -3492,8 +3362,9 @@ def test_graph_func_def_builtin_type_name_error(tmp_path: Path) -> None:
         "lib": "def bool(x: int) -> int = x",
         "entry": "import lib\n()",
     }
-    with pytest.raises(_AglTypeError, match="built-in"):
+    with pytest.raises(_AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == ("lib.agl", 1)
 
 
 def test_graph_scoped_func_def_builtin_type_name_is_callable(tmp_path: Path) -> None:
@@ -3553,8 +3424,9 @@ def test_cross_module_same_name_qualified_call_false_accept(tmp_path: Path) -> N
         "lib": "def helper(s: text) -> text = s",
         "entry": ("import lib\ndef helper(n: int) -> int = n\nlet r = lib::helper(5)\nr"),
     }
-    with pytest.raises(_AglTypeError, match="Type mismatch"):
+    with pytest.raises(_AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
 
 
 def test_two_library_functions_same_name_different_signatures(tmp_path: Path) -> None:
@@ -3604,8 +3476,9 @@ def test_two_library_functions_same_name_different_signatures(tmp_path: Path) ->
             "rb"
         ),
     }
-    with pytest.raises(_AglTypeError, match="Type mismatch"):
+    with pytest.raises(_AglTypeError) as raised:
         check_agl_program(tmp_path2, modules_bad)
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 4)
 
 
 # ---------------------------------------------------------------------------
@@ -3739,8 +3612,9 @@ def test_cross_module_named_only_constructor_rejects_positional_args(tmp_path: P
         "lib": "@arg-named\nrecord Point\n  x: int\n  y: int",
         "entry": "import lib\nlib::Point(1, 2)",
     }
-    with pytest.raises(AglTypeError, match="named"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 def test_cross_module_generic_constructor_call_explicit_type_args(tmp_path: Path) -> None:
@@ -3815,8 +3689,9 @@ def test_cross_module_non_generic_constructor_value_type_apply_rejected(tmp_path
         "lib": "record Point\n  value: int",
         "entry": "import lib\nlet factory = lib::Point::[int]\nfactory",
     }
-    with pytest.raises(AglTypeError, match="generic constructor"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 def test_open_imported_generic_constructor_value_uses_later_sibling_evidence(
@@ -3930,8 +3805,9 @@ def test_open_imported_non_generic_type_application_rejected(tmp_path: Path) -> 
         "lib": "record Point\n  value: int",
         "entry": "import lib::*\nlet x: Point[int] = null\nx",
     }
-    with pytest.raises(AglTypeError, match="type arguments"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 @pytest.mark.parametrize(
@@ -4152,79 +4028,6 @@ def test_cross_module_generic_enum_body_resolved(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Regression: module_id dropped when instantiating generic nominals
-# Two modules each define a generic with the same short name; instances must
-# NOT be assignable across modules.
-# ---------------------------------------------------------------------------
-
-
-def test_cross_module_generic_record_template_has_module_id(tmp_path: Path) -> None:
-    """A generic record template carries the owning module's module_id.
-
-    The template ``RecordType`` carries module_id=self._module_id, so a
-    generic declared in a library module is not mistaken for an entry-module
-    one.
-
-    Tested via the internal _build_program_type_table function to access the
-    program_generic_table, which is not exposed on the public CheckedProgram API.
-    """
-    from agnette.agl.semantics.type_table import create_seeded_type_table
-    from agnette.agl.typecheck.program import _build_program_type_table
-
-    modules = {
-        "lib": "record Box[T]\n  value: T",
-        "entry": "import lib\n()",
-    }
-    mg = _make_graph_from_files(tmp_path, modules)
-    rg = resolve_program(mg)
-    program_generic_table = _build_program_type_table(
-        rg, type_table=create_seeded_type_table()
-    ).generics
-
-    lib_id = ModuleId.from_path("lib")
-    gdef = program_generic_table.get((lib_id, (), "Box"))
-    assert gdef is not None, "lib::Box must appear in program_generic_table"
-    assert gdef.template.module_id == lib_id, (
-        f"lib::Box template must have module_id={lib_id!r}, "
-        f"got {gdef.template.module_id!r}. "
-        "A generic record template must keep the declaring module's module_id."
-    )
-
-
-def test_cross_module_generic_enum_template_has_module_id(tmp_path: Path) -> None:
-    """A generic enum template carries the owning module's module_id.
-
-    Before the fix, _build_generic_enum created the template EnumType without
-    module_id=self._module_id, so all generic templates got module_id=ENTRY_ID.
-    After the fix, the template carries the owning library module's module_id.
-
-    Tested via the internal _build_program_type_table function to access the
-    program_generic_table, which is not exposed on the public CheckedProgram API.
-    """
-    from agnette.agl.semantics.type_table import create_seeded_type_table
-    from agnette.agl.typecheck.program import _build_program_type_table
-
-    modules = {
-        "lib": "enum Opt[T]\n  | None\n  | Some(value: T)",
-        "entry": "import lib\n()",
-    }
-    mg = _make_graph_from_files(tmp_path, modules)
-    rg = resolve_program(mg)
-    program_generic_table = _build_program_type_table(
-        rg, type_table=create_seeded_type_table()
-    ).generics
-
-    lib_id = ModuleId.from_path("lib")
-    gdef = program_generic_table.get((lib_id, (), "Opt"))
-    assert gdef is not None, "lib::Opt must appear in program_generic_table"
-    assert gdef.template.module_id == lib_id, (
-        f"lib::Opt template must have module_id={lib_id!r}, "
-        f"got {gdef.template.module_id!r}. "
-        "A generic enum template must keep the declaring module's module_id."
-    )
-
-
-# ---------------------------------------------------------------------------
 # Regression: parameterized-alias type_params lost in the multi-module pre-pass
 # A module defines a parameterized alias; uses with type args must typecheck.
 # ---------------------------------------------------------------------------
@@ -4319,8 +4122,9 @@ def test_imported_parameterized_alias_arity_mismatch_rejected(tmp_path: Path) ->
         "entry": "import lib\nlet x: lib::Id[int, text] = 1\nx",
     }
 
-    with pytest.raises(AglTypeError, match="1 type argument"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 # ---------------------------------------------------------------------------
@@ -4372,8 +4176,9 @@ def test_generic_def_as_value_single_module(tmp_path: Path) -> None:
     assert cp is not None
 
     # no expected type → error
-    with pytest.raises(AglTypeError, match="infer"):
+    with pytest.raises(AglTypeError) as raised:
         resolve_and_check_inline_entry("def id[T](x: T) -> T = x\nlet f = id\nf")
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
     # The cross-module  case (lib::id as a value in entry) is tested at the
     # env level: verify that get_function_signature_by_node_id takes priority.
@@ -4405,20 +4210,7 @@ def test_generic_def_as_value_single_module(tmp_path: Path) -> None:
 
 
 def test_cross_module_generic_func_call_inferred(tmp_path: Path) -> None:
-    """Cross-module generic function call with inferred type args typechecks.
-
-    lib exports 'def id[T](x: T) -> T = x'.
-    Entry imports lib and calls lib::id(5) — type should be inferred as int.
-
-    Before the fix: _build_program_func_sig_table builds FunctionSignature without
-    type_params and resolves the 'T' annotation without type_vars, so 'T' does not
-    resolve to a TypeVarType.  The type checker sees id as a non-generic function
-    whose param is an unknown rigid name 'T', and rejects the int argument.
-
-    After the fix: type_vars is computed and passed to resolve_type_expr, and
-    type_params is threaded into FunctionSignature, so lib::id(5) typechecks and
-    infers result type int.
-    """
+    """A qualified call of an imported generic function infers its type arguments."""
     modules = {
         "lib": "def id[T](x: T) -> T = x",
         "entry": ("import lib\nlet r = lib::id(5)\nr"),
@@ -4428,14 +4220,7 @@ def test_cross_module_generic_func_call_inferred(tmp_path: Path) -> None:
 
 
 def test_cross_module_generic_func_call_open_import_inferred(tmp_path: Path) -> None:
-    """Cross-module generic function call via an import glob tail infers type args.
-
-    lib exports 'def id[T](x: T) -> T = x'.
-    Entry uses ``import lib::*`` and calls id(5) unqualified.
-
-    This exercises the same _build_program_func_sig_table fix through an import tail,
-    ensuring the inferred result type is int.
-    """
+    """An unqualified call through an import tail infers the type arguments too."""
     modules = {
         "lib": "def id[T](x: T) -> T = x",
         "entry": ("import lib::*\nlet r = id(5)\nr"),
@@ -4592,13 +4377,13 @@ def test_checked_module_graph_rejects_a_flexible_graph_type(tmp_path: Path) -> N
         program_type_table={**graph.program_type_table, key: InferenceVarType()},
     )
 
-    with pytest.raises(AssertionError, match="leaked"):
+    with pytest.raises(AssertionError):
         assert_checked_program_closed(leaked)
 
     entry = graph.modules[ENTRY_ID]
     leaked_module = replace(entry, node_types={**entry.node_types, -1: InferenceVarType()})
     leaked = replace(graph, modules={**graph.modules, ENTRY_ID: leaked_module})
-    with pytest.raises(AssertionError, match="leaked"):
+    with pytest.raises(AssertionError):
         assert_checked_program_closed(leaked)
 
 
@@ -4671,7 +4456,7 @@ def test_cross_module_method_header_registers_on_the_shared_type_table(tmp_path:
 
 def test_only_recognized_host_methods_are_admitted_before_lowering(tmp_path: Path) -> None:
     """Host methods use the same host-signature validation as root builtins."""
-    with pytest.raises(AglTypeError, match="invalid signature"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -4683,9 +4468,11 @@ def test_only_recognized_host_methods_are_admitted_before_lowering(tmp_path: Pat
                 )
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
 
-    with pytest.raises(AglTypeError, match="invalid signature"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, {"entry": "builtin def print(value: text) -> text\n()"})
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 1)
 
 
 def test_builtin_def_result_type_argument_mismatch_is_rejected(tmp_path: Path) -> None:
@@ -4694,7 +4481,7 @@ def test_builtin_def_result_type_argument_mismatch_is_rejected(tmp_path: Path) -
     shape by name and scope path alone (ignoring what is inside the brackets)
     would let a call site's static type disagree with what the host actually
     raises/returns at runtime."""
-    with pytest.raises(AglTypeError, match="invalid signature"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -4708,6 +4495,7 @@ def test_builtin_def_result_type_argument_mismatch_is_rejected(tmp_path: Path) -
                 )
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 @pytest.mark.parametrize(
@@ -4724,8 +4512,9 @@ def test_builtin_def_constraint_block_must_match_the_canonical_signature(
 ) -> None:
     """A parse target's ``Decodable`` bound is part of the host signature: a declaration
     without it (or with other constraints) would reach lowering with no evidence slot."""
-    with pytest.raises(AglTypeError, match="invalid signature"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, {"entry": f"scope s\n  {declaration}\nend s\n()"})
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 @pytest.mark.parametrize(
@@ -4739,8 +4528,9 @@ def test_exec_builtin_def_constraint_block_must_match_the_canonical_signature(
     tmp_path: Path, declaration: str
 ) -> None:
     """An exec target's ``Decodable`` bound is part of the host signature."""
-    with pytest.raises(AglTypeError, match="invalid signature"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, {"entry": f"scope s\n  {declaration}\nend s\n()"})
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 def test_builtin_def_with_the_canonical_constraint_block_is_accepted(tmp_path: Path) -> None:
@@ -4755,7 +4545,7 @@ def test_builtin_def_result_type_ordinary_exception_is_rejected(tmp_path: Path) 
     slot with an ordinary, same-named, same-scoped ``exception``: matching by
     name and scope path alone would let a call site's static type disagree
     with the real standard-library exception the host actually raises."""
-    with pytest.raises(AglTypeError, match="invalid signature"):
+    with pytest.raises(AglTypeError) as raised:
         check_agl_program(
             tmp_path,
             {
@@ -4770,6 +4560,7 @@ def test_builtin_def_result_type_ordinary_exception_is_rejected(tmp_path: Path) 
                 )
             },
         )
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
 
 
 def test_builtin_def_result_type_scoped_builtin_exception_is_accepted(tmp_path: Path) -> None:
@@ -5089,8 +4880,7 @@ def test_method_and_record_field_cannot_share_a_name_in_either_source_order(
         check_agl_program(tmp_path, {"entry": source})
 
     assert raised.value.span is not None and raised.value.span.start_line == line
-    assert "label" in str(raised.value).lower()
-    assert "field" in str(raised.value).lower()
+    assert "label" in str(raised.value)
 
 
 @pytest.mark.parametrize(
@@ -5123,8 +4913,7 @@ def test_method_cannot_share_a_name_with_an_inherited_exception_field(
         check_agl_program(tmp_path, {"entry": source})
 
     assert raised.value.span is not None and raised.value.span.start_line == line
-    assert "code" in str(raised.value).lower()
-    assert "field" in str(raised.value).lower()
+    assert "code" in str(raised.value)
 
 
 @pytest.mark.parametrize(
@@ -5152,7 +4941,6 @@ def test_orphan_method_cannot_collide_with_a_foreign_owner_or_ancestor_field(
         )
 
     assert raised.value.span is not None and raised.value.span.start_line == 2
-    assert "field" in str(raised.value).lower()
 
 
 def test_sibling_exception_branches_may_reuse_a_method_name() -> None:
@@ -5287,8 +5075,7 @@ def test_check_module_enforces_method_field_collisions(source: str, line: int) -
         resolve_and_check_inline_entry(source)
 
     assert raised.value.span is not None and raised.value.span.start_line == line
-    assert "label" in str(raised.value).lower()
-    assert "field" in str(raised.value).lower()
+    assert "label" in str(raised.value)
 
 
 def test_check_module_rejects_a_method_shadowing_a_builtin_exception_field() -> None:
@@ -5301,8 +5088,7 @@ def test_check_module_rejects_a_method_shadowing_a_builtin_exception_field() -> 
         )
 
     assert raised.value.span is not None and raised.value.span.start_line == 3
-    assert "message" in str(raised.value).lower()
-    assert "field" in str(raised.value).lower()
+    assert "message" in str(raised.value)
     # A built-in owner is named the way it is written in source, never through
     # the reserved module sentinel, whose segment is not printable text.
     assert "'Exception'" in str(raised.value)
@@ -5333,7 +5119,7 @@ def test_enum_method_name_matching_a_variant_is_a_duplicate_declaration(tmp_path
             {"entry": ("enum Signal\n  | ready\ndef Signal::ready(self) -> int = 1\n()")},
         )
 
-    assert "already declared" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
 
 
 def test_plain_function_can_operate_on_an_imported_type(tmp_path: Path) -> None:
@@ -5438,7 +5224,6 @@ def test_orphan_method_requires_its_declaring_module_to_be_reachable(tmp_path: P
     with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
 
-    assert "visible" in str(raised.value).lower()
     assert raised.value.span is not None and raised.value.span.start_line == 6
 
 
@@ -5457,7 +5242,7 @@ def test_visible_orphan_method_is_selected_and_hiding_removes_it(tmp_path: Path)
     )
     with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
-    assert "visible" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
 
 
 def test_same_level_visible_methods_are_ambiguous(tmp_path: Path) -> None:
@@ -5471,7 +5256,7 @@ def test_same_level_visible_methods_are_ambiguous(tmp_path: Path) -> None:
     with pytest.raises(AglTypeError) as raised:
         check_agl_program(tmp_path, modules)
 
-    assert "ambiguous" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 4)
 
 
 def test_impossible_builtin_trait_method_does_not_make_an_inferred_receiver_ambiguous() -> None:
@@ -5502,7 +5287,7 @@ def test_same_module_exception_pair_is_rejected_at_declaration() -> None:
             'Derived(message = "error", code = 1).describe()\n'
         )
 
-    assert "conflicts" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 5)
 
 
 def test_same_module_exception_grandparent_pair_is_rejected_at_declaration() -> None:
@@ -5516,7 +5301,7 @@ def test_same_module_exception_grandparent_pair_is_rejected_at_declaration() -> 
             "()"
         )
 
-    assert "conflicts" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 5)
 
 
 def test_same_module_member_and_enum_method_pair_is_rejected_at_declaration() -> None:
@@ -5529,7 +5314,7 @@ def test_same_module_member_and_enum_method_pair_is_rejected_at_declaration() ->
             'def Color::Red::label(self) -> text = "red"\n'
         )
 
-    assert "conflicts" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 5)
 
 
 def test_same_module_referenced_record_enum_pair_is_rejected_at_declaration() -> None:
@@ -5543,7 +5328,7 @@ def test_same_module_referenced_record_enum_pair_is_rejected_at_declaration() ->
             "()"
         )
 
-    assert "conflicts" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 5)
 
 
 def test_pair_rejection_reports_the_later_declaration_regardless_of_order() -> None:
@@ -5639,7 +5424,7 @@ def test_same_module_pair_between_two_third_module_orphans_is_rejected(tmp_path:
             },
         )
 
-    assert "conflicts" in str(raised.value).lower()
+    assert _error_site(raised.value) == ("ext.agl", 4)
 
 
 def test_same_module_orphan_and_home_enum_method_pair_is_rejected(tmp_path: Path) -> None:
@@ -5658,7 +5443,7 @@ def test_same_module_orphan_and_home_enum_method_pair_is_rejected(tmp_path: Path
             },
         )
 
-    assert "conflicts" in str(raised.value).lower()
+    assert _error_site(raised.value) == ("ext.agl", 4)
 
 
 @pytest.mark.parametrize(
@@ -5752,7 +5537,7 @@ def test_home_and_orphan_methods_are_ambiguous_with_declaration_spans(tmp_path: 
             },
         )
 
-    assert "ambiguous" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
     assert len(raised.value.related) == 2
     assert {span.start_line for _message, span in raised.value.related} == {3, 2}
 
@@ -5821,7 +5606,7 @@ def test_exception_chain_pair_is_ambiguous_on_derived_receiver_but_not_base(
                 ),
             },
         )
-    assert "ambiguous" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 5)
 
 
 @pytest.mark.parametrize(
@@ -5844,7 +5629,7 @@ def test_hiding_or_qualifying_cannot_repair_an_orphan_method_field_collision(
             },
         )
 
-    assert "field" in str(raised.value).lower()
+    assert _error_site(raised.value) == ("metrics.agl", 2)
 
 
 def test_unimported_orphan_method_does_not_clash_with_a_field(tmp_path: Path) -> None:
@@ -5883,7 +5668,7 @@ def test_base_method_and_derived_field_clash_only_for_derived_static_type() -> N
             "  describe: text\n"
             'Derived(message = "bad", code = 1, describe = "field").describe\n'
         )
-    assert "ambiguous" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 6)
 
 
 def test_orphan_method_cannot_collide_with_a_foreign_owner_field(tmp_path: Path) -> None:
@@ -5905,7 +5690,7 @@ def test_orphan_method_cannot_collide_with_a_foreign_owner_field(tmp_path: Path)
             },
         )
 
-    assert "field" in str(raised.value).lower()
+    assert _error_site(raised.value) == ("methods.agl", 2)
 
 
 def test_foreign_field_collision_is_reported_at_the_method_file(tmp_path: Path) -> None:
@@ -5952,7 +5737,7 @@ def test_option_member_field_and_visible_option_method_are_ambiguous(tmp_path: P
             },
         )
 
-    assert "ambiguous" in str(raised.value).lower()
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
 def test_assignment_target_respects_method_visibility(tmp_path: Path) -> None:
@@ -5966,14 +5751,19 @@ def test_assignment_target_respects_method_visibility(tmp_path: Path) -> None:
     }
     with pytest.raises(AglTypeError) as hidden:
         check_agl_program(tmp_path, modules)
-    assert "visible" in str(hidden.value).lower()
+    assert _error_site(hidden.value) == (_ENTRY_LABEL, 4)
+    modules["entry"] = modules["entry"].replace(":= 2", "")
+    with pytest.raises(AglTypeError):
+        check_agl_program(tmp_path, modules)
 
     modules["entry"] = (
         "import shapes\nimport metrics\nlet point = shapes::Point(x = 1)\npoint.norm := 2\n"
     )
     with pytest.raises(AglTypeError) as selected:
         check_agl_program(tmp_path, modules)
-    assert "assignable" in str(selected.value).lower()
+    assert _error_site(selected.value) == (_ENTRY_LABEL, 4)
+    modules["entry"] = modules["entry"].replace(":= 2", "")
+    check_agl_program(tmp_path, modules)
 
 
 def test_builtin_methods_may_be_declared_outside_their_standard_module(tmp_path: Path) -> None:

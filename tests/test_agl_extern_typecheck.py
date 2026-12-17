@@ -10,36 +10,32 @@ Covers everything from a resolved AST to a ``CheckedModule`` for `extern def`:
   errors, while `Agent` enum values cross as ordinary data.
 - calls to externs type exactly like calls to ordinary declared functions.
 
-NO contract compilation, lowering, or runtime behavior is exercised here —
-externs are not executable yet.
+Contract compilation, lowering and runtime behavior are covered by the FFI
+suites and the ``tests/agl/programs/externs/`` corpus.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 import pytest
 
-from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import AglScopeError
-from agnette.agl.semantics.types import CastSpec, FunctionType, IntType
-from agnette.agl.syntax.nodes import Block, FuncDef
+from agnette.agl.semantics.types import FunctionType, IntType
+from agnette.agl.syntax.nodes import FuncDef, LetDecl
 from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
-    ConstructorSignature,
     FunctionSignature,
-    PartialCallSpec,
 )
 from agnette.agl.typecheck.program import CheckedProgram, check_program
+from agnette.agl.zones import ParamZone
 from tests.agl.ir_harness import make_graph_from_files
 from tests.agl.module_graph import (
     decodable_targets,
     resolve_and_check_inline_program_ast,
-    resolve_inline_program_ast,
 )
 
 _PATH = Path("/virtual/extern_typecheck.agl")
@@ -118,7 +114,11 @@ class TestExternSignatureParity:
         )
         sig = _extern_signature(cp, "f")
         assert sig.result == IntType()
-        assert len(sig.params) == 3
+        assert [(p.name, p.kind, p.has_default) for p in sig.params] == [
+            ("a", ParamZone.POSITIONAL_ONLY, False),
+            ("b", ParamZone.STANDARD, False),
+            ("c", ParamZone.NAMED_ONLY, True),
+        ]
 
     def test_named_only_zone_accepted(self) -> None:
         check_extern("extern def f(a: int, @arg-named b: int) -> int\nf(1, b = 2)")
@@ -127,11 +127,12 @@ class TestExternSignatureParity:
         check_extern('extern def f(a: int, b: text = "x") -> int\nf(1)')
 
     def test_default_expression_type_mismatch_rejected(self) -> None:
-        reject_extern('extern def f(a: int, b: int = "x") -> int\nf(1)')
+        source = 'extern def f(a: int, b: int = "x") -> int\nf(1)'
+        assert _span_text(source, reject_extern(source)) == 'b: int = "x"'
 
     def test_required_after_defaulted_rejected(self) -> None:
-        err = reject_extern("extern def f(a: int = 1, b: int) -> int\n0")
-        assert "default" in str(err).lower()
+        source = "extern def f(a: int = 1, b: int) -> int\n0"
+        assert _span_text(source, reject_extern(source)) == "b: int"
 
     def test_generic_extern_signature_accepted(self) -> None:
         cp = check_extern("extern def reverse[T](xs: array[T]) -> array[T]\nreverse([1, 2])")
@@ -156,15 +157,18 @@ class TestExternCollisionGuard:
         # A builtin *call* name (print/ask/exec/...) is reserved at the scope
         # layer, exactly like an ordinary def — extern gets no exemption
         # (unlike ``builtin def``, which names one on purpose).
+        source = "extern def print(x: text) -> text\n0"
         with pytest.raises(AglScopeError) as exc_info:
-            check_extern("extern def print(x: text) -> text\n0")
-        assert "built-in" in str(exc_info.value).lower()
+            check_extern(source)
+        span = exc_info.value.span
+        assert span is not None
+        assert source[span.start_offset : span.end_offset] == source.splitlines()[0]
 
     def test_extern_named_like_builtin_type_rejected(self) -> None:
         # A builtin *type* name (int/text/.../agent) is only rejected by the
         # typecheck-layer guard shared with ordinary defs.
-        err = reject_extern("extern def int(x: int) -> int\n0")
-        assert "built-in" in str(err).lower()
+        source = "extern def int(x: int) -> int\n0"
+        assert _span_text(source, reject_extern(source)) == source.splitlines()[0]
 
 
 # ---------------------------------------------------------------------------
@@ -179,11 +183,20 @@ class TestExternCallableSignatures:
     def test_agent_enum_param_and_return_are_accepted(self) -> None:
         check_extern(_ASK_BUILTIN_SOURCE + "extern def identity(a: Agent) -> Agent\n0")
 
-    def test_function_typed_return_is_checked_at_the_runtime_boundary(self) -> None:
-        check_extern("extern def f(x: int) -> (int) -> int\n0")
+    def test_function_typed_return_is_accepted(self) -> None:
+        cp = check_extern("extern def f(x: int) -> (int) -> int\n0")
+        assert _extern_signature(cp, "f").result == FunctionType((IntType(),), IntType())
 
     def test_extern_returned_function_can_be_indirectly_invoked(self) -> None:
-        check_extern("extern def choose() -> (int) -> int\nlet maker = choose\nmaker()(1)")
+        cp = check_extern(
+            "extern def choose() -> (int) -> int\nlet maker = choose\nlet r = maker()(1)\nr"
+        )
+        (result,) = (
+            item
+            for item in cp.resolved.program.body.items
+            if isinstance(item, LetDecl) and item.name == "r"
+        )
+        assert cp.type_env.get_binding_type(result.node_id) == IntType()
 
     def test_function_type_nested_in_array_is_accepted(self) -> None:
         check_extern("extern def f(cbs: array[(int) -> int]) -> int\n0")
@@ -206,7 +219,7 @@ class TestExternCallableSignatures:
         )
         check_extern(source)
 
-    def test_recursive_exception_signature_is_walked_once(self) -> None:
+    def test_recursive_exception_signature_terminates(self) -> None:
         check_extern(
             "exception Loop extends Exception\n  children: array[Loop]\n"
             "extern def f(value: Loop) -> int\n0"
@@ -223,8 +236,7 @@ class TestExternCallableSignatures:
             "extern def f(value: Perfect[int]) -> int\n"
             "0"
         )
-        err = reject_extern(source)
-        assert "no finite json schema" in str(err).lower()
+        assert _span_text(source, reject_extern(source)) == "value: Perfect[int]"
 
     def test_type_variables_permitted(self) -> None:
         check_extern("extern def id[T](x: T) -> T\nid(1)")
@@ -473,81 +485,3 @@ class TestExternEvidenceFinalization:
             'apply("q")'
         )
         assert list(decodable_targets(cp).values()) == [IntType()]
-
-    def test_failed_region_rolls_back_provisional_side_tables_before_checker_reuse(self) -> None:
-        # Direct resolve_program_ast bypass, not resolve_and_check_entry: see
-        # check_extern's docstring -- this builds a _Checker by hand from a
-        # virtual origin_path with no real companion file, which is exactly
-        # what a real module graph's loader would reject before this
-        # internal-state assertion ever ran.
-        from agnette.agl.syntax.nodes import Call
-        from agnette.agl.typecheck.builder import _TypeBuilder
-        from agnette.agl.typecheck.checker import _Checker
-        from agnette.agl.typecheck.env import TypeEnvironment
-
-        resolved = resolve_inline_program_ast(
-            parse_program(
-                _ASK_BUILTIN_SOURCE + "extern def id[T](value: T) -> T\n"
-                "extern def same[T](left: T, right: T) -> T\n"
-                "record Tag\n  n: int\n"
-                "def choose[T, U](tag: Tag, first: T, second: T, third: U) -> T = first\n"
-                "choose(\n"
-                "  Tag(n = 1),\n"
-                "  id(same(?, fn(value: int) -> int => value)),\n"
-                '  ask::[int]("known"),\n'
-                '  ask("ambiguous"),\n'
-                ")"
-            ),
-            origin_path=_PATH,
-        )
-        env = TypeEnvironment(owner_declarations=resolved.owner_declarations)
-        _TypeBuilder(
-            env,
-            attributes=resolved.attributes,
-        ).collect(resolved.program)
-        checker = _Checker(env, resolved)
-        definitions = [item for item in resolved.program.body.items if isinstance(item, FuncDef)]
-        for definition in definitions:
-            checker._preregister_funcdef(definition)
-        main = resolved.program.body.items[-1]
-        assert isinstance(main, FuncDef)
-        assert isinstance(main.body, Block)
-        failed_call = main.body.items[-1]
-        assert isinstance(failed_call, Call)
-        # A failed boundary must retain prior published data while dropping every
-        # provisional side-table delta, including append-only finalization data.
-        checker._function_call_bindings[-1] = ()
-        checker._constructor_call_bindings[-2] = {}
-        checker._constructor_pattern_bindings[-3] = ()
-        checker._partial_calls[-4] = cast(PartialCallSpec, object())
-        checker._evidence[-5] = ()
-        checker._cast_specs[-6] = cast(CastSpec, object())
-        checker._constructor_signatures[-7] = cast(ConstructorSignature, object())
-        checker._warnings.append(cast(Diagnostic, object()))
-        before = (
-            checker._function_call_bindings.copy(),
-            checker._constructor_call_bindings.copy(),
-            checker._constructor_pattern_bindings.copy(),
-            checker._partial_calls.copy(),
-            checker._evidence.copy(),
-            checker._cast_specs.copy(),
-            checker._constructor_signatures.copy(),
-            checker._warnings.copy(),
-        )
-        with pytest.raises(AglTypeError):
-            checker._check_expr(failed_call, expected=None)
-        assert (
-            checker._function_call_bindings,
-            checker._constructor_call_bindings,
-            checker._constructor_pattern_bindings,
-            checker._partial_calls,
-            checker._evidence,
-            checker._cast_specs,
-            checker._constructor_signatures,
-            checker._warnings,
-        ) == before
-        checker._warnings.clear()
-
-        successful_call = failed_call.args[1]
-        assert isinstance(successful_call, Call)
-        assert isinstance(checker._check_expr(successful_call, expected=None), FunctionType)

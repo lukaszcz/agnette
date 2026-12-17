@@ -47,26 +47,6 @@ def _compiled(source: str) -> tuple[PreparedProgram, ProgramDiscovery]:
     return prepared, discovery
 
 
-@pytest.mark.parametrize("check_only", [False, True])
-def test_single_run_rejects_cached_artifact_from_different_prepared_program(
-    check_only: bool, capsys: pytest.CaptureFixture[str]
-) -> None:
-    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    prepared_a = prepare_inline_code('let a = 1\nprint "stale %{a}"')
-    discovery_a = runtime.discover_programs(prepared_a)
-    assert discovery_a.compiled is not None
-    prepared_b = prepare_inline_code('let b = 2\nprint "fresh %{b}"')
-
-    with pytest.raises(ArtifactProvenanceError):
-        runtime.run_prepared(
-            prepared_b,
-            check_only=check_only,
-            compiled=discovery_a.compiled,
-        )
-
-    assert capsys.readouterr().out == ""
-
-
 @pytest.mark.parametrize("cache_state", ["cold", "memory", "rehydrated"])
 def test_program_run_rejects_cached_artifact_with_different_entry_identity(
     cache_state: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -77,7 +57,7 @@ def test_program_run_rejects_cached_artifact_with_different_entry_identity(
     prepared, discovery = _compiled(source)
     if cache_state != "cold":
         if cache_state == "rehydrated":
-            artifact_cache._CHECKED.clear()
+            artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
         prepared, discovery = _compiled(source)
         assert discovery.compiled is not None
         assert discovery.compiled.reused_modules
@@ -135,21 +115,14 @@ def test_program_run_rejects_cached_artifact_from_different_prepared_program(
     assert capsys.readouterr().out == ""
 
 
-def test_production_path_reuses_cached_artifacts_without_verifying_provenance(
+def test_production_path_trusts_a_cached_artifact_without_verifying_provenance(
     self_validation_disabled: None,
 ) -> None:
-    """With the self-checks off, the cached-artifact seam trusts its input."""
-    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    single_prepared = prepare_inline_code("let value = 1\nvalue")
-    single_discovery = runtime.discover_programs(single_prepared)
-    assert single_discovery.compiled is not None
-    assert runtime.run_prepared(
-        single_prepared, compiled=single_discovery.compiled, check_only=True
-    ).ok
+    _prepared_a, discovery_a = _compiled("let a = 1\na")
+    prepared_b = _prepare_graph("let b = 2\nb")
 
-    graph_prepared = _prepare_graph("let g = 1\ng")
-    program_discovery = runtime.discover_programs(graph_prepared)
-    assert program_discovery.compiled is not None
-    assert runtime.run_prepared(
-        graph_prepared, compiled=program_discovery.compiled, check_only=True
-    ).ok
+    result = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).run_prepared(
+        prepared_b, check_only=True, compiled=discovery_a.compiled
+    )
+
+    assert result.ok

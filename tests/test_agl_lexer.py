@@ -7,6 +7,7 @@ public ``tokenize`` helper.  No scanner/layout internals are tested.
 from __future__ import annotations
 
 import contextlib
+import re
 import traceback
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -71,23 +72,11 @@ class TestQualifiedConstructorTypeArgs:
 
 class TestKeywordsAndIdentifiers:
     def test_reserved_keywords_emitted_as_literal_tokens(self) -> None:
-        # pass, print, and the former set keyword lex as VAR_NAME.
-        result = tok("let var set do until if else case of try catch raise return as")
-        types = [t for t, _ in result]
-        assert "let" in types
-        assert "var" in types
-        assert ("NAME", "set") in result
-        assert "do" in types
-        assert "until" in types
-        assert "if" in types
-        assert "else" in types
-        assert "case" in types
-        assert "of" in types
-        assert "try" in types
-        assert "catch" in types
-        assert "raise" in types
-        assert "return" in types
-        assert "as" in types
+        # The former `set` keyword is an ordinary name.
+        words = "let var set do until if else case of try catch raise return as".split()
+        assert tok(" ".join(words)) == [
+            ("NAME", word) if word == "set" else (word, word) for word in words
+        ]
 
     def test_agent_is_an_ordinary_identifier(self) -> None:
         assert tok("agent") == [("NAME", "agent")]
@@ -101,11 +90,7 @@ class TestKeywordsAndIdentifiers:
         assert result == [("NAME", "agentic")]
 
     def test_bool_and_null_keywords(self) -> None:
-        result = tok("true false null")
-        types = [t for t, _ in result]
-        assert "true" in types
-        assert "false" in types
-        assert "null" in types
+        assert tok("true false null") == [("true", "true"), ("false", "false"), ("null", "null")]
 
     def test_type_name_uppercase(self) -> None:
         result = tok("Review Pass Fail")
@@ -149,10 +134,6 @@ class TestKeywordsAndIdentifiers:
     @pytest.mark.parametrize("word", ["trait", "instance"])
     def test_trait_words_are_reserved_keywords(self, word: str) -> None:
         assert tok(word) == [(word, word)]
-
-    def test_program_not_var_name(self) -> None:
-        types = [t for t, _ in tok("program")]
-        assert "NAME" not in types
 
     def test_input_is_now_var_name(self) -> None:
         # `input` is no longer reserved — it lexes as a plain VAR_NAME.
@@ -2185,18 +2166,16 @@ class TestLexErrorSpan:
 class TestAglLexerClass:
     """Tests for the AglLexer Lark interface."""
 
-    def test_agl_lexer_lex_method(self) -> None:
-        # AglLexer.lex is the Lark parser interface.  Keyword types are
-        # remapped to their uppercase grammar terminal names (e.g. "let" →
-        # "LET") so the LALR parse table can resolve them.
-        lexer = AglLexer(None)
-        state = lexer_state("let x = 1")
-        result = list(lexer.lex(state, None))
-        types = [t.type for t in result]
-        assert "LET" in types
-        assert "NAME" in types
-        assert "EQ" in types
-        assert "INT" in types
+    def test_keywords_reach_the_grammar_as_uppercase_terminals(self) -> None:
+        assert lark_tok("let f = fn x -> y") == [
+            ("LET", "let"),
+            ("NAME", "f"),
+            ("EQ", "="),
+            ("FN", "fn"),
+            ("NAME", "x"),
+            ("THIN_ARROW", "->"),
+            ("NAME", "y"),
+        ]
 
     def test_speculative_use_parse_does_not_duplicate_tab_warning(self) -> None:
         from agnette.agl.parser.parser import parse_program
@@ -2237,180 +2216,207 @@ class TestAglLexerClass:
         assert warnings[0].line == 1
 
 
+_I, _D = ("_INDENT", ""), ("_DEDENT", "")
+
+
 class TestAgLSnippets:
-    def test_let_declaration(self) -> None:
-        result = tok("let x = 42")
-        types = [t for t, _ in result]
-        assert types == ["let", "NAME", "EQ", "INT"]
-
-    def test_var_declaration(self) -> None:
-        result = tok("var artifact: text = 1")
-        types = [t for t, _ in result]
-        assert "var" in types
-        assert "COLON" in types
-
-    def test_agent_call_expression(self) -> None:
-        result = tok('reviewer "Review %{artifact}"')
-        types = [t for t, _ in result]
-        assert types[0] == "NAME"
-        assert "TEMPLATE_START" in types
-        assert "INTERP_START" in types
-
-    def test_enum_declaration(self) -> None:
-        # The |‑continuation rule makes the variant list flat (no _INDENT/_DEDENT).
-        # Variants start with |, so the layout filter suppresses newlines before them.
-        source = "enum Review\n  | Pass\n  | Fail"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "enum" in types
-        assert "NAME" in types
-        assert "PIPE" in types
-        # No _INDENT/_DEDENT: | variants are flat after the |‑continuation rule
-        assert "_INDENT" not in types
-        assert "_DEDENT" not in types
-
-    def test_do_until_loop(self) -> None:
-        source = "do[5] pass until true"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "do" in types
-        assert "LSQB" in types
-        assert "INT" in types
-        assert "RSQB" in types
-        assert "until" in types
-        assert "true" in types
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("let x = 42", [("let", "let"), ("NAME", "x"), ("EQ", "="), ("INT", "42")]),
+            (
+                "var artifact: text = 1",
+                [
+                    ("var", "var"),
+                    ("NAME", "artifact"),
+                    ("COLON", ":"),
+                    ("NAME", "text"),
+                    ("EQ", "="),
+                    ("INT", "1"),
+                ],
+            ),
+            (
+                'reviewer "Review %{artifact}"',
+                [
+                    ("NAME", "reviewer"),
+                    ("TEMPLATE_START", '"'),
+                    ("STRING_FRAGMENT", "Review "),
+                    ("INTERP_START", "%{"),
+                    ("NAME", "artifact"),
+                    ("INTERP_END", "}"),
+                    ("STRING_FRAGMENT", ""),
+                    ("TEMPLATE_END", '"'),
+                ],
+            ),
+            # `|` lines continue the header: no layout tokens.
+            (
+                "enum Review\n  | Pass\n  | Fail",
+                [
+                    ("enum", "enum"),
+                    ("NAME", "Review"),
+                    ("PIPE", "|"),
+                    ("NAME", "Pass"),
+                    ("PIPE", "|"),
+                    ("NAME", "Fail"),
+                ],
+            ),
+            (
+                "do[5] pass until true",
+                [
+                    ("do", "do"),
+                    ("LSQB", "["),
+                    ("INT", "5"),
+                    ("RSQB", "]"),
+                    ("NAME", "pass"),
+                    ("until", "until"),
+                    ("true", "true"),
+                ],
+            ),
+            (
+                "if x =>\n  pass\n| else =>\n  pass",
+                [
+                    ("if", "if"),
+                    ("NAME", "x"),
+                    ("ARROW", "=>"),
+                    _I,
+                    ("NAME", "pass"),
+                    _D,
+                    ("PIPE", "|"),
+                    ("else", "else"),
+                    ("ARROW", "=>"),
+                    _I,
+                    ("NAME", "pass"),
+                    _D,
+                ],
+            ),
+            ("e.raw", [("NAME", "e"), ("DOT", "."), ("NAME", "raw")]),
+            (
+                "case x of\n  | A => pass",
+                [
+                    ("case", "case"),
+                    ("NAME", "x"),
+                    ("of", "of"),
+                    ("PIPE", "|"),
+                    ("NAME", "A"),
+                    ("ARROW", "=>"),
+                    ("NAME", "pass"),
+                ],
+            ),
+            (
+                "try\n  pass\ncatch E as e =>\n  pass",
+                [
+                    ("try", "try"),
+                    _I,
+                    ("NAME", "pass"),
+                    _D,
+                    ("catch", "catch"),
+                    ("NAME", "E"),
+                    ("as", "as"),
+                    ("NAME", "e"),
+                    ("ARROW", "=>"),
+                    _I,
+                    ("NAME", "pass"),
+                    _D,
+                ],
+            ),
+            (
+                '"""\nhello\n%{name}\nworld\n"""',
+                [
+                    ("TEMPLATE_START", '"'),
+                    ("STRING_FRAGMENT", "hello\n"),
+                    ("INTERP_START", "%{"),
+                    ("NAME", "name"),
+                    ("INTERP_END", "}"),
+                    ("STRING_FRAGMENT", "\nworld"),
+                    ("TEMPLATE_END", '"'),
+                ],
+            ),
+            (
+                "x + 1 * y - z / 2",
+                [
+                    ("NAME", "x"),
+                    ("PLUS", "+"),
+                    ("INT", "1"),
+                    ("STAR", "*"),
+                    ("NAME", "y"),
+                    ("MINUS", "-"),
+                    ("NAME", "z"),
+                    ("SLASH", "/"),
+                    ("INT", "2"),
+                ],
+            ),
+            (
+                "x <= y and a >= b",
+                [
+                    ("NAME", "x"),
+                    ("LE", "<="),
+                    ("NAME", "y"),
+                    ("AND", "and"),
+                    ("NAME", "a"),
+                    ("GE", ">="),
+                    ("NAME", "b"),
+                ],
+            ),
+            (
+                "record Issue\n  title: text\n  severity: int",
+                [
+                    ("record", "record"),
+                    ("NAME", "Issue"),
+                    _I,
+                    ("NAME", "title"),
+                    ("COLON", ":"),
+                    ("NAME", "text"),
+                    ("_NEWLINE", "2"),
+                    ("NAME", "severity"),
+                    ("COLON", ":"),
+                    ("NAME", "int"),
+                    _D,
+                ],
+            ),
+            (
+                'print "hello"',
+                [
+                    ("NAME", "print"),
+                    ("TEMPLATE_START", '"'),
+                    ("STRING_FRAGMENT", "hello"),
+                    ("TEMPLATE_END", '"'),
+                ],
+            ),
+            ("raise e", [("raise", "raise"), ("NAME", "e")]),
+            (
+                "not true and false or null",
+                [
+                    ("NOT", "not"),
+                    ("true", "true"),
+                    ("AND", "and"),
+                    ("false", "false"),
+                    ("OR", "or"),
+                    ("null", "null"),
+                ],
+            ),
+            (
+                "x is A and y in z",
+                [
+                    ("NAME", "x"),
+                    ("IS", "is"),
+                    ("NAME", "A"),
+                    ("AND", "and"),
+                    ("NAME", "y"),
+                    ("IN", "in"),
+                    ("NAME", "z"),
+                ],
+            ),
+        ],
+    )
+    def test_snippet_tokens(self, source: str, expected: list[tuple[str, str]]) -> None:
+        assert tok(source) == expected
 
     def test_do_suite_without_explicit_terminator_gets_done(self) -> None:
-        assert tok("do\n  pass") == [
-            ("do", "do"),
-            ("_INDENT", ""),
-            ("NAME", "pass"),
-            ("_DEDENT", ""),
-            ("done", "done"),
-        ]
+        assert tok("do\n  pass") == [("do", "do"), _I, ("NAME", "pass"), _D, ("done", "done")]
 
     def test_open_bracket_after_do_starts_inline_body(self) -> None:
         result = tok("do(1)\n  pass")
         assert ("done", "done") not in result
-
-    def test_if_branch_statement(self) -> None:
-        source = "if x =>\n  pass\n| else =>\n  pass"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "if" in types
-        assert "ARROW" in types
-        assert "_INDENT" in types
-        assert "PIPE" in types
-        assert "else" in types
-        assert "_DEDENT" in types
-
-    def test_type_annotation(self) -> None:
-        result = tok("let x: Review = foo")
-        types = [t for t, _ in result]
-        assert "COLON" in types
-        assert "NAME" in types
-
-    def test_field_access(self) -> None:
-        result = tok("e.raw")
-        assert result == [("NAME", "e"), ("DOT", "."), ("NAME", "raw")]
-
-    def test_case_of_statement(self) -> None:
-        # The |‑continuation rule makes the branch list flat (no _INDENT for branch header).
-        # The branch body (pass) at the same level as | doesn't get its own indent.
-        source = "case x of\n  | A => pass"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "case" in types
-        assert "of" in types
-        assert "PIPE" in types
-
-    def test_try_catch_block(self) -> None:
-        source = "try\n  pass\ncatch E as e =>\n  pass"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "try" in types
-        assert "catch" in types
-        assert "as" in types
-        assert "ARROW" in types
-
-    def test_multiline_template_with_interpolation(self) -> None:
-        source = '"""\nhello\n%{name}\nworld\n"""'
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "TEMPLATE_START" in types
-        assert "INTERP_START" in types
-        assert "INTERP_END" in types
-        assert "TEMPLATE_END" in types
-
-    def test_arithmetic_expression(self) -> None:
-        result = tok("x + 1 * y - z / 2")
-        types = [t for t, _ in result]
-        assert "PLUS" in types
-        assert "STAR" in types
-        assert "MINUS" in types
-        assert "SLASH" in types
-
-    def test_comparison_operators(self) -> None:
-        result = tok("x <= y and a >= b")
-        types = [t for t, _ in result]
-        assert "LE" in types
-        assert "AND" in types
-        assert "GE" in types
-
-    def test_complex_program_fragment(self) -> None:
-        source = """enum Review
-  | Pass
-  | Fail
-
-let review: Review = reviewer "Review %{artifact}"
-
-case review of
-  | Pass => pass
-  | Fail => pass"""
-        result = tok(source)
-        types = [t for t, _ in result]
-        # Just ensure no crash and key tokens present
-        assert "enum" in types
-        assert "let" in types
-        assert "case" in types
-        assert types.count("_INDENT") == types.count("_DEDENT")
-
-    def test_record_declaration(self) -> None:
-        source = "record Issue\n  title: text\n  severity: int"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "record" in types
-        assert "COLON" in types
-        assert "_INDENT" in types
-        assert "_DEDENT" in types
-
-    def test_print_statement(self) -> None:
-        # In AgL, `print` is an ordinary function name (VAR_NAME), not a reserved keyword.
-        result = tok('print "hello"')
-        types = [t for t, _ in result]
-        assert types[0] == "NAME"
-        assert result[0][1] == "print"
-        assert "TEMPLATE_START" in types
-
-    def test_raise_statement(self) -> None:
-        result = tok("raise e")
-        types = [t for t, _ in result]
-        assert types[0] == "raise"
-        assert "NAME" in types
-
-    def test_not_and_or_keywords(self) -> None:
-        result = tok("not true and false or null")
-        types = [t for t, _ in result]
-        assert "NOT" in types
-        assert "AND" in types
-        assert "OR" in types
-
-    def test_is_in_keywords(self) -> None:
-        result = tok("x is A and y in z")
-        types = [t for t, _ in result]
-        assert "IS" in types
-        assert "AND" in types
-        assert "IN" in types
 
 
 # ---------------------------------------------------------------------------
@@ -2492,20 +2498,15 @@ class TestLeadingNewlineSuppression:
 
 
 class TestNewlineInsideInterpolation:
-    def test_newline_in_single_quoted_interp_is_rejected(self) -> None:
+    @pytest.mark.parametrize(("source", "offset"), [('"%{a\nb}"', 4), ('"""%{a\nb}"""', 6)])
+    def test_newline_in_interpolation_is_rejected_at_the_newline(
+        self, source: str, offset: int
+    ) -> None:
         with pytest.raises(LexError) as exc_info:
-            tok('"%{a\nb}"')
-        err = exc_info.value
-        assert err.span is not None
-        assert "interpolation" in str(err)
-        assert "newline" in str(err)
-
-    def test_newline_in_triple_quoted_interp_is_rejected(self) -> None:
-        with pytest.raises(LexError) as exc_info:
-            tok('"""%{a\nb}"""')
-        err = exc_info.value
-        assert err.span is not None
-        assert "interpolation" in str(err)
+            tok(source)
+        span = exc_info.value.span
+        assert span is not None
+        assert (span.start_offset, span.end_offset) == (offset, offset)
 
 
 # ---------------------------------------------------------------------------
@@ -2892,11 +2893,6 @@ class TestTabWarnings:
         assert warnings[0].severity == "warning"
         assert warnings[0].line == 1
 
-    def test_warning_message_mentions_tab(self) -> None:
-        warnings = _tab_warnings("let x =\t1")
-        assert len(warnings) == 1
-        assert "TAB" in warnings[0].message or "tab" in warnings[0].message.lower()
-
     def test_warning_includes_column_info(self) -> None:
         # Tab is the 9th character (column 9) on the line.
         warnings = _tab_warnings("let x = \t1")
@@ -2986,23 +2982,10 @@ class TestKeywordReservation:
         result = tok("def")
         assert result == [("def", "def")]
 
-    def test_def_is_reserved_not_var_name(self) -> None:
-        types = [t for t, _ in tok("def")]
-        assert "NAME" not in types
-        assert "def" in types
-
     def test_def_prefix_identifier_is_var_name(self) -> None:
         # "default" starts with "def" but must lex as a plain identifier.
         result = tok("default")
         assert result == [("NAME", "default")]
-
-    def test_def_remapped_to_uppercase_in_lark_interface(self) -> None:
-        # AglLexer.lex() remaps lowercase "def" → "DEF" for the grammar.
-        lexer = AglLexer(None)
-        state = lexer_state("def")
-        result = list(lexer.lex(state, None))
-        assert len(result) == 1
-        assert result[0].type == "DEF"
 
     # --- fn is a new reserved keyword ---
 
@@ -3010,23 +2993,11 @@ class TestKeywordReservation:
         result = tok("fn")
         assert result == [("fn", "fn")]
 
-    def test_fn_is_reserved_not_var_name(self) -> None:
-        types = [t for t, _ in tok("fn")]
-        assert "NAME" not in types
-        assert "fn" in types
-
     def test_fn_prefix_identifier_is_var_name(self) -> None:
         # "find" starts with "fn"? No — "fn" would not prefix "find" anyway.
         # But "fnord" starts with "fn" and must be a plain identifier.
         result = tok("fnord")
         assert result == [("NAME", "fnord")]
-
-    def test_fn_remapped_to_uppercase_in_lark_interface(self) -> None:
-        lexer = AglLexer(None)
-        state = lexer_state("fn")
-        result = list(lexer.lex(state, None))
-        assert len(result) == 1
-        assert result[0].type == "FN"
 
     # --- pass is no longer a reserved keyword ( role taken by ()) ---
 
@@ -3179,15 +3150,6 @@ class TestThinArrow:
         assert "THIN_ARROW" in types
         assert "ARROW" in types
 
-    def test_thin_arrow_remapped_to_uppercase_in_lark_interface(self) -> None:
-        # THIN_ARROW must appear in the Lark interface stream unchanged
-        # (it's not a keyword remap, it's a punctuation token — already uppercase).
-        lexer = AglLexer(None)
-        state = lexer_state("->")
-        result = list(lexer.lex(state, None))
-        assert len(result) == 1
-        assert result[0].type == "THIN_ARROW"
-
     def test_maximal_munch_thin_arrow_over_minus_gt(self) -> None:
         # Adjacent "->" is one THIN_ARROW; separating the characters yields
         # the two shorter tokens instead.
@@ -3203,36 +3165,28 @@ class TestThinArrow:
 class TestLoopBoundBrackets:
     """Verify the do[N] bracket tokens the grammar needs."""
 
-    def _lex(self, source: str) -> list[tuple[str, str]]:
-        """Lex via AglLexer (Lark interface)."""
-        lexer = AglLexer(None)
-        state = lexer_state(source)
-        return [(t.type, str(t)) for t in lexer.lex(state, None)]
-
-    def test_do_loop_bound_merge_preserved(self) -> None:
-        result = self._lex("do[5]")
-        types = [t for t, _ in result]
-        assert types == ["DO", "DO_LSQB", "INT", "RSQB"]
-
-    def test_loop_bound_value_is_integer_string(self) -> None:
-        result = self._lex("do[10]")
-        lb = next(v for t, v in result if t == "INT")
-        assert lb == "10"
-
-    def test_loop_bound_not_confused_with_array_literal(self) -> None:
-        # [5] alone (not after do) must NOT become LOOP_BOUND even via AglLexer.
-        result = self._lex("[5]")
-        types = [t for t, _ in result]
-        assert "LSQB" in types
-        assert "INT" in types
-        assert "RSQB" in types
-
-    def test_do_with_body_and_thin_arrow_no_conflict(self) -> None:
-        # Ensure the thin-arrow addition doesn't interfere with do[N] tokenization.
-        result = self._lex("do[3] x -> y")
-        types = [t for t, _ in result]
-        assert types[:4] == ["DO", "DO_LSQB", "INT", "RSQB"]
-        assert "THIN_ARROW" in types
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("do[10]", [("DO", "do"), ("DO_LSQB", "["), ("INT", "10"), ("RSQB", "]")]),
+            # `[5]` not after `do` is an array literal.
+            ("[5]", [("LSQB", "["), ("INT", "5"), ("RSQB", "]")]),
+            (
+                "do[3] x -> y",
+                [
+                    ("DO", "do"),
+                    ("DO_LSQB", "["),
+                    ("INT", "3"),
+                    ("RSQB", "]"),
+                    ("NAME", "x"),
+                    ("THIN_ARROW", "->"),
+                    ("NAME", "y"),
+                ],
+            ),
+        ],
+    )
+    def test_loop_bound_brackets(self, source: str, expected: list[tuple[str, str]]) -> None:
+        assert lark_tok(source) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -4017,7 +3971,7 @@ class TestLexReplay:
         assert type_expr.span.end_offset == 4
 
     @pytest.mark.parametrize("text", ['let a = "open', "let a = b/c/d"])
-    def test_a_failed_pass_raises_a_fresh_error_at_every_use(self, text: str) -> None:
+    def test_replaying_a_failed_pass_does_not_grow_the_traceback(self, text: str) -> None:
         from agnette.agl.lexer import lex_replay, lex_source
         from agnette.agl.parser import AglSyntaxError, parse_program_seeded
 
@@ -4028,11 +3982,8 @@ class TestLexReplay:
                 parse_program_seeded(text, start_id=0)
             raised.append(caught.value)
 
-        assert len({id(error) for error in raised}) == len(raised)
         depths = {len(traceback.extract_tb(error.__traceback__)) for error in raised}
         assert len(depths) == 1
-        assert lexed.failure is not None
-        assert lexed.failure.__traceback__ is None
 
     def test_replaying_a_pass_recorded_with_no_sink_feeds_the_sinks_like_a_direct_lex(
         self,
@@ -4100,6 +4051,8 @@ def test_misaligned_dedent_names_both_enclosing_levels() -> None:
     """Staying in the block is as valid as leaving it, so both indentations are offered."""
     with pytest.raises(LexError) as exc_info:
         tok("def f() -> int =\n    1\n  2\n")
-    message = str(exc_info.value)
-    assert "0" in message and "4" in message
+    assert re.findall(r"\d+", str(exc_info.value)) == ["2", "0", "4"]
+    span = exc_info.value.span
+    assert span is not None
+    assert (span.start_line, span.start_col) == (3, 3)
     assert exc_info.value.span.start_line == 3

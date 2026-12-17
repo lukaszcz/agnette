@@ -35,22 +35,42 @@ class TestWorkspaceShellRoot:
 
 
 class TestSanitizeSessionKey:
-    def test_replaces_slashes(self) -> None:
-        key = _sanitize_session_key("proj/feat/test")
+    @pytest.mark.parametrize("name", ["proj/feat/test", "", "...weird...", "a/../b", ".hidden"])
+    def test_key_is_a_single_visible_path_component(self, name: str) -> None:
+        key = _sanitize_session_key(name)
+        assert key
         assert "/" not in key
-        assert key.startswith("proj__feat__test-")
-
-    def test_empty_session_name_uses_default(self) -> None:
-        key = _sanitize_session_key("")
-        assert key.startswith("session-")
-
-    def test_strips_leading_trailing_dots(self) -> None:
-        key = _sanitize_session_key("...weird...")
         assert not key.startswith(".")
-        assert not key.endswith(".")
 
     def test_distinct_names_get_distinct_keys(self) -> None:
-        assert _sanitize_session_key("proj/feat") != _sanitize_session_key("proj/other")
+        names = ["proj/feat", "proj/other", "proj__feat", "proj_feat", "", "."]
+        assert len({_sanitize_session_key(name) for name in names}) == len(names)
+
+
+def _sh() -> str:
+    sh = shutil.which("sh")
+    assert sh is not None
+    return sh
+
+
+def _bash() -> str:
+    bash = shutil.which("bash")
+    assert bash is not None
+    return bash
+
+
+def _wrapped_shell(wrapper: Path, tmp_path: Path) -> str:
+    """The real shell *wrapper* runs when its caller's environment names none."""
+    result = subprocess.run(
+        [str(wrapper), "-c", 'printf %s "$AGM_REAL_SHELL"'],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    return result.stdout
 
 
 class TestEnsureWorkspaceShell:
@@ -58,69 +78,41 @@ class TestEnsureWorkspaceShell:
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         return workspace_shell_dir("s")
 
-    def test_real_shell_falls_back_when_shell_points_at_wrapper(
+    def test_real_shell_is_the_users_shell(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        self._setup(tmp_path, monkeypatch)
+        wrapper = ensure_workspace_shell("s", env={"SHELL": _bash()})
+        assert _wrapped_shell(wrapper, tmp_path) == _bash()
+
+    @pytest.mark.parametrize("shell_is_wrapper", [False, True])
+    def test_real_shell_falls_back_to_sh(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shell_is_wrapper: bool
+    ) -> None:
+        """With no usable $SHELL — unset, or the wrapper itself — the wrapper runs /bin/sh."""
         shell_dir = self._setup(tmp_path, monkeypatch)
-        wrapper_aware_env = {"SHELL": str(shell_dir / WRAPPER_NAME)}
-        wrapper = ensure_workspace_shell("s", env=wrapper_aware_env)
-        text = wrapper.read_text(encoding="utf-8")
-        # The wrapper must exec /bin/sh, not itself.
-        assert "AGM_REAL_SHELL=/bin/sh" in text
+        env = {"SHELL": str(shell_dir / WRAPPER_NAME)} if shell_is_wrapper else {}
+        wrapper = ensure_workspace_shell("s", env=env)
+        assert _wrapped_shell(wrapper, tmp_path) == "/bin/sh"
 
-    def test_real_shell_uses_env_shell(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("shell_is_wrapper", [False, True])
+    def test_real_shell_prefers_agm_real_shell(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shell_is_wrapper: bool
     ) -> None:
-        self._setup(tmp_path, monkeypatch)
-        wrapper = ensure_workspace_shell("s", env={"SHELL": "/bin/bash"})
-        text = wrapper.read_text(encoding="utf-8")
-        assert "AGM_REAL_SHELL=/bin/bash" in text
-
-    def test_real_shell_defaults_when_she_unset(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        self._setup(tmp_path, monkeypatch)
-        wrapper = ensure_workspace_shell("s", env={})
-        text = wrapper.read_text(encoding="utf-8")
-        assert "AGM_REAL_SHELL=/bin/sh" in text
-
-    def test_real_shell_prefers_agm_real_shell_when_shell_is_wrapper(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Nested open: inside a workspace shell $SHELL points at our wrapper, but
-        # the real shell is preserved in $AGM_REAL_SHELL.  We must use it rather
-        # than degrading to /bin/sh.
+        """A nested open keeps the outer workspace's real shell, preserved in $AGM_REAL_SHELL."""
         shell_dir = self._setup(tmp_path, monkeypatch)
-        env = {
-            "SHELL": str(shell_dir / WRAPPER_NAME),
-            "AGM_REAL_SHELL": "/usr/bin/zsh",
-        }
-        wrapper = ensure_workspace_shell("s", env=env)
-        text = wrapper.read_text(encoding="utf-8")
-        assert "AGM_REAL_SHELL=/usr/bin/zsh" in text
-
-    def test_real_shell_prefers_agm_real_shell_over_plain_shell(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        self._setup(tmp_path, monkeypatch)
-        env = {"SHELL": "/bin/bash", "AGM_REAL_SHELL": "/usr/bin/zsh"}
-        wrapper = ensure_workspace_shell("s", env=env)
-        text = wrapper.read_text(encoding="utf-8")
-        assert "AGM_REAL_SHELL=/usr/bin/zsh" in text
+        shell = str(shell_dir / WRAPPER_NAME) if shell_is_wrapper else _bash()
+        wrapper = ensure_workspace_shell("s", env={"SHELL": shell, "AGM_REAL_SHELL": _sh()})
+        assert _wrapped_shell(wrapper, tmp_path) == _sh()
 
     def test_real_shell_ignores_agm_real_shell_pointing_at_wrapper(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # A corrupt AGM_REAL_SHELL pointing back at the wrapper must not be used;
-        # fall through to $SHELL instead of looping back into ourselves.
+        """A corrupt $AGM_REAL_SHELL naming the wrapper falls through to $SHELL, never loops."""
         shell_dir = self._setup(tmp_path, monkeypatch)
-        env = {
-            "SHELL": "/bin/bash",
-            "AGM_REAL_SHELL": str(shell_dir / WRAPPER_NAME),
-        }
+        env = {"SHELL": _bash(), "AGM_REAL_SHELL": str(shell_dir / WRAPPER_NAME)}
         wrapper = ensure_workspace_shell("s", env=env)
-        text = wrapper.read_text(encoding="utf-8")
-        assert "AGM_REAL_SHELL=/bin/bash" in text
+        assert _wrapped_shell(wrapper, tmp_path) == _bash()
 
     def test_wrapper_captures_user_zdotdir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -161,16 +153,195 @@ class TestEnsureWorkspaceShell:
             assert text.index(project_export) < text.index('eval "$(agm config env)"')
             assert text.index(workspace_export) < text.index('eval "$(agm config env)"')
 
-    def test_wrapper_self_heal_heredoc_writes_rc_files(
+
+class TestWorkspaceShellSessions:
+    """Wrapper placement, regeneration and the rc files a running shell sources."""
+
+    def _setup(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, session_name: str = "s"
+    ) -> tuple[Path, Path, Path, Path]:
+        cache = tmp_path / "cache"
+        home = tmp_path / "home"
+        bin_dir = tmp_path / "bin"
+        monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+        home.mkdir()
+        bin_dir.mkdir()
+        return cache, home, bin_dir, workspace_shell_dir(session_name)
+
+    def _fake_agm(self, bin_dir: Path) -> Path:
+        agm = bin_dir / "agm"
+        agm.write_text(
+            "\n".join(
+                [
+                    "#!/bin/sh",
+                    'if [ "$1" = config ] && [ "$2" = env ]; then',
+                    '  printf "export HOLDIR=%s/hold\\n" "$PWD"',
+                    "  exit 0",
+                    "fi",
+                    "exit 64",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        agm.chmod(0o755)
+        return agm
+
+    def test_writes_wrapper_under_cache_dir_not_agent_files(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        self._setup(tmp_path, monkeypatch)
-        wrapper = ensure_workspace_shell("s", env={"SHELL": "/bin/bash"})
-        text = wrapper.read_text(encoding="utf-8")
-        # The self-heal block embeds each rc body via a heredoc.
-        assert "AGM_EOF" in text
-        assert "cat > " in text
-        assert '. "$HOME/.bashrc"' in text
+        cache, _home, _bin_dir, shell_dir = self._setup(tmp_path, monkeypatch)
+        wrapper = ensure_workspace_shell("s")
+
+        assert wrapper == shell_dir / "shell"
+        assert shell_dir.is_relative_to(cache)
+        assert wrapper.stat().st_mode & 0o111 != 0
+        # Nothing is written under any .agent-files directory.
+        assert ".agent-files" not in str(wrapper)
+
+    def test_recreate_cleans_stale_files_first(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _cache, _home, _bin_dir, shell_dir = self._setup(tmp_path, monkeypatch)
+        shell_dir.mkdir(parents=True)
+        (shell_dir / "stale-marker").write_text("gone\n", encoding="utf-8")
+
+        ensure_workspace_shell("s")
+
+        assert not (shell_dir / "stale-marker").exists()
+        assert (shell_dir / "shell").exists()
+
+    def test_bash_runs_user_bashrc_then_agm_env_wins(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bash = shutil.which("bash")
+        if bash is None:
+            pytest.skip("bash is required")
+
+        _cache, home, bin_dir, _shell_dir = self._setup(tmp_path, monkeypatch)
+        self._fake_agm(bin_dir)
+        (home / ".bashrc").write_text("export USERRC_RAN=1\nexport HOLDIR=user\n", encoding="utf-8")
+        wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
+
+        result = subprocess.run(
+            [str(wrapper)],
+            input="\n".join(
+                [
+                    'printf "userrc:%s holdir:%s\n" "$USERRC_RAN" "$HOLDIR"',
+                    "exit",
+                    "",
+                ]
+            ),
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "HOME": str(home),
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "SHELL": bash,
+            },
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+        assert result.returncode == 0
+        assert "userrc:1" in result.stdout
+        # agm env (HOLDIR=<cwd>/hold) overrides the user rc (HOLDIR=user).
+        assert f"holdir:{tmp_path}/hold" in result.stdout
+
+    def test_bash_restart_refreshes_workspace_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bash = shutil.which("bash")
+        if bash is None:
+            pytest.skip("bash is required")
+
+        _cache, home, bin_dir, _shell_dir = self._setup(tmp_path, monkeypatch)
+        self._fake_agm(bin_dir)
+        (home / ".bashrc").write_text("export USERRC_RAN=1\n", encoding="utf-8")
+        wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
+
+        result = subprocess.run(
+            [str(wrapper)],
+            input="\n".join(
+                [
+                    'printf "first:%s\n" "$HOLDIR"',
+                    "export HOLDIR=broken",
+                    'if [ "${AGM_RESTARTED:-}" != 1 ]; then',
+                    "  export AGM_RESTARTED=1",
+                    '  exec "$SHELL"',
+                    "fi",
+                    'printf "second:%s\n" "$HOLDIR"',
+                    'printf "shell:%s\n" "$SHELL"',
+                    "exit",
+                    "",
+                ]
+            ),
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "HOME": str(home),
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "SHELL": bash,
+            },
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+        assert result.returncode == 0
+        assert f"first:{tmp_path}/hold" in result.stdout
+        assert f"second:{tmp_path}/hold" in result.stdout
+        assert f"shell:{wrapper}" in result.stdout
+
+    def test_self_heals_after_cache_dir_deletion(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bash = shutil.which("bash")
+        if bash is None:
+            pytest.skip("bash is required")
+
+        _cache, home, bin_dir, shell_dir = self._setup(tmp_path, monkeypatch)
+        self._fake_agm(bin_dir)
+        (home / ".bashrc").write_text("export USERRC_RAN=1\n", encoding="utf-8")
+        wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
+
+        # Simulate partial deletion from inside a running pane: the rc
+        # subdirectories are removed, then `exec $SHELL` re-runs the wrapper.
+        # The wrapper self-heals via `agm workspace shell-regen` before exec'ing.
+        result = subprocess.run(
+            [str(wrapper)],
+            input="\n".join(
+                [
+                    # Delete only the rc subdirs, leaving the wrapper intact.
+                    f"rm -rf {shell_dir / 'zsh'} {shell_dir / 'bash'} {shell_dir / 'sh'}",
+                    'if [ "${AGM_HEALED:-}" != 1 ]; then',
+                    "  export AGM_HEALED=1",
+                    '  exec "$SHELL"',
+                    "fi",
+                    'printf "healed:%s\n" "$HOLDIR"',
+                    "exit",
+                    "",
+                ]
+            ),
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "HOME": str(home),
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "SHELL": bash,
+            },
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+        assert result.returncode == 0
+        assert f"healed:{tmp_path}/hold" in result.stdout
+        assert wrapper.exists()
 
 
 class TestRegenerateWorkspaceShell:

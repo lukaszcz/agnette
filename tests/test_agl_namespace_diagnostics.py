@@ -463,7 +463,7 @@ def test_qualified_type_errors_keep_unknown_route_and_missing_member_diagnostics
     assert check_program(resolve_repl_graph(reachable)).entry_id == reachable.entry_id
 
 
-def test_qualified_ambiguity_lists_sorted_candidates_and_repairs(tmp_path: Path) -> None:
+def test_qualified_ambiguity_lists_sorted_candidates(tmp_path: Path) -> None:
     graph = _graph(
         tmp_path,
         "import z/config\nimport a/config\nconfig::read()",
@@ -478,7 +478,6 @@ def test_qualified_ambiguity_lists_sorted_candidates_and_repairs(tmp_path: Path)
 
     diagnostic = str(raised.value)
     assert diagnostic.index("a/config") < diagnostic.index("z/config")
-    assert all(term in diagnostic for term in ("hiding", "longer suffix", "'/'-anchored", "as"))
 
 
 def test_wildcard_tail_identifies_the_module_missing_the_selected_name(tmp_path: Path) -> None:

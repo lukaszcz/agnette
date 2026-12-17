@@ -36,6 +36,7 @@ RunResult surface asserted:
 from __future__ import annotations
 
 import re
+import shutil
 import unittest.mock
 from collections.abc import Callable
 from pathlib import Path
@@ -675,15 +676,14 @@ def test_fun_id_is_reached_through_its_module_not_the_prelude(
 def test_pipeline_check_only_rejects_ambiguous_default_program() -> None:
     from agnette.agl import PipelineDriver
 
-    result = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).run(
-        "program def first() -> unit = ()\nprogram def second() -> unit = ()\n",
-        check_only=True,
-    )
+    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    single = "program def first() -> unit = ()\n"
+    result = driver.run(single + "program def second() -> unit = ()\n", check_only=True)
 
     assert not result.ok
     assert result.error is None
     assert len(result.diagnostics) == 1
-    assert "program" in result.diagnostics[0].message
+    assert driver.run(single, check_only=True).ok
 
 
 def test_direct_std_option_import_runs_without_the_automatic_prelude(
@@ -774,6 +774,12 @@ def _without_ordinary_defs(source: str) -> str:
     return "".join(kept + attributes)
 
 
+def _replaced(source: str, old: str, new: str) -> str:
+    """Replace *old*, failing loudly once the standard library no longer spells it so."""
+    assert old in source, old
+    return source.replace(old, new)
+
+
 def _scoped_stdlib_root(tmp_path: Path) -> Path:
     """Build a throwaway standard-library root whose builtin surface is one scoped module.
 
@@ -826,7 +832,7 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
             "parse-error-retries: int = 0",
         )
         if name == "session":
-            source = source.replace(SESSION_STATIC_DECLARATIONS, "")
+            source = _replaced(source, SESSION_STATIC_DECLARATIONS, "")
         # ``default-sandbox`` is an extern, dropped above.
         source = re.sub(
             r"sandbox: AgentSandbox = default-sandbox\((?:agent|self)\)",
@@ -834,12 +840,15 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
             source,
         )
         if name == "agent":
-            source = source.replace(
+            source = _replaced(
+                source,
                 "  agent: Agent = std/config::agent,\n",
                 '  agent: Agent = AgentCommand(command = ""),\n',
-            ).replace("  env: Environ = std/env::environ,\n", "")
+            )
+            source = _replaced(source, "  env: Environ = std/env::environ,\n", "")
         if name == "exec":
-            source = source.replace(
+            source = _replaced(
+                source,
                 "builtin def exec[T]{Decodable[T]}(\n"
                 "  command: text,\n"
                 "  env: Environ = std/env::environ,\n"
@@ -865,14 +874,7 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
         "result.agl",
         "sandbox.agl",
     ):
-        source = (STDLIB_MODULES_DIR / name).read_text(encoding="utf-8")
-        if name == "result.agl":
-            source = source.replace(
-                "def attempt[T](f: () -> T) -> Result[T, Exception] =\n"
-                "  try Result::Ok(value = f()) catch Exception as e => Result::Err(error = e)\n",
-                "def attempt[T](f: () -> T) -> Result[T, Exception] = Result::Ok(value = f())\n",
-            )
-        (std_dir / name).write_text(source, encoding="utf-8")
+        shutil.copyfile(STDLIB_MODULES_DIR / name, std_dir / name)
     return scoped_stdlib_root
 
 
@@ -889,7 +891,8 @@ def test_legacy_exec_signature_rejects_extended_options_with_a_diagnostic(tmp_pa
     )
 
     assert not result.ok
-    assert result.diagnostics
+    assert result.error is None
+    assert [diagnostic.line for diagnostic in result.diagnostics] == [1]
 
 
 def test_scoped_stdlib_arrangement_runs_end_to_end(

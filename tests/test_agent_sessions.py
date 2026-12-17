@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import signal
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
+from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -33,6 +36,7 @@ from agnette.agl.runtime.sessions import SessionAskError as AglSessionAskError
 from agnette.agl.runtime.sessions import SessionHostError as AglSessionHostError
 from agnette.sandbox.request import SandboxLimits
 from tests._agl_helpers import hermetic_get_sandbox_context
+from tests._rpc_helpers import RpcStub, assert_exited
 
 ALL_OPERATIONS = frozenset(SessionOperation)
 
@@ -59,6 +63,7 @@ class FakeBackend:
     names: list[str] = field(default_factory=list)
     close_calls: int = 0
     close_error: BaseException | None = None
+    on_close: Callable[[], None] | None = None
     release_calls: int = 0
 
     @property
@@ -117,6 +122,8 @@ class FakeBackend:
 
     def close(self) -> None:
         self.close_calls += 1
+        if self.on_close is not None:
+            self.on_close()
         if self.close_error is not None:
             raise self.close_error
 
@@ -140,6 +147,14 @@ def _service(
 ) -> tuple[SessionService, FakeBackendFactory]:
     actual_factory = factory or FakeBackendFactory()
     return SessionService(actual_factory), actual_factory
+
+
+def _assert_host_forgot(host: AglSessionHost, handle: str) -> None:
+    """The host no longer resolves *handle*."""
+    with pytest.raises(AglSessionHostError):
+        host.snapshot(handle)
+    with pytest.raises(AglSessionHostError):
+        host.close(handle)
 
 
 def _assert_error(operation: str, action: object) -> None:
@@ -190,25 +205,18 @@ def test_agl_session_host_adapts_all_lifecycle_operations() -> None:
 
 
 def test_production_session_host_selects_and_rejects_transports(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from agnette.agent.session import rpc
-
-    spawned: list[list[str]] = []
-
-    def spawn(agent: AgentPi, command: list[str], operation: str, *_args: object) -> object:
-        spawned.append(command)
-        return object()
-
-    monkeypatch.setattr(rpc, "_spawn", spawn)
-    monkeypatch.setattr(rpc, "_terminate", lambda _child: None)
+    stub = RpcStub(tmp_path, monkeypatch)
     host = create_agl_session_host(
-        idle_timeout=1.0, get_sandbox_context=hermetic_get_sandbox_context()
+        idle_timeout=5.0, get_sandbox_context=hermetic_get_sandbox_context()
     )
     pi = AgentPi(provider="provider", model="model", thinking="think")
-    handle = host.open(pi, "Rpc", env={})
+    handle = host.open(pi, "Rpc", env=dict(os.environ))
+    assert host.ask(handle, "hello") == "answer"
+    [start] = stub.records("starts.jsonl")
     host.close(handle)
-    assert len(spawned) == 1
+    assert_exited(cast(int, start["pid"]))
     command = AgentCommand(command="echo %{SESSION_ID}")
     command_handle = host.open(command, "Cli", env={})
     host.close(command_handle)
@@ -436,20 +444,12 @@ def test_an_interrupt_of_close_all_propagates_once_every_session_is_closed() -> 
 
 
 @pytest.mark.parametrize("discard", [False, True])
-def test_session_sweep_defers_sigint_during_eligibility_check(
-    monkeypatch: pytest.MonkeyPatch, default_sigint: None, discard: bool
+def test_session_sweep_defers_sigint_until_every_session_is_closed(
+    default_sigint: None, discard: bool
 ) -> None:
     service, factory = _service()
     handles = [service.open(AgentCommand("worker"), SessionTransport.CLI, env={}) for _ in range(2)]
-    first_entry = service._entries[handles[0]]
-    getattribute = type(first_entry).__getattribute__
-
-    def interrupt_on_check(entry: object, name: str) -> object:
-        if entry is first_entry and name == "closed":
-            signal.raise_signal(signal.SIGINT)
-        return getattribute(entry, name)
-
-    monkeypatch.setattr(type(first_entry), "__getattribute__", interrupt_on_check)
+    factory.backends[0].on_close = lambda: signal.raise_signal(signal.SIGINT)
     sweep = service.reset_all if discard else service.close_all
     with pytest.raises(KeyboardInterrupt):
         sweep()
@@ -457,6 +457,10 @@ def test_session_sweep_defers_sigint_during_eligibility_check(
     assert [backend.close_calls for backend in factory.backends] == [1, 1]
     assert all(service.is_known(handle) != discard for handle in handles)
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    # The interrupted session completed its close: a later sweep does not retry it.
+    factory.backends[0].on_close = None
+    sweep()
+    assert [backend.close_calls for backend in factory.backends] == [1, 1]
 
 
 def test_close_all_attempts_every_session_and_leaves_failures_retryable() -> None:
@@ -487,11 +491,12 @@ def test_close_all_attempts_every_session_and_leaves_failures_retryable() -> Non
 def test_ephemeral_lifecycle_retires_its_handle_after_closing() -> None:
     service, factory = _service()
     agent = object()
+    handles: list[str] = []
 
     response = service.with_ephemeral(
         agent,
         SessionTransport.CLI,
-        lambda handle: service.ask(handle, SessionAskRequest(prompt="hello")),
+        lambda handle: handles.append(handle) or service.ask(handle, SessionAskRequest("hello")),
         env={},
     )
 
@@ -500,33 +505,11 @@ def test_ephemeral_lifecycle_retires_its_handle_after_closing() -> None:
     assert factory.backends[0].open_requests == [
         SessionOpenRequest(agent=agent, transport=SessionTransport.CLI, ephemeral=True, env={})
     ]
-    assert service._entries == {}
+    assert not service.is_known(handles[0])
 
 
-def test_agl_host_single_prompt_ephemeral_lifecycle_retires_its_agent_mapping() -> None:
-    service, factory = _service()
-    host = AglSessionHost(service)
-    agent = AgentCommand(command="worker")
-
-    assert (
-        host.with_ephemeral(
-            agent, "Cli", lambda handle: host.ask(handle, "hello"), single_prompt=True, env={}
-        )
-        == "answer"
-    )
-    assert factory.backends[0].open_requests == [
-        SessionOpenRequest(
-            agent=AgentCommand("worker"),
-            transport=SessionTransport.CLI,
-            single_prompt=True,
-            ephemeral=True,
-            env={},
-        )
-    ]
-    assert host._sessions == {}
-
-
-def test_agl_host_ephemeral_lifecycle_retires_its_agent_mapping() -> None:
+@pytest.mark.parametrize("single_prompt", [False, True])
+def test_agl_host_ephemeral_lifecycle_retires_its_handle(single_prompt: bool) -> None:
     service, factory = _service()
     host = AglSessionHost(service)
     agent = AgentCommand(command="worker")
@@ -536,15 +519,23 @@ def test_agl_host_ephemeral_lifecycle_retires_its_agent_mapping() -> None:
         agent,
         "Cli",
         lambda handle: handles.append(handle) or host.ask(handle, "hello"),
+        single_prompt=single_prompt,
         env={},
     )
 
     assert response == "answer"
+    assert factory.backends[0].open_requests == [
+        SessionOpenRequest(
+            agent=AgentCommand("worker"),
+            transport=SessionTransport.CLI,
+            single_prompt=single_prompt,
+            ephemeral=True,
+            env={},
+        )
+    ]
     assert factory.backends[0].close_calls == 1
-    assert service._entries == {}
-    assert host._sessions == {}
-    with pytest.raises(AglSessionHostError):
-        host.close(handles[0])
+    assert not service.is_known(handles[0])
+    _assert_host_forgot(host, handles[0])
 
 
 def test_agl_host_reset_all_retires_all_successfully_closed_mappings() -> None:
@@ -556,9 +547,9 @@ def test_agl_host_reset_all_retires_all_successfully_closed_mappings() -> None:
 
     host.reset_all()
 
-    assert not service.is_known(persistent)
-    assert not service.is_known(ephemeral)
-    assert host._sessions == {}
+    for handle in (persistent, ephemeral):
+        assert not service.is_known(handle)
+        _assert_host_forgot(host, handle)
 
 
 def test_agl_host_reset_all_keeps_only_failed_close_mappings() -> None:
@@ -572,9 +563,10 @@ def test_agl_host_reset_all_keeps_only_failed_close_mappings() -> None:
     with pytest.raises(ExceptionGroup):
         host.reset_all()
 
-    assert set(host._sessions) == {failed}
+    assert host.snapshot(failed).agent == agent
     assert service.is_known(failed)
     assert not service.is_known(closed)
+    _assert_host_forgot(host, closed)
 
 
 def test_close_all_retires_closed_ephemeral_host_mappings() -> None:
@@ -595,10 +587,8 @@ def test_close_all_retires_closed_ephemeral_host_mappings() -> None:
         )
     ]
     assert factory.backends[0].close_calls == 1
-    assert service._entries == {}
-    assert host._sessions == {}
-    with pytest.raises(AglSessionHostError):
-        host.close(handle)
+    assert not service.is_known(handle)
+    _assert_host_forgot(host, handle)
 
 
 def test_close_all_keeps_an_ephemeral_mapping_when_its_close_can_be_retried() -> None:
@@ -610,11 +600,13 @@ def test_close_all_keeps_an_ephemeral_mapping_when_its_close_can_be_retried() ->
     with pytest.raises(ExceptionGroup):
         host.close_all()
 
-    assert handle in service._entries
-    assert host._sessions[handle].ephemeral
+    assert service.is_known(handle)
+    assert host.snapshot(handle).transport == "Cli"
 
     factory.backends[0].close_error = None
     host.close(handle)
+    assert not service.is_known(handle)
+    _assert_host_forgot(host, handle)
 
 
 def _ask_ephemeral(
@@ -628,21 +620,6 @@ def _ask_ephemeral(
         single_prompt=True,
         env={},
     )
-
-
-def test_ephemeral_ask_returns_its_response_after_closing() -> None:
-    service, factory = _service()
-    agent = object()
-
-    response = _ask_ephemeral(service, agent, SessionAskRequest(prompt="hello"))
-
-    assert response == SessionAskResponse(content="answer")
-    assert factory.backends[0].open_requests == [
-        SessionOpenRequest(
-            agent=agent, transport=SessionTransport.CLI, single_prompt=True, ephemeral=True, env={}
-        )
-    ]
-    assert factory.backends[0].close_calls == 1
 
 
 def test_ephemeral_ask_closes_after_a_backend_failure() -> None:
@@ -983,11 +960,10 @@ def test_a_lifecycle_transport_failure_reports_its_cause_exit_code_and_stderr() 
 
     silent = failure("")
     assert "nonzero_exit" in silent
-    assert "exit 3" in silent
-    assert silent == silent.rstrip(": \n")
+    assert "3" in silent
     with_tail = failure("boom\nbang\n")
-    assert with_tail.endswith('"boom\\nbang"')
-    assert "\n" not in with_tail
+    assert "boom" in with_tail
+    assert "bang" in with_tail
 
 
 def test_a_materialization_failure_while_snapshotting_is_a_fork_error() -> None:

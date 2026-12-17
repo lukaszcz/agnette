@@ -74,7 +74,7 @@ from agnette.agl.semantics.types import (
     UnitType,
     substitute,
 )
-from agnette.agl.semantics.values import ArrayValue, DictValue, TextValue
+from agnette.agl.semantics.values import ArrayValue, DictValue, IntValue, TextValue
 from agnette.agl.type_derivation import (
     derive_descriptor,
     derive_finite_encode_plan,
@@ -535,9 +535,7 @@ def _run(initializers: tuple[IrExpr, ...], tables: DescriptorTables) -> dict[str
 def test_composed_descriptor_decodes_at_runtime() -> None:
     compose, tables = _registered(DictType(TextType(), ArrayType(_V)), {_V: IntType()})
     result = _run((IrBind(_LOC, SymbolId(0), _decode(compose, '{"a": [1, 2]}')),), tables)
-    value = result["result0"]
-    assert isinstance(value, DictValue)
-    assert isinstance(value.lookup(TextValue("a")), ArrayValue)
+    assert result["result0"] == DictValue({"a": ArrayValue([IntValue(1), IntValue(2)])})
 
 
 def test_a_composition_is_an_argument_of_another() -> None:
@@ -545,7 +543,7 @@ def test_a_composition_is_an_argument_of_another() -> None:
     registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
     outer = registry.operand(DictType(TextType(), _V), {_V: inner}, _LOC)
     result = _run((IrBind(_LOC, SymbolId(0), _decode(outer, '{"k": [1]}')),), tables)
-    assert isinstance(result["result0"], DictValue)
+    assert result["result0"] == DictValue({"k": ArrayValue([IntValue(1)])})
 
 
 def test_a_composition_is_derived_once_per_run() -> None:

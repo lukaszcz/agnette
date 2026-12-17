@@ -46,12 +46,14 @@ def _assert_selects(
     assert checked_program_selection_key(result) == (module, scope_path, name)
 
 
-def _assert_rejected(result: Selectable, keyword: str) -> None:
-    """Assert *result* is a type/scope error whose message contains *keyword*."""
+def _assert_rejected(result: Selectable, line: int) -> None:
+    """Assert *result* is a type/scope error located on *line* of the entry module."""
     assert isinstance(result, (AglTypeError, AglScopeError)), (
         f"expected a rejection, got {result!r}"
     )
-    assert keyword in str(result).lower()
+    assert result.span is not None
+    assert result.span.source.label == "<code>"
+    assert result.span.start_line == line
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +87,7 @@ def test_member_and_enum_orphan_pair_selects_consistently_or_errors(tmp_path: Pa
         "import palette\nimport warm\nimport cool\n"
         "(palette::Color::Red as palette::Color).label()\n",
     )
-    _assert_rejected(bare, "ambiguous")
+    _assert_rejected(bare, 4)
     cool_label = (ModuleId.from_path("cool"), ("Color",), "label")
     _assert_selects(typed, *cool_label)
     _assert_selects(upcast, *cool_label)
@@ -118,10 +120,10 @@ def test_member_only_method_stays_unreachable_from_an_enum_receiver(tmp_path: Pa
     _assert_selects(bare, ENTRY_ID, ("Color", "Red"), "shade")
 
     typed = _run_entry(tmp_path, {}, declarations + "let c: Color = Color::Red\nc.shade()\n")
-    _assert_rejected(typed, "method")
+    _assert_rejected(typed, 6)
 
     upcast = _run_entry(tmp_path, {}, declarations + "(Color::Red as Color).shade()\n")
-    _assert_rejected(upcast, "method")
+    _assert_rejected(upcast, 5)
 
 
 def test_overlapping_enum_membership_prefers_the_declaring_enum(tmp_path: Path) -> None:
@@ -170,7 +172,7 @@ def test_referenced_record_gains_a_foreign_owning_enums_method(tmp_path: Path) -
         modules,
         "import lib\nimport store\n(lib::Saved(id = 1) as store::Stored).describe()\n",
     )
-    _assert_rejected(bare, "ambiguous")
+    _assert_rejected(bare, 3)
     _assert_selects(widened, ModuleId.from_path("store"), ("Stored",), "describe")
 
 
@@ -229,7 +231,7 @@ def test_foreign_referencing_enums_method_requires_a_reachable_route(tmp_path: P
     wrapped_describe = (ModuleId.from_path("wrap"), ("Wrapped",), "describe")
     _assert_selects(visible, *wrapped_describe)
     _assert_selects(upcast, *wrapped_describe)
-    _assert_rejected(hidden, "visible")
+    _assert_rejected(hidden, 3)
 
 
 # ---------------------------------------------------------------------------
@@ -271,7 +273,7 @@ def test_exception_chain_pair_selects_consistently_or_errors(tmp_path: Path) -> 
         "import errors\nimport base_methods\nimport derived_methods\n"
         '(errors::Derived(message = "bad", code = 1) as errors::Base).describe()\n',
     )
-    _assert_rejected(descendant, "ambiguous")
+    _assert_rejected(descendant, 4)
     base_describe = (ModuleId.from_path("base_methods"), ("Base",), "describe")
     _assert_selects(base, *base_describe)
     _assert_selects(upcast, *base_describe)
@@ -328,7 +330,7 @@ def test_field_vs_enum_method_kind_clash_across_receiver_widening(tmp_path: Path
         {},
         declarations + 'let c = Circle(name = "c", r = 1)\nlet s: Shape = c\ns.name()\n',
     )
-    _assert_rejected(member_read, "ambiguous")
+    _assert_rejected(member_read, 9)
     assert isinstance(enum_call, CheckedProgram)
     assert enum_call.modules[ENTRY_ID].node_types[final_entry_call(enum_call).node_id] == TextType()
 

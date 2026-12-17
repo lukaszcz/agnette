@@ -16,7 +16,6 @@ from agnette.agm.cli_support.engine_seeds import (
     trace_decision,
 )
 from agnette.agm.commands import exec_program as exec_engine
-from agnette.config.context import ConfigContext
 from agnette.config.general import (
     exec_options_from_merged,
     load_general_config,
@@ -24,6 +23,7 @@ from agnette.config.general import (
 )
 from agnette.core.log import TraceDecision
 from tests._engine_settings import resolve_every_setting
+from tests._exec_helpers import use_home
 from tests._package_helpers import exec_args, write_installed_package
 
 
@@ -142,11 +142,7 @@ class TestExecConfigOptions:
         (home / ".agm" / "config.toml").write_text('[exec]\nmax-call-depth = "deep"\n')
         program = tmp_path / "prog.agl"
         program.write_text('program def main() -> unit =\n  print("ran")\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
 
         with pytest.raises(SystemExit) as raised:
             exec_engine.run(ExecArgs(file=str(program), argument_tokens=["--no-trace"]))
@@ -189,11 +185,8 @@ class TestModuleParameterConfigRoutes:
         proj_dir = tmp_path / "project" if project else None
         if proj_dir is not None:
             (proj_dir / "config").mkdir(parents=True)
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=proj_dir, cwd=tmp_path),
-        )
+            monkeypatch.setenv("PROJ_DIR", str(proj_dir))
+        use_home(monkeypatch, home, tmp_path)
         return home, proj_dir
 
     def _run(self, source: Path, modules: Path) -> None:
@@ -294,13 +287,6 @@ class TestPackageEntryConfigRoute:
         (home / ".agm" / "config.toml").write_text('[tools.main.main]\nlevel = "prod"\n')
         return home, module
 
-    def _use_home(self, monkeypatch: pytest.MonkeyPatch, home: Path, cwd: Path) -> None:
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=cwd),
-        )
-
     def test_store_package_file_path_reads_the_qualified_table(
         self,
         tmp_path: Path,
@@ -308,7 +294,7 @@ class TestPackageEntryConfigRoute:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         home, module = self._install(tmp_path)
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run(ExecArgs(file=str(module)))
 
@@ -321,7 +307,7 @@ class TestPackageEntryConfigRoute:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         home, _module = self._install(tmp_path)
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run_registered("tools/main::main", args=exec_args())
 
@@ -344,7 +330,7 @@ class TestPackageEntryConfigRoute:
     ) -> None:
         """``agm dv review`` reads the ``[dv.review]`` table its registration names."""
         home, _module = self._install_registered(tmp_path, '[dv.review]\nlevel = "cmd"\n')
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run_registered(
             "tools/main::main", args=exec_args(), package="tools", command_path="dv review"
@@ -360,7 +346,7 @@ class TestPackageEntryConfigRoute:
     ) -> None:
         """The command table addresses the program, not one way of reaching it."""
         home, module = self._install_registered(tmp_path, '[dv.review]\nlevel = "cmd"\n')
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run(ExecArgs(file=str(module)))
         exec_engine.run_registered("tools/main::main", args=exec_args())
@@ -373,7 +359,7 @@ class TestPackageEntryConfigRoute:
         home, module = self._install_registered(
             tmp_path, '[dv.review]\nlevel = "cmd"\n\n[tools.main.main]\nlevel = "route"\n'
         )
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         with pytest.raises(SystemExit):
             exec_engine.run(ExecArgs(file=str(module)))
@@ -385,7 +371,7 @@ class TestPackageEntryConfigRoute:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         home, module = self._install_registered(tmp_path, '[dv.review]\nlevel = "cmd"\n')
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run(ExecArgs(file=str(module)))
 
@@ -416,7 +402,7 @@ class TestPackageEntryConfigRoute:
             commands={"devel review": reference},
         )
         (home / ".agm" / "config.toml").write_text('[devel.review]\nagent = "claude/opus"\n')
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         if invocation == "file":
             exec_engine.run(replace(exec_args(), file=str(module)))
@@ -463,7 +449,7 @@ class TestPackageEntryConfigRoute:
         home, reference = self._install_dual_route_package(
             tmp_path, '[devel.review]\nagent = "x"\n'
         )
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         with pytest.raises(SystemExit):
             exec_engine.run_registered(
@@ -479,7 +465,7 @@ class TestPackageEntryConfigRoute:
         home, reference = self._install_dual_route_package(
             tmp_path, '[review]\nagent = "mod-route"\n\n[devel.other]\nagent = "x"\n'
         )
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run_registered(
             reference, args=exec_args(), package="devel", command_path="devel review"
@@ -496,7 +482,7 @@ class TestPackageEntryConfigRoute:
         home, reference = self._install_dual_route_package(
             tmp_path, '[main.review-main]\nagent = "arg-route"\n'
         )
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run_registered(
             reference, args=exec_args(), package="devel", command_path="devel review"
@@ -511,7 +497,7 @@ class TestPackageEntryConfigRoute:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         home, module = self._install_registered(tmp_path, "[dv.review]\nbogus = 1\n")
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run(ExecArgs(file=str(module)))
 
@@ -529,7 +515,7 @@ class TestPackageEntryConfigRoute:
         (home / ".agm" / "config.toml").write_text('[loose.main]\nlevel = "stem"\n')
         loose = tmp_path / "loose.agl"
         loose.write_text(self._SOURCE, encoding="utf-8")
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run(ExecArgs(file=str(loose)))
 
@@ -545,7 +531,7 @@ class TestPackageEntryConfigRoute:
         home, _module = self._install_registered(tmp_path, '[dv]\nlevel = "group"\n')
         loose = tmp_path / "dv.agl"
         loose.write_text(self._SOURCE, encoding="utf-8")
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run(ExecArgs(file=str(loose)))
 
@@ -564,7 +550,7 @@ class TestPackageEntryConfigRoute:
         leak into the selected program's CLI surface.
         """
         home, module = self._install(tmp_path)
-        self._use_home(monkeypatch, home, tmp_path)
+        use_home(monkeypatch, home, tmp_path)
 
         exec_engine.run(ExecArgs(file=str(module), argument_tokens=["--level", "bare"]))
         assert capsys.readouterr().out == "bare\n"
@@ -587,11 +573,7 @@ def _two_kinds_of_entry(
         entry.write_text(source, encoding="utf-8")
         module = "main"
     (home / ".agm" / "config.toml").write_text(config.format(module=module))
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
+    use_home(monkeypatch, home, tmp_path)
     return entry
 
 

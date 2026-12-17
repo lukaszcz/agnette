@@ -33,9 +33,9 @@ from tests._agl_helpers import (
     write_sandbox_home,
 )
 from tests._proc_helpers import open_fd_count
+from tests._rpc_helpers import RpcStub, assert_alive, assert_exited, open_backend
 from tests._signal_helpers import before_each_poll, signal_handler, trip_signal_off_thread
 from tests._timeouts import fail_if_slow
-from tests.test_agent_rpc import RpcStub, open_backend
 
 _PI = AgentPi(provider="provider", model="model", thinking="think")
 
@@ -110,73 +110,192 @@ def _reap_child_after_send(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rpc.PiRpcSessionBackend, "_send", send_then_await_exit)
 
 
+_PROMPT_ACK = {"id": "$id", "type": "response", "command": "prompt", "success": True}
+_STATE_ACK = {"id": "$id", "type": "response", "command": "get_state", "success": True}
+
+
+def _prompt(*events: object) -> dict[str, object]:
+    return {"prompt": list(events)}
+
+
+def _assistant_end(**message: object) -> dict[str, object]:
+    return {"type": "message_end", "message": {"role": "assistant", **message}}
+
+
 @pytest.mark.parametrize(
-    "event",
+    "actions",
     [
-        {"raw": "not json"},
-        {"raw": "[]"},
-        {"raw": "{}"},
-        {"raw": ""},
-        {"raw": '{"type":"response","id":1,"command":"prompt","success":true}'},
-        {"raw": '{"type":"response","id":"$id","command":"prompt","success":"true"}'},
-        {
-            "raw": (
-                '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":1}}'
-            )
-        },
-        {"raw": '{"type":"message_update"}'},
-        {"raw": '{"type":"response","id":"$id","command":"prompt","success":true,"x":NaN}'},
-        {
-            "raw": (
-                '{"type":"response","id":"$id","command":"prompt","success":true,'
-                '"x":1e99999999999999999999}'
-            )
-        },
-        {"raw": '{"type":"response","id":"$id","id":"again","command":"prompt","success":true}'},
-        {
-            "raw": (
-                '{"type":"message_update","assistantMessageEvent":'
-                '{"type":"text_delta","delta":"\\ud800"}}'
-            )
-        },
+        _prompt({"raw": "not json"}),
+        _prompt({"raw": "[]"}),
+        _prompt({"raw": "{}"}),
+        _prompt({"raw": ""}),
+        _prompt({"raw": "\r"}),
+        _prompt({"raw": "\udcff"}),
+        _prompt({"raw": '{"type":"response","id":1,"command":"prompt","success":true}'}),
+        _prompt({"raw": '{"type":"response","id":"","command":"prompt","success":true}'}),
+        _prompt({"raw": '{"type":"response","id":"$id","command":"","success":true}'}),
+        _prompt({"raw": '{"type":"response","id":"$id","command":"prompt","success":"true"}'}),
+        _prompt({"raw": '{"type":"response","id":"$id","command":"prompt","success":false}'}),
+        _prompt(
+            {
+                "raw": (
+                    '{"type":"message_update","assistantMessageEvent":'
+                    '{"type":"text_delta","delta":1}}'
+                )
+            }
+        ),
+        _prompt({"raw": '{"type":"message_update"}'}),
+        _prompt({"type": "message_update", "assistantMessageEvent": {}}),
+        _prompt(
+            {"raw": '{"type":"response","id":"$id","command":"prompt","success":true,"x":NaN}'}
+        ),
+        _prompt(
+            {
+                "raw": (
+                    '{"type":"response","id":"$id","command":"prompt","success":true,'
+                    '"x":1e99999999999999999999}'
+                )
+            }
+        ),
+        _prompt(
+            {"raw": '{"type":"response","id":"$id","id":"again","command":"prompt","success":true}'}
+        ),
+        _prompt(
+            {
+                "raw": (
+                    '{"type":"message_update","assistantMessageEvent":'
+                    '{"type":"text_delta","delta":"\\ud800"}}'
+                )
+            }
+        ),
+        _prompt({"type": "extension_ui_request", "method": "confirm"}),
+        _prompt({"type": "message_end", "message": None}),
+        _prompt(_assistant_end(content=None)),
+        _prompt(_assistant_end(content=[None])),
+        _prompt(_assistant_end(content=[{"type": "text", "text": None}])),
+        _prompt(_PROMPT_ACK, {"type": "agent_end", "messages": None}),
+        _prompt(_PROMPT_ACK, {"type": "agent_end", "messages": [None]}),
+        {"get_state": [{**_STATE_ACK, "data": {"sessionId": "root"}}]},
     ],
 )
 def test_malformed_protocol_records_kill_the_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event: dict[str, str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actions: dict[str, object]
 ) -> None:
-    RpcStub(tmp_path, monkeypatch, {"prompt": [event]})
+    stub = RpcStub(tmp_path, monkeypatch, actions)
     backend = open_backend()
+    output: list[str] = []
+
     with pytest.raises(SessionAskError) as raised:
-        backend.ask(SessionAskRequest("hello"))
+        backend.ask(
+            SessionAskRequest("hello", output_callback=lambda _p, text, **_m: output.append(text))
+        )
+
     assert raised.value.cause == "protocol_failure"
+    assert output == []
+    assert_exited(stub.pids()[0])
     with pytest.raises(SessionHostError):
         backend.compact("")
     backend.close()
 
 
+@pytest.mark.parametrize(
+    ("event", "reported"),
+    [
+        (
+            {"type": "message_end", "message": {"stopReason": "error", "errorMessage": "failed"}},
+            "failed",
+        ),
+        ({"type": "auto_retry_end", "success": False, "finalError": "failed"}, "failed"),
+        ({"type": "compaction_end", "result": None, "aborted": False}, None),
+        ({"type": "agent_end", "messages": [{"stopReason": "aborted"}]}, None),
+    ],
+)
 def test_post_ack_terminal_failure_is_not_reported_as_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event: dict[str, object], reported: str | None
+) -> None:
+    RpcStub(tmp_path, monkeypatch, _prompt(_PROMPT_ACK, event, {"type": "agent_settled"}))
+    backend = open_backend()
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(SessionAskRequest("hello"))
+    assert raised.value.cause == "nonzero_exit"
+    if reported is not None:
+        assert raised.value.stderr_tail == reported
+    backend.compact("")
+    backend.close()
+
+
+def test_events_without_a_reply_or_progress_leave_both_untouched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     RpcStub(
         tmp_path,
         monkeypatch,
-        {
-            "prompt": [
-                {"id": "$id", "type": "response", "command": "prompt", "success": True},
-                {
-                    "type": "message_end",
-                    "message": {"stopReason": "error", "errorMessage": "provider failed"},
-                },
-                {"type": "agent_settled"},
-            ]
-        },
+        _prompt(
+            _PROMPT_ACK,
+            {"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta"}},
+            {"type": "extension_ui_request", "id": "notice", "method": "notify"},
+            {"type": "message_end", "message": {"role": "user", "content": []}},
+            _assistant_end(stopReason="toolUse", content=[]),
+            {"type": "tool_execution_start"},
+            {"type": "tool_execution_update", "partialResult": {"content": []}},
+            {"type": "tool_execution_update", "toolCallId": "empty", "partialResult": None},
+            {"type": "tool_execution_end", "toolCallId": "empty", "result": {"content": None}},
+            {"type": "compaction_end", "result": "kept"},
+            {
+                "type": "message_update",
+                "assistantMessageEvent": {"type": "text_delta", "delta": "a"},
+            },
+            _assistant_end(stopReason="stop", content=[{"type": "text", "text": "answer"}]),
+            {"type": "agent_settled"},
+        ),
     )
     backend = open_backend()
-    with pytest.raises(SessionAskError) as raised:
-        backend.ask(SessionAskRequest("hello"))
-    assert raised.value.stderr_tail == "provider failed"
-    backend.compact("")
+    output: list[str] = []
+
+    response = backend.ask(
+        SessionAskRequest("hello", output_callback=lambda _p, text, **_m: output.append(text))
+    )
+
+    assert (response.content, output) == ("answer", [])
+    assert backend.ask(SessionAskRequest("again")).content == "answer"
     backend.close()
+
+
+def test_a_closed_echo_channel_does_not_fail_the_ask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    RpcStub(
+        tmp_path,
+        monkeypatch,
+        _prompt(
+            _PROMPT_ACK,
+            {"stderr": "diagnostic\n"},
+            {
+                "type": "message_update",
+                "assistantMessageEvent": {"type": "text_delta", "delta": "a"},
+            },
+            {"type": "agent_settled"},
+        ),
+    )
+    backend = open_backend()
+
+    def closed_channel(_phase: str, _text: str, **_metadata: object) -> None:
+        raise BrokenPipeError
+
+    assert backend.ask(SessionAskRequest("hello", output_callback=closed_channel)).content == "a"
+    backend.close()
+
+
+def test_a_non_executable_pi_is_a_session_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = RpcStub(tmp_path, monkeypatch)
+    stub.disable()
+
+    with pytest.raises(SessionHostError) as raised:
+        open_backend(env=stub.only_on_path())
+
+    assert raised.value.operation == "open"
 
 
 def test_retry_discards_failed_attempt_output(
@@ -265,39 +384,15 @@ def test_retrying_terminal_error_is_cleared_by_eventual_success(
     backend.close()
 
 
-def test_malformed_terminal_event_kills_the_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    RpcStub(
-        tmp_path,
-        monkeypatch,
-        {
-            "prompt": [
-                {"id": "$id", "type": "response", "command": "prompt", "success": True},
-                {"type": "agent_end", "messages": None},
-            ]
-        },
-    )
-    backend = open_backend()
-    with pytest.raises(SessionAskError):
-        backend.ask(SessionAskRequest("hello"))
-    with pytest.raises(SessionHostError):
-        backend.compact("")
-    backend.close()
-
-
 def test_protocol_error_is_retained_alongside_stderr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    RpcStub(tmp_path, monkeypatch, {"prompt": [{"raw": "[]"}]})
+    RpcStub(tmp_path, monkeypatch, _prompt({"stderr": "Pi diagnostic\n"}, {"raw": "[]"}))
     backend = open_backend()
-    child = backend._child
-    assert child is not None
-    child.stderr.append(b"Pi diagnostic")
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("hello"))
+    assert raised.value.cause == "protocol_failure"
     assert "Pi diagnostic" in raised.value.stderr_tail
-    assert "Pi RPC JSONL event was not an object" in raised.value.stderr_tail
     backend.close()
 
 
@@ -357,148 +452,17 @@ def test_large_valid_events_preserve_the_reply_and_session(
         backend.close()
 
 
-def test_stderr_retains_only_its_bounded_tail() -> None:
-    child = _child(object())
-    child.stderr.append(b"x" * (rpc._MAX_STDERR_BYTES + 1))
-    assert len(child.stderr.data) == rpc._MAX_STDERR_BYTES
+def test_stderr_keeps_a_bounded_tail_of_undecoded_bytes() -> None:
+    """Bytes stay undecoded until read: a character split across chunks stays one character."""
+    tail = rpc._BoundedText()
+    tail.append("café".encode()[:-1])
+    tail.append("café".encode()[-1:])
+    assert tail.captured().text_or_note("stderr") == ("café", None)
+    assert not tail.captured().head_truncated
 
-
-def test_stderr_reassembles_a_multibyte_character_split_across_chunks() -> None:
-    """Bytes stay undecoded until read: a character split across two reader
-    chunks must not turn into two replacement characters."""
-    child = _child(object())
-    child.stderr.append("café".encode()[:-1])  # split inside the trailing "é"
-    child.stderr.append("café".encode()[-1:])
-    assert rpc._stderr(child, "fallback") == "café"
-
-
-def test_stderr_drops_an_orphaned_leading_continuation_byte() -> None:
-    """Cutting the bounded tail to its byte bound can strand a continuation
-    byte at the front; that artifact of the cut is dropped, not decoded."""
-    child = _child(object())
-    child.stderr.append(b"a" + "é".encode() + b"n" * (rpc._MAX_STDERR_BYTES - 1))
-    assert rpc._stderr(child, "fallback") == "n" * (rpc._MAX_STDERR_BYTES - 1)
-
-
-def test_stderr_rejects_an_untruncated_leading_continuation_byte() -> None:
-    child = _child(object())
-    child.stderr.append("é".encode()[-1:] + b"diagnostic")
-    assert rpc._stderr(child, "fallback") == "fallback; stderr is not valid UTF-8 at byte 0"
-
-
-def test_stderr_undecodable_tail_gives_empty_text_and_an_offset_note() -> None:
-    child = _child(object())
-    child.stderr.append(b"\xff\xfe")
-    assert rpc._stderr(child, "fallback") == "fallback; stderr is not valid UTF-8 at byte 0"
-
-
-def test_terminate_closes_stdin() -> None:
-    class Stdin:
-        closed = False
-
-        def close(self) -> None:
-            self.closed = True
-
-    class Process:
-        def __init__(self) -> None:
-            self.stdin = Stdin()
-
-        def poll(self) -> int:
-            return 0
-
-    process = Process()
-    rpc._terminate(_child(process))
-    assert process.stdin.closed
-
-
-def test_terminate_ignores_stdin_close_failure() -> None:
-    class Stdin:
-        def close(self) -> None:
-            raise OSError("closed")
-
-    class Process:
-        stdin = Stdin()
-
-        def poll(self) -> int:
-            return 0
-
-    rpc._terminate(_child(Process()))
-
-
-def test_helpers_and_spawn_edges(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert (
-        rpc._event_text_delta(
-            {
-                "type": "message_update",
-                "assistantMessageEvent": {"type": "text_delta", "delta": "x"},
-            }
-        )
-        == "x"
-    )
-    assert rpc._event_text_delta({"type": "agent_start"}) is None
-    assert rpc._extension_ui_cancellation({"type": "agent_start"}) is None
-    assert (
-        rpc._extension_ui_cancellation(
-            {"type": "extension_ui_request", "id": "notice", "method": "notify"}
-        )
-        is None
-    )
-    assert rpc._extension_ui_cancellation(
-        {"type": "extension_ui_request", "id": "dialog", "method": "confirm"}
-    ) == {"type": "extension_ui_response", "id": "dialog", "cancelled": True}
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._extension_ui_cancellation({"type": "extension_ui_request", "method": "confirm"})
-    assert (
-        rpc._terminal_prompt_failure(
-            {"type": "auto_retry_end", "success": False, "finalError": "bad"}
-        )
-        == "bad"
-    )
-    assert (
-        rpc._terminal_prompt_failure(
-            {"type": "compaction_end", "result": None, "aborted": False, "willRetry": False}
-        )
-        == "Pi RPC compaction failed"
-    )
-    aborted = rpc._terminal_prompt_failure(
-        {"type": "agent_end", "messages": [{"stopReason": "aborted"}]}
-    )
-    assert aborted is not None
-    assert "aborted" in aborted
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._terminal_prompt_failure({"type": "agent_end", "messages": [None]})
-    assert rpc._session_id({}) is None
-    assert rpc._session_id({"data": {"sessionId": "id"}}) == "id"
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._required_session_id({}, "fork")
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._require_not_cancelled({}, "fork")
-    with pytest.raises(SessionHostError):
-        rpc._require_not_cancelled({"data": {"cancelled": True}}, "fork")
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._validate_response({"type": "response", "id": "", "command": "x", "success": True})
-
-    class Process:
-        stdin = io.BytesIO()
-
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def poll(self) -> None:
-            return None
-
-        def terminate(self) -> None:
-            raise ProcessLookupError
-
-        def wait(self, timeout: float | None = None) -> None:
-            self.calls += 1
-            if self.calls == 1:
-                raise subprocess.TimeoutExpired("pi", timeout or 0)
-
-        def kill(self) -> None:
-            raise ProcessLookupError
-
-    rpc._terminate(_child(Process()))
+    tail.append(b"x" * rpc._MAX_STDERR_BYTES)
+    assert tail.captured().data == b"x" * rpc._MAX_STDERR_BYTES
+    assert tail.captured().head_truncated
 
 
 def test_sandboxed_spawn_follows_the_process_working_directory(
@@ -547,150 +511,6 @@ def test_sandboxed_spawn_with_removed_working_directory_is_a_session_error(
                 get_sandbox_context=session_sandbox_context(home), env={}, sandbox=SandboxLimits()
             ),
         )
-
-
-def test_rpc_private_protocol_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._validate_response({"id": "id", "command": "", "success": True})
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._validate_response({"id": "id", "command": "prompt", "success": False})
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._event_text_delta({"type": "message_update", "assistantMessageEvent": {}})
-    assert (
-        rpc._event_text_delta({"type": "message_update", "assistantMessageEvent": {"type": "tool"}})
-        is None
-    )
-    assert rpc._event_assistant_text({"type": "message_end", "message": None}) is None
-    assert (
-        rpc._event_assistant_text(
-            {"type": "message_end", "message": {"role": "user", "content": []}}
-        )
-        is None
-    )
-    malformed_messages = (
-        {"role": "assistant", "content": None},
-        {"role": "assistant", "content": [None]},
-        {"role": "assistant", "content": [{"type": "text", "text": None}]},
-    )
-    for message in malformed_messages:
-        with pytest.raises(rpc._RpcProtocolError):
-            rpc._event_assistant_text({"type": "message_end", "message": message})
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._response_streaming_state({"data": {}})
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._terminal_prompt_failure({"type": "message_end", "message": None})
-    assert (
-        rpc._terminal_prompt_failure({"type": "message_end", "message": {"stopReason": "stop"}})
-        is None
-    )
-    assert rpc._session_id({"data": {"sessionId": ""}}) is None
-    malformed_stats: tuple[dict[str, object], ...] = (
-        {},
-        {"data": {}},
-        {"data": {"tokens": {}}},
-        {"data": {"tokens": {"input": -1, "output": 0}, "cost": 0}},
-        {"data": {"tokens": {"input": 0, "output": 0}, "cost": -1}},
-        {"data": {"tokens": {"input": 0, "output": 0}, "cost": 0, "contextUsage": []}},
-    )
-    for response in malformed_stats:
-        with pytest.raises(rpc._RpcProtocolError):
-            rpc._stats_from_response(response)
-    zero_tokens: dict[str, object] = {"input": 0, "output": 0}
-    no_context: dict[str, object] = {"tokens": zero_tokens, "cost": 0}
-    assert rpc._stats_from_response({"data": no_context}).context_percent == Decimal("0")
-    empty_context: dict[str, object] = {}
-    missing_percent: dict[str, object] = {
-        "tokens": zero_tokens,
-        "cost": 0,
-        "contextUsage": empty_context,
-    }
-    assert rpc._stats_from_response({"data": missing_percent}).context_percent == Decimal("0")
-
-    def fail_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
-        raise OSError("unavailable")
-
-    monkeypatch.setattr(subprocess, "Popen", fail_popen)
-    with pytest.raises(SessionHostError):
-        rpc.PiRpcSessionBackend.open(
-            AgentPi("", "", ""),
-            BackendSettings(get_sandbox_context=unavailable_sandbox_context, env={}),
-        )
-
-    assert (
-        rpc._terminal_prompt_failure(
-            {"type": "compaction_end", "result": "kept", "willRetry": False}
-        )
-        is None
-    )
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._terminal_prompt_failure({"type": "agent_end", "messages": None})
-
-
-def test_pi_output_helpers_handle_empty_and_closed_output_channels() -> None:
-    output: list[tuple[str, str]] = []
-
-    def callback(phase: AgentOutputPhase, text: str, **_metadata: object) -> None:
-        output.append((phase, text))
-
-    assistant_progress = ["pending"]
-    tool_output_lengths: dict[str, str] = {}
-    rpc._emit_pi_progress(
-        {"type": "message_end", "message": None},
-        delta=None,
-        assistant_progress=assistant_progress,
-        tool_output_lengths=tool_output_lengths,
-        tool_names={},
-        callback=callback,
-    )
-    rpc._emit_pi_progress(
-        {"type": "message_end", "message": {"role": "assistant", "stopReason": "toolUse"}},
-        delta=None,
-        assistant_progress=assistant_progress,
-        tool_output_lengths=tool_output_lengths,
-        tool_names={},
-        callback=callback,
-    )
-    rpc._emit_pi_progress(
-        {"type": "tool_execution_start"},
-        delta=None,
-        assistant_progress=assistant_progress,
-        tool_output_lengths=tool_output_lengths,
-        tool_names={},
-        callback=callback,
-    )
-    rpc._emit_pi_progress(
-        {"type": "tool_execution_update", "partialResult": {"content": []}},
-        delta=None,
-        assistant_progress=assistant_progress,
-        tool_output_lengths=tool_output_lengths,
-        tool_names={},
-        callback=callback,
-    )
-    rpc._emit_pi_progress(
-        {
-            "type": "tool_execution_update",
-            "toolCallId": "empty",
-            "partialResult": {"content": []},
-        },
-        delta=None,
-        assistant_progress=assistant_progress,
-        tool_output_lengths=tool_output_lengths,
-        tool_names={},
-        callback=callback,
-    )
-    assert assistant_progress == []
-    assert output == []
-    assert rpc._rpc_result_text(None) == ""
-    assert rpc._rpc_result_text({"content": None}) == ""
-
-    child = _child(object())
-
-    def closed_channel(_phase: str, _text: str, **_metadata: object) -> None:
-        raise BrokenPipeError
-
-    child.output_callback = closed_channel
-    # A closed echo channel is not a session failure.
-    rpc._echo_stderr(child, "diagnostic")
 
 
 class _Pipe:
@@ -742,34 +562,6 @@ def _settings(idle_timeout: float | None = None) -> BackendSettings:
     )
 
 
-def test_next_line_reads_records_and_rejects_malformed_ones(stdout_pipe: _Pipe) -> None:
-    child = _child(_Idle())
-    child.stdout_stream = stdout_pipe.stream
-    backend = rpc.PiRpcSessionBackend(child, _settings())
-
-    stdout_pipe.write(b"{}\r\n")
-    assert backend._next_line(child) == "{}"
-    stdout_pipe.write(b"\r\n")
-    with pytest.raises(rpc._RpcProtocolError):
-        backend._next_line(child)
-    stdout_pipe.write(b"\xff\n")
-    with pytest.raises(rpc._RpcProtocolError):
-        backend._next_line(child)
-
-
-def test_next_line_reassembles_a_record_split_across_reads(stdout_pipe: _Pipe) -> None:
-    child = _child(_Idle())
-    child.stdout_stream = stdout_pipe.stream
-    backend = rpc.PiRpcSessionBackend(child, _settings(idle_timeout=0.01))
-
-    stdout_pipe.write(b'{"a":')
-    with pytest.raises(rpc._RpcIdleTimeout):
-        backend._next_line(child)
-    stdout_pipe.write(b"1}\n")
-
-    assert backend._next_line(child) == '{"a":1}'
-
-
 def test_next_line_times_out_without_data(stdout_pipe: _Pipe, stderr_pipe: _Pipe) -> None:
     child = _child(_Idle())
     child.stdout_stream = stdout_pipe.stream
@@ -813,29 +605,6 @@ def test_a_signal_that_did_not_interrupt_the_poll_still_wakes_a_pump_without_dea
     assert (line, seen) == ('{"a":1}', [signal.SIGUSR1])
 
 
-def test_a_wait_installs_one_wakeup_however_many_times_it_polls(
-    stdout_pipe: _Pipe, stderr_pipe: _Pipe
-) -> None:
-    backend = _waiting_backend(stdout_pipe, stderr_pipe)
-    real = signal.set_wakeup_fd
-    installs: list[int] = []
-
-    def counting(fd: int, **kwargs: bool) -> int:
-        installs.append(fd)
-        return real(fd, **kwargs)
-
-    chunks = [b'{"a"', b":1", b"}\n"]
-    with (
-        mock.patch.object(signal, "set_wakeup_fd", counting),
-        before_each_poll(lambda call: stdout_pipe.write(chunks[call])),
-    ):
-        line = backend._next_line(backend._child)
-
-    assert line == '{"a":1}'
-    # One install, one restore.
-    assert len(installs) == 2
-
-
 def test_a_raising_signal_handler_interrupts_a_pump_and_leaves_no_wakeup_behind(
     stdout_pipe: _Pipe, stderr_pipe: _Pipe
 ) -> None:
@@ -855,38 +624,6 @@ def test_a_raising_signal_handler_interrupts_a_pump_and_leaves_no_wakeup_behind(
 
     assert signal.set_wakeup_fd(-1) == -1
     assert open_fd_count() == fds
-
-
-def test_next_line_reports_stdout_eof_after_delivering_complete_records(
-    stdout_pipe: _Pipe,
-) -> None:
-    child = _child(_Idle())
-    child.stdout_stream = stdout_pipe.stream
-    backend = rpc.PiRpcSessionBackend(child, _settings())
-    stdout_pipe.write(b"{}\npartial")
-    stdout_pipe.close_writer()
-
-    assert backend._next_line(child) == "{}"
-    with pytest.raises(rpc._RpcProcessExited):
-        backend._next_line(child)
-    assert child.stdout_stream is None
-
-
-def test_next_line_echoes_pending_stderr_ahead_of_stdout(
-    stdout_pipe: _Pipe, stderr_pipe: _Pipe
-) -> None:
-    child = _child(_Idle())
-    child.stdout_stream = stdout_pipe.stream
-    child.stderr_stream = stderr_pipe.stream
-    output: list[tuple[str, str]] = []
-    child.output_callback = lambda phase, text, **_metadata: output.append((phase, text))
-    backend = rpc.PiRpcSessionBackend(child, _settings())
-    stderr_pipe.write(b"diagnostic")
-    stdout_pipe.write(b"{}\n")
-
-    assert backend._next_line(child) == "{}"
-    assert output == [("stderr", "diagnostic")]
-    assert child.stderr.data == b"diagnostic"
 
 
 def test_finish_stderr_delivery_drains_pending_pipe_bytes(stderr_pipe: _Pipe) -> None:
@@ -940,52 +677,6 @@ def test_finish_stderr_delivery_handles_missing_or_closed_streams() -> None:
         assert child.stderr_stream is None
 
 
-def test_terminate_keeps_the_last_stderr_and_closes_both_streams(
-    stdout_pipe: _Pipe, stderr_pipe: _Pipe
-) -> None:
-    class Dead:
-        stdin = cast(io.BufferedWriter, io.BytesIO())
-
-        def poll(self) -> int:
-            return 0
-
-    child = _child(Dead())
-    child.stdout_stream = stdout_pipe.stream
-    child.stderr_stream = stderr_pipe.stream
-    stderr_pipe.write(b"final")
-
-    rpc._terminate(child)
-
-    assert child.stderr.data == b"final"
-    assert child.stdout_stream is None and child.stderr_stream is None
-    assert stdout_pipe.stream.closed and stderr_pipe.stream.closed
-
-
-def test_terminate_keeps_the_final_stderr_unechoed_and_closes_the_streams(
-    stdout_pipe: _Pipe, stderr_pipe: _Pipe
-) -> None:
-    """The release holds signals, where an echo to a stalled terminal could block for good."""
-
-    class Dead:
-        stdin = cast(io.BufferedWriter, io.BytesIO())
-
-        def poll(self) -> int:
-            return 0
-
-    echoed: list[str] = []
-    child = _child(Dead())
-    child.stdout_stream = stdout_pipe.stream
-    child.stderr_stream = stderr_pipe.stream
-    child.output_callback = lambda _phase, text, **_metadata: echoed.append(text)
-    stderr_pipe.write(b"final")
-
-    rpc._terminate(child)
-
-    assert echoed == []
-    assert child.stderr.data == b"final"
-    assert stdout_pipe.stream.closed and stderr_pipe.stream.closed
-
-
 def test_terminate_delivers_pending_interrupt_even_if_stderr_keeps_refilling(
     stdout_pipe: _Pipe, stderr_pipe: _Pipe, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1020,28 +711,6 @@ def test_terminate_delivers_pending_interrupt_even_if_stderr_keeps_refilling(
         rpc._terminate(child)
 
     assert closed_on_interrupt == [True]
-
-
-def test_dead_child_is_cleared(killed_groups: list[int]) -> None:
-    class DeadProcess:
-        stdin = cast(io.BufferedWriter, io.BytesIO())
-
-        def poll(self) -> int:
-            return 1
-
-        def wait(self, timeout: float | None = None) -> int:
-            del timeout
-            return 1
-
-    dead = _child(DeadProcess())
-    backend = rpc.PiRpcSessionBackend(
-        dead,
-        BackendSettings(idle_timeout=None, get_sandbox_context=unavailable_sandbox_context, env={}),
-    )
-    with pytest.raises(SessionHostError):
-        backend.compact("")
-    assert backend._child is None
-    assert killed_groups == [dead.process.pid]
 
 
 @pytest.mark.parametrize(
@@ -1094,7 +763,7 @@ def test_malformed_stats_payload_kills_the_session(
     backend.close()
 
 
-def test_prompt_output_limit_and_write_failure_close_the_session(
+def test_prompt_output_limit_closes_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     RpcStub(
@@ -1116,237 +785,82 @@ def test_prompt_output_limit_and_write_failure_close_the_session(
     assert raised.value.cause == "protocol_failure"
     backend.close()
 
-    second = tmp_path / "second"
-    second.mkdir()
-    RpcStub(second, monkeypatch)
+
+@pytest.mark.parametrize(
+    "state",
+    [{}, {"data": {"sessionId": ""}}, {"data": {"sessionId": "root", "isStreaming": False}}],
+    ids=["no-session-id", "empty-session-id", "parent-session-id"],
+)
+def test_a_fork_whose_clone_misreports_its_session_keeps_the_parent_in_the_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: dict[str, object]
+) -> None:
+    """Once the source process cloned, the replacement process carries the parent on."""
+    stub = RpcStub(tmp_path, monkeypatch, {"get_state@child": [{**_STATE_ACK, **state}]})
     backend = open_backend()
 
-    def fail_write(
-        child: rpc._RpcChild, command: dict[str, object], idle_timeout: float | None
-    ) -> None:
-        del child, command, idle_timeout
-        raise OSError("closed")
-
-    monkeypatch.setattr(rpc, "_write_command", fail_write)
-    with pytest.raises(SessionAskError):
-        backend.ask(SessionAskRequest("hello"))
-    backend.close()
-
-
-def test_fork_after_clone_failure_retains_replacement_parent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class Process:
-        stdin = cast(io.BufferedWriter, io.BytesIO())
-
-        def poll(self) -> None:
-            return None
-
-        def terminate(self) -> None:
-            return None
-
-        def wait(self, timeout: float | None = None) -> None:
-            del timeout
-
-    source = _child(Process())
-    replacement = _child(Process())
-    backend = rpc.PiRpcSessionBackend(
-        source,
-        BackendSettings(idle_timeout=None, get_sandbox_context=unavailable_sandbox_context, env={}),
-    )
-    source_states = iter([{"data": {"sessionId": "parent"}}, {}])
-
-    def send(
-        self: rpc.PiRpcSessionBackend, operation: str, payload: dict[str, object], **kwargs: object
-    ) -> tuple[dict[str, object], list[str]]:
-        del payload, kwargs
-        if self is not backend:
-            return {"data": {"sessionId": "parent"}}, []
-        if operation == "get_state":
-            return next(source_states), []
-        return {"data": {"cancelled": False}}, []
-
-    def spawn(agent: AgentPi, command: list[str], operation: str, *_args: object) -> rpc._RpcChild:
-        del agent, command, operation
-        return replacement
-
-    monkeypatch.setattr(rpc.PiRpcSessionBackend, "_send", send)
-    monkeypatch.setattr(rpc, "_spawn", spawn)
     with pytest.raises(SessionHostError):
         backend.fork()
-    assert backend._child is replacement
+
+    source, replacement = stub.pids(2)
+    assert_exited(source)
+    assert_alive(replacement)
+    assert backend.ask(SessionAskRequest("parent")).content == "answer"
     backend.close()
+    assert_exited(replacement)
 
 
-def test_fork_replacement_readiness_failure_leaves_source_unchanged(
-    monkeypatch: pytest.MonkeyPatch, killed_groups: list[int]
+def _misreport_resumed_sessions(stub: RpcStub) -> None:
+    """Make every Pi process started from now on report a session it was not asked to resume."""
+    stub.script({"get_state": [{**_STATE_ACK, "data": {"sessionId": "wrong"}}]})
+
+
+@pytest.mark.parametrize("operation", ["fork", "portable"])
+def test_a_process_that_did_not_resume_the_parent_is_closed_and_the_parent_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
-    class Process:
-        stdin = cast(io.BufferedWriter, io.BytesIO())
+    stub = RpcStub(tmp_path, monkeypatch)
+    backend = open_backend()
+    parent = stub.pids()[0]
+    _misreport_resumed_sessions(stub)
 
-        def poll(self) -> None:
-            return None
-
-        def wait(self, timeout: float | None = None) -> None:
-            del timeout
-
-    source = _child(Process())
-    replacement = _child(Process())
-    backend = rpc.PiRpcSessionBackend(
-        source,
-        BackendSettings(idle_timeout=None, get_sandbox_context=unavailable_sandbox_context, env={}),
-    )
-
-    def send(
-        self: rpc.PiRpcSessionBackend, operation: str, payload: dict[str, object], **kwargs: object
-    ) -> tuple[dict[str, object], list[str]]:
-        del operation, payload, kwargs
-        session_id = "parent" if self is backend else "wrong"
-        return {"data": {"sessionId": session_id}}, []
-
-    def spawn(agent: AgentPi, command: list[str], operation: str, *_args: object) -> rpc._RpcChild:
-        del agent, command, operation
-        return replacement
-
-    monkeypatch.setattr(rpc.PiRpcSessionBackend, "_send", send)
-    monkeypatch.setattr(rpc, "_spawn", spawn)
     with pytest.raises(SessionHostError):
-        backend.fork()
-    assert backend._child is source
-    assert set(killed_groups) == {replacement.process.pid}
-    backend.close()
+        backend.fork() if operation == "fork" else backend.portable()
 
-
-class _FakeProcess:
-    stdin = cast(io.BufferedWriter, io.BytesIO())
-
-    def poll(self) -> None:
-        return None
-
-    def wait(self, timeout: float | None = None) -> None:
-        del timeout
-
-
-def test_portable_rejects_a_temporary_process_that_did_not_resume_the_parent(
-    monkeypatch: pytest.MonkeyPatch, killed_groups: list[int]
-) -> None:
-    source = _child(_FakeProcess())
-    temporary = _child(_FakeProcess())
-    backend = rpc.PiRpcSessionBackend(
-        source,
-        BackendSettings(idle_timeout=None, get_sandbox_context=unavailable_sandbox_context, env={}),
-    )
-    commands: list[str] = []
-
-    def send(
-        self: rpc.PiRpcSessionBackend, operation: str, payload: dict[str, object], **kwargs: object
-    ) -> tuple[dict[str, object], list[str]]:
-        del payload, kwargs
-        commands.append(operation)
-        return {"data": {"sessionId": "parent" if self is backend else "wrong"}}, []
-
-    def spawn(agent: AgentPi, command: list[str], operation: str, *_args: object) -> rpc._RpcChild:
-        del agent, command, operation
-        return temporary
-
-    monkeypatch.setattr(rpc.PiRpcSessionBackend, "_send", send)
-    monkeypatch.setattr(rpc, "_spawn", spawn)
-    with pytest.raises(SessionHostError):
-        backend.portable()
-    assert commands == ["get_state", "get_state"]
-    assert backend._child is source
-    assert set(killed_groups) == {temporary.process.pid}
+    assert_exited(stub.pids(2)[1])
+    assert_alive(parent)
+    assert backend.ask(SessionAskRequest("parent")).content == "answer"
     backend.close()
 
 
 def test_materialize_rejects_a_process_that_did_not_resume_the_snapshot(
-    monkeypatch: pytest.MonkeyPatch, killed_groups: list[int]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    resumed = _child(_FakeProcess())
-
-    def send(
-        self: rpc.PiRpcSessionBackend, operation: str, payload: dict[str, object], **kwargs: object
-    ) -> tuple[dict[str, object], list[str]]:
-        del self, operation, payload, kwargs
-        return {"data": {"sessionId": "wrong"}}, []
-
-    def spawn(agent: AgentPi, command: list[str], operation: str, *_args: object) -> rpc._RpcChild:
-        del agent, command, operation
-        return resumed
-
-    monkeypatch.setattr(rpc.PiRpcSessionBackend, "_send", send)
-    monkeypatch.setattr(rpc, "_spawn", spawn)
-    settings = BackendSettings(
-        idle_timeout=None, get_sandbox_context=unavailable_sandbox_context, env={}
-    )
+    stub = RpcStub(tmp_path, monkeypatch)
+    backend = open_backend()
+    snapshot = backend.portable()
+    _misreport_resumed_sessions(stub)
 
     with pytest.raises(SessionHostError):
-        rpc._PortablePiRpc(_PI, settings, "snapshot").materialize()
-    assert set(killed_groups) == {resumed.process.pid}
+        snapshot.materialize()
 
-
-def test_fork_rejects_a_child_with_the_parent_session_id(
-    monkeypatch: pytest.MonkeyPatch, killed_groups: list[int]
-) -> None:
-    class Process:
-        stdin = cast(io.BufferedWriter, io.BytesIO())
-
-        def poll(self) -> None:
-            return None
-
-        def wait(self, timeout: float | None = None) -> None:
-            del timeout
-
-    source = _child(Process())
-    replacement = _child(Process())
-    backend = rpc.PiRpcSessionBackend(
-        source,
-        BackendSettings(idle_timeout=None, get_sandbox_context=unavailable_sandbox_context, env={}),
-    )
-    calls: list[tuple[object, str]] = []
-
-    def send(
-        self: rpc.PiRpcSessionBackend, operation: str, payload: dict[str, object], **kwargs: object
-    ) -> tuple[dict[str, object], list[str]]:
-        del payload, kwargs
-        calls.append((self, operation))
-        if self is backend and operation == "clone":
-            return {"data": {"cancelled": False}}, []
-        return {"data": {"sessionId": "parent"}}, []
-
-    def spawn(agent: AgentPi, command: list[str], operation: str, *_args: object) -> rpc._RpcChild:
-        del agent, command, operation
-        return replacement
-
-    monkeypatch.setattr(rpc.PiRpcSessionBackend, "_send", send)
-    monkeypatch.setattr(rpc, "_spawn", spawn)
-    with pytest.raises(SessionHostError):
-        backend.fork()
-    assert [operation for _, operation in calls] == ["get_state", "get_state", "clone", "get_state"]
-    assert calls[1][0] is not backend
-    assert backend._child is replacement
-    assert set(killed_groups) == {source.process.pid}
+    assert_exited(stub.pids(3)[2])
     backend.close()
 
 
 def test_fork_spawn_failure_does_not_move_the_live_parent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    RpcStub(tmp_path, monkeypatch)
-    backend = open_backend()
-    original = backend._child
-    assert original is not None
+    stub = RpcStub(tmp_path, monkeypatch)
+    backend = open_backend(env=stub.only_on_path())
+    parent = stub.pids()[0]
+    stub.disable()
 
-    def fail_spawn(
-        agent: AgentPi, command: list[str], operation: str, *_args: object
-    ) -> rpc._RpcChild:
-        del agent, command
-        raise SessionHostError("no", operation)
-
-    monkeypatch.setattr(rpc, "_spawn", fail_spawn)
     with pytest.raises(SessionHostError):
         backend.fork()
-    assert backend._child is original
+
+    assert len(stub.records("starts.jsonl")) == 1
+    assert_alive(parent)
+    assert backend.ask(SessionAskRequest("parent")).content == "answer"
     backend.close()
 
 
@@ -1410,42 +924,74 @@ def test_malformed_payload_reports_the_protocol_violation_not_the_child_exit(
     backend.close()
 
 
-def _stats_with(cost: object, percent: object) -> dict[str, object]:
-    return {
-        "data": {
-            "tokens": {"input": 1, "output": 2},
-            "cost": cost,
-            "contextUsage": {"percent": percent},
-        }
-    }
+def _stats_response(data: str | None) -> dict[str, object]:
+    """A raw stats response carrying the JSON text *data* (``None``: no data)."""
+    payload = "" if data is None else f',"data":{data}'
+    response = '"id":"$id","type":"response","command":"get_session_stats","success":true'
+    return {"raw": f"{{{response}{payload}}}"}
 
 
-@pytest.mark.parametrize("value", [True, "NaN", "invalid", "1e1000000", Decimal("1e-1000030")])
-@pytest.mark.parametrize("field", ["cost", "percent"])
-def test_stats_reject_malformed_or_out_of_range_numbers(field: str, value: object) -> None:
-    """A stats number that is not a finite decimal within the AgL range is malformed."""
-    response = _stats_with(value, 1) if field == "cost" else _stats_with(1, value)
-    with pytest.raises(rpc._RpcProtocolError):
-        rpc._stats_from_response(response)
+def _stats_data(
+    *, tokens: str = '{"input":1,"output":2}', cost: str = "1", context: str = ""
+) -> str:
+    usage = f',"contextUsage":{context}' if context else ""
+    return f'{{"tokens":{tokens},"cost":{cost}{usage}}}'
 
 
-def test_stats_accept_textual_and_decimal_numbers() -> None:
-    stats = rpc._stats_from_response(_stats_with("1.5", Decimal("2.5")))
-    assert (stats.cost, stats.context_percent) == (Decimal("1.5"), Decimal("2.5"))
-
-
-def test_malformed_payload_is_reported_when_no_child_remains() -> None:
-    """A closed session still reports why the payload was rejected."""
-    backend = rpc.PiRpcSessionBackend(
-        _child(object()),
-        BackendSettings(idle_timeout=None, get_sandbox_context=unavailable_sandbox_context, env={}),
-    )
-    backend._child = None
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        "{}",
+        _stats_data(tokens="{}"),
+        _stats_data(tokens='{"input":-1,"output":0}'),
+        _stats_data(cost="-1"),
+        _stats_data(context="[]"),
+        *(_stats_data(cost=value) for value in ("true", '"NaN"', '"invalid"', '"1e1000000"')),
+        *(
+            _stats_data(context=f'{{"percent":{value}}}')
+            for value in ("true", '"NaN"', '"invalid"', '"1e1000000"', "1e-1000030", "-1", "101")
+        ),
+    ],
+)
+def test_malformed_or_out_of_range_stats_are_a_session_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: str | None
+) -> None:
+    """A stats number must be a finite decimal within the AgL range."""
+    RpcStub(tmp_path, monkeypatch, {"get_session_stats": [_stats_response(data)]})
+    backend = open_backend()
 
     with pytest.raises(SessionHostError) as raised:
-        backend._parse_operation_response({}, "get_session_stats", rpc._required_session_id)
+        backend.stats()
 
-    assert isinstance(raised.value.__cause__, rpc._RpcProtocolError)
+    assert raised.value.operation == "stats"
+    backend.close()
+
+
+@pytest.mark.parametrize(
+    ("data", "cost", "percent"),
+    [
+        (_stats_data(cost='"1.5"', context='{"percent":"2.5"}'), Decimal("1.5"), Decimal("2.5")),
+        (_stats_data(cost="0.25", context='{"percent":100}'), Decimal("0.25"), Decimal("100")),
+        (_stats_data(), Decimal("1"), Decimal("0")),
+        (_stats_data(context="{}"), Decimal("1"), Decimal("0")),
+    ],
+)
+def test_stats_accept_textual_decimal_and_absent_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: str, cost: Decimal, percent: Decimal
+) -> None:
+    RpcStub(tmp_path, monkeypatch, {"get_session_stats": [_stats_response(data)]})
+    backend = open_backend()
+
+    stats = backend.stats()
+
+    assert (stats.input_tokens, stats.output_tokens, stats.cost, stats.context_percent) == (
+        1,
+        2,
+        cost,
+        percent,
+    )
+    backend.close()
 
 
 @pytest.fixture

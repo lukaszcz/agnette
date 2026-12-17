@@ -47,7 +47,7 @@ def test_a_located_diagnostic_keeps_its_location() -> None:
 
     location = format_diagnostic_location(diagnostic)
 
-    assert location
+    assert location.endswith(":3:2")
     assert format_diagnostic(diagnostic).startswith(location)
 
 

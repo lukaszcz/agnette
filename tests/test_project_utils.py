@@ -1,154 +1,42 @@
-"""Tests for shared project path resolution helpers."""
+"""Tests for project discovery from a working directory and workspace environments."""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Never
 
 import pytest
 
-import agnette.agm.project.layout as project_helpers
-import agnette.vcs.git as git_helpers
 from agnette.agm.project.dependency_env import current_config_branch
-from agnette.agm.project.layout import (
-    branch_session_name,
-    branch_worktree_path,
-    current_workspace,
-    discover_current_project_dir,
-    is_main_workspace_branch,
-)
+from agnette.agm.project.layout import current_workspace, discover_current_project_dir
 from agnette.agm.project.workspace_env import load_current_workspace_env, load_workspace_env
+from tests._git_helpers import add_linked_worktree, init_repo
 
 
-def test_current_project_dir_from_project_root(tmp_path: Path, env: dict[str, str]) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-    (project / "worktrees").mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=project / "repo", env=env, check=True)
-
-    assert discover_current_project_dir(project) == project
-
-
-def test_current_project_dir_from_repo_dir(tmp_path: Path, env: dict[str, str]) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    repo_dir = project / "repo"
-    repo_dir.mkdir()
-    (project / "worktrees").mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, env=env, check=True)
-
-    assert discover_current_project_dir(repo_dir) == project
-
-
-def test_current_project_dir_from_repo_subdir(tmp_path: Path, env: dict[str, str]) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    repo_subdir = project / "repo" / "src"
-    repo_subdir.mkdir(parents=True)
-    (project / "worktrees").mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=project / "repo", env=env, check=True)
-
-    assert discover_current_project_dir(repo_subdir) == project
-
-
-def test_current_project_dir_from_worktree_dir(tmp_path: Path, env: dict[str, str]) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-    branch_dir = project / "worktrees" / "feat" / "branch"
-    branch_dir.mkdir(parents=True)
-    subprocess.run(["git", "init", "-b", "main"], cwd=project / "repo", env=env, check=True)
-
-    assert discover_current_project_dir(branch_dir) == project
-
-
-def test_current_project_dir_from_embedded_project_subdir(
-    tmp_path: Path, env: dict[str, str]
+@pytest.mark.parametrize("relative_cwd", ["", "repo", "repo/src", "worktrees/feat/branch"])
+def test_current_project_dir_from_any_split_project_location(
+    tmp_path: Path, env: dict[str, str], relative_cwd: str
 ) -> None:
     project = tmp_path / "proj"
-    project.mkdir()
-    agm_dir = project / ".agm"
-    agm_dir.mkdir()
-    subdir = project / "src"
-    subdir.mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=project, env=env, check=True)
+    init_repo(project / "repo", env)
+    cwd = project / relative_cwd
+    cwd.mkdir(parents=True, exist_ok=True)
 
-    assert discover_current_project_dir(subdir) == agm_dir
+    assert discover_current_project_dir(cwd) == project
 
 
-def test_main_workspace_branch_helpers_for_repo_name(tmp_path: Path) -> None:
+def _branch_workspace_of_other_project(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path]:
+    """Return a project and a ``feat`` workspace of another project."""
     project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-    (project / "worktrees").mkdir()
-
-    assert is_main_workspace_branch("repo", repo_branch="main") is True
-    assert branch_worktree_path(project, "repo", repo_branch="main") == project / "repo"
-    assert branch_session_name(project, "repo") == "proj"
-
-
-def test_main_workspace_branch_helpers_for_repo_current_branch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-    (project / "worktrees").mkdir()
-
-    def fake_current_branch(_repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
-        del env
-        return "main"
-
-    monkeypatch.setattr(project_helpers.git_helpers, "current_branch", fake_current_branch)
-
-    assert is_main_workspace_branch("main", repo_branch="main") is True
-    assert branch_worktree_path(project, "main", repo_branch="main") == project / "repo"
-    assert branch_session_name(project, "main") == "proj"
-
-
-def test_branch_helpers_for_worktree_branch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-    (project / "worktrees").mkdir()
-
-    def fake_current_branch(_repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
-        del env
-        return "main"
-
-    monkeypatch.setattr(project_helpers.git_helpers, "current_branch", fake_current_branch)
-
-    assert is_main_workspace_branch("feat/x", repo_branch="main") is False
-    assert (
-        branch_worktree_path(
-            project,
-            "feat/x",
-            repo_branch="main",
-        )
-        == project / "worktrees" / "feat/x"
-    )
-    assert branch_session_name(project, "feat/x") == "proj/feat/x"
-
-
-def test_branch_session_name_for_repo_name_does_not_need_repo_branch_lookup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-    (project / "worktrees").mkdir()
-
-    def fail_current_branch(_repo_dir: Path, *, env: dict[str, str] | None = None) -> Never:
-        del env
-        raise AssertionError("current_branch should not be called for repo alias")
-
-    monkeypatch.setattr(project_helpers.git_helpers, "current_branch", fail_current_branch)
-
-    assert branch_session_name(project, "repo") == "proj"
+    init_repo(project / "repo", env)
+    other = tmp_path / "other"
+    other_repo = init_repo(other / "repo", env)
+    workspace = add_linked_worktree(other_repo, other / "worktrees" / "feat", env, branch="feat")
+    monkeypatch.delenv("REPO_DIR", raising=False)
+    monkeypatch.delenv("PROJ_DIR", raising=False)
+    return project, workspace
 
 
 def test_load_workspace_env_exposes_repo_dir_to_sourced_scripts(
@@ -216,25 +104,12 @@ def test_workspace_dotenv_interpolation_uses_current_paths_and_shell_layers(
 
 
 def test_current_config_branch_ignores_cwd_from_other_project(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = tmp_path / "proj"
-    other_project = tmp_path / "other"
-    current = other_project / "repo"
-    current.mkdir(parents=True)
+    project, other_workspace = _branch_workspace_of_other_project(tmp_path, env, monkeypatch)
 
-    monkeypatch.setattr(
-        project_helpers,
-        "discover_current_project_dir",
-        lambda _cwd, env=None: other_project,
-    )
-
-    def fail_checkout_root(_cwd: Path | None = None) -> Never:
-        raise AssertionError("checkout_root should not be called for another project")
-
-    monkeypatch.setattr(git_helpers, "checkout_root", fail_checkout_root)
-
-    assert current_config_branch(project, cwd=current) is None
+    assert current_config_branch(other_workspace.parent.parent, cwd=other_workspace) == "feat"
+    assert current_config_branch(project, cwd=other_workspace) is None
 
 
 def test_load_workspace_env_applies_dotenv_precedence_before_env_sh(
@@ -309,133 +184,11 @@ def test_load_current_workspace_env_uses_current_project_workspace(
 
 
 def test_current_workspace_returns_none_for_cwd_outside_project(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = tmp_path / "proj"
-    other_project = tmp_path / "other"
-    current = other_project / "repo"
-    current.mkdir(parents=True)
+    project, other_workspace = _branch_workspace_of_other_project(tmp_path, env, monkeypatch)
 
-    monkeypatch.setattr(
-        project_helpers,
-        "discover_current_project_dir",
-        lambda _cwd, env=None: other_project,
-    )
-
-    def fail_checkout_root(_cwd: Path | None = None) -> Never:
-        raise AssertionError("checkout_root should not be called for another project")
-
-    monkeypatch.setattr(git_helpers, "checkout_root", fail_checkout_root)
-
-    assert current_workspace(project, cwd=current) is None
-
-
-def test_current_workspace_returns_main_for_workspace_project_root(
-    tmp_path: Path, env: dict[str, str]
-) -> None:
-    project = tmp_path / "proj"
-    repo_dir = project / "repo"
-    repo_dir.mkdir(parents=True)
-    (project / "worktrees").mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, env=env, check=True)
-
-    result = current_workspace(project, cwd=project, env=env)
-
-    assert result is not None
-    assert result.branch is None
-    assert result.workspace_dir == repo_dir
-
-
-def test_current_workspace_returns_main_for_repo_dir(tmp_path: Path, env: dict[str, str]) -> None:
-    project = tmp_path / "proj"
-    repo_dir = project / "repo"
-    repo_dir.mkdir(parents=True)
-    (project / "worktrees").mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, env=env, check=True)
-
-    result = current_workspace(project, cwd=repo_dir, env=env)
-
-    assert result is not None
-    assert result.branch is None
-    assert result.workspace_dir == repo_dir
-
-
-def test_current_workspace_returns_branch_for_worktree(tmp_path: Path, env: dict[str, str]) -> None:
-    project = tmp_path / "proj"
-    repo_dir = project / "repo"
-    repo_dir.mkdir(parents=True)
-    (project / "worktrees").mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, env=env, check=True)
-    # Need an initial commit before creating worktrees
-    subprocess.run(
-        ["git", "-C", str(repo_dir), "commit", "--allow-empty", "-m", "init"],
-        env=env,
-        check=True,
-    )
-    # Create a worktree
-    worktree_dir = project / "worktrees" / "feat"
-    subprocess.run(
-        ["git", "-C", str(repo_dir), "worktree", "add", "-b", "feat", str(worktree_dir)],
-        env=env,
-        check=True,
-    )
-
-    result = current_workspace(project, cwd=worktree_dir, env=env)
-
-    assert result is not None
-    assert result.branch == "feat"
-    assert result.workspace_dir == worktree_dir
-
-
-def test_current_workspace_uses_repo_dir_env_var_for_main_workspace(
-    tmp_path: Path, env: dict[str, str]
-) -> None:
-    project = tmp_path / "proj"
-    repo_dir = project / "repo"
-    repo_dir.mkdir(parents=True)
-    (project / "worktrees").mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, env=env, check=True)
-    # CWD is somewhere else entirely, but REPO_DIR points to the main repo
-    other_dir = tmp_path / "somewhere"
-    other_dir.mkdir()
-    env_with_repo = {**env, "REPO_DIR": str(repo_dir)}
-
-    result = current_workspace(project, cwd=other_dir, env=env_with_repo)
-
-    assert result is not None
-    assert result.branch is None
-    assert result.workspace_dir == repo_dir
-
-
-def test_current_workspace_uses_repo_dir_env_var_for_worktree(
-    tmp_path: Path, env: dict[str, str]
-) -> None:
-    project = tmp_path / "proj"
-    repo_dir = project / "repo"
-    repo_dir.mkdir(parents=True)
-    (project / "worktrees").mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, env=env, check=True)
-    subprocess.run(
-        ["git", "-C", str(repo_dir), "commit", "--allow-empty", "-m", "init"],
-        env=env,
-        check=True,
-    )
-    worktree_dir = project / "worktrees" / "feat"
-    subprocess.run(
-        ["git", "-C", str(repo_dir), "worktree", "add", "-b", "feat", str(worktree_dir)],
-        env=env,
-        check=True,
-    )
-    # CWD is somewhere else, but REPO_DIR points to the worktree
-    other_dir = tmp_path / "somewhere"
-    other_dir.mkdir()
-    env_with_repo = {**env, "REPO_DIR": str(worktree_dir)}
-
-    result = current_workspace(project, cwd=other_dir, env=env_with_repo)
-
-    assert result is not None
-    assert result.branch == "feat"
-    assert result.workspace_dir == worktree_dir
+    assert current_workspace(project, cwd=other_workspace) is None
 
 
 def test_current_workspace_ignores_repo_dir_outside_project(
@@ -491,21 +244,3 @@ def test_current_workspace_ignores_non_git_repo_dir(tmp_path: Path, env: dict[st
     assert result is not None
     assert result.branch is None
     assert result.workspace_dir == repo_dir
-
-
-def test_current_workspace_subdir_under_repo_dir_is_main_workspace(
-    tmp_path: Path, env: dict[str, str]
-) -> None:
-    project = tmp_path / "proj"
-    repo_dir = project / "repo"
-    repo_dir.mkdir(parents=True)
-    (project / "worktrees").mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, env=env, check=True)
-    # A subdirectory of repo_dir — still main workspace
-    sub_dir = repo_dir / "src"
-    sub_dir.mkdir()
-
-    result = current_workspace(project, cwd=sub_dir, env=env)
-
-    assert result is not None
-    assert result.branch is None

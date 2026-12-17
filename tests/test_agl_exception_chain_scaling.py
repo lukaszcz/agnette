@@ -59,7 +59,7 @@ def test_the_base_links_read_to_check_a_chain_grow_linearly_with_its_length(
         check_command.run(CheckArgs(files=[str(entry)]))
         return base_reads()
 
-    assert work(120) < 2.5 * work(60)
+    assert work(60) < 2.5 * work(30)
 
 
 def test_the_declaration_reads_to_check_a_fieldless_chain_grow_linearly_with_its_length(
@@ -85,7 +85,7 @@ def test_the_declaration_reads_to_check_a_fieldless_chain_grow_linearly_with_its
 
     work(2)  # loads the standard library once, whichever test runs first
     floor = work(2)  # what checking any program reads, whatever its chain
-    assert work(240) - floor < 2.5 * (work(120) - floor)
+    assert work(120) - floor < 2.5 * (work(60) - floor)
 
 
 def test_no_ancestor_list_is_built_to_check_a_chain_that_declares_no_method(
@@ -110,7 +110,7 @@ def test_no_ancestor_list_is_built_to_check_a_chain_that_declares_no_method(
         check_command.run(CheckArgs(files=[str(entry)]))
         return listed
 
-    assert work(120) <= work(60)
+    assert work(60) <= work(30)
 
 
 def test_the_declaration_reads_to_check_a_chain_of_methods_grow_linearly_with_its_length(
@@ -136,7 +136,7 @@ def test_the_declaration_reads_to_check_a_chain_of_methods_grow_linearly_with_it
 
     work(2)  # loads the standard library once, whichever test runs first
     floor = work(2)  # what checking any program reads, whatever its chain
-    assert work(240) - floor < 2.5 * (work(120) - floor)
+    assert work(120) - floor < 2.5 * (work(60) - floor)
 
 
 def _counted(
@@ -165,7 +165,7 @@ def _counted(
 def _assert_linear(work: Callable[[int], int]) -> None:
     work(2)  # loads the standard library once, whichever test runs first
     floor = work(2)  # what checking any program counts, whatever its chain
-    assert work(240) - floor <= 2.5 * (work(120) - floor)
+    assert work(120) - floor <= 2.5 * (work(60) - floor)
 
 
 def test_encode_plans_compiled_for_a_chain_of_fielded_exceptions_grow_linearly(

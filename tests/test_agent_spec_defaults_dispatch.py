@@ -9,16 +9,11 @@ from click.testing import CliRunner, Result
 from typer.main import get_command
 
 import agnette.agm.cli as cli
-from agnette.agl.repl import ReplSession
-from agnette.agm.cli_support.args import ReplArgs
-from agnette.agm.commands import exec_program as exec_engine
-from agnette.agm.commands import repl as repl_command
-from agnette.config.context import ConfigContext
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._agl_helpers import write_file_program
 from tests._package_helpers import install_directory
+from tests._rpc_helpers import RpcStub
 from tests.conftest import FakeAgentTransport
-from tests.test_agent_rpc import RpcStub
 
 _AGM_COMMAND = get_command(cli.app)
 
@@ -41,8 +36,10 @@ def _write_config(root: Path, body: str) -> None:
     (root / ".agm" / "config.toml").write_text(body)
 
 
-def _invoke(argv: list[str]) -> Result:
-    return CliRunner().invoke(_AGM_COMMAND, argv, prog_name="agm", catch_exceptions=False)
+def _invoke(argv: list[str], *, input: str | None = None) -> Result:
+    return CliRunner().invoke(
+        _AGM_COMMAND, argv, input=input, prog_name="agm", catch_exceptions=False
+    )
 
 
 def _exec(
@@ -57,16 +54,11 @@ def _exec(
     home = tmp_path / "home"
     if home_config is not None:
         _write_config(home, home_config)
-    proj_dir = None
     if project_config is not None:
         proj_dir = tmp_path / "proj"
         (proj_dir / "config").mkdir(parents=True)
         (proj_dir / "config" / "config.toml").write_text(project_config)
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=proj_dir, cwd=tmp_path),
-    )
+        monkeypatch.setenv("PROJ_DIR", str(proj_dir))
     program = tmp_path / "program.agl"
     write_file_program(program, source)
     return _invoke(["exec", "--no-trace", *flags, str(program)])
@@ -447,44 +439,31 @@ def test_a_registered_command_applies_the_configured_effort(
     assert _flag_values(argv, "--effort") == ["high"]
 
 
-def _run_repl(monkeypatch: pytest.MonkeyPatch) -> list[ReplSession]:
-    import agnette.agl.repl.plain_console as plain_console_mod
-
-    sessions: list[ReplSession] = []
-
-    def capture_session(session: ReplSession, **_kwargs: object) -> None:
-        sessions.append(session)
-
-    monkeypatch.setattr(plain_console_mod, "run_plain_console", capture_session)
-    repl_command.run(ReplArgs(quiet=False, plain=True, tokens=["--no-trace"]))
-    return sessions
+def _run_repl(*entries: str) -> Result:
+    """Feed *entries*, one per line, to a plain ``agm repl`` and end its input."""
+    return _invoke(["repl", "--plain", "--no-trace"], input="".join(f"{e}\n" for e in entries))
 
 
 def test_repl_applies_the_configured_effort(
-    home: Path, monkeypatch: pytest.MonkeyPatch, fake_agent_transport: FakeAgentTransport
+    home: Path, fake_agent_transport: FakeAgentTransport
 ) -> None:
     _write_config(home, _OPUS_HIGH)
     fake_agent_transport.queue(fake_agent_transport.success("done"))
 
-    [session] = _run_repl(monkeypatch)
-    result = session.eval_entry(
-        'AgentClaude("opus", "").ask("hi", sandbox = AgentSandbox::Disabled)'
-    )
+    result = _run_repl('AgentClaude("opus", "").ask("hi", sandbox = AgentSandbox::Disabled)')
 
-    assert result.ok, result.diagnostics
+    assert result.exit_code == 0, result.output
     [(_prompt, argv)] = fake_agent_transport.calls
     assert _flag_values(argv, "--effort") == ["high"]
 
 
-def test_repl_rejects_a_malformed_agent_section_at_startup(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_repl_rejects_a_malformed_agent_section_at_startup(home: Path) -> None:
     _write_config(home, '[agent.claude]\nefort = "high"\n')
 
-    with pytest.raises(SystemExit) as exc_info:
-        _run_repl(monkeypatch)
+    result = _run_repl('print "not-run"')
 
-    assert exc_info.value.code == 1
+    assert result.exit_code == 1
+    assert "not-run" not in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -756,7 +735,7 @@ def test_a_registered_command_applies_the_configured_sandbox_below_its_manifest(
 
 
 def test_repl_applies_the_configured_sandbox_until_a_source_write(
-    home: Path, monkeypatch: pytest.MonkeyPatch, fake_agent_transport: FakeAgentTransport
+    home: Path, fake_agent_transport: FakeAgentTransport
 ) -> None:
     _write_config(home, _NATIVE_CLAUDE)
     fake_agent_transport.queue(
@@ -765,19 +744,16 @@ def test_repl_applies_the_configured_sandbox_until_a_source_write(
         fake_agent_transport.success("three"),
     )
 
-    [session] = _run_repl(monkeypatch)
-    entries = [
+    result = _run_repl(
         "import std/config",
         'AgentClaude("opus", "").ask("hi")',
         "std/config::sandbox := Disabled",
         'AgentClaude("opus", "").ask("hi")',
-    ]
-    for entry in entries:
-        result = session.eval_entry(entry)
-        assert result.ok, result.diagnostics
-    session.reset()
-    result = session.eval_entry('AgentClaude("opus", "").ask("hi")')
-    assert result.ok, result.diagnostics
+        ":reset",
+        'AgentClaude("opus", "").ask("hi")',
+    )
+
+    assert result.exit_code == 0, result.output
 
     assert [_is_native(argv) for _prompt, argv in fake_agent_transport.calls] == [
         True,
@@ -786,12 +762,10 @@ def test_repl_applies_the_configured_sandbox_until_a_source_write(
     ]
 
 
-def test_repl_rejects_an_invalid_configured_sandbox_at_startup(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_repl_rejects_an_invalid_configured_sandbox_at_startup(home: Path) -> None:
     _write_config(home, '[agent.claude]\nsandbox = "Bogus"\n')
 
-    with pytest.raises(SystemExit) as exc_info:
-        _run_repl(monkeypatch)
+    result = _run_repl('print "not-run"')
 
-    assert exc_info.value.code == 1
+    assert result.exit_code == 1
+    assert "not-run" not in result.stdout

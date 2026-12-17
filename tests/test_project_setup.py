@@ -100,7 +100,8 @@ def test_setup_does_not_execute_an_unrunnable_or_dry_run_script(
     run_setup(cwd=repo, env=env)
 
     assert not (repo / "executed").exists()
-    assert capsys.readouterr().out
+    # Only a dry run announces the script it would run.
+    assert ("config/setup.sh" in capsys.readouterr().out) == (mode == "dry-run")
 
 
 def test_a_dry_run_setup_does_not_report_completion(
@@ -115,29 +116,6 @@ def test_a_dry_run_setup_does_not_report_completion(
     run_setup(cwd=repo, env=env)
 
     assert completion not in capsys.readouterr().out.splitlines()
-
-
-def test_setup_still_runs_when_the_display_path_cannot_be_made_relative(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    project, repo = _project(tmp_path, env)
-    script = project / "config" / "setup.sh"
-    _script(script, "touch executed\n")
-    original = Path.relative_to
-
-    def relative_to(path: Path, *other: str | Path, walk_up: bool = False) -> Path:
-        if path == script:
-            raise ValueError("unavailable relative path")
-        return original(path, *other, walk_up=walk_up)
-
-    monkeypatch.setattr(Path, "relative_to", relative_to)
-    run_setup(cwd=repo, env=env)
-
-    assert (repo / "executed").is_file()
-    assert str(script) in capsys.readouterr().out
 
 
 class TestLoadCurrentConfigEnvWithNoResult:
@@ -166,7 +144,7 @@ class TestLoadCurrentConfigEnvWithNoResult:
 
 
 class TestLoadConfigEnvProjDir:
-    """Tests for PROJ_DIR and REPO_DIR env vars set by load_config_env."""
+    """Tests for PROJ_DIR and REPO_DIR env vars set by load_workspace_env."""
 
     def test_embedded_layout_proj_dir_points_to_agm_dir(
         self, tmp_path: Path, env: dict[str, str]
@@ -180,7 +158,7 @@ class TestLoadConfigEnvProjDir:
         subprocess.run(["git", "init", "-b", "main"], cwd=project, env=env, check=True)
         workspace_dir = project
 
-        result_env = workspace_env.load_config_env(
+        result_env = workspace_env.load_workspace_env(
             project_dir=agm_dir,
             branch=None,
             workspace_dir=workspace_dir,
@@ -197,7 +175,7 @@ class TestLoadConfigEnvProjDir:
         repo_dir.mkdir(parents=True)
         (project / "config").mkdir()
 
-        env = workspace_env.load_config_env(
+        env = workspace_env.load_workspace_env(
             project_dir=project,
             branch=None,
             workspace_dir=repo_dir,
@@ -220,7 +198,7 @@ class TestLoadConfigEnvProjDir:
         worktree_dir.mkdir(parents=True)
         subprocess.run(["git", "init", "-b", "main"], cwd=project, env=env, check=True)
 
-        result_env = workspace_env.load_config_env(
+        result_env = workspace_env.load_workspace_env(
             project_dir=agm_dir,
             branch="feat",
             workspace_dir=worktree_dir,

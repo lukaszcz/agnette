@@ -54,6 +54,10 @@ _SCENARIOS = {
                 HiddenMemberError,
                 "tl::Geo::Inner",
             ),
+            "hidden-int-pat": rejected(
+                "case 1 of\n  | Geo::Inner(y) => y", HiddenMemberError, "Geo::Inner"
+            ),
+            "hidden-is": rejected("1 is Geo::Inner", HiddenMemberError, "Geo::Inner"),
         },
     ),
     "hidden-nested-record-under-method": Scenario(
@@ -70,6 +74,13 @@ _SCENARIOS = {
                 "fn(p: Geo::Inner) => 1", HiddenMemberError, "Geo::Inner"
             ),
             "hidden-under-method-reptype": rejected("Geo::Inner", HiddenMemberError, "Geo::Inner"),
+            "hidden-under-method-pat": rejected(
+                "case 1 of\n  | Geo::Inner(y) => y", HiddenMemberError, "Geo::Inner"
+            ),
+            "hidden-under-method-is": rejected("1 is Geo::Inner", HiddenMemberError, "Geo::Inner"),
+            "hidden-under-method-narrow": rejected(
+                "1 as? Geo::Inner", HiddenMemberError, "Geo::Inner"
+            ),
         },
     ),
     "hidden-nested-record-of-enum": Scenario(
@@ -81,6 +92,12 @@ _SCENARIOS = {
                 "Color::Extra(z = 1)", HiddenMemberError, "Color::Extra"
             ),
             **type_positions_rejected("enum-nested-extra", "Color::Extra", HiddenMemberError),
+            "enum-nested-extra-pat": rejected(
+                "case 1 of\n  | Color::Extra(z) => z", HiddenMemberError, "Color::Extra"
+            ),
+            "enum-nested-extra-is": rejected(
+                "1 is Color::Extra", HiddenMemberError, "Color::Extra"
+            ),
             "enum-nested-red-val": accepted("Color::Red", "record en::Color::Red"),
             "enum-nested-red-pat": rejected(
                 "case Color::Blue of\n  | Color::Red => 1\n  | _ => 2",
@@ -145,6 +162,16 @@ _SCENARIOS = {
             "other-enum-annot": rejected("fn(p: Color::Red) => 1", HiddenMemberError, "Color::Red"),
             "other-enum-pat": rejected(
                 "case 1 of\n  | Color::Red => 1\n  | _ => 2", HiddenMemberError, "Color::Red"
+            ),
+            "other-enum-is": rejected(
+                "let v: en::Color = en::Color::Blue\nv is Color::Red",
+                HiddenMemberError,
+                "Color::Red",
+            ),
+            "other-enum-narrow": rejected(
+                "let v: en::Color = en::Color::Blue\nv as? Color::Red",
+                HiddenMemberError,
+                "Color::Red",
             ),
         },
     ),

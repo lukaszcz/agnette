@@ -5,10 +5,8 @@ from __future__ import annotations
 import hashlib
 import os
 import pickle
-import subprocess
-import sys
-from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 import pytest
 
@@ -16,98 +14,77 @@ from agnette.agl.artifact_cache import clear_retained_artifacts
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver, RunResult
-from tests._agl_helpers import run_inline_code
+from tests._agl_helpers import agl_roots, run_inline_code
 
 
-def _isolated_cwd(root: Path) -> Path:
-    """An empty working directory, so a subprocess never resolves the launching project."""
-    cwd = root / "cwd"
-    cwd.mkdir(exist_ok=True)
-    return cwd
+class _Compile(Protocol):
+    def __call__(self, source: str, *, check_only: bool = ...) -> RunResult: ...
 
 
-def _run(root: Path, source: str) -> subprocess.CompletedProcess[str]:
-    cmd = [
-        sys.executable,
-        "-m",
-        "agnette.agm.cli",
-        "exec",
-        "--no-stdlib",
-        "-I",
-        str(root),
-        "-c",
-        source,
-    ]
-    return subprocess.run(
-        cmd,
-        env={**os.environ, "XDG_CACHE_HOME": str(root / "cache")},
-        cwd=_isolated_cwd(root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+@pytest.fixture
+def compile_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Compile:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    def run(source: str, *, check_only: bool = False) -> RunResult:
+        clear_parsed_module_cache()
+        clear_retained_artifacts()
+        return run_inline_code(
+            PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
+            source,
+            roots=agl_roots(tmp_path),
+            default_stdlib=False,
+            check_only=check_only,
+        )
+
+    return run
 
 
-def _check(root: Path, source: str) -> subprocess.CompletedProcess[str]:
-    program = root / "check.agl"
-    program.write_text(source, encoding="utf-8")
-    cmd = [
-        sys.executable,
-        "-m",
-        "agnette.agm.cli",
-        "check",
-        "--no-stdlib",
-        "-I",
-        str(root),
-        str(program),
-    ]
-    return subprocess.run(
-        cmd,
-        env={**os.environ, "XDG_CACHE_HOME": str(root / "cache")},
-        cwd=_isolated_cwd(root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def _mtimes(root: Path, kind: str) -> dict[Path, int]:
+    return {path: path.stat().st_mtime_ns for path in (root / "cache").rglob(f"*.{kind}")}
 
 
-def test_compiled_library_is_reused_by_different_programs(tmp_path: Path) -> None:
+def test_compiled_library_is_reused_by_different_programs(
+    tmp_path: Path, compile_again: _Compile, capsys: pytest.CaptureFixture[str]
+) -> None:
     (tmp_path / "helper.agl").write_text(
         "builtin def print[T](value: T) -> unit\ndef double(value: int) -> int = value * 2\n"
     )
-    first = _run(tmp_path, "import helper::*\nprint(double(21))")
-    assert first.returncode == 0, first.stderr
-    assert first.stdout == "42\n"
-    artifacts = {path: path.stat().st_mtime_ns for path in (tmp_path / "cache").rglob("*.ir")}
+    first = compile_again("import helper::*\nprint(double(21))")
+    assert first.ok, first.diagnostics
+    assert capsys.readouterr().out == "42\n"
+    artifacts = _mtimes(tmp_path, "ir")
     assert artifacts
-    second = _run(tmp_path, "import helper::*\nlet answer = double(3)\nprint(answer)")
-    assert second.returncode == 0, second.stderr
-    assert second.stdout == "6\n"
-    assert {path: path.stat().st_mtime_ns for path in artifacts} == artifacts
+    second = compile_again("import helper::*\nlet answer = double(3)\nprint(answer)")
+    assert second.ok, second.diagnostics
+    assert capsys.readouterr().out == "6\n"
+    assert _mtimes(tmp_path, "ir") == artifacts
 
 
-def test_dependency_interface_edits_recompile_importers(tmp_path: Path) -> None:
+def test_dependency_interface_edits_recompile_importers(
+    tmp_path: Path, compile_again: _Compile, capsys: pytest.CaptureFixture[str]
+) -> None:
     dependency = tmp_path / "dependency.agl"
     dependency.write_text("def value() = 21\n")
     (tmp_path / "helper.agl").write_text(
         "import dependency::*\nbuiltin def print[T](value: T) -> unit\ndef answer() = value()\n"
     )
     source = "import helper::*\nprint(answer())"
-    first = _run(tmp_path, source)
-    assert first.returncode == 0, first.stderr
-    assert first.stdout == "21\n"
+    assert compile_again(source).ok
+    assert capsys.readouterr().out == "21\n"
     dependency.write_text('def value() = "updated"\n')
-    second = _run(tmp_path, source)
-    assert second.returncode == 0, second.stderr
-    assert second.stdout == "updated\n"
+    second = compile_again(source)
+    assert second.ok, second.diagnostics
+    assert capsys.readouterr().out == "updated\n"
 
 
-def test_rehydrated_library_checks_across_fresh_processes(tmp_path: Path) -> None:
-    """A checked module restored in a fresh process remains statically valid.
+def test_a_rehydrated_library_checks_and_runs(
+    tmp_path: Path, compile_again: _Compile, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A checked module restored from disk remains statically valid.
 
     The library imports ``std/agent`` and calls its ``ask`` method. Its first
-    check populates the disk cache; the second check rehydrates it, proven
-    directly by the persisted ``checked`` entries' mtimes.
+    check populates the disk cache; the second rehydrates it, proven by the
+    persisted ``checked`` entries' unchanged mtimes.
     """
     (tmp_path / "library.agl").write_text(
         "import std/agent::*\n"
@@ -118,48 +95,25 @@ def test_rehydrated_library_checks_across_fresh_processes(tmp_path: Path) -> Non
         "import library::*\nbuiltin def print[T](value: T) -> unit\n"
         'program def main() -> unit = print(helper("do it"))'
     )
-    first_check = _check(tmp_path, checked_source)
-    assert first_check.returncode == 0, first_check.stderr
-    assert first_check.stdout == ""
-
-    checked_entries = {
-        path: path.stat().st_mtime_ns for path in (tmp_path / "cache").rglob("*.checked")
-    }
+    first_check = compile_again(checked_source, check_only=True)
+    assert first_check.ok, first_check.diagnostics
+    checked_entries = _mtimes(tmp_path, "checked")
     assert checked_entries
 
-    second_check = _check(tmp_path, checked_source)
-    assert second_check.returncode == 0, second_check.stderr
-    assert second_check.stdout == first_check.stdout
-    assert {
-        path: path.stat().st_mtime_ns for path in (tmp_path / "cache").rglob("*.checked")
-    } == checked_entries
+    second_check = compile_again(checked_source, check_only=True)
+    assert second_check.ok, second_check.diagnostics
+    assert _mtimes(tmp_path, "checked") == checked_entries
 
-    program = "import library::*\nbuiltin def print[T](value: T) -> unit\nprint(double(21))"
-    executed = _run(tmp_path, program)
-    assert executed.returncode == 0, executed.stderr
-    assert executed.stdout == "42\n"
-
-
-@pytest.fixture
-def compile_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], RunResult]:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-
-    def run(source: str) -> RunResult:
-        clear_parsed_module_cache()
-        clear_retained_artifacts()
-        return run_inline_code(
-            PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
-            source,
-            roots=RootSet(roots=frozenset({tmp_path})),
-            default_stdlib=False,
-        )
-
-    return run
+    executed = compile_again(
+        "import library::*\nbuiltin def print[T](value: T) -> unit\nprint(double(21))"
+    )
+    assert executed.ok, executed.diagnostics
+    assert capsys.readouterr().out == "42\n"
 
 
 def test_a_shared_cyclic_dependency_reattaches_to_fresh_resolved_modules_under_a_different_entry(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A checked artifact shared by a cyclic-import group reattaches to a fresh entry.
@@ -209,7 +163,7 @@ def test_a_shared_cyclic_dependency_reattaches_to_fresh_resolved_modules_under_a
 )
 def test_precompiled_type_interfaces_and_bodies_agree(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
     declarations: str,
     expression: str,
@@ -229,7 +183,7 @@ def test_precompiled_type_interfaces_and_bodies_agree(
 )
 def test_invalid_dependency_edits_are_rejected_and_repairable(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
     replacement: str,
 ) -> None:
@@ -257,7 +211,7 @@ def test_invalid_dependency_edits_are_rejected_and_repairable(
 @pytest.mark.parametrize("payload", [b"broken", pickle.dumps(None), pickle.dumps({})])
 def test_damaged_compiled_artifacts_rebuild_safely(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
     payload: bytes,
 ) -> None:
@@ -279,7 +233,7 @@ def test_damaged_compiled_artifacts_rebuild_safely(
 
 def test_cached_ir_revalidates_resources(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "library.agl").write_text(
@@ -300,7 +254,7 @@ def test_cached_ir_revalidates_resources(
 
 def test_precompiled_module_initializers_run_for_each_execution(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "library.agl").write_text(
@@ -316,7 +270,7 @@ def test_precompiled_module_initializers_run_for_each_execution(
 
 def test_precompiled_externs_use_current_companion_code(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "library.agl").write_text(
@@ -332,7 +286,7 @@ def test_precompiled_externs_use_current_companion_code(
 
 def _run_twice_precompiled(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
     source: str,
 ) -> str:
@@ -358,7 +312,7 @@ def _run_twice_precompiled(
 
 def test_precompiled_extern_target_contracts_round_trip(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A reloaded library still delivers its type-directed extern calls' ``TypeContract``s."""
@@ -397,7 +351,7 @@ def test_precompiled_extern_target_contracts_round_trip(
 
 def test_precompiled_extern_contracts_deliver_the_same_type_trees(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A reloaded library's extern receives the contracts a fresh compile delivers.
@@ -451,7 +405,7 @@ def test_precompiled_extern_contracts_deliver_the_same_type_trees(
 
 def test_cached_ir_tracks_resource_symlink_targets(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     (tmp_path / "library.agl").write_text(
@@ -495,7 +449,7 @@ def test_cache_eviction_does_not_invalidate_an_inflight_compilation(
 
 def test_missing_home_directory_does_not_prevent_compilation(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -513,7 +467,7 @@ def test_missing_home_directory_does_not_prevent_compilation(
 
 def test_compiled_artifacts_cannot_execute_cached_callables(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
     self_validation_disabled: None,
 ) -> None:
@@ -541,7 +495,7 @@ def test_compiled_artifacts_cannot_execute_cached_callables(
 
 def test_compiled_artifacts_with_invalid_source_references_are_rebuilt(
     tmp_path: Path,
-    compile_again: Callable[[str], RunResult],
+    compile_again: _Compile,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     import io

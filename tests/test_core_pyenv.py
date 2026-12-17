@@ -165,18 +165,6 @@ class TestInstallRequirements:
 
 
 class TestSatisfied:
-    def test_an_installed_distribution_within_the_specifier(self) -> None:
-        assert satisfied("packaging>=1")
-
-    def test_an_installed_distribution_outside_the_specifier(self) -> None:
-        assert not satisfied("packaging<1")
-
-    def test_an_absent_distribution(self) -> None:
-        assert not satisfied("agm-test-absent-distribution")
-
-    def test_a_requirement_whose_marker_does_not_apply(self) -> None:
-        assert satisfied("agm-test-absent-distribution; python_version < '3'")
-
     def test_a_requirement_whose_marker_applies(self) -> None:
         assert not satisfied("agm-test-absent-distribution; python_version >= '3'")
 

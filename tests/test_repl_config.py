@@ -1,31 +1,10 @@
-"""Tests for ReplConfig / load_repl_config / save_repl_setting."""
+"""Tests for load_repl_config / save_repl_setting."""
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-import pytest
-
-from agnette.config.general import ReplConfig, load_repl_config, save_repl_setting
-
-
-class TestReplConfig:
-    def test_frozen(self) -> None:
-        cfg = ReplConfig(theme="dark")
-        with pytest.raises(FrozenInstanceError):
-            setattr(cfg, "theme", "light")
-
-    def test_fields(self) -> None:
-        cfg = ReplConfig(theme="light", echo=False, echo_unit=True)
-        assert cfg.theme == "light"
-        assert cfg.echo is False
-        assert cfg.echo_unit is True
-
-    def test_default_echo_settings(self) -> None:
-        cfg = ReplConfig(theme="auto")
-        assert cfg.echo is True
-        assert cfg.echo_unit is False
+from agnette.config.general import load_repl_config, save_repl_setting
 
 
 class TestLoadReplConfig:

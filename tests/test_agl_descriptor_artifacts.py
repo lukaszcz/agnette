@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from pathlib import Path
+
+import pytest
+
+from agnette.agl.artifact_cache import clear_retained_artifacts
+from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
+from agnette.agl.pipeline import PipelineDriver, RunResult
+from tests._agl_helpers import agl_roots
 
 _SHAPES = "record Inner\n  y: int\nrecord Point\n  x: int\n  inner: Inner\n"
 _LIB = "extern def capture[T]{Decodable[T]}(question: text) -> T\n"
@@ -22,21 +26,20 @@ _MAIN = "import a\nimport b\nprogram def main() =\n  print(a::make-a().x + b::ma
 _MAIN_B_ONLY = _MAIN.replace("a::make-a().x", "a::make-a()")
 
 
-def _run(root: Path, cache: Path) -> str:
-    result = subprocess.run(
-        [sys.executable, "-m", "agnette.agm.cli", "exec", "main.agl"],
-        cwd=root,
-        env={**os.environ, "XDG_CACHE_HOME": str(cache)},
-        capture_output=True,
-        text=True,
-        check=False,
+def _run(root: Path) -> RunResult:
+    """Run ``main.agl`` as a fresh process would: with no in-memory compiler state."""
+    clear_parsed_module_cache()
+    clear_retained_artifacts()
+    main = root / "main.agl"
+    prepared = PipelineDriver.prepare_program(
+        main.read_text(), entry_path=main, roots=agl_roots(root)
     )
-    assert result.returncode == 0, result.stderr
-    return result.stdout
+    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    return driver.run_prepared(prepared, select_default_program=True)
 
 
 def test_a_module_cached_after_another_derived_its_descriptor_runs_from_the_cache_alone(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """``b`` reuses the descriptor ``a`` derived. Once ``a`` stops using it, ``b``'s cached
     artifact is the only provider, so it must carry the descriptor and the shapes of every
@@ -46,8 +49,11 @@ def test_a_module_cached_after_another_derived_its_descriptor_runs_from_the_cach
     for name, source in sources.items():
         (tmp_path / f"{name}.agl").write_text(source)
     (tmp_path / "lib.py").write_text(_COMPANION)
-    cache = tmp_path / "cache"
-    assert _run(tmp_path, cache) == "14\n"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    assert _run(tmp_path).ok
+    assert capsys.readouterr().out == "14\n"
     (tmp_path / "a.agl").write_text("def make-a() -> int = 5\n")
     (tmp_path / "main.agl").write_text(_MAIN_B_ONLY)
-    assert _run(tmp_path, cache) == "12\n"
+    second = _run(tmp_path)
+    assert second.ok, second.diagnostics
+    assert capsys.readouterr().out == "12\n"

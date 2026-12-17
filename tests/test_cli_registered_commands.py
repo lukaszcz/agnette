@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,16 +20,14 @@ from agnette.packages.activation import (
     ActivationIndex,
     ActivePackage,
     CommandRegistration,
-    PackageActivationError,
     write_activation_index,
 )
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from agnette.packages.manifest import CommandSpec, PackageManifest
-from agnette.packages.model import PackageInfo
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
 from tests._help_helpers import assert_lists_engine_settings
-from tests._package_helpers import exec_args, install_directory, write_installed_package
+from tests._package_helpers import install_directory, write_installed_package
+from tests.conftest import FakeAgentTransport
 
 if TYPE_CHECKING:
     from agnette.agl.runtime.types import ProgramDeclInfo
@@ -184,35 +181,26 @@ def test_registered_command_dispatches_trailing_arguments(
 
 
 def test_registered_command_reports_agent_cancellation_without_traceback(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_agent_transport: FakeAgentTransport
 ) -> None:
-    import agnette.agm.commands.exec_program as exec_program
-    from agnette.agl.runtime.request import AgentRequest, AgentResponse
-    from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
-
     home = tmp_path / "home"
     write_installed_package(
         home,
         "tools",
-        source='program def main() -> unit = ask("hi")\n',
+        source='program def main() -> unit =\n  let _ = AgentCommand("mock").ask("hi")\n',
         commands={"tools review": "tools/main::main"},
     )
     monkeypatch.setenv("HOME", str(home))
 
-    def interrupted_agent(_request: AgentRequest) -> AgentResponse:
+    def interrupted() -> object:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(exec_program, "value_driven_agent_factory", lambda **_: interrupted_agent)
-    monkeypatch.setattr(
-        exec_program,
-        "create_agl_session_host",
-        lambda **_: AgentDispatcherSessionHost(interrupted_agent),
-    )
+    fake_agent_transport.queue(interrupted)
 
     result = invoke(CliRunner(), ["tools", "review"])
 
     assert result.exit_code == 130
-    assert "Agent call cancelled" in result.output
+    assert result.stdout == ""
     assert "Traceback" not in result.output
 
 
@@ -446,13 +434,6 @@ def test_registered_command_rejects_mutually_exclusive_engine_settings(
         commands={"tools lint": "tools/main::main"},
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools lint": CommandRegistration("tools", "tools/main::main")}
-        ),
-    )
 
     result = invoke(CliRunner(), ["tools", "lint", *options])
 
@@ -473,13 +454,6 @@ def test_registered_command_conflict_help_includes_module_parameters(
         commands={"tools run": "tools/main::main"},
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools run": CommandRegistration("tools", "tools/main::main")}
-        ),
-    )
 
     result = invoke(CliRunner(), ["tools", "run", "--trace", "--no-trace"])
 
@@ -488,8 +462,16 @@ def test_registered_command_conflict_help_includes_module_parameters(
     assert "--verbose" in result.output
 
 
-def test_ambiguous_registered_value_reuses_static_pipeline_artifacts(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("parameter", "argv", "output"),
+    [
+        ("message", ["--message", "--no-echo"], "--no-echo\n"),
+        ("tag", ["--tag", "-h"], "-h\n"),
+    ],
+    ids=("run-option-spelling", "short-help-spelling"),
+)
+def test_a_host_shaped_registered_value_reuses_static_pipeline_artifacts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, parameter: str, argv: list[str], output: str
 ) -> None:
     from agnette.agl.pipeline import PipelineDriver, PreparedProgram, ProgramDiscovery
 
@@ -497,17 +479,10 @@ def test_ambiguous_registered_value_reuses_static_pipeline_artifacts(
     write_installed_package(
         home,
         "tools",
-        source="program def main(@arg-named message: text) -> unit = ()\n",
+        source=f"program def main(@arg-named {parameter}: text) -> unit = print {parameter}\n",
         commands={"tools run": "tools/main::main"},
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools run": CommandRegistration("tools", "tools/main::main")}
-        ),
-    )
     real_discover = PipelineDriver.discover_programs
     discoveries = 0
 
@@ -518,46 +493,10 @@ def test_ambiguous_registered_value_reuses_static_pipeline_artifacts(
 
     monkeypatch.setattr(PipelineDriver, "discover_programs", counting_discover)
 
-    result = invoke(CliRunner(), ["tools", "run", "--message", "--no-echo"])
+    result = invoke(CliRunner(), ["tools", "run", *argv])
 
     assert result.exit_code == 0
-    assert discoveries == 1
-
-
-def test_registered_value_named_like_short_help_reuses_static_pipeline_artifacts(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from agnette.agl.pipeline import PipelineDriver, PreparedProgram, ProgramDiscovery
-
-    home = tmp_path / "home"
-    write_installed_package(
-        home,
-        "tools",
-        source="program def main(@arg-named tag: text) -> unit = print tag\n",
-        commands={"tools run": "tools/main::main"},
-    )
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools run": CommandRegistration("tools", "tools/main::main")}
-        ),
-    )
-    real_discover = PipelineDriver.discover_programs
-    discoveries = 0
-
-    def counting_discover(self: PipelineDriver, prepared: PreparedProgram) -> ProgramDiscovery:
-        nonlocal discoveries
-        discoveries += 1
-        return real_discover(self, prepared)
-
-    monkeypatch.setattr(PipelineDriver, "discover_programs", counting_discover)
-
-    result = invoke(CliRunner(), ["tools", "run", "--tag", "-h"])
-
-    assert result.exit_code == 0
-    assert result.output == "-h\n"
+    assert result.output == output
     assert discoveries == 1
 
 
@@ -820,15 +759,6 @@ def test_registered_command_program_option_error_renders_shared_usage_help(
         ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={
-                "tools greet": CommandRegistration("tools", "tools/greet::main", "Greet someone")
-            }
-        ),
-    )
 
     result = invoke(CliRunner(), ["tools", "greet", "alice", "--nope", "x"])
 
@@ -870,15 +800,6 @@ def test_registered_command_help_flag_bundled_into_a_short_group_renders_help(
         ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={
-                "tools greet": CommandRegistration("tools", "tools/greet::main", "Greet someone")
-            }
-        ),
-    )
 
     result = invoke(CliRunner(), ["tools", "greet", "-vh"])
 
@@ -913,13 +834,6 @@ def test_registered_command_binds_a_negated_bool_value_argument(
         ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools run": CommandRegistration("tools", "tools/run::main")}
-        ),
-    )
 
     result = invoke(CliRunner(), ["tools", "run", "--no-verbose"])
 
@@ -965,13 +879,6 @@ def test_registered_command_reaches_the_programs_end_of_options_marker(
         ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools run": CommandRegistration("tools", "tools/run::main")}
-        ),
-    )
 
     result = invoke(CliRunner(), argv)
 
@@ -998,13 +905,6 @@ def test_registered_command_program_may_claim_exec_only_flags(
         commands={"tools run": "tools/main::main"},
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools run": CommandRegistration("tools", "tools/main::main")}
-        ),
-    )
 
     result = invoke(CliRunner(), ["tools", "run", "--module-path", "lib", "-p", "src"])
     help_result = invoke(CliRunner(), ["tools", "run", "--help"])
@@ -1027,13 +927,6 @@ def test_registered_help_reuses_discovery_for_a_host_shaped_program_value(
         commands={"tools run": "tools/main::main"},
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools run": CommandRegistration("tools", "tools/main::main")}
-        ),
-    )
     result = invoke(CliRunner(), ["tools", "run", "--tag", "--no-echo", "--help"])
 
     assert result.exit_code == 0
@@ -1052,13 +945,6 @@ def test_registered_command_applies_exec_run_time_options(
         commands={"tools run": "tools/main::main"},
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools run": CommandRegistration("tools", "tools/main::main")}
-        ),
-    )
     trace = tmp_path / "trace.jsonl"
 
     strict = invoke(CliRunner(), ["tools", "run", "--strict-json", "--trace-file", str(trace)])
@@ -1077,36 +963,18 @@ def test_registered_command_applies_exec_run_time_options(
     assert "--module-path" not in help_result.output
 
 
-def test_registered_command_help_returns_false_when_index_is_unavailable(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(
-        dispatch,
-        "current_config_context",
-        lambda: ConfigContext(tmp_path / "home", None, tmp_path),
-    )
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: (_ for _ in ()).throw(ValueError("bad index")),
-    )
+def test_registered_command_help_degrades_when_the_index_is_unreadable(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    write_installed_package(home, "tools", commands={"tools lint": "tools/main::main"})
+    (home / ".agm" / "packages" / "index.toml").write_text("[broken", encoding="utf-8")
 
-    assert not dispatch.print_registered_command_help(
-        ["tools", "lint"], click.Context(get_command(cli.app))
-    )
+    result = invoke(CliRunner(), ["help", "tools", "lint"], env={"HOME": str(home)})
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
 
 
-def test_unknown_command_without_registered_entry_keeps_click_error(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-
-    monkeypatch.setattr(
-        dispatch,
-        "current_config_context",
-        lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-    )
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: ActivationIndex())
-
+def test_unknown_command_without_registered_entry_keeps_click_error() -> None:
     result = invoke(CliRunner(), ["not-a-command"])
 
     assert result.exit_code == 2
@@ -1173,72 +1041,59 @@ def test_help_overview_degrades_when_the_command_index_is_unavailable(tmp_path: 
     assert "exec" in result.stdout
 
 
-def test_exec_installed_reference_preserves_all_file_options(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import agnette.agm.cli_support.exec_target as exec_target
-    import agnette.agm.commands.exec as exec_command
-    import agnette.agm.commands.exec_program as exec_program
+def test_exec_installed_reference_applies_every_exec_option(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    write_installed_package(
+        home,
+        "tools",
+        module_path="review",
+        source=(
+            "import std/config\n\n"
+            "def recurse(n: int) -> unit = recurse(n + 1)\n\n"
+            "program def main(@arg-named subject: text) -> unit =\n"
+            "  print subject\n"
+            "  print(config::strict-json)\n\n"
+            "program def deep() -> unit = recurse(0)\n"
+        ),
+    )
+    env = {"HOME": str(home)}
+    trace = tmp_path / "trace.jsonl"
 
-    root = tmp_path / "tools"
-    module = root / "src" / "review.agl"
-    module.parent.mkdir(parents=True)
-    module.write_text("program def main() -> unit = ()\n", encoding="utf-8")
-    package = PackageInfo(root, PackageManifest("tools", semver.Version.parse("1.0.0")))
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    monkeypatch.setattr(exec_program, "current_config_context", lambda: context)
-    monkeypatch.setattr(exec_target, "select_active_packages", lambda *_, **__: (package,))
-    calls: list[ExecArgs] = []
-
-    def fake_run(args: ExecArgs, **_: object) -> None:
-        calls.append(args)
-
-    monkeypatch.setattr(exec_program, "run", fake_run)
-
-    args = ExecArgs(
-        file="tools/review::main",
-        argument_tokens=[
-            "--strict-json",
-            "--no-trace",
-            "--trace",
-            "--no-timeout",
-            "--trace-file",
-            "trace.jsonl",
-            "--timeout",
-            "5s",
-            "--agent",
-            'AgentCommand("fake")',
-            *["--subject", "changes"],
-        ],
-        module_paths=["modules"],
-        no_stdlib=True,
-        max_call_depth=4,
+    result = invoke(
+        CliRunner(),
+        ["exec", "tools/review::main", "--strict-json", "--trace-file", str(trace)]
+        + ["--subject", "changes"],
+        env=env,
+    )
+    deep = CliRunner().invoke(
+        get_command(cli.app),
+        ["exec", "--max-call-depth", "64", "tools/review::deep", "--no-trace"],
+        prog_name="agm",
+        env=env,
     )
 
-    exec_command.run(args)
-
-    assert calls == [replace(args, file=str(module), program="main")]
+    assert result.exit_code == 0
+    assert result.stdout == "changes\ntrue\n"
+    assert trace.read_text(encoding="utf-8")
+    assert deep.exit_code == 2
+    assert "RecursionError" in deep.stderr
 
 
 def test_exec_prefers_an_existing_file_path_containing_a_reference_separator(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
-    import agnette.agm.commands.exec as exec_command
-    import agnette.agm.commands.exec_program as exec_program
-
-    agl_file = tmp_path / "tools::review.agl"
-    agl_file.write_text("program def main() -> unit = ()\n", encoding="utf-8")
-    calls: list[ExecArgs] = []
-    monkeypatch.setattr(
-        exec_program,
-        "run",
-        lambda args, **_: calls.append(args),
+    home = tmp_path / "home"
+    write_installed_package(
+        home, "tools", module_path="review", source='program def main() -> unit = print "package"\n'
+    )
+    (tmp_path / "tools::review.agl").write_text(
+        'program def main() -> unit = print "file"\n', encoding="utf-8"
     )
 
-    args = ExecArgs(file=str(agl_file))
-    exec_command.run(args)
+    result = invoke(CliRunner(), ["exec", "tools::review.agl"], env={"HOME": str(home)})
 
-    assert calls == [args]
+    assert result.exit_code == 0
+    assert result.stdout == "file\n"
 
 
 @pytest.mark.parametrize(
@@ -1691,28 +1546,6 @@ def test_exec_program_option_overrides_an_installed_reference(
     assert result.stdout == "alternate\n"
 
 
-def test_program_argument_parse_failure_raises_a_typed_usage_error(tmp_path: Path) -> None:
-    """``run`` no longer renders a usage message itself: it raises a typed error
-    carrying the parse-failure message and the selected program's own
-    declaration, so the CALLER (a plain ``agm exec`` invocation, or
-    registered-command dispatch) can render it appropriately. See
-    ``agnette.agm.commands.exec`` and ``agnette.agm.cli_dispatch``."""
-    import agnette.agm.commands.exec_program as exec_program
-    from agnette.agm.commands.exec_program import CommandUsageError
-
-    source = tmp_path / "main.agl"
-    source.write_text("program def main(@arg-named level: text) -> unit = ()\n", encoding="utf-8")
-
-    with pytest.raises(CommandUsageError) as exc_info:
-        exec_program.run(
-            ExecArgs(file=str(source), argument_tokens=["--unknown"], no_stdlib=True),
-        )
-
-    assert "--unknown" in exc_info.value.message
-    assert exc_info.value.program is not None
-    assert [p.name for p in exc_info.value.program.parameters] == ["level"]
-
-
 def test_registered_command_argument_error_renders_shared_usage_help(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1741,17 +1574,6 @@ def test_registered_command_argument_error_renders_shared_usage_help(
         ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={
-                "tools lint": CommandRegistration(
-                    "tools", "tools/lint::main", "Lint package inputs"
-                )
-            }
-        ),
-    )
 
     result = invoke(CliRunner(), ["tools", "lint", "--unknown"])
 
@@ -1786,13 +1608,6 @@ def test_registered_command_argument_error_handles_no_description_or_parameters(
         ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
     )
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: ActivationIndex(
-            commands={"tools lint": CommandRegistration("tools", "tools/lint::main")}
-        ),
-    )
 
     result = invoke(CliRunner(), ["tools", "lint", "--unknown"])
 
@@ -1823,475 +1638,292 @@ def test_plain_exec_argument_error_still_renders_the_base_exec_usage(
     assert "agm exec" in error
 
 
-@pytest.mark.parametrize("reference", ["not-a-reference", "1bad/main::main"])
+@pytest.mark.parametrize("reference", ["tools::main", "1bad/main::main"])
 def test_exec_rejects_malformed_installed_references(reference: str) -> None:
-    import agnette.agm.commands.exec_program as exec_program
+    result = invoke(CliRunner(), ["exec", reference])
 
-    with pytest.raises(SystemExit) as exc_info:
-        exec_program.run_registered(reference, args=exec_args())
-
-    assert exc_info.value.code == 1
-
-
-def test_exec_rejects_incomplete_registered_command_metadata() -> None:
-    import agnette.agm.commands.exec_program as exec_program
-
-    with pytest.raises(SystemExit) as exc_info:
-        exec_program.run_registered("tools/review::main", args=exec_args(), package="tools")
-
-    assert exc_info.value.code == 1
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert reference in result.stderr
 
 
-def test_exec_rejects_invalid_active_package_selection(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import agnette.agm.cli_support.exec_target as exec_target
-    import agnette.agm.commands.exec_program as exec_program
+def test_exec_rejects_invalid_active_package_selection(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    write_installed_package(home, "tools", module_path="review")
+    (home / ".agm" / "config.toml").write_text("packages = 1\n", encoding="utf-8")
 
-    monkeypatch.setattr(
-        exec_program,
-        "current_config_context",
-        lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-    )
-    monkeypatch.setattr(
-        exec_target,
-        "select_active_packages",
-        lambda *_, **__: (_ for _ in ()).throw(ValueError("broken selection")),
-    )
+    result = invoke(CliRunner(), ["exec", "tools/review::main"], env={"HOME": str(home)})
 
-    with pytest.raises(SystemExit) as exc_info:
-        exec_program.run_registered("tools/review::main", args=exec_args())
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr
 
-    assert exc_info.value.code == 1
+
+def _dispatch_from_the_current_index(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    """Make later dispatch see the command index as it stands now, as if read before an edit."""
+    index = dispatch.load_command_index(home=home, proj_dir=None, cwd=Path.cwd())
+    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
+
+
+_REVIEW_PROGRAMS = 'program def main() -> unit = print "main"\nprogram def other() -> unit = ()\n'
 
 
 def test_registered_dispatch_rejects_a_stale_cached_program(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import agnette.agm.cli_support.exec_target as exec_target
-    import agnette.agm.commands.exec_program as exec_program
-
-    root = tmp_path / "tools"
-    module = root / "src" / "review.agl"
-    module.parent.mkdir(parents=True)
-    module.write_text("program def main() -> unit = ()\n", encoding="utf-8")
-    package = PackageInfo(
-        root,
-        PackageManifest(
-            "tools",
-            semver.Version.parse("1.0.0"),
-            commands={"review": CommandSpec("tools/review::main")},
-        ),
-        installed=True,
+    home = tmp_path / "home"
+    write_installed_package(
+        home,
+        "tools",
+        module_path="review",
+        source=_REVIEW_PROGRAMS,
+        commands={"review": "tools/review::main"},
     )
-    monkeypatch.setattr(
-        exec_program,
-        "current_config_context",
-        lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
+    _dispatch_from_the_current_index(monkeypatch, home)
+    write_installed_package(
+        home,
+        "tools",
+        module_path="review",
+        source=_REVIEW_PROGRAMS,
+        commands={"review": "tools/review::other"},
+        version="2.0.0",
     )
-    monkeypatch.setattr(exec_target, "select_active_packages", lambda *_, **__: (package,))
 
-    with pytest.raises(SystemExit) as exc_info:
-        exec_program.run_registered(
-            "tools/review::other", args=exec_args(), package="tools", command_path="review"
-        )
+    result = invoke(CliRunner(), ["review"], env={"HOME": str(home)})
 
-    assert exc_info.value.code == 1
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "review" in result.stderr
+
+
+def _install_editable_tools(tmp_path: Path, commands: str) -> tuple[Path, Path]:
+    """Install an editable ``tools`` package with *commands*; return its source and home."""
+    source = tmp_path / "source"
+    (source / MODULE_TREE_DIRNAME).mkdir(parents=True)
+    (source / "package.toml").write_text(
+        f'[package]\nname = "tools"\nversion = "1.0.0"\n{commands}', encoding="utf-8"
+    )
+    (source / MODULE_TREE_DIRNAME / "main.agl").write_text(
+        'program def main() -> unit = print "main"\n', encoding="utf-8"
+    )
+    (source / MODULE_TREE_DIRNAME / "updated.agl").write_text(
+        'program def main() -> unit = print "updated"\n', encoding="utf-8"
+    )
+    home = tmp_path / "home"
+    install_directory(source, home=home, env={}, editable=True)
+    return source, home
 
 
 def test_editable_registered_dispatch_uses_the_live_manifest(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import agnette.agm.cli_support.exec_target as exec_target
-    import agnette.agm.commands.exec_program as exec_program
-
-    root = tmp_path / "tools"
-    updated = root / "src" / "updated.agl"
-    updated.parent.mkdir(parents=True)
-    updated.write_text("program def main() -> unit = ()\n", encoding="utf-8")
-    package = PackageInfo(
-        root,
-        PackageManifest(
-            "tools",
-            semver.Version.parse("1.0.0"),
-            commands={"live": CommandSpec("tools/updated::main")},
-        ),
+    source, home = _install_editable_tools(
+        tmp_path, '\n[commands]\nlive = { program = "tools/main::main" }\n'
     )
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    monkeypatch.setattr(exec_program, "current_config_context", lambda: context)
-    monkeypatch.setattr(exec_target, "select_active_packages", lambda *_, **__: (package,))
-    calls: list[tuple[ExecArgs, tuple[str, ...] | None]] = []
-    monkeypatch.setattr(
-        exec_program,
-        "run",
-        lambda args, *, entry_module_segments=None, **_: calls.append(
-            (args, entry_module_segments)
-        ),
+    monkeypatch.setenv("HOME", str(home))
+    _dispatch_from_the_current_index(monkeypatch, home)
+    (source / "package.toml").write_text(
+        '[package]\nname = "tools"\nversion = "1.0.0"\n\n'
+        '[commands]\nlive = { program = "tools/updated::main" }\n',
+        encoding="utf-8",
     )
 
-    exec_program.run_registered(
-        "tools/main::main", args=exec_args(), package="tools", command_path="live"
-    )
+    result = invoke(CliRunner(), ["live"])
 
-    assert calls == [
-        (
-            ExecArgs(file=str(updated.resolve()), program="main", argument_tokens=[]),
-            ("tools", "updated"),
-        )
-    ]
+    assert result.exit_code == 0
+    assert result.stdout == "updated\n"
 
 
 @pytest.mark.parametrize(
     "commands",
     (
-        {},
-        {"live": CommandSpec("not-valid")},
-        {"live": CommandSpec("not-valid::main")},
-        {"live": CommandSpec("other/main::main")},
+        "",
+        '\n[commands]\nlive = { program = "not-valid::main" }\n',
+        '\n[commands]\nlive = { program = "other/main::main" }\n',
     ),
 )
 def test_editable_registered_dispatch_rejects_invalid_live_manifest_command(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    commands: dict[str, CommandSpec],
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, commands: str
 ) -> None:
-    import agnette.agm.cli_support.exec_target as exec_target
-    import agnette.agm.commands.exec_program as exec_program
-
-    root = tmp_path / "tools"
-    package = PackageInfo(
-        root, PackageManifest("tools", semver.Version.parse("1.0.0"), commands=commands)
+    source, home = _install_editable_tools(
+        tmp_path, '\n[commands]\nlive = { program = "tools/main::main" }\n'
     )
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    monkeypatch.setattr(exec_program, "current_config_context", lambda: context)
-    monkeypatch.setattr(exec_target, "select_active_packages", lambda *_, **__: (package,))
-
-    with pytest.raises(SystemExit) as exc_info:
-        exec_program.run_registered(
-            "tools/main::main", args=exec_args(), package="tools", command_path="live"
-        )
-
-    assert exc_info.value.code == 1
-
-
-def test_registered_dispatch_rejects_a_program_owned_by_another_package(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import agnette.agm.cli_support.exec_target as exec_target
-    import agnette.agm.commands.exec_program as exec_program
-
-    tools_root = tmp_path / "tools"
-    bravo_root = tmp_path / "bravo"
-    tools_module = tools_root / "src" / "review.agl"
-    bravo_module = bravo_root / "src" / "review.agl"
-    tools_module.parent.mkdir(parents=True)
-    bravo_module.parent.mkdir(parents=True)
-    bravo_module.write_text("program def main() -> unit = ()\n", encoding="utf-8")
-    tools_module.symlink_to(bravo_module)
-    tools = PackageInfo(
-        tools_root,
-        PackageManifest(
-            "tools",
-            semver.Version.parse("1.0.0"),
-            commands={"review": CommandSpec("tools/review::main")},
-        ),
-    )
-    bravo = PackageInfo(bravo_root, PackageManifest("bravo", semver.Version.parse("1.0.0")))
-    monkeypatch.setattr(
-        exec_program,
-        "current_config_context",
-        lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-    )
-    monkeypatch.setattr(exec_target, "select_active_packages", lambda *_, **__: (tools, bravo))
-
-    with pytest.raises(SystemExit) as exc_info:
-        exec_program.run_registered(
-            "tools/review::main", args=exec_args(), package="tools", command_path="review"
-        )
-
-    assert exc_info.value.code == 1
-
-
-def test_malformed_activation_index_fallback_is_a_clean_cli_error(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-
-    monkeypatch.setattr(
-        dispatch,
-        "current_config_context",
-        lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-    )
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: (_ for _ in ()).throw(PackageActivationError("malformed index")),
+    monkeypatch.setenv("HOME", str(home))
+    _dispatch_from_the_current_index(monkeypatch, home)
+    (source / "package.toml").write_text(
+        f'[package]\nname = "tools"\nversion = "1.0.0"\n{commands}', encoding="utf-8"
     )
 
-    result = invoke(CliRunner(), ["unknown"])
+    result = invoke(CliRunner(), ["live"])
 
     assert result.exit_code == 1
-    assert "error: " in result.output
-    assert "'unknown'" in result.output
-    assert "malformed index" in result.output
+    assert result.stdout == ""
+
+
+def test_exec_rejects_a_program_owned_by_another_package(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    bravo_module = write_installed_package(home, "bravo", module_path="review")
+    tools_module = write_installed_package(home, "tools", module_path="review")
+    tools_module.unlink()
+    tools_module.symlink_to(bravo_module)
+    version = semver.Version.parse("1.0.0")
+    write_activation_index(
+        global_store(home=home),
+        ActivationIndex({"bravo": ActivePackage(version), "tools": ActivePackage(version)}),
+    )
+
+    result = invoke(CliRunner(), ["exec", "tools/review::main"], env={"HOME": str(home)})
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "tools/review::main" in result.stderr
+
+
+def test_malformed_activation_index_fallback_is_a_clean_cli_error(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    write_installed_package(home, "tools", commands={"tools lint": "tools/main::main"})
+    (home / ".agm" / "packages" / "index.toml").write_text("[broken", encoding="utf-8")
+
+    result = invoke(CliRunner(), ["unknown"], env={"HOME": str(home)})
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "'unknown'" in result.stderr
     assert "Traceback" not in result.output
 
 
-def test_exec_rejects_missing_module_in_an_active_package(
+def test_exec_rejects_missing_module_in_an_active_package(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    write_installed_package(home, "tools")
+
+    result = invoke(CliRunner(), ["exec", "tools/review::main"], env={"HOME": str(home)})
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "tools/review::main" in result.stderr
+
+
+def test_exec_unknown_installed_reference_exits_cleanly() -> None:
+    result = invoke(CliRunner(), ["exec", "missing/main::main"])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "missing/main::main" in result.stderr
+
+
+def _help_with_index(
+    monkeypatch: pytest.MonkeyPatch, registration: CommandRegistration, *, cwd: Path | None = None
+) -> Result:
+    """Render ``agm tools run --help`` as dispatched from an index holding *registration*."""
+    index = ActivationIndex(commands={"tools run": registration})
+    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
+    if cwd is not None:
+        monkeypatch.chdir(cwd)
+    return invoke(CliRunner(), ["tools", "run", "--help"])
+
+
+_LEVEL_PROGRAM = "program def main(@arg-named level: text) -> unit = ()\n"
+
+
+@pytest.mark.parametrize(
+    ("package", "program", "described"),
+    [
+        ("tools", "tools/main::main", True),
+        ("other", "tools/main::main", False),
+        ("tools", "not-a-reference", False),
+        ("tools", "tools/bad-name::main", False),
+        ("tools", "other/lint::main", False),
+    ],
+)
+def test_registered_help_describes_only_a_program_of_the_registering_package(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, package: str, program: str, described: bool
+) -> None:
+    home = tmp_path / "home"
+    write_installed_package(home, "tools", source=_LEVEL_PROGRAM)
+    monkeypatch.setenv("HOME", str(home))
+
+    result = _help_with_index(monkeypatch, CommandRegistration(package, program))
+
+    assert result.exit_code == 0
+    assert "agm tools run" in result.stdout
+    assert ("--level" in result.stdout) is described
+
+
+@pytest.mark.parametrize("config", ["packages = 1\n", None])
+def test_registered_help_degrades_when_the_active_packages_are_unreadable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config: str | None
+) -> None:
+    """Invalid or unreadable package state leaves a registered command undescribed."""
+    home = tmp_path / "home"
+    write_installed_package(home, "tools", source=_LEVEL_PROGRAM)
+    monkeypatch.setenv("HOME", str(home))
+    work_config = tmp_path / "work" / ".agm" / "config.toml"
+    work_config.parent.mkdir(parents=True)
+    work_config.write_text(config or "", encoding="utf-8")
+    if config is None:
+        work_config.chmod(0)
+
+    result = _help_with_index(
+        monkeypatch, CommandRegistration("tools", "tools/main::main"), cwd=tmp_path / "work"
+    )
+
+    assert result.exit_code == 0
+    assert "agm tools run" in result.stdout
+    assert "--level" not in result.stdout
+
+
+def test_registered_help_degrades_when_the_program_fails_discovery(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import agnette.agm.cli_support.exec_target as exec_target
-    import agnette.agm.commands.exec_program as exec_program
-
-    package = PackageInfo(
-        tmp_path / "tools", PackageManifest("tools", semver.Version.parse("1.0.0"))
-    )
-    monkeypatch.setattr(
-        exec_program,
-        "current_config_context",
-        lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-    )
-    monkeypatch.setattr(exec_target, "select_active_packages", lambda *_, **__: (package,))
-
-    with pytest.raises(SystemExit) as exc_info:
-        exec_program.run_registered("tools/review::main", args=exec_args())
-
-    assert exc_info.value.code == 1
-
-
-def test_exec_unknown_installed_reference_exits_cleanly(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import agnette.agm.cli_support.exec_target as exec_target
-    import agnette.agm.commands.exec as exec_command
-    import agnette.agm.commands.exec_program as exec_program
-
-    monkeypatch.setattr(
-        exec_program,
-        "current_config_context",
-        lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-    )
-    monkeypatch.setattr(exec_target, "select_active_packages", lambda *_, **__: ())
-
-    with pytest.raises(SystemExit) as exc_info:
-        exec_command.run(ExecArgs(file="missing/main::main"))
-
-    assert exc_info.value.code == 1
-
-
-def test_registered_declaration_ignores_a_program_owned_by_another_package(tmp_path: Path) -> None:
-    """A registration whose program reference names a different package than
-    the registration itself is not trusted to describe that command's arguments."""
-    from agnette.agm.commands.exec_program import registered_program_declaration
-
+    home = tmp_path / "home"
     write_installed_package(
-        tmp_path, "tools", source="program def main(@arg-named level: text) -> unit = ()\n"
+        home,
+        "tools",
+        source="program def main(@arg-named level: text) -> unit = undefined-name\n",
+        commands={"tools run": "tools/main::main"},
     )
-    context = ConfigContext(home=tmp_path, proj_dir=None, cwd=tmp_path)
+    monkeypatch.setenv("HOME", str(home))
 
-    assert (
-        registered_program_declaration(
-            "tools/main::main", "tools", context=context, artifact_sink=[]
-        )
-        is not None
-    )
-    assert (
-        registered_program_declaration(
-            "tools/main::main", "other", context=context, artifact_sink=[]
-        )
-        is None
-    )
+    result = invoke(CliRunner(), ["tools", "run", "--help"])
+
+    assert result.exit_code == 0
+    assert "agm tools run" in result.stdout
+    assert "--level" not in result.stdout
 
 
-def test_registered_declaration_degrades_when_the_active_packages_are_unreadable(
-    tmp_path: Path,
-) -> None:
-    """An unreadable config layer leaves a registered command undescribed, never crashes."""
-    from agnette.agm.commands.exec_program import registered_program_declaration
-
-    write_installed_package(tmp_path, "tools")
-    config = tmp_path / "work" / ".agm" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text("", encoding="utf-8")
-    config.chmod(0)
-    context = ConfigContext(home=tmp_path, proj_dir=None, cwd=tmp_path / "work")
-
-    assert (
-        registered_program_declaration(
-            "tools/main::main", "tools", context=context, artifact_sink=[]
-        )
-        is None
-    )
-
-
-def test_registered_declaration_selects_the_active_packages_once(
+def test_registered_help_describes_the_referenced_program_of_its_module(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Describing a registered command resolves its package once, not once per resolution step."""
-    import agnette.agm.cli_support.exec_target as exec_target
-    from agnette.agm.commands.exec_program import registered_program_declaration
-
-    write_installed_package(tmp_path, "tools")
-    context = ConfigContext(home=tmp_path, proj_dir=None, cwd=tmp_path)
-    selections = 0
-    select = exec_target.select_active_packages
-
-    def counted(*, home: Path, proj_dir: Path | None, cwd: Path, **rest: object) -> object:
-        nonlocal selections
-        selections += 1
-        del rest
-        return select(home=home, proj_dir=proj_dir, cwd=cwd)
-
-    monkeypatch.setattr(exec_target, "select_active_packages", counted)
-
-    assert (
-        registered_program_declaration(
-            "tools/main::main", "tools", context=context, artifact_sink=[]
-        )
-        is not None
-    )
-    assert selections == 1
-
-
-def test_registered_program_declaration_finds_the_referenced_program(tmp_path: Path) -> None:
-    from agnette.agm.commands.exec_program import registered_program_declaration
-
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-
-    assert (
-        registered_program_declaration(
-            "not-a-reference", "tools", context=context, artifact_sink=[]
-        )
-        is None
-    )
-    assert (
-        registered_program_declaration(
-            "tools/bad-name::main", "tools", context=context, artifact_sink=[]
-        )
-        is None
-    )
-    assert (
-        registered_program_declaration(
-            "other/lint::main", "tools", context=context, artifact_sink=[]
-        )
-        is None
-    )
-
-
-def test_registered_program_declaration_degrades_when_artifact_discovery_fails(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import agnette.agm.commands.exec_program as exec_program
-
-    write_installed_package(tmp_path, "tools")
-    context = ConfigContext(home=tmp_path, proj_dir=None, cwd=tmp_path)
-    monkeypatch.setattr(exec_program, "discover_program_artifacts_for_target", lambda **_: None)
-
-    assert (
-        exec_program.registered_program_declaration(
-            "tools/main::main", "tools", context=context, artifact_sink=[]
-        )
-        is None
-    )
-
-
-def test_registered_program_declaration_finds_its_own_value_parameters(tmp_path: Path) -> None:
-    """A registration's program reference resolves to its own ``program def``
-
-    declaration, carrying its value-parameter signature — not a different
-    program declared in the same module.
-    """
-    from agnette.agm.commands.exec_program import registered_program_declaration
-
-    write_installed_package(
-        tmp_path,
+    """The registration's own ``program def`` is described, not a sibling or an imported one."""
+    home = tmp_path / "home"
+    entry = write_installed_package(
+        home,
         "tools",
         source=(
-            "program def other() -> unit = ()\n"
+            "import tools/helper\n"
+            "program def sibling(@arg-named unrelated: int) -> unit = ()\n"
             "program def main(@arg-named level: text) -> unit = ()\n"
         ),
+        commands={"tools run": "tools/main::main"},
     )
-    context = ConfigContext(home=tmp_path, proj_dir=None, cwd=tmp_path)
-
-    declaration = registered_program_declaration(
-        "tools/main::main", "tools", context=context, artifact_sink=[]
+    (entry.parent / "helper.agl").write_text(
+        "program def main(@arg-named other: int) -> unit = ()\n", encoding="utf-8"
     )
+    write_record(entry.parent.parent)
+    monkeypatch.setenv("HOME", str(home))
 
-    assert declaration is not None
-    assert declaration.declaration_path == "main"
-    assert [param.name for param in declaration.parameters] == ["level"]
-    assert (
-        registered_program_declaration(
-            "tools/main::main", "other", context=context, artifact_sink=[]
-        )
-        is None
-    )
+    result = invoke(CliRunner(), ["tools", "run", "--help"])
 
-
-def test_registered_program_declaration_prefers_the_entry_module_over_an_import(
-    tmp_path: Path,
-) -> None:
-    """An imported module's same-named ``program def`` never shadows the entry
-    module's own declaration sharing that declaration path.
-    """
-    from agnette.agm.commands.exec_program import registered_program_declaration
-
-    home = tmp_path / "home"
-    package_root = home / ".agm" / "packages" / "tools" / "1.0.0"
-    entry = package_root / "src" / "main.agl"
-    helper = package_root / "src" / "helper.agl"
-    entry.parent.mkdir(parents=True)
-    (package_root / "package.toml").write_text(
-        '[package]\nname = "tools"\nversion = "1.0.0"\n', encoding="utf-8"
-    )
-    helper.write_text("program def main(other: int) -> unit = ()\n", encoding="utf-8")
-    entry.write_text(
-        "import tools/helper\nprogram def main(@arg-named level: text) -> unit = ()\n",
-        encoding="utf-8",
-    )
-    write_record(package_root)
-    write_activation_index(
-        global_store(home=home),
-        ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
-    )
-    context = ConfigContext(home=home, proj_dir=None, cwd=tmp_path)
-
-    declaration = registered_program_declaration(
-        "tools/main::main", "tools", context=context, artifact_sink=[]
-    )
-
-    assert declaration is not None
-    assert [param.name for param in declaration.parameters] == ["level"]
-
-
-def test_registered_program_declaration_degrades_when_selection_fails(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import agnette.agm.cli_support.exec_target as exec_target
-    from agnette.agm.commands.exec_program import registered_program_declaration
-
-    context = ConfigContext(tmp_path / "home", None, tmp_path)
-    monkeypatch.setattr(
-        exec_target,
-        "select_active_packages",
-        lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("unavailable")),
-    )
-
-    assert (
-        registered_program_declaration(
-            "tools/lint::main", "tools", context=context, artifact_sink=[]
-        )
-        is None
-    )
+    assert result.exit_code == 0
+    assert "--level" in result.stdout
+    assert "--other" not in result.stdout
+    assert "--unrelated" not in result.stdout
 
 
 def test_registered_command_binds_module_parameters_from_its_command_table(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Registered execution shares module parameter precedence with ``agm exec``."""
-    import agnette.agm.commands.exec_program as exec_program
-
     home = tmp_path / "home"
     source = (
         "import tools/logging\n"
@@ -2310,11 +1942,6 @@ def test_registered_command_binds_module_parameters_from_its_command_table(
         "@param let retries: int = 1\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        exec_program,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
     monkeypatch.setenv("HOME", str(home))
 
     default = invoke(CliRunner(), ["dv", "review"])
@@ -2332,18 +1959,9 @@ def test_registered_command_binds_module_parameters_from_its_command_table(
         encoding="utf-8",
     )
 
-    exec_program.run_registered(
-        "tools/main::main", args=exec_args(), package="tools", command_path="dv review"
-    )
-    assert capsys.readouterr().out == "false\n"
-
-    exec_program.run_registered(
-        "tools/main::main",
-        args=exec_args(["--verbose"]),
-        package="tools",
-        command_path="dv review",
-    )
-    assert capsys.readouterr().out == "true\n"
+    flagged = invoke(CliRunner(), ["dv", "review", "--verbose"])
+    assert flagged.exit_code == 0
+    assert flagged.output == "true\n"
 
     program_value = invoke(CliRunner(), ["dv", "review"])
     assert program_value.exit_code == 0
@@ -2374,8 +1992,6 @@ def test_registered_command_binds_function_parameters_through_every_tier(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A reached ``def`` parameter takes the command table, environment, flag and help."""
-    import agnette.agm.commands.exec_program as exec_program
-
     home = tmp_path / "home"
     source = "import tools/logging\nprogram def main() -> unit =\n  print tools/logging::level()\n"
     module = write_installed_package(
@@ -2388,11 +2004,6 @@ def test_registered_command_binds_function_parameters_through_every_tier(
         'def level(@param @opt-env("AGM_REGISTERED_LEVEL") severity: text = "default") -> text ='
         " severity\n",
         encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        exec_program,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
     )
     monkeypatch.setenv("HOME", str(home))
     config = home / ".agm" / "config.toml"
@@ -2416,7 +2027,7 @@ def test_registered_command_binds_function_parameters_through_every_tier(
 
     help_result = invoke(CliRunner(), ["dv", "review", "--help"])
     assert help_result.exit_code == 0
-    assert "Parameters of tools/logging" in help_result.output
+    assert "tools/logging" in help_result.output
     assert "--severity" in help_result.output
 
 

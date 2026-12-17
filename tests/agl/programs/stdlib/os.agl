@@ -2,6 +2,7 @@
 import std/env
 import std/fs
 import std/os
+import std/path
 
 program def main(mode: int) -> unit =
   let directory = os::cwd()
@@ -9,16 +10,16 @@ program def main(mode: int) -> unit =
   let host = os::hostname()
   case mode of
     | 1 =>
-        print(directory.size() > 0)
+        print(fs::is-dir(directory))
+        print(directory == path::absolute("."))
         print(process-id > 0)
         print(host.size() > 0)
-        print(os::platform().size() > 0)
         print(os::cpu-count() >= 1)
-        print(os::temp-dir().size() > 0)
+        print(fs::is-dir(os::temp-dir()))
     | 2 =>
-        print(directory == directory)
-        print(process-id == process-id)
-        print(host == host)
+        print(os::cwd() == directory)
+        print(os::pid() == process-id)
+        print(os::hostname() == host)
         print(os::which("definitely-not-a-real-binary-xyz").is-none())
     | 3 =>
         fs::mkdir("sub")

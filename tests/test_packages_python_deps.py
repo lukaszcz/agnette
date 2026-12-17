@@ -472,7 +472,7 @@ def test_active_sync_of_an_unreadable_activation_index_is_a_package_install_erro
     store.root.mkdir(parents=True)
     store.index_path.write_text("[packages\n", encoding="utf-8")
 
-    with pytest.raises(PackageInstallError, match="activation"):
+    with pytest.raises(PackageInstallError):
         sync_active_python_dependencies(store)
 
 

@@ -419,7 +419,7 @@ def _reporting_work(tmp_path: Path, unrun: int) -> int:
 
 
 def test_a_halted_transcript_reports_the_later_advisories_in_linear_work(tmp_path: Path) -> None:
-    small, medium, large = (_reporting_work(tmp_path, n) for n in (40, 80, 160))
+    small, medium, large = (_reporting_work(tmp_path, n) for n in (20, 40, 80))
 
     # Linear work doubles with the transcript, up to a constant; a quadratic share grows the excess.
     assert medium - 2 * small < small // 50

@@ -172,6 +172,8 @@ def test_an_interrupted_import_can_replace_an_overlapping_instance(
     worker_id = ModuleId(("worker",))
     interrupted = False
 
+    # Module initializers are constant expressions, so no external boundary
+    # runs inside one: simulate Ctrl-C at the worker's initializer directly.
     def interrupt(interp: IrInterpreter, module_id: ModuleId, node: IrExpr) -> None:
         nonlocal interrupted
         if module_id == worker_id:

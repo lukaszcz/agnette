@@ -169,13 +169,8 @@ case 1 of
   | _ => ()
 """
             )
-        error = exc_info.value
-        message = str(error)
-        assert "let" in message, "the diagnostic names the binder keyword"
-        assert "inline" in message, "the diagnostic is the inline-body rejection"
-        assert (error.span.start_line, error.span.start_col) == (2, 10), (
-            "diagnostic anchors on the binder"
-        )
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col, span.end_col) == (2, 10, 13)
 
     def test_binder_with_continuation_inline_is_still_rejected(self) -> None:
         with pytest.raises(AglSyntaxError) as exc_info:
@@ -186,9 +181,8 @@ case 1 of
   | _ => 0
 """
             )
-        message = str(exc_info.value)
-        assert "let" in message
-        assert "inline" in message
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col, span.end_col) == (2, 10, 13)
 
     def test_binder_inline_in_catch_body_is_rejected(self) -> None:
         with pytest.raises(AglSyntaxError) as exc_info:
@@ -199,9 +193,8 @@ try
 catch ArithmeticError as e => var m = e.message; print m
 """
             )
-        message = str(exc_info.value)
-        assert "var" in message
-        assert "inline" in message
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col, span.end_col) == (3, 31, 34)
 
     def test_parenthesized_block_is_the_inline_escape_hatch(self) -> None:
         ok, out, diags = _run(
@@ -231,24 +224,22 @@ case 1 of
         """A branch after `else` is not reported as a binder problem."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("let k = 1\nif k == 1 => 1 else => 2 | k == 2 => 3")
-        assert "inline" not in str(exc_info.value)
-        assert exc_info.value.span.start_line == 2
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col) == (2, 26)
 
     def test_binder_outside_an_inline_body_keeps_its_own_diagnostic(self) -> None:
         """A `let` not opening an inline `=>` body takes the generic path."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("let a = let b = 1\n")
-        message = str(exc_info.value)
-        assert "let" in message, "the generic path still names the offending token"
-        assert "inline" not in message
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col, span.end_col) == (1, 9, 12)
 
     def test_binder_partway_through_an_inline_body_keeps_its_own_diagnostic(self) -> None:
         """A `let` after an `=>` but not opening the body is a different error."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("let k = if true => 1 + let a = 2 else => 3\n")
-        message = str(exc_info.value)
-        assert "let" in message, "the generic path still names the offending token"
-        assert "inline" not in message
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col, span.end_col) == (1, 24, 27)
 
 
 class TestParenthesizedBlock:
@@ -346,7 +337,8 @@ print v
         """`catch` is repeatable, so an inner `try` there would take them all."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("let v = try try 1 catch _ => 2 catch _ => 3\nprint v\n")
-        assert "nested" in str(exc_info.value)
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col) == (1, 44)
 
     def test_nested_try_as_the_final_item_works_parenthesized(self) -> None:
         ok, out, diags = _run("let v = try (try 1 catch _ => 2) catch _ => 3\nprint v\n")
@@ -356,11 +348,8 @@ print v
     def test_try_without_a_catch_clause_is_diagnosed(self) -> None:
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("let v = try 1\nprint v\n")
-        message = str(exc_info.value)
-        # ``catch`` names the missing clause; ``nested`` separates this from the
-        # sibling rejection of a nested ``try`` in the same body position.
-        assert "catch" in message
-        assert "nested" not in message
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col) == (1, 14)
 
     def test_raise_in_inline_try_body_is_caught(self) -> None:
         ok, out, diags = _run(
@@ -479,9 +468,8 @@ case 1 of
   | _ => ()
 """
             )
-        message = str(exc_info.value)
-        assert keyword in message, "the diagnostic names the blocked form"
-        assert "inline" in message
+        span = exc_info.value.span
+        assert (span.start_line, span.start_col, span.end_col) == (2, 10, 10 + len(keyword))
 
     def test_lambda_inline_in_case_arm_is_rejected(self) -> None:
         with pytest.raises(AglSyntaxError):

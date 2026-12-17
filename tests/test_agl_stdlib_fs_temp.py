@@ -118,36 +118,30 @@ program def main() -> unit =
     assert (os_temp.parent / "kept.txt").is_file()
 
 
-def test_temp_paths_the_program_removed_are_not_retried_at_session_end(
-    os_temp: Path, monkeypatch: pytest.MonkeyPatch
+def test_temp_paths_the_program_removed_are_no_longer_managed_at_session_end(
+    os_temp: Path,
 ) -> None:
-    cleanup_attempts: list[Path] = []
-    unlink = core_fs.unlink
-
-    def record(target: Path, *, missing_ok: bool = False) -> None:
-        if missing_ok:
-            cleanup_attempts.append(target)
-        unlink(target, missing_ok=missing_ok)
-
-    monkeypatch.setattr(core_fs, "unlink", record)
-
     result = _run(
         """import std/fs
 import std/path
 program def main() -> unit =
-  fs::remove(fs::temp-file())
+  let file = fs::temp-file()
+  fs::remove(file)
+  fs::write(file, "keep")
   let dir = fs::temp-dir()
   let inner = path::join([dir, "inner.txt"])
   fs::write(inner, "x")
   fs::remove(dir)
+  fs::write(inner, "keep")
   let _ = fs::temp-file()
 """,
         os_temp.parent / "main.agl",
     )
 
     assert result.ok
-    assert len(cleanup_attempts) == 1
-    assert _entries(os_temp) == []
+    kept = sorted(path for path in os_temp.rglob("*") if path.is_file())
+    assert [path.read_text() for path in kept] == ["keep", "keep"]
+    assert len(_entries(os_temp)) == 2
 
 
 def test_temp_paths_that_cannot_be_removed_do_not_fail_the_run(

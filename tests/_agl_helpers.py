@@ -705,42 +705,6 @@ def some_field(value: object) -> dict[str, object]:
     return {"$case": "Some", "value": value}
 
 
-def option_nominal_descriptors(
-    option: NominalId, none: NominalId, some: NominalId
-) -> dict[NominalId, NominalDescriptor]:
-    """Build the ``Option`` enum and its two member-record descriptors for test FFI images."""
-    module_id = ModuleId(("std", "option"))
-    return {
-        option: NominalDescriptor(
-            nominal=option,
-            module_id=module_id,
-            scope_path=(),
-            declared_name="Option",
-            kind=NominalKind.ENUM,
-            variants=(
-                VariantDescriptor("Some", ("value",), some, "Some", ("value",)),
-                VariantDescriptor("None", (), none, "None", ()),
-            ),
-        ),
-        none: NominalDescriptor(
-            nominal=none,
-            module_id=module_id,
-            scope_path=("Option",),
-            declared_name="None",
-            kind=NominalKind.RECORD,
-        ),
-        some: NominalDescriptor(
-            nominal=some,
-            module_id=module_id,
-            scope_path=("Option",),
-            declared_name="Some",
-            kind=NominalKind.RECORD,
-            fields=("value",),
-            field_json_names=("value",),
-        ),
-    }
-
-
 def fieldless_enum_descriptors(
     enum: NominalId, module_id: ModuleId, name: str, members: dict[str, NominalId]
 ) -> dict[NominalId, NominalDescriptor]:
@@ -967,20 +931,13 @@ def repl_session_with_root(
 
     *session_options* are further ``ReplSession`` constructor arguments.
     """
-    session = ReplSession(
+    return ReplSession(
         param_seed_resolver=param_seed_resolver,
         warning_policy=warning_policy,
+        cwd=root,
+        stdlib_root=REPO_STDLIB_ROOT,
         **session_options,
     )
-    session._roots = assemble_roots(
-        invocation_root=root,
-        stdlib_root=REPO_STDLIB_ROOT,
-        lib_root=None,
-        configured=[],
-        cli=[],
-        cwd=root,
-    )
-    return session
 
 
 def package_roots(*packages: PackageInfo, cwd: Path, paths: Iterable[Path] = ()) -> RootSet:

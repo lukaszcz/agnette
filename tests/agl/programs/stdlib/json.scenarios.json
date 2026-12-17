@@ -80,6 +80,11 @@
       }
     },
     {
+      "name": "lone_surrogates_and_duplicate_members_are_rejected_while_surrogate_pairs_combine",
+      "params": {"mode": 11},
+      "expect": {"stdout": "true\ntrue\ntrue\ntrue\n", "calls": {}}
+    },
+    {
       "name": "kind_names_every_value_category_and_size_counts_only_containers",
       "params": {"mode": 10},
       "expect": {

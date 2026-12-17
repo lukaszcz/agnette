@@ -18,7 +18,7 @@
     {
       "name": "invalid_toml_raises_or_returns_err",
       "params": {"mode": 4},
-      "expect": {"stdout": "broken = [\nResult::Err(error = TomlParseError(message = \"Could not parse TOML: Invalid value (at end of document)\", raw = \"broken = [\"))\n", "calls": {}}
+      "expect": {"stdout": "broken = [\ntrue\n", "calls": {}}
     },
     {
       "name": "render_valid_table",
@@ -64,6 +64,11 @@
       "name": "optional_parse_wraps_valid_document",
       "params": {"mode": 10},
       "expect": {"stdout": "true\n", "calls": {}}
+    },
+    {
+      "name": "decimal_zeros_int64_bounds_and_unrepresentable_numbers",
+      "params": {"mode": 12},
+      "expect": {"stdout": "zero = 0.0\nnegative = -0.0\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nbelow int64\n", "calls": {}}
     },
     {
       "name": "parse_render_round_trip",

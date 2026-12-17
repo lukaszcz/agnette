@@ -69,10 +69,11 @@ def implement(name):
     (log / f"base-{{name}}").write_text(" ".join(sorted(p.name for p in Path().iterdir())))
     if "Reason task is not done" in prompt:
         (log / f"revised-{{name}}").touch()
+    # Active before meeting, counted after: two meeting tasks cannot both count only themselves.
+    (log / f"active-{{name}}").touch()
     for peer in task.get("meet", []):
         (log / f"at-{{name}}").touch()
         wait_for(log / f"at-{{peer}}")
-    (log / f"active-{{name}}").touch()
     (log / f"peak-{{name}}").write_text(str(len(list(log.glob("active-*")))))
     time.sleep(task.get("hold", 0))
     (log / f"active-{{name}}").unlink()
@@ -200,10 +201,13 @@ def test_at_most_jobs_tasks_run_at_once(tmp_path: Path, env: dict[str, str]) -> 
     repo = init_repo(tmp_path / "repo", env)
     names = ("one", "two", "three", "four")
     tasks: Tasks = {name: {"files": {f"{name}.txt": "x\n"}, "hold": 0.05} for name in names}
+    # A meeting pair guarantees two tasks overlap.
+    tasks["one"]["meet"] = ["two"]
+    tasks["two"]["meet"] = ["one"]
 
     assert _deliver(tmp_path, tasks, jobs=2) == "delivered"
 
-    assert max(int(_log(tmp_path, f"peak-{name}").read_text()) for name in names) <= 2
+    assert max(int(_log(tmp_path, f"peak-{name}").read_text()) for name in names) == 2
     assert all(_file_at_head(repo, f"{name}.txt", env) == "x" for name in names)
 
 

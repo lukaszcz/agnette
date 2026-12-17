@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, MutableMapping
+from collections.abc import MutableMapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 
 from agnette.agl import artifact_serialization
-from agnette.agl.artifact_cache import clear_retained_artifacts
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.repl import ReplSession
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
@@ -57,21 +56,15 @@ class _Compiled:
 
 
 @pytest.fixture
-def compiled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Compiled]:
-    """Compile ``lib``. Tests mutate the program tables the retained standard-library
-    modules share, so the retained artifacts are dropped again afterwards."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    clear_retained_artifacts()
+def compiled(tmp_path: Path) -> _Compiled:
+    """Compile ``lib`` without the standard library, so tests may mutate its program tables."""
     graph = make_file_graph_from_files(
         tmp_path,
         {"entry": "import lib::*\n", "lib": _SOURCE},
-        default_stdlib=True,
+        default_stdlib=False,
     )
     resolved = resolve_program(graph)
-    try:
-        yield _Compiled(resolved, check_program(resolved).modules[_LIB_ID])
-    finally:
-        clear_retained_artifacts()
+    return _Compiled(resolved, check_program(resolved).modules[_LIB_ID])
 
 
 def _assert_immutable(interface: ModuleTypeInterface) -> None:
@@ -196,7 +189,7 @@ def test_image_reuses_its_immutable_interface_when_rehydrating(
 
 
 def test_repl_supersession_keeps_old_nominal_values() -> None:
-    session = ReplSession()
+    session = ReplSession(default_stdlib=False)
     session.open()
     try:
         assert session.eval_entry("record Item\n  value: int").ok
@@ -210,23 +203,23 @@ def test_repl_supersession_keeps_old_nominal_values() -> None:
 
 @pytest.mark.parametrize("edit", ["module", "dependency"])
 def test_source_and_dependency_edits_invalidate_the_owned_interface(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edit: str
+    tmp_path: Path, edit: str
 ) -> None:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    clear_retained_artifacts()
     modules = {
         "entry": "import lib::*\n",
         "lib": "import dep::*\ntype Item = Payload\n",
         "dep": "record Payload\n  value: int\n",
     }
-    first_graph = make_file_graph_from_files(tmp_path, modules)
+    first_graph = make_file_graph_from_files(tmp_path, modules, default_stdlib=False)
     first = check_program(resolve_program(first_graph)).modules[_LIB_ID]
     snapshot = first.interface
     if edit == "dependency":
         write_module_file(tmp_path / "root", "dep", "record Payload\n  value: text\n")
     else:
         write_module_file(tmp_path / "root", "lib", "import dep::*\ntype Item = text\n")
-    second_graph = make_file_graph_from_files(tmp_path, modules, module_root=tmp_path / "root")
+    second_graph = make_file_graph_from_files(
+        tmp_path, modules, default_stdlib=False, module_root=tmp_path / "root"
+    )
     second = check_program(resolve_program(second_graph)).modules[_LIB_ID]
     key = (_LIB_ID, (), "Item")
     assert second.resolved is not first.resolved

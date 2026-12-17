@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 import subprocess
 import sys
 from pathlib import Path
@@ -20,16 +21,12 @@ def _agl_imports(package: str) -> list[tuple[Path, str]]:
     package) names the submodule ``agnette.agl.x``, not the package ``agnette.agl``
     itself, so it is reported qualified with each imported name.
     """
-    imports: list[tuple[Path, str]] = []
-    for path in sorted((AGL_ROOT / package).rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.Import, ast.ImportFrom)):
-                continue
-            for module in _imported_modules(path, node):
-                if module.startswith("agnette.agl."):
-                    imports.append((path, module))
-    return imports
+    return [
+        (path, module)
+        for path in sorted((AGL_ROOT / package).rglob("*.py"))
+        for module in _imports_of_file(path)
+        if module.startswith("agnette.agl.")
+    ]
 
 
 def _imported_modules(path: Path, node: ast.Import | ast.ImportFrom) -> tuple[str, ...]:
@@ -223,15 +220,16 @@ def test_execution_package_dependency_contract(package: str, allowed: tuple[str,
     assert violations == []
 
 
-def _imports_of_file(path: Path) -> list[str]:
-    """Return every module one file imports, relatives resolved."""
+@functools.cache
+def _imports_of_file(path: Path) -> tuple[str, ...]:
+    """Return every module one file imports, relatives resolved; parsed once per run."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    return [
+    return tuple(
         module
         for node in ast.walk(tree)
         if isinstance(node, (ast.Import, ast.ImportFrom))
         for module in _imported_modules(path, node)
-    ]
+    )
 
 
 def _agnette_imports_of_file(path: Path) -> list[str]:
@@ -437,27 +435,21 @@ def test_highlighting_dependency_fences() -> None:
     """
     highlight = AGL_ROOT / "highlight"
     assert highlight.is_dir()
+    adapters = {highlight / "pygments_lexer.py", highlight / "markdown_ext.py"}
     violations = [
         f"{path.relative_to(AGL_ROOT)} imports {module}"
         for path in AGL_ROOT.rglob("*.py")
-        if path.relative_to(AGL_ROOT).parts[0] not in {"highlight", "repl", "navigation.py"}
-        for module in _agnette_imports_of_file(path)
-        if _is_allowed(module, ("agnette.agl.highlight",))
+        for module in _imports_of_file(path)
+        if (
+            path.relative_to(AGL_ROOT).parts[0] not in {"highlight", "repl", "navigation.py"}
+            and _is_allowed(module, ("agnette.agl.highlight",))
+        )
+        or (
+            path.is_relative_to(highlight)
+            and _is_allowed(module, ("agnette.agl.repl", "prompt_toolkit"))
+        )
+        or (path not in adapters and _is_allowed(module, ("pygments", "markdown", "pymdownx")))
     ]
-    for path in AGL_ROOT.rglob("*.py"):
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.Import, ast.ImportFrom)):
-                continue
-            for module in _imported_modules(path, node):
-                forbidden = path.is_relative_to(highlight) and _is_allowed(
-                    module, ("agnette.agl.repl", "prompt_toolkit")
-                )
-                adapter = path in {highlight / "pygments_lexer.py", highlight / "markdown_ext.py"}
-                if forbidden or (
-                    not adapter and _is_allowed(module, ("pygments", "markdown", "pymdownx"))
-                ):
-                    violations.append(f"{path.relative_to(AGL_ROOT)} imports {module}")
     assert violations == []
 
 

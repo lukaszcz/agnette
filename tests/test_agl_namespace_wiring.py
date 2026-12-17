@@ -21,11 +21,16 @@ from agnette.agl.scope.symbols import (
     UnknownQualifierError,
     UseDeclarationOrigin,
 )
+from agnette.agl.semantics.values import BoolValue, IntValue, Value
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.typecheck.program import check_program
+from tests._agl_helpers import agl_roots
 from tests.agl.ir_harness import (
+    completed_bindings,
     make_graph_from_files,
     make_inline_graph_from_files,
+    run_inline_ir,
+    write_module_file,
 )
 
 
@@ -33,33 +38,36 @@ def _make_graph_without_prelude(tmp_path: Path, modules: dict[str, str]) -> Modu
     return make_inline_graph_from_files(tmp_path, modules, default_stdlib=False)
 
 
+def _evaluate_without_prelude(
+    entry: str, modules: dict[str, str], tmp_path: Path
+) -> dict[str, Value]:
+    for module_path, source in modules.items():
+        write_module_file(tmp_path, module_path, source)
+    roots = agl_roots(tmp_path, include_stdlib=False)
+    return completed_bindings(run_inline_ir(entry, roots=roots, default_stdlib=False))
+
+
 def test_scope_resolves_suffix_anchor_and_tail_contributions(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
+    bindings = _evaluate_without_prelude(
+        "import services/primary/config\n"
+        "import services/secondary/config\n"
+        "import services/primary/config::primary\n"
+        "let first = /services/primary/config::primary()\n"
+        "let second = config::secondary()\n"
+        "let third = primary()\n"
+        "third",
         {
-            "entry": (
-                "import services/primary/config\n"
-                "import services/secondary/config\n"
-                "import services/primary/config::primary\n"
-                "let first = /services/primary/config::primary()\n"
-                "let second = config::secondary()\n"
-                "let third = primary()\n"
-                "third"
-            ),
             "services/primary/config": "def primary() -> int = 1",
             "services/secondary/config": "def secondary() -> int = 2",
         },
+        tmp_path,
     )
 
-    resolved = resolve_program(graph)
-    entry = resolved.modules[graph.entry_id]
-    primary = ModuleId.from_path("services/primary/config")
-    secondary = ModuleId.from_path("services/secondary/config")
-
-    assert entry.import_env.unqualified["primary"] == frozenset({(primary, "primary")})
-    resolved_modules = {ref.module_id for ref in entry.resolved.resolution.values()}
-    assert primary in resolved_modules
-    assert secondary in resolved_modules
+    assert (bindings["first"], bindings["second"], bindings["third"]) == (
+        IntValue(1),
+        IntValue(2),
+        IntValue(1),
+    )
 
 
 @pytest.mark.parametrize(
@@ -135,27 +143,21 @@ def test_bare_renamed_fieldful_constructor_must_use_a_constructor_pattern(
 
 
 def test_constructor_consumers_honor_use_tail_renames(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "use S::{E::A as X}\n"
-                "\n"
-                "scope S\n"
-                "  enum E\n    | A(value: int)\n    | B\n"
-                "end S\n"
-                "\n"
-                "let value: S::E = X(1)\n"
-                "let selected = case value of | X(_ as item) => item | _ => 0\n"
-                "let matches = value is X\n"
-                "selected\n"
-            ),
-        },
+    graph_entry = (
+        "use S::{E::A as X}\n"
+        "\n"
+        "scope S\n"
+        "  enum E\n    | A(value: int)\n    | B\n"
+        "end S\n"
+        "\n"
+        "let value: S::E = X(1)\n"
+        "let selected = case value of | X(_ as item) => item | _ => 0\n"
+        "let matches = value is X\n"
+        "selected\n"
     )
 
-    checked = check_program(resolve_program(graph))
-    constructors = tuple(checked.modules[graph.entry_id].resolved.constructor_refs.values())
-    assert any(constructor.owner_name == "A" for constructor in constructors)
+    bindings = _evaluate_without_prelude(graph_entry, {}, tmp_path)
+    assert (bindings["selected"], bindings["matches"]) == (IntValue(1), BoolValue(True))
 
 
 def test_ambiguous_whole_use_alias_constructor_qualifier_is_rejected(tmp_path: Path) -> None:
@@ -293,36 +295,24 @@ def test_imported_value_ignores_same_named_root_use_type(tmp_path: Path) -> None
 
 
 def test_inner_type_only_use_does_not_hide_root_imported_value(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import values::{x}\n"
+        "\n"
+        "scope Inner\n"
+        "  use Types::{x}\n"
+        "  def call() -> int = x()\n"
+        "end Inner\n"
+        "\n"
+        "scope Types\n"
+        "  enum x | member\n"
+        "end Types\n"
+        "\n"
+        "let result = Inner::call()\n",
+        {"values": "def x() -> int = 7\n"},
         tmp_path,
-        {
-            "entry": (
-                "import values::{x}\n"
-                "\n"
-                "scope Inner\n"
-                "  use Types::{x}\n"
-                "  def call() -> int = x()\n"
-                "end Inner\n"
-                "\n"
-                "scope Types\n"
-                "  enum x | member\n"
-                "end Types\n"
-                "\n"
-                "Inner::call()\n"
-            ),
-            "values": "def x() -> int = 7\n",
-        },
     )
 
-    resolved = resolve_program(graph)
-
-    x_refs = [
-        ref
-        for ref in resolved.modules[graph.entry_id].resolved.resolution.values()
-        if ref.name == "x"
-    ]
-    assert {ref.module_id for ref in x_refs} == {ModuleId.from_path("values")}
-    check_program(resolved)
+    assert bindings["result"] == IntValue(7)
 
 
 def test_inner_type_only_use_preserves_outer_value_ambiguity(tmp_path: Path) -> None:
@@ -1258,35 +1248,22 @@ def test_qualified_applied_type_routes_deduplicate_same_origin(tmp_path: Path) -
 
 
 def test_inner_use_shadows_root_import_and_use_contributions(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import a::{x}\n"
+        "use a::*\n"
+        "import b\n"
+        "\n"
+        "scope Inner\n"
+        "  use b::*\n"
+        "  def selected() -> int = x()\n"
+        "end Inner\n"
+        "\n"
+        "let result = Inner::selected()\n",
+        {"a": "def x() -> int = 1\n", "b": "def x() -> int = 2\n"},
         tmp_path,
-        {
-            "entry": (
-                "import a::{x}\n"
-                "use a::*\n"
-                "import b\n"
-                "\n"
-                "scope Inner\n"
-                "  use b::*\n"
-                "  def selected() -> int = x()\n"
-                "end Inner\n"
-                "\n"
-                "Inner::selected()\n"
-            ),
-            "a": "def x() -> int = 1\n",
-            "b": "def x() -> int = 2\n",
-        },
     )
 
-    resolved = resolve_program(graph)
-
-    x_refs = [
-        ref
-        for ref in resolved.modules[graph.entry_id].resolved.resolution.values()
-        if ref.name == "x"
-    ]
-    assert {ref.module_id for ref in x_refs} == {ModuleId.from_path("b")}
-    check_program(resolved)
+    assert bindings["result"] == IntValue(2)
 
 
 _BARE_TYPE_USES = [
@@ -2024,34 +2001,28 @@ def test_anchored_constructor_route_never_falls_back_to_a_local_type(tmp_path: P
 
 def test_spec_suffixes_anchor_and_two_line_bare_full_idiom(tmp_path: Path) -> None:
     """Suffixes filter by member, anchors select exactly, and imports union."""
-    graph = _make_graph_without_prelude(
-        tmp_path,
-        {
-            "entry": (
-                "import std/config\n"
-                "import std/list/config\n"
-                "import extra/config hiding retries\n"
-                "import utils/api\n"
-                "import utils/api::bare\n"
-                "let a = config::retries()\n"
-                "let b = list/config::opt()\n"
-                "let c = /std/config::opt()\n"
-                "let d = bare()\n"
-                "let e = api::full()\n"
-                "e"
-            ),
-            "std/config": "def retries() -> int = 1\ndef opt() -> int = 2",
-            "std/list/config": "def opt() -> int = 3",
-            "extra/config": "def retries() -> int = 4\ndef opt() -> int = 5",
-            "utils/api": "def bare() -> int = 6\ndef full() -> int = 7",
-        },
+    modules = {
+        "std/config": "def retries() -> int = 1\ndef opt() -> int = 2",
+        "std/list/config": "def opt() -> int = 3",
+        "extra/config": "def retries() -> int = 4\ndef opt() -> int = 5",
+        "utils/api": "def bare() -> int = 6\ndef full() -> int = 7",
+    }
+    entry = (
+        "import std/config\n"
+        "import std/list/config\n"
+        "import extra/config hiding retries\n"
+        "import utils/api\n"
+        "import utils/api::bare\n"
+        "let a = config::retries()\n"
+        "let b = list/config::opt()\n"
+        "let c = /std/config::opt()\n"
+        "let d = bare()\n"
+        "let e = api::full()\n"
+        "e"
     )
+    bindings = _evaluate_without_prelude(entry, modules, tmp_path)
 
-    resolved = resolve_program(graph)
-    entry = resolved.modules[graph.entry_id]
-    assert entry.import_env.unqualified["bare"] == frozenset(
-        {(ModuleId.from_path("utils/api"), "bare")}
-    )
+    assert [bindings[name] for name in "abcde"] == [IntValue(value) for value in (1, 3, 2, 6, 7)]
 
 
 def test_hiding_repairs_a_suffix_ambiguity_and_new_import_makes_it_loud(tmp_path: Path) -> None:

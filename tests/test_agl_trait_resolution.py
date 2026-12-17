@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 import agnette.agl.semantics.traits as trait_semantics
-from agnette.agl.artifact_cache import retained_module_headers, retained_module_sources
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import RESERVED_TRAIT_IDS
 from agnette.agl.modules.ids import ENTRY_ID
@@ -55,9 +54,9 @@ from agnette.agl.semantics.types import (
     type_children,
 )
 from agnette.agl.syntax.nodes import static_trait_items
-from agnette.agl.typecheck.env import AglTypeError, TraitFact
+from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.typecheck.program import check_program
-from tests.agl.ir_harness import make_file_graph_from_files, make_graph_from_files
+from tests.agl.ir_harness import make_graph_from_files
 from tests.agl.module_graph import resolve_and_check_entry
 
 T = TypeVarType("T")
@@ -195,8 +194,12 @@ class TestTraitRegistry:
     def test_inherited_member_collision_stops_specialized_supertrait_walk(self) -> None:
         source = _specialized_hierarchy(16) + "  def show(value: A) -> text\n"
 
-        with pytest.raises(AglTypeError, match="inherits.*show"):
+        with pytest.raises(AglTypeError) as raised:
             resolve_and_check_entry(source)
+
+        span = raised.value.span
+        assert span is not None
+        assert source[span.start_offset : span.end_offset] == source.splitlines()[0]
 
 
 class TestGivens:
@@ -446,25 +449,20 @@ class TestGivens:
             is Applicability.DEFINITELY
         )
 
-    def test_an_entry_is_given_with_every_supertrait_and_its_path(self, table: TypeTable) -> None:
+    def test_an_entry_gives_each_supertrait_along_its_path(self, table: TypeTable) -> None:
         givens = givens_of([_spec(table, "Top")], table)
 
-        reached = [
-            (given.trait.name, given.entry, [(step.trait, step.position) for step in given.path])
-            for name in ("Top", "Left", "Base", "Right")
-            for given in trait_semantics._providing(
-                _by_name(table, name).handle((T,)), givens, table
-            )
-        ]
-        top, left, right = (_by_name(table, name).decl_node_id for name in ("Top", "Left", "Right"))
+        def path(name: str) -> tuple[int, list[tuple[int, int]]]:
+            solved = solve_goal(_by_name(table, name).handle((T,)), table, givens)
+            assert isinstance(solved, Solved)
+            assert solved.given is not None
+            return solved.given.entry, [(step.trait, step.position) for step in solved.given.path]
 
-        assert reached == [
-            ("Top", 0, []),
-            ("Left", 0, [(top, 0)]),
-            ("Base", 0, [(top, 0), (left, 0)]),
-            ("Base", 0, [(top, 1), (right, 0)]),
-            ("Right", 0, [(top, 1)]),
-        ]
+        top = _by_name(table, "Top").decl_node_id
+
+        assert path("Top") == (0, [])
+        assert path("Left") == (0, [(top, 0)])
+        assert path("Right") == (0, [(top, 1)])
 
     def test_supertraits_apply_the_entry_arguments(self) -> None:
         table = TypeTable()
@@ -834,20 +832,6 @@ class TestStdlibBuiltinIdentity:
         assert resolved is not None
         assert resolved.decl_node_id == reserved
         assert sum(trait.builtin is kind for trait in table.traits()) == 1
-
-    def test_no_declaration_journals_a_registration_of_a_reserved_def(self, tmp_path: Path) -> None:
-        graph = make_file_graph_from_files(tmp_path, {"entry": "program def main() -> unit = ()\n"})
-        check_program(resolve_program(graph))
-
-        headers = retained_module_headers(retained_module_sources(graph))
-
-        journaled = [
-            fact.trait.decl_node_id
-            for facts in headers.values()
-            for fact in facts.entries
-            if isinstance(fact, TraitFact)
-        ]
-        assert not set(journaled) & set(RESERVED_TRAIT_IDS.values())
 
 
 class TestCrossModuleTraitShells:

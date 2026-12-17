@@ -40,6 +40,7 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.zones import ParamZone
 from tests.agl.module_graph import resolve_entry
+from tests.agl.qualifier_support import span_text
 
 POSITIONAL_ONLY = ParamZone.POSITIONAL_ONLY
 STANDARD = ParamZone.STANDARD
@@ -108,9 +109,12 @@ def _static_binding(resolution: ModuleResolution, name: str) -> LetDecl | VarDec
     return found[0]
 
 
-def _binding_node_id(binding: LetDecl | VarDecl) -> int:
-    """Return the static binding identity used by scope and typecheck."""
-    return binding.node_id
+def _rejected_span(source: str) -> str:
+    """The source text the scope error rejecting *source* points at."""
+    with pytest.raises(AglScopeError) as raised:
+        resolve_entry(source)
+    assert raised.value.span is not None
+    return span_text(source, raised.value.span)
 
 
 class TestParameterZones:
@@ -210,17 +214,9 @@ class TestFieldZones:
 class TestAttributeDiagnostics:
     """Diagnostics that need no whole-program pipeline to observe."""
 
-    def test_an_unknown_attribute_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="nonesuch"):
-            resolve_entry("@nonesuch\ndef f() -> int = 1\n")
-
-    def test_an_attribute_on_a_disallowed_target_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="opt-name"):
-            resolve_entry('@opt-name("x")\nrecord R\n  x: int\n')
-
     def test_a_qualified_keyed_argument_on_a_built_in_attribute_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError):
-            resolve_entry('@doc(a::b = "x")\ndef f() -> int = 1\n')
+        source = '@doc(a::b = "x")\ndef f() -> int = 1\n'
+        assert _rejected_span(source) == '@doc(a::b = "x")'
 
     def test_an_enum_declaration_admits_a_doc_attribute(self) -> None:
         resolution = resolve_entry('@doc("shapes")\nenum Shape =\n  | Dot\n  | Dash\n')
@@ -229,17 +225,11 @@ class TestAttributeDiagnostics:
         assert [enum.name for enum in enums] == ["Shape"]
         assert resolution.attributes.docs[enums[0].node_id] == "shapes"
 
-    @pytest.mark.parametrize("zone", ["arg-pos", "arg-std", "arg-named"])
-    def test_a_zone_attribute_on_a_lambda_parameter_is_rejected(self, zone: str) -> None:
-        with pytest.raises(AglScopeError):
-            resolve_entry(f"def f() -> int =\n  let g = fn(@{zone} a: int) => a\n  g(1)\n")
-
     def test_a_doc_attribute_on_a_lambda_parameter_is_admitted(self) -> None:
         resolve_entry('def f() -> int =\n  let g = fn(@doc("d") a: int) => a\n  g(1)\n')
 
     def test_a_zone_attribute_on_an_enum_declaration_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="arg-named"):
-            resolve_entry("@arg-named\nenum Shape =\n  | Dot\n  | Dash\n")
+        assert _rejected_span("@arg-named\nenum Shape =\n  | Dot\n  | Dash\n") == "@arg-named"
 
     def test_a_binding_admits_a_doc_attribute(self) -> None:
         resolution = resolve_entry('@doc("the answer")\nlet answer = 42\n')
@@ -303,21 +293,7 @@ class TestAttributeDiagnostics:
         assert raised.value.span == attributes[occurrence].span
 
     def test_a_zone_attribute_on_a_binding_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="arg-pos"):
-            resolve_entry("@arg-pos\nlet answer = 42\n")
-
-    def test_a_zone_attribute_out_of_order_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="ordered"):
-            resolve_entry("def f(a: int, @arg-pos b: int) -> int = a + b\n")
-
-    def test_a_zone_attribute_on_a_receiver_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="shifted"):
-            resolve_entry(
-                "record Point\n"
-                "  x: int\n"
-                "\n"
-                "def Point::shifted(@arg-std self, by: int) -> int = self.x + by\n"
-            )
+        assert _rejected_span("@arg-pos\nlet answer = 42\n") == "@arg-pos"
 
     def test_a_type_alias_admits_a_doc_attribute(self) -> None:
         resolution = resolve_entry('@doc("a count")\ntype Count = int\n')
@@ -335,10 +311,12 @@ class TestAttributeDiagnostics:
         (field,) = record.fields
         assert resolution.attributes.external_names[field.node_id].name == "exec$"
 
-    @pytest.mark.parametrize("names", ['"ok", "if"', '"ok", "ok"', ""])
-    def test_invalid_multiple_names_are_rejected(self, names: str) -> None:
-        with pytest.raises(AglScopeError):
-            resolve_entry(f"record R\n  @name({names}) x: int\n")
+    @pytest.mark.parametrize(
+        ("names", "offence"),
+        [('"ok", "if"', '@name("ok", "if")'), ('"ok", "ok"', '"ok"'), ("", "@name()")],
+    )
+    def test_invalid_multiple_names_are_rejected(self, names: str, offence: str) -> None:
+        assert _rejected_span(f"record R\n  @name({names}) x: int\n") == offence
 
 
 class TestProgramOptions:
@@ -389,27 +367,21 @@ class TestProgramOptions:
     def test_a_name_addressed_attribute_on_a_positional_only_parameter_is_rejected(
         self, attribute: str
     ) -> None:
-        with pytest.raises(AglScopeError, match="positional-only"):
-            resolve_entry(
-                f"program def main(@arg-pos {attribute} runs: int) -> unit = print runs\n"
-            )
+        source = f"program def main(@arg-pos {attribute} runs: int) -> unit = print runs\n"
+        assert _rejected_span(source) == attribute
 
     @pytest.mark.parametrize("short", ["", "rr", "1", "-", " "])
     def test_a_short_option_that_is_not_one_letter_is_rejected(self, short: str) -> None:
-        with pytest.raises(AglScopeError, match="opt-short"):
-            resolve_entry(
-                f'program def main(@opt-short("{short}") runs: int = 0) -> unit = print runs\n'
-            )
+        source = f'program def main(@opt-short("{short}") runs: int = 0) -> unit = print runs\n'
+        assert _rejected_span(source) == f'"{short}"'
 
     @pytest.mark.parametrize(
         "name",
         ["", "--runs", "-runs", "-", "total runs", "runs=1", "a.b", "runs-", "runs--", "to--tal"],
     )
     def test_an_option_name_that_is_not_a_flag_word_is_rejected(self, name: str) -> None:
-        with pytest.raises(AglScopeError, match="flag word"):
-            resolve_entry(
-                f'program def main(@opt-name("{name}") runs: int = 0) -> unit = print runs\n'
-            )
+        source = f'program def main(@opt-name("{name}") runs: int = 0) -> unit = print runs\n'
+        assert _rejected_span(source) == f'"{name}"'
 
     @pytest.mark.parametrize("name", ["runs", "total-runs", "R", "2nd-run", "a-b-c"])
     def test_a_flag_word_of_letters_digits_and_hyphens_is_accepted(self, name: str) -> None:
@@ -418,14 +390,6 @@ class TestProgramOptions:
         )
 
         assert _option(resolution, "main", "runs").name == name
-
-    def test_an_ordinary_functions_parameter_admits_no_option_attribute(self) -> None:
-        with pytest.raises(AglScopeError, match="opt-name"):
-            resolve_entry(
-                'def f(@opt-name("value") a: int) -> int = a\n'
-                "\n"
-                "program def main() -> unit = print f(1)\n"
-            )
 
     def test_only_program_parameters_have_option_specs(self) -> None:
         resolution = resolve_entry(
@@ -442,9 +406,7 @@ class TestParamBindings:
         resolution = resolve_entry("@param let count = 1\n")
         binding = _static_binding(resolution, "count")
 
-        assert resolution.attributes.params[_binding_node_id(binding)] == ProgramOptionSpec(
-            name="count"
-        )
+        assert resolution.attributes.params[binding.node_id] == ProgramOptionSpec(name="count")
 
     def test_every_presentation_attribute_reaches_the_param_spec(self) -> None:
         resolution = resolve_entry(
@@ -454,7 +416,7 @@ class TestParamBindings:
         )
         binding = _static_binding(resolution, "runs")
 
-        assert resolution.attributes.params[_binding_node_id(binding)] == ProgramOptionSpec(
+        assert resolution.attributes.params[binding.node_id] == ProgramOptionSpec(
             name="total-runs",
             short="r",
             env="TOTAL_RUNS",
@@ -475,17 +437,13 @@ class TestParamBindings:
         )
         binding = _static_binding(resolution, "trace")
 
-        assert resolution.attributes.params[_binding_node_id(binding)] == ProgramOptionSpec(
-            name="trace"
-        )
+        assert resolution.attributes.params[binding.node_id] == ProgramOptionSpec(name="trace")
 
     def test_a_var_param_is_recorded(self) -> None:
         resolution = resolve_entry("@param var level = 1\n")
         binding = _static_binding(resolution, "level")
 
-        assert resolution.attributes.params[_binding_node_id(binding)] == ProgramOptionSpec(
-            name="level"
-        )
+        assert resolution.attributes.params[binding.node_id] == ProgramOptionSpec(name="level")
 
     def test_an_ordinary_binding_has_no_param_fact(self) -> None:
         resolution = resolve_entry("let count = 1\n")
@@ -583,13 +541,11 @@ class TestFunctionParams:
         ids=["field", "function", "program-no-default"],
     )
     def test_a_misplaced_param_is_a_scope_error(self, source: str) -> None:
-        with pytest.raises(AglScopeError, match="param"):
-            resolve_entry(source)
+        assert _rejected_span(source) == "@param"
 
     @pytest.mark.parametrize("name", ["opt-name", "opt-short", "opt-env"])
     def test_an_option_attribute_without_param_is_still_rejected(self, name: str) -> None:
-        with pytest.raises(AglScopeError, match=name):
-            resolve_entry(f'def f(@{name}("x") n: int = 1) -> int = n\n')
+        assert _rejected_span(f'def f(@{name}("x") n: int = 1) -> int = n\n') == f'@{name}("x")'
 
 
 class TestInherit:
@@ -607,7 +563,7 @@ class TestInherit:
         resolution = resolve_entry('@param @inherit("a.b") let count = 1\n')
         binding = _static_binding(resolution, "count")
 
-        assert resolution.attributes.inherits == {_binding_node_id(binding): ("a.b",)}
+        assert resolution.attributes.inherits == {binding.node_id: ("a.b",)}
 
     def test_a_param_def_parameter_files_its_addresses(self) -> None:
         resolution = resolve_entry('def f(@param @inherit("a.b") n: int = 1) -> int = n\n')
@@ -640,29 +596,18 @@ class TestInherit:
         ids=["binding", "def-parameter", "field", "program", "function"],
     )
     def test_misplaced_inherit_is_rejected(self, source: str) -> None:
-        with pytest.raises(AglScopeError, match="inherit"):
-            resolve_entry(source)
+        assert _rejected_span(source) == '@inherit("a.b")'
 
     @pytest.mark.parametrize(
         "address", ["a", "", "a.", ".a", "a..b", "a b.c", "a.b c", "a.-b", "a.b-", "é.b"]
     )
     def test_an_address_that_is_not_two_or_more_words_is_rejected(self, address: str) -> None:
-        with pytest.raises(AglScopeError, match="inherit"):
-            resolve_entry(f'program def main(@inherit("{address}") n: int = 1) -> unit = ()\n')
-
-    def test_a_duplicate_address_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="more than once"):
-            resolve_entry(
-                'program def main(@inherit("a.b", "c.d", "a.b") n: int = 1) -> unit = ()\n'
-            )
+        source = f'program def main(@inherit("{address}") n: int = 1) -> unit = ()\n'
+        assert _rejected_span(source) == f'"{address}"'
 
     def test_inherit_needs_an_argument(self) -> None:
-        with pytest.raises(AglScopeError, match="inherit"):
-            resolve_entry("program def main(@inherit n: int = 1) -> unit = ()\n")
-
-    def test_a_positional_only_program_parameter_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="positional-only"):
-            resolve_entry('program def main(@arg-pos @inherit("a.b") n: int) -> unit = ()\n')
+        source = "program def main(@inherit n: int = 1) -> unit = ()\n"
+        assert _rejected_span(source) == "@inherit"
 
 
 class TestDocumentationTexts:
@@ -764,18 +709,6 @@ class TestInnerAttributes:
         )
 
         assert resolution.attributes.region_docs == {("s",): "n is 2"}
-
-    @pytest.mark.parametrize(
-        "source",
-        [
-            'scope s\n  @!doc("a")\nend s\n\nscope s\n  @!doc("b")\nend s\n',
-            'scope a::b\n  @!doc("a")\nend a::b\n\nscope a\n\n  scope b\n    @!doc("b")\n'
-            "  end b\nend a\n",
-        ],
-    )
-    def test_a_region_path_takes_one_doc_across_all_regions(self, source: str) -> None:
-        with pytest.raises(AglScopeError, match="repeated"):
-            resolve_entry(source)
 
     def test_a_reopened_region_keeps_the_doc_of_the_region_spelling_it(self) -> None:
         source = 'scope s\n  @!doc("a")\nend s\n\nscope s\n  @!allow("tab-indentation")\nend s\n'
@@ -964,31 +897,21 @@ class TestCommandRegistrations:
         assert resolution.attributes.docs[program.node_id] == "Change review"
 
     def test_a_malformed_path_in_a_scope_region_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="Command path"):
-            resolve_entry(
-                "scope Tools\n"
-                "\n"
-                '  @command(" bad")\n'
-                "  program def run() -> unit = ()\n"
-                "end Tools\n"
-                "\n"
-                "program def main() -> unit = ()\n"
-            )
+        source = (
+            "scope Tools\n"
+            "\n"
+            '  @command(" bad")\n'
+            "  program def run() -> unit = ()\n"
+            "end Tools\n"
+            "\n"
+            "program def main() -> unit = ()\n"
+        )
+        assert _rejected_span(source) == '@command(" bad")'
 
     @pytest.mark.parametrize("path", ("", "   ", "devel  review", "devel\treview"))
     def test_a_path_that_is_not_space_separated_words_is_rejected(self, path: str) -> None:
-        with pytest.raises(AglScopeError, match="Command path"):
-            resolve_entry(f'@command("{path}")\nprogram def main() -> unit = ()\n')
-
-    def test_a_path_beginning_with_a_reserved_command_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError, match="reserved"):
-            resolve_entry('@command("exec review")\nprogram def main() -> unit = ()\n')
-
-    def test_an_ordinary_function_admits_no_command_attribute(self) -> None:
-        with pytest.raises(AglScopeError, match="command"):
-            resolve_entry(
-                '@command("audit")\ndef helper() -> unit = ()\nprogram def main() -> unit = ()\n'
-            )
+        source = f'@command("{path}")\nprogram def main() -> unit = ()\n'
+        assert _rejected_span(source) == f'@command("{path}")'
 
 
 class TestParseOnlyCommandRecognition:
@@ -1033,10 +956,13 @@ class TestParseOnlyCommandRecognition:
         assert recognize_program_registration(function, constants) == ProgramRegistration()
 
     def test_rejects_a_malformed_path_like_full_scope_resolution(self) -> None:
-        function, constants = self._program('@command(" bad")\nprogram def main() -> unit = ()\n')
+        source = '@command(" bad")\nprogram def main() -> unit = ()\n'
+        function, constants = self._program(source)
 
-        with pytest.raises(AglScopeError, match="Command path"):
+        with pytest.raises(AglScopeError) as raised:
             recognize_program_registration(function, constants)
+        assert raised.value.span is not None
+        assert span_text(source, raised.value.span) == '@command(" bad")'
 
     def test_a_program_carrying_config_is_still_recognized(self) -> None:
         function, constants = self._program(

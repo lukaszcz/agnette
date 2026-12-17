@@ -15,7 +15,6 @@ import agnette.agm.commands.pkg.check as check_command
 import agnette.agm.commands.pkg.create as create_command
 import agnette.agm.commands.pkg.install as install_command
 from agnette.agm.cli_support.args import PkgCheckArgs, PkgCreateArgs, PkgInstallArgs
-from agnette.config.context import ConfigContext
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 
 
@@ -29,19 +28,17 @@ def _unreadable_source(tmp_path: Path) -> Path:
     return tmp_path / ("x" * 300)
 
 
-def _use_temp_home(monkeypatch: pytest.MonkeyPatch, module: object, tmp_path: Path) -> None:
-    """Point one package command's config context at a private temporary home."""
-    monkeypatch.setattr(
-        module,
-        "current_config_context",
-        lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-    )
+def _use_temp_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Run the package commands with a private home and working directory."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("AGM_HOME", raising=False)
+    monkeypatch.chdir(tmp_path)
 
 
 def test_check_reports_an_unreadable_source_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _use_temp_home(monkeypatch, check_command, tmp_path)
+    _use_temp_home(monkeypatch, tmp_path)
 
     with pytest.raises(SystemExit) as exc_info:
         check_command.run(PkgCheckArgs(directory=str(_unreadable_source(tmp_path))))
@@ -53,7 +50,7 @@ def test_check_reports_an_unreadable_source_path(
 def test_create_reports_an_unreadable_source_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _use_temp_home(monkeypatch, create_command, tmp_path)
+    _use_temp_home(monkeypatch, tmp_path)
 
     with pytest.raises(SystemExit) as exc_info:
         create_command.run(PkgCreateArgs(directory=str(_unreadable_source(tmp_path)), output=None))
@@ -65,7 +62,7 @@ def test_create_reports_an_unreadable_source_path(
 def test_install_reports_an_unreadable_source_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _use_temp_home(monkeypatch, install_command, tmp_path)
+    _use_temp_home(monkeypatch, tmp_path)
 
     with pytest.raises(SystemExit) as exc_info:
         install_command.run(
@@ -81,8 +78,7 @@ def test_check_reports_an_unreadable_activation_index(
 ) -> None:
     """Resolving the checked package's Python overlay reads the activation index."""
     home = tmp_path / "home"
-    monkeypatch.setenv("AGM_HOME", str(home / ".agm"))
-    _use_temp_home(monkeypatch, check_command, tmp_path)
+    _use_temp_home(monkeypatch, tmp_path)
     index = home / ".agm" / "packages" / "index.toml"
     index.parent.mkdir(parents=True)
     index.write_text("packages = 1\n", encoding="utf-8")

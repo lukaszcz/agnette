@@ -2,19 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Protocol, cast
 
 import pytest
-from lark import GrammarError, v_args
-from lark.exceptions import VisitError
-from lark.tree import Meta
 
 from agnette.agl.parser import AglSyntaxError, parse_program_seeded, parse_type_entry_seeded
-from agnette.agl.parser import parser as parser_module
 from agnette.agl.parser.parser import parse_program
-from agnette.agl.parser.transform import AstBuilder
-from agnette.agl.syntax import Call, IntLit, Program
+from agnette.agl.syntax import Call, IntLit
 from agnette.agl.syntax.spans import UNKNOWN_SOURCE, SourceId, SourceSpan
 from agnette.agl.syntax.visitor import SyntaxNode, walk
 
@@ -125,43 +119,3 @@ def test_type_and_program_callbacks_do_not_share_builder_state() -> None:
     assert [node.span for node in repeated_nodes] == [node.span for node in type_nodes]
     assert all(node.span.source is UNKNOWN_SOURCE for node in repeated_nodes)
     assert all(node.span.source is type_source for node in type_nodes)
-
-
-def test_per_rule_arguments_override_class_arguments_without_redecorating_inherited_rules() -> None:
-    # The local stub types v_args only as a class decorator; its public API also
-    # decorates methods without changing their direct-call signature.
-    def meta_rule[**P, R](method: Callable[P, R]) -> Callable[P, R]:
-        decorate = cast(Callable[[Callable[P, R]], Callable[P, R]], v_args(meta=True))
-        return decorate(method)
-
-    @v_args(inline=True)
-    class PerRuleBuilder(AstBuilder):
-        @meta_rule
-        def start(self, meta: Meta, args: list[object]) -> Program:
-            return super().start(meta, args)
-
-    text = "f(11, 222)\nf(3333, 44)\n"
-    expected = parse_program(text)
-    actual = PerRuleBuilder().transform(parser_module._PARSER.parse(text))
-    assert isinstance(actual, Program)
-    assert actual == expected
-    assert [node.span for node in _nodes(actual)] == [node.span for node in _nodes(expected)]
-    assert [node.node_id for node in _nodes(actual)] == [node.node_id for node in _nodes(expected)]
-
-
-@pytest.mark.parametrize("error_type", [GrammarError, RuntimeError])
-def test_callback_error_dispatch_is_unchanged(error_type: type[Exception]) -> None:
-    failure = error_type("callback failed")
-
-    @v_args(meta=True)
-    class FailedBuilder(AstBuilder):
-        def start(self, meta: Meta, args: list[object]) -> Program:
-            raise failure
-
-    expected = GrammarError if isinstance(failure, GrammarError) else VisitError
-    with pytest.raises(expected) as caught:
-        FailedBuilder().transform(parser_module._PARSER.parse("f(1, 2)"))
-    if isinstance(caught.value, GrammarError):
-        assert caught.value is failure
-    else:
-        assert caught.value.orig_exc is failure

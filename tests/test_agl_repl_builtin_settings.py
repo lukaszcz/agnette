@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from shutil import copyfile
+from unittest.mock import patch
 
 import pytest
 
@@ -24,6 +25,7 @@ from agnette.agl.repl import ReplSession
 from agnette.agl.runtime.host_settings import HostSettingsPolicy
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
 from agnette.agl.semantics.values import BoolValue, IntValue, RecordValue, TextValue, Value
+from agnette.core.process import ProcessCaptureResult
 from tests._agl_helpers import (
     agent_value,
     engine_config_values,
@@ -43,6 +45,7 @@ from tests._agl_helpers import (
 from tests._agl_helpers import (
     unopened_repl_session as _unopened_session,
 )
+from tests._process_helpers import process_result
 
 _STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
 
@@ -87,6 +90,22 @@ class _FencedAgent:
     def __call__(self, request: AgentRequest) -> AgentResponse:
         self.calls += 1
         return AgentResponse(content="```json\n42\n```")
+
+
+def _live_exec_timeout(session: ReplSession) -> float | None:
+    """Return the idle timeout the next entry's ``exec`` hands the process boundary."""
+    observed: list[float | None] = []
+
+    def shell(
+        args: list[str], *, idle_timeout: float | None = None, **_: object
+    ) -> ProcessCaptureResult:
+        observed.append(idle_timeout)
+        return process_result()
+
+    with patch("agnette.core.process.run_capture_result", side_effect=shell):
+        _ok(session, 'import std/exec::*\nexec("true")')
+    (timeout,) = observed
+    return timeout
 
 
 def _read(session: ReplSession, key: str) -> Value:
@@ -168,7 +187,7 @@ class TestRuntimeLiveEffectCarryForward:
         _ok(s, 'std/config::timeout := Some("45s")')
         _ok(s, "let unrelated = 1")
         # The written timeout is retained as the live shell-exec timeout.
-        assert s._shell_exec_timeout == 45.0
+        assert _live_exec_timeout(s) == 45.0
 
     def test_strict_json_write_makes_later_ask_strict(self) -> None:
         agent = _FencedAgent()
@@ -196,20 +215,14 @@ class TestDefaultsAndSeeding:
     """A session that never writes ``std/config`` reads the engine defaults."""
 
     def test_explicit_false_strict_json_seed_overrides_and_survives_reset(
-        self, tmp_path: Path
+        self, declared_defaults_stdlib: Path
     ) -> None:
-        stdlib_root = tmp_path / "stdlib"
-        config_path = stdlib_root / "src" / "config.agl"
-        config_path.parent.mkdir(parents=True)
-        config_path.write_text("builtin var strict-json: bool = true\n", encoding="utf-8")
-        _copy_core_and_option(config_path.parent)
-        unseeded = ReplSession(stdlib_root=stdlib_root, default_stdlib=False)
+        unseeded = _session(stdlib_root=declared_defaults_stdlib)
         _ok(unseeded, "import std/config")
         assert _read(unseeded, "strict-json") == BoolValue(True)
 
-        s = ReplSession(
-            stdlib_root=stdlib_root,
-            default_stdlib=False,
+        s = _session(
+            stdlib_root=declared_defaults_stdlib,
             engine_base=engine_config_values({"strict-json": False}),
         )
 
@@ -251,7 +264,7 @@ class TestDefaultsAndSeeding:
         assert isinstance(value, RecordValue)
         assert value.fields["value"] == TextValue("0.0000001s")
         _ok(s, "std/config::timeout := std/config::timeout")
-        assert s._shell_exec_timeout == 0.0000001
+        assert _live_exec_timeout(s) == 0.0000001
 
         s.reset()
         value = _ok(s, "import std/config\nstd/config::timeout").value
@@ -389,7 +402,7 @@ class TestResetHostSeedPrecedence:
         s.reset()
         _ok(s, "import std/config")
         _assert_setting(s, "timeout", ("Some", "value", TextValue("0.0000001s")))
-        assert s._shell_exec_timeout == 0.0000001
+        assert _live_exec_timeout(s) == 0.0000001
 
 
 class TestTimeoutSeedWinsOverDriverArgument:
@@ -398,8 +411,8 @@ class TestTimeoutSeedWinsOverDriverArgument:
     ``shell_exec_timeout`` reaches the session twice: once as the typed
     ``engine_base`` seed mapping and once as the raw constructor argument,
     which is only a fallback for an unseeded key. These tests deliberately
-    make the two disagree and pin that the session's own live field
-    (``_shell_exec_timeout``) follows the seed, not the disagreeing argument.
+    make the two disagree and pin that the timeout ``exec`` runs under follows
+    the seed, not the disagreeing argument.
     """
 
     def test_engine_base_seed_wins_over_the_shell_exec_timeout_argument(self) -> None:
@@ -408,7 +421,7 @@ class TestTimeoutSeedWinsOverDriverArgument:
             shell_exec_timeout=30.0,
             engine_base=engine_config_values({"timeout": "5s"}),
         )
-        assert s._shell_exec_timeout == 5.0
+        assert _live_exec_timeout(s) == 5.0
 
     def test_engine_base_seed_of_none_wins_over_the_shell_exec_timeout_argument(self) -> None:
         # An explicit empty ``Option`` (a "no timeout" host control) must win
@@ -418,7 +431,7 @@ class TestTimeoutSeedWinsOverDriverArgument:
             shell_exec_timeout=30.0,
             engine_base=engine_config_values({"timeout": None}),
         )
-        assert s._shell_exec_timeout is None
+        assert _live_exec_timeout(s) is None
 
 
 class TestSeedGovernsRuntimeEffectOverDriverArgument:
@@ -507,10 +520,6 @@ class TestResetSeedWinsOverDriverArgument:
     agree there; these tests deliberately make them disagree to pin which one
     ``:reset`` restores.  The seed must win, so that a reset session's live
     interpreter setting agrees with the register a later entry reads.
-
-    The timeout cases observe ``_shell_exec_timeout`` directly, and immediately
-    after the reset: a seeded timeout register is what every following entry is
-    seeded from, so it would mask a stale live field on the next entry.
     """
 
     def test_strict_json_seed_wins_over_the_driver_argument(self) -> None:
@@ -535,7 +544,7 @@ class TestResetSeedWinsOverDriverArgument:
         _ok(s, "import std/config")
         _ok(s, 'std/config::timeout := Some("99s")')
         s.reset()
-        assert s._shell_exec_timeout == 5.0
+        assert _live_exec_timeout(s) == 5.0
         _ok(s, "import std/config")
         value = _read(s, "timeout")
         assert isinstance(value, RecordValue)
@@ -550,10 +559,10 @@ class TestResetSeedWinsOverDriverArgument:
             engine_base=engine_config_values({"timeout": None}),
         )
         _ok(s, "import std/config")
-        assert s._shell_exec_timeout is None
+        assert _live_exec_timeout(s) is None
         _ok(s, 'std/config::timeout := Some("99s")')
         s.reset()
-        assert s._shell_exec_timeout is None
+        assert _live_exec_timeout(s) is None
         _ok(s, "import std/config")
         result = _read_result(s, "timeout")
         assert isinstance(result.value, RecordValue)
@@ -564,36 +573,17 @@ class TestResetSeedWinsOverDriverArgument:
 class TestResetRestoresMixedSeedOrigins:
     """One ``:reset`` restores every key together, regardless of its origin.
 
-    The per-key tests above (``TestResetHostSeedPrecedence``,
-    ``TestResetDeclaredDefaultPrecedence``) each isolate a single key against
-    its own dedicated session. This pins the state the seed-map/current-map
-    consolidation (folding ``_engine_base`` and ``_declared_engine_defaults``
-    into one ``_engine_seed``, and the three persisted-register fields into
-    one ``_current``) put most at risk: a single session seeded with an
-    explicit CLI/host value for one key (``timeout``) AND a std/config
-    declared default LEARNED FROM SOURCE for another (``trace-file``), with both
-    then overwritten by a source write, must have one ``:reset`` restore both
-    together from the same seed map.
+    The per-key tests above each isolate a single key against its own session.
+    Here one session holds a host seed for one key (``timeout``) AND a
+    ``std/config`` declared default learned from source for another
+    (``trace-file``); after a source write over both, one ``:reset`` restores both.
     """
 
     def test_reset_restores_a_cli_seeded_key_and_a_source_learned_declared_default(
-        self, tmp_path: Path
+        self, declared_defaults_stdlib: Path
     ) -> None:
-        stdlib_root = tmp_path / "stdlib"
-        config_path = stdlib_root / "src" / "config.agl"
-        config_path.parent.mkdir(parents=True)
-        config_path.write_text(
-            "import std/prelude::{Option, Agent}\n"
-            'builtin var agent: Agent = AgentCommand("declared")\n'
-            'builtin var timeout: Option[text] = Option[text]::Some("2s")\n'
-            'builtin var trace-file: Option[text] = Option[text]::Some("declared.jsonl")\n'
-            "builtin var debug: bool = true\n"
-            "builtin var parse-error-retries: int = 9\n",
-            encoding="utf-8",
-        )
-        _copy_core_and_option(config_path.parent)
         s = _session(
-            stdlib_root=stdlib_root,
+            stdlib_root=declared_defaults_stdlib,
             engine_base=engine_config_values({"timeout": "5s"}),
         )
 
@@ -604,7 +594,7 @@ class TestResetRestoresMixedSeedOrigins:
         _ok(s, 'std/config::trace-file := Some("written.jsonl")')
         s.reset()
 
-        assert s._shell_exec_timeout == 5.0
+        assert _live_exec_timeout(s) == 5.0
         _ok(s, "import std/config")
         value = _read(s, "trace-file")
         assert isinstance(value, RecordValue)
@@ -663,28 +653,20 @@ class TestLiveHostReconfiguration:
         assert "untraced" not in text
 
 
-def test_reset_uses_declared_live_engine_defaults(tmp_path: Path) -> None:
-    """Reset reapplies std/config defaults without a removed runner setting."""
-    stdlib_root = tmp_path / "stdlib"
-    config_path = stdlib_root / "src" / "config.agl"
-    config_path.parent.mkdir(parents=True)
-    config_path.write_text(
-        "import std/prelude::*\n"
-        'builtin var agent: Agent = AgentCommand("declared")\n'
-        "builtin var strict-json: bool = true\n"
-        'builtin var timeout: Option[text] = Option[text]::Some("2s")\n'
-        "builtin var trace: bool = false\n"
-        "builtin var trace-file: Option[text] = Option[text]::None\n"
-    )
-    _copy_core_and_option(config_path.parent)
-    session = ReplSession(stdlib_root=stdlib_root, default_stdlib=False)
-
-    _ok(session, "import std/prelude::*\nimport std/config\nstd/config::strict-json")
+def test_reset_uses_declared_live_engine_defaults(declared_defaults_stdlib: Path) -> None:
+    """Reset reapplies the declared strict-json parsing and exec timeout to later entries."""
+    session = _session(stdlib_root=declared_defaults_stdlib, agent_dispatcher=_FencedAgent())
+    _ok(session, "import std/config")
     _ok(session, 'std/config::strict-json := false\nstd/config::timeout := Some("9s")')
+    assert _live_exec_timeout(session) == 9.0
+    assert _ok(session, 'let lenient: int = ask """how many"""').value == IntValue(42)
+
     session.reset()
 
-    assert session._default_strict_json is True
-    assert session._shell_exec_timeout == 2.0
+    assert _live_exec_timeout(session) == 2.0
+    result = session.eval_entry('let strict: int = ask """how many"""')
+    assert result.error is not None
+    assert "AgentParseError" in result.error.type_name
 
 
 # ---------------------------------------------------------------------------

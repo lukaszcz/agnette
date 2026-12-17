@@ -12,6 +12,7 @@ Coverage:
 
 from __future__ import annotations
 
+import json
 from datetime import datetime as _datetime
 from datetime import timedelta as _timedelta
 from pathlib import Path
@@ -40,6 +41,13 @@ def invoke(runner: CliRunner, argv: list[str]) -> object:
     return runner.invoke(get_command(cli.app), argv, prog_name="agm", catch_exceptions=False)
 
 
+def _assert_trace(path: Path) -> None:
+    """*path* holds a non-empty JSONL trace."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines
+    assert all(isinstance(json.loads(line), dict) for line in lines)
+
+
 def _isolated_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("AGM_PROJECT_DIR", raising=False)
@@ -66,11 +74,6 @@ class TestTraceDecisionDefaults:
 
     def test_all_defaults_disabled(self) -> None:
         assert _decision() == TraceDecision(enabled=False, explicit_path=None)
-
-    def test_returns_frozen_dataclass(self) -> None:
-        decision = _decision()
-        with pytest.raises((AttributeError, TypeError)):
-            setattr(decision, "enabled", True)
 
 
 class TestTraceDecisionCliLayer:
@@ -328,7 +331,6 @@ class TestIntegrationDefaultNoTrace:
     ) -> None:
         _isolated_home(monkeypatch, tmp_path)
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("agnette.core.log.git_helpers.containing_root", lambda _: None)
         exec_command.run(_exec_args('print "hello"'))
         agent_files = tmp_path / ".agent-files" / "logs"
         assert not agent_files.exists(), "No .agent-files dir should be created by default"
@@ -342,12 +344,10 @@ class TestIntegrationLogFlagWritesTrace:
     ) -> None:
         _isolated_home(monkeypatch, tmp_path)
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("agnette.core.log.git_helpers.containing_root", lambda _: None)
         exec_command.run(_exec_args('print "hello"', trace=True))
         agent_files = tmp_path / ".agent-files" / "logs"
-        assert agent_files.exists()
-        trace_files = list(agent_files.glob("exec-*.jsonl"))
-        assert len(trace_files) == 1
+        (trace_file,) = agent_files.glob("exec-*.jsonl")
+        _assert_trace(trace_file)
 
     @pytest.mark.parametrize(("no_trace", "written"), ((False, 1), (True, 0)))
     def test_debug_flag_creates_trace_unless_no_trace(
@@ -355,7 +355,6 @@ class TestIntegrationLogFlagWritesTrace:
     ) -> None:
         _isolated_home(monkeypatch, tmp_path)
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("agnette.core.log.git_helpers.containing_root", lambda _: None)
         exec_command.run(_exec_args('print "hello"', no_trace=no_trace, debug=True))
         assert len(list(tmp_path.glob(".agent-files/logs/exec-*.jsonl"))) == written
 
@@ -365,7 +364,7 @@ class TestIntegrationLogFlagWritesTrace:
         _isolated_home(monkeypatch, tmp_path)
         trace_path = tmp_path / "my_trace.jsonl"
         exec_command.run(_exec_args('print "hi"', trace_file=str(trace_path)))
-        assert trace_path.exists()
+        _assert_trace(trace_path)
 
 
 class TestIntegrationConfigLogTrue:
@@ -381,12 +380,10 @@ class TestIntegrationConfigLogTrue:
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.delenv("AGM_PROJECT_DIR", raising=False)
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("agnette.core.log.git_helpers.containing_root", lambda _: None)
         exec_command.run(_exec_args('print "hello"'))
         agent_files = tmp_path / ".agent-files" / "logs"
-        assert agent_files.exists()
-        trace_files = list(agent_files.glob("exec-*.jsonl"))
-        assert len(trace_files) == 1
+        (trace_file,) = agent_files.glob("exec-*.jsonl")
+        _assert_trace(trace_file)
 
     def test_config_trace_file_creates_trace_at_path(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -399,7 +396,7 @@ class TestIntegrationConfigLogTrue:
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.delenv("AGM_PROJECT_DIR", raising=False)
         exec_command.run(_exec_args('print "hello"'))
-        assert trace_path.exists()
+        _assert_trace(trace_path)
 
 
 class TestIntegrationNoLogOverridesConfig:
@@ -415,7 +412,6 @@ class TestIntegrationNoLogOverridesConfig:
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.delenv("AGM_PROJECT_DIR", raising=False)
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("agnette.core.log.git_helpers.containing_root", lambda _: None)
         exec_command.run(_exec_args('print "hello"', no_trace=True))
         agent_files = tmp_path / ".agent-files" / "logs"
         assert not agent_files.exists(), "--no-trace must override config trace=true"

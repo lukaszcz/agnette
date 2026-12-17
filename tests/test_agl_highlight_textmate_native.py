@@ -12,7 +12,7 @@ from agnette.agl.highlight.categories import Category
 from agnette.agl.highlight.grammar import Capture, Grammar, Pop, Push, Rule, State
 from agnette.agl.highlight.grammar_eval import evaluate
 from agnette.agl.highlight.targets.textmate import TEXTMATE_SCOPES, generate
-from tests.test_agl_highlight_native_frames import FRAME_CASES
+from tests._highlight_helpers import FRAME_CASES
 
 _HARNESS = Path(__file__).resolve().parents[1] / "config/textmate/tests"
 

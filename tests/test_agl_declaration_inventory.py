@@ -1,9 +1,8 @@
-"""Source inventory reuse must not retain contextual validation results."""
+"""Reused source inventories never retain contextual validation results."""
 
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
@@ -11,55 +10,9 @@ import pytest
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.semantics.type_table import TypeTable
 from agnette.agl.semantics.types import RecordType
-from agnette.agl.syntax import nodes
-from agnette.agl.syntax.nodes import Item
 from agnette.agl.typecheck import declaration_validation as validation
 from agnette.agl.typecheck.env import AglTypeError
 from tests.agl.module_graph import resolve_and_check_entry, resolve_entry
-
-
-@pytest.fixture
-def source_walks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Item, ...]]:
-    walks: list[tuple[Item, ...]] = []
-    original = nodes.static_items
-
-    def counted(items: tuple[Item, ...]) -> Iterator[Item]:
-        walks.append(items)
-        yield from original(items)
-
-    monkeypatch.setattr(nodes, "static_items", counted)
-    monkeypatch.setattr(validation, "static_items", counted)
-    return walks
-
-
-def test_repeated_validations_do_not_walk_unchanged_source(
-    source_walks: list[tuple[Item, ...]],
-) -> None:
-    checked = resolve_and_check_entry(
-        "record Point\n    x: int\n\nscope Point\n  def measure(self) -> int = self.x\nend Point\n",
-        default_stdlib=False,
-    )
-    resolved = checked.resolved
-    modules = {ENTRY_ID: resolved}
-    source_walks.clear()
-    for _ in range(3):
-        validation.validate_builtin_declaration_uniqueness(modules, ENTRY_ID)
-        validation.validate_method_declaration_collisions(modules, checked.type_env.type_table)
-    assert not source_walks
-
-
-def test_builtin_and_entry_names_share_one_source_walk(
-    source_walks: list[tuple[Item, ...]],
-) -> None:
-    resolved = resolve_entry(
-        "scope nested\n  builtin def host() -> unit\nend nested\n", default_stdlib=False
-    )
-    source_walks.clear()
-    for _ in range(2):
-        validation.validate_builtin_declaration_uniqueness(
-            {ENTRY_ID: resolved}, ENTRY_ID, {("nested", "host"): (ModuleId(("old",)), ())}
-        )
-    assert sum(items is resolved.program.body.items for items in source_walks) == 1
 
 
 def test_cached_members_still_check_current_enum_membership() -> None:
@@ -132,19 +85,28 @@ def test_cached_inventory_uses_current_receiver_classification() -> None:
         )
 
 
-def test_inventory_eviction_only_repeats_source_collection(
-    monkeypatch: pytest.MonkeyPatch, source_walks: list[tuple[Item, ...]]
+def test_inventory_retention_is_bounded_and_eviction_keeps_verdicts(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Long-lived hosts retain a bounded number of sources; evicted ones are re-collected."""
     modules = [
         resolve_entry(f"builtin def host{index}() -> unit\n", default_stdlib=False)
         for index in range(3)
     ]
+    session: validation.SessionBuiltinDeclarations = {("host1",): (ModuleId(("earlier",)), ())}
     monkeypatch.setattr(validation, "_INVENTORIES", OrderedDict())
     monkeypatch.setattr(validation, "_INVENTORY_CAPACITY", 2)
-    source_walks.clear()
+    library_id = ModuleId(("library",))
+    entry = resolve_entry("", default_stdlib=False)
     for index in (0, 1, 0, 2, 1):
-        validation.validate_builtin_declaration_uniqueness({ENTRY_ID: modules[index]}, ENTRY_ID)
-    assert len(source_walks) == 4
+        graph = {ENTRY_ID: entry, library_id: modules[index]}
+        if index == 1:
+            with pytest.raises(AglTypeError) as error:
+                validation.validate_builtin_declaration_uniqueness(graph, ENTRY_ID, session)
+            assert error.value.span is modules[1].program.body.items[0].span
+        else:
+            validation.validate_builtin_declaration_uniqueness(graph, ENTRY_ID, session)
+        assert len(validation._INVENTORIES) <= 2
 
 
 def test_cached_inventory_does_not_fix_builtin_module_visit_order() -> None:

@@ -10,12 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.semantics.exceptions import AglRaise
 from agnette.core.process import CapturedOutput, ProcessCaptureResult
 from tests._agl_helpers import (
     agl_roots,
     let_root_capture,
-    retries_ir,
     session_sandbox_context,
     unavailable_sandbox_context,
     write_sandbox_home,
@@ -28,7 +26,6 @@ from tests.agl.ir_harness import (
     evaluate_ir_with_shell,
     inline_main_items,
     lower_inline_ir,
-    output_operands,
     run_inline_ir_with_shell,
     uncaught_error,
 )
@@ -117,7 +114,7 @@ def test_text_exec_strips_trailing_newline(source: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_t2_typed_exec_json() -> None:
+def test_typed_exec_decodes_json_output() -> None:
     """exec() with int annotation: output is parsed as JSON int."""
     source = 'let n: int = exec("echo 42")\nn'
     commands = {"echo 42": _ok("42\n")}
@@ -132,7 +129,7 @@ def test_t2_typed_exec_json() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_t3_structured_exec() -> None:
+def test_structured_exec_returns_an_exec_result() -> None:
     """exec() returning ExecResult: non-zero exit is data, not an error."""
     source = 'let r: ExecResult = exec("exit 1")\nr'
     commands = {"exit 1": _fail(1, stdout="", stderr="error msg")}
@@ -162,7 +159,7 @@ def test_structured_exec_returns_streams_as_is() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_t4_nonzero_exit_text() -> None:
+def test_text_exec_raises_exec_error_on_nonzero_exit() -> None:
     """exec() with text output and non-zero exit raises ExecError."""
     source = 'let result: text = exec("false")\nresult'
     commands = {"false": _fail(1)}
@@ -190,7 +187,7 @@ def test_long_command_is_cut_in_the_failure_message() -> None:
     assert ir_exc.fields["command"] == command
 
 
-def test_t4a_full_pipeline_unit_exec_discards_successful_output() -> None:
+def test_unit_exec_discards_successful_output() -> None:
     """A checked unit exec reaches the evaluator as an outputless contract."""
     commands = {"emit": _ok("ignored output\n")}
 
@@ -199,7 +196,7 @@ def test_t4a_full_pipeline_unit_exec_discards_successful_output() -> None:
     assert result == {}
 
 
-def test_t4b_full_pipeline_unit_exec_still_raises_on_nonzero_exit() -> None:
+def test_unit_exec_still_raises_on_nonzero_exit() -> None:
     """A checked unit exec still maps a shell failure to ExecError."""
     source = 'exec("fail")\n()'
     ir_exc = evaluate_ir_raises_with_shell(source, {"fail": _fail(2)})
@@ -211,7 +208,7 @@ def test_t4b_full_pipeline_unit_exec_still_raises_on_nonzero_exit() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_t5_timeout() -> None:
+def test_text_exec_timeout_raises_exec_error() -> None:
     """Parsed exec that times out raises ExecError with timed_out=True."""
     source = 'let result: text = exec("sleep 999")\nresult'
     commands = {"sleep 999": _timed_out()}
@@ -220,7 +217,7 @@ def test_t5_timeout() -> None:
     assert ir_exc.fields["timed-out"] is True
 
 
-def test_t5a_structured_exec_timeout_raises_exec_error() -> None:
+def test_structured_exec_timeout_raises_exec_error() -> None:
     """Structured exec raises ExecError, rather than returning a timed-out record."""
     source = 'let result: ExecResult = exec("sleep 999")\nresult'
     ir_exc = evaluate_ir_raises_with_shell(source, {"sleep 999": _timed_out()})
@@ -233,7 +230,7 @@ def test_t5a_structured_exec_timeout_raises_exec_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_t6_spawn_error() -> None:
+def test_spawn_error_raises_exec_error() -> None:
     """exec() that fails to spawn raises ExecError."""
     source = 'let result: text = exec("nonexistent_cmd")\nresult'
     commands = {"nonexistent_cmd": _spawn_failed("No such file or directory")}
@@ -248,7 +245,7 @@ def test_t6_spawn_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_t7_retry_success() -> None:
+def test_retry_succeeds_after_unparseable_output() -> None:
     """exec() with one parse retry: first invocation returns bad JSON, retry succeeds."""
     call_count = [0]
 
@@ -276,7 +273,7 @@ def test_t7_retry_success() -> None:
     assert ir_snap["n"] == IntValue(99)
 
 
-def test_t7_retry_forwards_spawn_settings_on_every_attempt() -> None:
+def test_retry_forwards_spawn_settings_on_every_attempt() -> None:
     """Retries reuse the evaluated child environment, working directory, and timeout."""
     calls: list[tuple[dict[str, str] | None, Path | None, float | None]] = []
 
@@ -318,16 +315,21 @@ def test_t7_retry_forwards_spawn_settings_on_every_attempt() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_t8_retry_exhaustion() -> None:
-    """exec() with two parse retries: all 3 attempts return bad JSON → ExecError.
-
-    Routes through evaluate_ir_raises_with_shell and keeps shell failures in
-    the ExecError family.
-    """
+@pytest.mark.parametrize(
+    "stdout", [pytest.param("not_a_number\n", id="not-json"), pytest.param('"7"\n', id="text")]
+)
+def test_retry_exhaustion_raises_exec_error(stdout: str) -> None:
+    """exec() with two parse retries: all 3 attempts fail to parse as int → ExecError."""
     source = 'let n: int = exec("cmd", parse-error-retries = 2)\nn'
-    commands = {"cmd": _ok("not_a_number\n")}
-    ir_exc = evaluate_ir_raises_with_shell(source, commands)
+    runs: list[list[str]] = []
+
+    def fake_shell(args: list[str], **_kwargs: object) -> ProcessCaptureResult:
+        runs.append(args)
+        return _ok(stdout)
+
+    ir_exc = uncaught_error(run_inline_ir_with_shell(source, fake_shell))
     assert ir_exc.type_name == "ExecError"
+    assert len(runs) == 3
 
 
 @pytest.mark.parametrize("retries,expected_runs", [(0, 1), (1, 2), (2, 3)])
@@ -360,7 +362,7 @@ def test_retry_reruns_the_shell_exactly_once_per_attempt(retries: int, expected_
 # ---------------------------------------------------------------------------
 
 
-def test_t9_exec_inside_function() -> None:
+def test_exec_inside_function() -> None:
     """exec() inside a function body lowers and evaluates correctly."""
     source = 'def get-output() -> text = exec("echo from_fn")\nlet result: text = get-output()\n()'
     commands = {"echo from_fn": _ok("from_fn\n")}
@@ -375,7 +377,7 @@ def test_t9_exec_inside_function() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_t10_golden_lowering() -> None:
+def test_exec_lowering_golden() -> None:
     """Lowering exec() produces an IrExec node."""
     from agnette.agl.ir.nodes import IrBind, IrExec, IrSequence
 
@@ -390,106 +392,6 @@ def test_t10_golden_lowering() -> None:
         and isinstance(let_root_capture(init).value, IrExec)
     ]
     assert len(exec_nodes) == 1, f"Expected 1 IrExec node, found {len(exec_nodes)}"
-
-
-# ---------------------------------------------------------------------------
-# Defensive fallback — parse_agent_output returns empty failure
-# ---------------------------------------------------------------------------
-
-
-def test_t11_exec_empty_parse_failure_raises_agent_parse_error() -> None:
-    """IrInterpreter defensive fallback produces ExecError for empty parse failures."""
-    import unittest.mock
-
-    from agnette.agl.eval.ir_interpreter import IrInterpreter
-    from agnette.agl.ir.contracts import JsonContractRequest
-    from agnette.agl.ir.ids import NominalId, SourceId
-    from agnette.agl.ir.nodes import IrConstText, IrExec, IrMakeDict, IrMakeRecord
-    from agnette.agl.ir.program import (
-        ExecutableModule,
-        ExecutableProgram,
-        SourceFile,
-    )
-    from agnette.agl.ir.reserved_nominals import require_reserved_enum_member_id
-    from agnette.agl.modules.ids import ENTRY_ID
-    from agnette.core.process import ProcessCaptureResult
-
-    source_id = SourceId(0)
-
-    from agnette.agl.ir.ids import Location
-
-    loc = Location(
-        source_id=source_id,
-        start_offset=0,
-        end_offset=1,
-        start_line=1,
-        start_col=0,
-    )
-    contract = JsonContractRequest(
-        json_schema='{"type":"integer"}',
-        decode=None,
-        target_type_label="int",
-        structured_exec=False,
-        format_instructions="",
-    )
-    ops = output_operands(contract, loc, strict_json=False)
-    node = IrExec(
-        location=loc,
-        command=IrConstText(loc, "cmd"),
-        env=IrMakeRecord(
-            loc,
-            nominal=NominalId(-1),
-            fields=(("vars", IrMakeDict(loc, ())),),
-        ),
-        cwd=IrMakeRecord(
-            loc,
-            NominalId(require_reserved_enum_member_id("Option", "None")),
-            (),
-        ),
-        timeout=IrMakeRecord(
-            loc,
-            NominalId(require_reserved_enum_member_id("Option", "None")),
-            (),
-        ),
-        sandbox=IrMakeRecord(
-            loc,
-            NominalId(require_reserved_enum_member_id("Option", "None")),
-            (),
-        ),
-        descriptor=ops.descriptor,
-        format=ops.format,
-        strict_json=ops.strict_json,
-        parse_error_retries=retries_ir(1, loc),
-    )
-    prog = ExecutableProgram(
-        entry_module=ENTRY_ID,
-        modules={ENTRY_ID: ExecutableModule(module_id=ENTRY_ID, initializers=(node,))},
-        symbols={},
-        nominals={},
-        sources={source_id: SourceFile(display_name="<test>", normalized_text="x")},
-        functions={},
-        type_descriptors=ops.descriptors,
-    )
-
-    ok_result = ProcessCaptureResult(
-        returncode=0,
-        stdout=CapturedOutput(data=b"invalid\n", truncated=False),
-        stderr=CapturedOutput(data=b"", truncated=False),
-        elapsed=0.01,
-        timed_out=False,
-        spawn_error=None,
-    )
-    from agnette.agl.runtime.codec import ParseResult
-
-    empty_failure = ParseResult(ok=False, value=None, error_msg="", errors=())
-
-    with unittest.mock.patch("agnette.core.process.run_capture_result", return_value=ok_result):
-        with unittest.mock.patch(
-            "agnette.agl.eval.ir_interpreter.parse_contract_output", return_value=empty_failure
-        ):
-            with pytest.raises(AglRaise) as exc_info:
-                IrInterpreter(prog).run()
-    assert exc_info.value.exc.nominal == prog.builtin_nominals.resolve("ExecError")
 
 
 # ---------------------------------------------------------------------------
@@ -565,7 +467,7 @@ def test_exec_dollar_literal_uses_the_live_std_config_timeout_default() -> None:
     assert calls == [2.0]
 
 
-def test_t13_exec_spawn_parameters_and_defaults() -> None:
+def test_exec_spawn_parameters_and_defaults() -> None:
     """Exec evaluates its env/cwd/timeout operands; omitted operands use ambient bindings."""
     calls: list[tuple[dict[str, str] | None, object | None, float | None]] = []
 
@@ -608,32 +510,29 @@ def test_t13_exec_spawn_parameters_and_defaults() -> None:
     ]
 
 
-def test_t12_retry_then_nonzero_exit() -> None:
-    """exec() with one parse retry: first attempt returns bad JSON, retry exits non-zero.
+@pytest.mark.parametrize(
+    ("retry_result", "exit_code", "timed_out"),
+    [
+        pytest.param(_fail(1, stderr="retry failed"), 1, False, id="nonzero-exit"),
+        pytest.param(_timed_out(), -1, True, id="timeout"),
+        pytest.param(_spawn_failed(), -1, False, id="spawn-error"),
+    ],
+)
+def test_a_failing_retry_attempt_raises_exec_error_for_that_attempt(
+    retry_result: ProcessCaptureResult, exit_code: int, timed_out: bool
+) -> None:
+    """A retry after unparseable output reports the retry's own process failure."""
+    results = iter([_ok("not_a_number\n"), retry_result])
 
-    Verifies that the retry-error path through _run_exec_shell raises ExecError.
-    """
-    call_count = [0]
-
-    def fake_shell(
-        args: list[str],
-        *,
-        idle_timeout: float | None = None,
-        cwd: Path | None = None,
-        env: dict[str, str] | None = None,
-        isolate_process_group: bool = False,
-        interrupt_cleanup_cmd: list[str] | None = None,
-    ) -> ProcessCaptureResult:
-        del idle_timeout, cwd, env, isolate_process_group, interrupt_cleanup_cmd
-        call_count[0] += 1
-        if call_count[0] == 1:
-            return _ok("not_a_number\n")
-        return _fail(1, stdout="", stderr="retry failed")
+    def fake_shell(args: list[str], **_kwargs: object) -> ProcessCaptureResult:
+        del args
+        return next(results)
 
     source = 'let n: int = exec("cmd", parse-error-retries = 1)\nn'
-    call_count[0] = 0
     exc = uncaught_error(run_inline_ir_with_shell(source, fake_shell))
+
     assert exc.type_name == "ExecError"
+    assert (exc.fields["exit-code"], exc.fields["timed-out"]) == (exit_code, timed_out)
 
 
 @pytest.mark.parametrize(
@@ -657,7 +556,7 @@ def test_unparseable_exec_output_is_not_described_as_an_agent_response(
 
 
 @pytest.mark.parametrize("timeout_text", ["bad", "0", "0s", "0.0", "9" * 11, "9" * 400])
-def test_t14_invalid_exec_timeout_raises_type_error_before_shell_execution(
+def test_invalid_exec_timeout_raises_type_error_before_shell_execution(
     timeout_text: str,
 ) -> None:
     """A timeout that is no positive, representable duration is rejected before the shell runs."""
@@ -1092,84 +991,33 @@ def test_sandboxed_exec_cwd_never_selects_sandbox_settings(
     assert call_log[0].cwd == work_dir
 
 
-def _spy_prepared_close(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
-    """Record every ``PreparedSandboxCommand.close()`` call across this test."""
-    from agnette.sandbox.request import PreparedSandboxCommand
-
-    calls: list[bool] = []
-    original_close = PreparedSandboxCommand.close
-
-    def spy(self: PreparedSandboxCommand) -> None:
-        calls.append(True)
-        original_close(self)
-
-    monkeypatch.setattr(PreparedSandboxCommand, "close", spy)
-    return calls
-
-
-def test_sandboxed_exec_closes_the_prepared_command_on_success(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        pytest.param(_ok("hi\n"), id="success"),
+        pytest.param(_fail(1), id="non-zero-exit"),
+        pytest.param(_timed_out(), id="timeout"),
+        pytest.param(_spawn_failed(), id="spawn-error"),
+    ],
+)
+def test_sandboxed_exec_removes_its_mount_point_artifacts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: ProcessCaptureResult
 ) -> None:
+    """Empty deny-write mount points the sandbox leaves behind are removed whatever the outcome."""
     monkeypatch.chdir(tmp_path)
     home = tmp_path / "home"
     write_sandbox_home(home)
     monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-    closed = _spy_prepared_close(monkeypatch)
+    mount_point = tmp_path / ".bashrc"
 
-    source = 'let result: text = exec("echo hi", sandbox = Some(Sandbox()))\nresult'
-    evaluate_ir_with_shell(
-        source, {"echo hi": _ok("hi\n")}, get_sandbox_context=session_sandbox_context(home)
-    )
-
-    assert closed == [True]
-
-
-def test_sandboxed_exec_closes_the_prepared_command_on_non_zero_exit(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    home = tmp_path / "home"
-    write_sandbox_home(home)
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-    closed = _spy_prepared_close(monkeypatch)
-
-    source = 'let result: text = exec("false", sandbox = Some(Sandbox()))\nresult'
-    evaluate_ir_raises_with_shell(
-        source, {"false": _fail(1)}, get_sandbox_context=session_sandbox_context(home)
-    )
-
-    assert closed == [True]
-
-
-def test_sandboxed_exec_closes_the_prepared_command_on_timeout(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    home = tmp_path / "home"
-    write_sandbox_home(home)
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-    closed = _spy_prepared_close(monkeypatch)
-
-    source = 'let result: text = exec("sleep 99", sandbox = Some(Sandbox()))\nresult'
-    evaluate_ir_raises_with_shell(
-        source, {"sleep 99": _timed_out()}, get_sandbox_context=session_sandbox_context(home)
-    )
-
-    assert closed == [True]
-
-
-def test_sandboxed_exec_closes_the_prepared_command_on_spawn_error(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    home = tmp_path / "home"
-    write_sandbox_home(home)
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-    closed = _spy_prepared_close(monkeypatch)
+    def sandbox_shell(args: list[str], **_kwargs: object) -> ProcessCaptureResult:
+        del args
+        mount_point.touch()
+        return outcome
 
     source = 'let result: text = exec("cmd", sandbox = Some(Sandbox()))\nresult'
-    evaluate_ir_raises_with_shell(
-        source, {"cmd": _spawn_failed()}, get_sandbox_context=session_sandbox_context(home)
+    run_inline_ir_with_shell(
+        source, sandbox_shell, get_sandbox_context=session_sandbox_context(home)
     )
 
-    assert closed == [True]
+    assert not mount_point.exists()

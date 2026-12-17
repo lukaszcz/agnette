@@ -17,9 +17,10 @@ from typing import Any
 
 import pytest
 
+from agnette.agent.spec import AgentCommand
 from agnette.agl.modules.ids import ModuleId
+from agnette.agl.runtime.request import AgentRequest
 from agnette.agl.scope.program import resolve_program
-from agnette.agl.semantics.types import RecordType
 from tests._agl_helpers import agl_roots, prepare_inline_code, run_inline_code
 from tests.agl.ir_harness import make_graph_from_files as _make_graph_from_files
 
@@ -97,30 +98,22 @@ def _run_program(
     )
 
 
-def test_constructor_field_default_omitted_across_module_boundary(tmp_path: Path) -> None:
+def test_constructor_field_default_omitted_across_module_boundary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     # A record's default lives with its declaration; an importing module may
-    # omit the defaulted field when constructing it, the same as within the
-    # declaring module itself. Typecheck-only (via check_program), since
-    # lowering an omitted default is exercised at the unit level, not here.
-    from agnette.agl import PipelineDriver
-    from agnette.agl.typecheck.program import check_program
-
+    # omit the defaulted field, the same as within the declaring module itself.
     library_root = tmp_path / "library"
     library_root.mkdir()
-    (library_root / "shapes.agl").write_text("record Point\n  x: int\n  y: int = 0\n")
+    (library_root / "shapes.agl").write_text("record Point\n  x: int\n  y: int = 7\n")
 
-    prepared = PipelineDriver.prepare_program(
-        "import shapes\nlet p = shapes::Point(x = 1)\nprogram def main() -> unit = ()\n",
-        roots=agl_roots(library_root),
+    result = _run_program(
+        "import shapes\nlet p = shapes::Point(x = 1)\nprint(p.x + p.y)",
+        roots_dirs=[library_root],
     )
-    assert prepared.resolved is not None, prepared.diagnostics
 
-    checked = check_program(prepared.resolved)
-    entry_checked = checked.modules[prepared.resolved.entry_id]
-    let_decl = entry_checked.resolved.program.body.items[2]
-    point_type = entry_checked.node_types[let_decl.value.node_id]
-    assert isinstance(point_type, RecordType)
-    assert point_type.name == "Point"
+    assert result.ok, result.diagnostics
+    assert capsys.readouterr().out == "8\n"
 
 
 def test_selected_program_does_not_wire_unreachable_extern(
@@ -216,9 +209,7 @@ class TestWildcardImport:
         result = _run_program(source, roots_dirs=[lib_dir])
 
         assert result.ok is True
-        captured = capsys.readouterr()
-        assert "7" in captured.out
-        assert "Hello, World!" in captured.out
+        assert capsys.readouterr().out == "7\nHello, World!\n"
 
     def test_wildcard_import_from_repo_fixtures(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Wildcard import: uses multi_file fixture library in tests/agl/multi_file/."""
@@ -227,9 +218,7 @@ class TestWildcardImport:
         result = _run_program(source, entry_path=entry_file, roots_dirs=[MULTI_FILE_DIR])
 
         assert result.ok is True
-        captured = capsys.readouterr()
-        assert "7" in captured.out
-        assert "Hello, World!" in captured.out
+        assert capsys.readouterr().out == "7\nHello, World!\n"
 
 
 # ---------------------------------------------------------------------------
@@ -252,8 +241,7 @@ class TestQualifiedImport:
         result = _run_program(source, roots_dirs=[lib_dir])
 
         assert result.ok is True
-        captured = capsys.readouterr()
-        assert "25" in captured.out
+        assert capsys.readouterr().out == "25\n"
 
     def test_qualified_import_from_repo_fixtures(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Qualified import: uses multi_file fixture library."""
@@ -262,8 +250,7 @@ class TestQualifiedImport:
         result = _run_program(source, entry_path=entry_file, roots_dirs=[MULTI_FILE_DIR])
 
         assert result.ok is True
-        captured = capsys.readouterr()
-        assert "25" in captured.out
+        assert capsys.readouterr().out == "25\n"
 
     def test_qualified_import_unqualified_access_fails(self, tmp_path: Path) -> None:
         """Unqualified access to a qualified-only import is a scope error."""
@@ -274,6 +261,8 @@ class TestQualifiedImport:
         source = "import calc\nlet r = square(5)\nr\n"
         result = _run_program(source, roots_dirs=[lib_dir])
         assert result.ok is False
+        assert result.error is None
+        assert [diagnostic.line for diagnostic in result.diagnostics] == [2]
 
 
 # ---------------------------------------------------------------------------
@@ -314,9 +303,10 @@ def test_imported_type_parameter_wildcard_is_rejected(tmp_path: Path) -> None:
     )
 
     assert result.ok is False
-    messages = " | ".join(d.message for d in result.diagnostics)
-    assert "Box" in messages, "the diagnostic names the declaration carrying the '_' slot"
-    assert "receiver" in messages, "'_' is a receiver-slot spelling, not a type parameter"
+    # The first '_' slot is rejected where it is declared, in the imported module.
+    assert [(d.line, d.source_label) for d in result.diagnostics] == [
+        (1, str(tmp_path / "generic.agl"))
+    ]
 
 
 def test_unannotated_import_cycle_recursion_runs_from_fixture(
@@ -403,7 +393,7 @@ class TestEmptyModule:
         result = _run_program(entry.read_text(), entry_path=entry, roots_dirs=[tmp_path])
 
         assert result.ok is True
-        assert "ran" in capsys.readouterr().out
+        assert capsys.readouterr().out == "ran\n"
 
 
 # ---------------------------------------------------------------------------
@@ -433,18 +423,16 @@ class TestLibRootModule:
         source = entry.read_text()
         result = _run_program(source, entry_path=entry, roots_dirs=[work_dir, lib_dir])
         assert result.ok is True
-        captured = capsys.readouterr()
-        assert "42" in captured.out
+        assert capsys.readouterr().out == "42\n"
 
     def test_module_not_found_fails(self, tmp_path: Path) -> None:
         """A missing module causes a ModuleNotFound diagnostic."""
         source = "import missing_module::*\nlet x = 1\nx\n"
         result = _run_program(source, roots_dirs=[tmp_path])
         assert result.ok is False
-        assert any(
-            "missing_module" in d.message and "not found" in d.message.lower()
-            for d in result.diagnostics
-        )
+        assert result.error is None
+        assert [d.line for d in result.diagnostics] == [1]
+        assert "missing_module" in result.diagnostics[0].message
 
     def test_ambiguous_module_fails(self, tmp_path: Path) -> None:
         """A module found in two roots is an AmbiguousModule error."""
@@ -458,16 +446,11 @@ class TestLibRootModule:
         source = "import shared::*\nlet r = f()\nr\n"
         result = _run_program(source, roots_dirs=[root_a, root_b])
         assert result.ok is False
-        # The candidate list quotes temp paths that embed the test name, so the
-        # wording is checked on the head of the message and the candidates by
-        # the files they name: both roots' copies, which is what makes it
-        # ambiguous rather than missing.
-        heads = [d.message.partition("[")[0].lower() for d in result.diagnostics]
-        assert any("shared" in head and "ambiguous" in head for head in heads)
-        assert any(
-            str(root_a / "shared.agl") in d.message and str(root_b / "shared.agl") in d.message
-            for d in result.diagnostics
-        )
+        # The diagnostic names both roots' copies, which is what makes it ambiguous
+        # rather than missing.
+        assert [d.line for d in result.diagnostics] == [1]
+        assert str(root_a / "shared.agl") in result.diagnostics[0].message
+        assert str(root_b / "shared.agl") in result.diagnostics[0].message
 
 
 # ---------------------------------------------------------------------------
@@ -495,10 +478,11 @@ class TestAgentValueCrossModule:
             "print result\n"
         )
 
-        responses: list[str] = ["mocked answer"]
+        requests: list[AgentRequest] = []
 
-        def scripted_agent(req: Any) -> str:
-            return responses[0]
+        def scripted_agent(req: AgentRequest) -> str:
+            requests.append(req)
+            return "mocked answer"
 
         result = _run_program(
             source,
@@ -506,8 +490,10 @@ class TestAgentValueCrossModule:
             dispatcher=scripted_agent,
         )
         assert result.ok is True
-        captured = capsys.readouterr()
-        assert "mocked answer" in captured.out
+        assert capsys.readouterr().out == "mocked answer\n"
+        (request,) = requests
+        assert request.agent == AgentCommand("mybot")
+        assert request.prompt.startswith("test question")
 
     def test_agent_value_in_entry_with_lib_module(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -522,7 +508,10 @@ class TestAgentValueCrossModule:
             "print r\n"
         )
 
-        def scripted_agent(req: Any) -> str:
+        requests: list[AgentRequest] = []
+
+        def scripted_agent(req: AgentRequest) -> str:
+            requests.append(req)
             return "pong"
 
         result = _run_program(
@@ -531,8 +520,10 @@ class TestAgentValueCrossModule:
             dispatcher=scripted_agent,
         )
         assert result.ok is True
-        captured = capsys.readouterr()
-        assert "pong" in captured.out
+        assert capsys.readouterr().out == "pong\n"
+        (request,) = requests
+        assert request.agent == AgentCommand("mybot")
+        assert request.prompt.startswith("ping")
 
 
 # ---------------------------------------------------------------------------
@@ -557,8 +548,7 @@ class TestMultiFileProgramArguments:
 
         result = _run_program(source, roots_dirs=[lib_dir], param_values={"n": 7})
         assert result.ok is True
-        captured = capsys.readouterr()
-        assert "49" in captured.out
+        assert capsys.readouterr().out == "49\n"
 
     def test_missing_program_argument_in_multifile_fails(self, tmp_path: Path) -> None:
         """A missing required program argument in a multi-file program fails cleanly."""
@@ -570,9 +560,9 @@ class TestMultiFileProgramArguments:
 
         result = _run_program(source, roots_dirs=[lib_dir], param_values={})
         assert result.ok is False
-        assert any(
-            "'n'" in d.message and "required" in d.message.lower() for d in result.diagnostics
-        )
+        assert result.error is None
+        assert [d.line for d in result.diagnostics] == [2]
+        assert "'n'" in result.diagnostics[0].message
 
 
 # ---------------------------------------------------------------------------
@@ -599,64 +589,42 @@ class TestWildcardImportTailsAndHiding:
         )
         return lib_dir
 
-    def test_wildcard_selected_tail_restricts_names(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    @pytest.mark.parametrize(
+        ("source", "missing", "module"),
+        [
+            ("import pkg/*::{add}\nlet r = add(3, 4)\nprint r\n", "add", "pkg/text"),
+            ("import pkg/*::{add}\nlet r = mul(3, 4)\nprint r\n", "add", "pkg/text"),
+            ("import pkg/*::* hiding mul\nlet r = add(10, 5)\nprint r\n", "mul", "pkg/text"),
+            ("import pkg/*::* hiding mul\nlet r = mul(3, 4)\nprint r\n", "mul", "pkg/text"),
+            (
+                'import pkg/*::{add, greet}\nprint(add(2, 3))\nprint(greet("W"))\n',
+                "greet",
+                "pkg/math",
+            ),
+        ],
+        ids=["tail-used", "tail-unselected-use", "hiding-used", "hiding-hidden-use", "tail-union"],
+    )
+    def test_a_member_absent_from_a_matched_module_rejects_the_import(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        source: str,
+        missing: str,
+        module: str,
     ) -> None:
-        """A wildcard brace tail validates every matched module's selected atoms."""
+        """A wildcard tail or hiding list must name a member of every matched module.
+
+        ``pkg/math`` lacks ``greet`` and ``pkg/text`` lacks ``add`` and ``mul``, so each
+        import is rejected at line 1, before any body runs. Accepted wildcard tails are
+        covered by ``tests/agl/programs/modules/import_forms.agl``.
+        """
         lib_dir = self._make_pkg(tmp_path)
-        # A wildcard import's selected tail must be public in every matched module.
-        source = "import pkg/*::{add}\nlet r = add(3, 4)\nprint r\n"
         result = _run_program(source, roots_dirs=[lib_dir])
         assert result.ok is False
         assert result.diagnostics
-
-    def test_wildcard_selected_tail_hidden_name_is_inaccessible(self, tmp_path: Path) -> None:
-        """A wildcard brace tail rejects atoms absent from a matched module."""
-        lib_dir = self._make_pkg(tmp_path)
-        # Validation occurs at the wildcard import before body resolution.
-        source = "import pkg/*::{add}\nlet r = mul(3, 4)\nprint r\n"
-        result = _run_program(source, roots_dirs=[lib_dir])
-        assert result.ok is False
-        assert result.diagnostics
-
-    def test_wildcard_hiding_removes_name(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """import pkg.* hiding mul brings all names except 'mul' into scope."""
-        lib_dir = self._make_pkg(tmp_path)
-        # A wildcard `hiding` list is likewise checked per expanded module.
-        source = "import pkg/*::* hiding mul\nlet r = add(10, 5)\nprint r\n"
-        result = _run_program(source, roots_dirs=[lib_dir])
-        assert result.ok is False
-        assert result.diagnostics
-
-    def test_wildcard_hiding_name_inaccessible(self, tmp_path: Path) -> None:
-        """The hidden name is inaccessible after hiding."""
-        lib_dir = self._make_pkg(tmp_path)
-        source = "import pkg/*::* hiding mul\nlet r = mul(3, 4)\nprint r\n"
-        result = _run_program(source, roots_dirs=[lib_dir])
-        assert result.ok is False
-        # The hiding list is validated per expanded module: `pkg/text` never
-        # exported `mul`, so the import line is what is rejected.
-        assert any("mul" in d.message and "pkg/text" in d.message for d in result.diagnostics)
         assert all(diagnostic.line == 1 for diagnostic in result.diagnostics)
-
-    def test_wildcard_selected_tail_multi_module_union(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """A selected import tail exposes a name from every matched module that exports it."""
-        lib_dir = self._make_pkg(tmp_path)
-        # A list that is not shared by every module is rejected at the import.
-        source = (
-            "import pkg/*::{add, greet}\n"
-            "let n = add(2, 3)\n"
-            'let s = greet("World")\n'
-            "print n\n"
-            "print s\n"
-        )
-        result = _run_program(source, roots_dirs=[lib_dir])
-        assert result.ok is False
-        assert result.diagnostics
+        assert any(missing in d.message and module in d.message for d in result.diagnostics)
+        assert capsys.readouterr().out == ""
 
 
 # ---------------------------------------------------------------------------
@@ -999,9 +967,7 @@ class TestCrossModuleScopedPaths:
             "import north::*\nimport south::*\nPoint::distance()\n", roots_dirs=[tmp_path]
         )
         assert ambiguous.ok is False
-        assert any(
-            "ambiguous" in diagnostic.message.lower() for diagnostic in ambiguous.diagnostics
-        )
+        assert [diagnostic.line for diagnostic in ambiguous.diagnostics] == [3]
 
     def test_module_route_and_import_tail_scoped_path_clash_at_use(self, tmp_path: Path) -> None:
         (tmp_path / "Point.agl").write_text("def distance() -> int = 9\n")
@@ -1011,9 +977,7 @@ class TestCrossModuleScopedPaths:
             "import Point\nimport geometry::*\nPoint::distance()\n", roots_dirs=[tmp_path]
         )
         assert ambiguous.ok is False
-        assert any(
-            "ambiguous" in diagnostic.message.lower() for diagnostic in ambiguous.diagnostics
-        )
+        assert [diagnostic.line for diagnostic in ambiguous.diagnostics] == [3]
 
         repaired = _run_program(
             "import Point\nimport geometry::*\nprint /Point::distance()\n",
@@ -1218,27 +1182,37 @@ class TestScopeUses:
         assert result.ok is True
 
     @pytest.mark.parametrize(
-        "source",
+        ("source", "line"),
         (
-            "import geo\nuse geo::Point::{missing}\n()",
-            "import geo\nuse geo::Missing::*\n()",
-            "scope Point\n  def distance() -> int = 1\nend Point\n\nuse Point::{missing}\n()",
-            "scope Point\n"
-            "  def secret() -> int = 1\n"
-            "end Point\n"
-            "\n"
-            "use Point::* hiding secret\n"
-            "secret()",
+            ("import geo\nuse geo::Point::{missing}\n()", 2),
+            ("import geo\nuse geo::Missing::*\n()", 2),
+            (
+                "use Point::{missing}\n\nscope Point\n  def distance() -> int = 1\nend Point\n\n()",
+                1,
+            ),
+            (
+                "use Point::* hiding secret\n"
+                "\n"
+                "scope Point\n"
+                "  def secret() -> int = 1\n"
+                "end Point\n"
+                "\n"
+                "secret()",
+                7,
+            ),
         ),
     )
     def test_scope_use_rejects_unknown_scopes_and_unselected_members(
-        self, tmp_path: Path, source: str
+        self, tmp_path: Path, source: str, line: int
     ) -> None:
         (tmp_path / "geo.agl").write_text(
             "def Point::distance() -> int = 7\ndef Point::secret() -> int = 99\n"
         )
 
-        assert _run_program(source, roots_dirs=[tmp_path]).ok is False
+        result = _run_program(source, roots_dirs=[tmp_path])
+        assert result.ok is False
+        assert result.error is None
+        assert [diagnostic.line for diagnostic in result.diagnostics] == [line]
 
     def test_scope_use_composes_with_import_tail_without_transitive_reexport(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -1269,8 +1243,9 @@ class TestScopeUses:
         )
 
         assert result.ok is False
-        assert "ambiguous" in result.diagnostics[0].message
-        assert "distance" in result.diagnostics[0].message
+        assert [diagnostic.line for diagnostic in result.diagnostics] == [3]
+        assert "geo::distance" in result.diagnostics[0].message
+        assert "geo::Point::distance" in result.diagnostics[0].message
 
     def test_scope_use_rename_collision_reports_each_contributing_member(
         self, tmp_path: Path
@@ -1285,7 +1260,7 @@ class TestScopeUses:
         )
 
         assert result.ok is False
-        assert "ambiguous" in result.diagnostics[0].message
+        assert [diagnostic.line for diagnostic in result.diagnostics] == [3]
         assert "Point::distance" in result.diagnostics[0].message
         assert "Point::length" in result.diagnostics[0].message
 

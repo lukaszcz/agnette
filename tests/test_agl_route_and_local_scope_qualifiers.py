@@ -31,6 +31,7 @@ from tests.agl.qualifier_support import (
     option_identity,
     rejected,
     scenario_params,
+    type_positions,
     type_positions_rejected,
 )
 
@@ -688,6 +689,7 @@ _SCENARIOS = {
         legal=frozenset({(3, 1), (4,)}),
     ),
     "local-scope-redeclaring-an-imported-scope": Scenario(
+        stdlib=True,
         modules={"shapes": _SHAPES},
         header=(
             "import shapes::*",
@@ -702,7 +704,7 @@ _SCENARIOS = {
             ),
         ),
         probes={
-            "annot-shape": accepted("fn(p: Geo::Shape) => 1", "Geo::Shape -> int"),
+            **type_positions("shape", "Geo::Shape", "Geo::Shape"),
             "annot-tri": accepted("fn(p: Geo::Shape::Tri) => 1", "Geo::Shape::Tri -> int"),
             "annot-circle": accepted(
                 "fn(p: Geo::Shape::Circle) => 1", "shapes::Geo::Shape::Circle -> int"
@@ -723,7 +725,8 @@ _SCENARIOS = {
                 "s is Geo::Shape::Circle",
                 phase="typecheck",
             ),
-            "annot-num": accepted("fn(p: Geo::Num) => 1", "text -> int"),
+            **type_positions("num", "Geo::Num", "text"),
+            "point-value": accepted("Geo::Point(y = 1)", "record Geo::Point\n  y: int"),
             "let-num": accepted('let n: Geo::Num = "a"\nn', "text"),
             "annot-point": accepted(
                 "let p: Geo::Point = Geo::Point(y = 1)\np", "record Geo::Point\n  y: int"
@@ -744,59 +747,8 @@ _SCENARIOS = {
             "bare-Geo-scope": accepted("fn(p: Geo::Shape) => 1", "shapes::Geo::Shape -> int"),
         },
     ),
-    "imported-scope-only": Scenario(
-        modules={"shapes": _SHAPES_2},
-        header=("import shapes::*",),
-        probes={
-            "imported-value": accepted("Geo::Point(x = 1)", "record shapes::Geo::Point\n  x: int"),
-            "imported-value-enum": accepted(
-                "Geo::Shape::Circle", "record shapes::Geo::Shape::Circle"
-            ),
-            "imported-pattern": rejected(
-                "case 1 of\n  | Geo::Point(x) => x\n  | _ => 2",
-                AglTypeError,
-                "Geo::Point(x)",
-                phase="typecheck",
-            ),
-            "imported-pattern-enum": rejected(
-                "case 1 of\n  | Geo::Shape::Circle => 1\n  | _ => 2",
-                AglTypeError,
-                "Geo::Shape::Circle",
-                phase="typecheck",
-            ),
-            "imported-is-enum": rejected(
-                "1 is Geo::Shape::Circle",
-                AglTypeError,
-                "1 is Geo::Shape::Circle",
-                phase="typecheck",
-            ),
-            "imported-annot": accepted("fn(p: Geo::Point) => 1", "shapes::Geo::Point -> int"),
-            "imported-annot-enum": accepted("fn(p: Geo::Shape) => 1", "shapes::Geo::Shape -> int"),
-            "imported-annot-member": accepted(
-                "fn(p: Geo::Shape::Circle) => 1", "shapes::Geo::Shape::Circle -> int"
-            ),
-            "imported-alias": accepted(
-                "type A = Geo::Point\nfn(p: A) => p", "shapes::Geo::Point -> shapes::Geo::Point"
-            ),
-            "imported-tyarg": accepted(
-                "fn(p: array[Geo::Point]) => 1", "array[shapes::Geo::Point] -> int"
-            ),
-            "imported-applied": accepted(
-                "fn(p: Geo::Box[int]) => 1", "shapes::Geo::Box[int] -> int"
-            ),
-            "imported-applied-value": accepted(
-                "Geo::Box(v = 1)", "record shapes::Geo::Box[int]\n  v: int"
-            ),
-            "imported-reptype": accepted("Geo::Point", "int -> shapes::Geo::Point"),
-            "imported-reptype-applied": rejected(
-                "Geo::Box[int]",
-                AglScopeError,
-                "int",
-                type_entry="record shapes::Geo::Box[int]\n  v: int",
-            ),
-        },
-    ),
     "local-scope-lacking-imported-members": Scenario(
+        stdlib=True,
         modules={"shapes": _SHAPES_2},
         header=(
             "import shapes::*",
@@ -825,16 +777,15 @@ _SCENARIOS = {
                 "1 is Geo::Shape::Circle",
                 phase="typecheck",
             ),
-            "locnoP-annot": accepted("fn(p: Geo::Point) => 1", "shapes::Geo::Point -> int"),
+            "locnoP-scrutinee-pattern": accepted(
+                "fn(p: Geo::Point) => case p of\n  | Geo::Point(x) as w => w",
+                "shapes::Geo::Point -> shapes::Geo::Point",
+            ),
+            **type_positions("locnoP-point", "Geo::Point", "shapes::Geo::Point"),
+            **type_positions("locnoP-kind", "Geo::Kind", "Geo::Kind"),
             "locnoP-annot-enum": accepted("fn(p: Geo::Shape) => 1", "shapes::Geo::Shape -> int"),
             "locnoP-annot-member": accepted(
                 "fn(p: Geo::Shape::Circle) => 1", "shapes::Geo::Shape::Circle -> int"
-            ),
-            "locnoP-alias": accepted(
-                "type A = Geo::Point\nfn(p: A) => p", "shapes::Geo::Point -> shapes::Geo::Point"
-            ),
-            "locnoP-tyarg": accepted(
-                "fn(p: array[Geo::Point]) => 1", "array[shapes::Geo::Point] -> int"
             ),
             "locnoP-applied": accepted("fn(p: Geo::Box[int]) => 1", "shapes::Geo::Box[int] -> int"),
             "locnoP-applied-value": accepted(
@@ -850,6 +801,7 @@ _SCENARIOS = {
         },
     ),
     "local-scope-redeclaring-some-imported-members": Scenario(
+        stdlib=True,
         modules={"shapes": _SHAPES_2},
         header=(
             "import shapes::*",
@@ -877,7 +829,7 @@ _SCENARIOS = {
                 phase="typecheck",
             ),
             "locP-annot": accepted("fn(p: Geo::Point) => 1", "Geo::Point -> int"),
-            "locP-annot-enum": accepted("fn(p: Geo::Shape) => 1", "Geo::Shape -> int"),
+            **type_positions("locP-shape", "Geo::Shape", "Geo::Shape"),
             "locP-annot-member": accepted(
                 "fn(p: Geo::Shape::Circle) => 1", "shapes::Geo::Shape::Circle -> int"
             ),
@@ -885,7 +837,7 @@ _SCENARIOS = {
                 "type A = Geo::Point\nfn(p: A) => p", "Geo::Point -> Geo::Point"
             ),
             "locP-tyarg": accepted("fn(p: array[Geo::Point]) => 1", "array[Geo::Point] -> int"),
-            "locP-applied": accepted("fn(p: Geo::Box[int]) => 1", "shapes::Geo::Box[int] -> int"),
+            **type_positions("locP-box", "Geo::Box[int]", "shapes::Geo::Box[int]"),
             "locP-applied-value": accepted(
                 "Geo::Box(v = 1)", "record shapes::Geo::Box[int]\n  v: int"
             ),

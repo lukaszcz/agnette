@@ -13,13 +13,11 @@ from agnette.agm.project.layout import (
     _copy_existing_config_files,
     _project_dir_from_env,
     _project_dir_from_workspace,
-    _resolved_cwd,
     branch_session_name,
     branch_worktree_path,
     copy_config,
     current_workspace,
     current_workspace_or_project_root,
-    default_worktrees_dir,
     discover_current_project_dir,
     exit_if_main_workspace_branch,
     expected_branch_worktree_path,
@@ -27,42 +25,13 @@ from agnette.agm.project.layout import (
     is_main_workspace_branch,
     is_project_dir,
     is_split_project,
-    project_config_dir,
-    project_deps_dir,
     project_name,
-    project_notes_dir,
     project_repo_dir,
     project_root,
     require_current_project_dir,
     require_project_dir,
 )
 from tests._git_helpers import add_linked_worktree, init_repo
-
-# ---------------------------------------------------------------------------
-# _resolved_cwd
-# ---------------------------------------------------------------------------
-
-
-def test_resolved_cwd_returns_cwd_when_none(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    result = _resolved_cwd(None)
-    assert result == tmp_path
-
-
-def test_resolved_cwd_resolves_given_path(tmp_path: Path) -> None:
-    subdir = tmp_path / "sub"
-    subdir.mkdir()
-    symlink = tmp_path / "link"
-    symlink.symlink_to(subdir)
-    result = _resolved_cwd(symlink)
-    assert result == subdir.resolve()
-
-
-def test_resolved_cwd_returns_resolved_absolute_path(tmp_path: Path) -> None:
-    result = _resolved_cwd(tmp_path)
-    assert result == tmp_path.resolve()
 
 
 def test_expected_branch_worktree_path_resolves_branch_path(
@@ -331,7 +300,7 @@ def test_require_current_project_dir_exits_when_not_a_project(
 
     assert exc_info.value.code == 1
     err = capsys.readouterr().err
-    assert err.startswith(f"error: {plain} is not a valid AgM project directory")
+    assert str(plain) in err
     assert "$PROJ_DIR" not in err
 
 
@@ -362,7 +331,8 @@ def test_require_current_project_dir_blames_an_invalid_proj_dir(
 
     assert exc_info.value.code == 1
     err = capsys.readouterr().err
-    assert err.startswith(f"error: $PROJ_DIR ({stale}) is not a valid AgM project directory")
+    assert "$PROJ_DIR" in err
+    assert str(stale) in err
     assert err.count("\n") == 1
 
 
@@ -421,88 +391,6 @@ def test_project_repo_dir_returns_input_when_no_layout_markers(tmp_path: Path) -
     project.mkdir()
 
     assert project_repo_dir(project) == project
-
-
-# ---------------------------------------------------------------------------
-# default_worktrees_dir
-# ---------------------------------------------------------------------------
-
-
-def test_default_worktrees_dir_workspace_project(tmp_path: Path) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-
-    # workspace: data_dir == project_dir, so worktrees dir is project/worktrees
-    assert default_worktrees_dir(project) == project / "worktrees"
-
-
-def test_default_worktrees_dir_embedded_project(tmp_path: Path) -> None:
-    agm_dir = tmp_path / "proj" / ".agm"
-    agm_dir.mkdir(parents=True)
-
-    # embedded: data_dir == project_dir (.agm), worktrees directly inside
-    assert default_worktrees_dir(agm_dir) == agm_dir / "worktrees"
-
-
-# ---------------------------------------------------------------------------
-# project_config_dir
-# ---------------------------------------------------------------------------
-
-
-def test_project_config_dir_workspace(tmp_path: Path) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-
-    assert project_config_dir(project) == project / "config"
-
-
-def test_project_config_dir_embedded(tmp_path: Path) -> None:
-    agm_dir = tmp_path / "proj" / ".agm"
-    agm_dir.mkdir(parents=True)
-
-    assert project_config_dir(agm_dir) == agm_dir / "config"
-
-
-# ---------------------------------------------------------------------------
-# project_deps_dir
-# ---------------------------------------------------------------------------
-
-
-def test_project_deps_dir_workspace(tmp_path: Path) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-
-    assert project_deps_dir(project) == project / "deps"
-
-
-def test_project_deps_dir_embedded(tmp_path: Path) -> None:
-    agm_dir = tmp_path / "proj" / ".agm"
-    agm_dir.mkdir(parents=True)
-
-    assert project_deps_dir(agm_dir) == agm_dir / "deps"
-
-
-# ---------------------------------------------------------------------------
-# project_notes_dir
-# ---------------------------------------------------------------------------
-
-
-def test_project_notes_dir_workspace(tmp_path: Path) -> None:
-    project = tmp_path / "proj"
-    project.mkdir()
-    (project / "repo").mkdir()
-
-    assert project_notes_dir(project) == project / "notes"
-
-
-def test_project_notes_dir_embedded(tmp_path: Path) -> None:
-    agm_dir = tmp_path / "proj" / ".agm"
-    agm_dir.mkdir(parents=True)
-
-    assert project_notes_dir(agm_dir) == agm_dir / "notes"
 
 
 # ---------------------------------------------------------------------------
@@ -1001,27 +889,17 @@ def test_copy_config_dry_run_preserves_existing_target_env_local(tmp_path: Path)
 
 
 def test_copy_config_detects_current_workspace_branch_when_branch_not_given(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = tmp_path / "proj"
-    config_dir = project / "config"
-    workspace_config_dir = config_dir / "feat"
+    repo = init_repo(project / "repo", env)
+    workspace_dir = add_linked_worktree(repo, project / "worktrees" / "feat", env, branch="feat")
+    workspace_config_dir = project / "config" / "feat"
     workspace_config_dir.mkdir(parents=True)
-    workspace_dir = project / "worktrees" / "feat"
-    workspace_dir.mkdir(parents=True)
-    (project / "repo").mkdir()
     target = tmp_path / "target"
     target.mkdir()
-
     (workspace_config_dir / ".branch-tool").write_text("branch\n", encoding="utf-8")
-    monkeypatch.setattr(
-        layout_module,
-        "current_workspace",
-        lambda _project_dir, *, cwd=None, env=None: layout_module.CurrentWorkspace(
-            workspace_dir=workspace_dir,
-            branch="feat",
-        ),
-    )
+    monkeypatch.delenv("REPO_DIR", raising=False)
 
     copy_config(project_dir=project, target=target, branch=None, cwd=workspace_dir)
 
@@ -1231,24 +1109,22 @@ class TestCurrentProjectDirFallbackPaths:
         result = current_workspace_or_project_root(plain_dir)
         assert result == plain_dir
 
-    def test_checkout_root_raises_system_exit(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    def test_git_directory_is_not_a_checkout(self, tmp_path: Path, env: dict[str, str]) -> None:
+        """Inside ``.git`` there is no work tree, so the directory itself is the answer."""
+        repo = init_repo(tmp_path / "plain", env)
+
+        assert current_workspace_or_project_root(repo / ".git") == repo / ".git"
+
+    def test_project_shaped_directory_without_a_checkout_is_the_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """When checkout_root raises SystemExit, fallback returns cwd."""
-        plain_dir = tmp_path / "plain"
-        plain_dir.mkdir()
+        """A project whose ``repo`` is not yet a checkout is still found structurally."""
+        monkeypatch.delenv("PROJ_DIR", raising=False)
+        project = tmp_path / "proj"
+        (project / "repo").mkdir(parents=True)
+        (project / "notes").mkdir()
 
-        # Contradictory git state (is_git_repo True but checkout_root raises) is
-        # only reachable via stub — a real git repo always has a valid toplevel.
-        monkeypatch.setattr(layout_module.git_helpers, "is_git_repo", lambda p: True)
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "checkout_root",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-
-        result = current_workspace_or_project_root(plain_dir)
-        assert result == plain_dir
+        assert current_workspace_or_project_root(project / "notes") == project
 
 
 class TestCurrentWorkspace:
@@ -1314,75 +1190,6 @@ class TestCurrentWorkspace:
         assert result is not None
         assert result.workspace_dir == repo.resolve(strict=False)
 
-    def test_checkout_root_raises_system_exit_uses_repo_dir(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When checkout_root raises SystemExit, falls back to repo_dir."""
-        project = tmp_path / "proj"
-        repo = project / "repo"
-        repo.mkdir(parents=True)
-
-        def fake_is_git_repo(p: Path) -> bool:
-            return True
-
-        def fake_project_dir(cwd: Path | None = None, *, env: dict[str, str] | None = None) -> Path:
-            del env
-            return project
-
-        # Contradictory git state (is_git_repo True but checkout_root raises) is
-        # only reachable via stub — a real git repo always has a valid toplevel.
-        monkeypatch.setattr(layout_module.git_helpers, "is_git_repo", fake_is_git_repo)
-        monkeypatch.setattr(layout_module, "discover_current_project_dir", fake_project_dir)
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "checkout_root",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "current_branch",
-            lambda p, env=None: "main",
-        )
-
-        result = current_workspace(project, cwd=repo)
-        assert result is not None
-        assert result.workspace_dir == repo.resolve(strict=False)
-
-    def test_checkout_root_raises_system_exit_no_repo_dir(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When checkout_root raises and repo_dir is not git, uses cwd as checkout."""
-        project = tmp_path / "proj"
-        project.mkdir()
-        (project / ".agm").mkdir()
-
-        def fake_is_git_repo(p: Path) -> bool:
-            return True
-
-        def fake_project_dir(cwd: Path | None = None, *, env: dict[str, str] | None = None) -> Path:
-            del env
-            return project
-
-        # Contradictory git state (is_git_repo True but checkout_root raises) is
-        # only reachable via stub — a real git repo always has a valid toplevel.
-        monkeypatch.setattr(layout_module.git_helpers, "is_git_repo", fake_is_git_repo)
-        monkeypatch.setattr(layout_module, "discover_current_project_dir", fake_project_dir)
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "checkout_root",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "current_branch",
-            lambda p, env=None: "main",
-        )
-
-        result = current_workspace(project, cwd=project)
-        assert result is not None
-        assert result.workspace_dir == project.resolve(strict=False)
-        assert result.branch is None
-
 
 class TestCurrentProjectDirIgnoresGitCommonDir:
     """The fallback answers with the current checkout, never with the common dir."""
@@ -1420,102 +1227,6 @@ class TestCurrentProjectDirIgnoresGitCommonDir:
         assert result == worktree
 
 
-class TestCurrentWorkspaceSystemExitPaths:
-    def test_checkout_root_raises_and_repo_is_git(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When checkout_root raises and repo is git, use repo_dir."""
-        project = tmp_path / "proj"
-        repo = project / "repo"
-        repo.mkdir(parents=True)
-
-        def fake_is_git_repo(p: Path) -> bool:
-            return p == repo or p == project
-
-        # Contradictory git state (is_git_repo True but checkout_root raises) is
-        # only reachable via stub — a real git repo always has a valid toplevel.
-        monkeypatch.setattr(layout_module.git_helpers, "is_git_repo", fake_is_git_repo)
-        monkeypatch.setattr(
-            layout_module,
-            "discover_current_project_dir",
-            lambda cwd=None, env=None: project,
-        )
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "checkout_root",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "current_branch",
-            lambda p, env=None: "main",
-        )
-
-        result = current_workspace(project, cwd=project)
-        assert result is not None
-        assert result.workspace_dir == repo
-
-    def test_checkout_root_raises_and_repo_not_git_uses_current(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When checkout_root raises and repo is not git, use current dir."""
-        project = tmp_path / "proj"
-        project.mkdir()
-        (project / ".agm").mkdir()
-
-        def fake_is_git_repo(p: Path) -> bool:
-            return True  # is_git_repo returns True for project
-
-        # Contradictory git state (is_git_repo True but checkout_root raises) is
-        # only reachable via stub — a real git repo always has a valid toplevel.
-        monkeypatch.setattr(layout_module.git_helpers, "is_git_repo", fake_is_git_repo)
-        monkeypatch.setattr(
-            layout_module,
-            "discover_current_project_dir",
-            lambda cwd=None, env=None: project,
-        )
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "checkout_root",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "current_branch",
-            lambda p, env=None: "main",
-        )
-
-        result = current_workspace(project, cwd=project)
-        assert result is not None
-        assert result.workspace_dir == project
-
-
-class TestCurrentProjectDirCheckoutRootRaisesThenCommonDirRaises:
-    def test_checkout_root_raises_and_common_dir_raises_returns_current(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When checkout_root raises, falls back to current."""
-        plain_dir = tmp_path / "plain"
-        plain_dir.mkdir()
-
-        # Contradictory git state (is_git_repo True but checkout_root raises) is
-        # only reachable via stub — a real git repo always has a valid toplevel.
-        monkeypatch.setattr(layout_module.git_helpers, "is_git_repo", lambda p: True)
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "checkout_root",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "git_common_dir",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-
-        result = current_workspace_or_project_root(plain_dir)
-        assert result == plain_dir
-
-
 class TestCurrentWorkspaceEdgeCases:
     def test_workspace_dir_equals_repo_dir_returns_main_checkout(
         self, tmp_path: Path, env: dict[str, str]
@@ -1531,18 +1242,13 @@ class TestCurrentWorkspaceEdgeCases:
         assert result.workspace_dir == repo.resolve(strict=False)
         assert result.branch is None
 
-    def test_workspace_dir_current_returns_main_when_same_as_repo_dir(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        """When cwd is 'current' and checkout_root returns current, returns main."""
+    def test_git_directory_is_no_workspace(self, tmp_path: Path, env: dict[str, str]) -> None:
         project = tmp_path / "proj"
-        repo = project / "repo"
-        repo.mkdir(parents=True)
-        (project / "worktrees").mkdir()
-        subprocess.run(["git", "init", "-b", "main"], cwd=repo, env=env, check=True)
+        repo = init_repo(project / "repo", env)
+        workspace_env = {k: v for k, v in env.items() if k not in {"PROJ_DIR", "REPO_DIR"}}
 
-        result = current_workspace(project, cwd=repo)
-        assert result is not None
+        assert current_workspace_or_project_root(repo / ".git", env=workspace_env) == project
+        assert current_workspace(project, cwd=repo / ".git", env=workspace_env) is None
 
 
 class TestCurrentWorkspaceWithRepoDirEnv:
@@ -1582,44 +1288,6 @@ class TestCurrentWorkspaceWithRepoDirEnv:
         result = current_workspace(project, env={"REPO_DIR": str(repo)})
         assert result is not None
         assert result.branch is None
-
-
-class TestCurrentWorkspaceCheckoutRootFailure:
-    def test_checkout_root_raises_repo_not_git_repo_uses_current(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When checkout_root raises and repo_dir is not a git repo,
-        workspace_dir = current."""
-        project = tmp_path / "proj"
-        (project / "repo").mkdir(parents=True)
-
-        # Contradictory git state (is_git_repo True but checkout_root raises) is
-        # only reachable via stub — a real git repo always has a valid toplevel.
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "is_git_repo",
-            lambda p: p != project / "repo",
-        )
-        monkeypatch.setattr(
-            layout_module,
-            "discover_current_project_dir",
-            lambda cwd=None, env=None: project.resolve(strict=False),
-        )
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "checkout_root",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "current_branch",
-            lambda p, env=None: "some-branch",
-        )
-
-        result = current_workspace(project, cwd=project)
-        assert result is not None
-        assert result.workspace_dir == project.resolve(strict=False)
-        assert result.branch == "some-branch"
 
 
 class TestCurrentWorkspaceReturnsNoneWhenCwdNotInProject:

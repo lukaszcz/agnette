@@ -12,8 +12,7 @@ span, or the accepted identity:
 - ``::Name`` reads this module's root alone, exactly like the value
   ``::Name``, and names no member there when the root lacks it;
 - a name several ``use`` declarations at one step contribute is ambiguous in
-  every position (a caught exception and an ``extends`` base in
-  :mod:`tests.test_agl_bare_name_ambiguity`);
+  every position (:mod:`tests.test_agl_bare_name_ambiguity`);
 - a scope region spelled like a type never stops its lookup, so a later-step
   same-spelled type -- imported or this module's own -- is still selected;
 - the type declaration at the first step that finds one is the one every
@@ -96,40 +95,6 @@ class TestAnchoredTypeNameReadsTheModuleRoot:
                 {key: _ACCEPTED for key in probes},
                 identities={key: "record R\n  x: int" for key in probes},
             ),
-        )
-
-
-# ---------------------------------------------------------------------------
-# Several ``use`` contributions at one step are ambiguous everywhere.
-# ---------------------------------------------------------------------------
-
-_BOOM_MODULES = {
-    "m/a": "exception Boom extends Exception\n",
-    "m/b": "exception Boom extends Exception\n",
-}
-_BOOM_HEADER = ("import m/a", "import m/b", "use m/a::*", "use m/b::*")
-
-
-class TestAmbiguousBareTypeNameInEveryPosition:
-    """Two ``use`` declarations contributing ``Boom`` leave it ambiguous in every position.
-
-    A caught exception type and an ``extends`` base read the same selection
-    as an annotation (probed in :mod:`tests.test_agl_bare_name_ambiguity`).
-    """
-
-    @pytest.mark.parametrize("part", verdict_parts(5))
-    def test_every_position_is_ambiguous(self, tmp_path: Path, part: Part) -> None:
-        probes = _type_probes("Boom")
-        assert_verdicts(
-            tmp_path,
-            _BOOM_MODULES,
-            _BOOM_HEADER,
-            probe_table(
-                probes,
-                {key: _rejected(AmbiguousQualificationError) for key in probes},
-                span_texts={key: "Boom" for key in probes},
-            ),
-            part=part,
         )
 
 

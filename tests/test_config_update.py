@@ -120,3 +120,16 @@ def test_config_update_declares_no_dependency_for_a_workspace(
         "owner": {"owned": "main", "shared": "main"},
         "unrelated": {"shared": "main"},
     }
+
+
+def test_config_update_outside_a_project_fails_without_writing(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+
+    result = CliRunner().invoke(app, ["config", "update"], env=env)
+
+    assert result.exit_code == 1
+    assert list(outside.iterdir()) == []

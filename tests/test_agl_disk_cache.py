@@ -14,13 +14,20 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import artifact_serialization
+from agnette.agl.artifact_cache import clear_retained_artifacts
+from agnette.agl.artifact_storage import finish_prune
 from agnette.agl.modules import disk_cache
 from agnette.agl.modules.errors import MissingExternCompanion
 from agnette.agl.modules.ids import STD_PRELUDE_ID
 from agnette.agl.modules.loader import LoadedModule, _parse_imported_module
-from agnette.agl.modules.parsed_module_cache import ParsedModuleCache, module_node_id_base
+from agnette.agl.modules.parsed_module_cache import (
+    ParsedModuleCache,
+    clear_parsed_module_cache,
+    module_node_id_base,
+)
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import ParsedEntry, PipelineDriver
+from agnette.agl.pipeline import ParsedEntry, PipelineDriver, RunResult
+from tests._agl_helpers import run_inline_code
 
 
 def _execute(root: Path, cache: Path) -> subprocess.CompletedProcess[str]:
@@ -56,27 +63,48 @@ def test_separate_commands_observe_source_edits_after_caching(tmp_path: Path) ->
     assert second.stdout == "42\n"
 
 
+def _execute_in_process(root: Path, cache: Path, monkeypatch: pytest.MonkeyPatch) -> RunResult:
+    """``_execute`` within this process, after dropping every in-memory cache."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    clear_parsed_module_cache()
+    clear_retained_artifacts()
+    return run_inline_code(
+        PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
+        "print marker",
+        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({root})),
+    )
+
+
 @pytest.mark.parametrize("damage", [b"", b"incomplete cached artifact"])
-def test_corrupt_cache_rebuilds_without_changing_output(tmp_path: Path, damage: bytes) -> None:
+def test_corrupt_cache_rebuilds_without_changing_output(
+    tmp_path: Path,
+    damage: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     _library(tmp_path)
     cache = tmp_path / "cache"
-    assert _execute(tmp_path, cache).stdout == "41\n"
+    assert _execute_in_process(tmp_path, cache, monkeypatch).ok
+    assert capsys.readouterr().out == "41\n"
+    finish_prune()
     entries = list((cache / "agm" / "agl").rglob("*.cache"))
     assert entries
     for entry in entries:
         entry.write_bytes(damage)
-    repaired = _execute(tmp_path, cache)
-    assert repaired.returncode == 0, repaired.stderr
-    assert repaired.stdout == "41\n"
+    repaired = _execute_in_process(tmp_path, cache, monkeypatch)
+    assert repaired.ok, repaired.diagnostics
+    assert capsys.readouterr().out == "41\n"
 
 
-def test_unavailable_cache_does_not_prevent_execution(tmp_path: Path) -> None:
+def test_unavailable_cache_does_not_prevent_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     _library(tmp_path)
     cache = tmp_path / "cache"
     cache.write_text("a file cannot hold a cache directory")
-    result = _execute(tmp_path, cache)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == "41\n"
+    result = _execute_in_process(tmp_path, cache, monkeypatch)
+    assert result.ok, result.diagnostics
+    assert capsys.readouterr().out == "41\n"
 
 
 def _cached_library(root: Path) -> tuple[LoadedModule, int]:

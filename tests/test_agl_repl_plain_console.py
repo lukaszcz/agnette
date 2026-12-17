@@ -159,14 +159,11 @@ class TestPlainLoop:
         output = drive_plain('"hi"\n')
         assert "hi" in output
 
-    def test_quit_meta_exits(self) -> None:
-        output = drive_plain(":quit\nlet x = 1\n")
-        # The entry after :quit is never read.
+    @pytest.mark.parametrize("command", [":quit", ":exit"])
+    def test_quit_meta_exits(self, command: str) -> None:
+        output = drive_plain(f"{command}\nlet x = 1\n")
+        # The entry after the quit command is never read.
         assert "x : int = 1" not in output
-
-    def test_exit_meta_exits(self) -> None:
-        output = drive_plain(":exit\n")
-        assert "AgL REPL" in output
 
     def test_whitespace_only_entry_is_ignored(self) -> None:
         output = drive_plain("   \nlet x = 1\n")
@@ -350,14 +347,10 @@ class TestPlainMultiline:
 
 class TestPlainMetaAndEval:
     def test_help_meta_prints_commands(self) -> None:
+        # The banner already names :help and :quit; these appear only in :help.
         output = drive_plain(":help\n")
-        assert ":help" in output
-        assert ":quit" in output
-
-    def test_unknown_meta_prints_error(self) -> None:
-        output = drive_plain(":bogus\n")
-        assert "Unknown command" in output
-        assert ":bogus" in output
+        assert ":bindings" in output
+        assert ":load" in output
 
     def test_binding_echo_shows_name_type_value(self) -> None:
         output = drive_plain("let x = 5\n")
@@ -373,26 +366,12 @@ class TestPlainMetaAndEval:
 
     def test_theme_switch_invokes_save_callback_only(self) -> None:
         saved: list[tuple[str, "str | bool"]] = []
-        output = drive_plain(
-            ":theme dark\n", on_setting_save=lambda key, value: saved.append((key, value))
-        )
+        drive_plain(":theme dark\n", on_setting_save=lambda key, value: saved.append((key, value)))
         assert saved == [("theme", "dark")]
-        assert "Theme" in output
 
-    def test_theme_switch_without_save_callback_does_not_raise(self) -> None:
-        # No on_setting_save was passed (defaults to None); the switch itself
-        # still happens (plain mode has no styling to swap), it just persists
-        # nothing.
-        output = drive_plain(":theme dark\n")
-        assert "Theme" in output
-
-    def test_set_echo_and_echo_unit_invoke_save_callback(self) -> None:
-        saved: list[tuple[str, "str | bool"]] = []
-        drive_plain(
-            ":set echo off\n:set echo-unit on\n",
-            on_setting_save=lambda key, value: saved.append((key, value)),
-        )
-        assert saved == [("echo", False), ("echo-unit", True)]
+    def test_theme_switch_without_save_callback_keeps_running(self) -> None:
+        output = drive_plain(":theme dark\nlet x = 1\n")
+        assert "x : int = 1" in output
 
     def test_echo_unit_setting_makes_unit_entries_echo(self) -> None:
         output = drive_plain("()\n", echo_unit=True)

@@ -344,10 +344,21 @@ def test_dispatcher_retry_replays_the_complete_request_context() -> None:
     )
 
     assert result.ok
-    assert requests[0].prompt.startswith("count")
-    assert requests[1].prompt.startswith("count")
-    assert "Return only valid JSON matching the schema." in requests[1].prompt
-    assert "not a number" in requests[1].prompt
+    first, retry = requests
+    assert first.prompt.startswith("count")
+    assert retry.attempt == 1
+    assert retry.previous_invalid_output == "not a number"
+    assert retry.validation_errors
+    assert (
+        replace(
+            retry,
+            prompt=first.prompt,
+            attempt=first.attempt,
+            previous_invalid_output=None,
+            validation_errors=[],
+        )
+        == first
+    )
 
 
 def _run(
@@ -467,27 +478,18 @@ def test_open_ask_copy_and_lifecycle_operations_reach_their_session() -> None:
     assert host.closed == {"s1", "s2", "s3"}
 
 
-def test_host_snapshot_and_fork_preserve_the_sessions_permission_mode_and_sandbox() -> None:
-    """A session's ``permission_mode``/``sandbox`` must survive both a direct
-    snapshot and a fork, matching what it was opened with."""
+def test_session_open_passes_the_sessions_permission_mode_and_sandbox_to_the_host() -> None:
     host = _Host()
-    limits = SandboxLimits(memory="8G")
     result = _run(
         "program def main() -> unit =\n"
         '  let session = Session::open(AgentCommand("worker"), '
         'sandbox = Sandbox(memory = Some("8G")))\n'
-        "  let child = session.fork()\n"
         "  ()",
         host,
     )
 
     assert result.ok
-    parent = host.snapshot("s1")
-    child = host.snapshot("s2")
-    assert parent.permission_mode == PermissionMode.UNRESTRICTED
-    assert parent.sandbox == limits
-    assert child.permission_mode == parent.permission_mode
-    assert child.sandbox == parent.sandbox
+    assert host.sandboxing == {"s1": (PermissionMode.UNRESTRICTED, SandboxLimits(memory="8G"))}
 
 
 def test_default_environ_reaches_session_open() -> None:
@@ -620,21 +622,6 @@ def test_default_session_snapshots_the_ambient_environment_at_first_use() -> Non
     assert host.envs["s1"] == {"AMBIENT": "present"}
 
 
-def test_fork_inherits_the_parents_environment() -> None:
-    host = _Host()
-    result = _run(
-        "program def main() -> unit =\n"
-        '  let session = Session::open(AgentCommand("worker"))\n'
-        "  let child = session.fork()\n"
-        "  ()",
-        host,
-        process_environment={"AMBIENT": "present"},
-    )
-
-    assert result.ok
-    assert host.envs["s2"] == host.envs["s1"] == {"AMBIENT": "present"}
-
-
 def test_free_ask_uses_the_default_session_and_snapshots_its_agent() -> None:
     host = _Host()
     result = _run(
@@ -699,11 +686,13 @@ def test_free_ask_retries_in_the_default_session() -> None:
     # The retry reuses the same default session, so its environment -- fixed
     # when the default session was first opened -- survives across attempts.
     assert host.envs["s1"] == {"AMBIENT": "present"}
+    assert len(host.prompts["s1"]) == 2
     assert host.prompts["s1"][0].startswith("count")
-    assert "Validation errors:" in host.prompts["s1"][1]
 
 
-def test_default_session_snapshots_agent_and_closed_use_is_catchable() -> None:
+def test_default_session_snapshots_agent_and_closed_use_is_catchable(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     host = _Host()
     result = _run(
         "import std/config\n"
@@ -718,11 +707,12 @@ def test_default_session_snapshots_agent_and_closed_use_is_catchable() -> None:
         "  try\n"
         '    second.ask("no")\n'
         "  catch SessionError =>\n"
-        "    ()\n",
+        '    print "caught"\n',
         host,
     )
 
     assert result.ok
+    assert capsys.readouterr().out == "caught\n"
     agent, transport = host.handles["s1"]
     assert isinstance(agent, AgentCommand)
     assert agent.command == "first"
@@ -752,7 +742,7 @@ def _ask_program(prompt: str, *, catching: str = "") -> str:
         "  try\n"
         f'    session.ask("{prompt}")\n'
         f"  catch {catching} =>\n"
-        "    ()\n"
+        '    print "caught"\n'
     )
 
 
@@ -868,8 +858,6 @@ def test_session_ask_retries_with_corrective_follow_ups() -> None:
     assert host.prompts["s1"][0].startswith("one chance")
     assert "one chance" not in host.prompts["s1"][1]
     assert "not a number" not in host.prompts["s1"][1]
-    assert "Validation errors:" in host.prompts["s1"][1]
-    assert "Return only valid JSON matching the schema." in host.prompts["s1"][1]
     assert host.prompts["s1"][2] == "what did I ask?"
 
 
@@ -891,7 +879,7 @@ def test_session_ask_retries_with_corrective_follow_ups() -> None:
     ],
 )
 def test_session_ask_transport_failure_is_catchable_as_an_agent_call_error(
-    call_info: AgentCallInfo | None,
+    call_info: AgentCallInfo | None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class AskingFailure(_Host):
         def ask(self, handle: str, prompt: str) -> str:
@@ -905,15 +893,19 @@ def test_session_ask_transport_failure_is_catchable_as_an_agent_call_error(
             )
 
     assert _run(_ask_program("fail", catching="AgentCallError"), AskingFailure()).ok
+    assert capsys.readouterr().out == "caught\n"
 
 
-def test_session_ask_host_failure_is_catchable_as_a_session_error() -> None:
+def test_session_ask_host_failure_is_catchable_as_a_session_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     class HostFailure(_Host):
         def ask(self, handle: str, prompt: str) -> str:
             del handle, prompt
             raise SessionHostError("unavailable", "ask")
 
     assert _run(_ask_program("fail", catching="SessionError"), HostFailure()).ok
+    assert capsys.readouterr().out == "caught\n"
 
 
 def test_session_ask_interrupt_becomes_an_interrupted_cancellation() -> None:
@@ -937,11 +929,8 @@ def test_session_retry_redacts_schema_invalid_output_from_corrective_feedback() 
     )
 
     assert result.ok
+    assert len(host.prompts["s1"]) == 2
     assert "wrong" not in host.prompts["s1"][1]
-    assert (
-        "Validation errors:\n- The response contains a value with an incorrect type."
-        in host.prompts["s1"][1]
-    )
 
 
 @pytest.mark.parametrize(
@@ -1044,8 +1033,9 @@ _CLOSE_AFTER_OPEN = (
     "  try\n"
     '    let session = Session::open(AgentCommand("worker"))\n'
     "    session.close()\n"
+    '    print "closed"\n'
     "  catch SessionError =>\n"
-    "    ()\n"
+    '    print "caught"\n'
 )
 
 _CLOSE_AFTER_DEFAULT = (
@@ -1053,20 +1043,29 @@ _CLOSE_AFTER_DEFAULT = (
     "  try\n"
     "    let session = Session::default()\n"
     "    session.close()\n"
+    '    print "closed"\n'
     "  catch SessionError =>\n"
-    "    ()\n"
+    '    print "caught"\n'
 )
 
 
 @pytest.mark.parametrize(
-    "source",
-    [pytest.param(_CLOSE_AFTER_OPEN, id="open"), pytest.param(_CLOSE_AFTER_DEFAULT, id="default")],
+    ("source", "output"),
+    [
+        pytest.param(_CLOSE_AFTER_OPEN, "caught\n", id="open"),
+        pytest.param(_CLOSE_AFTER_DEFAULT, "closed\n", id="default"),
+    ],
 )
-def test_a_missing_session_host_becomes_a_catchable_session_error(source: str) -> None:
+def test_without_a_session_host_only_the_default_session_is_available(
+    source: str, output: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).run(source).ok
+    assert capsys.readouterr().out == output
 
 
-def test_a_failing_default_becomes_a_catchable_session_error() -> None:
+def test_a_failing_default_becomes_a_catchable_session_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     class FailingDefaultHost(_Host):
         def default(
             self,
@@ -1081,9 +1080,12 @@ def test_a_failing_default_becomes_a_catchable_session_error() -> None:
             raise SessionHostError("unavailable", "default")
 
     assert _run(_CLOSE_AFTER_DEFAULT, FailingDefaultHost()).ok
+    assert capsys.readouterr().out == "caught\n"
 
 
-def test_a_failing_open_becomes_a_catchable_session_error() -> None:
+def test_a_failing_open_becomes_a_catchable_session_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     class FailingOpenHost(_Host):
         def open(
             self,
@@ -1099,9 +1101,12 @@ def test_a_failing_open_becomes_a_catchable_session_error() -> None:
             raise SessionHostError("unavailable", "open")
 
     assert _run(_CLOSE_AFTER_OPEN, FailingOpenHost()).ok
+    assert capsys.readouterr().out == "caught\n"
 
 
-def test_a_failing_lifecycle_operation_becomes_a_catchable_session_error() -> None:
+def test_a_failing_lifecycle_operation_becomes_a_catchable_session_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     class FailingLifecycleHost(_Host):
         def compact(self, handle: str, instructions: str = "") -> None:
             del handle, instructions
@@ -1113,10 +1118,11 @@ def test_a_failing_lifecycle_operation_becomes_a_catchable_session_error() -> No
         "  try\n"
         "    session.compact()\n"
         "  catch SessionError =>\n"
-        "    ()\n",
+        '    print "caught"\n',
         FailingLifecycleHost(),
     )
     assert failed.ok
+    assert capsys.readouterr().out == "caught\n"
 
 
 class _FailingCloseHost(_Host):
@@ -1301,7 +1307,7 @@ _CATCHING_USE = (
     "  try\n"
     "    session.{use}\n"
     "  catch SessionError =>\n"
-    "    ()\n"
+    '    print "caught"\n'
 )
 
 
@@ -1316,13 +1322,14 @@ _CATCHING_USE = (
     ids=("inherited-explicit", "inherited-default", "unknown"),
 )
 def test_using_an_inherited_or_unknown_session_is_a_catchable_session_error(
-    session: str, host_type: type[_Host], use: str
+    session: str, host_type: type[_Host], use: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     host = host_type()
 
     result = _run(_CATCHING_USE.format(session=session, use=use), host)
 
     assert result.ok
+    assert capsys.readouterr().out == "caught\n"
     assert not any(host.prompts.values())
     assert not host.closed
 

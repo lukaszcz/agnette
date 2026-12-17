@@ -1,12 +1,12 @@
 {
   "scenarios": [
     {
-      "name": "os_metadata_has_sane_shapes",
+      "name": "os_metadata_names_existing_directories_and_the_running_process",
       "params": {"mode": 1},
       "expect": {"stdout": "true\ntrue\ntrue\ntrue\ntrue\ntrue\n", "calls": {}}
     },
     {
-      "name": "os_metadata_is_stable_within_a_run",
+      "name": "os_metadata_is_stable_across_calls_within_a_run",
       "params": {"mode": 2},
       "expect": {"stdout": "true\ntrue\ntrue\ntrue\n", "calls": {}}
     },

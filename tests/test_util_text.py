@@ -48,7 +48,10 @@ def test_a_long_payload_is_cut_and_counts_what_it_drops() -> None:
 
 def test_bounded_keeps_short_text_and_cuts_long_text() -> None:
     assert bounded("short", limit=10) == "short"
-    assert bounded("x" * 30, limit=10).startswith("x" * 10 + " ")
+    cut = bounded("x" * 30, limit=10)
+    assert cut.startswith("x" * 10 + " ")
+    assert "x" * 11 not in cut
+    assert "20" in cut
 
 
 def test_quoted_tail_quotes_the_end_of_text_on_one_line() -> None:
@@ -61,7 +64,9 @@ def test_quoted_tail_quotes_the_end_of_text_on_one_line() -> None:
 
 @pytest.mark.parametrize("excerpt", [bounded, quoted_excerpt, quoted_tail])
 def test_an_excerpt_spells_out_a_lone_surrogate(excerpt: Callable[[str], str]) -> None:
-    assert excerpt("a\udc00b").encode("utf-8")
+    spelled = excerpt("a\udc00b")
+    assert spelled.encode("utf-8")
+    assert "\\udc00" in spelled
 
 
 class TestNormalizeNewlines:

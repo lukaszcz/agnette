@@ -17,38 +17,24 @@ from agnette.agl.scope.symbols import (
     NON_RESERVED_BUILTIN_CALL_NAMES,
     AglScopeError,
 )
-from agnette.agl.semantics.type_table import create_seeded_type_table
 from agnette.agl.semantics.types import (
     BUILTIN_EXCEPTIONS,
     BUILTIN_PRELUDE_TYPES,
     COMPATIBILITY_PRELUDE_TYPE_NAMES,
     OPTION_TEXT_TYPE,
-    BoolType,
-    EnumType,
-    IntType,
-    RecordType,
-    TextType,
-    Type,
-    TypeVarType,
 )
 from agnette.agl.semantics.values import BoolValue, IntValue
-from agnette.agl.typecheck.checker import (
-    _builtin_function_signature,
-    _builtin_function_signature_alternates,
-    _signature_matches,
-)
-from agnette.agl.typecheck.env import AglTypeError, FunctionSignature, ParamSpec
+from agnette.agl.syntax.nodes import EnumDef, ExceptionDef, FuncDef, RecordDef
+from agnette.agl.typecheck.checker import _builtin_function_signature
+from agnette.agl.typecheck.env import AglTypeError, FunctionSignature
 from agnette.agl.typecheck.program import check_program
-from agnette.agl.zones import ParamZone
 from tests._agl_helpers import agl_roots, run_inline_code
 from tests._process_helpers import FakeShell
+from tests._stdlib_helpers import stdlib_modules
 from tests.agl.ir_harness import completed_bindings, run_inline_ir
 from tests.agl.module_graph import load_graph, resolve_and_check_inline_entry, resolve_inline_entry
 
 _ROOTS = agl_roots()
-_STD_DIR = Path(__file__).resolve().parents[1] / "packages" / "stdlib" / "src"
-_STD_OPTION = Path(__file__).resolve().parents[1] / "packages" / "stdlib" / "src" / "option.agl"
-_STD_OPTIONAL = Path(__file__).resolve().parents[1] / "packages" / "stdlib" / "src" / "optional.agl"
 
 
 def _check(source: str, *, default_stdlib: bool = True) -> None:
@@ -94,47 +80,18 @@ def test_builtin_function_signature_must_match() -> None:
         _check("builtin def print(value: text) -> text\n()\n")
 
 
-def test_stdlib_ask_signature_is_context_inferred_with_optional_arguments() -> None:
-    graph = load_graph(
-        "program def main() = ()\n", entry_path=None, roots=_ROOTS, default_stdlib=True
+def test_ask_is_context_inferred_and_accepts_each_named_option() -> None:
+    _check(
+        'let n: int = ask("p", agent = AgentCommand("x"), format = "", strict-json = false,'
+        " parse-error-retries = 0, sandbox = Disabled)\n"
+        'let t: text = ask("p")\n'
+        "()\n"
     )
-    resolved = resolve_program(graph)
-    checked = check_program(resolved)
-    std_agent = checked.modules[ModuleId.from_path("std/agent")]
-
-    ask_sig = std_agent.function_signatures["ask"]
-
-    assert ask_sig.type_params == ("T",)
-    assert ask_sig.result == TypeVarType("T")
-    params = ask_sig.params
-    assert params[0].name == "prompt" and params[0].type == TextType() and not params[0].has_default
-    agent_param = params[1]
-    assert agent_param.name == "agent" and agent_param.has_default
-    assert isinstance(agent_param.type, EnumType) and agent_param.type.name == "Agent"
-    assert params[2].name == "format" and params[2].type == TextType() and params[2].has_default
-    assert (
-        params[3].name == "strict-json" and params[3].type == BoolType() and params[3].has_default
-    )
-    retries_param = params[4]
-    assert retries_param.name == "parse-error-retries"
-    assert retries_param.type == IntType()
-    assert retries_param.has_default is True
 
 
-def test_canonical_builtin_signatures_name_the_shared_prelude_handles() -> None:
-    """Every nominal in a canonical builtin contract is the shared prelude
-    handle for that name, so it carries the same owning module and declaration
-    identity the rest of the pipeline resolves that name to."""
-    ask = _builtin_function_signature("ask")
-    assert ask is not None
-    ask_params = {param.name: param.type for param in ask.params}
-    assert ask_params["parse-error-retries"] == IntType()
-    ask_request = _builtin_function_signature("ask-request")
-    assert ask_request is not None
-    assert ask_request.result == BUILTIN_PRELUDE_TYPES["AgentRequest"]
-    exec_sig = _builtin_function_signature("exec")
-    assert exec_sig is not None
-    assert exec_sig.result == TypeVarType("T")
+def test_ask_requires_a_prompt() -> None:
+    with pytest.raises(AglTypeError):
+        _check('let n: int = ask(agent = AgentCommand("x"))\n')
 
 
 def _shipped_signature(module: str, name: str) -> FunctionSignature:
@@ -169,19 +126,13 @@ def test_shipped_builtin_declares_the_options_of_its_canonical_signature(
     assert options(declared) == options(canonical)
 
 
-def test_shipped_render_and_exec_declare_their_options() -> None:
-    render = _shipped_signature("std/value", "render")
-    assert [(p.name, p.has_default) for p in render.params] == [
-        ("value", False),
-        ("pretty", True),
-        ("quote-strings", True),
-    ]
-    exec_sig = _shipped_signature("std/exec", "exec")
-    assert exec_sig.type_params == ("T",)
-    assert exec_sig.result == TypeVarType("T")
-    assert {"format", "strict-json", "parse-error-retries"} <= {
-        param.name for param in exec_sig.params if param.has_default
-    }
+def test_shipped_render_and_exec_accept_their_named_options() -> None:
+    _check(
+        "let r: text = render(1, pretty = false, quote-strings = false)\n"
+        'let n: int = exec("echo 1", format = "json", strict-json = true,'
+        " parse-error-retries = 1)\n"
+        "()\n"
+    )
 
 
 _RENDER_WITH_OPTION = "H::render(1, pretty = false)\n"
@@ -378,61 +329,44 @@ def test_builtin_function_signature_mismatches_are_rejected(name: str, source: s
     assert name in str(exc.value)
 
 
-def _ps(name: str, t: Type, has_default: bool = False) -> ParamSpec:
-    return ParamSpec(name=name, type=t, kind=ParamZone.STANDARD, has_default=has_default)
+_ASK_REQUEST_PARAMS = (
+    'prompt: text, agent: {agent} = {agent_default}, format: text = "", '
+    "strict-json: bool = false, parse-error-retries: int = 0, sandbox: AgentSandbox = Disabled"
+)
 
 
-def test_builtin_signature_helpers_cover_negative_paths() -> None:
-    table = create_seeded_type_table()
-    sig = FunctionSignature(params=(_ps("value", TextType()),), result=TextType())
-    assert _builtin_function_signature("unknown") is None
-    assert _builtin_function_signature_alternates("unknown", type_table=table) == ()
-    assert not _signature_matches(
-        sig,
-        FunctionSignature(params=(_ps("value", IntType()),), result=TextType()),
-        table,
+def _scoped_ask_request(agent: str, agent_default: str, result: str) -> str:
+    """A ``builtin def ask-request`` redeclared in scope ``H`` with one shape varied."""
+    params = _ASK_REQUEST_PARAMS.format(agent=agent, agent_default=agent_default)
+    return (
+        "enum Mode\n  | A\n\n"
+        f"scope H\n  builtin def ask-request[T]{{Decodable[T]}}({params}) -> {result}\nend H\n()\n"
     )
-    assert not _signature_matches(
-        FunctionSignature(params=(_ps("value", IntType()),), result=TextType()),
-        FunctionSignature(
-            params=(_ps("value", RecordType(name="R")),),
-            result=TextType(),
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("builtin def Agent::mystery(self) -> unit\n()\n", id="unknown-method"),
+        pytest.param(
+            _scoped_ask_request("Agent", 'AgentCommand("x")', "int"), id="record-result-replaced"
         ),
-        table,
-    )
-    assert _signature_matches(
-        FunctionSignature(
-            params=(_ps("value", RecordType(name="R")),),
-            result=TextType(),
+        pytest.param(
+            _scoped_ask_request("Mode", "Mode::A", "AgentRequest"), id="enum-parameter-replaced"
         ),
-        FunctionSignature(
-            params=(_ps("value", RecordType(name="R")),),
-            result=TextType(),
-        ),
-        table,
-    )
-    assert not _signature_matches(
-        FunctionSignature(
-            params=(_ps("value", EnumType(name="Actual")),),
-            result=TextType(),
-        ),
-        FunctionSignature(
-            params=(_ps("value", EnumType(name="Expected")),),
-            result=TextType(),
-        ),
-        table,
-    )
+    ],
+)
+def test_builtin_declaration_must_match_its_canonical_signature(source: str) -> None:
+    with pytest.raises(AglTypeError):
+        _check(source)
+
+
+def test_scoped_builtin_declaration_matching_its_canonical_signature_is_accepted() -> None:
+    _check(_scoped_ask_request("Agent", 'AgentCommand("x")', "AgentRequest"))
 
 
 def test_standard_library_declares_every_public_builtin() -> None:
-    from agnette.agl.parser.parser import parse_program
-    from agnette.agl.syntax.nodes import EnumDef, ExceptionDef, FuncDef, RecordDef
-
-    items = [
-        item
-        for path in sorted(_STD_DIR.glob("*.agl"))
-        for item in parse_program(path.read_text()).body.items
-    ]
+    items = [item for module in stdlib_modules().values() for item in module.program.body.items]
     records = {item.name for item in items if isinstance(item, RecordDef) and item.is_builtin}
     enums = {item.name for item in items if isinstance(item, EnumDef) and item.is_builtin}
     exceptions = {item.name for item in items if isinstance(item, ExceptionDef) and item.is_builtin}
@@ -461,33 +395,35 @@ def test_standard_library_declares_every_public_builtin() -> None:
     }
 
 
-def test_std_option_declares_the_builtin_option_and_keeps_its_host_identity() -> None:
-    from agnette.agl.parser.parser import parse_program
-    from tests.agl.ir_harness import lower_ir
-
-    program = parse_program(_STD_OPTION.read_text())
-    from agnette.agl.syntax.nodes import EnumDef
-
+def test_std_option_declares_the_builtin_option_used_by_host_values(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     enums = {
-        item.name for item in program.body.items if isinstance(item, EnumDef) and item.is_builtin
+        item.name
+        for item in stdlib_modules()["option"].program.body.items
+        if isinstance(item, EnumDef) and item.is_builtin
     }
     assert enums == {"Option"}
 
-    executable = lower_ir("program def main() -> unit = ()\n")
-    option = executable.builtin_nominals.resolve("Option")
-    option_descriptor = executable.nominals[option]
-    assert option_descriptor.module_id == ModuleId.from_path("std/option")
-    assert {variant.name for variant in option_descriptor.variants} == {"None", "Some"}
-    assert all(variant.member in executable.nominals for variant in option_descriptor.variants)
+    result = run_inline_code(
+        PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
+        "import std/option\n"
+        "let empty: array[int] = []\n"
+        "let host: std/option::Option[int] = empty.first?()\n"
+        "let declared: std/option::Option[int] = Some(1)\n"
+        "print(host is std/option::Option::None)\n"
+        "print(declared)\n",
+    )
+
+    assert result.error is None and not result.diagnostics
+    assert capsys.readouterr().out == "true\nOption::Some(value = 1)\n"
 
 
 def test_std_optional_declares_the_builtin_optional_and_is_in_the_prelude() -> None:
-    from agnette.agl.parser.parser import parse_program
-    from agnette.agl.syntax.nodes import EnumDef
-
-    program = parse_program(_STD_OPTIONAL.read_text())
     enums = {
-        item.name for item in program.body.items if isinstance(item, EnumDef) and item.is_builtin
+        item.name
+        for item in stdlib_modules()["optional"].program.body.items
+        if isinstance(item, EnumDef) and item.is_builtin
     }
 
     assert enums == {"Optional"}
@@ -741,16 +677,22 @@ def test_exception_in_field_type_is_built_before_record() -> None:
     )
 
 
-def test_exception_extends_concrete_exception_inherits_field_kinds() -> None:
-    # Exercises builder.py _build_exception branch: base_registered is not None
-    # (concrete exception A extending concrete exception B, both user-defined).
-    _check(
+def test_exception_extending_a_user_exception_inherits_its_fields(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = run_inline_code(
+        PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
         "exception Base extends Exception\n"
         "  code: int\n"
         "exception Derived extends Base\n"
         "  detail: text\n"
-        'Derived(message = "m", code = 1, detail = "d")\n'
+        "try\n"
+        '  raise Derived(message = "m", code = 1, detail = "d")\n'
+        "catch Base as error => print(error.code)\n",
     )
+
+    assert result.error is None and not result.diagnostics
+    assert capsys.readouterr().out == "1\n"
 
 
 def test_exception_in_applied_field_type_is_built_before_rejection() -> None:
@@ -776,13 +718,6 @@ def test_exception_extends_cycle_is_uninhabitable(field_type: str) -> None:
         )
     assert exc.value.span is not None
     assert exc.value.span.start_line in (1, 3)
-
-
-def test_lowerer_skips_builtin_function_definitions() -> None:
-    from tests.agl.ir_harness import lower_ir
-
-    source = "builtin def print[T](value: T) -> unit\nprogram def main() = ()\n"
-    lower_ir(source, default_stdlib=False)
 
 
 def test_copy_and_shallow_copy_source_declared_calls_are_classified() -> None:

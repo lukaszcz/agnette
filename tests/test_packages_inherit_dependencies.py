@@ -8,7 +8,6 @@ import pytest
 
 import agnette.agm.commands.pkg.check as check_command
 from agnette.agm.cli_support.args import PkgCheckArgs
-from agnette.config.context import ConfigContext
 from agnette.packages.archive import write_archive
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._package_helpers import install_archive, install_directory
@@ -43,11 +42,8 @@ def _consumer(tmp_path: Path, leaf: str = "limit", *, path: bool = True) -> Path
 
 
 def _check(consumer: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        check_command,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=consumer),
-    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(consumer)
     check_command.run(PkgCheckArgs(directory=str(consumer)))
 
 
@@ -64,8 +60,10 @@ def test_pkg_check_rejects_a_bad_leaf_of_a_path_dependencys_registered_command(
 ) -> None:
     _tools(tmp_path)
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as exc_info:
         _check(_consumer(tmp_path, "bogus"), tmp_path / "home", monkeypatch)
+
+    assert exc_info.value.code == 1
 
 
 def test_editable_dependencys_registered_command_is_visible_to_check_and_install(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -24,10 +23,21 @@ from agnette.agm.commands.workspace.open import (
     validate_pane_count,
 )
 from agnette.agm.project import workspace_shell
-from agnette.agm.project.workspace_shell import ensure_workspace_shell
 from agnette.core import dry_run, process
 from tests._dry_run_helpers import unplanned_lines
 from tests._git_helpers import clone_with_fork_remote, git_output, git_run, init_repo
+from tests._tmux_helpers import install_fake_tmux, logged_tmux_commands
+
+
+def _fake_tmux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Put the logging fake ``tmux`` on PATH; return its log."""
+    log_path = tmp_path / "tmux.log"
+    fake_env = {"PATH": os.environ["PATH"]}
+    install_fake_tmux(tmp_path / "bin", log_path, fake_env)
+    for name, value in fake_env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    return log_path
 
 
 def _make_git_project(tmp_path: Path, env: dict[str, str]) -> Path:
@@ -44,31 +54,18 @@ def _make_git_project(tmp_path: Path, env: dict[str, str]) -> Path:
 
 
 class TestValidatePaneCount:
-    def test_valid_count_does_not_raise(self) -> None:
-        validate_pane_count("4")  # should not raise
+    @pytest.mark.parametrize(("pane_count", "expected"), [("4", 4), ("1", 1), (None, 4)])
+    def test_returns_the_count_or_the_default(self, pane_count: str | None, expected: int) -> None:
+        assert validate_pane_count(pane_count) == expected
 
-    def test_none_does_not_raise(self) -> None:
-        validate_pane_count(None)
-
-    def test_invalid_count_exits(self) -> None:
-        with pytest.raises(SystemExit):
-            validate_pane_count("bad")
-
-    def test_zero_exits(self) -> None:
-        with pytest.raises(SystemExit):
-            validate_pane_count("0")
-
-    def test_re_raises_when_exit_code_is_not_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """An exit that is not the pane-count rejection propagates with its own code."""
-
-        def _raise_exit_2(cmd: list[str], pane_count: str | None) -> int:
-            raise SystemExit(2)
-
-        # Patch validate_tmux_pane_count to raise SystemExit(2) — code != 1
-        monkeypatch.setattr(open_module, "validate_tmux_pane_count", _raise_exit_2)
+    @pytest.mark.parametrize("pane_count", ["bad", "0", "-1"])
+    def test_rejects_a_non_positive_or_malformed_count(
+        self, pane_count: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         with pytest.raises(SystemExit) as exc_info:
-            validate_pane_count("whatever")
-        assert exc_info.value.code == 2
+            validate_pane_count(pane_count)
+        assert exc_info.value.code == 1
+        assert pane_count in capsys.readouterr().err
 
 
 # ===========================================================================
@@ -84,38 +81,22 @@ class TestQueueSetupAndFocusSession:
         monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
         dry_run.set_enabled(True)
 
-        project_dir = tmp_path / "project"
-        identities: list[tuple[Path | None, Path | None]] = []
-
-        def record_shell(
-            _session_name: str,
-            *,
-            project_dir: Path | None = None,
-            workspace_dir: Path | None = None,
-            env: dict[str, str] | None = None,
-        ) -> Path:
-            del env
-            identities.append((project_dir, workspace_dir))
-            return tmp_path / "shell"
-
-        monkeypatch.setattr(open_module, "ensure_workspace_shell", record_shell)
         queue_setup_and_focus_workspace_session(
             detached=True,
             pane_count=None,
             session_name="s",
-            project_dir=project_dir,
+            project_dir=tmp_path / "project",
             repo_path=tmp_path,
         )
 
         out = capsys.readouterr().out
         assert "tmux new-session -dP" in out
-        assert str(tmp_path / "shell") in out
+        assert str(workspace_shell.workspace_shell_dir("s") / "shell") in out
         assert ".agent-files" not in out
         assert "tmux send-keys -t 's:^.{top-left}' 'agm workspace setup' C-m" in out
         assert out.index("tmux new-session") < out.index("agm workspace setup")
         assert "tmux attach-session" not in out
         assert "tmux switch-client" not in out
-        assert identities == [(project_dir, tmp_path)]
 
     def test_not_detached_raises_system_exit(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -142,222 +123,6 @@ class TestQueueSetupAndFocusSession:
         assert "tmux send-keys -t 's:^.{top-left}' 'agm workspace setup' C-m" in out
         assert out.index("tmux new-session") < out.index("agm workspace setup")
         assert "tmux attach-session -t s" in out
-
-
-class TestEnsureWorkspaceShell:
-    def _setup(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, session_name: str = "s"
-    ) -> tuple[Path, Path, Path, Path]:
-        cache = tmp_path / "cache"
-        home = tmp_path / "home"
-        bin_dir = tmp_path / "bin"
-        monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
-        home.mkdir()
-        bin_dir.mkdir()
-        return cache, home, bin_dir, workspace_shell.workspace_shell_dir(session_name)
-
-    def _fake_agm(self, bin_dir: Path) -> Path:
-        agm = bin_dir / "agm"
-        agm.write_text(
-            "\n".join(
-                [
-                    "#!/bin/sh",
-                    'if [ "$1" = config ] && [ "$2" = env ]; then',
-                    '  printf "export HOLDIR=%s/hold\\n" "$PWD"',
-                    "  exit 0",
-                    "fi",
-                    "exit 64",
-                    "",
-                ]
-            ),
-            encoding="utf-8",
-        )
-        agm.chmod(0o755)
-        return agm
-
-    def test_writes_wrapper_under_cache_dir_not_agent_files(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        cache, _home, _bin_dir, shell_dir = self._setup(tmp_path, monkeypatch)
-        wrapper = ensure_workspace_shell("s")
-
-        assert wrapper == shell_dir / "shell"
-        assert shell_dir.is_relative_to(cache)
-        assert wrapper.stat().st_mode & 0o111 != 0
-        # Nothing is written under any .agent-files directory.
-        assert ".agent-files" not in str(wrapper)
-
-    def test_rc_files_source_user_dotfiles_then_apply_agm_env(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _cache, _home, _bin_dir, shell_dir = self._setup(tmp_path, monkeypatch)
-        ensure_workspace_shell("s")
-
-        zshrc = (shell_dir / "zsh" / ".zshrc").read_text(encoding="utf-8")
-        bashrc = (shell_dir / "bash" / "bashrc").read_text(encoding="utf-8")
-        shrc = (shell_dir / "sh" / "shrc").read_text(encoding="utf-8")
-
-        assert 'eval "$(agm config env)"' in zshrc
-        assert 'eval "$(agm config env)"' in bashrc
-        assert 'eval "$(agm config env)"' in shrc
-        # zshrc restores ZDOTDIR to $HOME and sources the user's .zshrc from there.
-        assert '. "$ZDOTDIR/.zshrc"' in zshrc
-        assert '"$HOME/.bashrc"' in bashrc
-        assert '"$HOME/.shrc"' in shrc
-
-    def test_wrapper_execs_real_shell(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _cache, _home, _bin_dir, shell_dir = self._setup(tmp_path, monkeypatch)
-        wrapper = ensure_workspace_shell("s", env={"SHELL": "/bin/bash"})
-        text = wrapper.read_text(encoding="utf-8")
-        assert 'exec "$AGM_REAL_SHELL" --rcfile' in text
-        assert 'ZDOTDIR="$AGM_WORKSPACE_SHELL_DIR/zsh"' in text
-        assert 'export ENV="$AGM_WORKSPACE_SHELL_DIR/sh/shrc"' in text
-
-    def test_recreate_cleans_stale_files_first(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _cache, _home, _bin_dir, shell_dir = self._setup(tmp_path, monkeypatch)
-        shell_dir.mkdir(parents=True)
-        (shell_dir / "stale-marker").write_text("gone\n", encoding="utf-8")
-
-        ensure_workspace_shell("s")
-
-        assert not (shell_dir / "stale-marker").exists()
-        assert (shell_dir / "shell").exists()
-
-    def test_bash_runs_user_bashrc_then_agm_env_wins(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        bash = shutil.which("bash")
-        if bash is None:
-            pytest.skip("bash is required")
-
-        _cache, home, bin_dir, _shell_dir = self._setup(tmp_path, monkeypatch)
-        self._fake_agm(bin_dir)
-        (home / ".bashrc").write_text("export USERRC_RAN=1\nexport HOLDIR=user\n", encoding="utf-8")
-        wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
-
-        result = subprocess.run(
-            [str(wrapper)],
-            input="\n".join(
-                [
-                    'printf "userrc:%s holdir:%s\n" "$USERRC_RAN" "$HOLDIR"',
-                    "exit",
-                    "",
-                ]
-            ),
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": bash,
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-
-        assert result.returncode == 0
-        assert "userrc:1" in result.stdout
-        # agm env (HOLDIR=<cwd>/hold) overrides the user rc (HOLDIR=user).
-        assert f"holdir:{tmp_path}/hold" in result.stdout
-
-    def test_bash_restart_refreshes_workspace_env(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        bash = shutil.which("bash")
-        if bash is None:
-            pytest.skip("bash is required")
-
-        _cache, home, bin_dir, _shell_dir = self._setup(tmp_path, monkeypatch)
-        self._fake_agm(bin_dir)
-        (home / ".bashrc").write_text("export USERRC_RAN=1\n", encoding="utf-8")
-        wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
-
-        result = subprocess.run(
-            [str(wrapper)],
-            input="\n".join(
-                [
-                    'printf "first:%s\n" "$HOLDIR"',
-                    "export HOLDIR=broken",
-                    'if [ "${AGM_RESTARTED:-}" != 1 ]; then',
-                    "  export AGM_RESTARTED=1",
-                    '  exec "$SHELL"',
-                    "fi",
-                    'printf "second:%s\n" "$HOLDIR"',
-                    'printf "shell:%s\n" "$SHELL"',
-                    "exit",
-                    "",
-                ]
-            ),
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": bash,
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-
-        assert result.returncode == 0
-        assert f"first:{tmp_path}/hold" in result.stdout
-        assert f"second:{tmp_path}/hold" in result.stdout
-        assert f"shell:{wrapper}" in result.stdout
-
-    def test_self_heals_after_cache_dir_deletion(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        bash = shutil.which("bash")
-        if bash is None:
-            pytest.skip("bash is required")
-
-        _cache, home, bin_dir, shell_dir = self._setup(tmp_path, monkeypatch)
-        self._fake_agm(bin_dir)
-        (home / ".bashrc").write_text("export USERRC_RAN=1\n", encoding="utf-8")
-        wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
-
-        # Simulate partial deletion from inside a running pane: the rc
-        # subdirectories are removed, then `exec $SHELL` re-runs the wrapper.
-        # The wrapper self-heals via `agm workspace shell-regen` before exec'ing.
-        result = subprocess.run(
-            [str(wrapper)],
-            input="\n".join(
-                [
-                    # Delete only the rc subdirs, leaving the wrapper intact.
-                    f"rm -rf {shell_dir / 'zsh'} {shell_dir / 'bash'} {shell_dir / 'sh'}",
-                    'if [ "${AGM_HEALED:-}" != 1 ]; then',
-                    "  export AGM_HEALED=1",
-                    '  exec "$SHELL"',
-                    "fi",
-                    'printf "healed:%s\n" "$HOLDIR"',
-                    "exit",
-                    "",
-                ]
-            ),
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": bash,
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-
-        assert result.returncode == 0
-        assert f"healed:{tmp_path}/hold" in result.stdout
-        assert wrapper.exists()
 
 
 # ===========================================================================
@@ -463,19 +228,7 @@ class TestOpenSession:
         monkeypatch.setenv("GIT_COMMITTER_EMAIL", "worktree@test.com")
         monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
-        # create_configured_workspace_session is the tmux boundary — suppress it.
-        def _noop_session(
-            *,
-            detached: bool,
-            pane_count: str | None,
-            session_name: str,
-            project_dir: Path,
-            repo_path: Path,
-            run_setup: bool,
-        ) -> None:
-            pass
-
-        monkeypatch.setattr(open_module, "create_configured_workspace_session", _noop_session)
+        _fake_tmux(tmp_path, monkeypatch)
 
         open_workspace(detached=True, pane_count=None, branch="feature", cwd=project)
 
@@ -587,49 +340,6 @@ class TestCheckoutSession:
 
 
 class TestSmartOpenSession:
-    @pytest.mark.parametrize("workflow", ["open", "create", "checkout"])
-    @pytest.mark.parametrize("fetch_options", [{}, {"no_fetch": True}, {"no_fetch": False}])
-    def test_workspace_preparation_fetch_policy(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        env: dict[str, str],
-        workflow: str,
-        fetch_options: dict[str, bool],
-    ) -> None:
-        project = _make_git_project(tmp_path, env)
-        if workflow == "checkout":
-            git_run(project / "repo", ["branch", "new-branch"], env)
-        fetches: list[Path] = []
-
-        def record_fetch(repo_dir: Path, *, env: dict[str, str] | None = None) -> None:
-            del env
-            fetches.append(repo_dir)
-
-        def skip_session(**_kwargs: object) -> None:
-            return None
-
-        monkeypatch.setattr(open_module.git_helpers, "fetch", record_fetch)
-        monkeypatch.setattr(open_module, "create_configured_workspace_session", skip_session)
-
-        prepare = {
-            "open": open_or_create_workspace,
-            "create": create_workspace,
-            "checkout": checkout_workspace,
-        }[workflow]
-        extra = {} if workflow == "checkout" else {"parent": None}
-        prepare(
-            detached=True,
-            pane_count=None,
-            **extra,
-            branch="new-branch",
-            cwd=project,
-            **fetch_options,
-        )
-
-        assert bool(fetches) is (not fetch_options.get("no_fetch", True))
-        assert (project / "worktrees" / "new-branch" / ".git").exists()
-
     def test_opens_main_session_when_main_branch(
         self,
         tmp_path: Path,
@@ -828,30 +538,16 @@ class TestOpenWorkspaceRemoteBranches:
         )
         return project
 
-    def _silence_session(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-        opened: list[str] = []
-
-        def _record_session(
-            *,
-            detached: bool,
-            pane_count: str | None,
-            session_name: str,
-            project_dir: Path,
-            repo_path: Path,
-            run_setup: bool,
-        ) -> None:
-            opened.append(session_name)
-
-        monkeypatch.setattr(open_module, "create_configured_workspace_session", _record_session)
-        return opened
+    def _silence_session(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        return _fake_tmux(tmp_path, monkeypatch)
 
     def test_checks_out_the_fork_branch_instead_of_creating_a_new_one(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
     ) -> None:
         project = self._project(tmp_path, env)
-        opened = self._silence_session(monkeypatch)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
+        tmux_log = self._silence_session(tmp_path, monkeypatch)
 
         open_or_create_workspace(
             detached=True, pane_count=None, parent=None, branch="branch-x", cwd=project
@@ -859,15 +555,48 @@ class TestOpenWorkspaceRemoteBranches:
 
         workspace = project / "worktrees" / "branch-x"
         assert (workspace / "fork.txt").exists()
-        assert opened == ["proj/branch-x"]
+        new_sessions = [
+            line for line in logged_tmux_commands(tmux_log) if line.startswith("new-session")
+        ]
+        assert len(new_sessions) == 1
+        assert "-s proj/branch-x" in new_sessions[0]
+
+    @pytest.mark.parametrize("no_fetch", [False, True])
+    def test_fetches_a_branch_published_after_the_clone_unless_told_not_to(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        env: dict[str, str],
+        no_fetch: bool,
+    ) -> None:
+        """Fetching finds the newly published branch; without it a fresh branch is created."""
+        project = self._project(tmp_path, env)
+        git_run(tmp_path / "source", ["push", "-q", str(tmp_path / "origin.git"), "branch-x"], env)
+        git_run(project / "repo", ["remote", "remove", "fork"], env)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        self._silence_session(tmp_path, monkeypatch)
+
+        open_or_create_workspace(
+            detached=True,
+            pane_count=None,
+            parent=None,
+            branch="branch-x",
+            no_fetch=no_fetch,
+            cwd=project,
+        )
+
+        workspace = project / "worktrees" / "branch-x"
+        assert (workspace / ".git").exists()
+        assert (workspace / "fork.txt").exists() is not no_fetch
 
     def test_exits_when_the_branch_lives_on_several_remotes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
     ) -> None:
         project = self._project(tmp_path, env, on_origin=True)
-        self._silence_session(monkeypatch)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
+        self._silence_session(tmp_path, monkeypatch)
 
         with pytest.raises(SystemExit) as exc_info:
             open_or_create_workspace(

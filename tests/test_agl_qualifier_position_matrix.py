@@ -26,7 +26,6 @@ from agnette.agl.diagnostics import ReferencedMemberError
 from agnette.agl.scope.symbols import (
     AmbiguousQualificationError,
     UnknownMemberError,
-    UnknownQualifierError,
 )
 from agnette.agl.typecheck.checker import EnumOwnerMismatchError
 from agnette.agl.typecheck.env import AglTypeError
@@ -221,24 +220,6 @@ def _form_scenario(form: str) -> Scenario:
 
 
 # ---------------------------------------------------------------------------
-# A local scope region never hides a same-named imported region's members.
-# ---------------------------------------------------------------------------
-
-_GEO_IMPORTED = "scope Geo\n  record Point\n    x: int\nend Geo\n"
-
-
-def _imported_point_probes() -> dict[str, Probe]:
-    return {
-        "point-value": accepted("Geo::Point(x = 1)", "record shapes::Geo::Point\n  x: int"),
-        "point-pattern": accepted(
-            "fn(p: Geo::Point) => case p of\n  | Geo::Point(x) as w => w",
-            "shapes::Geo::Point -> shapes::Geo::Point",
-        ),
-        **type_positions("point", "Geo::Point", "shapes::Geo::Point"),
-    }
-
-
-# ---------------------------------------------------------------------------
 # An own declaration beats two imports of its path, in every position.
 # ---------------------------------------------------------------------------
 
@@ -246,32 +227,6 @@ _TWO_IMPORT_LIB = {
     "m": "record Point\n  x: int\nenum Shape\n  | Circle\n",
     "n": "record Point\n  y: int\nenum Shape\n  | Square\n",
 }
-
-_LOCAL_WINS_LIB = (
-    "scope Geo\n"
-    "  record Point\n"
-    "    x: int\n"
-    "  enum Shape\n"
-    "    | Circle\n"
-    "    | Square\n"
-    "  type Num = int\n"
-    "end Geo\n"
-)
-_LOCAL_WINS_LOCAL = (
-    "scope Geo\n  record Point\n    y: int\n  enum Shape\n    | Tri\n  type Num = text\nend Geo"
-)
-_LOCAL_WINS_NESTED_LIB = (
-    "scope Geo\n"
-    "  record Point\n"
-    "    x: int\n"
-    "  record Box[T]\n"
-    "    v: T\n"
-    "  enum Shape\n"
-    "    | Circle\n"
-    "    | Square\n"
-    "end Geo\n"
-)
-_LOCAL_WINS_NESTED_LOCAL = "scope Geo\n  record Point\n    y: int\n  enum Shape\n    | Tri\nend Geo"
 
 # ---------------------------------------------------------------------------
 # A type-only spelling typed alone at the REPL is a type entry; in a file it
@@ -395,19 +350,6 @@ _SCENARIOS: dict[str, Scenario] = {
             **type_positions_rejected("missing", "Owner[int]::NoSuch", UnknownMemberError),
         },
     ),
-    "local-region-beside-same-named-imported-region": Scenario(
-        modules={"shapes": _GEO_IMPORTED},
-        header=("import shapes::*", "scope Geo\n  enum Kind = Round | Flat\nend Geo"),
-        probes={
-            **_imported_point_probes(),
-            **type_positions("kind", "Geo::Kind", "Geo::Kind"),
-        },
-    ),
-    "imported-region-member": Scenario(
-        modules={"shapes": _GEO_IMPORTED},
-        header=("import shapes::*",),
-        probes=_imported_point_probes(),
-    ),
     "own-types-beside-two-imports": Scenario(
         modules=_TWO_IMPORT_LIB,
         header=("import m::*", "import n::*", "record Point\n  z: int", "enum Shape\n  | Tri"),
@@ -416,23 +358,6 @@ _SCENARIOS: dict[str, Scenario] = {
             **type_positions("point", "Point", "Point"),
             "tri-value": accepted("Shape::Tri", "record Shape::Tri"),
             **type_positions("shape", "Shape", "Shape"),
-        },
-    ),
-    "own-region-types-beside-imported-region": Scenario(
-        modules={"shapes": _LOCAL_WINS_LIB},
-        header=("import shapes::*", _LOCAL_WINS_LOCAL),
-        probes={
-            **type_positions("shape", "Geo::Shape", "Geo::Shape"),
-            **type_positions("num", "Geo::Num", "text"),
-            "point-value": accepted("Geo::Point(y = 1)", "record Geo::Point\n  y: int"),
-        },
-    ),
-    "own-region-beside-imported-generic": Scenario(
-        modules={"shapes": _LOCAL_WINS_NESTED_LIB},
-        header=("import shapes::*", _LOCAL_WINS_NESTED_LOCAL),
-        probes={
-            **type_positions("shape", "Geo::Shape", "Geo::Shape"),
-            **type_positions("box", "Geo::Box[int]", "shapes::Geo::Box[int]"),
         },
     ),
     "type-entries": Scenario(
@@ -467,20 +392,6 @@ _SCENARIOS: dict[str, Scenario] = {
                 "array[int]",
             ),
             **type_positions("member", "Rows[int]::Filled", "Slot::Filled[array[int]]"),
-        },
-    ),
-    "unknown-route": Scenario(
-        header=(),
-        probes={
-            "value": rejected("missing::Item(x = 1)", UnknownQualifierError, "missing::Item"),
-            "pattern": rejected(
-                "let v = 1\ncase v of\n  | missing::Item => 1\n  | _ => 2",
-                UnknownQualifierError,
-                "missing::Item",
-            ),
-            **type_positions_rejected(
-                "applied", "missing::Item[int]", UnknownQualifierError, "missing::Item"
-            ),
         },
     ),
     "own-enum-beside-imported-enum": Scenario(

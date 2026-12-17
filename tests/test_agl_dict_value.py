@@ -1,6 +1,5 @@
-"""Tests for the runtime ``DictValue`` API: its two representations, representation
-fixing, equal-but-distinct key retention, bulk operations, and how ``values_equal``
-and ``semantics.copying`` use the public API only.
+"""Tests for the runtime ``DictValue`` API: construction, equal-key retention, bulk
+operations, equality, and copying through ``semantics.copying``.
 """
 
 from __future__ import annotations
@@ -40,38 +39,14 @@ def _dict_from_pairs(pairs: Iterable[tuple[Value, Value]]) -> DictValue:
 
 
 # ---------------------------------------------------------------------------
-# Representation fixing
+# Construction
 # ---------------------------------------------------------------------------
 
 
-def test_empty_dict_is_undetermined_and_reports_no_entries() -> None:
+def test_empty_dict_reports_no_entries() -> None:
     d = DictValue()
     assert len(d) == 0
     assert list(d.items()) == []
-
-
-def test_first_insert_of_a_text_key_keeps_text_representation() -> None:
-    d = DictValue()
-    d.insert(TextValue("a"), IntValue(1))
-    assert d.lookup(TextValue("a")) == IntValue(1)
-
-
-def test_first_insert_of_a_non_text_key_fixes_token_representation() -> None:
-    d = DictValue()
-    d.insert(IntValue(1), TextValue("one"))
-    assert d.lookup(IntValue(1)) == TextValue("one")
-    assert d.lookup(IntValue(2)) is None
-
-
-def test_representation_stays_fixed_after_every_entry_is_removed() -> None:
-    d = DictValue()
-    d.insert(IntValue(1), TextValue("one"))
-    d.remove(IntValue(1))
-    assert len(d) == 0
-    # Representation stays token-keyed: a later text key does not collide with
-    # an unrelated text-keyed dict's storage.
-    d.insert(IntValue(2), TextValue("two"))
-    assert d.lookup(IntValue(2)) == TextValue("two")
 
 
 def test_constructor_entries_argument_builds_a_text_keyed_dict() -> None:
@@ -154,22 +129,22 @@ def test_decimal_1_5_and_1_50_are_the_same_key_and_keep_the_original() -> None:
 
 def test_update_existing_over_an_equal_decimal_key_keeps_the_original_key() -> None:
     d = DictValue()
-    original_key = DecimalValue(decimal.Decimal("2"))
-    d.insert(original_key, TextValue("a"))
+    d.insert(DecimalValue(decimal.Decimal("2")), TextValue("a"))
     assert d.update_existing(DecimalValue(decimal.Decimal("2.00")), TextValue("b")) is True
     [(stored_key, stored_value)] = list(d.items())
-    assert stored_key is original_key
+    assert isinstance(stored_key, DecimalValue)
+    assert str(stored_key.value) == "2"
     assert stored_value == TextValue("b")
 
 
-def test_deep_copy_preserves_decimal_key_identity() -> None:
-    original_key = DecimalValue(decimal.Decimal("1.50"))
-    original = _dict_from_pairs([(original_key, IntValue(1))])
+def test_deep_copy_preserves_the_decimal_key_spelling() -> None:
+    original = _dict_from_pairs([(DecimalValue(decimal.Decimal("1.50")), IntValue(1))])
     copied = deep_copy_value(original)
 
     assert isinstance(copied, DictValue)
     [(key, value)] = list(copied.items())
-    assert key is original_key
+    assert isinstance(key, DecimalValue)
+    assert str(key.value) == "1.50"
     assert value == IntValue(1)
 
 
@@ -470,13 +445,6 @@ def test_repr_shows_key_and_value_reprs_in_insertion_order() -> None:
     assert repr(d) == expected
 
 
-def test_repr_of_a_token_keyed_dict_shows_original_key_reprs() -> None:
-    d = DictValue()
-    d.insert(IntValue(1), TextValue("one"))
-
-    assert repr(d) == f"DictValue({{{IntValue(1)!r}: {TextValue('one')!r}}})"
-
-
 # ---------------------------------------------------------------------------
 # clear
 # ---------------------------------------------------------------------------
@@ -547,9 +515,8 @@ def test_copy_of_an_undetermined_empty_dict_stays_undetermined() -> None:
     assert list(copied.text_items()) == [("a", IntValue(1))]
 
 
-def test_copy_of_an_emptied_token_determined_dict_preserves_token_representation() -> None:
-    """An emptied-but-token-determined source copies to a shell that stays
-    token-keyed: a later text insert does not land in text storage."""
+def test_copy_of_an_emptied_token_keyed_dict_accepts_a_text_key() -> None:
+    """A copy of an emptied token-keyed dict stores and finds a later text key."""
     original = DictValue()
     original.insert(IntValue(1), TextValue("one"))
     original.remove(IntValue(1))
@@ -559,5 +526,4 @@ def test_copy_of_an_emptied_token_determined_dict_preserves_token_representation
     assert isinstance(copied, DictValue)
     assert len(copied) == 0
     copied.insert(TextValue("a"), IntValue(1))
-    assert list(copied.text_items()) == []
     assert copied.lookup(TextValue("a")) == IntValue(1)

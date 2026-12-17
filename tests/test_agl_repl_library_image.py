@@ -201,6 +201,8 @@ class TestImportedModules:
 
         monkeypatch.setattr(stage, "_compile_owner_sites", counted)
         first = _open_session(tmp_path)
+        # A file-program check over the same roots shares the process-wide artifact
+        # caches: it must disturb neither the open session nor the next one's reuse.
         prepared = PipelineDriver.prepare_program(
             "program def main() -> unit = ()", roots=agl_roots(tmp_path)
         )

@@ -15,22 +15,6 @@ from agnette.util.graph import (
 )
 
 # ---------------------------------------------------------------------------
-# GraphCycleError
-# ---------------------------------------------------------------------------
-
-
-class TestGraphCycleError:
-    def test_stores_cycle_set(self) -> None:
-        cycle: set[object] = {"a", "b"}
-        exc = GraphCycleError(cycle)
-        assert exc.cycle == {"a", "b"}
-
-    def test_str_contains_count(self) -> None:
-        exc = GraphCycleError({"x", "y"})
-        assert "2" in str(exc)
-
-
-# ---------------------------------------------------------------------------
 # sccs
 # ---------------------------------------------------------------------------
 
@@ -73,23 +57,9 @@ class TestSccs:
         assert result[0] == ("a", "b", "c")
 
     def test_two_separate_components(self) -> None:
-        # Component 1: a -> b (two singleton SCCs)
-        # Component 2: c <-> d (one SCC of two)
+        # a -> b (two singleton SCCs) and c <-> d (one SCC of two)
         adj = {"a": ["b"], "b": [], "c": ["d"], "d": ["c"]}
-        result = sccs(adj, key=str)
-        # The 2-node SCC {c,d} has no outgoing edges outside itself: it's a sink SCC.
-        # a -> b: b is sink, a depends on b.
-        # Expected reverse-topo: ({c,d}, b, a) or ({c,d}, b, a)
-        # All nodes form separate SCCs except c,d.
-        scc_sets = [set(s) for s in result]
-        assert {"c", "d"} in scc_sets
-        assert {"b"} in scc_sets
-        assert {"a"} in scc_sets
-        # c,d SCC must come before a (no ordering constraint between c,d and a/b)
-        # b must come before a (a depends on b).
-        b_idx = next(i for i, s in enumerate(result) if s == ("b",))
-        a_idx = next(i for i, s in enumerate(result) if s == ("a",))
-        assert b_idx < a_idx
+        assert sccs(adj, key=str) == (("b",), ("a",), ("c", "d"))
 
     def test_reverse_topological_ordering_explicit(self) -> None:
         # root -> middle -> leaf: SCCs should be (leaf, middle, root)
@@ -108,17 +78,8 @@ class TestSccs:
         assert result[0] == ("banana", "apple", "cherry")
 
     def test_node_not_in_adj_as_successor(self) -> None:
-        # b is a successor of a but has no entry in adj
-        adj = {"a": ["b"]}
-        result = sccs(adj, key=str)
-        # b gets discovered during DFS but is not in adj keys
-        # b has no outgoing edges -> singleton SCC
-        scc_sets = [set(s) for s in result]
-        assert {"b"} in scc_sets
-        assert {"a"} in scc_sets
-        b_idx = next(i for i, s in enumerate(result) if "b" in s)
-        a_idx = next(i for i, s in enumerate(result) if "a" in s)
-        assert b_idx < a_idx
+        # b is a successor of a but has no entry in adj: a singleton sink SCC
+        assert sccs({"a": ["b"]}, key=str) == (("b",), ("a",))
 
     def test_integer_nodes(self) -> None:
         # Test with integer nodes to verify generic typing works.
@@ -162,7 +123,7 @@ class TestToposort:
         nodes = ["a", "b", "c"]
         deps = {"a": ["b"], "b": ["c"], "c": []}
         result = toposort(nodes, deps, key=str)
-        assert result.index("c") < result.index("b") < result.index("a")
+        assert result == ["c", "b", "a"]
 
     def test_diamond_dependency(self) -> None:
         # d depends on b and c, both depend on a
@@ -220,11 +181,8 @@ class TestToposort:
         nodes = ["a", "b", "c"]
         deps = {"c": ["a"]}
         result = toposort(nodes, deps, key=str)
-        # a and b have no deps (b absent from deps entirely).
-        # c depends on a.
-        assert result.index("a") < result.index("c")
-        # b should appear (before c, since b has no deps).
-        assert "b" in result
+        # a and b have no deps (b absent from deps entirely); c depends on a.
+        assert result == ["a", "b", "c"]
 
     def test_reverse_key_ordering(self) -> None:
         # Nodes with no deps, reverse-alphabet key.

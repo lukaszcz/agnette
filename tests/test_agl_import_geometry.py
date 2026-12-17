@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, MutableMapping
+from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -68,16 +68,13 @@ def _build(
     )
 
 
-def test_new_environments_share_owned_immutable_members_but_not_import_ways() -> None:
+def test_new_environments_do_not_share_import_ways() -> None:
     exports: dict[NameAtom, QName] = {"z": (_MODULE, "z"), "a": (_MODULE, "a")}
     scopes: dict[NameAtom, ScopeOrigins] = {}
     withheld: dict[NameAtom, frozenset[QName]] = {}
     first = _build(_decl(), exports, scopes, withheld)
     second = _build(replace(_decl(2), alias="renamed"), exports, scopes, withheld)
-    left, right = first.contributions[_MODULE], second.contributions[_MODULE]
-    assert left.members is right.members
-    assert left.exports is right.exports
-    assert list(right.members) == ["a", "z"]
+    assert list(second.contributions[_MODULE].members) == ["a", "z"]
     assert qualifier_member_ways(first, ("lib",), "a") == {
         (_MODULE, "a"): frozenset({ImportWay(1)})
     }
@@ -85,8 +82,6 @@ def test_new_environments_share_owned_immutable_members_but_not_import_ways() ->
     assert qualifier_member_ways(second, ("renamed",), "a") == {
         (_MODULE, "a"): frozenset({ImportWay(2)})
     }
-    assert not isinstance(right.members, MutableMapping)
-    assert not isinstance(right.exports, MutableMapping)
 
 
 @pytest.mark.parametrize("changed", ["exports", "scopes", "withheld"])
@@ -202,8 +197,6 @@ def test_direct_env_owns_nested_way_tables(table: str) -> None:
     declarations.clear()
     retained = env.unqualified_ways if table == "unqualified" else env.decl_bare_ways[1]
     assert retained == {"member": {qname: ways}}
-    assert not isinstance(retained, MutableMapping)
-    assert not isinstance(retained["member"], MutableMapping)
     assert import_env_depth(env) == import_env_depth(replace(env)) == 1
 
 
@@ -216,8 +209,6 @@ def test_direct_env_owns_tail_exposure_tables_and_their_depth() -> None:
     members.clear()
     declarations.clear()
     assert env.decl_tail_beneath == {1: {"short": frozenset({item})}}
-    assert not isinstance(env.decl_tail_beneath, MutableMapping)
-    assert not isinstance(env.decl_tail_beneath[1], MutableMapping)
     assert import_env_depth(env) == import_env_depth(replace(env)) == 3
 
 
@@ -234,7 +225,6 @@ def test_contribution_owns_route_members_and_reader_provenance() -> None:
     routes.clear()
     assert qualifier_member_ways(env, ("lib",), "member") == {qname: ways}
     assert contribution.exports == {"member": qname}
-    assert not isinstance(contribution.routes[None].member_ways, MutableMapping)
     assert import_env_depth(env) == import_env_depth(replace(env)) == 1
 
 

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.ir.ids import Location, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import (
     IrBind,
@@ -32,8 +33,10 @@ from agnette.agl.ir.nodes import (
     IrConstText,
     IrConstUnit,
     IrExpr,
+    IrField,
     IrIf,
     IrIfBranch,
+    IrLoad,
     IrMakeException,
     IrRaise,
     IrReturn,
@@ -54,7 +57,6 @@ from agnette.agl.pipeline import RunError, RunResult
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.request import AgentCancelled
 from agnette.agl.semantics.values import (
-    ExceptionValue,
     IntValue,
     TextValue,
     UnitValue,
@@ -781,10 +783,8 @@ def test_lower_try_catch_of_exception_declared_without_extends_keeps_its_own_nom
     assert handler.nominal == nominal_id_for(prog, "Plain")
 
 
-def test_ir_try_handler_binding_stored_in_frame() -> None:
-    """Hand-built IrTry: handler with binding writes ExceptionValue to frame and body runs."""
-    from agnette.agl.eval.ir_interpreter import IrInterpreter
-
+def test_ir_try_handler_reads_its_bound_exception() -> None:
+    """Hand-built IrTry: the handler body reads a field of the exception bound to its symbol."""
     loc = _DUMMY_LOC
     exc_sym = SymbolId(0)
     result_sym = SymbolId(1)
@@ -799,7 +799,12 @@ def test_ir_try_handler_binding_stored_in_frame() -> None:
     handler = IrCatchHandler(
         nominal=exc_nominal,
         symbol=exc_sym,
-        body=IrConstInt(location=loc, value=99),
+        body=IrField(
+            location=loc,
+            value=IrLoad(location=loc, symbol=exc_sym),
+            nominal=exc_nominal,
+            field="message",
+        ),
     )
     ir_try = IrTry(location=loc, body=raise_node, handlers=(handler,), finalizer=None)
     result_bind = IrBind(location=loc, symbol=result_sym, value=ir_try)
@@ -825,14 +830,7 @@ def test_ir_try_handler_binding_stored_in_frame() -> None:
         ),
     }
     prog = _make_program((result_bind,), symbols=symbols, nominals=nominals)
-    interp = IrInterpreter(prog)
-    results = interp.run()
-    assert results["result"] == IntValue(99)
-    # verify exception was bound in frame
-    assert exc_sym in interp._frame
-    bound = interp._frame[exc_sym]
-    assert isinstance(bound, ExceptionValue)
-    assert bound.nominal == exc_nominal
+    assert IrInterpreter(prog).run()["result"] == TextValue("test")
 
 
 # ---------------------------------------------------------------------------

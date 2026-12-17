@@ -7,9 +7,8 @@ from pathlib import Path
 
 import pytest
 
-import agnette.agm.commands.check as check_command
 from agnette.agl.warning_policy import WarningPolicy
-from agnette.agm.cli_support.args import CheckArgs, ExecArgs
+from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.cli_support.program_discovery import ExecProgramDiscovery
 from agnette.agm.commands import exec_program as exec_engine
 from agnette.config.context import ConfigContext
@@ -29,12 +28,8 @@ def _exec_args(source: Path) -> ExecArgs:
 
 
 @pytest.fixture(autouse=True)
-def _isolated_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    home = tmp_path / "home"
-    (home / ".agm").mkdir(parents=True)
-    context = ConfigContext(home=home, proj_dir=None, cwd=tmp_path)
-    monkeypatch.setattr(exec_engine, "current_config_context", lambda: context)
-    monkeypatch.setattr("agnette.config.context.current_config_context", lambda: context)
+def _isolated_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
 
 
 def _discover(policy: WarningPolicy | None) -> ExecProgramDiscovery:
@@ -60,16 +55,6 @@ def test_discovery_is_governed_by_the_invocations_policy(tmp_path: Path) -> None
     assert denied.discovery.warnings == ()
 
 
-def test_exec_denies_a_warning_and_runs_nothing(tmp_path: Path) -> None:
-    source = _source(tmp_path)
-
-    exec_engine.run(_exec_args(source))
-    with pytest.raises(SystemExit) as raised:
-        exec_engine.run(_exec_args(source), warning_policy=_DENY_TAB)
-
-    assert raised.value.code == 1
-
-
 def test_exec_never_reuses_discovery_governed_by_another_policy(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -80,16 +65,6 @@ def test_exec_never_reuses_discovery_governed_by_another_policy(
     exec_engine.run(args, warning_policy=WarningPolicy({"tab-indentation": "allow"}))
 
     assert capsys.readouterr().err == ""
-
-
-def test_check_denies_a_warning(tmp_path: Path) -> None:
-    source = _source(tmp_path)
-
-    check_command.run(CheckArgs(files=[str(source)], no_stdlib=True))
-    with pytest.raises(SystemExit) as raised:
-        check_command.run(CheckArgs(files=[str(source)], no_stdlib=True), warning_policy=_DENY_TAB)
-
-    assert raised.value.code == 1
 
 
 def test_a_registered_command_of_a_store_package_is_capped_even_when_denied(

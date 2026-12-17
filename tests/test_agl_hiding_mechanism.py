@@ -614,7 +614,8 @@ except UnknownMemberError as error:
 """
 
 
-@pytest.mark.parametrize("seed", ["0", "1", "2", "3"])
+# Seeds 0 and 1 iterate the two item names, as strings or path tuples, in opposite orders.
+@pytest.mark.parametrize("seed", ["0", "1"])
 def test_first_bad_hiding_item_is_reported_whatever_the_hash_seed(
     tmp_path: Path, seed: str
 ) -> None:

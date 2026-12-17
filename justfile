@@ -44,7 +44,7 @@ coverage_core := "sysmon"
 # machine, so keep the ceiling at least twice the quiet cost of the most expensive
 # test: it then fails a real regression without tripping on a busy machine.
 # Run `just test-budget` to see the ranking this number is calibrated against.
-check_cpu_budget := "15"
+check_cpu_budget := "10"
 
 # Delete the coverage data files a run leaves behind in the working tree
 [private]

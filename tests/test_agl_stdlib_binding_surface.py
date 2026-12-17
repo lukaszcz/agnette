@@ -16,15 +16,11 @@ from collections.abc import Iterator
 
 import pytest
 
-from agnette.agl.parser.parser import parse_program
 from agnette.agl.scope.attributes import recognize_attributes
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.syntax.nodes import Item, LetDecl, ScopeRegion, VarDecl, exported_binding_name
-from agnette.packages.layout import MODULE_TREE_DIRNAME
-from tests._agl_helpers import REPO_STDLIB_ROOT
+from tests._stdlib_helpers import stdlib_modules
 from tests.agl.module_graph import resolve_and_check_inline_entry
-
-STDLIB_MODULES_DIR = REPO_STDLIB_ROOT / MODULE_TREE_DIRNAME
 
 # Every std module's own exported module-level let/var names, keyed by full
 # ``::``-qualified scope path, reviewed and pinned: a new one here is a
@@ -68,12 +64,12 @@ def _exported_bindings(module_name: str) -> tuple[frozenset[str], dict[str, str]
     parameter surface is built from, so the pin tracks the flag and config
     key an importer really gets rather than the attribute text.
     """
-    source = (STDLIB_MODULES_DIR / f"{module_name}.agl").read_text(encoding="utf-8")
-    program = parse_program(source)
+    module = stdlib_modules()[module_name]
+    program = module.program
     options = recognize_attributes(
         program,
         declares_receiver=lambda node: node.leads_with_self,
-        source_text=source,
+        source_text=module.source_text,
     ).params
     qualified = list(_qualified_exported_bindings(program.body.items, ()))
     names = frozenset(name for name, _ in qualified)
@@ -86,8 +82,7 @@ def _exported_bindings(module_name: str) -> tuple[frozenset[str], dict[str, str]
 
 
 def test_stdlib_module_exported_bindings_match_the_reviewed_surface() -> None:
-    module_names = sorted(p.stem for p in STDLIB_MODULES_DIR.glob("*.agl"))
-    per_module = {name: _exported_bindings(name) for name in module_names}
+    per_module = {name: _exported_bindings(name) for name in stdlib_modules()}
     actual_bindings = {name: bindings for name, (bindings, _) in per_module.items() if bindings}
     actual_params = {name: params for name, (_, params) in per_module.items() if params}
     assert actual_bindings == EXPECTED_STDLIB_BINDING_SURFACE

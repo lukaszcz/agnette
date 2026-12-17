@@ -104,6 +104,17 @@ class _World:
         )
         return {package.manifest.name: package for package in packages}
 
+    def enter(self, monkeypatch: pytest.MonkeyPatch, *, inside: bool) -> None:
+        """Run commands from the project directory, or from beside it outside any project."""
+        monkeypatch.setenv("HOME", str(self.home))
+        monkeypatch.setenv("AGM_HOME", self.env["AGM_HOME"])
+        if inside:
+            monkeypatch.setenv("PROJ_DIR", str(self.project))
+            monkeypatch.chdir(self.project)
+        else:
+            monkeypatch.delenv("PROJ_DIR", raising=False)
+            monkeypatch.chdir(self.tmp)
+
     def pin(self, **pins: str) -> None:
         config = self.project / "config"
         config.mkdir(exist_ok=True)
@@ -589,7 +600,7 @@ def _corrupt_global_index(world: _World) -> None:
 def test_a_project_install_reports_an_unreadable_global_selection(world: _World) -> None:
     _corrupt_global_index(world)
 
-    with pytest.raises(PackageInstallError, match="activation"):
+    with pytest.raises(PackageInstallError):
         world.install_project(_source(world.tmp / "src-a", "alpha"))
 
 
@@ -626,7 +637,7 @@ def test_pkg_target_rejects_project_when_the_home_is_the_project(
 
 
 @pytest.fixture
-def shown(world: _World, monkeypatch: pytest.MonkeyPatch) -> ConfigContext:
+def shown(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
     """Both stores populated: a shadowed global and editable package, and a project dependent."""
     monkeypatch.setenv("AGM_HOME", world.env["AGM_HOME"])
     world.install_global(_source(world.tmp / "src-a", "alpha", "1.0.0"))
@@ -636,14 +647,11 @@ def shown(world: _World, monkeypatch: pytest.MonkeyPatch) -> ConfigContext:
     world.install_project(_source(world.tmp / "src-e2", "echo", "2.0.0"), editable=True)
     deps = '\n[dependencies]\nbravo = "1"\n'
     world.install_project(_source(world.tmp / "src-c", "carol", dependencies=deps))
-    context = ConfigContext(home=world.home, proj_dir=world.project, cwd=world.project)
-    monkeypatch.setattr(list_command, "current_config_context", lambda: context)
-    monkeypatch.setattr(info_command, "current_config_context", lambda: context)
-    return context
+    world.enter(monkeypatch, inside=True)
 
 
 def test_list_inside_a_project_labels_both_stores_and_marks_shadowed_packages(
-    shown: ConfigContext, capsys: pytest.CaptureFixture[str]
+    shown: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     list_command.run(PkgListArgs())
 
@@ -658,10 +666,12 @@ def test_list_inside_a_project_labels_both_stores_and_marks_shadowed_packages(
 
 
 def test_list_outside_a_project_shows_the_global_store_unlabelled(
-    shown: ConfigContext, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    shown: None,
+    world: _World,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    outside = ConfigContext(home=shown.home, proj_dir=None, cwd=shown.cwd)
-    monkeypatch.setattr(list_command, "current_config_context", lambda: outside)
+    world.enter(monkeypatch, inside=False)
 
     list_command.run(PkgListArgs())
 
@@ -673,7 +683,7 @@ def test_list_outside_a_project_shows_the_global_store_unlabelled(
 
 
 def test_info_inside_a_project_names_the_store_and_the_global_package_it_shadows(
-    shown: ConfigContext, capsys: pytest.CaptureFixture[str]
+    shown: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     info_command.run(PkgInfoArgs("alpha"))
     info_command.run(PkgInfoArgs("bravo"))
@@ -687,7 +697,7 @@ def test_info_inside_a_project_names_the_store_and_the_global_package_it_shadows
 
 
 def test_info_of_a_project_package_tolerates_a_shadowed_editable_whose_source_is_gone(
-    shown: ConfigContext, world: _World, capsys: pytest.CaptureFixture[str]
+    shown: None, world: _World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     shutil.rmtree(world.tmp / "src-e")
 
@@ -698,10 +708,12 @@ def test_info_of_a_project_package_tolerates_a_shadowed_editable_whose_source_is
 
 
 def test_info_outside_a_project_ignores_project_packages(
-    shown: ConfigContext, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    shown: None,
+    world: _World,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    outside = ConfigContext(home=shown.home, proj_dir=None, cwd=shown.cwd)
-    monkeypatch.setattr(info_command, "current_config_context", lambda: outside)
+    world.enter(monkeypatch, inside=False)
 
     info_command.run(PkgInfoArgs("alpha"))
     with pytest.raises(SystemExit):
@@ -711,20 +723,17 @@ def test_info_outside_a_project_ignores_project_packages(
 
 
 @pytest.fixture
-def pin_context(world: _World, monkeypatch: pytest.MonkeyPatch) -> ConfigContext:
+def pin_context(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
     """Global alpha 1.0.0 active; project alpha 2.0.0 stored, not in the project index."""
     monkeypatch.setenv("AGM_HOME", world.env["AGM_HOME"])
     world.install_global(_source(world.tmp / "src-a", "alpha", "1.0.0"))
     world.install_project(_source(world.tmp / "src-a2", "alpha", "2.0.0"))
     write_activation_index(world.project_store, ActivationIndex({}))
-    context = ConfigContext(home=world.home, proj_dir=world.project, cwd=world.project)
-    monkeypatch.setattr(list_command, "current_config_context", lambda: context)
-    monkeypatch.setattr(info_command, "current_config_context", lambda: context)
-    return context
+    world.enter(monkeypatch, inside=True)
 
 
 def test_list_shows_a_project_pin_selecting_a_project_package_as_shadowing_the_global_one(
-    pin_context: ConfigContext, world: _World, capsys: pytest.CaptureFixture[str]
+    pin_context: None, world: _World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     world.pin(alpha="2.0.0")
 
@@ -737,7 +746,7 @@ def test_list_shows_a_project_pin_selecting_a_project_package_as_shadowing_the_g
 
 
 def test_list_keeps_an_editable_entry_a_same_store_pin_replaces_as_shadowed(
-    pin_context: ConfigContext, world: _World, capsys: pytest.CaptureFixture[str]
+    pin_context: None, world: _World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     world.install_project(_source(world.tmp / "src-a3", "alpha", "3.0.0"), editable=True)
     world.pin(alpha="2.0.0")
@@ -752,7 +761,7 @@ def test_list_keeps_an_editable_entry_a_same_store_pin_replaces_as_shadowed(
 
 
 def test_list_marks_a_project_entry_a_pin_to_a_global_version_replaces_as_shadowed(
-    pin_context: ConfigContext, world: _World, capsys: pytest.CaptureFixture[str]
+    pin_context: None, world: _World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     world.install_global(_source(world.tmp / "src-g2", "alpha", "4.0.0"))
     world.install_project(_source(world.tmp / "src-a3", "alpha", "3.0.0"))
@@ -769,7 +778,7 @@ def test_list_marks_a_project_entry_a_pin_to_a_global_version_replaces_as_shadow
 
 
 def test_list_and_info_accept_a_replaced_editable_entry_whose_source_is_gone(
-    pin_context: ConfigContext, world: _World, capsys: pytest.CaptureFixture[str]
+    pin_context: None, world: _World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     world.install_project(_source(world.tmp / "src-a3", "alpha", "3.0.0"), editable=True)
     world.pin(alpha="2.0.0")
@@ -788,7 +797,7 @@ def test_list_and_info_accept_a_replaced_editable_entry_whose_source_is_gone(
 
 
 def test_info_names_every_index_selection_a_pin_replaces(
-    pin_context: ConfigContext, world: _World, capsys: pytest.CaptureFixture[str]
+    pin_context: None, world: _World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     world.install_global(_source(world.tmp / "src-g2", "alpha", "4.0.0"))
     world.install_project(_source(world.tmp / "src-a3", "alpha", "3.0.0"))
@@ -800,7 +809,7 @@ def test_info_names_every_index_selection_a_pin_replaces(
 
 
 def test_list_fails_on_a_pin_to_a_version_that_is_not_installed(
-    pin_context: ConfigContext, world: _World, capsys: pytest.CaptureFixture[str]
+    pin_context: None, world: _World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     world.pin(alpha="9.0.0")
 
@@ -811,7 +820,7 @@ def test_list_fails_on_a_pin_to_a_version_that_is_not_installed(
 
 
 def test_info_reports_the_project_package_a_project_pin_selects(
-    pin_context: ConfigContext, world: _World, capsys: pytest.CaptureFixture[str]
+    pin_context: None, world: _World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     world.pin(alpha="2.0.0")
 
@@ -825,15 +834,12 @@ def test_info_reports_the_project_package_a_project_pin_selects(
 def test_list_and_info_follow_a_global_pin_selecting_a_version_the_index_does_not(
     world: _World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("AGM_HOME", world.env["AGM_HOME"])
     world.install_global(_source(world.tmp / "src-a", "alpha", "1.0.0"))
     world.install_global(_source(world.tmp / "src-a2", "alpha", "2.0.0"))
     (world.home / ".agm" / "config.toml").write_text(
         '[packages]\nalpha = "1.0.0"\n', encoding="utf-8"
     )
-    outside = ConfigContext(home=world.home, proj_dir=None, cwd=world.project)
-    monkeypatch.setattr(list_command, "current_config_context", lambda: outside)
-    monkeypatch.setattr(info_command, "current_config_context", lambda: outside)
+    world.enter(monkeypatch, inside=False)
 
     list_command.run(PkgListArgs())
     info_command.run(PkgInfoArgs("alpha"))

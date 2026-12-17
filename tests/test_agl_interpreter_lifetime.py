@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 from pathlib import Path
 from weakref import ref
 
@@ -9,15 +10,29 @@ import pytest
 
 from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.ir.ids import FunctionId, SymbolId
+from agnette.agl.ir.program import ExecutableProgram
+from agnette.agl.modules.ids import ENTRY_ID
+from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.host_settings import HostSettingsPolicy, HostSettingsReconfigurer
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
 from agnette.agl.runtime.trace import TraceStore
-from agnette.agl.semantics.values import UNIT_VALUE, BoolValue, Cell, Frame, IrClosureValue
-from tests.agl.ir_harness import lower_inline_ir
-from tests.test_agl_ir_interpreter import _make_program
+from agnette.agl.semantics.values import (
+    UNIT_VALUE,
+    BoolValue,
+    Cell,
+    Frame,
+    IntValue,
+    IrClosureValue,
+)
+from tests.agl.ir_harness import lower_extern_program, lower_inline_ir
 
 pytestmark = pytest.mark.usefixtures("no_cyclic_gc")
+
+
+@cache
+def _empty() -> ExecutableProgram:
+    return lower_inline_ir("()", default_stdlib=False)
 
 
 class _TraceOwner:
@@ -39,7 +54,7 @@ def test_dropped_interpreter_releases_trace_and_its_callback_owner(
         if shared_host
         else None
     )
-    interpreter = IrInterpreter(_make_program(()), trace=trace, host=host)
+    interpreter = IrInterpreter(_empty(), trace=trace, host=host)
     if run:
         assert interpreter.run() == {}
     del owner, trace, interpreter
@@ -56,7 +71,7 @@ def test_shared_host_keeps_opaque_companion_state_after_interpreter_drop() -> No
     handle_ref = ref(handle)
     trace = TraceStore(None)
     trace_ref = ref(trace)
-    interpreter = IrInterpreter(_make_program(()), trace=trace, host=host)
+    interpreter = IrInterpreter(_empty(), trace=trace, host=host)
     interpreter.run()
     del interpreter, trace, handle
 
@@ -74,7 +89,7 @@ def test_borrowed_frame_and_recursive_function_value_are_not_cleared() -> None:
     frame: Frame = {symbol: cell}
     trace = TraceStore(None)
     trace_ref = ref(trace)
-    interpreter = IrInterpreter(_make_program(()), trace=trace, base_frame=frame)
+    interpreter = IrInterpreter(_empty(), trace=trace, base_frame=frame)
     interpreter.run()
     del interpreter, trace
 
@@ -87,7 +102,7 @@ def test_borrowed_frame_and_recursive_function_value_are_not_cleared() -> None:
 def test_escaped_bound_callback_keeps_interpreter_context_until_dropped() -> None:
     trace = TraceStore(None)
     trace_ref = ref(trace)
-    interpreter = IrInterpreter(_make_program(()), trace=trace)
+    interpreter = IrInterpreter(_empty(), trace=trace)
     callback = interpreter.run
     del interpreter, trace
 
@@ -143,28 +158,28 @@ def test_owned_host_debug_stays_live_after_trace_reconfiguration_rollback() -> N
     assert not host.debug()
 
 
-def test_returned_closure_keeps_captures_without_retaining_run_scratch() -> None:
-    executable = lower_inline_ir(
-        "def make(x: int) -> (int) -> int = fn(y: int) => x + y\nlet add = make(7)\n()"
+def test_returned_closure_keeps_captures_without_retaining_run_scratch(tmp_path: Path) -> None:
+    executable = lower_extern_program(
+        "extern def apply(f: (int) -> int, x: int) -> int\n"
+        "def make(x: int) -> (int) -> int = fn(y: int) => x + y\n"
+        "let add = make(7)\n"
+        "let total = apply(add, 5)\n"
+        "()",
+        "KEPT = []\n\ndef apply(f, x):\n    KEPT.append(f)\n    return f(x)\n",
+        tmp_path,
     )
+    registry = ExternRegistry()
+    companion = registry.load_companion(ENTRY_ID, tmp_path / "entry.py")
     trace = TraceStore(None)
     trace_ref = ref(trace)
-    interpreter = IrInterpreter(executable, trace=trace)
+    interpreter = IrInterpreter(executable, trace=trace, extern_registry=registry)
     result = interpreter.run(program_symbol=executable.synthetic_main_symbol)
     del interpreter, trace
 
+    assert result["total"] == IntValue(12)
+    # The callable the companion kept owns the run's context ...
+    assert trace_ref() is not None
+    companion.KEPT.clear()
+    # ... and the returned closure keeps only its captures.
     assert trace_ref() is None
-    caller_trace = TraceStore(None)
-    caller_trace_ref = ref(caller_trace)
-    caller = IrInterpreter(executable, trace=caller_trace)
-    closure = result["add"]
-    assert isinstance(closure, IrClosureValue)
-    proxy = caller._make_extern_callable_proxy(closure)
-    window = caller._extern_call_window()
-    del caller, caller_trace
-
-    assert caller_trace_ref() is not None
-    with window:
-        assert proxy(5) == 12
-    del proxy
-    assert caller_trace_ref() is None
+    assert isinstance(result["add"], IrClosureValue)

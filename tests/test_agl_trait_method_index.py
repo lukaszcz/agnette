@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.semantics.type_table import MethodDef, TraitDef, TraitMember, TypeDef, TypeTable
 from agnette.agl.semantics.types import FunctionType, IntType, TextType
@@ -155,25 +157,19 @@ def test_merging_a_record_supersedes_a_trait_at_the_same_path() -> None:
     assert table.trait_methods_named("show") == ()
 
 
-def test_a_receiver_method_is_built_once_per_member_signature() -> None:
+def test_a_receiver_method_follows_its_members_current_signature() -> None:
     env = TypeEnvironment()
     member = TraitMember("show", 100, False, True)
-    first = FunctionSignature(params=(), result=IntType())
-    env.register_function_signature_by_node_id(100, first)
-    builds: list[FunctionSignature] = []
 
     def build(signature: FunctionSignature) -> MethodDef:
-        builds.append(signature)
-        return _derived(_trait("Show", 1), "show", 100 + len(builds))
+        method = _derived(_trait("Show", 1), "show", 101)
+        return replace(method, signature=FunctionType(params=(), result=signature.result))
 
-    method = env.receiver_method(member, build)
-
-    assert env.receiver_method(member, build) is method
-    assert builds == [first]
-    second = FunctionSignature(params=(), result=TextType())
-    env.register_function_signature_by_node_id(100, second)
-    assert env.receiver_method(member, build) is not method
-    assert builds == [first, second]
+    env.register_function_signature_by_node_id(100, FunctionSignature(params=(), result=IntType()))
+    for _ in range(2):
+        assert env.receiver_method(member, build).signature.result == IntType()
+    env.register_function_signature_by_node_id(100, FunctionSignature(params=(), result=TextType()))
+    assert env.receiver_method(member, build).signature.result == TextType()
 
 
 def test_rewinding_a_derived_method_keeps_other_traits_with_the_name() -> None:

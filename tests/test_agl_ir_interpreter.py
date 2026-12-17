@@ -23,10 +23,15 @@ import ast
 import dataclasses
 import decimal
 import importlib
+import inspect
 import pathlib
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
 
+from agnette.agl import PipelineDriver
 from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.ir.ids import FunctionId, Location, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import (
@@ -84,6 +89,7 @@ from agnette.agl.ir.program import (
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
 from agnette.agl.ir.validate import InvalidIrError
 from agnette.agl.modules.ids import ENTRY_ID
+from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import (
     UNIT_VALUE,
     ArrayValue,
@@ -98,7 +104,7 @@ from agnette.agl.semantics.values import (
     UnitValue,
     Value,
 )
-from tests._agl_helpers import retries_ir
+from tests._agl_helpers import retries_ir, run_inline_code
 from tests.agl.ir_harness import output_operands
 
 # ---------------------------------------------------------------------------
@@ -177,25 +183,6 @@ def _run(
     """Build a program and run it; return the public-name bindings."""
     prog = _make_program(initializers, symbols)
     return IrInterpreter(prog).run()
-
-
-def test_local_load_does_not_search_outer_frames() -> None:
-    class OuterFrame(dict[SymbolId, Value]):
-        def __contains__(self, key: object) -> bool:
-            raise AssertionError("local load searched the outer frame")
-
-    symbol = SymbolId(0)
-    interpreter = IrInterpreter(_make_program(()), base_frame=OuterFrame())
-    interpreter._frames.append({symbol: IntValue(42)})
-
-    assert interpreter._eval(IrLoad(_LOC, symbol)) == IntValue(42)
-
-
-def test_load_missing_symbol_without_initializer() -> None:
-    interpreter = IrInterpreter(_make_program(()))
-
-    with pytest.raises(StopIteration):
-        interpreter._eval(IrLoad(_LOC, SymbolId(0)))
 
 
 # ---------------------------------------------------------------------------
@@ -1888,108 +1875,65 @@ class TestFunctionEvaluation:
 
 
 # ---------------------------------------------------------------------------
-# IrIndirectCall evaluation
+# Python recursion limit
 # ---------------------------------------------------------------------------
 
 
-class TestSelectedProgramExecution:
-    """Selected entries remain inside the interpreter's managed run boundary."""
+@contextmanager
+def _python_recursion_limit_near_current_depth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[None]:
+    """Pin Python's recursion limit a few hundred frames above the caller.
+
+    The interpreter cannot raise it, so a deep AgL recursion overflows Python's
+    own limit before the AgL call-depth guard trips.
+    """
+    set_limit = sys.setrecursionlimit
+    previous = sys.getrecursionlimit()
+    set_limit(len(inspect.stack(0)) + 600)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, "setrecursionlimit", lambda limit: None)
+            yield
+    finally:
+        set_limit(previous)
+
+
+_DOWN = "def down(n: int) -> int = if n == 0 => 0 else => 1 + down(n - 1)\n"
+
+
+class TestPythonRecursionLimit:
+    """A Python ``RecursionError`` escaping a run is the catchable AgL ``RecursionError``."""
 
     def test_python_recursion_from_selected_program_has_an_entry_span(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from agnette.agl.semantics.exceptions import AglRaise
+        driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        source = _DOWN + "program def main() -> unit =\n  print(down(100000))\n"
 
-        fn_id = FunctionId(99)
-        fn_symbol = SymbolId(99)
-        descriptor = FunctionDescriptor(
-            function_id=fn_id,
-            function_symbol=fn_symbol,
-            module_id=ENTRY_ID,
-            params=(),
-            impl=IrFunctionBody(body=IrConstUnit(_LOC)),
-        )
-        program = _make_program(
-            initializers=(IrBind(_LOC, fn_symbol, IrMakeClosure(_LOC, fn_id, ())),),
-            symbols={
-                fn_symbol: SymbolDescriptor(
-                    symbol_id=fn_symbol,
-                    mutable=False,
-                    public_name="main",
-                    owner=ENTRY_ID,
-                )
-            },
-            functions={fn_id: descriptor},
-            program_symbols={10: fn_symbol},
-            program_functions={fn_symbol: fn_id},
-        )
+        with _python_recursion_limit_near_current_depth(monkeypatch):
+            result = run_inline_code(driver, source)
 
-        def raise_python_recursion(
-            self: IrInterpreter, symbol: SymbolId, arguments: tuple[object, ...]
-        ) -> Value:
-            raise RecursionError
-
-        monkeypatch.setattr(IrInterpreter, "_invoke_program", raise_python_recursion)
-
-        with pytest.raises(AglRaise) as exc_info:
-            IrInterpreter(program).run(program_symbol=fn_symbol)
-
-        assert exc_info.value.exc.nominal == NominalId(
-            require_reserved_nominal_id("RecursionError")
-        )
-        assert exc_info.value.span == _LOC
+        assert result.error is not None
+        assert (result.error.type_name, result.error.line) == ("RecursionError", 3)
 
     def test_python_recursion_during_module_initialization_has_no_entry_span(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A ``RecursionError`` from a module initializer is not the entry's own.
+        """A REPL binding initializes its module, outside any selected entry."""
+        session = ReplSession()
+        assert session.eval_entry(_DOWN).ok
 
-        ``IrInterpreter.run`` sets a selected entry's span only around
-        ``_invoke_program`` (see the sibling test above); the outer boundary
-        around module initialization converts an escaping Python
-        ``RecursionError`` too, but leaves ``span`` unset even when
-        ``program_symbol`` is provided, since the failure never reached the
-        selected entry.
-        """
-        from agnette.agl.modules.ids import ModuleId
-        from agnette.agl.semantics.exceptions import AglRaise
+        with _python_recursion_limit_near_current_depth(monkeypatch):
+            result = session.eval_entry("let deep = down(100000)")
 
-        fn_id = FunctionId(99)
-        fn_symbol = SymbolId(99)
-        descriptor = FunctionDescriptor(
-            function_id=fn_id,
-            function_symbol=fn_symbol,
-            module_id=ENTRY_ID,
-            params=(),
-            impl=IrFunctionBody(body=IrConstUnit(_LOC)),
-        )
-        program = _make_program(
-            initializers=(IrBind(_LOC, fn_symbol, IrMakeClosure(_LOC, fn_id, ())),),
-            symbols={
-                fn_symbol: SymbolDescriptor(
-                    symbol_id=fn_symbol,
-                    mutable=False,
-                    public_name="main",
-                    owner=ENTRY_ID,
-                )
-            },
-            functions={fn_id: descriptor},
-            program_symbols={10: fn_symbol},
-            program_functions={fn_symbol: fn_id},
-        )
+        assert result.error is not None
+        assert (result.error.type_name, result.error.line) == ("RecursionError", None)
 
-        def raise_python_recursion(self: IrInterpreter, module_id: ModuleId, node: IrExpr) -> None:
-            raise RecursionError
 
-        monkeypatch.setattr(IrInterpreter, "_eval_and_record_initializer", raise_python_recursion)
-
-        with pytest.raises(AglRaise) as exc_info:
-            IrInterpreter(program).run(program_symbol=fn_symbol)
-
-        assert exc_info.value.exc.nominal == NominalId(
-            require_reserved_nominal_id("RecursionError")
-        )
-        assert exc_info.value.span is None
+# ---------------------------------------------------------------------------
+# IrIndirectCall evaluation
+# ---------------------------------------------------------------------------
 
 
 class TestIndirectCallInterpreter:
@@ -2037,39 +1981,6 @@ class TestIndirectCallInterpreter:
         with pytest.raises(AglRaise) as exc:
             IrInterpreter(prog, max_call_depth=1).run()
         assert exc.value.exc.nominal == NominalId(require_reserved_nominal_id("RecursionError"))
-
-    def test_indirect_call_uses_param_default_when_arg_omitted(self) -> None:
-        """Omitted indirect arguments can default to earlier defaulted parameters."""
-        param = IrFunctionParam(symbol=_PARAM_SID, default=IrConstInt(_LOC, 77))
-        second_sym = SymbolId(502)
-        second = IrFunctionParam(symbol=second_sym, default=IrLoad(_LOC, _PARAM_SID))
-        body = IrLoad(_LOC, second_sym)
-        fn_desc = _make_fn_descriptor(body, params=(param, second))
-        result_sym = SymbolId(500)
-        fn_closure_sym = SymbolId(501)
-        symbols = {
-            second_sym: SymbolDescriptor(second_sym, False, None, _FN_ID),
-            _FN_SID: _fn_sym_desc(),
-            _PARAM_SID: _param_sym_desc(),
-            fn_closure_sym: SymbolDescriptor(
-                symbol_id=fn_closure_sym, mutable=False, public_name="fn_ref", owner=ENTRY_ID
-            ),
-            result_sym: SymbolDescriptor(
-                symbol_id=result_sym, mutable=False, public_name="r", owner=ENTRY_ID
-            ),
-        }
-        prog = _make_program(
-            initializers=(
-                IrBind(_LOC, _FN_SID, IrMakeClosure(_LOC, _FN_ID, ())),
-                # fn_closure_sym holds the closure value; call it via indirect call with 0 args
-                IrBind(_LOC, fn_closure_sym, IrLoad(_LOC, _FN_SID)),
-                IrBind(_LOC, result_sym, IrIndirectCall(_LOC, IrLoad(_LOC, fn_closure_sym), ())),
-            ),
-            symbols=symbols,
-            functions={_FN_ID: fn_desc},
-        )
-        result = IrInterpreter(prog).run()
-        assert result["r"] == IntValue(77)
 
 
 # ===========================================================================
@@ -2297,90 +2208,6 @@ class TestIrExec:
             require_reserved_nominal_id("CyclicValueError")
         )
 
-    def test_ir_exec_retry_spawn_error_raises_exec_error(self) -> None:
-        """On retry, spawn_error in subsequent shell call raises ExecError."""
-        import unittest.mock
-
-        from agnette.agl.semantics.exceptions import AglRaise
-        from agnette.core.process import CapturedOutput, ProcessCaptureResult
-
-        call_count = [0]
-
-        def fake_rcr(
-            args: list[str],
-            *,
-            idle_timeout: float | None = None,
-            cwd: pathlib.Path | None = None,
-            env: dict[str, str] | None = None,
-            isolate_process_group: bool = False,
-            interrupt_cleanup_cmd: list[str] | None = None,
-        ) -> ProcessCaptureResult:
-            del idle_timeout, cwd, env, isolate_process_group, interrupt_cleanup_cmd
-            call_count[0] += 1
-            if call_count[0] == 1:
-                # First call: succeeds but returns invalid JSON (triggers retry)
-                return ProcessCaptureResult(
-                    returncode=0,
-                    stdout=CapturedOutput(data=b"not_valid_json\n", truncated=False),
-                    stderr=CapturedOutput(data=b"", truncated=False),
-                    elapsed=0.01,
-                    timed_out=False,
-                    spawn_error=None,
-                )
-            # Second call: spawn error
-            return ProcessCaptureResult(
-                returncode=None,
-                stdout=CapturedOutput(data=b"", truncated=False),
-                stderr=CapturedOutput(data=b"", truncated=False),
-                elapsed=0.0,
-                timed_out=False,
-                spawn_error="No such file or directory",
-            )
-
-        # Use int codec so parse fails and retry triggers
-        import json
-
-        from agnette.agl.ir.contracts import JsonContractRequest
-        from agnette.agl.ir.nodes import IrExec
-        from agnette.agl.semantics.type_table import create_seeded_type_table
-        from agnette.agl.semantics.types import IntType
-        from tests._agl_helpers import build_decode_schema
-
-        decode_schema = build_decode_schema(IntType(), create_seeded_type_table()).root
-        contract = JsonContractRequest(
-            json_schema=json.dumps({"type": "integer"}),
-            decode=decode_schema,
-            target_type_label="int",
-            structured_exec=False,
-            format_instructions="",
-        )
-        ops = output_operands(contract, _LOC, strict_json=False)
-        node = IrExec(
-            location=_LOC,
-            command=IrConstText(_LOC, "dummy"),
-            env=_empty_environ(_LOC),
-            cwd=_none_option(_LOC),
-            timeout=_none_option(_LOC),
-            sandbox=_none_option(_LOC),
-            descriptor=ops.descriptor,
-            format=ops.format,
-            strict_json=ops.strict_json,
-            parse_error_retries=retries_ir(2, _LOC),
-        )
-        prog = ExecutableProgram(
-            entry_module=ENTRY_ID,
-            modules={ENTRY_ID: ExecutableModule(module_id=ENTRY_ID, initializers=(node,))},
-            symbols={},
-            nominals={},
-            sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
-            functions={},
-            type_descriptors=ops.descriptors,
-        )
-        with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=fake_rcr):
-            with pytest.raises(AglRaise) as exc_info:
-                IrInterpreter(prog).run()
-        assert exc_info.value.exc.nominal == NominalId(require_reserved_nominal_id("ExecError"))
-
     def test_legacy_string_key_builtin_default_initializes_engine_setting(self) -> None:
         """Hand-built legacy IR defaults still address root ``std/config`` keys."""
         program = _make_program((IrBuiltinLoad(_LOC, "strict-json"),))
@@ -2470,238 +2297,6 @@ class TestIrExec:
             IrInterpreter(prog).run()
 
         assert exc_info.value.span == command_loc
-
-    def test_ir_exec_retry_timeout_raises_exec_error(self) -> None:
-        """On retry, timeout in subsequent shell call raises ExecError."""
-        import json
-        import unittest.mock
-
-        from agnette.agl.ir.contracts import JsonContractRequest
-        from agnette.agl.ir.nodes import IrExec
-        from agnette.agl.semantics.exceptions import AglRaise
-        from agnette.agl.semantics.type_table import create_seeded_type_table
-        from agnette.agl.semantics.types import IntType
-        from agnette.core.process import CapturedOutput, ProcessCaptureResult
-        from tests._agl_helpers import build_decode_schema
-
-        call_count = [0]
-
-        def fake_rcr(
-            args: list[str],
-            *,
-            idle_timeout: float | None = None,
-            cwd: pathlib.Path | None = None,
-            env: dict[str, str] | None = None,
-            isolate_process_group: bool = False,
-            interrupt_cleanup_cmd: list[str] | None = None,
-        ) -> ProcessCaptureResult:
-            del idle_timeout, cwd, env, isolate_process_group, interrupt_cleanup_cmd
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return ProcessCaptureResult(
-                    returncode=0,
-                    stdout=CapturedOutput(data=b"not_valid_json\n", truncated=False),
-                    stderr=CapturedOutput(data=b"", truncated=False),
-                    elapsed=0.01,
-                    timed_out=False,
-                    spawn_error=None,
-                )
-            # Second call: timeout
-            return ProcessCaptureResult(
-                returncode=-1,
-                stdout=CapturedOutput(data=b"", truncated=True),
-                stderr=CapturedOutput(data=b"", truncated=True),
-                elapsed=5.0,
-                timed_out=True,
-                spawn_error=None,
-            )
-
-        decode_schema = build_decode_schema(IntType(), create_seeded_type_table()).root
-        contract = JsonContractRequest(
-            json_schema=json.dumps({"type": "integer"}),
-            decode=decode_schema,
-            target_type_label="int",
-            structured_exec=False,
-            format_instructions="",
-        )
-        ops = output_operands(contract, _LOC, strict_json=False)
-        node = IrExec(
-            location=_LOC,
-            command=IrConstText(_LOC, "dummy"),
-            env=_empty_environ(_LOC),
-            cwd=_none_option(_LOC),
-            timeout=_none_option(_LOC),
-            sandbox=_none_option(_LOC),
-            descriptor=ops.descriptor,
-            format=ops.format,
-            strict_json=ops.strict_json,
-            parse_error_retries=retries_ir(2, _LOC),
-        )
-        prog = ExecutableProgram(
-            entry_module=ENTRY_ID,
-            modules={ENTRY_ID: ExecutableModule(module_id=ENTRY_ID, initializers=(node,))},
-            symbols={},
-            nominals={},
-            sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
-            functions={},
-            type_descriptors=ops.descriptors,
-        )
-        with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=fake_rcr):
-            with pytest.raises(AglRaise) as exc_info:
-                IrInterpreter(prog).run()
-        from agnette.agl.semantics.values import BoolValue
-
-        assert exc_info.value.exc.nominal == NominalId(require_reserved_nominal_id("ExecError"))
-        assert exc_info.value.exc.fields["timed-out"] == BoolValue(True)
-
-    def test_ir_exec_retry_nonzero_exit_raises_exec_error(self) -> None:
-        """On retry, non-zero exit in subsequent shell call raises ExecError."""
-        import json
-        import unittest.mock
-
-        from agnette.agl.ir.contracts import JsonContractRequest
-        from agnette.agl.ir.nodes import IrExec
-        from agnette.agl.semantics.exceptions import AglRaise
-        from agnette.agl.semantics.type_table import create_seeded_type_table
-        from agnette.agl.semantics.types import IntType
-        from agnette.core.process import CapturedOutput, ProcessCaptureResult
-        from tests._agl_helpers import build_decode_schema
-
-        call_count = [0]
-
-        def fake_rcr(
-            args: list[str],
-            *,
-            idle_timeout: float | None = None,
-            cwd: pathlib.Path | None = None,
-            env: dict[str, str] | None = None,
-            isolate_process_group: bool = False,
-            interrupt_cleanup_cmd: list[str] | None = None,
-        ) -> ProcessCaptureResult:
-            del idle_timeout, cwd, env, isolate_process_group, interrupt_cleanup_cmd
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return ProcessCaptureResult(
-                    returncode=0,
-                    stdout=CapturedOutput(data=b"not_valid_json\n", truncated=False),
-                    stderr=CapturedOutput(data=b"", truncated=False),
-                    elapsed=0.01,
-                    timed_out=False,
-                    spawn_error=None,
-                )
-            # Second call: non-zero exit
-            return ProcessCaptureResult(
-                returncode=2,
-                stdout=CapturedOutput(data=b"", truncated=False),
-                stderr=CapturedOutput(data=b"error", truncated=False),
-                elapsed=0.01,
-                timed_out=False,
-                spawn_error=None,
-            )
-
-        decode_schema = build_decode_schema(IntType(), create_seeded_type_table()).root
-        contract = JsonContractRequest(
-            json_schema=json.dumps({"type": "integer"}),
-            decode=decode_schema,
-            target_type_label="int",
-            structured_exec=False,
-            format_instructions="",
-        )
-        ops = output_operands(contract, _LOC, strict_json=False)
-        node = IrExec(
-            location=_LOC,
-            command=IrConstText(_LOC, "dummy"),
-            env=_empty_environ(_LOC),
-            cwd=_none_option(_LOC),
-            timeout=_none_option(_LOC),
-            sandbox=_none_option(_LOC),
-            descriptor=ops.descriptor,
-            format=ops.format,
-            strict_json=ops.strict_json,
-            parse_error_retries=retries_ir(2, _LOC),
-        )
-        prog = ExecutableProgram(
-            entry_module=ENTRY_ID,
-            modules={ENTRY_ID: ExecutableModule(module_id=ENTRY_ID, initializers=(node,))},
-            symbols={},
-            nominals={},
-            sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
-            functions={},
-            type_descriptors=ops.descriptors,
-        )
-        with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=fake_rcr):
-            with pytest.raises(AglRaise) as exc_info:
-                IrInterpreter(prog).run()
-        assert exc_info.value.exc.nominal == NominalId(require_reserved_nominal_id("ExecError"))
-
-    def test_ir_exec_structured_parse_errors_path(self) -> None:
-        """IrExec JSON parse with structured errors populates last_errors."""
-        import json
-        import unittest.mock
-
-        from agnette.agl.ir.contracts import JsonContractRequest
-        from agnette.agl.ir.nodes import IrExec
-        from agnette.agl.semantics.exceptions import AglRaise
-        from agnette.agl.semantics.type_table import create_seeded_type_table
-        from agnette.agl.semantics.types import IntType
-        from agnette.core.process import CapturedOutput, ProcessCaptureResult
-        from tests._agl_helpers import build_decode_schema
-
-        # JSON parse of a string where int is expected yields structured errors
-        def fake_rcr(
-            args: list[str],
-            *,
-            idle_timeout: float | None = None,
-            cwd: pathlib.Path | None = None,
-            env: dict[str, str] | None = None,
-            isolate_process_group: bool = False,
-            interrupt_cleanup_cmd: list[str] | None = None,
-        ) -> ProcessCaptureResult:
-            del idle_timeout, cwd, env, isolate_process_group, interrupt_cleanup_cmd
-            # Returns a valid JSON string (not int), so schema validation fails with errors
-            return ProcessCaptureResult(
-                returncode=0,
-                stdout=CapturedOutput(data=b'"not_a_number"\n', truncated=False),
-                stderr=CapturedOutput(data=b"", truncated=False),
-                elapsed=0.01,
-                timed_out=False,
-                spawn_error=None,
-            )
-
-        decode_schema = build_decode_schema(IntType(), create_seeded_type_table()).root
-        contract = JsonContractRequest(
-            json_schema=json.dumps({"type": "integer"}),
-            decode=decode_schema,
-            target_type_label="int",
-            structured_exec=False,
-            format_instructions="",
-        )
-        ops = output_operands(contract, _LOC, strict_json=True)
-        node = IrExec(
-            location=_LOC,
-            command=IrConstText(_LOC, "dummy"),
-            env=_empty_environ(_LOC),
-            cwd=_none_option(_LOC),
-            timeout=_none_option(_LOC),
-            sandbox=_none_option(_LOC),
-            descriptor=ops.descriptor,
-            format=ops.format,
-            strict_json=ops.strict_json,
-            parse_error_retries=retries_ir(1, _LOC),
-        )
-        prog = ExecutableProgram(
-            entry_module=ENTRY_ID,
-            modules={ENTRY_ID: ExecutableModule(module_id=ENTRY_ID, initializers=(node,))},
-            symbols={},
-            nominals={},
-            sources={_SOURCE_ID: SourceFile(display_name="<test>", normalized_text="x")},
-            functions={},
-            type_descriptors=ops.descriptors,
-        )
-        with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=fake_rcr):
-            with pytest.raises(AglRaise) as exc_info:
-                IrInterpreter(prog).run()
-        assert exc_info.value.exc.nominal == NominalId(require_reserved_nominal_id("ExecError"))
 
 
 class TestCallDepthBoundary:

@@ -35,7 +35,7 @@ def test_entry_through_the_loop_reports_an_error() -> None:
 
     run_repl_loop(ReplSession(), reader=reader, writer=written.append)
 
-    assert len(written) >= 2
+    assert any(": error:" in line for line in written)
 
 
 def test_load_of_a_deep_file_fails_without_crashing(tmp_path: Path) -> None:

@@ -32,6 +32,7 @@ from tests import (
     _zygote,
 )
 from tests._coverage_signals import make_coverage_signal_safe
+from tests._exec_helpers import write_home_config
 from tests._package_helpers import PythonInstaller
 from tests.agl import isolated_runner
 
@@ -718,20 +719,11 @@ if os.environ.get("AGM_TEST_NEUTRAL_TMP_PATH") == "1":
 
 @pytest.fixture
 def config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
-    """Return a setter for the isolated home config file's contents, as ``agm exec`` reads it."""
-    from agnette.agm.commands import exec_program
-    from agnette.config.context import ConfigContext
-
-    home = tmp_path / "home"
-    (home / ".agm").mkdir(parents=True)
-    monkeypatch.setattr(
-        exec_program,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
+    """Return a setter for the home config file's contents; ``tmp_path`` becomes the cwd."""
+    config = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
 
     def write(contents: str) -> None:
-        (home / ".agm" / "config.toml").write_text(contents)
+        config.write_text(contents)
 
     return write
 
@@ -767,6 +759,25 @@ def _installed_stdlib_store(tmp_path_factory: pytest.TempPathFactory) -> Package
     return store
 
 
+# Store trees the real installer produced for each custom shipped tree, per worker.
+# Validating the whole standard library dominates an install; a copy with fresh
+# stamps is what a fresh install of the same tree would leave behind.
+_custom_stdlib_stores: dict[tuple[tuple[str, str], ...], Path] = {}
+
+
+def _copy_with_fresh_stamps(source: Path, destination: Path) -> None:
+    """Copy a tree's contents and symlinks, stamping every entry with the current time."""
+    destination.mkdir(parents=True, exist_ok=True)
+    for entry in source.iterdir():
+        target = destination / entry.name
+        if entry.is_symlink():
+            target.symlink_to(entry.readlink())
+        elif entry.is_dir():
+            _copy_with_fresh_stamps(entry, target)
+        else:
+            shutil.copyfile(entry, target)
+
+
 @pytest.fixture
 def install_store_stdlib(
     _installed_stdlib_store: PackageStore,
@@ -795,7 +806,16 @@ def install_store_stdlib(
                 (source / relative).parent.mkdir(parents=True, exist_ok=True)
                 (source / relative).write_text(text, encoding="utf-8")
             monkeypatch.setattr("agnette.stdlib_locator.shipped_stdlib_root", lambda: source)
-            refresh_managed_stdlib(store, source)
+            key = tuple(sorted(files.items()))
+            if store.root.exists() and any(store.root.iterdir()):
+                refresh_managed_stdlib(store, source)
+            elif key in _custom_stdlib_stores:
+                _copy_with_fresh_stamps(_custom_stdlib_stores[key], store.root)
+            else:
+                refresh_managed_stdlib(store, source)
+                template = tmp_path_factory.mktemp("custom-stdlib-store") / "store"
+                _copy_with_fresh_stamps(store.root, template)
+                _custom_stdlib_stores[key] = template
         return store.canonical_package_path("std", semver.Version.parse(AGM_VERSION))
 
     return install

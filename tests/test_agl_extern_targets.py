@@ -16,18 +16,14 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.ir.contracts import TypeNode, TypeNodeKind, TypeNodeRef, TypeTree, TypeTreeEntry
-from agnette.agl.ir.ids import DescriptorId, FunctionId
+from agnette.agl.ir.ids import FunctionId
 from agnette.agl.ir.nodes import (
-    IrBind,
-    IrConstInt,
-    IrConstText,
     IrDirectCall,
-    IrLoad,
     IrTypeDescriptor,
-    UseDefault,
 )
 from agnette.agl.ir.program import ExecutableProgram, ExternFunctionBody
 from agnette.agl.parser.parser import parse_program
+from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.semantics.evidence import DecodableEv
 from agnette.agl.semantics.types import (
@@ -61,6 +57,7 @@ from agnette.agl.typecheck.env import (
     FunctionSignature,
 )
 from agnette.agl.typecheck.program import check_program
+from tests._agl_helpers import prepare_inline_code
 from tests.agl.ir_harness import (
     evaluate_ir_with_externs,
     lower_extern_program,
@@ -182,15 +179,21 @@ class TestEvidenceBlock:
         checked = _check("extern def id[T](value: T) -> T\nid(1)")
         assert checked.evidence == {}
 
-    def test_standard_library_extern_type_parameters_are_all_typed_by_the_caller(
-        self, tmp_path: Path
-    ) -> None:
+    def test_standard_library_extern_type_parameters_are_all_typed_by_the_caller(self) -> None:
         """Every stdlib extern type parameter is mentioned by a value parameter or Decodable."""
         stdlib = Path(__file__).resolve().parents[1] / "packages" / "stdlib" / "src"
-        imports = "".join(f"import std/{path.stem}\n" for path in sorted(stdlib.glob("*.agl")))
-        checked = check_program(
-            resolve_program(make_graph_from_files(tmp_path, {"entry": imports + "()"})),
+        # Parsing is cheap; check only the modules declaring a generic extern.
+        imports = "".join(
+            f"import std/{path.stem}\n"
+            for path in sorted(stdlib.glob("*.agl"))
+            if any(
+                isinstance(item, FuncDef) and item.is_extern and item.type_param_slots
+                for item in parse_program(path.read_text()).body.items
+            )
         )
+        driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        checked = driver.discover_programs(prepare_inline_code(imports + "()")).checked
+        assert checked is not None
         generic = 0
         for module in checked.modules.values():
             for item in module.resolved.program.body.items:
@@ -612,18 +615,8 @@ class TestNestedGenericTargets:
         assert [_nominal_name(arg) for arg in target.elem.type_args] == ["Team"]
 
 
-class TestInventory:
-    def test_decodable_extern_records_evidence(self) -> None:
-        checked = _check(_QUERY + 'let answer: int = query("q")\nanswer')
-        assert _targets(checked, _let_call(checked, "answer")) == (IntType(),)
-
-    def test_ordinary_extern_records_no_evidence(self) -> None:
-        checked = _check("extern def id[T](value: T) -> T\nlet same = id(1)\nsame")
-        assert checked.evidence == {}
-
-
 # ---------------------------------------------------------------------------
-# Lowering: contracts become leading extern-call operands
+# Lowered programs, for their contract type trees
 # ---------------------------------------------------------------------------
 
 _COMPANION = (
@@ -636,7 +629,6 @@ _COMPANION = (
     "def grade(*args):\n    return args[0]\n"
     "def tally(*args):\n    return args[0]\n"
 )
-_CLASSIFY = "extern def classify[T]{Decodable[T]}(question: text, context: text) -> T\n"
 _BOX = (
     "record Box\n"
     "  value: int\n"
@@ -669,167 +661,8 @@ def _extern_calls(program: ExecutableProgram, name: str) -> list[IrDirectCall]:
     ]
 
 
-def _leading_contracts(program: ExecutableProgram, call: IrDirectCall) -> list[str]:
-    """Return the target labels of *call*'s leading contracts, checking each is registered."""
-    count = _extern_body(program, call.function_id).evidence_count
-    assert not any(isinstance(operand, IrTypeDescriptor) for operand in call.arguments[count:])
-    labels: list[str] = []
-    for operand in call.arguments[:count]:
-        assert isinstance(operand, IrTypeDescriptor)
-        descriptor = program.type_descriptors[operand.descriptor_id]
-        labels.append(descriptor.label)
-    return labels
-
-
-def _captured_contracts(program: ExecutableProgram, call: IrDirectCall) -> list[str]:
-    """Return the labels of the descriptors bound to the symbols *call* leads with as loads."""
-    count = _extern_body(program, call.function_id).evidence_count
-    bound = {
-        bind.symbol: bind.value
-        for bind in program_nodes(program, IrBind)
-        if isinstance(bind.value, IrTypeDescriptor)
-    }
-    labels: list[str] = []
-    for operand in call.arguments[:count]:
-        assert isinstance(operand, IrLoad)
-        descriptor = bound[operand.symbol]
-        assert isinstance(descriptor, IrTypeDescriptor)
-        labels.append(program.type_descriptors[descriptor.descriptor_id].label)
-    return labels
-
-
-def _descriptor_ids(program: ExecutableProgram) -> list[DescriptorId]:
-    return [node.descriptor_id for node in program_nodes(program, IrTypeDescriptor)]
-
-
 def _lower(source: str, tmp_path: Path) -> ExecutableProgram:
     return lower_extern_program(source, _COMPANION, tmp_path)
-
-
-class TestTargetLowering:
-    def test_evidence_count_follows_the_decodable_entries(self, tmp_path: Path) -> None:
-        program = _lower(
-            _QUERY + "extern def pick[A, B]{Decodable[A], Decodable[B]}(question: text) -> int\n"
-            "extern def same[T](value: T) -> T\n0",
-            tmp_path,
-        )
-        counts = {
-            name: _extern_body(program, _extern_id(program, name)).evidence_count
-            for name in ("query", "pick", "same")
-        }
-        assert counts == {"query": 1, "pick": 2, "same": 0}
-
-    def test_direct_call(self, tmp_path: Path) -> None:
-        program = _lower(_QUERY + 'let answer: int = query("q")\nanswer', tmp_path)
-        (call,) = _extern_calls(program, "query")
-        assert _leading_contracts(program, call) == ["int"]
-        assert len(call.arguments) == 2
-
-    def test_contracts_keep_declaration_order(self, tmp_path: Path) -> None:
-        program = _lower(
-            "extern def pick[A, B]{Decodable[A], Decodable[B]}(question: text) -> int\n"
-            'let picked = pick::[text, bool]("q")\npicked',
-            tmp_path,
-        )
-        (call,) = _extern_calls(program, "pick")
-        assert _leading_contracts(program, call) == ["text", "bool"]
-
-    def test_each_target_type_registers_its_descriptor(self, tmp_path: Path) -> None:
-        program = _lower(_QUERY + 'let a: int = query("q")\nlet b: text = query("q")\nb', tmp_path)
-        calls = _extern_calls(program, "query")
-        assert sorted(label for call in calls for label in _leading_contracts(program, call)) == [
-            "int",
-            "text",
-        ]
-        ids = _descriptor_ids(program)
-        assert len(ids) == len(set(ids)) == 2  # one entry per distinct target type
-
-    def test_omitted_argument_keeps_its_declared_default_slot(self, tmp_path: Path) -> None:
-        program = _lower(
-            "extern def query[T]{Decodable[T]}(question: text, retries: int = 1) -> T\n"
-            'let answer: int = query("q")\nanswer',
-            tmp_path,
-        )
-        (call,) = _extern_calls(program, "query")
-        assert _leading_contracts(program, call) == ["int"]
-        assert call.arguments[2] == UseDefault(param_index=1)
-
-    def test_method_call(self, tmp_path: Path) -> None:
-        program = _lower(_BOX + "let converted: text = box.convert()\nconverted", tmp_path)
-        (call,) = _extern_calls(program, "convert")
-        assert _leading_contracts(program, call) == ["text"]
-        assert len(call.arguments) == 2
-
-    def test_method_default_follows_the_leading_contract(self, tmp_path: Path) -> None:
-        program = _lower(
-            _BOX + "extern def Box::grade[T]{Decodable[T]}(\n"
-            "  self, question: text, retries: int = 1\n"
-            ") -> T\n"
-            'let graded: int = box.grade("q")\ngraded',
-            tmp_path,
-        )
-        (call,) = _extern_calls(program, "grade")
-        assert _leading_contracts(program, call) == ["int"]
-        assert len(call.arguments) == 4
-        assert call.arguments[3] == UseDefault(param_index=2)
-
-    def test_named_arguments_follow_the_leading_contract(self, tmp_path: Path) -> None:
-        program = _lower(
-            "extern def tally[T]{Decodable[T]}(question: text, n: int) -> T\n"
-            'let counted: int = tally(n = 3, question = "q")\ncounted',
-            tmp_path,
-        )
-        (call,) = _extern_calls(program, "tally")
-        assert _leading_contracts(program, call) == ["int"]
-        question, n = call.arguments[1:]
-        assert isinstance(question, IrConstText) and question.value == "q"
-        assert isinstance(n, IrConstInt) and n.value == 3
-
-    def test_reference_eta_expands(self, tmp_path: Path) -> None:
-        program = _lower(
-            _QUERY + 'let ask-int = query::[int]\nask-int("q") + ask-int("r")', tmp_path
-        )
-        (call,) = _extern_calls(program, "query")
-        assert _captured_contracts(program, call) == ["int"]
-        assert len(_descriptor_ids(program)) == 1
-
-    def test_qualified_method_reference(self, tmp_path: Path) -> None:
-        program = _lower(
-            _BOX + "let convert-box: (Box) -> bool = Box::convert\nconvert-box(box)", tmp_path
-        )
-        (call,) = _extern_calls(program, "convert")
-        assert _captured_contracts(program, call) == ["bool"]
-
-    def test_bound_method_reference(self, tmp_path: Path) -> None:
-        program = _lower(_BOX + "let converted = box.convert::[text]\nconverted()", tmp_path)
-        (call,) = _extern_calls(program, "convert")
-        assert _captured_contracts(program, call) == ["text"]
-        assert len(call.arguments) == 2
-
-    def test_declared_partial_application(self, tmp_path: Path) -> None:
-        program = _lower(
-            _CLASSIFY + 'let classify-q = classify::[int]("q", ?)\nclassify-q("c")', tmp_path
-        )
-        (call,) = _extern_calls(program, "classify")
-        assert _captured_contracts(program, call) == ["int"]
-        assert len(call.arguments) == 3
-        assert len(_descriptor_ids(program)) == 1
-
-    def test_member_partial_application(self, tmp_path: Path) -> None:
-        program = _lower(_BOX + 'let rate-box = box.rate::[int](?)\nrate-box("q")', tmp_path)
-        (call,) = _extern_calls(program, "rate")
-        assert _captured_contracts(program, call) == ["int"]
-        assert len(call.arguments) == 3
-
-    def test_ordinary_extern_lowers_without_contracts(self, tmp_path: Path) -> None:
-        program = _lower(
-            "extern def same[T](value: T) -> T\nlet one = same(1)\n"
-            "let f: (int) -> int = same\nf(one)",
-            tmp_path,
-        )
-        (call,) = _extern_calls(program, "same")
-        assert len(call.arguments) == 1
-        assert _descriptor_ids(program) == []
 
 
 # ---------------------------------------------------------------------------
@@ -837,17 +670,23 @@ class TestTargetLowering:
 # ---------------------------------------------------------------------------
 
 
-#: Shows each contract as ``contract:<label>#<object id>`` and a receiver as ``self``.
+#: Shows each contract as ``contract:<label>#<object id>``, an int as itself, and a
+#: receiver as ``self``.
 _ECHO = (
     "import agl\n"
     "def _show(arg):\n"
-    "    if isinstance(arg, str):\n        return arg\n"
+    "    if isinstance(arg, (str, int)):\n        return str(arg)\n"
     "    if isinstance(arg, agl.TypeContract):\n"
     "        return f'contract:{arg.label}#{id(arg)}'\n"
     "    return 'self'\n"
     "def query(*args):\n    return ' '.join(map(_show, args))\n"
-    "rate = convert = label = query\n"
+    "rate = convert = label = pick = grade = tally = same = query\n"
 )
+
+
+def _labels(delivered: str) -> list[str]:
+    """Drop the object ids from an ``_ECHO`` rendering."""
+    return [word.partition("#")[0] for word in delivered.split()]
 
 
 class TestContractDelivery:
@@ -888,6 +727,68 @@ class TestContractDelivery:
         )
         assert bindings["a"] == bindings["b"]
         assert bindings["a"].endswith(" q")
+
+    def test_one_contract_per_decodable_entry_in_declaration_order(self, tmp_path: Path) -> None:
+        bindings = self._run(
+            "extern def pick[A, B]{Decodable[A], Decodable[B]}(question: text) -> text\n"
+            "extern def same[T](value: T) -> T\n"
+            'let picked = pick::[text, bool]("q")\nlet plain = same("v")\n()',
+            tmp_path,
+        )
+        assert _labels(bindings["picked"]) == ["contract:text", "contract:bool", "q"]
+        assert bindings["plain"] == "v"
+
+    def test_omitted_argument_is_delivered_after_the_contract(self, tmp_path: Path) -> None:
+        bindings = self._run(
+            "extern def query[T]{Decodable[T]}(question: text, retries: int = 1) -> T\n"
+            'let answer: text = query("q")\nanswer',
+            tmp_path,
+        )
+        assert _labels(bindings["answer"]) == ["contract:text", "q", "1"]
+
+    def test_method_default_follows_the_contract_and_receiver(self, tmp_path: Path) -> None:
+        bindings = self._run(
+            _BOX + "extern def Box::grade[T]{Decodable[T]}(\n"
+            "  self, question: text, retries: int = 1\n"
+            ") -> T\n"
+            'let graded: text = box.grade("q")\ngraded',
+            tmp_path,
+        )
+        assert _labels(bindings["graded"]) == ["contract:text", "self", "q", "1"]
+
+    def test_named_arguments_arrive_in_declaration_order(self, tmp_path: Path) -> None:
+        bindings = self._run(
+            "extern def tally[T]{Decodable[T]}(question: text, n: int) -> T\n"
+            'let counted: text = tally(n = 3, question = "q")\ncounted',
+            tmp_path,
+        )
+        assert _labels(bindings["counted"]) == ["contract:text", "q", "3"]
+
+    @pytest.mark.parametrize(
+        "reference",
+        [
+            "let convert-box: (Box) -> text = Box::convert\nlet converted = convert-box(box)",
+            "let convert-box = box.convert::[text]\nlet converted = convert-box()",
+        ],
+    )
+    def test_method_reference_delivers_its_contract(self, tmp_path: Path, reference: str) -> None:
+        bindings = self._run(_BOX + reference + "\nconverted", tmp_path)
+        assert _labels(bindings["converted"]) == ["contract:text", "self"]
+
+    def test_member_partial_application_delivers_its_contract(self, tmp_path: Path) -> None:
+        bindings = self._run(
+            _BOX + 'let rate-box = box.rate::[text](?)\nlet rated = rate-box("q")\nrated',
+            tmp_path,
+        )
+        assert _labels(bindings["rated"]) == ["contract:text", "self", "q"]
+
+    def test_ordinary_extern_value_receives_no_contract(self, tmp_path: Path) -> None:
+        bindings = self._run(
+            "extern def same[T](value: T) -> T\n"
+            'let f: (text) -> text = same\nlet passed = f("v")\npassed',
+            tmp_path,
+        )
+        assert bindings["passed"] == "v"
 
     def test_partial_application_delivers_captured_contract(self, tmp_path: Path) -> None:
         bindings = self._run(

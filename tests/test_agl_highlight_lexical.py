@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import itertools
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 from lark.lexer import Token
@@ -14,10 +13,8 @@ from agnette.agl.highlight.lexical import (
     _attribute_styles,
     declared_names,
     lexical_spans,
-    repl_spans,
 )
-from agnette.agl.lexer import _RecoveryResult, lex_open_quote_start, tokenize_recover
-from tests._agl_corpus import lexical_corpus
+from agnette.agl.lexer import lex_open_quote_start
 
 
 def _partition(source: str, spans: list[Span]) -> None:
@@ -300,11 +297,6 @@ def test_totality_on_short_malformed_sources() -> None:
         _partition(source, lexical_spans(source))
 
 
-def test_corpus_partitions() -> None:
-    for _name, source in lexical_corpus():
-        _partition(source, lexical_spans(source))
-
-
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
@@ -336,34 +328,3 @@ def test_corpus_partitions() -> None:
 )
 def test_recovery_based_open_string_check(source: str, expected: int | None) -> None:
     assert lex_open_quote_start(source) == expected
-
-
-def test_positionless_synthetic_tokens_leave_the_source_intact() -> None:
-    source = "let x = 1 + foo"
-    expected = lexical_spans(source)
-    tokens, errors = tokenize_recover(source)
-    with patch(
-        "agnette.agl.highlight.lexical._tokenize_recover",
-        return_value=_RecoveryResult([Token("NAME", "ghost"), *tokens], errors, []),
-    ):
-        assert lexical_spans(source) == expected
-    with patch(
-        "agnette.agl.highlight.lexical._tokenize_recover",
-        return_value=_RecoveryResult([Token("NAME", "x")], [], []),
-    ):
-        assert lexical_spans("x") == [(0, 1, Category.TEXT)]
-    with patch(
-        "agnette.agl.highlight.lexical._tokenize_recover",
-        return_value=_RecoveryResult([Token("SYNTHETIC", "x", start_pos=0, end_pos=1)], [], []),
-    ):
-        assert lexical_spans("x") == [(0, 1, Category.TEXT)]
-    with patch(
-        "agnette.agl.highlight.lexical._tokenize_recover",
-        return_value=_RecoveryResult([Token("TEMPLATE_START", "", start_pos=0, end_pos=0)], [], []),
-    ):
-        assert lexical_spans("x") == [(0, 1, Category.TEXT)]
-    with patch(
-        "agnette.agl.highlight.lexical._tokenize_recover",
-        return_value=_RecoveryResult([Token("NAME", "x")], [], []),
-    ):
-        assert repl_spans("x") == []

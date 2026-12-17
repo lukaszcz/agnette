@@ -111,7 +111,9 @@ def test_session_ask_records_the_output_target_and_warns() -> None:
     assert isinstance(summary.value, Call)
     assert decodable_targets(checked)[count.value.node_id].kind == "int"
     assert decodable_targets(checked)[summary.value.node_id] == TextType()
-    assert len(checked.warnings) == 1
+    assert [(warning.warning_name, warning.line) for warning in checked.warnings] == [
+        ("noop-parse-retries", 3)
+    ]
 
 
 def test_session_ask_infers_a_generic_target_from_a_sibling_argument() -> None:
@@ -214,7 +216,9 @@ def test_redeclared_session_builtin_method_is_not_a_host_method() -> None:
         "end User"
     )
 
-    assert "invalid signature" in str(error).lower()
+    # The rejected declaration is the method header, not the record.
+    assert error.span is not None
+    assert error.span.start_line == 8
 
 
 def test_builtin_method_headers_are_limited_to_registered_receivers() -> None:

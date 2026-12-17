@@ -1,6 +1,7 @@
 # TOML parsing and rendering preserve AgL's json representation.
+import std/json
 import std/toml
-import std/toml::TomlParseError
+import std/toml::{TomlParseError, TomlRenderError}
 
 program def main(mode: int) -> unit =
   case mode of
@@ -36,7 +37,7 @@ timestamp = 1979-05-27T07:32:00Z
         try
           let _ = toml::parse("broken = [")
         catch TomlParseError as error => print(error.raw)
-        print(toml::try-parse("broken = ["))
+        print(toml::try-parse("broken = [").is-err())
     | 5 => print(toml::render({"title": "Agnette", "enabled": true}))
     | 6 =>
         let _ = toml::render({"value": null})
@@ -58,6 +59,15 @@ exponent = 1E+2
         case toml::try-parse("enabled = true") of
           | Result::Ok(value = _ as document) => print(document.get("enabled") == (true as json))
           | Result::Err(error) => print(error.raw)
+    | 12 =>
+        print(toml::render(json::parse("{\"zero\": 0e3, \"negative\": -0e3}")))
+        let bounds = {"low": -9223372036854775808, "high": 9223372036854775807} as json
+        print(toml::parse(toml::render(bounds)) == bounds)
+        for literal in ["inf", "-inf", "+nan", "-nan", "1e99999999999999999999"] do
+          print(toml::try-parse("value = %{literal}").is-err())
+        try
+          let _ = toml::render({"value": -9223372036854775809})
+        catch TomlRenderError as _ => print("below int64")
     | _ =>
         let original = toml::parse('''
 ratio = 1.25

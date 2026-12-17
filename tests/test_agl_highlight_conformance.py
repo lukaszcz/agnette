@@ -20,7 +20,7 @@ from agnette.agl.value_syntax.errors import ValueSyntaxError
 from agnette.agl.value_syntax.lexical import decode_escape
 from agnette.util.text import normalize_newlines
 from tests._agl_corpus import lexical_corpus_batches
-from tests.test_agl_highlight_native_frames import SUCCESSIVE_FRAME_CASES
+from tests._highlight_helpers import SUCCESSIVE_FRAME_CASES
 
 
 def _characters(source: str, spans: list[Span]) -> list[Category]:

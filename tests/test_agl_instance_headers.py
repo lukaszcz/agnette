@@ -27,7 +27,7 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
 )
-from agnette.agl.typecheck.env import InstanceFact, TypeEnvironment
+from agnette.agl.typecheck.env import TypeEnvironment
 from agnette.agl.typecheck.program import _prepare_program, check_program
 from tests.agl.ir_harness import make_inline_graph_from_files
 
@@ -103,28 +103,17 @@ def test_the_module_interface_carries_only_its_own_instances(tmp_path: Path) -> 
     assert prepared.module_envs[ENTRY_ID].module_interface().instances == ()
 
 
-def test_header_preparation_journals_an_instance_fact_for_each_instance(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_retained_headers_replay_every_instance(tmp_path: Path) -> None:
     resolved = _resolved(tmp_path)
     retainable = artifact_cache.retained_module_sources(resolved.graph)
     from_source = _prepare_program(resolved)
     _prepare_program(resolved, retainable=retainable)
-    served = []
-    lookup = artifact_cache.retained_module_headers
-    monkeypatch.setattr(
-        "agnette.agl.typecheck.program.retained_module_headers",
-        lambda *args: served.append(lookup(*args)) or served[-1],
-    )
     replayed = _prepare_program(resolved, retainable=retainable)
 
-    journal = served[0][_LIB_ID].entries
-    assert {fact.instance.name for fact in journal if isinstance(fact, InstanceFact)} == set(
-        _instances(from_source.module_envs[_LIB_ID])
-    )
-    assert _instances(replayed.module_envs[ENTRY_ID]) == _instances(
-        from_source.module_envs[ENTRY_ID]
-    )
+    for module_id in (_LIB_ID, ENTRY_ID):
+        assert _instances(replayed.module_envs[module_id]) == _instances(
+            from_source.module_envs[module_id]
+        )
 
 
 def test_a_cached_interface_republishes_its_instances(tmp_path: Path) -> None:

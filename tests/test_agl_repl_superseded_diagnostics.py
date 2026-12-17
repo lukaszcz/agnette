@@ -2,21 +2,14 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
-from agnette.agl.ir.reserved_nominals import NO_DECL_ID
-from agnette.agl.modules.ids import NominalLabels, diagnostic_spelling, rebind_diagnostic_spelling
 from agnette.agl.repl import ReplSession, meta
 from agnette.agl.repl.render import render_entry_result
-from agnette.agl.semantics.traits import NO_GIVENS, owning_enum_widenings
-from agnette.agl.semantics.type_table import qualified_decl_name
-from agnette.agl.semantics.types import (
-    ArrayType,
-    InferenceVarType,
-    IntType,
-    RecordType,
-    runtime_label,
-)
+from agnette.agl.semantics.type_table import TypeTable
+from agnette.agl.semantics.types import ArrayType, InferenceVarType, IntType
 from tests.test_agl_repl_session import open_session
 
 # Per kind: the declaration, a definition typed by it, then a use of that definition that
@@ -259,59 +252,12 @@ def test_runtime_names_never_carry_supersession_labels() -> None:
     assert "#" not in result.descriptors.nominals[result.value.nominal].display_name
 
 
-def _superseded_record(session: ReplSession) -> RecordType:
-    _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")
-    handle = session.bindings()[0][1]
-    assert isinstance(handle, RecordType)
-    return handle
+def _offers_enum(message: str, enum: str) -> bool:
+    """Whether *message* names *enum* itself, not only as the owner of a member (``E::M``)."""
+    return re.search(rf"\b{enum}\b(?!::)", message) is not None
 
 
-def test_one_spelling_serves_handles_and_declaration_names() -> None:
-    session = open_session()
-    old = _superseded_record(session)
-    table = session._type_env.type_table
-
-    with diagnostic_spelling(table.spelling_labels):
-        assert "P#1" in repr(old)
-        assert "P#1" in qualified_decl_name(table.typedef_of(old.decl_id))
-        assert "#" not in runtime_label(old)
-
-    assert "#" not in repr(old)
-
-
-def test_rebinding_without_an_active_labelling_changes_nothing() -> None:
-    session = open_session()
-    old = _superseded_record(session)
-
-    rebind_diagnostic_spelling(session._type_env.type_table.spelling_labels)
-
-    assert "#" not in repr(old)
-
-
-def test_a_declaration_the_table_does_not_hold_is_never_superseded() -> None:
-    table = open_session()._type_env.type_table
-
-    assert table.spelling_labels(NO_DECL_ID) == NominalLabels()
-
-
-def test_a_superseded_trait_is_not_nameable() -> None:
-    session = open_session()
-    _run(session, *_SHAPE[:1], "trait D[A]\n  def d(self) -> text")
-    table = session._type_env.type_table
-    traits = [trait for trait in table.traits_by_id().values() if trait.name == "D"]
-    assert len(traits) == 2
-    old, current = sorted(traits, key=lambda trait: trait.decl_node_id)
-
-    assert not table.is_nameable(old.handle())
-    assert table.is_nameable(current.handle())
-
-
-def _widenings(session: ReplSession, binding: str) -> tuple[object, ...]:
-    table = session._type_env.type_table
-    trait = next(t for t in table.traits_by_id().values() if t.name == "D")
-    member = next(b[1] for b in session.bindings() if b[0] == binding)
-    assert isinstance(member, RecordType)
-    return owning_enum_widenings(trait.handle((member,)), table, NO_GIVENS, frozenset())
+_SHOW = "def show[A]{D[A]}(a: A) -> text = a.d()"
 
 
 def test_no_widening_is_offered_when_the_member_leaves_an_enum_parameter_open() -> None:
@@ -321,21 +267,25 @@ def test_no_widening_is_offered_when_the_member_leaves_an_enum_parameter_open() 
         "trait D[A]\n  def d(self) -> text",
         "enum G[T] = M(x: T) | N",
         'instance D[G[int]]\n  def d(self) = "g"',
+        _SHOW,
         "let n = N",
     )
 
-    assert _widenings(session, "n") == ()
+    assert not _offers_enum(_error(session, "show(n)"), "G")
 
 
 def test_no_widening_is_offered_when_no_instance_solves_the_enum() -> None:
     session = open_session()
-    _run(session, "trait D[A]\n  def d(self) -> text", "enum S = Ci(r: int) | Sq(s: int)")
+    _run(session, "trait D[A]\n  def d(self) -> text", "enum S = Ci(r: int) | Sq(s: int)", _SHOW)
     _run(session, "let c = Ci(r = 1)")
 
-    assert _widenings(session, "c") == ()
+    assert not _offers_enum(_error(session, "show(c)"), "S")
 
 
-def test_no_widening_is_offered_for_an_enum_instantiated_at_a_superseded_type() -> None:
+@pytest.mark.parametrize(("superseded", "offered"), [(False, True), (True, False)])
+def test_widening_to_an_enum_instantiated_at_a_superseded_type_is_withheld(
+    superseded: bool, offered: bool
+) -> None:
     session = open_session()
     _run(
         session,
@@ -343,15 +293,17 @@ def test_no_widening_is_offered_for_an_enum_instantiated_at_a_superseded_type() 
         "record R\n  x: int",
         "enum H[T] = Hm(x: T) | Hn",
         'instance D[H[R]]\n  def d(self) = "h"',
+        _SHOW,
         "let h = Hm(x = R(x = 1))",
-        "record R\n  x: int",
     )
+    if superseded:
+        _run(session, "record R\n  x: int")
 
-    assert _widenings(session, "h") == ()
+    assert _offers_enum(_error(session, "show(h)"), "H") is offered
 
 
 def test_a_type_with_an_unknown_part_is_not_nameable() -> None:
-    table = open_session()._type_env.type_table
+    table = TypeTable()
 
     assert not table.is_nameable(ArrayType(InferenceVarType()))
     assert table.is_nameable(ArrayType(IntType()))

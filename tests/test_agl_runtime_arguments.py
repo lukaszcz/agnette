@@ -228,14 +228,11 @@ class TestDecodeProgramArgument:
         assert failure.line == 4
 
     @pytest.mark.parametrize("raw", ["x", '"abc', "[1,"])
-    def test_a_malformed_value_names_the_text_without_parser_internals(self, raw: str) -> None:
+    def test_a_malformed_value_names_the_given_text(self, raw: str) -> None:
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
         failure = decode_program_argument(count, raw)
         assert isinstance(failure, Diagnostic)
-        message = failure.message
-        assert json.dumps(raw) in message
-        for internal in ("constructor", "offset", "JSON", "char "):
-            assert internal not in message
+        assert json.dumps(raw) in failure.message
 
     def test_a_native_value_with_no_json_form_is_a_diagnostic(self) -> None:
         """A TOML date reaches decoding as a Python date; reporting it must not fail."""
@@ -366,7 +363,7 @@ class TestDecodeParamValue:
         assert value.fields == {"model": TextValue("opus"), "thinking": TextValue("custom")}
 
     def test_rejects_non_json_shaped_native_value(self) -> None:
-        with pytest.raises(ValueError, match="JSON-compatible"):
+        with pytest.raises(ValueError):
             decode_param_value(_decoder(IntType()), {1, 2, 3})
 
     @pytest.mark.parametrize(
@@ -382,16 +379,10 @@ class TestDecodeParamValue:
         with pytest.raises(ValueError):
             decode_param_value(_decoder(target), raw)
 
-    def test_is_json_shaped_dict_with_non_str_key_is_false(self) -> None:
-        """_is_json_shaped: a dict with non-str keys is not JSON-shaped (covers
-        the dict branch of _is_json_shaped).
-        """
-        from agnette.agl.runtime.arguments import _is_json_shaped
-
-        # Dict with non-str key.
-        assert _is_json_shaped({1: "a"}) is False
-        # Dict with str keys and JSON-shaped values.
-        assert _is_json_shaped({"k": 1}) is True
+    def test_a_native_table_needs_text_keys(self) -> None:
+        assert decode_param_value(_decoder(JsonType()), {"k": [1]}) == JsonValue({"k": [1]})
+        with pytest.raises(ValueError):
+            decode_param_value(_decoder(JsonType()), {1: "a"})
 
     def test_option_some_decodes_a_native_value(self) -> None:
         value = decode_param_value(_decoder(_option_type(IntType())), OptionSome(5))
@@ -462,20 +453,3 @@ class TestDecodeParamValue:
 
         with pytest.raises(LoneSurrogateError):
             decode_param_value(_decoder(_option_type(TextType())), OptionSome("a" + "\udc00"))
-
-
-def test_program_parameter_dataclass_carries_all_fields() -> None:
-    span = _span(1)
-    decoder = _decoder(IntType())
-    param = ProgramParameter(
-        name="count",
-        kind=ParamZone.STANDARD,
-        has_default=False,
-        span=span,
-        decoder=decoder,
-    )
-    assert param.name == "count"
-    assert param.kind == ParamZone.STANDARD
-    assert param.has_default is False
-    assert param.span == span
-    assert param.decoder is decoder

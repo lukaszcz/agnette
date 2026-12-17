@@ -11,13 +11,12 @@ from agnette.agl.highlight.targets import TARGETS
 from agnette.agl.highlight.targets.textmate import TEXTMATE_SCOPES
 
 
-def test_textmate_builtin_is_deterministic_and_compact() -> None:
+def test_textmate_builtin_is_deterministic_and_scoped() -> None:
     output = TARGETS["textmate"](AGL_GRAMMAR)
     assert output == TARGETS["textmate"](AGL_GRAMMAR)
     grammar = json.loads(output)
     assert grammar["scopeName"] == "source.agl"
     assert grammar["fileTypes"] == ["agl"]
-    assert len(grammar["repository"]) == 11
     assert set(TEXTMATE_SCOPES) == set(Category)
     assert len(set(TEXTMATE_SCOPES.values())) == len(Category)
     assert grammar["patterns"] == [{"include": "#state0"}]

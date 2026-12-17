@@ -27,8 +27,6 @@ from agnette.agl.semantics.values import BoolValue, RecordValue
 from agnette.agm.cli_support.args import CheckArgs
 from agnette.agm.commands import check as check_command
 from agnette.agm.commands import exec as exec_command
-from agnette.agm.commands import exec_program as exec_engine
-from agnette.config.context import ConfigContext
 from tests._agl_helpers import (
     assert_shape as _assert_shape,
 )
@@ -54,7 +52,7 @@ from tests._agl_helpers import (
 from tests._agl_helpers import (
     unopened_repl_session as _unopened_session,
 )
-from tests.test_exec_command import _exec_args_no_trace
+from tests._exec_helpers import exec_args_no_trace, write_home_config
 
 # ---------------------------------------------------------------------------
 # Reserved-fallback value builders
@@ -86,17 +84,6 @@ def _agent_sandbox_member_value(member_name: str) -> RecordValue:
         nominal=NominalId(require_reserved_enum_member_id("AgentSandbox", member_name)),
         fields={},
     )
-
-
-# ---------------------------------------------------------------------------
-# Engine-key identity
-# ---------------------------------------------------------------------------
-
-
-def test_engine_key_uses_the_agent_sandbox_nominal_type() -> None:
-    from agnette.agl.semantics.engine_keys import get_engine_key_type
-
-    assert repr(get_engine_key_type("sandbox")) == "AgentSandbox"
 
 
 # ---------------------------------------------------------------------------
@@ -154,25 +141,6 @@ def test_host_seed_overrides_initializer_until_source_write() -> None:
     )
 
 
-def test_sandbox_write_does_not_reconfigure_host_services() -> None:
-    """Only ``trace``/``trace-file`` writes reconfigure a live host service."""
-    from agnette.agl.runtime.host_settings import HostSettingsPolicy
-
-    trace_settings: list[tuple[bool, str | None]] = []
-
-    def resolve_trace_path(enabled: bool, trace_file: str | None) -> None:
-        trace_settings.append((enabled, trace_file))
-        return None
-
-    result = _run(
-        "import std/config\nstd/config::sandbox := AgentSandbox::Native\n()\n",
-        host_settings_policy=HostSettingsPolicy(resolve_trace_path=resolve_trace_path),
-    )
-
-    assert result.ok
-    assert trace_settings == [(False, None)]
-
-
 # ---------------------------------------------------------------------------
 # Full precedence chain: source > CLI > program table > @config > [exec] > declared
 # ---------------------------------------------------------------------------
@@ -186,34 +154,25 @@ class TestSandboxSettingPrecedenceChain:
     ) -> None:
         program = tmp_path / "program.agl"
         write_file_program(program, "import std/config\nprint(std/config::sandbox is Sandbox)\n")
-        assert exec_command.run(_exec_args_no_trace(program)) is None
+        assert exec_command.run(exec_args_no_trace(program)) is None
         assert capsys.readouterr().out == "true\n"
 
     def test_exec_table_beats_declared_initializer(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text('[exec]\nsandbox = "Native"\n')
+        write_home_config(tmp_path, monkeypatch, '[exec]\nsandbox = "Native"\n')
         program = tmp_path / "prog.agl"
         write_file_program(
             program,
             "import std/config\nprint(std/config::sandbox is AgentSandbox::Native)\n",
         )
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-        assert exec_command.run(_exec_args_no_trace(program)) is None
+        assert exec_command.run(exec_args_no_trace(program)) is None
         assert capsys.readouterr().out == "true\n"
 
     def test_config_attribute_beats_exec_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text('[exec]\nsandbox = "Native"\n')
+        write_home_config(tmp_path, monkeypatch, '[exec]\nsandbox = "Native"\n')
         program = tmp_path / "prog.agl"
         write_file_program(
             program,
@@ -222,20 +181,13 @@ class TestSandboxSettingPrecedenceChain:
             "program def main() -> unit = "
             "print(config::sandbox is AgentSandbox::Disabled)\n",
         )
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-        assert exec_command.run(_exec_args_no_trace(program)) is None
+        assert exec_command.run(exec_args_no_trace(program)) is None
         assert capsys.readouterr().out == "true\n"
 
     def test_program_table_beats_config_attribute(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text('[prog.main]\nsandbox = "Native"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nsandbox = "Native"\n')
         program = tmp_path / "prog.agl"
         write_file_program(
             program,
@@ -244,31 +196,19 @@ class TestSandboxSettingPrecedenceChain:
             "program def main() -> unit = "
             "print(config::sandbox is AgentSandbox::Native)\n",
         )
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-        assert exec_command.run(_exec_args_no_trace(program)) is None
+        assert exec_command.run(exec_args_no_trace(program)) is None
         assert capsys.readouterr().out == "true\n"
 
     def test_cli_beats_program_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text('[prog.main]\nsandbox = "Native"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nsandbox = "Native"\n')
         program = tmp_path / "prog.agl"
         write_file_program(
             program,
             "import std/config\nprint(std/config::sandbox is AgentSandbox::Disabled)\n",
         )
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-        assert exec_command.run(_exec_args_no_trace(program, sandbox="Disabled")) is None
+        assert exec_command.run(exec_args_no_trace(program, sandbox="Disabled")) is None
         assert capsys.readouterr().out == "true\n"
 
     def test_source_write_beats_cli(
@@ -281,7 +221,7 @@ class TestSandboxSettingPrecedenceChain:
             "std/config::sandbox := AgentSandbox::Disabled\n"
             "print(std/config::sandbox is AgentSandbox::Disabled)\n",
         )
-        assert exec_command.run(_exec_args_no_trace(program, sandbox="Native")) is None
+        assert exec_command.run(exec_args_no_trace(program, sandbox="Native")) is None
         assert capsys.readouterr().out == "true\n"
 
 
@@ -315,7 +255,7 @@ class TestSandboxSettingAcceptedSpellingsFromCli:
     ) -> None:
         program = tmp_path / "program.agl"
         write_file_program(program, "import std/config\nprint std/config::sandbox\n")
-        assert exec_command.run(_exec_args_no_trace(program, sandbox=cli_literal)) is None
+        assert exec_command.run(exec_args_no_trace(program, sandbox=cli_literal)) is None
         rendered = capsys.readouterr().out
         for substring in expected_substrings:
             assert substring in rendered
@@ -368,17 +308,10 @@ class TestSandboxSettingAcceptedSpellingsFromConfig:
         config_body: str,
         expected_substrings: tuple[str, ...],
     ) -> None:
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text(config_body)
+        write_home_config(tmp_path, monkeypatch, config_body)
         program = tmp_path / "program.agl"
         write_file_program(program, "import std/config\nprint std/config::sandbox\n")
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-        assert exec_command.run(_exec_args_no_trace(program)) is None
+        assert exec_command.run(exec_args_no_trace(program)) is None
         rendered = capsys.readouterr().out
         for substring in expected_substrings:
             assert substring in rendered
@@ -399,7 +332,7 @@ class TestSandboxSpellingsWithoutLoadedDeclarations:
     def test_exec_accepts_every_sandbox_spelling_from_cli(
         self, tmp_path: Path, cli_literal: str
     ) -> None:
-        args = _exec_args_no_trace(self._program(tmp_path), no_stdlib=True, sandbox=cli_literal)
+        args = exec_args_no_trace(self._program(tmp_path), no_stdlib=True, sandbox=cli_literal)
 
         assert exec_command.run(args) is None
 
@@ -414,23 +347,15 @@ class TestSandboxSpellingsWithoutLoadedDeclarations:
     def test_exec_accepts_every_sandbox_spelling_from_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config_body: str
     ) -> None:
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text(config_body)
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-
-        args = _exec_args_no_trace(self._program(tmp_path), no_stdlib=True)
+        write_home_config(tmp_path, monkeypatch, config_body)
+        args = exec_args_no_trace(self._program(tmp_path), no_stdlib=True)
 
         assert exec_command.run(args) is None
 
     def test_exec_rejects_an_unknown_spelling(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        args = _exec_args_no_trace(self._program(tmp_path), no_stdlib=True, sandbox="Bogus")
+        args = exec_args_no_trace(self._program(tmp_path), no_stdlib=True, sandbox="Bogus")
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(args)
@@ -453,7 +378,7 @@ class TestSandboxSettingRejection:
         write_file_program(program, 'print "not-run"\n')
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(program, sandbox="Sandbox("))
+            exec_command.run(exec_args_no_trace(program, sandbox="Sandbox("))
 
         assert exc_info.value.code == 1
         out, err = capsys.readouterr()
@@ -465,19 +390,11 @@ class TestSandboxSettingRejection:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A syntactically broken config-table literal exits 1, before the program runs."""
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text('[exec]\nsandbox = "Sandbox("\n')
+        write_home_config(tmp_path, monkeypatch, '[exec]\nsandbox = "Sandbox("\n')
         program = tmp_path / "program.agl"
         write_file_program(program, 'print "not-run"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(program))
+            exec_command.run(exec_args_no_trace(program))
 
         assert exc_info.value.code == 1
         out, err = capsys.readouterr()
@@ -489,19 +406,11 @@ class TestSandboxSettingRejection:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A well-formed but non-``AgentSandbox`` value (a bare integer) is rejected."""
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text("[exec]\nsandbox = 7\n")
+        write_home_config(tmp_path, monkeypatch, "[exec]\nsandbox = 7\n")
         program = tmp_path / "program.agl"
         write_file_program(program, 'print "not-run"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(program))
+            exec_command.run(exec_args_no_trace(program))
 
         assert exc_info.value.code == 1
         out, err = capsys.readouterr()

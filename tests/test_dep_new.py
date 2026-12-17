@@ -11,6 +11,9 @@ import pytest
 
 import agnette.agm.commands.dep.new as dep_new
 from agnette.agm.cli_support.args import DepNewArgs
+from agnette.core import dry_run
+from agnette.core.toml import TomlFileError
+from tests._dry_run_helpers import unplanned_lines
 from tests._git_helpers import init_repo
 
 _GIT_ENV_NAMES = (
@@ -135,7 +138,11 @@ class TestDepNew:
         assert parsed.get("deps") == {"mylib": "main"}
 
     def test_exits_without_cloning_when_the_dependency_already_exists(
-        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         _isolate_git_environment(monkeypatch, env)
         project = _make_project(tmp_path, env)
@@ -144,9 +151,11 @@ class TestDepNew:
         existing.mkdir()
         monkeypatch.chdir(project / "repo")
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit) as exc_info:
             dep_new.run(DepNewArgs(branch=None, repo_url=str(dep_origin)))
 
+        assert exc_info.value.code == 1
+        assert capsys.readouterr().err
         assert list(existing.iterdir()) == []
         assert _deps_config(project) == {}
 
@@ -162,6 +171,102 @@ class TestDepNew:
             dep_new.run(DepNewArgs(branch="no-such-branch", repo_url=str(dep_origin)))
 
         assert not (project / "deps" / "mylib").exists()
+        assert _deps_config(project) == {}
+
+    def test_a_malformed_config_leaves_no_checkout_behind(
+        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Regression: a failure after the clone left it behind, blocking any retry."""
+        _isolate_git_environment(monkeypatch, env)
+        project = _make_project(tmp_path, env)
+        config_file = project / "config" / "config.toml"
+        config_file.write_text("[deps\n", encoding="utf-8")
+        dep_origin = _bare_repo(tmp_path, "mylib", env)
+        monkeypatch.chdir(project / "repo")
+
+        with pytest.raises(TomlFileError):
+            dep_new.run(DepNewArgs(branch=None, repo_url=str(dep_origin)))
+
+        assert not (project / "deps" / "mylib").exists()
+        assert config_file.read_text(encoding="utf-8") == "[deps\n"
+
+    @pytest.mark.parametrize("existing_config", [None, '[run]\nrunner = "existing"\n'])
+    def test_a_refused_config_commit_leaves_no_checkout_or_entry_behind(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        existing_config: str | None,
+    ) -> None:
+        _isolate_git_environment(monkeypatch, env)
+        project = _make_project(tmp_path, env)
+        config_dir = project / "config"
+        config_file = config_dir / "config.toml"
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=config_dir, env=env, check=True)
+        if existing_config is not None:
+            config_file.write_text(existing_config, encoding="utf-8")
+        hook = config_dir / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        dep_origin = _bare_repo(tmp_path, "mylib", env)
+        monkeypatch.chdir(project / "repo")
+
+        with pytest.raises(SystemExit) as exc_info:
+            dep_new.run(DepNewArgs(branch=None, repo_url=str(dep_origin)))
+
+        assert exc_info.value.code != 0
+        assert not (project / "deps" / "mylib").exists()
+        if existing_config is None:
+            assert not config_file.exists()
+        else:
+            assert config_file.read_text(encoding="utf-8") == existing_config
+
+        hook.unlink()
+        dep_new.run(DepNewArgs(branch=None, repo_url=str(dep_origin)))
+
+        assert (project / "deps" / "mylib" / "main" / "README.md").is_file()
+        assert _deps_config(project) == {"mylib": "main"}
+
+    def test_dry_run_plans_the_clone_without_creating_anything(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate_git_environment(monkeypatch, env)
+        project = _make_project(tmp_path, env)
+        dep_origin = _bare_repo(tmp_path, "mylib", env)
+        monkeypatch.chdir(project / "repo")
+        dry_run.set_enabled(True)
+
+        dep_new.run(DepNewArgs(branch=None, repo_url=str(dep_origin)))
+
+        out = capsys.readouterr().out
+        assert f"git clone --branch main {dep_origin}" in out
+        assert unplanned_lines(out) == []
+        assert list((project / "deps").iterdir()) == []
+        assert _deps_config(project) == {}
+
+    @pytest.mark.parametrize("url", ["https://example.com/org/..", "git@example.com:"])
+    def test_a_url_naming_no_directory_is_rejected_before_touching_the_project(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        url: str,
+    ) -> None:
+        _isolate_git_environment(monkeypatch, env)
+        project = _make_project(tmp_path, env)
+        monkeypatch.chdir(project / "repo")
+
+        with pytest.raises(SystemExit) as exc_info:
+            dep_new.run(DepNewArgs(branch=None, repo_url=url))
+
+        assert exc_info.value.code == 1
+        assert url in capsys.readouterr().err
+        assert list((project / "deps").iterdir()) == []
         assert _deps_config(project) == {}
 
     def test_records_the_dependency_against_the_current_workspace_branch(
