@@ -875,7 +875,7 @@ class ExternRegistry:
         Encodes *args* by their runtime value class, calls *fn*, and decodes
         its result by Python type. The companion is trusted to return the declared
         type; only a self-validating run passes *returns* (that type) to check it.
-        An argument or return value with no boundary representation, a checked
+        A return value with no boundary representation, a checked
         return value of the wrong type, and an ordinary exception raised by *fn*,
         all become catchable ``ExternError`` values; ``python_type`` is empty
         for an unsupported representation and otherwise names the Python
@@ -925,17 +925,7 @@ class ExternRegistry:
                 (lambda value: self._type_contract(value, shapes)) if accepts_descriptors else None
             ),
         ):
-            try:
-                encoded_args = [encode_boundary_value(arg, descriptors) for arg in args]
-            except BoundaryViolation as exc:
-                raise _extern_error(
-                    function_name,
-                    f"Extern '{function_name}' was passed an argument that cannot reach "
-                    f"Python: {exc}",
-                    python_type="",
-                    nominals=nominals,
-                ) from exc
-
+            encoded_args = [encode_boundary_value(arg, descriptors) for arg in args]
             try:
                 with (
                     _COMPANION_RUNTIME.activate(active_call),

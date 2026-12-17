@@ -3716,13 +3716,10 @@ class _Lowerer:
         return IrTry(location=loc, body=try_body, handlers=(handler,), finalizer=None)
 
     def _is_session_builtin_method(self, method: MethodDef) -> bool:
-        """Report whether *method* belongs to the canonical ``Session`` receiver."""
+        """Report whether *method* is a builtin method of the standard library's ``Session``."""
         receiver = method.signature.params[0]
-        session_type = BUILTIN_PRELUDE_TYPES["Session"]
         if not method.is_builtin or not isinstance(receiver, RecordType):
             return False
-        if isinstance(session_type, RecordType) and receiver.decl_id == session_type.decl_id:
-            return True
         return method.module_id.is_standard_library and method.scope_path == ("Session",)
 
     def _lower_call(self, call_node: "Call", nid: int, span: "SourceSpan") -> IrExpr:

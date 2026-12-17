@@ -77,46 +77,18 @@ class _FlatFields(NamedTuple):
 _NO_FIELDS = _FlatFields((), (), (), ())
 
 
-def _flatten_from_scratch(
-    typedef: TypeDef,
-    type_table: TypeTable,
-    field_defaults: Mapping[NominalId, tuple[IrExpr | None, ...]],
-) -> _FlatFields:
-    """Flatten *typedef*'s whole base chain, an own field overriding an inherited one in place."""
-    handle = typedef.exception_handle()
-    names, json_names = json_field_names(type_table, handle)
-    defaults_by_field: dict[str, IrExpr | None] = {}
-    for chain_typedef in type_table.exception_field_defs(typedef.decl_node_id):
-        own_defaults = field_defaults.get(
-            NominalId(chain_typedef.decl_node_id), (None,) * len(chain_typedef.fields)
-        )
-        defaults_by_field.update(
-            zip((name for name, _ in chain_typedef.fields), own_defaults, strict=True)
-        )
-    return _FlatFields(
-        names,
-        json_names,
-        tuple(defaults_by_field.values()),
-        positional_field_names(type_table.field_kinds(handle)),
-    )
-
-
 def _extend_fields(
     base: _FlatFields,
     typedef: TypeDef,
     own: tuple[tuple[str, str, Type], ...],
-    redeclares: bool,
     type_table: TypeTable,
     field_defaults: Mapping[NominalId, tuple[IrExpr | None, ...]],
 ) -> _FlatFields:
     """Extend a base exception's flattened fields by the *own* ones *typedef* declares itself.
 
-    The own fields simply follow the base's, unless one *redeclares* an inherited field:
-    then the chain is flattened afresh. The positional prefix only changes when an own
-    field is positional-only.
+    The own fields follow the base's. The positional prefix only changes when an own field
+    is positional-only.
     """
-    if redeclares:
-        return _flatten_from_scratch(typedef, type_table, field_defaults)
     handle = typedef.exception_handle()
     own_defaults = field_defaults.get(NominalId(typedef.decl_node_id), (None,) * len(own))
     return _FlatFields(
@@ -167,10 +139,7 @@ def exception_descriptor(
         typedef,
         built=built_fields,
         empty=_NO_FIELDS,
-        size=lambda fields: len(fields.names),
-        extend=lambda base, link, own, redeclares: _extend_fields(
-            base, link, own, redeclares, type_table, field_defaults
-        ),
+        extend=lambda base, link, own: _extend_fields(base, link, own, type_table, field_defaults),
         keep=lambda _link, _fields: None,
     )
     return NominalDescriptor(

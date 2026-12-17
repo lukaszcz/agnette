@@ -1777,14 +1777,13 @@ class TypeTable:
     def _match_enum_member_template(
         enum_def: TypeDef, member: RecordType, record: RecordType
     ) -> TypeTemplateMatch | None:
-        """Match a concrete record against one enum member's complete template.
+        """Match a concrete record against its own enum member's complete template.
 
-        An enum may have phantom parameters which no member record can reveal,
-        so their missing bindings are permitted here. Callers that need a
-        concrete enum handle still require bindings for every enum parameter.
+        *member* is the enum's member of *record*'s declaration. An enum may have
+        phantom parameters which no member record can reveal, so their missing
+        bindings are permitted here. Callers that need a concrete enum handle still
+        require bindings for every enum parameter.
         """
-        if member.decl_id != record.decl_id:
-            return None
         return match_nominal_owner_template(TypeTemplate(member, enum_def.type_params), record)
 
     def _enum_membership_matches(
@@ -2154,18 +2153,15 @@ class TypeTable:
         *,
         built: Callable[[TypeDef], T | None],
         empty: T,
-        size: Callable[[T], int],
-        extend: Callable[[T, TypeDef, tuple[tuple[str, str, Type], ...], bool], T],
+        extend: Callable[[T, TypeDef, tuple[tuple[str, str, Type], ...]], T],
         keep: Callable[[TypeDef, T], None],
     ) -> T:
         """Build *typedef*'s per-field data from its nearest base chain link already *built*.
 
         Walks the ``extends`` chain only up to that link (*empty* above the root), then
-        calls ``extend(base, link, own, redeclares)`` for each link below it, base first,
-        and ``keep`` with each result. *own* is the link's :meth:`own_json_fields`;
-        *redeclares* is whether one of them redeclares an inherited field (the implicit
-        root's ``message``), so the flattened chain is no longer *base* followed by *own*
-        and must be rebuilt afresh. *size* counts the fields *base* holds.
+        calls ``extend(base, link, own)`` for each link below it, base first, and ``keep``
+        with each result. *own* is the link's :meth:`own_json_fields`, which follow the
+        inherited ones: no field redeclares an inherited one.
         """
         pending: list[TypeDef] = []
         cursor: TypeDef | None = typedef
@@ -2178,10 +2174,7 @@ class TypeTable:
             pending.append(cursor)
             cursor = None if cursor.base is None else self._defs[cursor.base]
         for link in reversed(pending):
-            handle = link.exception_handle()
-            own = self.own_json_fields(handle)
-            redeclares = size(base) + len(own) != len(self.exception_fields(handle))
-            base = extend(base, link, own, redeclares)
+            base = extend(base, link, self.own_json_fields(link.exception_handle()))
             keep(link, base)
         return base
 

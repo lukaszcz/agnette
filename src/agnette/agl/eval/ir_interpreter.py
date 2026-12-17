@@ -499,7 +499,6 @@ class IrInterpreter:
         # setting or invoke a host operation, so this temporary state is never
         # observable by their evaluation.
         self._strict_json = False
-        self._shell_exec_timeout: float | None = None
         self._timeout_setting = none_value(nominals=self._program.builtin_nominals)
         self._builtin_vars: dict[BuiltinVarKey, Value] = {}
         self._seeded_symbols: dict[SymbolId, Value] = {
@@ -671,11 +670,6 @@ class IrInterpreter:
                 to_table=NO_BUILTIN_DECLARATIONS,
             ),
         )
-
-    @property
-    def shell_exec_timeout(self) -> float | None:
-        """Current shell-exec timeout (may have been updated by a ``builtin var`` write)."""
-        return self._shell_exec_timeout
 
     @property
     def debug(self) -> bool:
@@ -1334,8 +1328,9 @@ class IrInterpreter:
         1. Evaluate the callee in the current frame.
         2. Depth-limit check (AFTER callee eval, BEFORE arg binding).
         3. Evaluate each positional arg in the caller frame, NO coercion.
-        4. Evaluate omitted trailing defaults with captures and earlier parameters.
-        5. ``_bind_and_invoke``.
+        4. ``_bind_and_invoke``.
+
+        A function value carries no defaults, so every argument is supplied.
         """
         callee_val = self._eval(callee_expr)
         if isinstance(callee_val, ConstructorValue):
@@ -1343,14 +1338,10 @@ class IrInterpreter:
         callee_val = cast(IrClosureValue, callee_val)
 
         desc = self._program.functions[callee_val.function_id]
-        full_arguments = tuple(
-            arguments[i] if i < len(arguments) else UseDefault(param_index=i)
-            for i in range(len(desc.params))
-        )
         match desc.impl:
             case ExternFunctionBody() as extern:
                 extern_bound_values = self._resolve_call_arguments(
-                    desc, full_arguments, self._eval, {}, location
+                    desc, arguments, self._eval, {}, location
                 )
                 return self._effects.eval_extern_call(
                     desc.module_id, extern, extern_bound_values, location=location
@@ -1361,7 +1352,7 @@ class IrInterpreter:
                     desc,
                     body,
                     callee_val,
-                    full_arguments,
+                    arguments,
                     self._eval,
                     location=location,
                     retain_frame=False,
@@ -1506,11 +1497,11 @@ class IrInterpreter:
         self._successful_initializers.add(node_id)
 
     def _initialize_pending_binding(self, sym: SymbolId) -> None:
-        """Run a module binding's initializer on first access before its turn."""
-        pending = self._pending_bindings.get(sym)
-        if pending is None:
-            return
-        module_id, initializer = pending
+        """Run a module binding's initializer on first access before its turn.
+
+        A symbol in no frame is always a module binding not yet initialized.
+        """
+        module_id, initializer = self._pending_bindings[sym]
         if id(initializer) in self._active_initializers:
             name = self._program.symbols[sym].public_name or "<internal>"
             raise AglRaise(
@@ -2258,16 +2249,14 @@ class IrInterpreter:
     def _apply_config_effect(self, public_name: str, config_value: Value) -> None:
         """Apply the live engine-setting effect for a runtime-live engine key.
 
-        Only ``strict-json`` and ``timeout`` update live
-        interpreter state; all other keys are inert here.
+        ``strict-json`` updates live interpreter state; a ``timeout`` is only
+        checked to be a duration, as ``exec`` reads the register itself.
         """
         if public_name == "strict-json":
             self._strict_json = cast(BoolValue, config_value).value
         else:
             try:
-                self._shell_exec_timeout = timeout_seconds(
-                    config_value, nominals=self._program.builtin_nominals
-                )
+                timeout_seconds(config_value, nominals=self._program.builtin_nominals)
             except ValueError as exc:
                 raise self._engine_setting_raise(public_name, exc) from exc
 

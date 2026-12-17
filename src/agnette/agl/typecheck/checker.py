@@ -1064,7 +1064,8 @@ def _builtin_function_signature(
             return FunctionSignature(params=(), result=TextType())
         case "ask" | "ask-request":
             return _ask_signature(name)
-        case "exec":
+        case _:
+            # ``exec``: declaration checking admits only builtin call names.
             return FunctionSignature(
                 params=(
                     _std_param("command", TextType()),
@@ -1084,8 +1085,6 @@ def _builtin_function_signature(
                 type_params=("T",),
                 constraints=_DECODABLE_T,
             )
-        case _:
-            return None
 
 
 def _builtin_function_signature_alternates(
@@ -2334,14 +2333,7 @@ class _Checker:
 
         if isinstance(stmt.target, IndexTarget):
             return self._check_indexed_assign_stmt(stmt, stmt.target)
-
-        if isinstance(stmt.target, FieldTarget):
-            return self._check_field_assign_stmt(stmt, stmt.target)
-
-        raise AglTypeError(
-            "Assignment target must be a mutable variable, indexed expression, or field.",
-            span=stmt.span,
-        )
+        return self._check_field_assign_stmt(stmt, stmt.target)
 
     def _check_indexed_assign_stmt(self, stmt: AssignStmt, target: IndexTarget) -> Type:
         # An indexed target has no binding of its own: `target.obj` is an
@@ -5356,8 +5348,7 @@ class _Checker:
     # --- return ---
 
     def _check_return(self, node: Return) -> BottomType:
-        if not self._return_expected_stack:
-            raise AglTypeError("'return' used outside a function.", span=node.span)
+        # Scope resolution rejects a ``return`` outside a function.
         expected = self._return_expected_stack[-1]
         if (
             self._candidate is not None

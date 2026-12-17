@@ -945,12 +945,10 @@ class BuiltinCallChecker:
         return named
 
     def finalize(self, obligation: PendingBuiltinObligation) -> None:
-        """Materialize one fully zonked built-in obligation at region close."""
-        target_type = obligation.target_type
-        if contains_inference_var(target_type) or contains_inference_var(obligation.result_type):
-            raise AglTypeError(
-                "Cannot infer a concrete target type for this built-in call.", span=obligation.span
-            )
+        """Materialize one fully zonked built-in obligation at region close.
+
+        A builtin target carries a builtin default, so no inference variable survives to here.
+        """
         self._check_codec_name(obligation)
         if obligation.kind is BuiltinObligationKind.EXEC:
             self._finalize_exec(obligation)

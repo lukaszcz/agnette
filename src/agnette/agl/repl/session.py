@@ -494,17 +494,6 @@ class ReplSession:
         self._builtin_var_values = dict(self._builtin_var_seed)
         if "timeout" not in self._engine_seed and shell_exec_timeout is not None:
             self._engine_seed["timeout"] = timeout_value(shell_exec_timeout)
-        # shell-exec-timeout is backed by a plain scalar rather than derived on
-        # every read from ``_current`` (unlike ``_default_strict_json`` below):
-        # the interpreter already parses its own authoritative float from the
-        # identical source text (``IrInterpreter.shell_exec_timeout``, kept in
-        # lockstep with the ``timeout`` register it writes alongside), so
-        # re-deriving it independently here would just be a second, and
-        # possibly diverging, parse of the same text.
-        # :meth:`_seeded_timeout_seconds` resolves the seed-derived value at
-        # construction and :reset; :meth:`_update_engine_settings` overwrites
-        # it from a completed entry's own resolved state.
-        self._shell_exec_timeout: float | None = self._seeded_timeout_seconds()
         # ONE current-value map for the engine keys' ``Value`` registers
         # (strict-json, timeout, trace, trace-file, agent): the live
         # setting each entry's interpreter is built with and reads back after
@@ -594,7 +583,7 @@ class ReplSession:
         self._lib_root: Path | None = lib_root
         self._configured_roots: tuple[tuple[str, Path], ...] = tuple(configured_roots)
         self._package_roots: tuple[PackageInfo, ...] = tuple(package_roots)
-        # Lazily assembled RootSet (set directly in tests via s._roots = ...).
+        # Lazily assembled RootSet.
         self._roots: RootSet | None = None
         # Cached lib modules from prior REPL program entries.
         self._loaded_lib_modules: dict[ModuleId, LoadedModule] = {}
@@ -1491,23 +1480,6 @@ class ReplSession:
             return self._strict_json_floor
         return cast("BoolValue", seed).value
 
-    def _seeded_timeout_seconds(self) -> float | None:
-        """Return the shell-exec timeout the unified seed map implies, in seconds.
-
-        Reads ``_engine_seed`` directly -- a host control set at construction,
-        or (once :meth:`_record_declared_engine_defaults` has run) a learned
-        ``std/config`` declared default; a host control always wins. ``None``
-        covers an absent register and an explicit ``None`` member alike. The seed
-        carries the reserved fallback ``Option`` identity (see
-        :meth:`_engine_snapshot`), so no program's nominal table is needed.
-        Shared by construction and :meth:`reset`; a completed entry instead
-        overwrites the field with the interpreter's own already-parsed value
-        (:meth:`_update_engine_settings`).
-        """
-        from agnette.agl.runtime.engine_config import timeout_seconds
-
-        return timeout_seconds(self._engine_seed.get("timeout"))
-
     @staticmethod
     def _engine_snapshot(interp: "IrInterpreter") -> "dict[str, Value]":
         """Return *interp*'s current effective value for every engine key, as a ``Value``.
@@ -1573,9 +1545,6 @@ class ReplSession:
         nothing more than the floor, and recording it as a register would
         wrongly stop a LATER entry that is the first to declare
         ``std/config`` from ever discovering its real default.
-        Shell-exec-timeout is backed by a scalar field rather than the
-        current-value map, so it is set straight from the interpreter's own
-        already-resolved value rather than re-derived here.
         """
         snapshot = self._engine_snapshot(interp)
         self._current.update(interp.builtin_host_settings)
@@ -1583,7 +1552,6 @@ class ReplSession:
         self._current["timeout"] = snapshot["timeout"]
         if "strict-json" in self._current or "strict-json" in self._engine_seed:
             self._current["strict-json"] = snapshot["strict-json"]
-        self._shell_exec_timeout = interp.shell_exec_timeout
         self._builtin_var_values = interp.builtin_vars
 
     def _advance_node_ids(self, next_start_id: int) -> None:
@@ -2694,7 +2662,6 @@ class ReplSession:
         self._current.clear()
         self._current.update(self._engine_seed)
         self._resolve_agent_sandbox = self._agent_sandbox_seed
-        self._shell_exec_timeout = self._seeded_timeout_seconds()
         self._trace_path = self._initial_trace_path
         self._builtin_var_values = dict(self._builtin_var_seed)
         self._param_seed_values = {}

@@ -478,7 +478,6 @@ def _build_program_type_table(
     *,
     type_table: TypeTable,
     entry_seed_env: TypeEnvironment | None = None,
-    merge_entry_type_table: bool = True,
     cached_modules: Mapping[ModuleId, PublishedModuleSurface] | None = None,
     prepared_tables: _ProgramTypeTables | None = None,
 ) -> _ProgramTypeTables:
@@ -528,11 +527,6 @@ def _build_program_type_table(
     modA.Foo fields, and modB imports modA for modA.Foo used in modB.Bar
     fields via an ``array``/``dict`` field or an enum base-case variant.
     """
-    # Direct callers seed by default; the program driver already forked the
-    # session table. Never reseed after this entry registers its own names.
-    if entry_seed_env is not None and merge_entry_type_table:
-        type_table.merge_from(entry_seed_env.type_table)
-
     interfaces = {
         mid: cm.interface
         for mid, cm in (cached_modules or {}).items()
@@ -1445,7 +1439,6 @@ def _prepare_modules(
         program,
         type_table=shared_type_table,
         entry_seed_env=entry_seed_env,
-        merge_entry_type_table=False,
         cached_modules=cached_checked_modules,
         prepared_tables=None if prepared is None else prepared.tables,
     )

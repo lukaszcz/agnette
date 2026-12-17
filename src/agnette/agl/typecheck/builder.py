@@ -289,8 +289,6 @@ class _TypeBuilder:
         # Scope's recognized declaration attribute facts for the module being
         # built: parameter/field zones and field/member/record external names.
         self._attributes = attributes
-        # Track user-declared names → declaration span (excludes built-ins).
-        self._declared: dict[str, SourceSpan] = {}
         # Index of record/enum/exception definitions, for phase-2 body
         # resolution and the post-pass inhabitation check.
         self._record_defs: dict[str, RecordDef] = {}
@@ -401,7 +399,7 @@ class _TypeBuilder:
             )
         for item in self._static_type_items(program.body.items):
             if isinstance(item, RecordDef):
-                self._register_name(
+                self._check_declared_name(
                     item.name,
                     item.span,
                     is_builtin=item.is_builtin,
@@ -411,7 +409,7 @@ class _TypeBuilder:
                 self._register_record_or_enum_handle(item, is_enum=False)
                 self._record_defs[item.name] = item
             elif isinstance(item, EnumDef):
-                self._register_name(
+                self._check_declared_name(
                     item.name,
                     item.span,
                     is_builtin=item.is_builtin,
@@ -425,7 +423,7 @@ class _TypeBuilder:
                         self._register_inline_member_handle(item, member)
                 self._enum_defs[item.name] = item
             elif isinstance(item, ExceptionDef):
-                self._register_name(
+                self._check_declared_name(
                     item.name,
                     item.span,
                     is_builtin=item.is_builtin,
@@ -446,7 +444,7 @@ class _TypeBuilder:
                     self._env.type_table.declare_standard_builtin_exception(handle)
                 self._exception_defs[item.name] = item
             else:
-                self._register_name(
+                self._check_declared_name(
                     item.name,
                     item.span,
                     is_builtin=item.is_builtin,
@@ -555,7 +553,7 @@ class _TypeBuilder:
         type_params = member_type_params(
             (cast(TypeExpr, field.type_expr) for field in member.fields), enum.type_params
         )
-        self._register_name(member_name, member.span)
+        self._check_declared_name(member_name, member.span)
         self._replace_inline_member_handle(enum, member, type_params)
 
     def _replace_inline_member_handle(
@@ -703,7 +701,7 @@ class _TypeBuilder:
                 span=alias.span,
             )
 
-    def _register_name(
+    def _check_declared_name(
         self,
         name: str,
         span: SourceSpan,
@@ -728,14 +726,9 @@ class _TypeBuilder:
                 f"Unknown builtin type '{name}'.",
                 span=span,
             )
+        # Scope resolution rejects a duplicate declaration.
         if not is_builtin:
             self._reject_reserved_name(name, span)
-        if name in self._declared:
-            raise AglTypeError(
-                f"Type '{name}' is already declared.",
-                span=span,
-            )
-        self._declared[name] = span
 
     @staticmethod
     def _reject_reserved_name(name: str, span: SourceSpan) -> None:
@@ -1045,14 +1038,14 @@ class _TypeBuilder:
         base) and a derived one are checked the same way, the derived one
         additionally seeded with its inherited base-chain names.
         """
+        table = self._env.type_table
         for item in self._exception_defs.values():
             seed: tuple[tuple[str, ExternalName], ...] = ()
-            if item.base is not None:
-                module_id = self._module_id
-                scope_path = scope_names(item.scope_path)
-                table = self._env.type_table
-                typedef = table.named(module_id, _bare_name(item.name), scope_path)
-                assert typedef.base is not None
+            # An omitted ``extends`` still names the implicit base.
+            typedef = table.named(
+                self._module_id, _bare_name(item.name), scope_names(item.scope_path)
+            )
+            if typedef.base is not None:
                 base_handle = table.typedef_of(typedef.base).exception_handle()
                 base_fields = self._env.type_table.exception_fields(base_handle)
                 for fd in item.fields:

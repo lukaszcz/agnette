@@ -38,7 +38,7 @@ from agnette.agl.diagnostics import (
     wrong_type_argument_count,
 )
 from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.reserved_nominals import NO_DECL_ID, require_reserved_nominal_id
+from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.scope.program import Speller
@@ -127,17 +127,10 @@ def _is_own_builtin_declaration(name: str, typ: Type) -> bool:
     source ``builtin`` declaration of the same name instead carries its own
     declaration identity, wherever it is declared (a standard-library module
     included), which never equals the reserved one. *name* is always one of the reserved
-    names, so it always has a reserved identity to compare against.
-
-    ``NO_DECL_ID`` is excluded too: it is the identity a handle carries when
-    none is attached at all, never a real declaration's, so a binding
-    carrying it is neither the canonical one nor a program's own and must not
-    displace the canonical default.
+    names, so it always has a reserved identity to compare against, and every
+    binding of one is nominal.
     """
-    if not isinstance(typ, (RecordType, EnumType, ExceptionType)):
-        return False
-    if typ.decl_id == NO_DECL_ID:
-        return False
+    assert isinstance(typ, (RecordType, EnumType, ExceptionType))
     return typ.decl_id != require_reserved_nominal_id(name)
 
 
