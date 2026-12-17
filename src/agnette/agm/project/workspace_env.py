@@ -6,6 +6,7 @@ from pathlib import Path
 
 from agnette.agm.project.dependency_env import load_dependency_env
 from agnette.agm.project.layout import (
+    CurrentWorkspace,
     current_workspace,
     project_config_dir,
     project_repo_dir,
@@ -14,14 +15,14 @@ from agnette.agm.project.layout import (
 from agnette.core.env import clone_env, load_config_dotenv_files, source_env_file
 
 
-def load_config_env(
+def load_workspace_env(
     project_dir: Path,
     branch: str | None,
     *,
     workspace_dir: Path,
     env: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Return *env* refreshed from project and workspace config files."""
+    """Return *env* refreshed from the project and *branch* workspace config files."""
 
     resolved_env = clone_env(env)
     resolved_env["PROJ_DIR"] = str(project_dir)
@@ -38,16 +39,22 @@ def load_config_env(
     return resolved_env
 
 
-def load_workspace_env(
-    project_dir: Path,
-    branch: str | None,
+def current_project_workspace(
     *,
-    workspace_dir: Path,
+    cwd: Path | None = None,
     env: dict[str, str] | None = None,
-) -> dict[str, str]:
-    """Return the sourced environment for an AgM workspace."""
+) -> tuple[Path, CurrentWorkspace]:
+    """Return the current project and its current workspace, the main one outside any."""
 
-    return load_config_env(project_dir, branch, workspace_dir=workspace_dir, env=env)
+    current = Path.cwd() if cwd is None else cwd.resolve()
+    project_dir = require_current_project_dir(current)
+    workspace = current_workspace(project_dir, cwd=cwd, env=env)
+    if workspace is None:
+        repo_dir = project_repo_dir(project_dir)
+        workspace = CurrentWorkspace(
+            workspace_dir=repo_dir if repo_dir.is_dir() else current, branch=None
+        )
+    return project_dir, workspace
 
 
 def load_current_workspace_env(
@@ -57,14 +64,7 @@ def load_current_workspace_env(
 ) -> dict[str, str]:
     """Return the config-refreshed environment for the current AgM workspace."""
 
-    current = Path.cwd() if cwd is None else cwd.resolve()
-    project_dir = require_current_project_dir(current)
-    repo_dir = project_repo_dir(project_dir)
-    result = current_workspace(project_dir, cwd=cwd, env=env)
-    if result is not None:
-        workspace_dir = result.workspace_dir
-        branch = result.branch
-    else:
-        workspace_dir = repo_dir if repo_dir.is_dir() else current
-        branch = None
-    return load_config_env(project_dir, branch, workspace_dir=workspace_dir, env=env)
+    project_dir, workspace = current_project_workspace(cwd=cwd, env=env)
+    return load_workspace_env(
+        project_dir, workspace.branch, workspace_dir=workspace.workspace_dir, env=env
+    )

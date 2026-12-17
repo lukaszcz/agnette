@@ -374,12 +374,12 @@ def save_repl_setting(key: str, value: str | bool, *, home: Path) -> None:
     Single generic save path for every REPL setting: writes the raw TOML
     value as-is (a ``bool`` round-trips as a TOML boolean, a ``str`` as a TOML
     string), always to the home-level ``config.toml``. A file that cannot be
-    read or written raises :class:`ConfigFileError`.
+    read or written, or whose ``repl`` is not a table, raises :class:`ConfigFileError`.
     """
     path = agm_home_dir(home=home) / "config.toml"
     with config_file_access(path, "read"):
         doc = load_toml_doc(path) if path.is_file() else empty_toml_doc()
-    set_toml_table_value(doc, "repl", key, value)
+        set_toml_table_value(doc, "repl", key, value)
     with config_file_access(path, "write"):
         mkdir(path.parent)
         write_text(path, dumps_toml(doc), encoding="utf-8")

@@ -110,17 +110,19 @@ class SrtBackend:
                 selected = _write_json_temp(data, temp_files)
 
             tracked_artifacts = track_bwrap_artifacts(data, request.cwd)
-        except OSError as error:
-            # A temp-settings write failure (disk full, permissions) is a
-            # reachable settings-resolution failure, not a host crash.
-            cleanup_artifacts(temp_files, [])
-            raise SandboxSettingsError(
-                f"failed to write sandbox settings: {os_error_text(error)}"
-            ) from error
-        except Exception:
+        except Exception as error:
             # Clean up a merge/patch temp file already written before the
             # failure, so a partial preparation never leaks it.
             cleanup_artifacts(temp_files, [])
+            if isinstance(error, OSError):
+                # A temp-settings write failure (disk full, permissions) is a
+                # reachable settings-resolution failure, not a host crash.
+                raise SandboxSettingsError(
+                    f"failed to write sandbox settings: {os_error_text(error)}"
+                ) from error
+            if isinstance(error, ValueError):
+                # A `denyWrite` path the OS cannot represent (an embedded NUL).
+                raise SandboxSettingsError(f"invalid sandbox settings path: {error}") from error
             raise
 
         return ResolvedSettings(

@@ -6,16 +6,11 @@ import sys
 import textwrap
 from collections.abc import Sequence
 from itertools import takewhile
-from typing import NoReturn, Protocol
+from typing import NoReturn
 
 from agnette.command_catalog import COMMAND_OVERVIEW
 from agnette.core.env import help_width
 from agnette.util.text import first_paragraph, format_description_column
-
-
-class _Writeable(Protocol):
-    def write(self, data: str) -> object: ...
-
 
 # Option rows shared by the AgL commands' help pages.
 _MODULE_PATH_ROW = (
@@ -741,14 +736,6 @@ def print_overview() -> None:
     print(_overview_text(), end="")
 
 
-def print_command_help(command: str, file: _Writeable | None = None) -> None:
-    text = help_text_for(command)
-    if text is None:
-        exit_with_usage_error([], f"error: no such command '{command}'")
-    output = sys.stdout if file is None else file
-    print(text, end="", file=output)
-
-
 def _canonical_command_path(command_path: Sequence[str]) -> tuple[str, ...]:
     """Resolve command-group and subcommand aliases to the path documenting them."""
     head, *rest = command_path
@@ -772,12 +759,8 @@ def _help_text_for_path(command_path: Sequence[str]) -> str:
     return usage + separator + body
 
 
-def print_help_for_command_path(
-    command_path: Sequence[str],
-    file: _Writeable | None = None,
-) -> None:
-    output = sys.stdout if file is None else file
-    print(_help_text_for_path(command_path), end="", file=output)
+def print_help_for_command_path(command_path: Sequence[str]) -> None:
+    print(_help_text_for_path(command_path), end="")
 
 
 def _usage_lines(command_path: Sequence[str]) -> str | None:

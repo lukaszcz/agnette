@@ -46,7 +46,6 @@ from agnette.agm.cli_support.execution_options import execution_option_spec
 from agnette.agm.parser import (
     command_path_named_by,
     exit_with_usage_error,
-    print_command_help,
     print_help_for_command_path,
     print_overview,
 )
@@ -75,14 +74,12 @@ class _ContextWithMetadata(Protocol):
 
 
 def _command_path_from_context(ctx: typer.Context) -> list[str]:
-    path: list[str] = []
+    names: list[str | None] = []
     current: typer.Context | None = ctx
     while current is not None and current.parent is not None:
-        if current.info_name is not None:
-            path.append(current.info_name)
+        names.append(current.info_name)
         current = current.parent
-    path.reverse()
-    return path
+    return [name for name in reversed(names) if name is not None]
 
 
 def _print_command_help(command_path: Sequence[str]) -> None:
@@ -284,7 +281,7 @@ def help(
         from agnette.agm.cli_dispatch import print_registered_command_help
 
         if not print_registered_command_help(help_command, ctx):
-            print_command_help(" ".join(help_command))
+            exit_with_usage_error([], f"error: no such command '{' '.join(help_command)}'")
     raise typer.Exit()
 
 

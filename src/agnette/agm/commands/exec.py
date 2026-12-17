@@ -20,7 +20,6 @@ from agnette.agm.cli_support.program_options import (
     program_command_for,
 )
 from agnette.agm.commands import exec_program
-from agnette.agm.parser import exit_with_usage_error
 
 if TYPE_CHECKING:
     from agnette.agl.warning_policy import WarningPolicy
@@ -44,9 +43,9 @@ def run(args: ExecArgs, *, warning_policy: "WarningPolicy | None" = None) -> Non
             end="",
         )
     except CommandUsageError as exc:
+        # Every exec usage error belongs to the selected program, whose command already built.
         command = exc.command or program_command_for(exc.program, EXEC_RESERVED_FLAGS)
-        if command is None:
-            exit_with_usage_error(["exec"], f"error: {exc.message}")
+        assert command is not None
         # A program's own arguments were wrong: its help, not exec's, lists them.
         print(f"error: {exc.message}\n", file=sys.stderr)
         print(
