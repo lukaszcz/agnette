@@ -1,5 +1,8 @@
 """AgL custom lexer package.
 
+Exports load lazily, so a compilation served from cache can install the advisory
+collectors (Lark-free :mod:`~agnette.agl.lexer.sinks`) without loading Lark.
+
 Public API
 ----------
 - :class:`LexError` — span-aware lexical error raised by the scanner /
@@ -25,101 +28,93 @@ Public API
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Iterator
+from importlib import import_module
+from typing import TYPE_CHECKING
 
-from lark.lexer import Token
-
-from agnette.agl.lexer.errors import (
-    IncompleteInputError,
-    LexError,
-    UnterminatedTripleQuotedStringError,
-)
-from agnette.agl.lexer.layout import layout
-from agnette.agl.lexer.lexer import (
-    LexedSource,
-    apply_module_passes,
-    lex_replay,
-    lex_source,
-    lexed_slices,
-    lexed_source,
-    replayed_parse,
-    spaced_qualifier_collector,
-    tab_warning_collector,
-    tab_warning_labels,
-    token_collector,
-    unclosed_scope_path,
-)
-from agnette.agl.lexer.scanner import (
-    RESERVED_OPERATOR_SPELLINGS,
-    _Scanner,
-    lex_comment_spans,
-    lex_open_quote_start,
-    scan,
-)
+if TYPE_CHECKING:
+    from agnette.agl.lexer.errors import (
+        IncompleteInputError,
+        LexError,
+        UnterminatedTripleQuotedStringError,
+    )
+    from agnette.agl.lexer.lexer import (
+        LexedSource,
+        lex_replay,
+        lex_source,
+        lexed_slices,
+        lexed_source,
+        replayed_parse,
+        token_collector,
+        unclosed_scope_path,
+    )
+    from agnette.agl.lexer.scanner import (
+        RESERVED_OPERATOR_SPELLINGS,
+        lex_comment_spans,
+        lex_open_quote_start,
+        scan,
+    )
+    from agnette.agl.lexer.sinks import (
+        spaced_qualifier_collector,
+        tab_warning_collector,
+        tab_warning_labels,
+    )
+    from agnette.agl.lexer.token_stream import (
+        tokenize,
+        tokenize_recover,
+    )
 
 __all__ = [
-    "RESERVED_OPERATOR_SPELLINGS",
     "IncompleteInputError",
     "LexError",
     "LexedSource",
+    "RESERVED_OPERATOR_SPELLINGS",
     "UnterminatedTripleQuotedStringError",
+    "lex_comment_spans",
+    "lex_open_quote_start",
+    "lex_replay",
     "lex_source",
     "lexed_slices",
     "lexed_source",
     "replayed_parse",
-    "lex_comment_spans",
-    "lex_open_quote_start",
-    "lex_replay",
+    "scan",
     "spaced_qualifier_collector",
     "tab_warning_collector",
     "tab_warning_labels",
     "token_collector",
-    "unclosed_scope_path",
     "tokenize",
     "tokenize_recover",
+    "unclosed_scope_path",
 ]
 
-
-def tokenize(source: str) -> Iterator[Token]:
-    """Tokenize *source* and yield :class:`lark.lexer.Token` objects.
-
-    This is the public convenience entry point for tests and tooling; the
-    Lark parser uses :class:`AglLexer` directly.
-    """
-    return iter(apply_module_passes(list(layout(scan(source))), source))
-
-
-def tokenize_recover(source: str) -> tuple[list[Token], list[LexError]]:
-    """Return tokens and diagnostics without rejecting malformed or incomplete input.
-
-    Strict-accepted sources retain exactly the strict token stream order, values,
-    and positions. Spans index normalized source; skipped trivia, trimmed literal
-    margins, and synthetic layout positions are not a literal source partition.
-    Consumers sort spans, clip overlaps, and fill unclaimed slices separately.
-    Layout and clinging-slash diagnostics flag spans without replacing tokens.
-    ``STRING_TAIL`` / ``VERBATIM_TAIL`` identify incomplete literals from their
-    opening delimiter to EOF, including tails with Unicode errors. Recursion
-    exhaustion flags the abandoned construct through EOF without dropping earlier
-    diagnostics. Abandoned constructs receive zero-width closers
-    so subsequent CODE lines retain their layout. Diagnostics follow strict encounter order
-    (Unicode preflight, scanner/layout with lookahead, then module passes).
-    """
-    result = _tokenize_recover(source)
-    return result.tokens, result.errors
+# name -> defining module.
+_LAZY_EXPORTS: dict[str, str] = {
+    "IncompleteInputError": "agnette.agl.lexer.errors",
+    "LexError": "agnette.agl.lexer.errors",
+    "LexedSource": "agnette.agl.lexer.lexer",
+    "RESERVED_OPERATOR_SPELLINGS": "agnette.agl.lexer.scanner",
+    "UnterminatedTripleQuotedStringError": "agnette.agl.lexer.errors",
+    "lex_comment_spans": "agnette.agl.lexer.scanner",
+    "lex_open_quote_start": "agnette.agl.lexer.scanner",
+    "lex_replay": "agnette.agl.lexer.lexer",
+    "lex_source": "agnette.agl.lexer.lexer",
+    "lexed_slices": "agnette.agl.lexer.lexer",
+    "lexed_source": "agnette.agl.lexer.lexer",
+    "replayed_parse": "agnette.agl.lexer.lexer",
+    "scan": "agnette.agl.lexer.scanner",
+    "spaced_qualifier_collector": "agnette.agl.lexer.sinks",
+    "tab_warning_collector": "agnette.agl.lexer.sinks",
+    "tab_warning_labels": "agnette.agl.lexer.sinks",
+    "token_collector": "agnette.agl.lexer.lexer",
+    "tokenize": "agnette.agl.lexer.token_stream",
+    "tokenize_recover": "agnette.agl.lexer.token_stream",
+    "unclosed_scope_path": "agnette.agl.lexer.lexer",
+}
 
 
-@dataclass(frozen=True, slots=True)
-class _RecoveryResult:
-    tokens: list[Token]
-    errors: list[LexError]
-    comments: list[tuple[int, int]]
-
-
-def _tokenize_recover(source: str) -> _RecoveryResult:
-    """Materialize tokens, diagnostics and skipped comments in one recovery pass."""
-    scanner = _Scanner(source, recover=True)
-    tokens = apply_module_passes(
-        list(layout(scanner.scan(), errors=scanner.errors)), source, errors=scanner.errors
-    )
-    return _RecoveryResult(tokens, scanner.errors, scanner.comment_spans)
+def __getattr__(name: str) -> object:
+    """Load one export only when a caller requests it."""
+    module_path = _LAZY_EXPORTS.get(name)
+    if module_path is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value: object = getattr(import_module(module_path), name)
+    return value

@@ -38,7 +38,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import agnette.agl.syntax as syntax
+from agnette.agl.diagnostics import AglSyntaxError
 from agnette.agl.lexer import spaced_qualifier_collector
+from agnette.agl.modules import disk_cache
 from agnette.agl.modules.errors import (
     AmbiguousModule,
     ImportEntryError,
@@ -52,12 +54,12 @@ from agnette.agl.modules.ids import (
     STD_PRELUDE_ID,
     ModuleId,
 )
-from agnette.agl.modules.parsed_module_cache import cached_parsed_module
+from agnette.agl.modules.parsed_module_cache import (
+    cached_parsed_module,
+    emits_lexical_advisories,
+)
 from agnette.agl.modules.resolver import expand_wildcard, resolve_module
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.parser import AglSyntaxError
-from agnette.agl.parser.parser import parse_program_seeded
-from agnette.agl.parser.wrap import wrap_inline_program
 from agnette.agl.syntax.advisories import SpacedQualifier
 from agnette.agl.syntax.nodes import (
     ExportDecl,
@@ -500,6 +502,8 @@ def _parse_imported_module(
     an identical module without the loader duplicating it; the cache reads the
     file and passes the text in, so the source is read exactly once.
     """
+    from agnette.agl.parser.parser import parse_program_seeded
+
     file_source_id = SourceId(label=str(path))
     with spaced_qualifier_collector() as spaced_sink:
         program, next_id = parse_program_seeded(
@@ -667,9 +671,19 @@ def parse_entry_module(
 
     *inline_code* applies the ``agm exec -c`` synthetic-entry wrap. Syntax
     failures intentionally propagate to let callers choose their own raising or
-    diagnostic-capturing policy.
+    diagnostic-capturing policy. A parse is cached on disk by source text, so a
+    known entry loads no parser; one emitting TAB advisories is not cached, as
+    for imported modules.
     """
     source_id = entry_source_id(entry_path)
+    cacheable = not emits_lexical_advisories(entry_source)
+    if cacheable:
+        cached = disk_cache.load_entry(source_id.label, inline_code, entry_source)
+        if cached is not None:
+            return cached
+    from agnette.agl.parser.parser import parse_program_seeded
+    from agnette.agl.parser.wrap import wrap_inline_program
+
     with spaced_qualifier_collector() as spaced_sink:
         try:
             program, next_id = parse_program_seeded(entry_source, start_id=0, source=source_id)
@@ -677,11 +691,14 @@ def parse_entry_module(
             raise EntryParseSyntaxError(error, tuple(spaced_sink)) from error
     if inline_code:
         program, next_id = wrap_inline_program(program, next_node_id=next_id)
-    return ParsedEntryModule(
+    parsed = ParsedEntryModule(
         program=program,
         next_id=next_id,
         spaced_qualifiers=tuple(spaced_sink),
     )
+    if cacheable:
+        disk_cache.save_entry(parsed, source_id.label, inline_code, entry_source)
+    return parsed
 
 
 def _entry_module_id(canonical_entry_path: Path | None, roots: RootSet) -> ModuleId:

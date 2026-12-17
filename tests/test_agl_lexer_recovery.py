@@ -13,11 +13,11 @@ from lark.lexer import Token
 from agnette.agl.lexer import (
     IncompleteInputError,
     LexError,
-    _tokenize_recover,
     lex_comment_spans,
     tokenize,
     tokenize_recover,
 )
+from agnette.agl.lexer.token_stream import _tokenize_recover
 from agnette.agl.lexer.tokens import ERROR
 from agnette.util.text import normalize_newlines
 from tests._agl_corpus import lexical_corpus_batches

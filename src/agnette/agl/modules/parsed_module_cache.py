@@ -84,7 +84,7 @@ def _companion_intact(module: LoadedModule) -> bool:
     return module.companion_path is None or fs.is_file(module.companion_path)
 
 
-def _emits_lexical_advisories(source_text: str) -> bool:
+def emits_lexical_advisories(source_text: str) -> bool:
     """Return whether parsing *source_text* would emit TAB advisories.
 
     Unlike spaced-qualifier advisories, which the loader records on the parsed
@@ -139,7 +139,7 @@ class ParsedModuleCache:
             if entry is not None and entry.source_text == source_text and _companion_intact(entry):
                 self._entries.move_to_end(key)
                 return entry
-            cacheable = not _emits_lexical_advisories(source_text)
+            cacheable = not emits_lexical_advisories(source_text)
             # A content-addressed namespace survives process and import-order
             # changes. Leave a 32-bit local allocation range for each version.
             start_id = module_node_id_base(module_id, path, source_text, default_stdlib)

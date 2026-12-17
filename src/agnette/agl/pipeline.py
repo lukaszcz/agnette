@@ -922,9 +922,9 @@ class PipelineDriver:
         with ``program`` left ``None``.
         *inline_code* applies the ``agm exec -c`` synthetic-entry wrap.
         """
+        from agnette.agl.diagnostics import AglSyntaxError
         from agnette.agl.lexer import tab_warning_collector
         from agnette.agl.modules.loader import EntryParseSyntaxError, parse_entry_module
-        from agnette.agl.parser import AglSyntaxError
 
         with tab_warning_collector() as tab_sink:
             try:

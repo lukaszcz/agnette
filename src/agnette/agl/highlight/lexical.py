@@ -27,10 +27,10 @@ from agnette.agl.keywords import (
 )
 from agnette.agl.lexer import (
     IncompleteInputError,
-    _tokenize_recover,
     lex_open_quote_start,
     tokenize_recover,
 )
+from agnette.agl.lexer.token_stream import _tokenize_recover
 from agnette.agl.lexer.tokens import (
     ENV_HOLE_TOKENS,
     HOLE_START_TOKENS,

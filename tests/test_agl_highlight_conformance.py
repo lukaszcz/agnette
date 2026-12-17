@@ -11,8 +11,9 @@ from agnette.agl.highlight.categories import Category, Span
 from agnette.agl.highlight.grammar_eval import evaluate
 from agnette.agl.highlight.lexical import _token_spans, lexical_spans
 from agnette.agl.keywords import KEYWORDS, OPERATOR_SOFT_KEYWORDS, SOFT_KEYWORDS
-from agnette.agl.lexer import _RecoveryResult, _tokenize_recover, tokenize_recover
+from agnette.agl.lexer import tokenize_recover
 from agnette.agl.lexer.scanner import scan
+from agnette.agl.lexer.token_stream import _RecoveryResult, _tokenize_recover
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.scope.symbols import BUILTIN_CALL_NAMES
 from agnette.agl.syntax import BUILTIN_TYPE_NAMES, Call

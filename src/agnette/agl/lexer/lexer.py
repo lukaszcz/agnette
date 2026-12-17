@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import contextvars
 import importlib.resources
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache
@@ -68,6 +68,13 @@ from agnette.agl.lexer.positions import (
     token_span,
 )
 from agnette.agl.lexer.scanner import _Scanner
+from agnette.agl.lexer.sinks import (
+    SPACED_QUALIFIER_SINK,
+    TAB_WARNING_SINK,
+    ambient_list_sink,
+    deposit,
+    spaced_qualifier_collector,
+)
 from agnette.agl.lexer.tokens import (
     ARROW,
     ASSIGN,
@@ -112,78 +119,6 @@ from agnette.util.scoping import ScopedVar
 _T = TypeVar("_T")
 
 
-@contextmanager
-def _ambient_list_sink(var: contextvars.ContextVar[list[_T] | None]) -> Iterator[list[_T]]:
-    """Bind *var* to a fresh empty list for the ``with`` block and yield it.
-
-    Shared install/teardown for every ambient sink below: a ``ContextVar``
-    holding a list that a single materialized lexer pass deposits into,
-    keeping nested/reentrant parses isolated.
-    """
-    sink: list[_T] = []
-    with ScopedVar(var, sink):
-        yield sink
-
-
-# Ambient sink for TAB advisories produced during a Lark-driven parse.  The
-# lexer scans the source exactly once (no separate TAB pass); when a sink is
-# active, ``AglLexer.lex`` deposits the scan's TAB advisories into it so the
-# caller (e.g. ``PipelineDriver.prepare``) can surface them alongside parse
-# diagnostics.
-_TAB_WARNING_SINK: contextvars.ContextVar[list[Diagnostic] | None] = contextvars.ContextVar(
-    "agl_tab_warning_sink", default=None
-)
-
-
-@contextmanager
-def tab_warning_collector() -> Iterator[list[Diagnostic]]:
-    """Collect TAB advisories produced by parses within the ``with`` block.
-
-    Yields a list that ``AglLexer.lex`` appends to as it scans.  The list is
-    populated even when the parse fails (the scan runs to completion before the
-    grammar is consulted), so callers get every TAB advisory on every path.
-    """
-    with _ambient_list_sink(_TAB_WARNING_SINK) as sink:
-        yield sink
-
-
-@contextmanager
-def tab_warning_labels(source_label: str | None) -> Iterator[None]:
-    """Label the TAB advisories produced within the block as coming from *source_label*.
-
-    The scanner sees text, not its origin; the parse that knows the source
-    stamps its advisories so each one names its own module.  Applied even when
-    the block raises.
-    """
-    sink = _TAB_WARNING_SINK.get()
-    start = 0 if sink is None else len(sink)
-    try:
-        yield
-    finally:
-        if sink is not None and source_label is not None:
-            sink[start:] = [replace(w, source_label=source_label) for w in sink[start:]]
-
-
-# Ambient sink for spaced-qualifier advisories, mirroring the TAB sink above.
-# ``_merge_modqual`` deposits into it as it walks the token stream, so the
-# advisories are complete whether or not the grammar later accepts the program.
-_SPACED_QUALIFIER_SINK: contextvars.ContextVar[list[SpacedQualifier] | None] = (
-    contextvars.ContextVar("agl_spaced_qualifier_sink", default=None)
-)
-
-
-@contextmanager
-def spaced_qualifier_collector() -> Iterator[list[SpacedQualifier]]:
-    """Collect spaced-qualifier advisories produced by lexing within the ``with`` block.
-
-    Yields a list that the module-qualifier merge pass appends to.  Callers keep
-    the result alongside the parsed module so later passes can explain a
-    reference that whitespace turned into an unrelated expression.
-    """
-    with _ambient_list_sink(_SPACED_QUALIFIER_SINK) as sink:
-        yield sink
-
-
 # Ambient sink for the lexer's single materialized token pass.  A Lark parse
 # error only ever sees the *offending* token; a diagnostic that must read
 # other tokens on the same line (e.g. the `$`-spacing hint) needs the whole
@@ -201,15 +136,8 @@ def token_collector() -> Iterator[list[Token]]:
     Yields a list that ``AglLexer.lex`` fills with every token of the parse's
     single lex pass once scanning completes without a ``LexError``.
     """
-    with _ambient_list_sink(_TOKEN_SINK) as sink:
+    with ambient_list_sink(_TOKEN_SINK) as sink:
         yield sink
-
-
-def _deposit(var: contextvars.ContextVar[list[_T] | None], items: Iterable[_T]) -> None:
-    """Append *items* to the ambient sink *var*, if one is active."""
-    sink = var.get()
-    if sink is not None:
-        sink.extend(items)
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,7 +290,7 @@ def replayed_parse(start: str, text: str, parse: Callable[[str], Tree]) -> Tree:
         replay.parses[start] = found
         return found
     _feed_advisories(replay)
-    _deposit(_TOKEN_SINK, replay.tokens)
+    deposit(_TOKEN_SINK, replay.tokens)
     if isinstance(found, UnexpectedToken):
         raise found
     return found
@@ -370,8 +298,8 @@ def replayed_parse(start: str, text: str, parse: Callable[[str], Tree]) -> Tree:
 
 def _feed_advisories(lexed: LexedSource) -> None:
     """Deposit the advisories of *lexed* to the active sinks, whether or not the pass failed."""
-    _deposit(_SPACED_QUALIFIER_SINK, lexed.spaced_qualifiers)
-    _deposit(_TAB_WARNING_SINK, lexed.tab_warnings)
+    deposit(SPACED_QUALIFIER_SINK, lexed.spaced_qualifiers)
+    deposit(TAB_WARNING_SINK, lexed.tab_warnings)
 
 
 def _remap(tokens: Iterator[Token]) -> Iterator[Token]:
@@ -702,7 +630,7 @@ def _record_spaced_qualifier(
     left to right, so that is the longest run reaching the ``::`` — the whole
     route rather than one of its suffixes.
     """
-    sink = _SPACED_QUALIFIER_SINK.get()
+    sink = SPACED_QUALIFIER_SINK.get()
     dcolon_span = token_span(tokens[dcolon_index])
     dcolon_offset = dcolon_span.start_offset
     if sink is None or dcolon_offset in seen:
@@ -1154,7 +1082,7 @@ class AglLexer(Lexer):
         _feed_advisories(lexed)
         if lexed.failure is not None:
             raise lexed.failure.renewed()
-        _deposit(_TOKEN_SINK, lexed.tokens)
+        deposit(_TOKEN_SINK, lexed.tokens)
         return iter(lexed.tokens)
 
 

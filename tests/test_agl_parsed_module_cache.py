@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.modules import loader as loader_module
 from agnette.agl.modules.errors import MissingExternCompanion
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.loader import LoadedModule
@@ -19,6 +18,7 @@ from agnette.agl.modules.parsed_module_cache import (
     clear_parsed_module_cache,
 )
 from agnette.agl.modules.roots import RootSet
+from agnette.agl.parser import parser as parser_module
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.scope import program as scope_program
 from agnette.agl.syntax.nodes import ExportDecl
@@ -42,13 +42,13 @@ def _isolated_cache() -> Iterator[None]:
 def library_parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record the source label of every module parse the loader performs."""
     labels: list[str] = []
-    original = loader_module.parse_program_seeded
+    original = parser_module.parse_program_seeded
 
     def counting(*args: object, **kwargs: object) -> object:
         labels.append(getattr(kwargs.get("source"), "label", ""))
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(loader_module, "parse_program_seeded", counting)
+    monkeypatch.setattr(parser_module, "parse_program_seeded", counting)
     return labels
 
 

@@ -4056,3 +4056,12 @@ def test_misaligned_dedent_names_both_enclosing_levels() -> None:
     assert span is not None
     assert (span.start_line, span.start_col) == (3, 3)
     assert exc_info.value.span.start_line == 3
+
+
+def test_the_lexer_package_exports_exactly_its_public_names() -> None:
+    import agnette.agl.lexer as lexer_package
+
+    for name in lexer_package.__all__:
+        getattr(lexer_package, name)
+    with pytest.raises(AttributeError):
+        getattr(lexer_package, "no_such_export")

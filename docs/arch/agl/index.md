@@ -24,7 +24,7 @@ source (.agl)
 
 ## The Firewall
 
-The lexer and parser are the only Lark-aware code; every later pass depends only on the AST dataclasses. Identifier case carries no meaning: types, constructors, and variables are distinguished by declaration namespace, never by spelling.
+The lexer and parser are the only Lark-aware code; every later pass depends only on the AST dataclasses. The lexer package exports lazily, and its advisory collectors (`lexer/sinks.py`) are Lark-free, so a compilation served from cache never loads Lark. Identifier case carries no meaning: types, constructors, and variables are distinguished by declaration namespace, never by spelling.
 
 ## Shared Agnette Layers
 

@@ -10,6 +10,7 @@ import subprocess
 import sys
 from functools import partial
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -316,3 +317,56 @@ def test_an_unpicklable_artifact_is_a_miss_in_production(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, self_validation_disabled: None
 ) -> None:
     assert _save_and_load(tmp_path, monkeypatch, lambda: None) is None
+
+
+def _refuse_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("parsed")
+
+    monkeypatch.setattr("agnette.agl.parser.parser.parse_program_seeded", refuse)
+
+
+def _parse_entry(source: str, *, inline_code: bool = True) -> ParsedEntry:
+    return PipelineDriver.parse_entry(source, inline_code=inline_code)
+
+
+def test_a_known_entry_is_served_without_parsing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    source = "let marker = app :: config\nprint marker"
+    first = _parse_entry(source)
+
+    _refuse_parsing(monkeypatch)
+    second = _parse_entry(source)
+
+    assert first.program is not None
+    assert second.program == first.program
+    assert second.next_id == first.next_id
+    assert second.spaced_qualifiers == first.spaced_qualifiers != ()
+
+
+def test_an_inline_entry_and_a_file_entry_are_cached_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    source = 'print "hi"'
+    inline = _parse_entry(source)
+
+    entry = _parse_entry(source, inline_code=False)
+
+    assert entry.program is not None
+    assert entry.program != inline.program
+
+
+@pytest.mark.parametrize("source", ["print\t1", "print (1"])
+def test_an_entry_with_advisories_or_errors_reports_them_every_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    first = _parse_entry(source)
+
+    second = _parse_entry(source)
+
+    assert first.warnings or first.diagnostics
+    assert (second.warnings, second.diagnostics) == (first.warnings, first.diagnostics)

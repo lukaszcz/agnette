@@ -1,9 +1,10 @@
-"""Parsed-module persistence over the shared AgL artifact storage envelope.
+"""Parse persistence over the shared AgL artifact storage envelope.
 
 Validates a parsed module by source content, node-id base, and default-stdlib
-flag, beyond the storage envelope's compiler-digest identity
-(``agnette.agl.artifact_storage``). A syntax-only unpickler restricts restored
-objects to the AST's dataclasses and enums.
+flag, and a parsed entry by source content, label, and inline wrap, beyond the
+storage envelope's compiler-digest identity (``agnette.agl.artifact_storage``).
+A syntax-only unpickler restricts restored objects to the AST's dataclasses and
+enums.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from agnette.agl.artifact_storage import artifact_entry, read_payload, write_pay
 
 if TYPE_CHECKING:
     from agnette.agl.modules.ids import ModuleId
-    from agnette.agl.modules.loader import LoadedModule
+    from agnette.agl.modules.loader import LoadedModule, ParsedEntryModule
 
 
 _SYNTAX_CLASSES: dict[tuple[str, str], type[object]] | None = None
@@ -33,11 +34,17 @@ def _syntax_classes() -> dict[tuple[str, str], type[object]]:
         return _SYNTAX_CLASSES
     from agnette.agl import builtin_traits
     from agnette.agl.modules.ids import ModuleId
-    from agnette.agl.modules.loader import LoadedModule
+    from agnette.agl.modules.loader import LoadedModule, ParsedEntryModule
     from agnette.agl.syntax import advisories, nodes, spans, types
 
     class_type = cast(type[object], type)
-    classes: list[type[object]] = [LoadedModule, ModuleId, type(Path()), Decimal]
+    classes: list[type[object]] = [
+        LoadedModule,
+        ParsedEntryModule,
+        ModuleId,
+        type(Path()),
+        Decimal,
+    ]
     for module in (advisories, nodes, spans, types, builtin_traits):
         for value in cast(dict[str, object], vars(module)).values():
             if isinstance(value, class_type):
@@ -56,11 +63,29 @@ class _SyntaxUnpickler(pickle.Unpickler):
             raise pickle.UnpicklingError("not a syntax data class") from exc
 
 
-def _entry(
-    module_id: ModuleId, path: Path, source: str, start_id: int, default_stdlib: bool
-) -> tuple[Path, bytes]:
-    key = repr((str(path), module_id.segments, start_id, default_stdlib)).encode()
-    return artifact_entry(key, "cache", validator=source.encode())
+def _module_key(module_id: ModuleId, path: Path, start_id: int, default_stdlib: bool) -> bytes:
+    return repr((str(path), module_id.segments, start_id, default_stdlib)).encode()
+
+
+def _entry_key(label: str, inline_code: bool) -> bytes:
+    return repr(("entry", label, inline_code)).encode()
+
+
+def _restore(key: bytes, source: str) -> object:
+    """The value stored under *key* for *source*; ``None`` when absent or stale."""
+    entry, identity = artifact_entry(key, "cache", validator=source.encode())
+    payload = read_payload(entry, identity)
+    if payload is None:
+        return None
+    return cast(object, _SyntaxUnpickler(io.BytesIO(payload)).load())
+
+
+def _store(key: bytes, source: str, value: object) -> None:
+    entry, identity = artifact_entry(key, "cache", validator=source.encode())
+    write_payload(entry, identity, pickle.dumps(value, protocol=5))
+
+
+_UNREADABLE = (OSError, EOFError, pickle.UnpicklingError, ValueError, TypeError, AttributeError)
 
 
 def load(
@@ -70,11 +95,7 @@ def load(
     from agnette.agl.modules.loader import LoadedModule
 
     try:
-        entry, identity = _entry(module_id, path, source, start_id, default_stdlib)
-        payload = read_payload(entry, identity)
-        if payload is None:
-            return None
-        value = cast(object, _SyntaxUnpickler(io.BytesIO(payload)).load())
+        value = _restore(_module_key(module_id, path, start_id, default_stdlib), source)
         if not isinstance(value, tuple) or len(value) != 2:
             return None
         module, next_id = cast(tuple[object, object], value)
@@ -83,7 +104,7 @@ def load(
         if module.companion_path is not None and not module.companion_path.is_file():
             return None
         return module, next_id
-    except (OSError, EOFError, pickle.UnpicklingError, ValueError, TypeError, AttributeError):
+    except _UNREADABLE:
         return None
 
 
@@ -91,9 +112,26 @@ def save(module: LoadedModule, next_id: int, *, start_id: int, default_stdlib: b
     """Atomically replace an entry; cache I/O must never prevent compilation."""
     try:
         path = cast(Path, module.path)
-        entry, identity = _entry(
-            module.module_id, path, module.source_text, start_id, default_stdlib
-        )
-        write_payload(entry, identity, pickle.dumps((module, next_id), protocol=5))
+        key = _module_key(module.module_id, path, start_id, default_stdlib)
+        _store(key, module.source_text, (module, next_id))
+    except OSError:
+        pass
+
+
+def load_entry(label: str, inline_code: bool, source: str) -> ParsedEntryModule | None:
+    """Read the parse of entry *source* labelled *label*; an absent or damaged cache is a miss."""
+    from agnette.agl.modules.loader import ParsedEntryModule
+
+    try:
+        value = _restore(_entry_key(label, inline_code), source)
+    except _UNREADABLE:
+        return None
+    return value if isinstance(value, ParsedEntryModule) else None
+
+
+def save_entry(parsed: ParsedEntryModule, label: str, inline_code: bool, source: str) -> None:
+    """Atomically replace an entry's parse; cache I/O must never prevent compilation."""
+    try:
+        _store(_entry_key(label, inline_code), source, parsed)
     except OSError:
         pass
