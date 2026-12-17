@@ -9,14 +9,13 @@ from typing import Protocol, cast
 import pytest
 
 from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.program import NominalDescriptor, NominalKind
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.boundary import AglException, decode_boundary_value
 from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.values import ArrayValue, IntValue, RecordValue, TextValue
 from agnette.agl.typecheck.env import AglTypeError
-from tests._agl_helpers import option_nominal_descriptors
+from tests._agl_helpers import option_nominal_descriptors, std_error_descriptor
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
 _STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
@@ -25,6 +24,7 @@ _INDEX_ERROR = NominalId(9_300_001)
 _OPTION = NominalId(9_300_002)
 _OPTION_NONE = NominalId(9_300_003)
 _OPTION_SOME = NominalId(9_300_004)
+_RANGE_ERROR = NominalId(9_300_005)
 
 
 class _TextCompanion(Protocol):
@@ -46,15 +46,8 @@ def _text_companion() -> _TextCompanion:
     registry = ExternRegistry()
     registry.set_nominals(
         {
-            _INDEX_ERROR: NominalDescriptor(
-                nominal=_INDEX_ERROR,
-                module_id=ModuleId(("std", "errors")),
-                scope_path=(),
-                declared_name="IndexError",
-                kind=NominalKind.EXCEPTION,
-                fields=("message", "index", "length"),
-                field_json_names=("message", "index", "length"),
-            ),
+            **std_error_descriptor(_INDEX_ERROR, "IndexError", ("message", "index", "length")),
+            **std_error_descriptor(_RANGE_ERROR, "RangeError"),
             **option_nominal_descriptors(_OPTION, _OPTION_NONE, _OPTION_SOME),
         },
     )

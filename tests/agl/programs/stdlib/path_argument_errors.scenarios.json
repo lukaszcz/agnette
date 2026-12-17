@@ -1,0 +1,19 @@
+{
+  "scenarios": [
+    {
+      "name": "an_extension_without_a_leading_dot_raises_range_error",
+      "params": {"path": "notes/a.txt", "extension": "md"},
+      "expect": {"stdout": "RangeError\n", "calls": {}}
+    },
+    {
+      "name": "a_path_without_a_final_component_raises_range_error",
+      "params": {"path": "/", "extension": ".md"},
+      "expect": {"stdout": "RangeError\n", "calls": {}}
+    },
+    {
+      "name": "a_dotted_extension_replaces_the_last_one",
+      "params": {"path": "notes/a.txt", "extension": ".md"},
+      "expect": {"stdout": "notes/a.md\n", "calls": {}}
+    }
+  ]
+}

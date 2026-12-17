@@ -1,11 +1,12 @@
 """``std/text`` companion operations, including runtime interpolation and text methods."""
 
-from agl import array, nominals, option_none, option_some
+from agl import AglException, array, nominals, option_none, option_some
 
 from agnette.agl.runtime.boundary import raise_index_error
 from agnette.util.interp import interp
 
 IndexError = nominals.std.errors.IndexError
+RangeError = nominals.std.errors.RangeError
 
 
 def _padding(length: int, fill: str) -> str:
@@ -38,6 +39,8 @@ def join(values: object, separator: str) -> str:
 
 
 def split(value: str, separator: str) -> object:
+    if not separator:
+        raise AglException(RangeError(message="Separator must not be empty"))
     return array(value.split(separator))
 
 

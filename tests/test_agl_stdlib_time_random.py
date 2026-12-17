@@ -29,7 +29,7 @@ from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
 from agnette.agl.semantics.values import ArrayValue, IntValue, TextValue
-from tests._agl_helpers import option_nominal_descriptors
+from tests._agl_helpers import option_nominal_descriptors, std_error_descriptor
 from tests.agl.ir_harness import lower_ir
 
 _STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
@@ -98,24 +98,8 @@ def _companion(
                 fields=("message", "raw"),
                 field_json_names=("message", "raw"),
             ),
-            _INDEX_ERROR: NominalDescriptor(
-                nominal=_INDEX_ERROR,
-                module_id=ModuleId(("std", "errors")),
-                scope_path=(),
-                declared_name="IndexError",
-                kind=NominalKind.EXCEPTION,
-                fields=("message", "index", "length"),
-                field_json_names=("message", "index", "length"),
-            ),
-            _RANGE_ERROR: NominalDescriptor(
-                nominal=_RANGE_ERROR,
-                module_id=ModuleId(("std", "errors")),
-                scope_path=(),
-                declared_name="RangeError",
-                kind=NominalKind.EXCEPTION,
-                fields=("message",),
-                field_json_names=("message",),
-            ),
+            **std_error_descriptor(_INDEX_ERROR, "IndexError", ("message", "index", "length")),
+            **std_error_descriptor(_RANGE_ERROR, "RangeError"),
             **option_nominal_descriptors(_OPTION, _OPTION_NONE, _OPTION_SOME),
         },
     )

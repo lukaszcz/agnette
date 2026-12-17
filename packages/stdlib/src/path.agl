@@ -1,3 +1,4 @@
+import std/errors::RangeError
 import std/option::Option
 
 # A filesystem location.  Transparent: a `path` is a `text`; program
@@ -20,7 +21,11 @@ extern def stem(path: path) -> text
 extern def extension(path: path) -> Option[text]
 
 @extern-name("with_extension")
-@doc("Replace `path`'s extension with `extension`.")
+@doc("""
+  Replace `path`'s extension with `extension`, which is empty or starts with a dot (`".txt"`).
+
+  Raises `RangeError` for another `extension`, or a `path` with no final component.
+""")
 extern def with-extension(path: path, extension: text) -> path
 
 @extern-name("with_name")

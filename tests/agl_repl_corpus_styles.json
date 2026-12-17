@@ -2134,7 +2134,7 @@
   "packages/stdlib/src/os.agl": "3e42dac09c45702ac30bf4b3d7ac07df82fe6df9838c95bfadb5a3ba59974061",
   "packages/stdlib/src/package.agl": "cc85ddbd48eea895f9987421b0467c7072ab1582a8737935014cdb5660ddfcee",
   "packages/stdlib/src/pair.agl": "20fdd05abcbd46bde472122e8b576f7b8735db5bc06bbdea8a7c1f22beeb8a51",
-  "packages/stdlib/src/path.agl": "2a21b58fc62c0ff93462a09ebff1deacab9152b184b8e1b48f658d2ff9746092",
+  "packages/stdlib/src/path.agl": "3b89bd08525782071598f6c0bdbf9e602b8612a864335080b0dca2c4dccba4fd",
   "packages/stdlib/src/prelude.agl": "be141d288e4d9495b2cec557249b287fc3ddc6f81b7418bf12f5b174aa27bc53",
   "packages/stdlib/src/ps.agl": "353c8326dac9a164e5d49016c52e6f3c3fc92b55d4e3da14ad930b8df5c6ca98",
   "packages/stdlib/src/random.agl": "183c6e06ac0e0041b9965591392957aba13b77d84f87812fc53de32c8dd427f6",
@@ -2142,7 +2142,7 @@
   "packages/stdlib/src/result.agl": "b3a74189810cd0fde98177c4dffb8893800aa41c72acf362c2c49f12be3eeb02",
   "packages/stdlib/src/sandbox.agl": "3e466f347b6d6337c80046e499fb979f199a71a517f8f6add96d239376a23c3d",
   "packages/stdlib/src/session.agl": "4a2af7015ee736ecbee2f482d200c3fc30313b1d30c0b9c676a40a23a442aa0e",
-  "packages/stdlib/src/text.agl": "1c763f1497194678a462115927dcea9261ac7f929e7a30074cd32e01afc5f379",
+  "packages/stdlib/src/text.agl": "29d831f33e4da672f6e6b849325f04f6d07048608bb6619b797517904811cddf",
   "packages/stdlib/src/time.agl": "545ac21b6d538973e9f27f56ae7ce0fd86878731262f2ef9a0075d4be4ab13b7",
   "packages/stdlib/src/toml.agl": "9a92534448b118a11936280a501f4d103ba907ad32b28b53bfff214212b61d89",
   "packages/stdlib/src/url.agl": "8869bd84ed336f6908c2f5b303e9f5d89a155d877a38078d3065da37954946ee",
@@ -2455,5 +2455,6 @@
   "tests/agl/rejections/type/spell_prelude_type_unqualified.agl": "df9ecc8ddf81be919f64c2553b04a47d37b1668c73eaad4ac6b00590b4faa3ce",
   "tests/agl/rejections/type/spell_shadowed_prelude_type_by_path.agl": "11b76af2331b46839f7ac4fd09597d41a2758ee99efd6cb268def2ed4a5a9234",
   "tests/agl/rejections/type/spell_type_shadowed_by_type_parameter.agl": "4b7c9958f54993241f4f8d0cec52b89bbba90064bc07bd608bd363b538008e58",
-  "tests/agl/rejections/type/spell_unimported_type_by_path.agl": "040515454dce62e67f48cff31e16ce1cb34e8129068d27180e2a2a6e546f6e46"
+  "tests/agl/rejections/type/spell_unimported_type_by_path.agl": "040515454dce62e67f48cff31e16ce1cb34e8129068d27180e2a2a6e546f6e46",
+  "tests/agl/programs/stdlib/path_argument_errors.agl": "c429e20ea8d04e9d4f1716db98a592b8206e2b68481be4d6535a3801758888a1"
 }

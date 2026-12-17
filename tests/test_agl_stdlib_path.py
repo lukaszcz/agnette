@@ -10,12 +10,11 @@ from typing import Protocol, cast
 import pytest
 
 from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.program import NominalDescriptor, NominalKind
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.boundary import AglException, decode_boundary_value
 from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.semantics.values import ArrayValue, RecordValue, TextValue
-from tests._agl_helpers import option_nominal_descriptors
+from tests._agl_helpers import option_nominal_descriptors, std_error_descriptor
 
 _STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
 _PATH_MODULE = ModuleId(("std", "path"))
@@ -24,6 +23,7 @@ _OPTION = NominalId(9_800_001)
 _OPTION_NONE = NominalId(9_800_002)
 _OPTION_SOME = NominalId(9_800_003)
 _ENCODING_ERROR = NominalId(9_800_004)
+_RANGE_ERROR = NominalId(9_800_005)
 
 
 class _PathCompanion(Protocol):
@@ -65,15 +65,8 @@ def _path_companion() -> _PathCompanion:
     registry.set_nominals(
         {
             **option_nominal_descriptors(_OPTION, _OPTION_NONE, _OPTION_SOME),
-            _ENCODING_ERROR: NominalDescriptor(
-                nominal=_ENCODING_ERROR,
-                module_id=_ERRORS_MODULE,
-                scope_path=(),
-                declared_name="EncodingError",
-                kind=NominalKind.EXCEPTION,
-                fields=("message", "raw"),
-                field_json_names=("message", "raw"),
-            ),
+            **std_error_descriptor(_ENCODING_ERROR, "EncodingError", ("message", "raw")),
+            **std_error_descriptor(_RANGE_ERROR, "RangeError"),
         },
     )
     module: ModuleType = registry.load_companion(_PATH_MODULE, _STDLIB_ROOT / "src" / "path.py")
@@ -135,12 +128,13 @@ def test_with_extension_rejects_an_unusable_path_or_extension_in_its_own_words(
 ) -> None:
     companion = _path_companion()
 
-    with pytest.raises(ValueError) as raised:
+    with pytest.raises(AglException) as raised:
         companion.with_extension(path, extension)
 
-    message = str(raised.value)
-    assert repr(path) in message
-    assert repr(extension) in message
+    assert raised.value.value.nominal == _RANGE_ERROR
+    message = cast(TextValue, raised.value.value.fields["message"]).value
+    assert f"'{path}'" in message
+    assert f"'{extension}'" in message
     assert "Path(" not in message
 
 

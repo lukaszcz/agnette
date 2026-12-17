@@ -705,6 +705,23 @@ def some_field(value: object) -> dict[str, object]:
     return {"$case": "Some", "value": value}
 
 
+def std_error_descriptor(
+    nominal: NominalId, name: str, fields: tuple[str, ...] = ("message",)
+) -> dict[NominalId, NominalDescriptor]:
+    """Build the descriptor of the ``std/errors`` exception *name* for test FFI images."""
+    return {
+        nominal: NominalDescriptor(
+            nominal=nominal,
+            module_id=ModuleId(("std", "errors")),
+            scope_path=(),
+            declared_name=name,
+            kind=NominalKind.EXCEPTION,
+            fields=fields,
+            field_json_names=fields,
+        )
+    }
+
+
 def option_nominal_descriptors(
     option: NominalId, none: NominalId, some: NominalId
 ) -> dict[NominalId, NominalDescriptor]:

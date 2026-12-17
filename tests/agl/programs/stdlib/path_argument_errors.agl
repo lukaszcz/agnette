@@ -1,0 +1,9 @@
+# An extension or path `with-extension` cannot combine raises `RangeError`.
+import std/errors::RangeError
+import std/path
+
+program def main(path: path, extension: text) -> unit =
+  try
+    print(path::with-extension(path, extension))
+  catch RangeError =>
+    print("RangeError")

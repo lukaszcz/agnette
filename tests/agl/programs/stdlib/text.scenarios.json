@@ -48,14 +48,11 @@
       "expect": {"stdout": "[1, 1, 0, 9]\n[0]\n[4]\n", "calls": {}}
     },
     {
-      "name": "split_on_an_empty_separator_surfaces_a_typed_extern_error",
+      "name": "split_on_an_empty_separator_raises_range_error",
       "params": {"mode": 7},
       "expect": {
         "stdout": "",
-        "raises": {
-          "type": "ExternError",
-          "fields": {"function": "split", "python-type": "ValueError"}
-        },
+        "raises": {"type": "RangeError"},
         "calls": {}
       }
     }

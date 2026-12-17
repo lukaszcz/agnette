@@ -1,6 +1,6 @@
 import std/array
 import std/option::Option
-import std/errors::IndexError
+import std/errors::{IndexError, RangeError}
 
 infixr ++ at prio + + 0
 
@@ -48,7 +48,7 @@ extern def text::chars(self) -> array[text]
 @doc("Split into lines at each `\\n` or `\\r\\n`, removing it; a final one ends the last line.")
 extern def text::lines(self) -> array[text]
 
-@doc("Split the text at each occurrence of the separator.")
+@doc("Split the text at each occurrence of the separator; raises `RangeError` when it is empty.")
 extern def text::split(self, separator: text) -> array[text]
 
 @doc("Remove leading and trailing whitespace.")
