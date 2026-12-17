@@ -12,33 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import PipelineDriver
 from tests._agl_helpers import run_program
-
-
-def execute_git_program(
-    body: str,
-    cwd: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    imports: tuple[str, ...] = (),
-    runtime: PipelineDriver | None = None,
-    roots: RootSet | None = None,
-) -> None:
-    """Run *body* as ``main`` with ``std/git`` and its members imported and cwd set to *cwd*.
-
-    ``std/env::environ`` is seeded from the current (isolated) ``os.environ``, as ``agm exec``
-    does. *imports* adds further ``import`` lines; *runtime* and *roots* replace the default driver
-    and roots (see :func:`~tests._agl_helpers.run_program`). Asserts the program succeeds without
-    warnings.
-    """
-    header = "".join(f"import {name}\n" for name in ("std/git", "std/git::*", *imports))
-    source = f"{header}program def main() -> unit =\n{textwrap.indent(body.strip(), '  ')}\n"
-    monkeypatch.chdir(cwd)
-    result = run_program(source, process_environment=dict(os.environ), runtime=runtime, roots=roots)
-    assert result.ok, (result.diagnostics, result.error)
-    assert result.warnings == []
 
 
 def run_git_program(
@@ -49,8 +23,18 @@ def run_git_program(
     *,
     imports: tuple[str, ...] = (),
 ) -> str:
-    """Run *body* as :func:`execute_git_program` does and return its stdout."""
-    execute_git_program(body, cwd, monkeypatch, imports=imports)
+    """Run *body* as ``main`` with ``std/git`` and its members imported and cwd set to *cwd*.
+
+    ``std/env::environ`` is seeded from the current (isolated) ``os.environ``, as ``agm exec``
+    does. *imports* adds further ``import`` lines. Asserts the program succeeds without warnings
+    and returns its stdout.
+    """
+    header = "".join(f"import {name}\n" for name in ("std/git", "std/git::*", *imports))
+    source = f"{header}program def main() -> unit =\n{textwrap.indent(body.strip(), '  ')}\n"
+    monkeypatch.chdir(cwd)
+    result = run_program(source, process_environment=dict(os.environ))
+    assert result.ok, (result.diagnostics, result.error)
+    assert result.warnings == []
     return capsys.readouterr().out
 
 
