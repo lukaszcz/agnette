@@ -166,10 +166,10 @@ def merge(repo_dir: Path, *, env: dict[str, str] | None = None) -> None:
 
 
 def current_branch(repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
-    return require_capture(
-        [*_git_args(repo_dir), "rev-parse", "--abbrev-ref", "HEAD"],
-        env=env,
-    ).strip()
+    """Return the checked-out branch, with or without commits, or ``HEAD`` when detached."""
+
+    branch = require_capture([*_git_args(repo_dir), "branch", "--show-current"], env=env).strip()
+    return branch or "HEAD"
 
 
 def _worktree_create_start_point(

@@ -667,7 +667,7 @@ def test_branch_completion_omits_a_detached_main_checkout(project: Path) -> None
 
 @pytest.mark.parametrize(
     "fault",
-    ["worktree_list", "fetch_output"],
+    ["current_branch", "worktree_list", "fetch_output"],
 )
 def test_branch_completion_keeps_what_git_still_reports(
     project: Path, monkeypatch: pytest.MonkeyPatch, fault: str
@@ -715,12 +715,11 @@ def test_dep_target_lists_no_worktrees_of_a_dependency_without_commits(project: 
     assert completion.complete_dep_target("alpha") == ["alpha", "alpha/repo"]
 
 
+@pytest.mark.parametrize("fault", ["current_branch", "worktree_list"])
 def test_dep_target_omits_worktrees_git_cannot_list(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
-    monkeypatch.setattr(
-        git_helpers, "worktree_list", lambda *_a, **_k: (_ for _ in ()).throw(SystemExit(1))
-    )
+    monkeypatch.setattr(git_helpers, fault, lambda *_a, **_k: (_ for _ in ()).throw(SystemExit(1)))
 
     assert completion.complete_dep_target("alpha") == ["alpha", "alpha/repo"]
 

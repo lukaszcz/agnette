@@ -203,6 +203,24 @@ def require_current_project_dir(cwd: Path | None = None) -> Path:
     return require_project_dir(current_workspace_or_project_root(current))
 
 
+def _enclosing_workspace_dir(project_dir: Path, checkout: Path) -> Path | None:
+    """Return the directory of *project_dir*'s workspace that *checkout* is or lies in, if any.
+
+    A dependency checkout is in no workspace; a checkout nested in a workspace belongs to it.
+    """
+
+    ancestry = (checkout, *checkout.parents)
+    worktrees_dir = default_worktrees_dir(project_dir).resolve(strict=False)
+    if worktrees_dir in checkout.parents:
+        below = reversed(ancestry[: ancestry.index(worktrees_dir)])
+        return next((path for path in below if (path / ".git").exists()), None)
+    repo_dir = project_repo_dir(project_dir).resolve(strict=False)
+    # The embedded layout's project directory lies in the repository, the split one's around it.
+    boundaries = (repo_dir, project_dir.resolve(strict=False))
+    nearest = next((path for path in ancestry if path in boundaries), None)
+    return repo_dir if nearest == repo_dir else None
+
+
 def current_workspace(
     project_dir: Path,
     *,
@@ -211,10 +229,9 @@ def current_workspace(
 ) -> CurrentWorkspace | None:
     """Return the current AgM workspace within *project_dir*.
 
-    Prefers the ``REPO_DIR`` environment variable when it points into a git
-    checkout (main or branch workspace) inside *project_dir*, resolving its root.
-    Falls back to detecting the workspace from *cwd*. Returns ``None`` when *cwd* is not inside
-    *project_dir* and no usable ``REPO_DIR`` override is available.
+    Prefers the ``REPO_DIR`` environment variable when it points into a main or
+    branch workspace of *project_dir*. Falls back to detecting the workspace from
+    *cwd*. Returns ``None`` when neither lies in a workspace of *project_dir*.
     """
     resolved_env = resolve_env(env)
     resolved_project_dir = project_dir.resolve(strict=False)
@@ -225,16 +242,10 @@ def current_workspace(
     repo_dir_var = resolved_env.get("REPO_DIR", "").strip()
     if repo_dir_var:
         candidate = Path(repo_dir_var).resolve(strict=False)
-        # For embedded layout the main repo is the parent of the .agm project
-        # dir, so it is not *inside* project_dir.  Accept it when it matches the
-        # known repo_dir, or when it falls inside either project_dir or repo_dir.
-        if git_helpers.is_git_repo(candidate) and (
-            candidate == repo_dir
-            or repo_dir in candidate.parents
-            or candidate == resolved_project_dir
-            or resolved_project_dir in candidate.parents
-        ):
-            workspace_dir = git_helpers.checkout_root(candidate).resolve(strict=False)
+        if git_helpers.is_git_repo(candidate):
+            workspace_dir = _enclosing_workspace_dir(
+                project_dir, git_helpers.checkout_root(candidate).resolve(strict=False)
+            )
 
     # --- Fall back to cwd-based detection ---
     if workspace_dir is None:
@@ -251,7 +262,11 @@ def current_workspace(
             else:
                 return None
         else:
-            workspace_dir = git_helpers.checkout_root(current).resolve(strict=False)
+            workspace_dir = _enclosing_workspace_dir(
+                project_dir, git_helpers.checkout_root(current).resolve(strict=False)
+            )
+            if workspace_dir is None:
+                return None
 
     # --- Determine workspace branch ---
     # Embedded worktrees live below the main checkout but are distinct checkouts.

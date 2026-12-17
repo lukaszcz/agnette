@@ -1232,6 +1232,54 @@ class TestCurrentWorkspaceEdgeCases:
         assert current_workspace(project, cwd=repo / ".git", env=workspace_env) is None
 
 
+class TestCheckoutsThatAreNoWorkspace:
+    """Other checkouts in a project belong to the workspace around them, if any."""
+
+    @pytest.mark.parametrize("embedded", [False, True], ids=["split", "embedded"])
+    @pytest.mark.parametrize("via_repo_dir", [False, True], ids=["cwd", "REPO_DIR"])
+    def test_a_dependency_checkout_is_no_workspace(
+        self, tmp_path: Path, env: dict[str, str], embedded: bool, via_repo_dir: bool
+    ) -> None:
+        root = tmp_path / "proj"
+        init_repo(root if embedded else root / "repo", env)
+        project = root / ".agm" if embedded else root
+        dependency = init_repo(project / "deps" / "my-lib" / "feat", env, branch="feat")
+        workspace_env = {k: v for k, v in env.items() if k not in {"PROJ_DIR", "REPO_DIR"}}
+        if via_repo_dir:
+            workspace_env["REPO_DIR"] = str(dependency)
+
+        assert current_workspace(project, cwd=dependency, env=workspace_env) is None
+
+    def test_an_outside_checkout_is_no_workspace_of_proj_dir(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = tmp_path / "proj"
+        init_repo(project / "repo", env)
+        outside = init_repo(tmp_path / "outside", env, branch="feat")
+
+        workspace_env = {**env, "PROJ_DIR": str(project)}
+
+        assert current_workspace(project, cwd=outside, env=workspace_env) is None
+
+    @pytest.mark.parametrize("branch", [None, "feat/x"], ids=["main", "branch"])
+    def test_a_nested_checkout_belongs_to_its_workspace(
+        self, tmp_path: Path, env: dict[str, str], branch: str | None
+    ) -> None:
+        project = tmp_path / "proj"
+        repo = init_repo(project / "repo", env)
+        workspace = (
+            repo
+            if branch is None
+            else add_linked_worktree(repo, project / "worktrees" / branch, env, branch=branch)
+        )
+        nested = init_repo(workspace / "vendor" / "lib", env, branch="other")
+
+        result = current_workspace(project, cwd=nested, env=env)
+
+        assert result is not None
+        assert (result.workspace_dir, result.branch) == (workspace, branch)
+
+
 class TestCurrentWorkspaceWithRepoDirEnv:
     def test_repo_dir_env_var_points_inside_project(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: dict[str, str]
