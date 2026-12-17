@@ -75,6 +75,8 @@ def revise-whole-review-prompt(review: text) -> text =
 
   Fix the root cause of ALL valid issues. Commit after fixing each valid issue.
 
+  Use parallel subagents when reasonable.
+
   ## Review
 
   START REVIEW
@@ -96,15 +98,19 @@ def revise-whole-review-prompt(review: text) -> text =
 def Agentic::revise-whole-review(self, review: text) -> bool =
   self.ask(revise-whole-review-prompt(review))
 
-def refine[R, V]{Agentic[R], Agentic[V]}(scope: text, aspects: text, review-agent: R, revise-agent: V, max-steps: int, save-reviews: bool) -> unit =
+def refine[R, V]{Agentic[R], Agentic[V]}(scope: text, aspects: text, review-agent: R, revise-agent: V, max-steps: int, fresh-sessions: bool, save-reviews: bool) -> unit =
   var n: int = 1
   do[max-steps]
     log::info-heading "Refine step %{n}"
     n := n + 1
-    let review = review-agent.review(scope, aspects)
+    let review: Review = review-agent.review(scope, aspects)
     if save-reviews =>
       fs::write(utils::new-path("reviews/review", ".json"), "%{review as json}")
-    let ct = revise-agent.revise-review(review)
+    let ct =
+      if fresh-sessions =>
+        revise-agent.revise-review(review)
+      else =>
+        revise-agent.revise-whole-review("%{review as json}")
   until not ct
 
 def refine-tests-prompt() -> text =
@@ -116,7 +122,7 @@ def refine-tests-prompt() -> text =
     - Are complex user workflows tested?
     - Is real behavior actually tested, not mocked?
     - Do the tests exercise real bussiness logic requirements instead of overfitting to implementation details?
-    - Is test suite performance acceptable, with no single test taking more than 1s?
+    - Is test suite performance acceptable, with each single test finishing quickly?
     - Are testing guidelines from relevant AGENTS.md files followed?
 
   Use mutation testing to assess the effectiveness of the test suite.
@@ -155,13 +161,18 @@ program def review-main(
 @doc("Revise based on a review - fix all valid review issues.")
 program def revise-main(
   review-file: path,
+  @doc("Revise issues individually in fresh agent sessions")
+  fresh-sessions: bool = false,
   agent: Agent = config::agent
 ) -> unit =
   let txt: text = fs::read(review-file)
   let med-valid: bool =
     case txt as? Review of
       | Some(value) =>
-        agent.revise-review(value)
+        if fresh-sessions =>
+          agent.revise-review(value)
+        else =>
+          agent.revise-whole-review(value as text)
       | None =>
         agent.revise-whole-review(txt)
   if
@@ -188,6 +199,9 @@ program def refine-main(
   @inherit("devel.revise.agent")
   revise-agent: Agent = config::agent,
   max-steps: int = 8,
+  @inherit("devel.revise.fresh-sessions")
+  @doc("Revise issues individually in fresh agent sessions")
+  fresh-sessions: bool = false,
   save-reviews: bool = true
 ) -> unit =
   let sep = if extra-aspects == "" => "" else => ", "
@@ -197,7 +211,7 @@ program def refine-main(
   log::info("aspects: %{aspects'}")
   log::info("review-agent: %{review-agent}")
   log::info("revise-agent: %{revise-agent}")
-  refine(scope, aspects', review-agent, revise-agent, max-steps, save-reviews)
+  refine(scope, aspects', review-agent, revise-agent, max-steps, fresh-sessions, save-reviews)
 
 @command("devel refine-tests")
 @doc("Review and refine the test suite using mutation testing.")

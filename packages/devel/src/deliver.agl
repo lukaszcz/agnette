@@ -163,9 +163,9 @@ def Agentic::revise-until-complete(self, task-file: path, verify: () -> VerifyRe
   until r is Complete
   next-task
 
-def refine-task[R, V]{Agentic[R], Agentic[V]}(task-file: path, review-agent: R, revise-agent: V, max-refine-steps: int, save-reviews: bool) -> unit =
+def refine-task[R, V]{Agentic[R], Agentic[V]}(task-file: path, review-agent: R, revise-agent: V, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool) -> unit =
   if max-refine-steps > 0 =>
-    review::refine("the implementation of %{task-file}", review::default-aspects ++ ", adherence to %{task-file}", review-agent, revise-agent, max-refine-steps, save-reviews)
+    review::refine("the implementation of %{task-file}", review::default-aspects ++ ", adherence to %{task-file}", review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews)
 
 def Agentic::deliver-plan[E, R, V]{Agentic[E], Agentic[R], Agentic[V]}(
   self,
@@ -176,6 +176,7 @@ def Agentic::deliver-plan[E, R, V]{Agentic[E], Agentic[R], Agentic[V]}(
   revise-agent: V,
   verify: bool,
   max-refine-steps: int,
+  fresh-revise-sessions: bool,
   save-reviews: bool
 ) -> unit =
   var next-task: Option[path] = self.select-next-task(None, tasks-dir)
@@ -187,7 +188,7 @@ def Agentic::deliver-plan[E, R, V]{Agentic[E], Agentic[R], Agentic[V]}(
       next-task := exec-agent.revise-until-complete(task-file, fn() => self.verify-task(task-file, tasks-dir))
     else =>
       next-task := self.select-next-task(Some(task-file), tasks-dir)
-    refine-task(task-file, review-agent, revise-agent, max-refine-steps, save-reviews)
+    refine-task(task-file, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews)
   done
 
 def select-ready-tasks-prompt(task-file: Option[path], in-progress: array[path], tasks-dir: path) -> text =
@@ -218,17 +219,16 @@ def Agentic::select-ready-tasks(self, merged: array[path], in-progress: array[pa
   ready.map(path::absolute).select(fn(task-file: path) => not started.contains(task-file))
 
 # Runs in a forked worker, in the worktree of the task.
-def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agent: Agent, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, save-reviews: bool) -> unit =
+def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agent: Agent, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool) -> unit =
   log::info-heading("Implementing task %{task-file}")
   exec-agent.implement-task(task-file, None)
   if verify =>
     let session = session::Session::open(verify-agent)
     exec-agent.revise-until-complete(task-file, fn() => session.verify-worktree-task(task-file)) |> ignore
     session.close()
-  refine-task(task-file, review-agent, revise-agent, max-refine-steps, save-reviews)
+  refine-task(task-file, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews)
   for review-file in fs::glob("reviews/*", ".agent-files") do
     fs::copy(".agent-files/%{review-file}", "%{main-dir}/.agent-files/%{review-file}")
-  # Removing the worktree discards whatever is not committed.
   if not git::is-clean() =>
     exec-agent.commit()
 
@@ -265,6 +265,7 @@ def Session::deliver-plan-parallel(
   revise-agent: Agent,
   verify: bool,
   max-refine-steps: int,
+  fresh-revise-sessions: bool,
   save-reviews: bool,
   jobs: int
 ) -> unit =
@@ -274,7 +275,7 @@ def Session::deliver-plan-parallel(
   let tasks-path = path::absolute(tasks-dir)
   parallel::run(
     jobs,
-    parallel::in-worktrees("deliver", deliver-task(?, main-dir, self.agent, exec-agent, review-agent, revise-agent, verify, max-refine-steps, save-reviews)),
+    parallel::in-worktrees("deliver", deliver-task(?, main-dir, self.agent, exec-agent, review-agent, revise-agent, verify, max-refine-steps, fresh-revise-sessions, save-reviews)),
     [],
     fn(merged: array[path], running) => self.select-ready-tasks(merged, running.map(.job), tasks-path),
     fn(merged, task, _) => merged.concat([exec-agent.merge-task(task)])
@@ -347,21 +348,25 @@ program def deliver-main(
   agent: Agent = config::agent,
   @doc("Executor agent - implements the tasks")
   exec-agent: Agent = agent,
+  @inherit("devel.review.agent")
   @doc("Review agent for post-completion task refinement")
   review-agent: Agent = agent,
+  @inherit("devel.revise.agent")
   @doc("Revise agent for post-completion task refinement")
   revise-agent: Agent = agent,
   @doc("Should the orchestrator verify task completion?")
   verify: bool = true,
   @doc("Max review-revise refinement loop steps. Default: 0")
   max-refine-steps: int = 0,
+  @inherit("devel.revise.fresh-sessions")
+  @doc("Revise issues individually in fresh agent sessions")
+  fresh-revise-sessions: bool = false,
   @doc("Save reviews in the refinement loop?")
   save-reviews: bool = false,
   @opt-short("j")
-  @doc("Tasks delivered at once. Above 1, each runs in a temporary worktree and is merged when done. Default: 1")
+  @doc("Number of tasks delivered in parallel. Default: 1")
   jobs: int = 1
 ) -> unit =
-  # Before any agent works on the plan.
   require-positive-jobs(jobs)
   log::info-heading("Plan delivery")
   log::info("plan: %{plan-file}")
@@ -374,9 +379,9 @@ program def deliver-main(
     agent.make-tasks(plan-file, tasks-dir)
   let session = session::Session::open(agent)
   if jobs == 1 =>
-    session.deliver-plan(plan-file, tasks-dir, exec-agent, review-agent, revise-agent, verify, max-refine-steps, save-reviews)
+    session.deliver-plan(plan-file, tasks-dir, exec-agent, review-agent, revise-agent, verify, max-refine-steps, fresh-revise-sessions, save-reviews)
   else =>
-    session.deliver-plan-parallel(plan-file, tasks-dir, exec-agent, review-agent, revise-agent, verify, max-refine-steps, save-reviews, jobs)
+    session.deliver-plan-parallel(plan-file, tasks-dir, exec-agent, review-agent, revise-agent, verify, max-refine-steps, fresh-revise-sessions, save-reviews, jobs)
   session.close()
 
 @command("devel implement-tasks")
@@ -400,6 +405,7 @@ program def implement-tasks-main(
 @command("devel implement-plan")
 @doc("Divide a plan into tasks and implement them in a single agent session")
 program def implement-plan-main(
+  @inherit("devel.implement-tasks.agent")
   agent: Agent = config::agent,
   plan-file: path = ".agent-files/PLAN.md",
   tasks-dir: path = default-tasks-dir,
