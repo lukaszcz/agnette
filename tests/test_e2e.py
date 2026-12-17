@@ -1166,11 +1166,11 @@ class TestConfigEnv:
         config = project / "config"
         config.mkdir(exist_ok=True)
         (config / "config.toml").write_text(
-            '[deps]\nvyper-automation = "feat/app"\n',
+            '[deps]\nmy-lib = "feat/app"\n',
             encoding="utf-8",
         )
         (config / "env.sh").write_text(
-            'export DEP_SEEN_BY_ENV_SH="$VYPER_AUTOMATION_DIR/from-env-sh"\n',
+            'export DEP_SEEN_BY_ENV_SH="$MY_LIB_DIR/from-env-sh"\n',
             encoding="utf-8",
         )
 
@@ -1180,8 +1180,8 @@ class TestConfigEnv:
                 "-c",
                 (
                     f'eval "$({shlex.quote(str(_AGM_INSTALL["bin"]))} config env)"; '
-                    'printf "VYPER_AUTOMATION_DIR=%s\\nDEP_SEEN_BY_ENV_SH=%s\\n" '
-                    '"$VYPER_AUTOMATION_DIR" "$DEP_SEEN_BY_ENV_SH"'
+                    'printf "MY_LIB_DIR=%s\\nDEP_SEEN_BY_ENV_SH=%s\\n" '
+                    '"$MY_LIB_DIR" "$DEP_SEEN_BY_ENV_SH"'
                 ),
             ],
             capture_output=True,
@@ -1191,9 +1191,9 @@ class TestConfigEnv:
             check=True,
         )
 
-        expected_dep = project / "deps" / "vyper-automation" / "feat/app"
+        expected_dep = project / "deps" / "my-lib" / "feat/app"
         assert result.stdout.splitlines() == [
-            f"VYPER_AUTOMATION_DIR={expected_dep}",
+            f"MY_LIB_DIR={expected_dep}",
             f"DEP_SEEN_BY_ENV_SH={expected_dep}/from-env-sh",
         ]
 
@@ -1204,12 +1204,12 @@ class TestConfigEnv:
         config = project / "config"
         config.mkdir(exist_ok=True)
         (config / "config.toml").write_text(
-            '[deps]\nvyper-automation = "feat/app"\n',
+            '[deps]\nmy-lib = "feat/app"\n',
             encoding="utf-8",
         )
-        (config / ".env").write_text("VYPER_AUTOMATION_DIR=/custom/dep\n", encoding="utf-8")
+        (config / ".env").write_text("MY_LIB_DIR=/custom/dep\n", encoding="utf-8")
         (config / "env.sh").write_text(
-            'export DEP_SEEN_BY_ENV_SH="$VYPER_AUTOMATION_DIR/from-env-sh"\n',
+            'export DEP_SEEN_BY_ENV_SH="$MY_LIB_DIR/from-env-sh"\n',
             encoding="utf-8",
         )
 
@@ -1219,8 +1219,8 @@ class TestConfigEnv:
                 "-c",
                 (
                     f'eval "$({shlex.quote(str(_AGM_INSTALL["bin"]))} config env)"; '
-                    'printf "VYPER_AUTOMATION_DIR=%s\\nDEP_SEEN_BY_ENV_SH=%s\\n" '
-                    '"$VYPER_AUTOMATION_DIR" "$DEP_SEEN_BY_ENV_SH"'
+                    'printf "MY_LIB_DIR=%s\\nDEP_SEEN_BY_ENV_SH=%s\\n" '
+                    '"$MY_LIB_DIR" "$DEP_SEEN_BY_ENV_SH"'
                 ),
             ],
             capture_output=True,
@@ -1231,7 +1231,7 @@ class TestConfigEnv:
         )
 
         assert result.stdout.splitlines() == [
-            "VYPER_AUTOMATION_DIR=/custom/dep",
+            "MY_LIB_DIR=/custom/dep",
             "DEP_SEEN_BY_ENV_SH=/custom/dep/from-env-sh",
         ]
 
@@ -1242,7 +1242,7 @@ class TestConfigEnv:
         project = _make_project(tmp_path, bare, env)
         config = project / "config"
         (config / "config.toml").write_text(
-            '[deps]\nvyper-automation = "main"\n',
+            '[deps]\nmy-lib = "main"\n',
             encoding="utf-8",
         )
 
@@ -1251,11 +1251,11 @@ class TestConfigEnv:
         workspace_config = config / "feat" / "env"
         workspace_config.mkdir(parents=True, exist_ok=True)
         (workspace_config / "config.toml").write_text(
-            '[deps]\nvyper-automation = "feat/app"\n',
+            '[deps]\nmy-lib = "feat/app"\n',
             encoding="utf-8",
         )
         (workspace_config / "env.sh").write_text(
-            'export DEP_SEEN_BY_ENV_SH="$VYPER_AUTOMATION_DIR/from-env-sh"\n',
+            'export DEP_SEEN_BY_ENV_SH="$MY_LIB_DIR/from-env-sh"\n',
             encoding="utf-8",
         )
 
@@ -1265,8 +1265,8 @@ class TestConfigEnv:
                 "-c",
                 (
                     f'eval "$({shlex.quote(str(_AGM_INSTALL["bin"]))} config env)"; '
-                    'printf "VYPER_AUTOMATION_DIR=%s\\nDEP_SEEN_BY_ENV_SH=%s\\n" '
-                    '"$VYPER_AUTOMATION_DIR" "$DEP_SEEN_BY_ENV_SH"'
+                    'printf "MY_LIB_DIR=%s\\nDEP_SEEN_BY_ENV_SH=%s\\n" '
+                    '"$MY_LIB_DIR" "$DEP_SEEN_BY_ENV_SH"'
                 ),
             ],
             capture_output=True,
@@ -1276,9 +1276,9 @@ class TestConfigEnv:
             check=True,
         )
 
-        expected_dep = project / "deps" / "vyper-automation" / "feat/app"
+        expected_dep = project / "deps" / "my-lib" / "feat/app"
         assert result.stdout.splitlines() == [
-            f"VYPER_AUTOMATION_DIR={expected_dep}",
+            f"MY_LIB_DIR={expected_dep}",
             f"DEP_SEEN_BY_ENV_SH={expected_dep}/from-env-sh",
         ]
 
@@ -1339,7 +1339,7 @@ class TestConfigUpdate:
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare_main = make_bare_repo(tmp_path / "main.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare_main, env)
         _git(
             "worktree",
@@ -1359,9 +1359,9 @@ class TestConfigUpdate:
             main_config = cast(dict[str, object], tomllib.load(handle))
         with (project / "config" / "feat" / "app" / "config.toml").open("rb") as handle:
             workspace_config = cast(dict[str, object], tomllib.load(handle))
-        assert main_config.get("deps") == {"vyper-automation": "main"}
-        assert workspace_config.get("deps") == {"vyper-automation": "main"}
-        assert (project / "deps" / "vyper-automation" / "main").is_dir()
+        assert main_config.get("deps") == {"my-lib": "main"}
+        assert workspace_config.get("deps") == {"my-lib": "main"}
+        assert (project / "deps" / "my-lib" / "main").is_dir()
         assert not (project / "config" / "feat" / "not-checked-out" / "config.toml").exists()
 
     def test_keeps_a_workspaces_dependency_out_of_the_other_configs(
@@ -1369,7 +1369,7 @@ class TestConfigUpdate:
     ) -> None:
         """Regression: the update declared every dependency on disk in every config."""
         bare_main = make_bare_repo(tmp_path / "main.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare_main, env)
         for branch in ("dep-owner", "unrelated"):
             _git(
@@ -1390,7 +1390,7 @@ class TestConfigUpdate:
                 return tomllib.load(handle).get("deps")
 
         config = project / "config"
-        assert deps(config / "dep-owner" / "config.toml") == {"vyper-automation": "main"}
+        assert deps(config / "dep-owner" / "config.toml") == {"my-lib": "main"}
         assert deps(config / "config.toml") is None
         assert deps(config / "unrelated" / "config.toml") is None
 
@@ -1398,7 +1398,7 @@ class TestConfigUpdate:
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare_main = make_bare_repo(tmp_path / "main.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare_main, env)
         _git(
             "worktree",
@@ -1420,7 +1420,7 @@ class TestConfigUpdate:
         dep_new_commit = _git(
             "log", "-1", "--pretty=%s", cwd=project / "config", env=env
         ).stdout.strip()
-        assert dep_new_commit == "chore: add dependency vyper-automation"
+        assert dep_new_commit == "chore: add dependency my-lib"
         dep_new_files = _git(
             "show", "--pretty=", "--name-only", "HEAD", cwd=project / "config", env=env
         ).stdout.splitlines()
@@ -1442,7 +1442,7 @@ class TestConfigUpdate:
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare_main = make_bare_repo(tmp_path / "main.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         dep_clone = tmp_path / "dep-clone"
         _git("clone", str(bare_dep), str(dep_clone), cwd=str(tmp_path), env=env)
         _push_branch(dep_clone, bare_dep, "feat/app", "app.txt", env)
@@ -1462,15 +1462,15 @@ class TestConfigUpdate:
         )
         run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project / "repo"))
         run_agm(
-            ["dep", "switch", "vyper-automation", branch],
+            ["dep", "switch", "my-lib", branch],
             env=env,
             cwd=str(worktree),
         )
-        _git("checkout", "other/main", cwd=project / "deps" / "vyper-automation" / "main", env=env)
+        _git("checkout", "other/main", cwd=project / "deps" / "my-lib" / "main", env=env)
         _git(
             "checkout",
             "other/feature",
-            cwd=project / "deps" / "vyper-automation" / branch,
+            cwd=project / "deps" / "my-lib" / branch,
             env=env,
         )
 
@@ -1480,10 +1480,10 @@ class TestConfigUpdate:
             main_config = cast(dict[str, object], tomllib.load(handle))
         with (project / "config" / branch / "config.toml").open("rb") as handle:
             workspace_config = cast(dict[str, object], tomllib.load(handle))
-        assert main_config.get("deps") == {"vyper-automation": "main"}
-        assert workspace_config.get("deps") == {"vyper-automation": branch}
-        assert (project / "deps" / "vyper-automation" / "main").is_dir()
-        assert (project / "deps" / "vyper-automation" / branch).is_dir()
+        assert main_config.get("deps") == {"my-lib": "main"}
+        assert workspace_config.get("deps") == {"my-lib": branch}
+        assert (project / "deps" / "my-lib" / "main").is_dir()
+        assert (project / "deps" / "my-lib" / branch).is_dir()
 
 
 # ── no-fetch workflows ──────────────────────────────────────────────────────
@@ -2599,7 +2599,7 @@ class TestDepNew:
         assert (dep / "main" / "README.md").exists()
 
     def test_preserves_main_env_file(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_workspace_project(tmp_path, env)
         config = project / "config"
         config.mkdir(exist_ok=True)
@@ -2610,7 +2610,7 @@ class TestDepNew:
         assert (config / ".env").read_text(encoding="utf-8") == "EXISTING=1\n"
 
     def test_updates_main_toml_deps_config(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_workspace_project(tmp_path, env)
         config = project / "config"
         config.mkdir(exist_ok=True)
@@ -2621,7 +2621,7 @@ class TestDepNew:
         with (config / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
         assert parsed.get("run") == {"memory": "1G"}
-        assert parsed.get("deps") == {"vyper-automation": "main"}
+        assert parsed.get("deps") == {"my-lib": "main"}
 
     def test_clones_with_specific_branch(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "lib.git", env)
@@ -2755,7 +2755,7 @@ class TestDepSwitch:
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare_main = make_bare_repo(tmp_path / "main.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         dep_clone = tmp_path / "dep-clone"
         _git("clone", str(bare_dep), str(dep_clone), cwd=str(tmp_path), env=env)
         _push_branch(dep_clone, bare_dep, "feat/app", "app.txt", env)
@@ -2774,26 +2774,26 @@ class TestDepSwitch:
         workspace_config = project / "config" / branch
         workspace_config.mkdir(parents=True)
         (workspace_config / "config.toml").write_text(
-            '[deps]\nvyper-automation = "main"\nother = "stable"\n',
+            '[deps]\nmy-lib = "main"\nother = "stable"\n',
             encoding="utf-8",
         )
 
         run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project))
         run_agm(
-            ["dep", "switch", "vyper-automation", branch],
+            ["dep", "switch", "my-lib", branch],
             env=env,
             cwd=str(worktree),
         )
 
         with (workspace_config / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
-        assert parsed.get("deps") == {"vyper-automation": branch, "other": "stable"}
+        assert parsed.get("deps") == {"my-lib": branch, "other": "stable"}
 
     def test_switch_accepts_existing_dependency_worktree_directory_name(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare_main = make_bare_repo(tmp_path / "main.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         dep_clone = tmp_path / "dep-clone"
         _git("clone", str(bare_dep), str(dep_clone), cwd=str(tmp_path), env=env)
         _push_branch(dep_clone, bare_dep, "feat/app", "app.txt", env)
@@ -2811,25 +2811,25 @@ class TestDepSwitch:
             env=env,
         )
         run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project / "repo"))
-        run_agm(["dep", "switch", "vyper-automation", branch], env=env, cwd=str(worktree))
+        run_agm(["dep", "switch", "my-lib", branch], env=env, cwd=str(worktree))
         _git(
             "checkout",
             "other/feature",
-            cwd=project / "deps" / "vyper-automation" / branch,
+            cwd=project / "deps" / "my-lib" / branch,
             env=env,
         )
 
-        run_agm(["dep", "switch", "vyper-automation", branch], env=env, cwd=str(worktree))
+        run_agm(["dep", "switch", "my-lib", branch], env=env, cwd=str(worktree))
 
         with (project / "config" / branch / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
-        assert parsed.get("deps") == {"vyper-automation": branch}
+        assert parsed.get("deps") == {"my-lib": branch}
 
     def test_switch_accepts_existing_dependency_worktree_branch_name(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare_main = make_bare_repo(tmp_path / "main.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         dep_clone = tmp_path / "dep-clone"
         _git("clone", str(bare_dep), str(dep_clone), cwd=str(tmp_path), env=env)
         _push_branch(dep_clone, bare_dep, "feat/app", "app.txt", env)
@@ -2847,23 +2847,23 @@ class TestDepSwitch:
             env=env,
         )
         run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project / "repo"))
-        run_agm(["dep", "switch", "vyper-automation", branch], env=env, cwd=str(worktree))
+        run_agm(["dep", "switch", "my-lib", branch], env=env, cwd=str(worktree))
         _git(
             "checkout",
             "other/feature",
-            cwd=project / "deps" / "vyper-automation" / branch,
+            cwd=project / "deps" / "my-lib" / branch,
             env=env,
         )
 
         run_agm(
-            ["dep", "switch", "vyper-automation", "other/feature"],
+            ["dep", "switch", "my-lib", "other/feature"],
             env=env,
             cwd=str(worktree),
         )
 
         with (project / "config" / branch / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
-        assert parsed.get("deps") == {"vyper-automation": branch}
+        assert parsed.get("deps") == {"my-lib": branch}
 
     def test_switch_create_new_branch(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "mylib.git", env)
@@ -3734,8 +3734,8 @@ class TestInit:
     ) -> None:
         """A first init declares the dependencies already checked out for main."""
         project = tmp_path / "proj"
-        dep_bare = make_bare_repo(tmp_path / "vyper-automation.git", env)
-        dep = project / "deps" / "vyper-automation" / "main"
+        dep_bare = make_bare_repo(tmp_path / "my-lib.git", env)
+        dep = project / "deps" / "my-lib" / "main"
         dep.parent.mkdir(parents=True)
         _git("clone", str(dep_bare), str(dep), cwd=str(tmp_path), env=env)
 
@@ -3743,7 +3743,7 @@ class TestInit:
 
         with (project / "config" / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
-        assert parsed.get("deps") == {"vyper-automation": "main"}
+        assert parsed.get("deps") == {"my-lib": "main"}
 
     def test_reinit_keeps_a_branch_workspaces_dependency_out_of_the_other_configs(
         self, tmp_path: Path, env: dict[str, str]
@@ -5209,7 +5209,7 @@ class TestOpen:
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
         _install_fake_tmux(tmp_path / "bin", tmux_log, env)
@@ -5220,14 +5220,14 @@ class TestOpen:
         workspace_config = project / "config" / "feat/test" / "config.toml"
         with workspace_config.open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
-        assert parsed.get("deps") == {"vyper-automation": "main"}
-        assert (project / "deps" / "vyper-automation" / "main").is_dir()
+        assert parsed.get("deps") == {"my-lib": "main"}
+        assert (project / "deps" / "my-lib" / "main").is_dir()
 
     def test_open_unrelated_branch_does_not_inherit_branch_only_dependency(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
         _install_fake_tmux(tmp_path / "bin", tmux_log, env)
@@ -5259,7 +5259,7 @@ class TestOpen:
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
         _install_fake_tmux(tmp_path / "bin", tmux_log, env)
@@ -5268,12 +5268,12 @@ class TestOpen:
         run_agm(["open", "feat/test"], env=env, cwd=str(project))
 
         log = tmux_log.read_text()
-        expected_dep_path = project / "deps" / "vyper-automation" / "main"
+        expected_dep_path = project / "deps" / "my-lib" / "main"
         assert expected_dep_path.is_dir()
-        assert f"-e VYPER_AUTOMATION_DIR={expected_dep_path}" not in log
+        assert f"-e MY_LIB_DIR={expected_dep_path}" not in log
         result = subprocess.run(
             [str(_workspace_shell_path(env, "proj/feat/test"))],
-            input='printf "%s\\n" "$VYPER_AUTOMATION_DIR"\nexit\n',
+            input='printf "%s\\n" "$MY_LIB_DIR"\nexit\n',
             cwd=project / "worktrees" / "feat/test",
             env=_agm_env(env),
             capture_output=True,
@@ -5287,7 +5287,7 @@ class TestOpen:
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
-        bare_dep = make_bare_repo(tmp_path / "vyper-automation.git", env)
+        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
         _install_fake_tmux(tmp_path / "bin", tmux_log, env)
@@ -5295,18 +5295,18 @@ class TestOpen:
         workspace_config = project / "config" / "feat/test"
         workspace_config.mkdir(parents=True)
         (workspace_config / "config.toml").write_text(
-            '[deps]\nvyper-automation = "main"\n',
+            '[deps]\nmy-lib = "main"\n',
             encoding="utf-8",
         )
 
         run_agm(["open", "feat/test"], env=env, cwd=str(project))
 
         log = tmux_log.read_text()
-        expected_dep_path = project / "deps" / "vyper-automation" / "main"
-        assert f"-e VYPER_AUTOMATION_DIR={expected_dep_path}" not in log
+        expected_dep_path = project / "deps" / "my-lib" / "main"
+        assert f"-e MY_LIB_DIR={expected_dep_path}" not in log
         result = subprocess.run(
             [str(_workspace_shell_path(env, "proj/feat/test"))],
-            input='printf "%s\\n" "$VYPER_AUTOMATION_DIR"\nexit\n',
+            input='printf "%s\\n" "$MY_LIB_DIR"\nexit\n',
             cwd=project / "worktrees" / "feat/test",
             env=_agm_env(env),
             capture_output=True,

@@ -34,12 +34,12 @@ table of its `config.toml`: `config/config.toml` for the main workspace,
 
 ```toml
 [deps]
-vyper-automation = "feat/app"
+my-lib = "feat/app"
 ```
 
 Environment loading turns each entry into a `_DIR` path variable before `.env` and `env.sh`
 load: the entry above provides
-`VYPER_AUTOMATION_DIR=/path/to/proj/deps/vyper-automation/feat/app`. The variable name is
+`MY_LIB_DIR=/path/to/proj/deps/my-lib/feat/app`. The variable name is
 the dependency name in upper case, with each run of other characters replaced by `_`.
 
 A branch workspace also inherits the main workspace's entries: its dependencies are its own

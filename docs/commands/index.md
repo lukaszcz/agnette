@@ -73,7 +73,7 @@ shell:
 | --- | --- |
 | `PROJ_DIR` | The project directory: the project root in the split layout, its `.agm/` in the embedded one |
 | `REPO_DIR` | The directory of the current workspace: the main repository or the branch worktree |
-| `<DEP>_DIR` | The checkout the workspace selects for dependency `DEP`: the name in upper case with other characters replaced by `_`, so `vyper-automation` gives `VYPER_AUTOMATION_DIR` |
+| `<DEP>_DIR` | The checkout the workspace selects for dependency `DEP`: the name in upper case with other characters replaced by `_`, so `my-lib` gives `MY_LIB_DIR` |
 
 The workspace environment is built in this order, later steps overriding earlier ones:
 
