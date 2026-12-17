@@ -1,26 +1,34 @@
-"""Cold-start import budget: what a trivial ``agm`` run must not import.
+"""Warm-start import budget: what a trivial ``agm`` run must not import.
 
 Every ``agm`` invocation imports afresh in its own process, so a module a run
 never uses is pure startup cost. Each of these is loaded only by the work that
-needs it.
+needs it; a repeated run, served from the disk caches, needs none of them.
 """
 
 from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-# Third-party modules a run imports only for the work that needs them: schema
-# validation, format-preserving TOML edits, and Python requirement checks.
-_DEFERRED = ("jsonschema", "tomlkit", "packaging")
+from agnette.packages.store import global_store
 
+# Third-party modules a run imports only for the work that needs them: schema
+# validation, format-preserving TOML edits, Python requirement checks, parsing,
+# lenient output decoding, and package file selection.
+_DEFERRED = ("jsonschema", "tomlkit", "packaging", "lark", "json_repair", "pathspec")
+
+# The settle window guards against edits within timestamp granularity; a store
+# installed a moment ago would otherwise keep the stdlib check off its fast path.
 _RUN = """\
 import sys
+import agnette.core.fs
+agnette.core.fs._SETTLE_WINDOW_NS = 0
 sys.argv = ["agm", *sys.argv[1:]]
-from agnette.agm.cli import main
+from agnette.agm.main import main
 try:
     main()
 except SystemExit as exit:
@@ -31,17 +39,31 @@ assert not loaded, loaded
 """
 
 
-@pytest.mark.parametrize("command", [["exec", "-c", 'print "Hello"'], ["--version"]])
-def test_a_trivial_run_imports_no_deferred_module(
-    tmp_path: Path, env: dict[str, str], command: list[str]
+@pytest.mark.parametrize(
+    ("command", "installed_std"),
+    [
+        (["exec", "-c", 'print "Hello"'], False),
+        (["exec", "-c", 'print "Hello"'], True),
+        (["--version"], False),
+    ],
+)
+def test_a_repeated_trivial_run_imports_no_deferred_module(
+    tmp_path: Path,
+    env: dict[str, str],
+    install_store_stdlib: Callable[..., Path],
+    command: list[str],
+    installed_std: bool,
 ) -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", _RUN.format(deferred=_DEFERRED), *command],
-        cwd=tmp_path,
-        env={**env, "XDG_CACHE_HOME": str(tmp_path / "cache")},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    if installed_std:
+        install_store_stdlib(global_store(home=Path(env["HOME"]), env=env))
+        # The suite pins the shipped tree; a user's run selects the installed copy.
+        del run_env["AGM_STDLIB"]
+    argv = [sys.executable, "-c", _RUN.format(deferred=()), *command]
+    warm = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
+    assert warm.returncode == 0, warm.stderr
+
+    argv = [sys.executable, "-c", _RUN.format(deferred=_DEFERRED), *command]
+    result = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr

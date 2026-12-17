@@ -2,7 +2,7 @@
 
 ``json`` is lenient by default: it extracts exactly one JSON value from chatty
 output (fences/prose) using ``json-repair``, then validates strictly via
-``jsonschema``.
+``jsonschema``. Both load only when output is decoded.
 """
 
 from __future__ import annotations
@@ -12,8 +12,6 @@ import re
 from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, cast
-
-import json_repair
 
 from agnette.agl.ir.contracts import (
     ArrayDecode,
@@ -204,6 +202,8 @@ def _member_name(token: str) -> str:
         except json.JSONDecodeError:
             return token[1:-1]
     if token[0] == "'":
+        import json_repair
+
         repaired = json_repair.repair_json(f"{{{token}: null}}", return_objects=True)
         return next(iter(cast(dict[str, object], repaired)))
     return token
@@ -317,6 +317,8 @@ def _extract_json_text(raw: str) -> str | None | object:
     high-precision numbers; the direct-parse path (step 0 / step 1 inner)
     avoids this.
     """
+    import json_repair
+
     stripped = raw.strip()
 
     # Step 0: already valid JSON → return as-is, full precision preserved.

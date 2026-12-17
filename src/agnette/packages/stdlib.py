@@ -218,12 +218,6 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
     stamp is settled (:func:`agnette.core.fs.is_settled`), so an edit made within
     timestamp granularity of a stamp can never be vouched for.
     """
-    from agnette.packages.discipline import DisciplineError
-    from agnette.packages.distribution import MANIFEST_NAME, normalized_manifest
-    from agnette.packages.manifest import distribution_manifest
-    from agnette.packages.model import PackageInfo
-    from agnette.packages.source_commands import package_with_source_commands
-
     observed_ns = time.time_ns()
     tree = _shipped_tree_signature(shipped)
     signature_path: Path | None = None
@@ -244,6 +238,13 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
         recorded = fs.read_text(store.source_manifest_digest_path(STD_PACKAGE_NAME, version))
     except (OSError, RecordError, ValueError):
         return False
+    # The full check's machinery loads the AgL front end: only it pays for that.
+    from agnette.packages.discipline import DisciplineError
+    from agnette.packages.distribution import MANIFEST_NAME, normalized_manifest
+    from agnette.packages.manifest import distribution_manifest
+    from agnette.packages.model import PackageInfo
+    from agnette.packages.source_commands import package_with_source_commands
+
     expected = _shipped_file_digests(shipped, tree, observed_ns)
     installed = {entry.path: entry.digest for entry in entries if entry.path != MANIFEST_NAME}
     installed[MANIFEST_NAME] = recorded
