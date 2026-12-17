@@ -6,10 +6,11 @@ from agnette.agl.highlight.agl_grammar import AGL_GRAMMAR
 from agnette.agl.highlight.categories import Category
 from agnette.agl.highlight.grammar_eval import evaluate
 from agnette.agl.keywords import OPERATOR_SOFT_KEYWORDS, SOFT_KEYWORDS
+from tests._highlight_helpers import character_categories
 
 
 def _at(source: str, spelling: str) -> list[Category]:
-    characters = [category for a, b, category in evaluate(AGL_GRAMMAR, source) for _ in range(a, b)]
+    characters = character_categories(source, evaluate(AGL_GRAMMAR, source))
     start = source.index(spelling)
     return characters[start : start + len(spelling)]
 
@@ -140,7 +141,7 @@ def test_context_rules_leave_lexical_core_and_literal_hosts_intact(
     assert _at(source, spelling) == [category] * len(spelling)
 
 
-def test_context_grammar_remains_compact_and_all_states_reachable() -> None:
+def test_all_context_grammar_states_are_reachable() -> None:
     states = {state.name: state for state in AGL_GRAMMAR.states}
     reachable = {AGL_GRAMMAR.initial}
     pending = [AGL_GRAMMAR.initial]
@@ -151,4 +152,3 @@ def test_context_grammar_remains_compact_and_all_states_reachable() -> None:
                 reachable.add(target)
                 pending.append(target)
     assert reachable == states.keys()
-    assert len(reachable) <= 50

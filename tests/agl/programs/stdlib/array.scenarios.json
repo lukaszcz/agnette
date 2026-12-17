@@ -159,6 +159,11 @@
       }
     },
     {
+      "name": "a_rejected_remove_at_leaves_the_receiver_unchanged",
+      "params": {"mode": 21},
+      "expect": {"stdout": "[10, 20]\n", "calls": {}}
+    },
+    {
       "name": "sort_and_sort_in_place_are_stable_for_equal_keys",
       "params": {"mode": 13},
       "expect": {

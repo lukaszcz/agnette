@@ -16,7 +16,6 @@ import dataclasses
 import inspect
 import os
 from collections.abc import Callable
-from unittest.mock import patch
 
 import pytest
 
@@ -30,109 +29,26 @@ from agnette.agl.semantics.types import (
     IntType,
     RecordType,
     TextType,
-    Type,
     TypeTemplate,
 )
 from agnette.agl.syntax.types import IntT, NameT
 from agnette.agl.typecheck import env as env_module
-from agnette.agl.typecheck.checker import _check_prepared_module
 from agnette.agl.typecheck.env import (
     AliasFact,
     BindingTypeFact,
     EnvironmentFact,
     EnvironmentFacts,
     FunctionSignature,
-    FunctionSignatureByNodeIdFact,
     GenericTypeDef,
     TypeEnvironment,
     TypeFact,
 )
 from tests._agl_helpers import dummy_span
-from tests.agl.module_graph import check_resolved, resolve_and_check_entry, resolve_inline_entry
+from tests.agl.module_graph import check_resolved, resolve_inline_entry
 
 # ---------------------------------------------------------------------------
 # Fact scenarios: one per journaled mutator, record + query
 # ---------------------------------------------------------------------------
-
-
-def test_persistent_environment_checks_each_type_identity_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    first = IntType()
-    second = IntType()
-    env = TypeEnvironment()
-    env.register_type("First", first)
-    env.register_type("Second", second)
-    env.set_binding_type(1, first)
-    env.register_function_signature("helper", FunctionSignature(params=(), result=second))
-    scans: list[Type] = []
-    original = env_module.contains_inference_var
-
-    def scan(typ: Type) -> bool:
-        scans.append(typ)
-        return original(typ)
-
-    monkeypatch.setattr(env_module, "contains_inference_var", scan)
-    env.assert_closed()
-    assert sum(typ is first for typ in scans) == 1
-    assert sum(typ is second for typ in scans) == 1
-
-
-def test_checked_module_seals_local_types_without_repeated_scans(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    resolved = resolve_inline_entry("()", default_stdlib=False)
-    env = TypeEnvironment()
-    typ = RecordType("Marker", decl_id=900018, type_args=(IntType(),))
-    env.set_binding_type(900019, typ)
-    scans = 0
-    original = env_module.contains_inference_var
-
-    def scan(candidate: Type) -> bool:
-        nonlocal scans
-        if candidate is typ:
-            scans += 1
-        return original(candidate)
-
-    monkeypatch.setattr(env_module, "contains_inference_var", scan)
-    checked = _check_prepared_module(
-        resolved,
-        env=env,
-        prepare_headers=False,
-        infer_candidates=False,
-    )
-    assert checked.type_env.binding_type_of(900019) is typ
-    assert scans == 1
-
-
-def test_program_validates_shared_declarations_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    validations = 0
-    original = TypeEnvironment.assert_shared_tables_closed
-
-    def validate(env: TypeEnvironment) -> None:
-        nonlocal validations
-        validations += 1
-        original(env)
-
-    monkeypatch.setattr(TypeEnvironment, "assert_shared_tables_closed", validate)
-    checked = resolve_and_check_entry("type Number = int", default_stdlib=False)
-    assert checked.type_env.declared_type_template(ENTRY_ID, "Number") == TypeTemplate(IntType())
-    assert validations == 1
-
-
-def test_program_validates_sealed_local_state_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    validations = 0
-    original = TypeEnvironment.assert_closed
-
-    def validate(env: TypeEnvironment) -> None:
-        nonlocal validations
-        validations += 1
-        original(env)
-
-    monkeypatch.setattr(TypeEnvironment, "assert_closed", validate)
-    checked = resolve_and_check_entry("type Number = int", default_stdlib=False)
-    assert checked.type_env.declared_type_template(ENTRY_ID, "Number") == TypeTemplate(IntType())
-    assert validations == 1
 
 
 _HELPER_SIG = FunctionSignature(params=(), result=IntType())
@@ -386,22 +302,20 @@ class TestFactScenarios:
         assert scenario.query(target) != scenario.query(fresh)
 
     @pytest.mark.parametrize("scenario", _SCENARIOS, ids=_SCENARIO_IDS)
-    def test_inactive_journals_and_replay_do_not_allocate_discarded_facts(
+    def test_replay_journals_the_original_facts_and_inactive_recording_journals_none(
         self, scenario: _Scenario
     ) -> None:
         source = _prepared(scenario)
         source.begin_facts()
         scenario.record(source)
         facts = source.own_facts()
-        fact_type = type(facts.entries[0])
         target = _prepared(scenario)
-        with patch.object(env_module, fact_type.__name__, wraps=fact_type) as constructor:
-            scenario.record(target)
-            target.begin_facts()
-            target.replay(facts)
-            assert not constructor.called
+        scenario.record(target)
+        target.begin_facts()
+        target.replay(facts)
         assert scenario.query(target) == scenario.query(source)
         assert target.own_facts() == facts
+        assert target.own_facts().entries[0] is facts.entries[0]
 
     @pytest.mark.parametrize("scenario", _SCENARIOS, ids=_SCENARIO_IDS)
     def test_replay_is_idempotent(self, scenario: _Scenario) -> None:
@@ -439,60 +353,6 @@ def _fact_classes() -> list[type[EnvironmentFact]]:
 
 
 class TestFactForwarding:
-    @pytest.mark.parametrize(
-        "fact",
-        [
-            BindingTypeFact(node_id=401, typ=IntType()),
-            FunctionSignatureByNodeIdFact(node_id=402, sig=_HELPER_SIG),
-        ],
-    )
-    def test_node_indexed_replay_needs_no_reflective_argument_pack(
-        self, fact: EnvironmentFact
-    ) -> None:
-        target = TypeEnvironment()
-        target.begin_facts()
-        facts = EnvironmentFacts((fact,))
-        with patch.object(env_module, "_member_values", wraps=env_module._member_values) as reads:
-            target.replay(facts)
-            assert not reads.called
-        assert target.own_facts() == facts
-        if isinstance(fact, BindingTypeFact):
-            assert target.get_binding_type(fact.node_id) is fact.typ
-        else:
-            assert isinstance(fact, FunctionSignatureByNodeIdFact)
-            assert target.get_function_signature_by_node_id(fact.node_id) is fact.sig
-
-    def test_generic_replay_reads_current_fields_without_reflective_packing(self) -> None:
-        first = TypeFact(name="First", typ=IntType())
-        second = TypeFact(name="Second", typ=TextType())
-        target = TypeEnvironment()
-        with (
-            patch.object(env_module, "getattr", side_effect=AssertionError, create=True),
-            patch.object(env_module, "zip", side_effect=AssertionError, create=True),
-        ):
-            first.apply(target)
-            second.apply(target)
-        assert target.get_type("First") is first.typ
-        assert target.get_type("Second") is second.typ
-
-    def test_generic_replay_dispatches_current_keyword_only_mutators(self) -> None:
-        class KeywordEnvironment(TypeEnvironment):
-            def register_type(self, *, name: str, typ: Type) -> None:
-                super().register_type(name, typ)
-
-        first = TypeFact(name="Value", typ=IntType())
-        second = TypeFact(name="Value", typ=TextType())
-        left = KeywordEnvironment()
-        right = KeywordEnvironment()
-        first.apply(left)
-        second.apply(right)
-        assert left.get_type("Value") is first.typ
-        assert right.get_type("Value") is second.typ
-        with patch.object(left, "register_type", wraps=left.register_type) as register:
-            second.apply(left)
-            register.assert_called_once_with(name="Value", typ=second.typ)
-        assert left.get_type("Value") is second.typ
-
     def test_each_fact_supplies_its_mutator_by_parameter_name(self) -> None:
         """A fact replays as a keyword call, so its fields are that method's parameters.
 

@@ -5,12 +5,10 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
 from agnette.agl import artifact_cache, artifact_serialization, artifact_storage
-from agnette.agl.lower.lowerer import _Lowerer
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
 from agnette.agl.matchcompile.diagnostics import NonExhaustiveIssue, render_witness
@@ -30,7 +28,7 @@ from agnette.agl.typecheck.env import (
     TypeEnvironment,
 )
 from agnette.agl.typecheck.program import _prepare_program, _PreparedProgram, check_program
-from tests._agl_helpers import agl_roots, prepare_inline_code, run_inline_code
+from tests._agl_helpers import agl_roots, all_node_ids, prepare_inline_code, run_inline_code
 from tests.agl.ir_harness import (
     make_file_graph_from_files,
     make_inline_graph_from_files,
@@ -150,13 +148,11 @@ def test_opaque_record_stays_opaque_across_the_warm_and_disk_checked_caches(
 
 
 @pytest.mark.parametrize("restart", [False, True], ids=["memory", "disk"])
-@pytest.mark.parametrize("override_first", [False, True])
 def test_imported_exec_inference_follows_the_current_builtin_override(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     restart: bool,
-    override_first: bool,
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     (tmp_path / "lib.agl").write_text('def greet() = exec("printf hello")\n')
@@ -174,7 +170,8 @@ def test_imported_exec_inference_follows_the_current_builtin_override(
         "end Custom\n"
     )
     artifact_cache.clear_retained_artifacts()
-    for use_override in (override_first, not override_first):
+    # Both transitions: an override after a plain entry, and a plain entry after an override.
+    for use_override in (False, True, False):
         if restart:
             artifact_cache.clear_retained_artifacts()
         source = entry_import + (override if use_override else "") + body
@@ -183,7 +180,7 @@ def test_imported_exec_inference_follows_the_current_builtin_override(
         assert capsys.readouterr().out == "hello\n"
 
 
-def test_rehydrated_checked_modules_reuse_match_sites_with_correct_execution(
+def test_rehydrated_checked_modules_execute_their_matches_correctly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -207,42 +204,24 @@ def test_rehydrated_checked_modules_reuse_match_sites_with_correct_execution(
     ).ok
     assert capsys.readouterr().out == "10\n20\n"
 
-    artifact_cache._CHECKED.clear()  # Rehydrate checked bodies while retaining match sites.
-    prepared = prepare_inline_code(source, roots=roots)
-    restored = runtime.discover_programs(prepared)
-    assert restored.compiled is not None
-    lib_id = ModuleId.from_path("lib")
-    assert lib_id in restored.compiled.reused_modules
-    assert (
-        restored.compiled.checked.modules[lib_id] is not original.compiled.checked.modules[lib_id]
-    )
-    original_sites = original.compiled.sites_by_module[lib_id]
-    reused_sites = restored.compiled.sites_by_module[lib_id]
-    assert reused_sites
-    assert all(site is original_sites[node_id] for node_id, site in reused_sites.items())
-
-    # Keep checked/match disk reads intact, but force fresh lowering on the second run.
+    # Evict only the checked and lowered stores, as their bounds can: checked bodies are
+    # rehydrated from disk while match sites stay retained, and lowering runs afresh.
+    artifact_cache._CHECKED.clear()
+    artifact_cache._LOWERED.clear()
     load_artifact = artifact_serialization.load
 
     def without_persisted_ir(key: bytes, kind: str, anchors: tuple[object, ...] = ()) -> object:
         return None if kind == "ir" else load_artifact(key, kind, anchors)
 
-    artifact_cache._LOWERED.clear()
     monkeypatch.setattr(artifact_serialization, "load", without_persisted_ir)
-    with patch.object(
-        _Lowerer,
-        "_lower_compiled_decision",
-        autospec=True,
-        side_effect=_Lowerer._lower_compiled_decision,
-    ) as lowering:
-        assert runtime.run_prepared(
-            prepared, compiled=restored.compiled, select_default_program=True
-        ).ok
+    prepared = prepare_inline_code(source, roots=roots)
+    restored = runtime.discover_programs(prepared)
+    assert restored.compiled is not None
+    assert ModuleId.from_path("lib") in restored.compiled.reused_modules
+    assert runtime.run_prepared(
+        prepared, compiled=restored.compiled, select_default_program=True
+    ).ok
     assert capsys.readouterr().out == "10\n20\n"
-    assert all(
-        any(call.args[1] is site for call in lowering.call_args_list)
-        for site in reused_sites.values()
-    )
 
 
 def _library_witnesses(root: Path, library: str) -> list[str]:
@@ -847,42 +826,38 @@ _ENTRY_SRC = (
 )
 
 
-def _method_registry_content(registry: object) -> list[tuple[str, ...]]:
-    """Flatten a ``TypeTable`` method registry into an order-free comparable form."""
-    assert isinstance(registry, dict)
-    return sorted(
-        (repr(owner), name, repr(declaration_key), repr(method))
-        for owner, names in registry.items()
-        for name, candidates in names.items()
-        for declaration_key, method in candidates.items()
+def _environment_view(env: TypeEnvironment, node_ids: frozenset[int]) -> dict[str, object]:
+    """Everything a module's checking reads from *env*, through its public queries."""
+    return {
+        "facts": env.own_facts(),
+        "functions": env.all_function_signatures(),
+        "types": env.all_declared_type_names(),
+        "generics": env.all_generic_types(),
+        "table": sorted(repr(entry) for entry in env.type_table.entries()),
+        "signatures": {n: env.get_function_signature_by_node_id(n) for n in node_ids},
+        "bindings": {n: env.get_binding_type(n) for n in node_ids},
+    }
+
+
+def _program_node_ids(resolved: ResolvedProgram) -> frozenset[int]:
+    return frozenset(
+        node_id
+        for module in resolved.modules.values()
+        for node_id in all_node_ids(module.resolved.program)
     )
 
 
-def _normalize_env_value(value: object) -> object:
-    """Make a ``TypeEnvironment`` attribute value comparable across two preparations.
-
-    A ``TypeTable`` has no ``__eq__`` (identity equality), yet the two
-    preparations under comparison legitimately build distinct instances with
-    the same content, so it is compared by content instead: its declaration
-    entries, the name index that decides which of them a name path resolves
-    to, and its method registries -- declaration data of their own, reachable
-    through no whole-table accessor. Bound methods/functions stored as
-    attribute values are never meaningfully comparable across instances, so
-    they are treated as always equal.
-    """
-    from agnette.agl.semantics.type_table import TypeTable
-
-    if isinstance(value, TypeTable):
-        return (
-            "TypeTable",
-            sorted(repr(entry) for entry in value.entries()),
-            sorted(repr(item) for item in vars(value)["_name_index"].items()),
-            _method_registry_content(vars(value)["_methods"]),
-            _method_registry_content(vars(value)["_builtin_methods"]),
-        )
-    if callable(value) and not isinstance(value, type):
-        return "<callable>"
-    return value
+def _diverging_environments(
+    expected: _PreparedProgram, actual: _PreparedProgram, resolved: ResolvedProgram
+) -> list[str]:
+    """Queries on which *actual*'s prepared modules diverge from the same modules in *expected*."""
+    node_ids = _program_node_ids(resolved)
+    return [
+        f"{mid.path_str()}.{name}"
+        for mid, actual_env in actual.module_envs.items()
+        for name, value in _environment_view(actual_env, node_ids).items()
+        if _environment_view(expected.module_envs[mid], node_ids)[name] != value
+    ]
 
 
 def test_prepared_environments_match_cache_free_across_every_module(tmp_path: Path) -> None:
@@ -901,16 +876,8 @@ def test_prepared_environments_match_cache_free_across_every_module(tmp_path: Pa
     ``factorial`` into ``lib_unrelated``'s environment, even though
     ``lib_unrelated`` neither imports nor is imported by it.
 
-    Table contents are compared by reading ``TypeEnvironment`` instance
-    attributes directly (via ``vars()``), because several of the tables this
-    bug touches (``_binding_types``, ``_function_signatures_by_node_id``) have
-    no public enumeration accessor -- only single-key lookups
-    (``get_binding_type``, ``get_function_signature_by_node_id``) -- and
-    ``all_function_signatures()`` exposes only the root-scope name-keyed
-    table, not the other two.
-    ``_import_env``/``_scope_nodes`` are excluded: both preparations share the
-    identical input objects for them by construction, so they carry no
-    information about this bug. Every module is compared, the entry included.
+    Every module is compared, the entry included, through the environments'
+    public queries (every node id's signature and binding type included).
     """
     graph = make_inline_graph_from_files(
         tmp_path,
@@ -930,17 +897,8 @@ def test_prepared_environments_match_cache_free_across_every_module(tmp_path: Pa
     fresh = _prepare_program(resolved)
     cached = _prepare_program(resolved, cached_checked_modules={callee_id: image})
 
-    ignored_attrs = {"_import_env", "_scope_nodes"}
-    diffs: list[str] = []
-    for mid, fresh_env in fresh.module_envs.items():
-        cached_env = cached.module_envs[mid]
-        for name, fresh_value in vars(fresh_env).items():
-            if name in ignored_attrs:
-                continue
-            cached_value = vars(cached_env).get(name, "<missing>")
-            if _normalize_env_value(fresh_value) != _normalize_env_value(cached_value):
-                diffs.append(f"{mid.path_str()}.{name}")
-    assert not diffs, f"cached vs cache-free preparation diverged: {diffs}"
+    assert set(cached.module_envs) == set(fresh.module_envs)
+    assert _diverging_environments(fresh, cached, resolved) == []
 
 
 def test_check_program_lowers_identically_after_rehydrating_disk_checked_images(
@@ -1102,141 +1060,6 @@ def test_a_corrupted_node_types_entry_fails_a_rehydrated_module_via_output_close
         check_program(_resolved())
 
 
-def test_an_in_memory_reused_module_skips_closure_validation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A module reused verbatim from memory is trusted, not re-validated.
-
-    It is the very object an earlier ``check_program`` call already sealed and
-    validated; re-walking it on every subsequent compilation that imports it
-    would be pure waste. Freshly published module annotations are validated;
-    rehydrated modules also validate their restored environment.
-    """
-    calls: list[ModuleId] = []
-    from agnette.agl.typecheck import program as program_module
-
-    original = program_module._assert_checked_module_annotations_closed
-
-    def validate_annotations(module: CheckedModule) -> None:
-        calls.append(module.module_id)
-        original(module)
-
-    monkeypatch.setattr(
-        program_module, "_assert_checked_module_annotations_closed", validate_annotations
-    )
-
-    graph = make_inline_graph_from_files(
-        tmp_path,
-        {"entry": "import lib::*\nvalue()", "lib": "def value() -> int = 1\n"},
-        default_stdlib=False,
-    )
-    resolved = resolve_program(graph)
-    checked = check_program(resolved)
-    lib_id = next(mid for mid in resolved.modules if mid.path_str() == "lib")
-    assert lib_id in calls
-    calls.clear()
-
-    # Same `resolved` object, same in-memory `CheckedModule`: the identity gate
-    # in `check_program`'s reuse filter accepts it without rechecking its body.
-    second = check_program(resolved)
-
-    assert lib_id not in calls
-    # Trusted, not just present: reuse must be the identical object, not a
-    # coincidentally-equal recheck that skipped validation for some other reason.
-    assert second.modules[lib_id] is checked.modules[lib_id]
-
-
-def _validated_libraries(
-    root: Path,
-    entries: list[str],
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    failing: int = -1,
-    rebuilt: str = "",
-) -> list[set[str]]:
-    """Lower each entry against the libraries under *root*; report each lowering's trusted IR.
-
-    The *failing*-th lowering's validation rejects the program; the last lowering finds
-    module *rebuilt*'s IR as an equal artifact rebuilt since.
-    """
-    from agnette.agl.ir.program import ExecutableProgram
-    from agnette.agl.ir.validate import InvalidIrError
-    from agnette.agl.lower import module as module_cache
-    from agnette.agl.lower import program as lower_module
-
-    trusted: list[set[str]] = []
-    original_validate = lower_module.validate_ir
-    original_load = module_cache.load
-
-    def validate(
-        program: ExecutableProgram, *, deep: bool, validated_modules: frozenset[ModuleId]
-    ) -> None:
-        trusted.append({module.path_str() for module in validated_modules})
-        if len(trusted) - 1 == failing:
-            raise InvalidIrError("rejected")
-        original_validate(program, deep=deep, validated_modules=validated_modules)
-
-    def load(key: bytes) -> module_cache.LoweredModule | None:
-        loaded = original_load(key)
-        if loaded is not None and loaded.module.module_id.path_str() == rebuilt:
-            return replace(loaded)
-        return loaded
-
-    monkeypatch.setattr(lower_module, "validate_ir", validate)
-    for index, entry in enumerate(entries):
-        if index == len(entries) - 1:
-            monkeypatch.setattr(module_cache, "load", load)
-        graph = make_inline_graph_from_files(
-            root, {"entry": entry}, default_stdlib=False, module_root=root
-        )
-        compiled = compile_program_matches(check_program(resolve_program(graph))).compiled
-        assert compiled is not None
-        try:
-            lower_program(compiled)
-        except InvalidIrError:
-            pass
-    return trusted
-
-
-@pytest.fixture
-def libraries(tmp_path: Path) -> Path:
-    write_module_file(tmp_path, "base", "def base() -> int = 1\n")
-    write_module_file(tmp_path, "lib", "import base::*\ndef value() -> int = base()\n")
-    write_module_file(tmp_path, "other", "def other() -> int = 2\n")
-    return tmp_path
-
-
-def test_library_ir_validated_with_the_same_dependencies_is_not_walked_again(
-    libraries: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    both = "import lib::*\nimport other::*\nvalue() + other()"
-    entries = ["import lib::*\nvalue()", both, both]
-
-    trusted = _validated_libraries(libraries, entries, monkeypatch)
-
-    assert trusted == [set(), {"base", "lib"}, {"base", "lib", "other"}]
-
-
-def test_library_ir_is_walked_again_after_a_dependency_is_rebuilt(
-    libraries: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    entries = ["import lib::*\nvalue()"] * 2
-
-    trusted = _validated_libraries(libraries, entries, monkeypatch, rebuilt="base")
-
-    assert trusted == [set(), set()]
-
-
-def test_library_ir_a_rejected_program_carried_is_walked_again(
-    libraries: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    entries = ["import lib::*\nvalue()"] * 3
-
-    trusted = _validated_libraries(libraries, entries, monkeypatch, failing=0)
-
-    assert trusted == [set(), set(), {"base", "lib"}]
-
-
 _SHARED_LIBRARY_SRC = (
     "record Box\n"
     "  value: int\n"
@@ -1315,34 +1138,22 @@ def test_programs_importing_the_same_checked_libraries_prepare_them_once(
     ]
 
 
-def _entry_preparation_state(prepared: _PreparedProgram, entry_id: ModuleId) -> dict[str, object]:
-    """Everything a prepared program hands the entry's check, in comparable form."""
-    state = {
-        name: _normalize_env_value(value)
-        for name, value in vars(prepared.module_envs[entry_id]).items()
-        if name not in {"_import_env", "_scope_nodes"}
-    }
-    state["program_type_table"] = prepared.program_type_table
-    state["program_func_sig_table"] = prepared.program_func_sig_table
-    state["candidate_records"] = prepared.candidate_records
-    state["declaration_spans"] = prepared.declaration_spans
-    state["ordered_mids"] = prepared.ordered_mids
-    return state
-
-
 def test_a_shared_library_preparation_matches_a_cache_free_one(shared_libraries: Path) -> None:
     resolved = _resolved_over(shared_libraries, _SHARED_ENTRY_SRC)
     checked = check_program(resolved)
     retainable = artifact_cache.retained_module_sources(resolved.graph)
     libraries = {mid: cm for mid, cm in checked.modules.items() if mid != resolved.entry_id}
 
-    cache_free = _entry_preparation_state(_prepare_program(resolved), resolved.entry_id)
+    cache_free = _prepare_program(resolved)
     # The first preparation builds the shared libraries' state, the second reuses it.
     for _ in range(2):
         shared = _prepare_program(resolved, cached_checked_modules=libraries, retainable=retainable)
-        state = _entry_preparation_state(shared, resolved.entry_id)
         assert set(shared.module_envs) == {resolved.entry_id}
-        assert [name for name in cache_free if cache_free[name] != state.get(name)] == []
+        assert _diverging_environments(cache_free, shared, resolved) == []
+        assert shared.program_func_sig_table == cache_free.program_func_sig_table
+        assert shared.candidate_records == cache_free.candidate_records
+        assert shared.declaration_spans == cache_free.declaration_spans
+        assert shared.ordered_mids == cache_free.ordered_mids
 
 
 def _first_type_error(root: Path, entry: str) -> tuple[str, object, object]:
@@ -1411,6 +1222,12 @@ def test_graphs_over_the_same_libraries_share_their_source_groups(
 
     retained = artifact_cache.retained_module_sources(first)
     assert artifact_cache.retained_module_sources(second) is retained
+
+
+def test_an_entry_alone_retains_no_library_sources(tmp_path: Path) -> None:
+    graph = make_file_graph_from_files(tmp_path, {"entry": "()"}, default_stdlib=False)
+
+    assert not artifact_cache.retained_module_sources(graph)
 
 
 def test_an_entry_declaring_a_builtin_type_is_among_its_libraries_sources(
@@ -1505,38 +1322,6 @@ def test_an_entry_over_shared_library_tables_fails_as_in_a_cold_resolution(
     assert _first_scope_error(shared_libraries, entry) == cold
 
 
-def test_dependency_source_groups_are_shared_across_cycle_members_and_passes(
-    tmp_path: Path,
-) -> None:
-    graph = make_file_graph_from_files(
-        tmp_path,
-        {
-            "entry": "import left\nimport right\n()",
-            "left": "import right\nimport leaf\n()",
-            "right": "import left\n()",
-            "leaf": "()",
-        },
-        default_stdlib=False,
-    )
-    left, right, leaf = (ModuleId.from_path(name) for name in ("left", "right", "leaf"))
-    retained = artifact_cache.retained_module_sources(graph)
-    groups = artifact_cache._groups(retained)
-
-    assert artifact_cache.retained_module_sources(graph) is retained
-    assert retained[left] is retained[right]
-    assert retained[leaf] is not retained[left]
-    assert retained[left].modules is graph.dependency_closures()[left]
-    assert retained[left].identities == tuple(id(module) for module in retained[left])
-    assert artifact_cache._groups(retained) is groups
-    assert groups == ((left, right), (leaf,))
-    # Public callers may also supply ordinary mappings with independently built source sets.
-    independent = {
-        mid: artifact_cache.Sources(sources.modules) for mid, sources in retained.items()
-    }
-    assert artifact_cache._groups(independent) == groups
-    assert graph.entry_id not in retained
-
-
 def test_shared_cycle_source_groups_restore_each_members_artifacts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1567,68 +1352,6 @@ def test_shared_cycle_source_groups_restore_each_members_artifacts(
     assert all(isinstance(module, CheckedModuleImage) for module in restored_checked.values())
     for mid in members:
         assert restored_resolved[mid].source is graph.modules[mid].program
-
-
-@pytest.mark.parametrize("change", ["module", "edges", "entry", "path"])
-def test_replaced_graphs_rebuild_dependency_source_groups(tmp_path: Path, change: str) -> None:
-    graph = make_file_graph_from_files(
-        tmp_path,
-        {"entry": "import helper\n()", "helper": "import leaf\n()", "leaf": "()"},
-        default_stdlib=False,
-    )
-    helper, leaf = (ModuleId.from_path(name) for name in ("helper", "leaf"))
-    retained = artifact_cache.retained_module_sources(graph)
-    store: artifact_cache._ArtifactStore[str, ModuleId] = artifact_cache._ArtifactStore(
-        persist=False
-    )
-    store.put(helper, retained[helper], "retained")
-    if change == "module":
-        changed = replace(graph, modules={**graph.modules, leaf: replace(graph.modules[leaf])})
-    elif change == "edges":
-        changed = replace(graph, adjacency={**graph.adjacency, helper: ()})
-    elif change == "entry":
-        changed = replace(graph, entry_id=helper)
-    else:
-        changed = replace(
-            graph, modules={**graph.modules, helper: replace(graph.modules[helper], path=None)}
-        )
-    current = artifact_cache.retained_module_sources(changed)
-
-    assert current is not retained
-    assert artifact_cache.retained_module_sources(changed) is current
-    assert artifact_cache.retained_module_sources(graph) is retained
-    if change in {"entry", "path"}:
-        assert helper not in current
-    else:
-        assert store.get(helper, current[helper]) is None
-    assert store.get(helper, retained[helper]) == "retained"
-    if change == "module":
-        assert (
-            next(module for module in current[helper] if module.module_id == leaf)
-            is changed.modules[leaf]
-        )
-    elif change == "edges":
-        assert current[helper].modules == (changed.modules[helper],)
-    assert {mid for group in artifact_cache._groups(current) for mid in group} == set(current)
-
-
-def test_empty_dependency_source_groups_are_reused(tmp_path: Path) -> None:
-    graph = make_file_graph_from_files(tmp_path, {"entry": "()"}, default_stdlib=False)
-    retained = artifact_cache.retained_module_sources(graph)
-
-    assert not retained
-    assert artifact_cache.retained_module_sources(graph) is retained
-    assert artifact_cache._groups(retained) == ()
-
-
-def test_source_sets_retain_the_objects_named_by_precomputed_identities(tmp_path: Path) -> None:
-    graph = make_file_graph_from_files(
-        tmp_path, {"entry": "import helper\n()", "helper": "()"}, default_stdlib=False
-    )
-    modules = tuple(graph.modules.values())
-    sources = artifact_cache.Sources(modules)
-    assert sources.identities == tuple(id(module) for module in modules)
-    assert all(left is right for left, right in zip(sources, modules, strict=True))
 
 
 @pytest.mark.parametrize("change", ["equal-replacement", "order", "length"])
@@ -1752,15 +1475,8 @@ def test_replayed_module_headers_reproduce_a_from_source_preparation(
     assert served == [{lib_id: served[0][lib_id]}], "the library's headers were not served"
     assert served[0][lib_id].entries, "an empty journal would make the comparison vacuous"
 
-    diffs = [
-        f"{mid.path_str()}.{name}"
-        for mid, source_env in from_source.module_envs.items()
-        for name, value in vars(source_env).items()
-        if name not in {"_import_env", "_scope_nodes"}
-        and _normalize_env_value(value)
-        != _normalize_env_value(vars(replayed.module_envs[mid]).get(name, "<missing>"))
-    ]
-    assert not diffs, f"replayed vs from-source header preparation diverged: {diffs}"
+    assert set(replayed.module_envs) == set(from_source.module_envs)
+    assert _diverging_environments(from_source, replayed, resolved) == []
 
 
 def test_match_sites_preserve_the_matching_owner_over_a_different_global_owner(

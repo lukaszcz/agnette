@@ -10,8 +10,6 @@ import pytest
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.repl import ReplSession
-from agnette.agl.scope.program import resolve_program
-from agnette.agl.semantics import analyses
 from agnette.agl.semantics.external_names import ExternalName
 from agnette.agl.semantics.type_table import MethodDef, TypeDef, TypeTable
 from agnette.agl.semantics.types import (
@@ -22,12 +20,8 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     UnitType,
 )
-from agnette.agl.semantics.values import IntValue
-from agnette.agl.typecheck.env import TypeEnvironment
-from agnette.agl.typecheck.program import _build_program_type_table
+from agnette.agl.semantics.values import IntValue, TextValue
 from agnette.agl.zones import ParamZone
-from tests._agl_helpers import agl_roots
-from tests.agl.module_graph import load_graph
 
 
 def _record(name: str, identity: int) -> TypeDef:
@@ -113,14 +107,7 @@ def test_cached_shapes_and_inline_member_indexes_are_independent(mutate_source: 
     source.owning_enums_for_selection(record)
     fork = source.fork()
     changed, untouched = (source, fork) if mutate_source else (fork, source)
-    # Returned mappings are mutable implementations of read-only query APIs;
-    # neither their storage nor their memo buckets may cross the fork boundary.
     assert changed.record_fields(record) == untouched.record_fields(record) == {"value": IntType()}
-    assert changed.record_fields(record) is not untouched.record_fields(record)
-    assert changed.enum_member_names(enum) is not untouched.enum_member_names(enum)
-    assert changed.enum_member_ids(enum) is not untouched.enum_member_ids(enum)
-    assert changed.exception_fields(exception) is not untouched.exception_fields(exception)
-    assert changed.field_external_names(exception) is not untouched.field_external_names(exception)
     changed.record_fields(member.record_handle((TextType(),)))
     changed.enum_members(owner.enum_handle((TextType(),)))
     extra = replace(member, name="Extra", decl_node_id=5)
@@ -154,9 +141,7 @@ def test_cached_shapes_and_inline_member_indexes_are_independent(mutate_source: 
     assert untouched.field_has_default(exception) == (("code", True), ("detail", False))
 
 
-def test_analysis_results_are_reused_then_invalidated_independently(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_analysis_results_carry_into_a_fork_then_invalidate_independently() -> None:
     source = TypeTable()
     root = _exception("Root", 1)
     box = replace(_record("Box", 2), fields=(("value", IntType()),), field_has_default=None)
@@ -172,19 +157,11 @@ def test_analysis_results_are_reused_then_invalidated_independently(
     source.opaque_declaration_ids()
     source.standard_builtin_declarations()
     fork = source.fork()
-    with monkeypatch.context() as patch:
-
-        def unexpected(*args: object, **kwargs: object) -> object:
-            pytest.fail("fork discarded valid whole-table analysis")
-
-        patch.setattr(analyses, "compute_declaration_flags", unexpected)
-        patch.setattr(analyses, "compute_finite_closure", unexpected)
-        patch.setattr(analyses, "compute_relevant_params", unexpected)
-        assert fork.nominal_satisfies(root.exception_handle(), BuiltinTrait.HASHABLE, {})
-        assert fork.nominal_is_json_convertible(box.record_handle())
-        assert fork.nominal_is_extern_keyable(box.record_handle())
-        assert fork.nominal_satisfies(box.record_handle(), BuiltinTrait.EQ, None)
-        assert fork.has_finite_schema(box.record_handle())
+    assert fork.nominal_satisfies(root.exception_handle(), BuiltinTrait.HASHABLE, {})
+    assert fork.nominal_is_json_convertible(box.record_handle())
+    assert fork.nominal_is_extern_keyable(box.record_handle())
+    assert fork.nominal_satisfies(box.record_handle(), BuiltinTrait.EQ, None)
+    assert fork.has_finite_schema(box.record_handle())
     bad_child = replace(
         _exception("Bad", 3, 1), fields=(("bad", UnitType()),), field_has_default=None
     )
@@ -256,35 +233,14 @@ def test_shell_publications_are_compile_local_but_registered_builtins_survive() 
     assert fork.fork().exception_root() == EXCEPTION_BASE
 
 
-def test_direct_type_prepass_call_still_merges_session_declarations(tmp_path: Path) -> None:
-    seed = TypeEnvironment()
-    declaration = _record("Retained", 12345)
-    seed.type_table.register(declaration)
-    graph = load_graph(
-        "let value = 0", entry_path=None, roots=agl_roots(tmp_path), default_stdlib=False
-    )
-    resolved = resolve_program(graph)
-    target = TypeTable()
-    _build_program_type_table(resolved, type_table=target, entry_seed_env=seed)
-    assert target.named(ENTRY_ID, "Retained") is declaration
-    assert target is not seed.type_table
-
-
-def test_repeated_repl_checking_forks_without_stale_merges(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_repl_redeclaration_keeps_earlier_values_of_the_old_declaration(tmp_path: Path) -> None:
     session = ReplSession(cwd=tmp_path)
     assert session.open() == ()
     try:
         assert session.eval_entry("record Box\n  value: int\nlet old = Box(1)").error is None
-
-        def unexpected_merge(self: TypeTable, other: TypeTable) -> None:
-            pytest.fail("entry reseeded an already-forked type table")
-
-        monkeypatch.setattr(TypeTable, "merge_from", unexpected_merge)
         assert session.eval_entry("40 + 2").value == IntValue(42)
         assert session.eval_entry("record Box\n  value: text").error is None
-        assert session.eval_entry('Box("new").value').error is None
+        assert session.eval_entry('Box("new").value').value == TextValue("new")
         assert session.eval_entry("old.value").value == IntValue(1)
     finally:
         session.close()

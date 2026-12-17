@@ -1,6 +1,6 @@
 """Portable grammar contracts, independent of the AgL grammar inventory."""
 
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -18,6 +18,7 @@ from agnette.agl.highlight.grammar import (
 )
 from agnette.agl.highlight.grammar_eval import evaluate
 from agnette.util.ident import IDENT_STOP
+from tests._highlight_helpers import character_categories
 
 
 def _root(*rules: Rule, default: Category = Category.TEXT) -> Grammar:
@@ -25,12 +26,7 @@ def _root(*rules: Rule, default: Category = Category.TEXT) -> Grammar:
 
 
 def _pieces(source: str, spans: list[Span]) -> list[tuple[str, Category]]:
-    cursor = 0
-    for start, end, _ in spans:
-        assert start == cursor
-        assert end > start
-        cursor = end
-    assert cursor == len(source)
+    character_categories(source, spans)
     return [(source[start:end], category) for start, end, category in spans]
 
 
@@ -480,11 +476,6 @@ def test_line_end_pop_unwinds_repeated_recursive_frames() -> None:
         ("xxx", Category.NAME),
         ("\ny", Category.TEXT),
     ]
-
-
-def test_pop_is_only_a_single_frame_operation() -> None:
-    assert fields(Pop) == ()
-    assert len({Pop(), Pop()}) == 1
 
 
 def test_unicode_separators_remain_line_content() -> None:

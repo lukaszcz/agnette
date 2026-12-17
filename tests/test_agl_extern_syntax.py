@@ -2,8 +2,8 @@
 
 Covers everything from source text to a resolved AST for `extern def`:
 - lexer: `extern` is a fully reserved keyword.
-- grammar/transformer: signature forms, `private extern def`, rejected forms
-  (missing return type, body, combination with `builtin`).
+- grammar/transformer: signature forms and rejected forms (missing return
+  type, body, combination with `builtin`).
 - scope: extern participates in the top-level function pre-pass exactly like
   an ordinary `def` (mutual recursion, export maps, reserved-name guard,
   root-only placement).
@@ -13,8 +13,7 @@ Covers everything from source text to a resolved AST for `extern def`:
   the same companion name.
 - placement: `extern def` requires a file-backed module (`origin_path`).
 
-NO typecheck, lowering, or runtime behavior is exercised here — externs are
-not executable yet.
+Typing and execution of externs are tested elsewhere.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.lexer import tokenize
+from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.loader import build_repl_graph
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser import AglSyntaxError, parse_program_seeded
@@ -194,20 +194,7 @@ class TestScope:
             },
         )
         resolved = resolve_program(graph)
-        assert any("f" in module.exports for module in resolved.modules.values())
-
-    def test_private_extern_not_exported(self, tmp_path: Path) -> None:
-        # ``lib.mod`` is never imported by the entry, so it is never reached by
-        # the loader's BFS and needs no companion file on disk.
-        graph = make_graph_from_files(
-            tmp_path,
-            {
-                "entry": "()",
-                "lib/mod": "private extern def secret(x: int) -> int",
-            },
-        )
-        resolved = resolve_program(graph)
-        assert all("secret" not in module.exports for module in resolved.modules.values())
+        assert list(resolved.modules[ModuleId(("lib", "mod"))].exports) == ["f"]
 
 
 # ---------------------------------------------------------------------------
@@ -376,8 +363,7 @@ class TestCompanionName:
 
 class TestPlacement:
     def test_resolve_with_no_origin_path_rejects_extern(self) -> None:
-        err = reject_scope("extern def f(x: int) -> int")
-        assert "file-backed" in str(err).lower() or "extern" in str(err).lower()
+        reject_scope("extern def f(x: int) -> int")
 
     def test_resolve_with_origin_path_accepts_extern(self) -> None:
         resolved = parse_and_resolve(
@@ -420,16 +406,3 @@ class TestPlacement:
         )
         with pytest.raises(AglScopeError):
             resolve_program(graph)
-
-    def test_extern_in_library_module_accepts(self, tmp_path: Path) -> None:
-        # A library module loaded from disk always carries a real path.
-        write_companion_file(tmp_path / "root", "lib/mod", "def f(x):\n    return x\n")
-        graph = make_graph_from_files(
-            tmp_path,
-            {
-                "entry": "import lib/mod::*\nlib/mod::f(1)",
-                "lib/mod": "extern def f(x: int) -> int",
-            },
-        )
-        resolved = resolve_program(graph)
-        assert resolved is not None

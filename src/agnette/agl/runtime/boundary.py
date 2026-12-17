@@ -337,6 +337,8 @@ class _AglNominal:
         object.__setattr__(self, "_agl_values", fields)
 
     def __getattr__(self, name: str) -> object:
+        if name == "_agl_values":  # unset: built by ``__new__`` alone; do not recurse
+            raise AttributeError(name)
         try:
             return self._agl_values[name]
         except KeyError:
@@ -443,6 +445,8 @@ class _AglRecordView:
         return self._agl_value
 
     def __getattr__(self, name: str) -> object:
+        if name in _AglRecordView.__slots__:  # unset: built by ``__new__`` alone
+            raise AttributeError(name)
         try:
             field = self._agl_value.fields[name]
         except KeyError:
@@ -640,9 +644,9 @@ def synthesize_nominal_classes(
     """Materialize the per-program Python classes used by extern companions, insert-only.
 
     A ``NominalId``'s layout is fixed at its declaration, so a class is
-    synthesized for an identity at most once: when *existing* already holds
-    a class for that identity, this reuses it unchanged rather than
-    re-shaping it. A class a companion captured in a module global, a
+    synthesized for an identity at most once: *descriptors* holds only
+    identities absent from *existing*, whose classes an enum member may
+    reference. A class a companion captured in a module global, a
     closure, or a default argument therefore keeps denoting the declaration
     it was captured from, permanently -- even after that declaration's name
     path is later reassigned to a fresh identity with a class of its own.
@@ -655,10 +659,6 @@ def synthesize_nominal_classes(
     result: dict[NominalId, type[object]] = {}
     pending_enums: list[NominalDescriptor] = []
     for descriptor in all_descriptors:
-        reused = result.get(descriptor.nominal) or current.get(descriptor.nominal)
-        if reused is not None:
-            result[descriptor.nominal] = reused
-            continue
         name = _nominal_class_name(descriptor)
         if descriptor.kind is NominalKind.ENUM:
             pending_enums.append(descriptor)

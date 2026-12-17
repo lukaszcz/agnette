@@ -19,6 +19,7 @@ from agnette.agl.modules import disk_cache
 from agnette.agl.modules.ids import STD_PRELUDE_ID, ModuleId
 from agnette.agl.modules.loader import _parse_imported_module
 from agnette.agl.modules.parsed_module_cache import module_node_id_base
+from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.repl import ReplSession
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
 from agnette.agl.semantics.evidence import (
@@ -32,10 +33,9 @@ from agnette.agl.semantics.values import TextValue
 from agnette.agl.typecheck.env import (
     CheckedModule,
     CheckedModuleImage,
-    TypeEnvironment,
 )
 from agnette.agl.typecheck.program import _prepare_program, check_program
-from tests._agl_helpers import agl_roots, eval_ok
+from tests._agl_helpers import agl_roots, eval_ok, run_inline_code
 from tests.agl.ir_harness import make_file_graph_from_files
 from tests.agl.module_graph import load_graph
 
@@ -173,22 +173,6 @@ def test_the_retained_checked_cache_restores_the_trait_tables(
     assert kit.interface.instances
 
 
-def test_a_builder_projection_includes_registered_traits_and_instances(
-    compiled: _Compiled,
-) -> None:
-    source = compiled.module.interface
-    env = TypeEnvironment(module_id=_KIT_ID)
-    for trait in source.traits:
-        env.register_trait(trait)
-    for instance in source.instances:
-        env.register_instance(instance)
-
-    projected = env.module_interface()
-
-    assert projected.traits == source.traits
-    assert projected.instances == source.instances
-
-
 def test_parsed_trait_and_instance_syntax_round_trips_through_the_disk_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -246,7 +230,9 @@ def _expect_disk_cache_hit(cache_home: Path, kind: str) -> Iterator[None]:
 
 
 def test_file_mode_ir_of_traits_and_instances_is_served_from_the_disk_cache(
-    tmp_path: Path, cached_kit: tuple[Path, ExecutableProgram]
+    tmp_path: Path,
+    cached_kit: tuple[Path, ExecutableProgram],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     cache_home, first = cached_kit
     with _expect_disk_cache_hit(cache_home, "ir"):
@@ -256,6 +242,10 @@ def test_file_mode_ir_of_traits_and_instances_is_served_from_the_disk_cache(
     assert second.functions == first.functions
     assert second.type_descriptors == first.type_descriptors
     assert any(descriptor.is_trait for descriptor in second.nominals.values())
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    result = run_inline_code(runtime, "import kit::*\nprint(labels())", roots=agl_roots(tmp_path))
+    assert result.ok, result.diagnostics
+    assert capsys.readouterr().out == "[i1]qi5!i5z\n"
 
 
 def test_a_repl_session_can_extend_an_imported_trait_from_the_disk_cache(

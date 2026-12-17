@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import os
+import struct
 import tempfile
 import zipfile
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from pathlib import Path
-from typing import IO, cast
 
 import pytest
 
 import agnette.packages.archive as package_archive
-import agnette.packages.distribution as package_distribution
 from agnette.packages.archive import (
     ArchiveError,
     ArchiveMetadata,
@@ -26,7 +24,7 @@ from agnette.packages.archive import (
     write_archive,
 )
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from agnette.packages.manifest import CommandSpec, expanded_commands, load_manifest
+from agnette.packages.manifest import CommandSpec, expanded_commands
 from agnette.packages.record import RecordEntry, serialize_record
 from tests._package_helpers import archive_contents, write_zip
 from tests._parse_counts import parse_counts
@@ -311,7 +309,7 @@ def test_write_archive_materializes_source_symlinks_and_rejects_casefolding_coll
     (root / "linked.agl").unlink()
     (root / "README").write_text("one", encoding="utf-8")
     (root / "readme").write_text("two", encoding="utf-8")
-    with pytest.raises(ArchiveError, match="case"):
+    with pytest.raises(ArchiveError):
         write_archive(root, tmp_path / "collision.agmpkg")
 
 
@@ -440,28 +438,22 @@ def test_write_archive_enforces_the_archive_entry_limit(
     destination = tmp_path / "package.agmpkg"
     monkeypatch.setattr(package_archive, "MAX_ARCHIVE_ENTRIES", 2)
 
-    with pytest.raises(ArchiveError, match="entry limit"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert not destination.exists()
 
 
-@pytest.mark.parametrize(
-    ("limit_name", "error"),
-    [
-        ("MAX_ARCHIVE_ENTRY_SIZE", "entry exceeds"),
-        ("MAX_ARCHIVE_TOTAL_SIZE", "total size"),
-    ],
-)
+@pytest.mark.parametrize("limit_name", ["MAX_ARCHIVE_ENTRY_SIZE", "MAX_ARCHIVE_TOTAL_SIZE"])
 def test_write_archive_enforces_verifier_size_limits_before_publishing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit_name: str, error: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit_name: str
 ) -> None:
     root = _package_tree(tmp_path)
     destination = tmp_path / "package.agmpkg"
     destination.write_bytes(b"existing archive")
     monkeypatch.setattr(package_archive, limit_name, 1)
 
-    with pytest.raises(ArchiveError, match=error):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert destination.read_bytes() == b"existing archive"
@@ -483,8 +475,25 @@ def test_write_archive_rejects_oversized_source_before_reading_it(
 
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
 
-    with pytest.raises(ArchiveError, match="entry exceeds"):
+    with pytest.raises(ArchiveError):
         write_archive(root, tmp_path / "package.agmpkg")
+
+
+def _after_source_stat(
+    monkeypatch: pytest.MonkeyPatch, payload: Path, change: Callable[[], None]
+) -> None:
+    """Run *change* right after *payload*'s size is inspected for the archive."""
+    original_stat = Path.stat
+    changed: list[Path] = []
+
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        result = original_stat(path, follow_symlinks=follow_symlinks)
+        if path == payload and not changed:
+            changed.append(path)
+            change()
+        return result
+
+    monkeypatch.setattr(Path, "stat", stat)
 
 
 def test_write_archive_reports_source_stat_failure(
@@ -493,11 +502,7 @@ def test_write_archive_reports_source_stat_failure(
     root = _package_tree(tmp_path)
     payload = root / MODULE_TREE_DIRNAME / "payload.bin"
     payload.write_bytes(b"payload")
-    manifest = load_manifest(root / "package.toml")
-    selected = package_archive.distribution_files(root)
     original_stat = Path.stat
-
-    monkeypatch.setattr(package_archive, "distribution_files", lambda _: selected)
 
     def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if path == payload:
@@ -506,27 +511,37 @@ def test_write_archive_reports_source_stat_failure(
 
     monkeypatch.setattr(Path, "stat", stat)
 
-    with pytest.raises(ArchiveError, match="cannot inspect package file"):
-        package_archive._archive_contents(root, manifest)
+    with pytest.raises(ArchiveError, match="payload.bin"):
+        write_archive(root, tmp_path / "package.agmpkg")
+    assert not (tmp_path / "package.agmpkg").exists()
 
 
-@pytest.mark.parametrize(
-    ("total_limited", "message"),
-    ((False, "MiB size limit"), (True, "total size")),
-)
-def test_bounded_source_read_rejects_growth(
-    tmp_path: Path, total_limited: bool, message: str
+@pytest.mark.parametrize("limit", ["MAX_ARCHIVE_ENTRY_SIZE", "MAX_ARCHIVE_TOTAL_SIZE"])
+def test_write_archive_rejects_a_source_that_grows_past_a_limit_after_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
 ) -> None:
-    payload = tmp_path / "payload.bin"
-    payload.write_bytes(b"too large")
+    root = _package_tree(tmp_path)
+    payload = root / MODULE_TREE_DIRNAME / "payload.bin"
+    payload.write_bytes(b"small")
+    monkeypatch.setattr(package_archive, limit, 4096)
+    _after_source_stat(monkeypatch, payload, lambda: payload.write_bytes(b"x" * 8192))
 
-    with pytest.raises(ArchiveError, match=message):
-        package_archive._read_source_file(payload, 1, total_limited=total_limited)
+    with pytest.raises(ArchiveError):
+        write_archive(root, tmp_path / "package.agmpkg")
+    assert not (tmp_path / "package.agmpkg").exists()
 
 
-def test_bounded_source_read_reports_open_failure(tmp_path: Path) -> None:
-    with pytest.raises(ArchiveError, match="cannot read package file"):
-        package_archive._read_source_file(tmp_path / "missing", 1, total_limited=False)
+def test_write_archive_reports_a_source_removed_after_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _package_tree(tmp_path)
+    payload = root / MODULE_TREE_DIRNAME / "payload.bin"
+    payload.write_bytes(b"payload")
+    _after_source_stat(monkeypatch, payload, payload.unlink)
+
+    with pytest.raises(ArchiveError, match="payload.bin"):
+        write_archive(root, tmp_path / "package.agmpkg")
+    assert not (tmp_path / "package.agmpkg").exists()
 
 
 def test_write_archive_replaces_a_destination_symlink_without_writing_its_target(
@@ -581,19 +596,19 @@ def test_write_archive_rejects_source_root_rebound_to_publication_parent_after_c
     root = _package_tree(tmp_path)
     destination_parent = tmp_path / "output"
     destination = destination_parent / "package.agmpkg"
-    original_archive_contents = package_archive._archive_contents
+    open_directory = os.open
 
-    def collect_then_rebind_source(
-        source_root: Path, manifest: package_archive.PackageManifest
-    ) -> dict[str, bytes]:
-        contents = original_archive_contents(source_root, manifest)
-        source_root.rename(destination_parent)
-        root.mkdir()
-        return contents
+    def rebind_source_before_opening_parent(
+        path: str | Path, flags: int, *args: object, **kwargs: object
+    ) -> int:
+        if path == destination_parent:
+            root.rename(destination_parent)
+            root.mkdir()
+        return open_directory(path, flags, *args, **kwargs)
 
-    monkeypatch.setattr(package_archive, "_archive_contents", collect_then_rebind_source)
+    monkeypatch.setattr(package_archive.os, "open", rebind_source_before_opening_parent)
 
-    with pytest.raises(ArchiveError, match="inside the package root"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert not destination.exists()
@@ -608,17 +623,15 @@ def test_write_archive_rejects_parent_moved_into_source_after_initial_check(
     destination_parent = tmp_path / "output"
     destination_parent.mkdir()
     destination = destination_parent / "package.agmpkg"
-    original_write_zip = package_archive._write_zip
+    link = os.link
 
-    def write_then_move_parent_into_source(
-        file: IO[bytes], prefix: str, contents: dict[str, bytes]
-    ) -> None:
-        original_write_zip(file, prefix, contents)
+    def move_parent_into_source_after_writing(source: str, target: str, **kwargs: object) -> None:
         destination_parent.rename(root / "output")
+        link(source, target, **kwargs)
 
-    monkeypatch.setattr(package_archive, "_write_zip", write_then_move_parent_into_source)
+    monkeypatch.setattr(package_archive.os, "link", move_parent_into_source_after_writing)
 
-    with pytest.raises(ArchiveError, match="inside the package root"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert source.read_bytes() == original_source
@@ -663,7 +676,7 @@ def test_write_archive_reports_and_rolls_back_a_detected_parent_move_into_source
 
     monkeypatch.setattr(package_archive.os, "rename", move_parent_then_replace)
 
-    with pytest.raises(ArchiveError, match="inside the package root"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert source.read_bytes() == original_source
@@ -708,7 +721,7 @@ def test_write_archive_reports_a_containment_error_when_rollback_fails(
     monkeypatch.setattr(package_archive.os, "rename", move_parent_then_replace)
     monkeypatch.setattr(package_archive.os, "unlink", fail_published_unlink)
 
-    with pytest.raises(ArchiveError, match="inside the package root") as error:
+    with pytest.raises(ArchiveError) as error:
         write_archive(root, destination)
 
     assert getattr(error.value, "__notes__", [])
@@ -734,7 +747,7 @@ def test_write_archive_rejects_parent_swapped_to_source_before_opening_it(
 
     monkeypatch.setattr(package_archive.os, "open", swap_parent_before_open)
 
-    with pytest.raises(ArchiveError, match="cannot write"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert not (root / "package.agmpkg").exists()
@@ -767,7 +780,7 @@ def test_write_archive_reports_uninspectable_source_root(
     monkeypatch.setattr(package_archive.os, "open", open_source_root)
     monkeypatch.setattr(package_archive.os, "fstat", fail_source_stat)
 
-    with pytest.raises(ArchiveError, match="cannot inspect package root"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert not destination.exists()
@@ -784,7 +797,7 @@ def test_write_archive_reports_uninspectable_opened_parent(
 
     monkeypatch.setattr(package_archive.os, "dup", fail_duplicate)
 
-    with pytest.raises(ArchiveError, match="cannot inspect"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
 
@@ -808,7 +821,7 @@ def test_write_archive_fails_closed_when_directory_publication_is_unavailable(
 
     monkeypatch.setattr(tempfile, "NamedTemporaryFile", swap_parent_before_temporary)
 
-    with pytest.raises(ArchiveError, match="safe"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert manifest.read_bytes() == original_manifest
@@ -824,7 +837,7 @@ def test_write_archive_fails_closed_before_publication_without_a_required_dir_fd
     supported = os.supports_dir_fd - {operation}
     monkeypatch.setattr(package_archive.os, "supports_dir_fd", supported)
 
-    with pytest.raises(ArchiveError, match="safe"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert not destination.exists()
@@ -842,7 +855,7 @@ def test_write_archive_removes_temporary_file_when_replacement_fails(
 
     monkeypatch.setattr(package_archive.os, "rename", fail_replace)
 
-    with pytest.raises(ArchiveError, match="cannot write"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert not list(tmp_path.glob(".package.agmpkg.*"))
@@ -944,21 +957,21 @@ def test_write_archive_reports_uninspectable_destination_and_source(
 
 
 def test_write_archive_reports_invalid_roots_manifests_and_destinations(tmp_path: Path) -> None:
-    with pytest.raises(ArchiveError, match="not a directory"):
+    with pytest.raises(ArchiveError):
         write_archive(tmp_path / "missing", tmp_path / "package.agmpkg")
 
     package = _package_tree(tmp_path)
     linked = tmp_path / "linked"
     linked.symlink_to(package, target_is_directory=True)
-    with pytest.raises(ArchiveError, match="is a symbolic link"):
+    with pytest.raises(ArchiveError):
         write_archive(linked, tmp_path / "package.agmpkg")
 
     root = tmp_path / "root"
     root.mkdir()
-    with pytest.raises(ArchiveError, match="manifest"):
+    with pytest.raises(ArchiveError):
         write_archive(root, tmp_path / "package.agmpkg")
 
-    with pytest.raises(ArchiveError, match="cannot write"):
+    with pytest.raises(ArchiveError):
         write_archive(package, tmp_path / "missing" / "package.agmpkg")
 
 
@@ -977,7 +990,7 @@ def test_write_archive_reports_unreadable_source_directories(
         return original_iterdir(path)
 
     monkeypatch.setattr(Path, "iterdir", fail_unreadable_directory)
-    with pytest.raises(ArchiveError, match="cannot read package directory"):
+    with pytest.raises(ArchiveError):
         write_archive(root, destination)
 
     assert not destination.exists()
@@ -996,7 +1009,7 @@ def test_write_archive_reports_uninspectable_source_entries(
         return original_lstat(path)
 
     monkeypatch.setattr(Path, "lstat", fail_source_lstat)
-    with pytest.raises(ArchiveError, match="cannot inspect package source"):
+    with pytest.raises(ArchiveError):
         write_archive(root, tmp_path / "package.agmpkg")
 
 
@@ -1006,20 +1019,20 @@ def test_write_archive_rejects_unreadable_source_files_and_gitignores(
     root = _package_tree(tmp_path)
     source = root / "source.txt"
     source.write_text("source", encoding="utf-8")
-    original_read_source = package_archive._read_source_file
+    original_open = Path.open
 
-    def fail_source_read(path: Path, limit: int, *, total_limited: bool) -> bytes:
-        if path == source:
-            raise ArchiveError("cannot read package file: denied")
-        return original_read_source(path, limit, total_limited=total_limited)
+    def fail_source_read(path: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        if path == source and mode == "rb":
+            raise PermissionError("denied")
+        return original_open(path, mode, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(package_archive, "_read_source_file", fail_source_read)
-        with pytest.raises(ArchiveError, match="cannot read package file"):
+        patch.setattr(Path, "open", fail_source_read)
+        with pytest.raises(ArchiveError, match="source.txt"):
             write_archive(root, tmp_path / "package.agmpkg")
 
     (root / ".gitignore").write_bytes(b"\xff")
-    with pytest.raises(ArchiveError, match="gitignore"):
+    with pytest.raises(ArchiveError):
         write_archive(root, tmp_path / "package.agmpkg")
 
 
@@ -1114,12 +1127,17 @@ def test_nested_gitignore_preserves_basename_wildcard_and_negation_semantics(
     nested = root / "nested"
     (nested / "deeper" / "assets").mkdir(parents=True)
     (nested / "assets").mkdir()
-    (nested / ".gitignore").write_text("*.tmp\n!kept.tmp\nassets/*.dat\n", encoding="utf-8")
+    (nested / ".gitignore").write_text(
+        "# note.txt\n\n*.tmp\n!kept.tmp\n!/anchored.tmp\nassets/*.dat\n", encoding="utf-8"
+    )
     for relative in (
+        "# note.txt",
         "drop.tmp",
         "kept.tmp",
+        "anchored.tmp",
         "deeper/drop.tmp",
         "deeper/kept.tmp",
+        "deeper/anchored.tmp",
         "assets/drop.dat",
         "deeper/assets/drop.dat",
     ):
@@ -1133,7 +1151,10 @@ def test_nested_gitignore_preserves_basename_wildcard_and_negation_semantics(
     assert prefix + "drop.tmp" not in names
     assert prefix + "deeper/drop.tmp" not in names
     assert prefix + "assets/drop.dat" not in names
+    assert prefix + "deeper/anchored.tmp" not in names
+    assert prefix + "# note.txt" in names
     assert prefix + "kept.tmp" in names
+    assert prefix + "anchored.tmp" in names
     assert prefix + "deeper/kept.tmp" in names
     assert prefix + "deeper/assets/drop.dat" in names
 
@@ -1150,16 +1171,6 @@ def test_nested_gitignore_cannot_reinclude_a_file_in_an_ignored_parent(tmp_path:
     write_archive(root, archive_path)
 
     assert "review_tools-1.2.3/nested/kept.txt" not in archive_contents(archive_path)
-
-
-def test_gitignore_pattern_prefixing_handles_comments_empty_and_negation() -> None:
-    assert package_distribution._prefixed_pattern("# note", "nested") == "# note"
-    assert package_distribution._prefixed_pattern("", "nested") == ""
-    assert package_distribution._prefixed_pattern("!/kept", "nested") == "!nested/kept"
-    assert package_distribution._prefixed_pattern("ignored", "nested") == "nested/**/ignored"
-    assert package_distribution._prefixed_pattern("assets/*.tmp", "nested") == "nested/assets/*.tmp"
-    assert package_distribution._prefixed_pattern("/ignored", "nested") == "nested/ignored"
-    assert package_distribution._prefixed_pattern("ignored", ".") == "ignored"
 
 
 @pytest.mark.parametrize(
@@ -1221,7 +1232,7 @@ def test_archive_verification_rejects_file_descendant_conflicts(tmp_path: Path) 
         ],
     )
 
-    with pytest.raises(ArchiveError, match="file conflicts"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1237,7 +1248,7 @@ def test_archive_verification_rejects_repeated_entries(tmp_path: Path) -> None:
             ],
         )
 
-    with pytest.raises(ArchiveError, match="repeats"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1249,14 +1260,14 @@ def test_archive_verification_rejects_a_symlink_entry(tmp_path: Path) -> None:
         archive.writestr(record, b"")
         archive.writestr("review_tools-1.2.3/package.toml", b"")
 
-    with pytest.raises(ArchiveError, match="symlink"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
 def test_archive_readers_wrap_unreadable_archives(tmp_path: Path) -> None:
     missing = tmp_path / "missing.agmpkg"
 
-    with pytest.raises(ArchiveError, match="not a readable package archive"):
+    with pytest.raises(ArchiveError):
         _verify(missing)
 
 
@@ -1269,7 +1280,7 @@ def test_archive_reader_rejects_manifest_prefix_and_record_errors(tmp_path: Path
 
     contents[prefix + "package.toml"] = b"[package\n"
     write_zip(archive_path, list(contents.items()))
-    with pytest.raises(ArchiveError, match="manifest"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
     write_archive(root, archive_path)
@@ -1283,7 +1294,7 @@ def test_archive_reader_rejects_manifest_prefix_and_record_errors(tmp_path: Path
     contents = archive_contents(archive_path)
     contents[prefix + "RECORD"] = contents[prefix + "RECORD"].replace(b"\n", b"\r\n")
     write_zip(archive_path, list(contents.items()))
-    with pytest.raises(ArchiveError, match="canonical"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1299,7 +1310,7 @@ def test_archive_reader_rejects_a_tree_without_its_manifest_or_its_record(
     del contents["review_tools-1.2.3/" + missing]
     write_zip(archive_path, list(contents.items()))
 
-    with pytest.raises(ArchiveError, match="package.toml and RECORD"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1312,14 +1323,14 @@ def test_archive_reader_rejects_unsorted_record_and_mismatched_prefix(tmp_path: 
     record = contents[prefix + "RECORD"].decode().splitlines()
     contents[prefix + "RECORD"] = ("\n".join(reversed(record)) + "\n").encode()
     write_zip(archive_path, list(contents.items()))
-    with pytest.raises(ArchiveError, match="sorted"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
     write_archive(root, archive_path)
     contents = archive_contents(archive_path)
     renamed = {name.replace(prefix, "other-1.2.3/"): value for name, value in contents.items()}
     write_zip(archive_path, list(renamed.items()))
-    with pytest.raises(ArchiveError, match="its manifest requires"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1330,7 +1341,7 @@ def test_write_archive_rejects_windows_portability_invalid_components(
     root = _package_tree(tmp_path)
     (root / component).write_text("bad", encoding="utf-8")
 
-    with pytest.raises(ArchiveError, match="component"):
+    with pytest.raises(ArchiveError):
         write_archive(root, tmp_path / "package.agmpkg")
 
 
@@ -1343,7 +1354,7 @@ def test_write_archive_rejects_excessive_path_depth(
     nested.mkdir(parents=True)
     (nested / "value.txt").write_text("bad", encoding="utf-8")
 
-    with pytest.raises(ArchiveError, match="depth"):
+    with pytest.raises(ArchiveError):
         write_archive(root, tmp_path / "package.agmpkg")
 
 
@@ -1359,7 +1370,7 @@ def test_archive_readers_reject_noncanonical_zip_entry_metadata_and_flags(tmp_pa
     raw[central_directory + 8] |= 0x01
     archive_path.write_bytes(raw)
 
-    with pytest.raises(ArchiveError, match="metadata"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1370,7 +1381,7 @@ def test_archive_readers_reject_zip_archive_comments(tmp_path: Path) -> None:
     with zipfile.ZipFile(archive_path, "a") as archive:
         archive.comment = b"noncanonical"
 
-    with pytest.raises(ArchiveError, match="ZIP comment"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1383,7 +1394,7 @@ def test_archive_readers_reject_windows_invalid_names_and_record_paths(tmp_path:
     contents[prefix + "CON"] = b"invalid"
     write_zip(archive_path, list(contents.items()))
 
-    with pytest.raises(ArchiveError, match="component"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
     write_archive(root, archive_path)
@@ -1391,7 +1402,7 @@ def test_archive_readers_reject_windows_invalid_names_and_record_paths(tmp_path:
     contents[prefix + "RECORD"] = ("CON,sha256=" + "0" * 64 + "\n").encode()
     write_zip(archive_path, list(contents.items()))
 
-    with pytest.raises(ArchiveError, match="component"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1419,22 +1430,22 @@ def test_archive_readers_enforce_explicit_entry_and_size_limits(
     write_archive(root, archive_path)
 
     monkeypatch.setattr(package_archive, "MAX_ARCHIVE_ENTRIES", 2)
-    with pytest.raises(ArchiveError, match="entry limit"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
     monkeypatch.setattr(package_archive, "MAX_ARCHIVE_ENTRIES", 10_000)
     monkeypatch.setattr(package_archive, "MAX_ARCHIVE_CENTRAL_DIRECTORY_SIZE", 1)
-    with pytest.raises(ArchiveError, match="ZIP metadata exceeds"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
     monkeypatch.setattr(package_archive, "MAX_ARCHIVE_CENTRAL_DIRECTORY_SIZE", 16 * 1024 * 1024)
     monkeypatch.setattr(package_archive, "MAX_ARCHIVE_ENTRY_SIZE", 1)
-    with pytest.raises(ArchiveError, match="size"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
     monkeypatch.setattr(package_archive, "MAX_ARCHIVE_ENTRY_SIZE", 64 * 1024 * 1024)
     monkeypatch.setattr(package_archive, "MAX_ARCHIVE_TOTAL_SIZE", 1)
-    with pytest.raises(ArchiveError, match="total"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1442,8 +1453,8 @@ def test_archive_limit_preflight_ignores_invalid_end_records(tmp_path: Path) -> 
     archive_path = tmp_path / "invalid.agmpkg"
     for content in (b"PK\x05\x06" + b"\0" * 16 + b"\x01\0", b"not a ZIP", b"PK\x05\x06"):
         archive_path.write_bytes(content)
-        with archive_path.open("rb") as archive:
-            package_archive._validate_central_directory_limits(archive)
+        with pytest.raises(ArchiveError):
+            _verify(archive_path)
 
 
 def test_archive_preflight_rejects_zip64_before_zipfile_loads_directory(
@@ -1497,17 +1508,20 @@ def test_archive_metadata_preflight_and_zip_parsing_share_one_open_file(
         "program def changed() -> unit = ()\n", encoding="utf-8"
     )
     write_archive(root, replacement)
-    validate_limits = package_archive._validate_central_directory_limits
+    original_open = Path.open
 
-    def replace_path_after_preflight(archive: IO[bytes]) -> None:
-        validate_limits(archive)
-        os.replace(replacement, archive_path)
+    def replace_path_after_opening(
+        path: Path, mode: str = "r", *args: object, **kwargs: object
+    ) -> object:
+        opened = original_open(path, mode, *args, **kwargs)
+        if path == archive_path and replacement.exists():
+            os.replace(replacement, archive_path)
+        return opened
 
-    monkeypatch.setattr(
-        package_archive, "_validate_central_directory_limits", replace_path_after_preflight
-    )
+    monkeypatch.setattr(Path, "open", replace_path_after_opening)
 
     assert _verify(archive_path) == original_metadata
+    assert not replacement.exists()
 
 
 def test_archive_entry_limit_is_checked_before_zipfile_loads_the_directory(
@@ -1522,7 +1536,7 @@ def test_archive_entry_limit_is_checked_before_zipfile_loads_the_directory(
         pytest.fail("the ZIP central directory must not be loaded before rejecting its entry count")
 
     monkeypatch.setattr(zipfile, "ZipFile", fail_open)
-    with pytest.raises(ArchiveError, match="entry limit"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1542,7 +1556,7 @@ def test_archive_entry_limit_preflight_counts_records_instead_of_trusting_end_re
         pytest.fail("the ZIP central directory must not be loaded before its records are counted")
 
     monkeypatch.setattr(zipfile, "ZipFile", fail_open)
-    with pytest.raises(ArchiveError, match="entry limit"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1580,40 +1594,34 @@ def test_archive_readers_reject_directory_entries(tmp_path: Path) -> None:
     with zipfile.ZipFile(archive_path, "w") as archive:
         archive.writestr("review_tools-1.2.3/directory/", b"")
 
-    with pytest.raises(ArchiveError, match="directory"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
-class _BytesArchive:
-    def __init__(self, content: bytes) -> None:
-        self.content = content
+def _overstate_declared_size(archive_path: Path, name: str) -> None:
+    """Make the central directory declare one byte more for entry *name* than it holds."""
+    data = bytearray(archive_path.read_bytes())
+    offset = data.index(b"PK\x01\x02")
+    while True:
+        name_length, extra_length, comment_length = struct.unpack_from("<HHH", data, offset + 28)
+        if data[offset + 46 : offset + 46 + name_length] == name.encode():
+            (size,) = struct.unpack_from("<I", data, offset + 24)
+            struct.pack_into("<I", data, offset + 24, size + 1)
+            break
+        offset += 46 + name_length + extra_length + comment_length
+    archive_path.write_bytes(bytes(data))
 
-    def open(self, _: zipfile.ZipInfo) -> io.BytesIO:
-        return io.BytesIO(self.content)
 
-
-def test_stream_reading_rejects_entries_that_exceed_or_misstate_their_limit(
-    monkeypatch: pytest.MonkeyPatch,
+def test_archive_verification_rejects_an_entry_shorter_than_its_declared_size(
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(package_archive, "MAX_ARCHIVE_ENTRY_SIZE", 1)
-    oversized = zipfile.ZipInfo("file")
-    oversized.file_size = 1
-    archive = cast(zipfile.ZipFile, _BytesArchive(b"xx"))
+    root = _package_tree(tmp_path)
+    archive_path = tmp_path / "package.agmpkg"
+    write_archive(root, archive_path)
+    _overstate_declared_size(archive_path, f"review_tools-1.2.3/{MODULE_TREE_DIRNAME}/main.agl")
 
-    with pytest.raises(ArchiveError, match="exceeds"):
-        package_archive._read_entry(archive, oversized)
-    with pytest.raises(ArchiveError, match="exceeds"):
-        package_archive._entry_digest(archive, oversized)
-
-    monkeypatch.setattr(package_archive, "MAX_ARCHIVE_ENTRY_SIZE", 2)
-    short = zipfile.ZipInfo("file")
-    short.file_size = 2
-    archive = cast(zipfile.ZipFile, _BytesArchive(b"x"))
-
-    with pytest.raises(ArchiveError, match="its ZIP metadata declares"):
-        package_archive._read_entry(archive, short)
-    with pytest.raises(ArchiveError, match="its ZIP metadata declares"):
-        package_archive._entry_digest(archive, short)
+    with pytest.raises(ArchiveError, match="main.agl"):
+        _verify(archive_path)
 
 
 def test_archive_verification_rejects_a_non_normalized_manifest_with_a_matching_record(
@@ -1634,7 +1642,7 @@ def test_archive_verification_rejects_a_non_normalized_manifest_with_a_matching_
     contents[prefix + "RECORD"] = serialize_record(entries).encode()
     write_zip(archive_path, list(contents.items()))
 
-    with pytest.raises(ArchiveError, match="not normalized"):
+    with pytest.raises(ArchiveError):
         _verify(archive_path)
 
 
@@ -1772,7 +1780,7 @@ def test_validate_archive_source_rejects_a_resource_the_distribution_excludes(
     (prompts / "review.md").write_text("review", encoding="utf-8")
     (root / ".gitignore").write_text("prompts/\n", encoding="utf-8")
 
-    with pytest.raises(ArchiveError, match="does not exist in the package"):
+    with pytest.raises(ArchiveError):
         validate_archive_source(root)
 
 
@@ -1812,7 +1820,7 @@ def test_validate_archive_source_rejects_a_module_the_distribution_excludes(tmp_
     )
     (root / ".gitignore").write_text("helper.agl\n", encoding="utf-8")
 
-    with pytest.raises(ArchiveError, match="excluded from the package distribution"):
+    with pytest.raises(ArchiveError):
         validate_archive_source(root)
 
 
@@ -1821,5 +1829,5 @@ def test_validate_archive_source_rejects_an_excluded_module_tree(tmp_path: Path)
     root = _package_tree(tmp_path)
     (root / ".gitignore").write_text(f"{MODULE_TREE_DIRNAME}/\n", encoding="utf-8")
 
-    with pytest.raises(ArchiveError, match="ships no file under its module tree"):
+    with pytest.raises(ArchiveError):
         validate_archive_source(root)

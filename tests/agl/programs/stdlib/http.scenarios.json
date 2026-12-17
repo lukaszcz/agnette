@@ -14,7 +14,7 @@
         {"status": 200, "body": "", "expect": {"method": "PURGE"}}
       ],
       "expect": {
-        "stdout": "200\n200\n200\n200\n200\n200\n\n200\n200\n"
+        "stdout": "200\n200\n200\n200\n200\n200\n\n200\n200\nPURGE\n"
       }
     },
     {
@@ -70,10 +70,26 @@
             "headers": {"content-type": "application/x-www-form-urlencoded"},
             "body": "a=1"
           }
+        },
+        {
+          "status": 200,
+          "body": "",
+          "expect": {
+            "headers": {"content-type": "application/json"},
+            "body": "{\"amount\": 0.10}"
+          }
+        },
+        {
+          "status": 200,
+          "body": "",
+          "expect": {
+            "headers": {"content-type": "application/x-www-form-urlencoded"},
+            "body": "a+b=c%26d"
+          }
         }
       ],
       "expect": {
-        "stdout": "200\n200\n200\n200\n"
+        "stdout": "200\n200\n200\n200\n200\n200\n"
       }
     },
     {
@@ -83,10 +99,11 @@
       "http": [
         {"status": 200, "body": "hello"},
         {"status": 200, "body": "dropped"},
-        {"status": 200, "body": "payload"}
+        {"status": 200, "body": "payload"},
+        {"status": 200, "body": "downloaded", "expect": {"method": "GET"}}
       ],
       "expect": {
-        "stdout": "hello\n\n\npayload\n"
+        "stdout": "hello\n\n\npayload\n200\ndownloaded\n"
       }
     },
     {
@@ -110,10 +127,11 @@
       "http": [
         {"status": 200, "body": "", "expect": {"headers": {"authorization": "Basic dXNlcjpwdw=="}}},
         {"status": 200, "body": "", "expect": {"headers": {"authorization": "Bearer tok"}}},
-        {"status": 200, "body": "", "expect": {"headers": {"authorization": "Bearer tok2"}}}
+        {"status": 200, "body": "", "expect": {"headers": {"authorization": "Bearer tok2"}}},
+        {"status": 200, "body": "", "expect": {"headers": {"authorization": "Basic dXNlcjpww6Q="}}}
       ],
       "expect": {
-        "stdout": "200\n200\n200\n"
+        "stdout": "200\n200\n200\n200\n"
       }
     },
     {

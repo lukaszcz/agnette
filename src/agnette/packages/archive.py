@@ -889,17 +889,15 @@ def _stream_entry(
 ) -> None:
     """Feed one archive entry's bytes to *sink* in bounded chunks.
 
-    Enforces :data:`MAX_ARCHIVE_ENTRY_SIZE` while reading and checks the total
-    against the entry's declared size once streaming completes, so both the
-    accumulating and digesting readers apply the same guards.
+    ``zipfile`` never yields more than the declared size, which
+    :func:`_archive_layout` already bounds by :data:`MAX_ARCHIVE_ENTRY_SIZE`;
+    a shorter stream than declared is rejected once streaming completes.
     """
 
     size = 0
     with archive.open(info) as file:
         while chunk := file.read(_HASH_CHUNK_SIZE):
             size += len(chunk)
-            if size > MAX_ARCHIVE_ENTRY_SIZE:
-                raise ArchiveError(_entry_too_large(repr(info.filename)))
             sink(chunk)
     if size != info.file_size:
         raise ArchiveError(

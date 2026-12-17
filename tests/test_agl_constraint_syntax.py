@@ -1,27 +1,21 @@
-"""Tests for `{Hashable[K], Eq[T]}` constraint-block syntax, AST, and scope.
+"""Tests for `{Hashable[K], Eq[T]}` constraint-block syntax, AST, and validation.
 
 Covers grammar/transformer parsing of a constraint block on every generic
 function declaration form (free `def`, `extern def`, `builtin def`, and
-builtin/nominal receiver methods), the AST shape it builds, and the scope-level
-well-formedness checks: an entry must be an unnamed `Eq[P]`/`Hashable[P]`
-resolved by scope (unknown traits, named entries, and non-parameter arguments
-are rejected), a
-constrained name must be an in-scope type parameter (the declaration's own or
-its receiver's), no duplicate entry on one parameter, and no block on a
-declaration with no type parameters. A block is
-grammatically illegal on `record`/`enum`/`exception`/`type`.
-
-No typing effect is exercised here: constraints are carried on the AST and
-validated for well-formedness only.
+builtin/nominal receiver methods), the AST shape it builds, and the static
+well-formedness checks: an entry must name a trait resolved by scope and apply
+it to a type parameter in scope (the declaration's own or its receiver's),
+with no duplicate, alias-equivalent, or entailed entry and no block on a
+declaration with no type parameters. A block is grammatically illegal on
+`record`/`enum`/`exception`/`type`. Constraint solving at call sites is tested
+elsewhere.
 """
 
 from __future__ import annotations
 
-import os
-
 import pytest
 
-from agnette.agl import PipelineDriver, artifact_serialization
+from agnette.agl import PipelineDriver
 from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.parser import AglSyntaxError
 from agnette.agl.parser.parser import parse_program
@@ -225,14 +219,6 @@ class TestConstraintNode:
         applied = [n for n in visited if isinstance(n, AppliedT) and n.name == "Hashable"]
         assert len(applied) == 1
         assert any(isinstance(n, NameT) and n.name == "K" for n in visited)
-
-    def test_func_def_with_constraints_round_trips_through_artifact_serialization(self) -> None:
-        """A cached compiler artifact must be able to restore a constrained FuncDef."""
-        fd = first("def f[K, V]{Hashable[K], Eq[V]}(d: K, v: V) -> K = d")
-        key = os.urandom(16)
-        artifact_serialization.save(key, "test-constraint-round-trip", fd)
-        restored = artifact_serialization.load(key, "test-constraint-round-trip")
-        assert restored == fd
 
 
 # ---------------------------------------------------------------------------

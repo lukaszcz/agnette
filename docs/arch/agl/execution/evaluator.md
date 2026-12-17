@@ -13,7 +13,7 @@ Module function closures are installed before host constants are evaluated. Forw
 
 ## Calls
 
-Direct, indirect, extern, and program-entry calls share parameter-order argument binding in `eval/ir_interpreter.py`. Supplied arguments run in the caller's frame; omitted defaults run with the callee's captures and earlier bound parameters. A host-seeded `(function, declared-parameter index)` default (the index excludes leading evidence) is instead a fresh deep copy of its seed, so mutable defaults are never shared across calls; explicit arguments always win. This one default-resolution point serves every call form. Constraint evidence needs no separate mechanism: a direct call's leading evidence operands are ordinary arguments bound to the callee's leading evidence parameters, and function values reach no evidence because they captured it.
+Direct, indirect, extern, and program-entry calls share parameter-order argument binding in `eval/ir_interpreter.py`. Supplied arguments run in the caller's frame; omitted defaults run with the callee's captures and earlier bound parameters. A function value carries no defaults, so an indirect call supplies every argument. A host-seeded `(function, declared-parameter index)` default (the index excludes leading evidence) is instead a fresh deep copy of its seed, so mutable defaults are never shared across calls; explicit arguments always win. This one default-resolution point serves every other call form. Constraint evidence needs no separate mechanism: a direct call's leading evidence operands are ordinary arguments bound to the callee's leading evidence parameters, and function values reach no evidence because they captured it.
 
 ## Control Flow
 

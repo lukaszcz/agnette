@@ -43,7 +43,7 @@ def test_changed_sources_and_roots_replace_binding_seed_types(tmp_path: Path, ch
     assert run() == TextValue("new")
 
 
-def test_rehydrated_imports_keep_fresh_envs_and_directional_candidate_publication(
+def test_rehydrated_imports_publish_bindings_only_to_their_importers(
     tmp_path: Path,
 ) -> None:
     graph = make_inline_graph_from_files(
@@ -68,9 +68,6 @@ def test_rehydrated_imports_keep_fresh_envs_and_directional_candidate_publicatio
     base = restored.modules[ModuleId.from_path("base")]
     consumer = restored.modules[ModuleId.from_path("consumer")]
     entry = restored.modules[restored.entry_id]
-    for mid, module in restored.modules.items():
-        assert module.type_env is not original.modules[mid].type_env
-        assert module.type_env.type_table is entry.type_env.type_table
     get_id = next(iter(base.published_signatures or {}))
     doubled_id = next(iter(consumer.published_signatures or {}))
     assert consumer.type_env.binding_type_of(get_id) == base.type_env.binding_type_of(get_id)

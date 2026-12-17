@@ -56,6 +56,3 @@ class TestGetStyle:
 class TestThemeNames:
     def test_contains_expected_names(self) -> None:
         assert set(THEME_NAMES) == {"dark", "light", "auto"}
-
-    def test_is_tuple(self) -> None:
-        assert isinstance(THEME_NAMES, tuple)

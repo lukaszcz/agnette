@@ -14,11 +14,8 @@ from agnette.agl.matchcompile.diagnostics import NonExhaustiveMatchError
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.scope.lookup import LookupKind
 from agnette.agl.scope.program import resolve_program
-from agnette.agl.scope.symbols import ScopeNode
-from agnette.agl.semantics.values import IntValue
-from agnette.agl.syntax.nodes import EnumDef, TypeAlias, VariantRef
-from agnette.agl.syntax.types import AppliedT, NameT
-from tests.agl.ir_harness import make_inline_graph_from_files, make_repl_graph_from_files
+from agnette.agl.semantics.values import IntValue, RecordValue
+from tests.agl.ir_harness import make_inline_graph_from_files
 
 
 @pytest.mark.parametrize("alias", ["type C = E", "type K = E\ntype C = K"])
@@ -86,6 +83,7 @@ def test_standalone_alias_source_releases_its_factory(tmp_path: Path, cached: bo
             resolved = resolve_program(graph, cached_modules=resolved.modules)
         sources = resolved.sources(graph.entry_id)
         source = ref(sources)
+        # Private, but the only handle on the factory whose lifetime is under test.
         factory = ref(sources._site_sources)
         callback = sources.contributed_at
         del sources, resolved
@@ -105,54 +103,26 @@ def test_standalone_alias_source_releases_its_factory(tmp_path: Path, cached: bo
 
 
 @pytest.mark.parametrize(
-    ("target", "owner", "constructor"), [("s::E", "E", "A"), ("s::G[int]", "G", "V")]
+    ("target", "construction", "value"),
+    [("s::E", "C::A", None), ("s::G[int]", "C::V(value = 4)", IntValue(4))],
 )
-def test_standalone_retained_source_selects_qualified_types_and_members(
-    tmp_path: Path, target: str, owner: str, constructor: str
+def test_retained_qualified_alias_and_member_stay_usable_after_a_later_use(
+    target: str, construction: str, value: IntValue | None
 ) -> None:
-    graph = make_repl_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "scope s\n  enum E = A | B\n  enum G[T] = V(value: T)\nend s\n"
-                f"type C = {target}\nenum F = s::E::A"
-            )
-        },
-        default_stdlib=False,
-    )
-    resolved = resolve_program(
-        graph, entry_repl_session_scope=ScopeNode(node_id=-1, parent=None, scope_path=())
-    )
-    previous = resolved.modules[graph.entry_id].resolved
-    alias = next(decl for decl, _ in previous.type_declarations if isinstance(decl, TypeAlias))
-    spelling = alias.type_expr
-    assert isinstance(spelling, (NameT, AppliedT))
-    enum = next(
-        decl
-        for decl, _ in previous.type_declarations
-        if isinstance(decl, EnumDef) and decl.name == "F"
-    )
-    member = enum.members[0]
-    assert isinstance(member, VariantRef)
+    session = ReplSession(default_stdlib=False)
+    for entry in (
+        "scope s\n  enum E = A | B\n  enum G[T] = V(value: T)\nend s",
+        f"type C = {target}",
+        "enum F = s::E::A",
+        "use s::*",
+        "def g(v: F) -> int = case v of | A => 1",
+    ):
+        result = session.eval_entry(entry)
+        assert result.ok, result.diagnostics
 
-    graph = make_repl_graph_from_files(tmp_path, {"entry": "use s::*"}, default_stdlib=False)
-    resolved = resolve_program(
-        graph,
-        entry_repl_session_scope=previous.root_scope,
-        entry_repl_session_scope_nodes=previous.scope_nodes,
-        entry_repl_session_type_paths=previous.type_owners,
-    )
-    sources = resolved.sources(graph.entry_id)
-    select = sources.type_name_selection_at
-    selects_constructor = sources.selects_constructor
-    del sources, resolved
-
-    assert select((), spelling, every_use=False) is not None
-    assert select((), member, every_use=True) is not None
-    assert selects_constructor(
-        ("C",),
-        constructor,
-        (graph.entry_id, ("s", owner), constructor),
-        alias.span,
-        (),
-    )
+    constructed = session.eval_entry(construction)
+    assert constructed.ok, constructed.diagnostics
+    if value is not None:
+        assert isinstance(constructed.value, RecordValue)
+        assert constructed.value.fields["value"] == value
+    assert session.eval_entry("g(A)").value == IntValue(1)

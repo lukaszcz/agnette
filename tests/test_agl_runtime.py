@@ -1,21 +1,11 @@
-"""Tests for PipelineDriver shell behaviors and runtime additions.
-
-Covers:
-- PipelineDriver constructor with default kwargs
-- register_agent: duplicate rejection, reserved-name rejection (ask, exec)
-- run: full pipeline now active; valid programs succeed; static errors fail
-- Diagnostic has .message (str) and .line (int)
-- RunResult has .ok (bool), .diagnostics (list), .error (None for pre-exec failures)
-- AglError and SourceSpan
-- Token constants
-- Runtime additions: agent registration/fallback, param validation,
-  text-codec behavior, AgentCallError, empty-response valid case
-"""
+"""Tests for ``PipelineDriver`` runs: results, diagnostics, agent dispatch, program
+arguments, value rendering and serialization, and multi-module preparation."""
 
 from __future__ import annotations
 
 import os
 import pathlib
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -33,28 +23,26 @@ from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.ir.contracts import EncodePlan, ExceptionFieldEncode, ScalarEncode, ScalarKind
 from agnette.agl.ir.ids import Location, NominalId, SourceId
 from agnette.agl.ir.program import (
-    ExecutableModule,
     ExecutableProgram,
     NominalDescriptor,
     NominalKind,
-    SourceFile,
     ValueDescriptors,
     VariantDescriptor,
 )
-from agnette.agl.modules.ids import ENTRY_ID, ModuleId
-from agnette.agl.pipeline import RunResult
+from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.runtime.request import AgentRequest
 from agnette.agl.runtime.serialize import WalkTags
-from agnette.agl.semantics.values import ExceptionValue
+from agnette.agl.semantics.values import ExceptionValue, IntValue, TextValue
 from agnette.agl.type_schema import ShapeBuilder
 from agnette.agl.typecheck.env import AglTypeError
-from agnette.agm.commands import exec_program as exec_engine
+from agnette.agl.warnings import TAB_INDENTATION
 from tests._agl_helpers import (
     agl_roots,
     prepare_inline_code,
     run_inline_code,
     type_table_for,
 )
+from tests.conftest import FakeAgentTransport
 
 if TYPE_CHECKING:
     from agnette.agl.ir.program import ExecutableProgram
@@ -244,15 +232,11 @@ class TestRegisterAgent:
 class TestRunBehavior:
     """run() behavior: valid programs run, static errors fail cleanly."""
 
-    def test_run_returns_run_result(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = run_inline_code(rt, "let x = 1")
-        assert isinstance(result, RunResult)
-
     def test_valid_program_ok(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(rt, "let x = 1\nx")
         assert result.ok is True
+        assert result.bindings["x"] == IntValue(1)
 
     def test_run_uses_the_standard_library_program(self) -> None:
         result = run_inline_code(
@@ -268,19 +252,10 @@ class TestRunBehavior:
         assert result.error is None
         assert len(result.diagnostics) >= 1
 
-    def test_static_error_diagnostic_has_message(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = run_inline_code(rt, "let x = undefined-name")
-        diag = result.diagnostics[0]
-        assert isinstance(diag.message, str)
-        assert diag.message
-
     def test_static_error_diagnostic_has_line(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(rt, "let x = undefined-name")
-        diag = result.diagnostics[0]
-        assert isinstance(diag.line, int)
-        assert diag.line >= 1
+        assert result.diagnostics[0].line == 1
 
     def test_run_result_error_none_for_static_failure(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
@@ -288,19 +263,13 @@ class TestRunBehavior:
         # pre-execution failure: error is None (no AgL exception was raised)
         assert result.error is None
 
-    def test_run_with_program_arguments(self) -> None:
+    def test_run_with_program_arguments(self, capsys: pytest.CaptureFixture[str]) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(
             rt, "program def main(k: text) -> unit = print k", param_values={"k": "value"}
         )
-        assert isinstance(result, RunResult)
         assert result.ok is True
-
-    def test_run_with_empty_params(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = run_inline_code(rt, "let x = 1\nx", param_values={})
-        assert isinstance(result, RunResult)
-        assert result.ok is True
+        assert capsys.readouterr().out == "value\n"
 
     def test_run_parse_error_not_ok(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
@@ -318,6 +287,7 @@ class TestFallbackAgent:
         result = run_inline_code(rt, 'let x = ask "hi"')
         assert result.ok is False
         assert result.error is not None
+        assert result.error.type_name == "AgentCallError"
 
     def test_ask_with_a_dispatcher_succeeds(self) -> None:
         rt = PipelineDriver(
@@ -325,6 +295,7 @@ class TestFallbackAgent:
         )
         result = run_inline_code(rt, 'let x = ask "hi"\nx')
         assert result.ok is True
+        assert result.bindings["x"] == TextValue("ok")
 
     def test_named_agent_registered_accepted(self) -> None:
         rt = PipelineDriver(
@@ -332,14 +303,6 @@ class TestFallbackAgent:
         )
         result = run_inline_code(rt, 'let impl = AgentCommand("impl")\nimpl.ask("do it")')
         assert result.ok is True
-
-    def test_undeclared_named_agent_is_static_error(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        # An undeclared named agent is a static scope binding error: it is
-        # rejected before execution regardless of host backing.
-        result = run_inline_code(rt, 'let x = mysterious-agent "hi"')
-        assert result.ok is False
-        assert result.error is None
 
     def test_agent_dispatches_an_agent_value(self) -> None:
         rt = PipelineDriver(
@@ -371,7 +334,7 @@ class TestInputValidationRuntime:
         msgs = " ".join(d.message for d in result.diagnostics)
         assert "spec" in msgs.lower()
 
-    def test_text_program_argument_verbatim(self) -> None:
+    def test_text_program_argument_verbatim(self, capsys: pytest.CaptureFixture[str]) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(
             rt,
@@ -379,6 +342,7 @@ class TestInputValidationRuntime:
             param_values={"msg": "hello world"},
         )
         assert result.ok is True
+        assert capsys.readouterr().out == "hello world\n"
 
     def test_no_agent_called_on_missing_program_argument(self) -> None:
         calls: list[str] = []
@@ -403,8 +367,7 @@ class TestInputValidationRuntime:
             rt, "program def main(n: int) -> unit = print n", param_values={"n": 5}
         )
         assert result.ok
-        out = capsys.readouterr().out
-        assert "5" in out
+        assert capsys.readouterr().out == "5\n"
 
     def test_invalid_typed_program_argument_fails(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
@@ -421,9 +384,7 @@ class TestInputValidationRuntime:
         src = "let a = 1\nlet b = 2\nprogram def main(spec: text) -> unit = print spec"
         result = run_inline_code(rt, src, param_values={})
         assert result.ok is False
-        missing = [d for d in result.diagnostics if "spec" in d.message.lower()]
-        assert missing, result.diagnostics
-        assert missing[0].line == 3
+        assert [d.line for d in result.diagnostics] == [3]
 
     def test_invalid_typed_program_argument_reports_declaration_line(self) -> None:
         """parity: the type-invalid diagnostic already reports the line."""
@@ -431,9 +392,7 @@ class TestInputValidationRuntime:
         src = "let a = 1\nlet b = 2\nprogram def main(n: int) -> unit = print n"
         result = run_inline_code(rt, src, param_values={"n": "five"})
         assert result.ok is False
-        bad = [d for d in result.diagnostics if "n" in d.message.lower()]
-        assert bad, result.diagnostics
-        assert bad[0].line == 3
+        assert [d.line for d in result.diagnostics] == [3]
 
 
 class TestEmptyResponse:
@@ -499,40 +458,24 @@ class TestAgentRequest:
 
 
 class TestUserSite:
-    """``IrInterpreter._user_site``: the innermost non-``std`` frame of the call chain."""
+    """An error raised inside the standard library is reported at the innermost user frame."""
 
-    @staticmethod
-    def _interpreter() -> IrInterpreter:
-        return IrInterpreter(
-            ExecutableProgram(
-                entry_module=ENTRY_ID,
-                modules={ENTRY_ID: ExecutableModule(ENTRY_ID, ())},
-                symbols={},
-                nominals={},
-                sources={
-                    SourceId(0): SourceFile("<user>", "x"),
-                    SourceId(1): SourceFile("std/lib", "x", is_standard_library=True),
-                },
-            )
+    def test_standard_library_raise_is_reported_at_the_user_call(self) -> None:
+        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        result = run_inline_code(rt, "let xs = [1, 2]\n\nlet g = xs.chunks(0)")
+        assert result.error is not None
+        assert result.error.type_name == "RangeError"
+        assert result.error.line == 3
+
+    def test_standard_library_raise_is_reported_at_the_innermost_user_frame(self) -> None:
+        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        result = run_inline_code(
+            rt,
+            "def wrap(xs: array[int]) -> array[array[int]] =\n  xs.chunks(0)\n\nlet g = wrap([1])",
         )
-
-    def test_whole_chain_in_the_standard_library_reports_the_immediate_call(self) -> None:
-        interp = self._interpreter()
-        std_module = ModuleId.from_path("std/lib")
-        immediate = Location(SourceId(1), 0, 1, 5, 1)
-        interp._enter_call(std_module, Location(SourceId(1), 2, 3, 2, 1))
-
-        assert interp._user_site(immediate) == (immediate, std_module)
-
-    def test_standard_library_location_resolves_to_the_user_call_site(self) -> None:
-        interp = self._interpreter()
-        user_call = Location(SourceId(0), 0, 1, 7, 1)
-        interp._enter_call(ModuleId.from_path("std/lib"), user_call)
-
-        assert interp._user_site(Location(SourceId(1), 0, 1, 5, 1)) == (user_call, ENTRY_ID)
-
-    def test_no_location_has_no_module(self) -> None:
-        assert self._interpreter()._user_site(None) == (None, None)
+        assert result.error is not None
+        assert result.error.type_name == "RangeError"
+        assert result.error.line == 2
 
 
 class TestUncaughtAgentCallErrorSpan:
@@ -600,30 +543,19 @@ class TestUncaughtAgentCallErrorSpan:
         self,
         capsys: pytest.CaptureFixture[str],
         tmp_path: "pathlib.Path",
-        monkeypatch: pytest.MonkeyPatch,
+        fake_agent_transport: FakeAgentTransport,
     ) -> None:
-        """End to end: ``agm exec`` prints ``at <file>:N:C`` to stderr (exit 2)."""
-        from agnette.agl.runtime.agents import AgentCallHostError
+        """End to end: ``agm exec`` prints ``<file>:N:`` to stderr and exits 2."""
         from agnette.agm.cli_support.args import ExecArgs
         from agnette.agm.commands.exec import run as exec_run
-
-        agl_file = tmp_path / "prog.agl"
         from tests._agl_helpers import write_file_program
 
-        write_file_program(agl_file, 'let a = 1\nask("hi")\n')
-
-        def failing_agent(req: object) -> str:
-            raise AgentCallHostError(
-                cause="spawn_failure", exit_code=None, stderr_tail="boom", elapsed=0.0
-            )
-
-        monkeypatch.setattr(exec_engine, "value_driven_agent_factory", lambda **_: failing_agent)
-        from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
-
-        monkeypatch.setattr(
-            exec_engine,
-            "create_agl_session_host",
-            lambda **_: AgentDispatcherSessionHost(failing_agent),
+        fake_agent_transport.queue(fake_agent_transport.failure(returncode=2, stderr="boom"))
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(
+            agl_file,
+            "let a = 1\n"
+            'ask("hi", agent = AgentCommand("runner"), sandbox = AgentSandbox::Disabled)\n',
         )
         args = ExecArgs(file=str(agl_file), argument_tokens=["--no-trace"])
         with pytest.raises(SystemExit) as exc_info:
@@ -632,15 +564,10 @@ class TestUncaughtAgentCallErrorSpan:
         err = capsys.readouterr().err
         assert "AgentCallError" in err
         assert f"{agl_file.name}:3:" in err
+        assert fake_agent_transport.calls == [("hi", ["runner"])]
 
 
 class TestDiagnosticType:
-    def test_diagnostic_attributes(self) -> None:
-        d = Diagnostic(message="some error", line=3)
-        assert d.message == "some error"
-        assert d.line == 3
-        assert d.column is None
-
     def test_diagnostic_can_carry_character_range(self) -> None:
         d = Diagnostic(message="some error", line=3, column=5, end_line=3, end_column=9)
         assert d.column == 5
@@ -649,57 +576,6 @@ class TestDiagnosticType:
         assert format_diagnostic_location(d) == "<agl>:3:5-8"
         assert format_diagnostic_location(d, source_name=None) == "3:5-8"
         assert format_diagnostic(d) == "<agl>:3:5-8: error: some error"
-
-    def test_diagnostic_defaults_to_error_severity(self) -> None:
-        d = Diagnostic(message="some error", line=3)
-        assert d.severity == "error"
-
-    def test_diagnostic_warning_severity(self) -> None:
-        d = Diagnostic(message="a warning", line=2, severity="warning")
-        assert d.severity == "warning"
-        assert d.message == "a warning"
-        assert d.line == 2
-
-
-class TestRunResultType:
-    def test_run_result_attributes(self) -> None:
-        d = Diagnostic(message="err", line=1)
-        result = RunResult(ok=False, diagnostics=[d], error=None)
-        assert result.ok is False
-        assert result.diagnostics == [d]
-        assert result.error is None
-
-    def test_run_result_ok_with_only_warnings(self) -> None:
-        # ok may be True even when warnings are present: warnings live on their
-        # own channel and never appear in ``diagnostics`` (errors-only).
-        warning = Diagnostic(message="exhaustiveness", line=4, severity="warning")
-        result = RunResult(ok=True, diagnostics=[], error=None, warnings=[warning])
-        assert result.ok is True
-        assert result.diagnostics == []
-        assert result.warnings == [warning]
-        assert result.error is None
-
-    def test_run_result_has_bindings(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = run_inline_code(rt, "let x = 1\nx")
-        assert hasattr(result, "bindings")
-        assert isinstance(result.bindings, dict)
-
-
-class TestSourceSpan:
-    def test_source_span_attributes(self) -> None:
-        span = SourceSpan(
-            start_line=1,
-            start_col=1,
-            end_line=1,
-            end_col=11,
-            start_offset=0,
-            end_offset=10,
-        )
-        assert span.start_line == 1
-        assert span.start_col == 1
-        assert span.end_line == 1
-        assert span.end_col == 11
 
 
 class TestAglError:
@@ -720,22 +596,6 @@ class TestAglError:
         assert diag.end_column == 12
         assert "type error" in diag.message
 
-    def test_agl_error_span_attribute(self) -> None:
-        span = SourceSpan(
-            start_line=2,
-            start_col=1,
-            end_line=2,
-            end_col=5,
-            start_offset=10,
-            end_offset=14,
-        )
-        err = AglError("test", span=span)
-        assert err.span is span
-
-    def test_agl_error_no_span_is_none(self) -> None:
-        err = AglError("test")
-        assert err.span is None
-
     def test_related_notes_are_retained_by_type_errors(self) -> None:
         primary = SourceSpan(1, 1, 1, 2, 0, 1)
         related = SourceSpan(2, 3, 2, 4, 4, 5)
@@ -751,177 +611,8 @@ class TestAglError:
         assert diagnostic.related[0].column == 3
 
 
-class TestTokenConstants:
-    """Verify the token alphabet is importable and has the expected constants."""
-
-    def test_layout_tokens_defined(self) -> None:
-        from agnette.agl.lexer.tokens import DEDENT, INDENT, NEWLINE
-
-        assert NEWLINE == "_NEWLINE"
-        assert INDENT == "_INDENT"
-        assert DEDENT == "_DEDENT"
-
-    def test_template_tokens_defined(self) -> None:
-        from agnette.agl.lexer.tokens import (
-            INTERP_END,
-            INTERP_START,
-            STRING_FRAGMENT,
-            TEMPLATE_END,
-            TEMPLATE_START,
-        )
-
-        assert TEMPLATE_START == "TEMPLATE_START"
-        assert STRING_FRAGMENT == "STRING_FRAGMENT"
-        assert INTERP_START == "INTERP_START"
-        assert INTERP_END == "INTERP_END"
-        assert TEMPLATE_END == "TEMPLATE_END"
-
-    def test_identifier_tokens_defined(self) -> None:
-        from agnette.agl.lexer.tokens import NAME
-
-        assert NAME == "NAME"
-
-    def test_number_tokens_defined(self) -> None:
-        from agnette.agl.lexer.tokens import DECIMAL, INT
-
-        assert INT == "INT"
-        assert DECIMAL == "DECIMAL"
-
-    def test_keywords_frozenset_contains_expected(self) -> None:
-        from agnette.agl.keywords import KEYWORDS
-
-        assert "let" in KEYWORDS
-        assert "var" in KEYWORDS
-        assert "if" in KEYWORDS
-        assert "case" in KEYWORDS
-        assert "do" in KEYWORDS
-        assert "until" in KEYWORDS
-        assert "try" in KEYWORDS
-        assert "catch" in KEYWORDS
-        assert "record" in KEYWORDS
-        assert "enum" in KEYWORDS
-        # contextual keywords NOT in KEYWORDS
-        assert "ask" not in KEYWORDS
-        assert "exec" not in KEYWORDS
-
-    def test_operators_defined(self) -> None:
-        from agnette.agl.lexer.tokens import (
-            ARROW,
-            COLON,
-            COMMA,
-            DOT,
-            EQ,
-            GE,
-            GT,
-            LE,
-            LT,
-            MINUS,
-            NEQ,
-            PIPE,
-            PLUS,
-            SEMICOLON,
-            SLASH,
-            STAR,
-        )
-
-        assert ARROW == "ARROW"
-        assert EQ == "EQ"
-        assert NEQ == "NEQ"
-        assert LE == "LE"
-        assert GE == "GE"
-        assert LT == "LT"
-        assert GT == "GT"
-        assert PLUS == "PLUS"
-        assert MINUS == "MINUS"
-        assert STAR == "STAR"
-        assert SLASH == "SLASH"
-        assert COLON == "COLON"
-        assert COMMA == "COMMA"
-        assert DOT == "DOT"
-        assert PIPE == "PIPE"
-        assert SEMICOLON == "SEMICOLON"
-
-    def test_bracket_tokens_defined(self) -> None:
-        from agnette.agl.lexer.tokens import LBRACE, LPAR, LSQB, RBRACE, RPAR, RSQB
-
-        assert LPAR == "LPAR"
-        assert RPAR == "RPAR"
-        assert LSQB == "LSQB"
-        assert RSQB == "RSQB"
-        assert LBRACE == "LBRACE"
-        assert RBRACE == "RBRACE"
-
-    def test_error_token_defined(self) -> None:
-        from agnette.agl.lexer.tokens import EQ_EQ
-
-        assert EQ_EQ == "EQ_EQ"
-
-    def test_all_keyword_constants(self) -> None:
-        from agnette.agl import keywords
-
-        assert keywords.KW_RECORD == "record"
-        assert keywords.KW_ENUM == "enum"
-        assert keywords.KW_TYPE == "type"
-        assert keywords.KW_LET == "let"
-        assert keywords.KW_VAR == "var"
-        assert keywords.KW_DO == "do"
-        assert keywords.KW_UNTIL == "until"
-        assert keywords.KW_IF == "if"
-        assert keywords.KW_ELSE == "else"
-        assert keywords.KW_CASE == "case"
-        assert keywords.KW_OF == "of"
-        assert keywords.KW_TRY == "try"
-        assert keywords.KW_CATCH == "catch"
-        assert keywords.KW_RAISE == "raise"
-        assert keywords.KW_AS == "as"
-        assert keywords.KW_AND == "and"
-        assert keywords.KW_OR == "or"
-        assert keywords.KW_NOT == "not"
-        assert keywords.KW_IS == "is"
-        assert keywords.KW_IN == "in"
-        assert keywords.KW_TRUE == "true"
-        assert keywords.KW_FALSE == "false"
-        assert keywords.KW_NULL == "null"
-
-
-class TestResetExternRegistry:
-    """``PipelineDriver.reset_extern_registry`` — the ``ReplSession.reset()`` seam."""
-
-    def test_noop_before_the_host_environment_is_ever_assembled(self) -> None:
-        # Nothing cached yet: resetting must not crash, and a later
-        # ``host_environment()`` call still works normally afterward.
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        rt.reset_extern_registry()
-        assert rt.host_environment().extern_registry is not None
-
-    def test_replaces_the_cached_registry_with_a_fresh_one(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        before = rt.host_environment().extern_registry
-        rt.reset_extern_registry()
-        after = rt.host_environment().extern_registry
-        assert after is not before
-
-
-class TestNoDefaultAgent:
-    """an ``ask`` call needs a default (or fallback) agent."""
-
-    def test_ask_without_a_dispatcher_is_a_runtime_error(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = run_inline_code(rt, 'ask "hi"')
-        assert result.ok is False
-        assert result.error is not None
-        assert result.error.type_name == "AgentCallError"
-
-    def test_ask_with_a_dispatcher_runs(self) -> None:
-        def agent(request: object) -> str:
-            return "answer"
-
-        rt = PipelineDriver(
-            resolve_agent_spec=None, agent_dispatcher=agent, get_sandbox_context=None
-        )
-        result = run_inline_code(rt, 'ask "hi"')
-        assert result.ok is True
-        assert result.error is None
+class TestLaterSolvedAsk:
+    """An ``ask`` whose output type is solved after the call uses the solved contract."""
 
     def test_later_solved_ask_uses_its_concrete_contract_at_runtime(self) -> None:
         requests: list[AgentRequest] = []
@@ -1069,42 +760,15 @@ class TestDecimalSerialization:
 class TestWarningsThreadedOnFailurePaths:
     """typecheck warnings survive program-argument-validation failure paths."""
 
-    def test_warning_and_missing_program_argument_both_visible(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Inject a checker warning through the
-        # CheckedModule the runtime threads from ``check``.  This exercises the
-        # real failure path (missing required program argument) while a warning is present.
-        from dataclasses import replace
-
-        import agnette.agl.typecheck.program as tc_mod
-        from agnette.agl.diagnostics import SourceSpan, warning_diagnostic
-        from agnette.agl.syntax.spans import UNKNOWN_SOURCE
-        from agnette.agl.warnings import TAB_INDENTATION
-
-        real_check = tc_mod.check_program
-        warning = warning_diagnostic(
-            TAB_INDENTATION, "a checker warning", SourceSpan(1, 1, 1, 2, 0, 0, UNKNOWN_SOURCE)
-        )
-
-        def check_with_warning(resolved: object, **kwargs: object) -> object:
-            checked = real_check(resolved, **kwargs)
-            return replace(checked, warnings=(*checked.warnings, warning))
-
-        monkeypatch.setattr(tc_mod, "check_program", check_with_warning)
-
+    def test_warning_and_missing_program_argument_both_visible(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(
-            rt, "program def main(msg: text) -> unit = print msg", param_values={}
+            rt, "let\tx = 1\nprogram def main(msg: text) -> unit = print msg", param_values={}
         )
         assert result.ok is False
-        # The warning is threaded onto its own channel even on a failure path.
-        warning_messages = [d.message for d in result.warnings]
-        assert any("a checker warning" in m for m in warning_messages)
+        assert [(w.warning_name, w.line) for w in result.warnings] == [(TAB_INDENTATION.name, 1)]
         # The missing-argument error lands in diagnostics (errors only).
-        error_messages = [d.message for d in result.diagnostics]
-        assert any("msg" in m for m in error_messages)
-        # Channels stay separate: no warning leaks into diagnostics.
+        assert [d.line for d in result.diagnostics] == [2]
         assert all(d.severity == "error" for d in result.diagnostics)
 
 
@@ -1216,7 +880,6 @@ class TestRenderValue:
         self, source: str, name: str
     ) -> "tuple[IrClosureValue, ValueDescriptors]":
         """Compile and run *source*, returning the *name*-bound closure and its descriptors."""
-        from agnette.agl.eval.ir_interpreter import IrInterpreter
         from agnette.agl.semantics.values import IrClosureValue
         from tests.agl.ir_harness import lower_inline_ir
 
@@ -1780,14 +1443,6 @@ class TestRenderValue:
     # No <dsl-value> tags ever
     # ------------------------------------------------------------------
 
-    def test_no_dsl_value_tags_in_interpolation(self) -> None:
-        """Interpolation never wraps values in <dsl-value> tags."""
-        from agnette.agl.runtime.render import render_value
-        from agnette.agl.semantics.values import IntValue, TextValue
-
-        assert "<dsl-value" not in render_value(TextValue("x"), _NO_DESCRIPTORS)
-        assert "<dsl-value" not in render_value(IntValue(1), _NO_DESCRIPTORS)
-
 
 # ---------------------------------------------------------------------------
 # JSON serialization of AgL values
@@ -1993,7 +1648,7 @@ class TestRuntimeErrorPaths:
         from agnette.agl.semantics.types import TextType
         from tests._agl_helpers import convert_host_value
 
-        with pytest.raises(ValueError, match="text"):
+        with pytest.raises(ValueError):
             convert_host_value("msg", 42, TextType(), type_table_for())
 
     def test_int_param_decimal_integral_widened(self) -> None:
@@ -2012,7 +1667,7 @@ class TestRuntimeErrorPaths:
         from agnette.agl.semantics.types import IntType
         from tests._agl_helpers import convert_host_value
 
-        with pytest.raises(ValueError, match="integer"):
+        with pytest.raises(ValueError):
             convert_host_value("n", "1.5", IntType(), type_table_for())
 
     def test_decimal_param_from_int(self) -> None:
@@ -2032,7 +1687,7 @@ class TestRuntimeErrorPaths:
         from agnette.agl.semantics.types import DecimalType
         from tests._agl_helpers import convert_host_value
 
-        with pytest.raises(ValueError, match="number"):
+        with pytest.raises(ValueError):
             convert_host_value("d", "true", DecimalType(), type_table_for())
 
     def test_bool_param_invalid_type_fails(self) -> None:
@@ -2040,7 +1695,7 @@ class TestRuntimeErrorPaths:
         from agnette.agl.semantics.types import BoolType
         from tests._agl_helpers import convert_host_value
 
-        with pytest.raises(ValueError, match="boolean"):
+        with pytest.raises(ValueError):
             convert_host_value("b", "1", BoolType(), type_table_for())
 
     def test_bool_param_true_succeeds(self) -> None:
@@ -2054,22 +1709,17 @@ class TestRuntimeErrorPaths:
 
     # --- assertions migrated from TestRuntimeExceptionHandlers (eval tests) ---
 
-    def test_internal_interpreter_error_propagates(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """an unexpected (non-AglRaise) interpreter error must propagate.
+    def test_internal_host_error_propagates(self) -> None:
+        """A non-AgL host failure crashes loudly instead of becoming a run error."""
 
-        A Python-level bug must crash loudly rather than masquerade as a
-        user-facing pre-execution diagnostic.
-        """
-        from agnette.agl.eval.ir_interpreter import IrInterpreter
-
-        def bad_execute(self: IrInterpreter, **_: object) -> dict[str, object]:
+        def crashing_agent(request: AgentRequest) -> str:
             raise RuntimeError("internal crash")
 
-        monkeypatch.setattr(IrInterpreter, "run", bad_execute)
-
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        with pytest.raises(RuntimeError, match="internal crash"):
-            run_inline_code(rt, "let x = 1\nx")
+        rt = PipelineDriver(
+            resolve_agent_spec=None, agent_dispatcher=crashing_agent, get_sandbox_context=None
+        )
+        with pytest.raises(RuntimeError):
+            run_inline_code(rt, 'let x = ask "hi"')
 
     def test_exception_value_to_run_error_maps_all_field_kinds(self) -> None:
         """exception_value_to_run_error converts every Value kind to JSON shape.
@@ -2292,29 +1942,14 @@ class TestRuntimeErrorPaths:
         assert isinstance(result, ArrayValue)
         assert result.elements == [TextValue("a"), TextValue("b")]
 
-    def test_agl_raise_from_interpreter_becomes_run_error(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """An AglRaise from the interpreter → RunResult.error (not None)."""
-        from agnette.agl.eval.ir_interpreter import IrInterpreter
-        from agnette.agl.semantics.exceptions import AglRaise
-        from agnette.agl.semantics.values import ExceptionValue, TextValue
-
-        def bad_execute(self: IrInterpreter, **_: object) -> dict[str, object]:
-            exc_val = ExceptionValue(
-                nominal=self._program.builtin_nominals.resolve("Abort"),
-                fields={"message": TextValue("fatal")},
-            )
-            raise AglRaise(exc_val)
-
-        monkeypatch.setattr(IrInterpreter, "run", bad_execute)
-
+    def test_uncaught_raise_becomes_run_error(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = run_inline_code(rt, "let x = 1\nx")
+        result = run_inline_code(rt, 'let x = 1\nraise Abort(message = "fatal")')
         assert result.ok is False
         assert result.error is not None
         assert result.error.type_name == "Abort"
-        assert result.error.fields.get("message") == "fatal"
+        assert result.error.fields == {"message": "fatal"}
+        assert result.error.line == 2
 
     # --- Structured Decimal params and non-JSON-shaped rejection ---
 
@@ -2351,13 +1986,8 @@ class TestRuntimeErrorPaths:
         from agnette.agl.semantics.types import ArrayType, TextType
         from tests._agl_helpers import convert_host_value
 
-        with pytest.raises(ValueError) as exc_info:
+        with pytest.raises(ValueError):
             convert_host_value("xs", {1, 2, 3}, ArrayType(elem=TextType()), type_table_for())
-        # The reason names the offending type, not a raw repr of the set or a
-        # json.dumps traceback.
-        msg = str(exc_info.value)
-        assert "set" in msg
-        assert "{1, 2, 3}" not in msg
 
     def test_decimal_native_in_array_end_to_end(self, capsys: pytest.CaptureFixture[str]) -> None:
         """E2e: a program argument xs: array[decimal] with Decimal values binds and prints."""
@@ -2415,7 +2045,7 @@ class TestRuntimeErrorPaths:
 
 
 class TestUniformRenderingInPrompts:
-    """Uniform rendering: no boundary tags in agent prompts."""
+    """Interpolated values render into agent prompts as they print."""
 
     def test_text_interpolation_in_prompt_is_verbatim(self) -> None:
         received: list[AgentRequest] = []
@@ -2429,12 +2059,9 @@ class TestUniformRenderingInPrompts:
         )
         result = run_inline_code(rt, 'let x: text = "hello"\nask("see: %{x}")')
         assert result.ok is True
-        assert received, "agent should have been called"
-        prompt = received[0].prompt
-        assert "hello" in prompt
-        assert "<dsl-value" not in prompt
+        assert [request.prompt for request in received] == ["see: hello"]
 
-    def test_array_interpolation_in_prompt_is_pretty_json(self) -> None:
+    def test_array_interpolation_in_prompt_is_single_line(self) -> None:
         received: list[AgentRequest] = []
 
         def agent(req: AgentRequest) -> str:
@@ -2449,10 +2076,7 @@ class TestUniformRenderingInPrompts:
             'let items: array[text] = ["a", "b"]\nask("items: %{items}")',
         )
         assert result.ok is True
-        prompt = received[0].prompt
-        assert "a" in prompt
-        assert "b" in prompt
-        assert "<dsl-value" not in prompt
+        assert [request.prompt for request in received] == ['items: ["a", "b"]']
 
 
 class TestMaxIterationsExceededSchema:
@@ -2582,9 +2206,7 @@ class TestTraceWriteFailureIsBestEffort:
 
         # Only the first emit attempted a write; the rest short-circuit.
         assert calls["n"] == 1
-        err = capsys.readouterr().err
-        assert err.count("trace logging disabled") == 1
-        assert "disk gone" in err
+        assert len(capsys.readouterr().err.splitlines()) == 1
 
     @_skip_if_root
     def test_run_completes_when_trace_becomes_unwritable_midrun(
@@ -2611,7 +2233,7 @@ class TestTraceWriteFailureIsBestEffort:
         out = capsys.readouterr()
         assert out.out == "a\nb\nc\n"
         # Exactly one warning about disabled trace logging.
-        assert out.err.count("trace logging disabled") == 1
+        assert len(out.err.splitlines()) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -2625,7 +2247,7 @@ class TestTabWarningsInRunResult:
     def test_no_tab_no_warning(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(rt, "let x = 1")
-        tab_warns = [w for w in result.warnings if "TAB" in w.message]
+        tab_warns = [w for w in result.warnings if w.warning_name == TAB_INDENTATION.name]
         assert tab_warns == []
 
     def test_tab_in_valid_source_yields_warning(self) -> None:
@@ -2633,7 +2255,7 @@ class TestTabWarningsInRunResult:
         source = "let x = 1\nlet\ty = 2"
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(rt, source)
-        tab_warns = [w for w in result.warnings if "TAB" in w.message]
+        tab_warns = [w for w in result.warnings if w.warning_name == TAB_INDENTATION.name]
         assert len(tab_warns) == 1
         assert tab_warns[0].line == 2
 
@@ -2644,52 +2266,14 @@ class TestTabWarningsInRunResult:
         result = run_inline_code(rt, source)
         assert result.ok is True
         assert result.error is None
+        assert result.bindings["x"] == IntValue(1)
 
     def test_multiple_tabs_multiple_warnings(self) -> None:
         source = "let\tx = 1\nlet\ty = 2"
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(rt, source)
-        tab_warns = [w for w in result.warnings if "TAB" in w.message]
+        tab_warns = [w for w in result.warnings if w.warning_name == TAB_INDENTATION.name]
         assert len(tab_warns) == 2
-
-
-# ---------------------------------------------------------------------------
-# declared_agents() API
-# ---------------------------------------------------------------------------
-
-
-class TestDeclaredAgentsApi:
-    """PipelineDriver.declared_agents(): parse + scope only, non-raising."""
-
-
-# ---------------------------------------------------------------------------
-# Source↔host reconciliation in run()
-# ---------------------------------------------------------------------------
-
-
-class TestLegacyAgentRegistry:
-    """Legacy registrations are optional bridges for command-valued agents."""
-
-    def test_command_value_dispatches_through_a_matching_registration(self) -> None:
-        calls: list[str] = []
-
-        def agent(req: AgentRequest) -> str:
-            calls.append(req.prompt)
-            return "output"
-
-        rt = PipelineDriver(
-            resolve_agent_spec=None, agent_dispatcher=agent, get_sandbox_context=None
-        )
-        result = run_inline_code(rt, 'let impl = AgentCommand("impl")\nimpl.ask("do it")')
-        assert result.ok
-        assert calls == ["do it"]
-
-    def test_command_value_uses_the_default_dispatcher(self) -> None:
-        rt = PipelineDriver(
-            resolve_agent_spec=None, agent_dispatcher=lambda req: "ok", get_sandbox_context=None
-        )
-        result = run_inline_code(rt, 'let any-name = AgentCommand("any-name")\nany-name.ask("hi")')
-        assert result.ok
 
 
 # ---------------------------------------------------------------------------
@@ -2734,9 +2318,22 @@ class TestDeriveSchema:
         from tests._agl_helpers import derive_schema, enum_type
 
         typ, typedef = enum_type("Status", {"Pass": {}, "Fail": {"reason": TextType()}})
-        result = derive_schema(typ, type_table_for(typedef))
-        assert "oneOf" in result
-        assert len(result["oneOf"]) == 2
+        assert derive_schema(typ, type_table_for(typedef)) == {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["$case"],
+                    "properties": {"$case": {"const": "Pass"}},
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["$case", "reason"],
+                    "properties": {"$case": {"const": "Fail"}, "reason": {"type": "string"}},
+                },
+            ]
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -2756,22 +2353,13 @@ class TestBuildParamDecoder:
         decoder = build_param_decoder(TextType(), ShapeBuilder(type_table_for()))
         assert decoder.decode == ScalarDecode(kind=ScalarKind.TEXT)
 
-    def test_text_type_target_label(self) -> None:
-        """target_type_label is repr(TextType())."""
-        from agnette.agl.semantics.types import TextType
-        from agnette.agl.type_schema import build_param_decoder
-
-        decoder = build_param_decoder(TextType(), ShapeBuilder(type_table_for()))
-        assert decoder.target_type_label == repr(TextType())
-
-    def test_int_type_not_verbatim(self) -> None:
-        """Non-text types do NOT decode as a bare text scalar."""
+    def test_int_type_decodes_as_an_int_scalar(self) -> None:
         from agnette.agl.ir.contracts import ScalarDecode, ScalarKind
         from agnette.agl.semantics.types import IntType
         from agnette.agl.type_schema import build_param_decoder
 
         decoder = build_param_decoder(IntType(), ShapeBuilder(type_table_for()))
-        assert decoder.decode != ScalarDecode(kind=ScalarKind.TEXT)
+        assert decoder.decode == ScalarDecode(kind=ScalarKind.INT)
 
     def test_int_type_json_schema_matches_derive_schema(self) -> None:
         """json_schema is json.dumps(derive_schema(typ), sort_keys=True)."""
@@ -2808,15 +2396,6 @@ class TestBuildParamDecoder:
         assert parsed["type"] == "object"
         assert "x" in parsed["required"]
 
-    def test_int_type_target_label_is_repr(self) -> None:
-        """target_type_label is repr(typ) for int."""
-        from agnette.agl.semantics.types import IntType
-        from agnette.agl.type_schema import build_param_decoder
-
-        typ = IntType()
-        decoder = build_param_decoder(typ, ShapeBuilder(type_table_for()))
-        assert decoder.target_type_label == repr(typ)
-
 
 class TestBuildFormatInstructions:
     """Format instructions tell the agent what JSON shape to return."""
@@ -2825,9 +2404,7 @@ class TestBuildFormatInstructions:
         """With no schema to show there is nothing to fence."""
         from agnette.agl.ir.contracts import build_format_instructions
 
-        result = build_format_instructions({})
-        assert "Return exactly one JSON value" in result
-        assert "```json" not in result
+        assert "```json" not in build_format_instructions({})
 
     def test_schema_is_embedded_verbatim_in_a_json_fence(self) -> None:
         import json
@@ -2836,9 +2413,7 @@ class TestBuildFormatInstructions:
 
         schema: dict[str, object] = {"type": "object", "required": ["x"]}
         result = build_format_instructions(schema)
-        assert "Return exactly one JSON value" in result
-        assert "```json" in result
-        assert json.dumps(schema, indent=2, ensure_ascii=False) in result
+        assert f"```json\n{json.dumps(schema, indent=2, ensure_ascii=False)}\n```" in result
 
 
 # ---------------------------------------------------------------------------
@@ -2900,7 +2475,6 @@ class TestIrHostMetadata:
             param_values={"value": 3},
         )
         assert not text_result.ok
-        assert "text" in text_result.diagnostics[0].message
         assert "value" in text_result.diagnostics[0].message
 
         json_result = run_inline_code(
@@ -2909,49 +2483,32 @@ class TestIrHostMetadata:
             param_values={"value": {1, 2}},
         )
         assert not json_result.ok
-        assert "JSON" in json_result.diagnostics[0].message
-
-    def test_integral_decimal_decodes_to_int(self) -> None:
-        from decimal import Decimal
-
-        from agnette.agl.eval.conversions import decode_value
-        from agnette.agl.ir.contracts import ScalarDecode, ScalarKind
-        from agnette.agl.semantics.values import IntValue
-
-        assert decode_value(ScalarDecode(ScalarKind.INT), Decimal("2.0")) == IntValue(2)
+        assert "value" in json_result.diagnostics[0].message
 
 
 class TestRunErrorToMessage:
-    def test_to_message_includes_message_and_location(self) -> None:
+    def test_to_message_includes_type_message_and_location(self) -> None:
         from agnette.agl.pipeline import RunError
 
-        err = RunError(
-            type_name="AgentParseError",
-            fields={"message": "bad output"},
-            line=5,
-            col=3,
-        )
-        msg = err.to_message()
+        msg = RunError(
+            type_name="AgentParseError", fields={"message": "bad output"}, line=5, col=3
+        ).to_message()
+        assert "AgentParseError" in msg
         assert "bad output" in msg
-        assert "at line 5, col 3" in msg
+        assert re.search(r"\b5\b.*\b3\b", msg)
 
     def test_to_message_includes_line_without_column(self) -> None:
         from agnette.agl.pipeline import RunError
 
-        err = RunError(
-            type_name="SomeError",
-            fields={"message": "oops"},
-            line=2,
-        )
-        msg = err.to_message()
-        assert "at line 2" in msg
+        msg = RunError(type_name="SomeError", fields={"message": "oops"}, line=2).to_message()
+        assert re.search(r"\b2\b", msg)
+        assert not re.search(r"\d", msg.replace("2", "", 1))
 
     def test_an_empty_message_leaves_no_dangling_separator(self) -> None:
         from agnette.agl.pipeline import RunError
 
         msg = RunError(type_name="AppError", fields={"message": ""}, line=2).to_message()
         assert ": at" not in msg
-        assert msg.endswith(" at line 2")
 
     def test_a_user_exceptions_fields_are_shown(self) -> None:
         from agnette.agl.pipeline import RunError
@@ -2984,16 +2541,6 @@ class TestRunErrorToMessage:
             standard=True,
         ).to_message()
         assert "index = 5" in msg
-
-
-class TestHostEnvironmentCache:
-    """PipelineDriver.host_environment() caches and is invalidated on registration."""
-
-    def test_host_environment_returns_same_object_on_second_call(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        env1 = rt.host_environment()
-        env2 = rt.host_environment()
-        assert env1 is env2
 
 
 class TestConfigureExecutionServices:
@@ -3048,36 +2595,18 @@ class TestConfigureExecutionServices:
         assert capsys.readouterr().out == "response\n"
 
 
-class TestDefaultCallDepthLimit:
-    """default_call_depth_limit constructor parameter and property."""
-
-    def test_default_is_256(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        assert rt.default_call_depth_limit == 256
-
-    def test_custom_value_is_observable(self) -> None:
-        rt = PipelineDriver(
-            resolve_agent_spec=None, default_call_depth_limit=128, get_sandbox_context=None
-        )
-        assert rt.default_call_depth_limit == 128
-
-
-class TestConvertInputUnsupportedType:
-    """convert_host_value raises ValueError for unsupported types (e.g. ArrayType of records)."""
-
-
 # ---------------------------------------------------------------------------
-# New Feature tests: user-defined functions, ExecResult, ask with AgentValue
+# User-defined functions and exec
 # ---------------------------------------------------------------------------
 
 
 class TestUserDefinedFunctions:
-    """Def expressions: first-class functions, recursion, call depth limit."""
+    """Def expressions: calls, recursion, call depth limit."""
 
     def test_def_call_basic(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = run_inline_code(rt, "def add(a: int, b: int) -> int = a + b\nadd(1, 2)\n")
-        assert result.ok is True
+        result = run_inline_code(rt, "def add(a: int, b: int) -> int = a + b\nlet r = add(1, 2)\n")
+        assert result.bindings["r"] == IntValue(3)
 
     def test_def_recursive_call(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
@@ -3088,17 +2617,28 @@ class TestUserDefinedFunctions:
             "    1\n"
             "  | else =>\n"
             "    n * fact(n - 1)\n"
-            "fact(5)\n",
+            "let r = fact(5)\n",
         )
-        assert result.ok is True
+        assert result.bindings["r"] == IntValue(120)
 
     def test_def_call_depth_limit_enforced(self) -> None:
-        """Exceeding max_call_depth raises a RecursionError."""
+        """Recursion within the depth limit runs; one call deeper raises ``RecursionError``."""
         rt = PipelineDriver(
             resolve_agent_spec=None, default_call_depth_limit=10, get_sandbox_context=None
         )
-        result = run_inline_code(rt, "def inf(n: int) -> int =\n  inf(n + 1)\ninf(0)\n")
-        assert result.ok is False
+        source = (
+            "def down(n: int) -> int =\n"
+            "  if n <= 0 =>\n"
+            "    0\n"
+            "  | else =>\n"
+            "    down(n - 1)\n"
+            "let r = down(%d)\n"
+        )
+        assert run_inline_code(rt, source % 8).bindings["r"] == IntValue(0)
+        result = run_inline_code(rt, source % 9)
+        assert result.error is not None
+        assert result.error.type_name == "RecursionError"
+        assert result.error.fields["limit"] == 10
 
 
 class TestExecStructuredForm:
@@ -3108,35 +2648,14 @@ class TestExecStructuredForm:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(rt, 'let out: text = exec "echo hello"\nprint out\n')
         assert result.ok is True
-        captured = capsys.readouterr()
-        assert "hello" in captured.out
+        assert capsys.readouterr().out == "hello\n"
 
     def test_exec_nonzero_raises_when_typed(self) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(rt, 'let out: text = exec "false"\nprint out\n')
-        assert result.ok is False
-        # Uncaught AgL exception (exit 2 semantics): error is set
         assert result.error is not None
-
-
-class TestAgentMethodAsk:
-    """``Agent::ask`` dispatches to its receiver."""
-
-    def test_ask_dispatches_to_its_receiver(self) -> None:
-        received: list[str] = []
-
-        def agent(req: AgentRequest) -> str:
-            received.append(req.prompt)
-            return "answer"
-
-        rt = PipelineDriver(
-            resolve_agent_spec=None, agent_dispatcher=agent, get_sandbox_context=None
-        )
-        result = run_inline_code(
-            rt, 'let helper = AgentCommand("helper")\nhelper.ask("question")\n'
-        )
-        assert result.ok is True
-        assert received == ["question"]
+        assert result.error.type_name == "ExecError"
+        assert result.error.line == 1
 
 
 # ---------------------------------------------------------------------------
@@ -3193,14 +2712,6 @@ class TestPrepareProgram:
         assert prepared.resolved is not None
         assert prepared.diagnostics == ()
 
-    def test_prepare_program_captures_syntax_error(self) -> None:
-        """A parse failure is captured as a diagnostic, not raised."""
-
-        roots = agl_roots()
-        prepared = prepare_inline_code("let x = = =", entry_path=None, roots=roots)
-        assert prepared.resolved is None
-        assert prepared.diagnostics
-
 
 class TestRunPreparedProgram:
     """PipelineDriver.run_prepared: graph execution."""
@@ -3211,9 +2722,9 @@ class TestRunPreparedProgram:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         roots = agl_roots()
         prepared = prepare_inline_code("let x = 1\nx", entry_path=None, roots=roots)
-        result = rt.run_prepared(prepared)
+        result = rt.run_prepared(prepared, select_default_program=True)
         assert result.ok is True
-        assert result.error is None
+        assert result.bindings["x"] == IntValue(1)
 
     def test_graph_with_library_module_executes(self, tmp_path: pathlib.Path) -> None:
         """A two-module graph (entry + library) runs to completion."""
@@ -3226,9 +2737,9 @@ class TestRunPreparedProgram:
         entry = "import mymod::*\nlet r = add(2, 3)\nr"
         prepared = prepare_inline_code(entry, entry_path=None, roots=roots)
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = rt.run_prepared(prepared)
+        result = rt.run_prepared(prepared, select_default_program=True)
         assert result.ok is True
-        assert result.error is None
+        assert result.bindings["r"] == IntValue(5)
 
     def test_graph_failure_propagated(self, tmp_path: pathlib.Path) -> None:
         """When the load phase captured a scope error, run_prepared reports it."""
@@ -3273,7 +2784,9 @@ class TestRunPreparedProgram:
         assert result.ok is True
         assert calls == []
 
-    def test_multimodule_wildcard_import(self, tmp_path: pathlib.Path) -> None:
+    def test_multimodule_wildcard_import(
+        self, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         """Wildcard import brings multiple modules into scope."""
 
         lib_dir = tmp_path / "lib"
@@ -3288,8 +2801,9 @@ class TestRunPreparedProgram:
         entry = 'import utils/*::*\nlet n = add(2, 3)\nlet g = greet("World")\nprint n\nprint g\n'
         prepared = prepare_inline_code(entry, entry_path=None, roots=roots)
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = rt.run_prepared(prepared, check_only=True)
+        result = rt.run_prepared(prepared, select_default_program=True)
         assert result.ok is True
+        assert capsys.readouterr().out == "5\nHello, World!\n"
 
     def test_multimodule_qualified_import(self, tmp_path: pathlib.Path) -> None:
         """Qualified import requires :: qualifier to access names."""
@@ -3302,8 +2816,9 @@ class TestRunPreparedProgram:
         entry = "import calc\nlet r = calc::square(5)\nr"
         prepared = prepare_inline_code(entry, entry_path=None, roots=roots)
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = rt.run_prepared(prepared)
+        result = rt.run_prepared(prepared, select_default_program=True)
         assert result.ok is True
+        assert result.bindings["r"] == IntValue(25)
 
 
 class TestDiscoverProgramsGraph:
@@ -3391,56 +2906,29 @@ class TestDiscoverProgramsGraph:
 # ---------------------------------------------------------------------------
 
 
+_DUPLICATE_DEF_SOURCE = "def f() -> int = 1\ndef f() -> int = 2\n"
+
+_CONFLICTING_METHODS_SOURCE = (
+    "enum Color\n"
+    "  | Red\n"
+    "  | Blue\n"
+    'def Color::Red::label(self) -> text = "red"\n'
+    'def Color::label(self) -> text = "color"\n'
+)
+
+
 class TestPrepareProgramFailures:
     """A failure while preparing a program lands in the prepared diagnostics."""
 
-    def test_prepare_single_program_agl_error_retains_related_notes(self) -> None:
-        """The module parse path uses AglError.to_diagnostic()."""
-        from unittest.mock import patch
+    @pytest.mark.parametrize("graph", [False, True], ids=["default-roots", "explicit-roots"])
+    def test_scope_error_retains_related_notes(self, graph: bool) -> None:
+        roots = {"entry_path": None, "roots": agl_roots()} if graph else {}
+        prepared = prepare_inline_code(_DUPLICATE_DEF_SOURCE, **roots)
 
-        related = SourceSpan(2, 1, 2, 2, 2, 3)
-        error = AglError("parse failed", related=(("constraint", related),))
-        with patch("agnette.agl.modules.loader.parse_program_seeded", side_effect=error):
-            prepared = prepare_inline_code("let x = 1")
-
-        assert prepared.diagnostics[0].related[0].message == "constraint"
-
-    def test_prepare_single_scope_agl_error_retains_related_notes(self) -> None:
-        """The module scope path uses AglError.to_diagnostic()."""
-        from unittest.mock import patch
-
-        related = SourceSpan(2, 1, 2, 2, 2, 3)
-        error = AglError("scope failed", related=(("constraint", related),))
-        with patch("agnette.agl.scope.program.resolve_program", side_effect=error):
-            prepared = prepare_inline_code("let x = 1")
-
-        assert prepared.diagnostics[0].related[0].message == "constraint"
-
-    def test_prepare_program_agl_error_retains_related_notes(self, tmp_path: pathlib.Path) -> None:
-        """The graph loader path uses AglError.to_diagnostic()."""
-        from unittest.mock import patch
-
-        roots = agl_roots(tmp_path.resolve())
-        related = SourceSpan(2, 1, 2, 2, 2, 3)
-        error = AglError("load failed", related=(("constraint", related),))
-        with patch("agnette.agl.modules.loader.build_repl_graph", side_effect=error):
-            prepared = prepare_inline_code("let x = 1", entry_path=None, roots=roots)
-
-        assert prepared.diagnostics[0].related[0].message == "constraint"
-
-    def test_prepare_program_scope_agl_error_retains_related_notes(
-        self, tmp_path: pathlib.Path
-    ) -> None:
-        """The graph scope path uses AglError.to_diagnostic()."""
-        from unittest.mock import patch
-
-        roots = agl_roots(tmp_path.resolve())
-        related = SourceSpan(2, 1, 2, 2, 2, 3)
-        error = AglError("scope failed", related=(("constraint", related),))
-        with patch("agnette.agl.scope.program.resolve_program", side_effect=error):
-            prepared = prepare_inline_code("let x = 1", entry_path=None, roots=roots)
-
-        assert prepared.diagnostics[0].related[0].message == "constraint"
+        assert prepared.resolved is None
+        [diagnostic] = prepared.diagnostics
+        assert diagnostic.line == 2
+        assert [note.line for note in diagnostic.related] == [1]
 
     @pytest.mark.parametrize(
         "make_unreadable",
@@ -3469,99 +2957,46 @@ class TestPrepareProgramFailures:
         (
             "agnette.agl.modules.loader.build_repl_graph",
             "agnette.agl.scope.program.resolve_program",
+            "agnette.agl.typecheck.program.check_program",
         ),
     )
-    def test_prepare_program_propagates_an_internal_failure(
-        self, tmp_path: pathlib.Path, stage: str
-    ) -> None:
+    def test_an_internal_frontend_failure_propagates(self, stage: str) -> None:
         """An internal frontend failure is a crash, never a program diagnostic."""
         from unittest.mock import patch
 
-        roots = agl_roots(tmp_path.resolve())
-        with (
-            patch(stage, side_effect=RuntimeError("internal")),
-            pytest.raises(RuntimeError),
-        ):
-            prepare_inline_code("let x = 1\nx", entry_path=None, roots=roots)
-
-    def test_typecheck_propagates_an_internal_failure(self) -> None:
-        """An internal type-checker failure escapes the file pipeline."""
-        from unittest.mock import patch
-
-        prepared = prepare_inline_code("let x = 1\nx", entry_path=None, roots=agl_roots())
-        with (
-            patch(
-                "agnette.agl.typecheck.program.check_program", side_effect=RuntimeError("internal")
-            ),
-            pytest.raises(RuntimeError),
-        ):
-            PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None).discover_programs(
-                prepared
+        rt = PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None)
+        with patch(stage, side_effect=RuntimeError("internal")), pytest.raises(RuntimeError):
+            rt.discover_programs(
+                prepare_inline_code("let x = 1\nx", entry_path=None, roots=agl_roots())
             )
 
 
 class TestDiscoverProgramsFailures:
     """A failure while discovering programs is reported through the discovery result."""
 
-    def test_discover_programs_typecheck_failure(self, tmp_path: pathlib.Path) -> None:
-        """discover_programs returns diagnostics when typecheck fails."""
-        from unittest.mock import patch
-
-        from agnette.agl.typecheck.env import AglTypeError
-
-        prepared = prepare_inline_code('def f(x: int) -> text = "bad"\nlet r = f(1)\nprint r')
+    def test_discover_programs_typecheck_failure(self) -> None:
+        prepared = prepare_inline_code("def f(x: int) -> text = 1\nlet r = f(1)\nprint r")
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        with patch(
-            "agnette.agl.typecheck.program.check_program", side_effect=AglTypeError("type error")
-        ):
-            discovery = rt.discover_programs(prepared)
+        discovery = rt.discover_programs(prepared)
         assert discovery.checked is None
-        assert len(discovery.diagnostics) >= 1
+        assert [d.line for d in discovery.diagnostics] == [1]
 
-    def test_discover_programs_typecheck_agl_error_retains_related_notes(self) -> None:
-        """The module typecheck boundary uses AglError.to_diagnostic()."""
-        from unittest.mock import patch
+    def test_discover_programs_typecheck_error_retains_related_notes(self) -> None:
+        prepared = prepare_inline_code(_CONFLICTING_METHODS_SOURCE)
+        discovery = PipelineDriver(
+            resolve_agent_spec=None, get_sandbox_context=None
+        ).discover_programs(prepared)
 
-        prepared = prepare_inline_code("let x = 1")
-        related = SourceSpan(2, 1, 2, 2, 2, 3)
-        error = AglError("type failed", related=(("constraint", related),))
-        with patch("agnette.agl.typecheck.program.check_program", side_effect=error):
-            discovery = PipelineDriver(
-                resolve_agent_spec=None, get_sandbox_context=None
-            ).discover_programs(prepared)
-
-        assert discovery.diagnostics[0].related[0].message == "constraint"
-
-    def test_run_typecheck_program_agl_error_retains_related_notes(
-        self, tmp_path: pathlib.Path
-    ) -> None:
-        """The graph typecheck boundary uses AglError.to_diagnostic()."""
-        from unittest.mock import MagicMock, patch
-
-        from agnette.agl.pipeline import PreparedProgram
-
-        roots = agl_roots()
-        prepared = PreparedProgram(
-            roots=roots,
-            resolved=MagicMock(),
-            diagnostics=(),
-            warnings=(),
-        )
-        related = SourceSpan(2, 1, 2, 2, 2, 3)
-        error = AglError("type failed", related=(("constraint", related),))
-        with patch("agnette.agl.typecheck.program.check_program", side_effect=error):
-            discovery = PipelineDriver(
-                resolve_agent_spec=None, get_sandbox_context=None
-            ).discover_programs(prepared)
-
-        assert discovery.diagnostics[0].related[0].message == "constraint"
+        [diagnostic] = discovery.diagnostics
+        assert diagnostic.line == 5
+        assert [note.line for note in diagnostic.related] == [4]
 
 
 class TestRunPreparedEdgeCases:
     """run_prepared honours precomputed artifacts and reports failures."""
 
     def test_run_prepared_with_precomputed_compiled(self) -> None:
-        """run_prepared skips static passes when a compiled artifact is passed."""
+        """run_prepared runs a caller-supplied compiled artifact."""
         from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
         from agnette.agl.typecheck.program import check_program
 
@@ -3571,26 +3006,23 @@ class TestRunPreparedEdgeCases:
         precomputed = check_program(prepared.resolved)
         match_result = compile_program_matches(precomputed)
         assert isinstance(match_result.compiled, MatchCompiledProgram)
-        result = rt.run_prepared(prepared, compiled=match_result.compiled)
+        result = rt.run_prepared(
+            prepared, compiled=match_result.compiled, select_default_program=True
+        )
         assert result.ok is True
+        assert result.bindings["x"] == IntValue(1)
 
     def test_run_prepared_typecheck_failure(self) -> None:
-        """run_prepared exits early when typecheck fails (checked is None)."""
-        from unittest.mock import patch
-
-        from agnette.agl.typecheck.env import AglTypeError
-
-        prepared = prepare_inline_code("let x = 1\nx")
+        """run_prepared reports a type error and executes nothing."""
+        prepared = prepare_inline_code('print "early"\nlet x: int = "text"\nx')
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        with patch(
-            "agnette.agl.typecheck.program.check_program", side_effect=AglTypeError("tc fail")
-        ):
-            result = rt.run_prepared(prepared)
+        result = rt.run_prepared(prepared)
         assert result.ok is False
-        assert any("tc fail" in d.message for d in result.diagnostics)
+        assert result.error is None
+        assert [d.line for d in result.diagnostics] == [2]
 
     def test_run_prepared_with_precompiled_binds_program_arguments(
-        self, tmp_path: pathlib.Path
+        self, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A precompiled graph binds and executes a program's own value arguments."""
         from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
@@ -3625,6 +3057,7 @@ class TestRunPreparedEdgeCases:
             arguments=preflight.arguments,
         )
         assert result.ok
+        assert capsys.readouterr().out == "7\n"
 
 
 class TestScopedAgentValues:

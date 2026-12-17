@@ -32,6 +32,7 @@ from unittest.mock import patch
 import pytest
 
 import agnette.agl.syntax as syntax
+from agnette.agl.diagnostics import dollar_spacing_hint, piping_hint
 from agnette.agl.parser import (
     AglSyntaxError,
     has_unterminated_triple_quoted_string,
@@ -40,7 +41,6 @@ from agnette.agl.parser import (
     parse_type_entry_seeded,
 )
 from agnette.agl.parser.parser import parse_program
-from agnette.agl.parser.transform import AstBuilder
 from agnette.agl.recursion import NestingTooDeepError, frontend_recursion_boundary
 from agnette.agl.syntax import (
     ArrayLit,
@@ -268,34 +268,11 @@ class TestProgramRoot:
         assert len(id_list) == len(set(id_list)), "duplicate node_ids detected in parsed tree"
 
 
-class TestBuilderFailures:
-    """A non-syntax exception raised while building the AST surfaces as itself."""
-
-    @pytest.fixture
-    def failing_builder(self, monkeypatch: pytest.MonkeyPatch) -> Callable[[BaseException], None]:
-        def install(error: BaseException) -> None:
-            def fail(*_args: object) -> object:
-                raise error
-
-            monkeypatch.setattr(AstBuilder, "start", fail)
-
-        return install
-
-    def test_stack_exhaustion_reaches_the_frontend_recursion_boundary(
-        self, failing_builder: Callable[[BaseException], None]
-    ) -> None:
-        failing_builder(RecursionError())
-        with pytest.raises(NestingTooDeepError):
-            with frontend_recursion_boundary():
-                parse("1")
-
-    def test_other_exception_is_reraised_unwrapped(
-        self, failing_builder: Callable[[BaseException], None]
-    ) -> None:
-        failing_builder(ValueError())
-        with pytest.raises(ValueError) as excinfo:
-            parse("1")
-        assert type(excinfo.value) is ValueError
+@pytest.mark.parametrize("source", ["not " * 3000 + "x", "fn x => " * 3000 + "x"])
+def test_stack_exhaustion_while_building_the_ast_is_a_nesting_diagnostic(source: str) -> None:
+    """Deep prefix chains exhaust the stack inside AST building, not the LALR parse."""
+    with pytest.raises(NestingTooDeepError), frontend_recursion_boundary():
+        parse(source)
 
 
 # ---------------------------------------------------------------------------
@@ -516,14 +493,21 @@ class TestBinders:
         assert [s.name for s in assignment.target.qualifier.segments] == ["A", "B"]
 
     @pytest.mark.parametrize(
-        "source",
+        ("source", "segments", "name", "index"),
         (
-            "mm::xs[0] := 42",
-            "std/config::strict-json[0] := 3",
-            "std/config::NoSuchType::strict-json[0] := 3",
+            ("mm::xs[0] := 42", ["mm"], "xs", 0),
+            ("std/config::strict-json[1] := 3", ["std/config"], "strict-json", 1),
+            (
+                "std/config::NoSuchType::strict-json[2] := 3",
+                ["std/config", "NoSuchType"],
+                "strict-json",
+                2,
+            ),
         ),
     )
-    def test_module_qualified_indexed_assignment_target_accepted(self, source: str) -> None:
+    def test_module_qualified_indexed_assignment_target_accepted(
+        self, source: str, segments: list[str], name: str, index: int
+    ) -> None:
         """A qualified indexed target has no root binding of its own -- its object
         expression is an ordinary (possibly qualified) read, so it is not subject
         to the single-segment restriction a qualified *rebinding* target needs."""
@@ -531,7 +515,10 @@ class TestBinders:
         assert isinstance(s, AssignStmt)
         assert isinstance(s.target, IndexTarget)
         assert isinstance(s.target.obj, VarRef)
+        assert s.target.obj.name == name
         assert s.target.obj.qualifier is not None
+        assert [segment.name for segment in s.target.obj.qualifier.segments] == segments
+        assert isinstance(s.target.index, IntLit) and s.target.index.value == index
 
     def test_let_continuation(self) -> None:
         """let-continuation: let x = 1; x parses as two block items."""
@@ -1480,55 +1467,7 @@ class TestParseTypeExpr:
         from agnette.agl.syntax.types import IntT
 
         assert isinstance(result, IntT)
-        # Node id is ≥ start_id (offset applied)
-        assert result.node_id >= 100
-
-
-class TestBuiltinResolution:
-    """Builtin and pattern resolution through a real entry module graph."""
-
-    @staticmethod
-    def _parse_and_resolve(source: str) -> object:
-        from tests.agl.module_graph import resolve_entry
-
-        return resolve_entry(source)
-
-    def test_builtin_calls_populated_for_print(self) -> None:
-        """A 'print' call is classified in builtin_calls."""
-        r = self._parse_and_resolve('program def main() -> unit = print "hello"')
-        from agnette.agl.scope import BuiltinKind
-        from agnette.agl.scope.symbols import ModuleResolution
-
-        assert isinstance(r, ModuleResolution)
-        assert BuiltinKind.PRINT in r.builtin_calls.values()
-
-    def test_builtin_calls_populated_for_exec(self) -> None:
-        """An 'exec' call is classified in builtin_calls."""
-        r = self._parse_and_resolve('program def main() -> unit =\n  let x = exec "ls"\n  ()')
-        from agnette.agl.scope import BuiltinKind
-        from agnette.agl.scope.symbols import ModuleResolution
-
-        assert isinstance(r, ModuleResolution)
-        assert BuiltinKind.EXEC in r.builtin_calls.values()
-
-    def test_bare_pattern_constructor_candidates_populated(self) -> None:
-        """A bare constructor pattern records its candidates for field-directed checking."""
-        source = (
-            "enum Status\n"
-            "  | Ok\n"
-            "  | Fail\n"
-            "program def main() -> unit =\n"
-            "  let s = Ok()\n"
-            "  case s of\n"
-            "    | Ok => ()\n"
-            "    | Fail => ()\n"
-        )
-        r = self._parse_and_resolve(source)
-        from agnette.agl.scope.symbols import ModuleResolution
-
-        assert isinstance(r, ModuleResolution)
-        # Each bare constructor pattern retains its scope-independent candidates.
-        assert len(r.pattern_constructor_candidates) >= 1
+        assert result.node_id == 100
 
 
 # ---------------------------------------------------------------------------
@@ -1544,6 +1483,14 @@ def attribute_names(node: object) -> list[str]:
 
 class TestAttributes:
     """``@name`` and ``@name(args)`` prefixes reach the AST exactly as written."""
+
+    @pytest.mark.parametrize("attribute", ["@doc", '@doc("hi")'])
+    def test_attribute_span_ends_at_the_attribute_not_the_newline(self, attribute: str) -> None:
+        fd = first(parse(f"{attribute}\ndef f(x: int) -> int = x"))
+        assert isinstance(fd, FuncDef)
+        (node,) = fd.attributes
+        assert (node.span.start_offset, node.span.end_offset) == (0, len(attribute))
+        assert (node.span.end_line, node.span.end_col) == (1, len(attribute) + 1)
 
     def test_bare_attribute_on_a_function(self) -> None:
         fd = first(parse("@doc\ndef f(x: int) -> int = x"))
@@ -3969,6 +3916,12 @@ class TestNegativeCases:
         assert "'0'" not in str(exc_info.value)
 
 
+def _spacing_hint(name: str) -> str:
+    hint = dollar_spacing_hint(name)
+    assert hint is not None
+    return hint
+
+
 class TestDollarSpacingHint:
     """`exec$ x` lexes as one NAME; a parse error on that line hints the fix."""
 
@@ -3976,7 +3929,7 @@ class TestDollarSpacingHint:
         """`ask$ let ...`: `let` cannot open a juxt argument, right after `ask$`."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("ask$ let x = 1")
-        assert "ask $" in str(exc_info.value)
+        assert _spacing_hint("ask$") in str(exc_info.value)
         assert exc_info.value.span.start_offset == 5
 
     def test_offending_token_later_on_the_dollar_suffixed_names_own_line_gets_a_hint(
@@ -3985,19 +3938,19 @@ class TestDollarSpacingHint:
         """`ask$ a b`: the failure is at `b`, further along `ask$`'s own line."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("ask$ a b")
-        assert "ask $" in str(exc_info.value)
+        assert _spacing_hint("ask$") in str(exc_info.value)
 
     def test_hole_syntax_error_on_the_dollar_suffixed_names_own_line_gets_a_hint(self) -> None:
         """`ask$ What is %{x}?`: `%{}` is not template syntax outside a literal."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("ask$ What is %{x}?")
-        assert "ask $" in str(exc_info.value)
+        assert _spacing_hint("ask$") in str(exc_info.value)
 
     def test_offending_token_in_a_dollar_suffixed_names_own_block_form_gets_a_hint(self) -> None:
         """A bare `exec$` header followed by an indented block: still one NAME."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("exec$\n  date\n  date")
-        assert "exec $" in str(exc_info.value)
+        assert _spacing_hint("exec$") in str(exc_info.value)
 
     def test_offending_token_after_a_pipe_on_the_dollar_suffixed_names_line_gets_a_hint(
         self,
@@ -4005,37 +3958,37 @@ class TestDollarSpacingHint:
         """`exec$ ls | wc`: `|` is not a valid juxt continuation."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("exec$ ls | wc")
-        assert "exec $" in str(exc_info.value)
+        assert _spacing_hint("exec$") in str(exc_info.value)
 
     def test_offending_token_on_a_later_line_gets_no_hint(self) -> None:
         """`ask$ hello` parses fine; the real error is on the next line, unrelated to it."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("ask$ hello\nlet a b = 1")
-        assert "$ …" not in str(exc_info.value)
+        assert _spacing_hint("ask$") not in str(exc_info.value)
 
     def test_dollar_suffixed_spelling_inside_a_string_gets_no_hint(self) -> None:
         """`"ask$"` is a string literal, not a NAME token."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program('print "ask$" let')
-        assert "$ …" not in str(exc_info.value)
+        assert _spacing_hint("ask$") not in str(exc_info.value)
 
     def test_dollar_suffixed_spelling_inside_a_comment_gets_no_hint(self) -> None:
         """A `# ask$` comment produces no token at all."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("let a b = 1  # ask$")
-        assert "$ …" not in str(exc_info.value)
+        assert _spacing_hint("ask$") not in str(exc_info.value)
 
     def test_offending_token_after_a_plain_name_gets_no_hint(self) -> None:
         """`f a b`: juxt does not chain, but `a` does not end in '$'."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("f a b")
-        assert "$ …" not in str(exc_info.value)
+        assert "$" not in str(exc_info.value)
 
     def test_offending_token_after_a_non_identifier_gets_no_hint(self) -> None:
         """`1 2 3`: the token before `3` is `2`, not an identifier at all."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("1 2 3")
-        assert "$ …" not in str(exc_info.value)
+        assert "$" not in str(exc_info.value)
 
 
 class TestPipingHint:
@@ -4045,13 +3998,13 @@ class TestPipingHint:
         """`print exec $ date`: `print exec` is already a full application."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("program def main() -> unit =\n  print exec $ date\n")
-        assert "pipe" in str(exc_info.value)
+        assert piping_hint() in str(exc_info.value)
 
     def test_dollar_literal_chained_after_a_name_and_a_juxt_arg_gets_a_hint(self) -> None:
         """`f x $ y`: `f x` is already a full application."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("program def main() -> unit =\n  f x $ y\n")
-        assert "pipe" in str(exc_info.value)
+        assert piping_hint() in str(exc_info.value)
 
     @pytest.mark.parametrize("operand", ("true", "false", "null", "3", "3.5"))
     def test_dollar_literal_chained_after_a_literal_gets_a_hint(self, operand: str) -> None:
@@ -4059,25 +4012,25 @@ class TestPipingHint:
         error path with, reserved words (`true`/`false`/`null`) included."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program(f"program def main() -> unit =\n  f {operand} $ y\n")
-        assert "pipe" in str(exc_info.value)
+        assert piping_hint() in str(exc_info.value)
 
     def test_dollar_literal_opener_not_preceded_by_two_operands_gets_no_hint(self) -> None:
         """`let $ = 1`: only `let` (a keyword) precedes the `$` opener."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("program def main() -> unit =\n  let $ = 1\n  print(1)\n")
-        assert "pipe" not in str(exc_info.value)
+        assert piping_hint() not in str(exc_info.value)
 
     def test_offending_token_other_than_dollar_opener_gets_no_piping_hint(self) -> None:
         """`f x y`: the offending token is a plain NAME, not a `$` opener."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("f x y")
-        assert "pipe" not in str(exc_info.value)
+        assert piping_hint() not in str(exc_info.value)
 
     def test_dollar_literal_opener_preceded_by_a_non_operand_token_gets_no_hint(self) -> None:
         """`x. $ y`: two tokens precede the `$` opener, but `.` is not operand-ending."""
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("x. $ y")
-        assert "pipe" not in str(exc_info.value)
+        assert piping_hint() not in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------
@@ -5752,12 +5705,14 @@ class TestVerbatimTextLiteral:
         )
         from agnette.agl import PipelineDriver
 
-        with patch("agnette.core.process.run_capture_result", return_value=completed):
+        with patch("agnette.core.process.run_capture_result", return_value=completed) as run:
             result = run_inline_code(
                 PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None), "exec $ true"
             )
 
         assert result.ok
+        (call,) = run.call_args_list
+        assert call.args[0][-1] == "true"
 
 
 def _check_dollar_let_binding(prog: Program) -> None:

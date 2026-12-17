@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
-from agnette.agent.runner import cleanup_temp_files, command_targets_session_id
 from agnette.agent.session.cli_adapters import AgentCommandSessionBackend, open_cli_session
 from agnette.agent.session.protocol import (
     BackendSettings,
@@ -17,7 +19,6 @@ from agnette.agent.session.protocol import (
 from agnette.agent.session.service import SessionService
 from agnette.agent.spec import AgentCommand, SessionTransport
 from agnette.core.process import CapturedOutput, ProcessCaptureResult
-from agnette.util.interp import InterpolationError
 from tests._agl_helpers import unavailable_sandbox_context
 
 
@@ -135,13 +136,6 @@ def test_open_converts_malformed_placeholder_to_an_open_error() -> None:
     assert raised.value.operation == "open"
 
 
-def test_command_session_target_check_adds_the_malformed_element_context() -> None:
-    with pytest.raises(InterpolationError) as raised:
-        command_targets_session_id(["runner", "--invalid=%{"])
-
-    assert raised.value.context == "in command element '--invalid=%{'"
-
-
 def test_open_does_not_accept_an_escaped_session_id_placeholder() -> None:
     with pytest.raises(SessionHostError) as raised:
         _open(r"runner --session='\%{SESSION_ID}'")
@@ -192,7 +186,8 @@ def test_asks_reuse_one_underlying_id_with_a_symmetric_command_shape(
     assert second.content == "answer"
     assert len(captured) == 2
     assert _non_prompt_args(captured[0]) == _non_prompt_args(captured[1])
-    assert captured[0][1] == captured[1][1]
+    assert captured[0][:2] == ["runner", "--session"]
+    UUID(captured[0][2])
 
 
 def test_ask_runs_the_process_under_the_environment_fixed_at_open(
@@ -238,9 +233,11 @@ def test_ask_interpolates_mixed_prompt_session_and_escaped_placeholders(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: list[list[str]] = []
+    prompts: list[str] = []
 
     def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
         captured.append(argv)
+        prompts.append(Path(argv[3].removeprefix("--input=")).read_text(encoding="utf-8"))
         return _capture_result()
 
     monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
@@ -251,10 +248,12 @@ def test_ask_interpolates_mixed_prompt_session_and_escaped_placeholders(
 
     backend.ask(SessionAskRequest(prompt="question"))
 
-    assert captured[0][1].startswith("--session=")
-    assert captured[0][2] == "--literal=%{SESSION_ID}"
-    assert captured[0][3].startswith("--input=")
-    assert not any(arg.startswith("@") for arg in captured[0])
+    [argv] = captured
+    UUID(argv[1].removeprefix("--session="))
+    assert argv[2] == "--literal=%{SESSION_ID}"
+    assert prompts == ["question"]
+    assert not Path(argv[3].removeprefix("--input=")).exists()
+    assert not any(arg.startswith("@") for arg in argv)
 
 
 @pytest.mark.parametrize(
@@ -301,22 +300,25 @@ def test_ask_preserves_failed_process_diagnostics(
     assert error.call_info.exit_code == returncode
 
 
-def _fail_cleanup(monkeypatch: pytest.MonkeyPatch) -> list[list[Path]]:
-    """Make prompt cleanup raise after removing the files; return the recorded calls."""
-    calls: list[list[Path]] = []
+@contextmanager
+def _failing_unlink(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Path]]:
+    """Make each file removal raise after removing the file; yield the removed paths."""
+    removed: list[Path] = []
+    unlink = Path.unlink
 
-    def failing_cleanup(temp_files: list[Path]) -> None:
-        calls.append(temp_files)
-        cleanup_temp_files(temp_files)
+    def failing_unlink(path: Path, missing_ok: bool = False) -> None:
+        unlink(path, missing_ok)
+        removed.append(path)
         raise OSError("cleanup failed")
 
-    monkeypatch.setattr("agnette.agent.session.cli_adapters.cleanup_temp_files", failing_cleanup)
-    return calls
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", failing_unlink)
+        yield removed
 
 
-def _assert_cleaned(calls: list[list[Path]]) -> None:
-    assert calls
-    assert not any(path.exists() for paths in calls for path in paths)
+def _assert_cleaned(removed: list[Path]) -> None:
+    assert removed
+    assert not any(path.exists() for path in removed)
 
 
 def test_ask_preserves_failed_process_diagnostics_when_cleanup_fails(
@@ -333,16 +335,15 @@ def test_ask_preserves_failed_process_diagnostics_when_cleanup_fails(
         )
 
     monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
-    cleanup_calls = _fail_cleanup(monkeypatch)
     backend = _open("runner --session %{SESSION_ID}")
 
-    with pytest.raises(SessionAskError) as raised:
+    with _failing_unlink(monkeypatch) as removed, pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest(prompt="question"))
 
     assert raised.value.cause == "nonzero_exit"
     assert raised.value.exit_code == 2
     assert raised.value.stderr_tail == "runner failure"
-    _assert_cleaned(cleanup_calls)
+    _assert_cleaned(removed)
 
 
 def test_ask_reports_protocol_failure_for_undecodable_stdout_on_an_otherwise_successful_run(
@@ -396,14 +397,13 @@ def test_ask_preserves_an_interpolation_failure_when_cleanup_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("AGM_SESSION_TEST_MISSING", raising=False)
-    cleanup_calls = _fail_cleanup(monkeypatch)
     backend = _open("runner --session=%{SESSION_ID} --option=%{AGM_SESSION_TEST_MISSING}")
 
-    with pytest.raises(SessionAskError) as raised:
+    with _failing_unlink(monkeypatch) as removed, pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest(prompt="question"))
 
     assert raised.value.cause == "interpolation_failure"
-    _assert_cleaned(cleanup_calls)
+    _assert_cleaned(removed)
 
 
 def test_ask_cleans_up_after_an_interrupt_without_masking_it(
@@ -413,13 +413,12 @@ def test_ask_cleans_up_after_an_interrupt_without_masking_it(
         raise KeyboardInterrupt
 
     monkeypatch.setattr("agnette.agent.runner.run_capture_result", interrupted_run_capture_result)
-    cleanup_calls = _fail_cleanup(monkeypatch)
     backend = _open("runner --session %{SESSION_ID}")
 
-    with pytest.raises(KeyboardInterrupt):
+    with _failing_unlink(monkeypatch) as removed, pytest.raises(KeyboardInterrupt):
         backend.ask(SessionAskRequest(prompt="question"))
 
-    _assert_cleaned(cleanup_calls)
+    _assert_cleaned(removed)
 
 
 def test_ask_surfaces_cleanup_failure_after_a_successful_process(
@@ -429,13 +428,12 @@ def test_ask_surfaces_cleanup_failure_after_a_successful_process(
         return _capture_result()
 
     monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
-    cleanup_calls = _fail_cleanup(monkeypatch)
     backend = _open("runner --session %{SESSION_ID}")
 
-    with pytest.raises(OSError, match="cleanup failed"):
+    with _failing_unlink(monkeypatch) as removed, pytest.raises(OSError, match="cleanup failed"):
         backend.ask(SessionAskRequest(prompt="question"))
 
-    _assert_cleaned(cleanup_calls)
+    _assert_cleaned(removed)
 
 
 def test_reset_mints_a_new_underlying_id(

@@ -18,7 +18,6 @@ from agnette.agl.pipeline import PipelineDriver, RunResult
 from agnette.agl.repl.entry import EntryResult
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.semantics.values import IntValue
-from agnette.config.context import ConfigContext, current_config_context
 from agnette.packages import python_deps
 from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
 from agnette.packages.layout import StoreScope
@@ -154,13 +153,19 @@ def test_unsatisfied_requirement_of_the_active_store_package_suggests_syncing() 
     _assert_requirement_diagnostic(result)
 
 
+def _enter_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Make a fresh directory the current AgM project, as ``PROJ_DIR`` names it."""
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PROJ_DIR", str(project))
+    return project
+
+
 def test_unsatisfied_requirement_of_the_active_project_package_suggests_a_project_sync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    context = ConfigContext(home=current_config_context().home, proj_dir=project, cwd=tmp_path)
-    monkeypatch.setattr("agnette.config.context.current_config_context", lambda: context)
+    project = _enter_project(tmp_path, monkeypatch)
     store = project_store(project)
     tree = store.package_path("python_requirement", _package().manifest.version)
     shutil.copytree(_PACKAGE, tree)
@@ -177,10 +182,7 @@ def test_unsatisfied_requirement_of_the_active_project_package_suggests_a_projec
 @pytest.fixture()
 def project_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Install the fixture package in the current project's store; return its overlay path."""
-    project = tmp_path / "project"
-    project.mkdir()
-    context = ConfigContext(home=current_config_context().home, proj_dir=project, cwd=tmp_path)
-    monkeypatch.setattr("agnette.config.context.current_config_context", lambda: context)
+    project = _enter_project(tmp_path, monkeypatch)
     monkeypatch.setattr(sys, "path", list(sys.path))
     store = project_store(project)
     shutil.copytree(_PACKAGE, store.package_path("python_requirement", _package().manifest.version))

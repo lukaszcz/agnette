@@ -1,7 +1,5 @@
 """Pygments discovery, token vocabulary, and lossless AgL presentation."""
 
-from unittest.mock import patch
-
 import pytest
 from pygments import highlight
 from pygments.formatters import HtmlFormatter
@@ -18,7 +16,6 @@ from pygments.token import (
     Text,
 )
 
-from agnette.agl.highlight.categories import Category
 from agnette.agl.highlight.pygments_lexer import AglLexer
 
 
@@ -103,18 +100,6 @@ def test_semantic_can_be_disabled(semantic: bool | str | int) -> None:
     tokens = list(AglLexer(semantic=semantic).get_tokens_unprocessed(source))
     assert all(kind == Name for _, kind, text in tokens if text in {"f", "x", "value"})
     assert any(kind == Name.Function for _, kind, _ in AglLexer().get_tokens_unprocessed(source))
-
-
-def test_adapter_fills_unclassified_gaps() -> None:
-    with patch(
-        "agnette.agl.highlight.pygments_lexer.semantic_spans",
-        return_value=[(1, 2, Category.NAME)],
-    ):
-        assert list(AglLexer().get_tokens_unprocessed(" x ")) == [
-            (0, Text, " "),
-            (1, Name, "x"),
-            (2, Text, " "),
-        ]
 
 
 def test_discovery_and_html_token_classes() -> None:

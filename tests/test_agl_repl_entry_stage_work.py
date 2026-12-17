@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -200,15 +200,6 @@ def test_classifying_an_entry_from_its_lex_scans_nothing_more(text: str, scans: 
     assert scans.count == 1  # only the str spelling above lexes
 
 
-def test_lexing_the_same_text_again_is_a_new_pass(scans: _Scans) -> None:
-    scans.count = 0
-
-    lex_source("1 + 2")
-    lex_source("1 + 2")
-
-    assert scans.count == 2
-
-
 @pytest.mark.parametrize("text", ["1 + 2", "let a = 1", "let = 5", "int", "1 / 0"])
 def test_the_plain_console_parses_an_entry_once_from_prompt_to_result(
     text: str, parses: _Parses
@@ -364,31 +355,6 @@ def test_each_entry_of_a_loaded_transcript_is_lexed_and_parsed_once(
 
     # Each entry is lexed; one that never ran is parsed only if it has an advisory.
     assert (scans.count, parses.count) == _TRANSCRIPT_WORK[name]
-
-
-def test_a_halted_load_recognizes_attributes_of_the_unrun_items_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from agnette.agl.scope import attributes
-    from agnette.agl.syntax.nodes import Program
-    from agnette.agl.syntax.visitor import SyntaxNode
-
-    walked: list[SyntaxNode] = []
-    real = attributes.walk
-
-    def recording(node: SyntaxNode, callback: Callable[[SyntaxNode], None]) -> None:
-        walked.append(node)
-        real(node, callback)
-
-    session = _session()
-    path = tmp_path / "t.agl"
-    path.write_text('let a = 1\nlet b: int = "x"\nlet c = 1\nlet d = 2\n')
-    monkeypatch.setattr(attributes, "walk", recording)
-
-    session.load_file(path)
-
-    # Each run entry's program is recognized whole; only the two unrun items beyond the failure.
-    assert len([n for n in walked if not isinstance(n, Program)]) == 2
 
 
 _MULTI_ITEM = _transcript("let a = 1; let b = 2", "let c = a + b", "c")

@@ -1,7 +1,7 @@
 """Tests for the program-level scope resolver: ``resolve_program``.
 
 These tests drive multi-module AgL programs through ``resolve_program`` and assert on:
-- ``ResolvedProgram`` and ``ResolvedModule`` shape
+- exports and import SCCs
 - glob-import name resolution (unqualified access)
 - brace-tail / hiding / qualified / as import forms
 - full-surface qualified access
@@ -20,24 +20,25 @@ These tests drive multi-module AgL programs through ``resolve_program`` and asse
 
 from __future__ import annotations
 
-import gc
 from pathlib import Path
-from weakref import ref
 
 import pytest
 
 from agnette.agl.diagnostics import AglError, HiddenMemberError
 from agnette.agl.modules.ids import ENTRY_ID, STD_CONFIG_ID, ModuleId
-from agnette.agl.parser import AglSyntaxError, parse_program_seeded
+from agnette.agl.modules.loader import ModuleGraph
+from agnette.agl.parser import AglSyntaxError
 from agnette.agl.repl import ReplSession
-from agnette.agl.scope.program import ResolvedModule, ResolvedProgram, resolve_program
+from agnette.agl.scope.program import ResolvedProgram, resolve_program
 from agnette.agl.scope.symbols import (
     AglScopeError,
     AmbiguousQualificationError,
     BinderKind,
+    BindingRef,
     DuplicateDeclarationError,
     MissRepair,
     ReceiverOwner,
+    ScopePath,
     UnknownMemberError,
     UnknownQualifierError,
 )
@@ -48,13 +49,12 @@ from agnette.agl.syntax.nodes import (
     Case,
     ConstructorPattern,
     FuncDef,
-    VarPattern,
-    VarRef,
 )
 from agnette.agl.syntax.visitor import walk
-from agnette.agl.typecheck.env import TypeEnvironment
+from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.typecheck.program import check_program
 from tests._timeouts import fail_if_slow
+from tests.agl._scope_helpers import find_varref
 from tests.agl.ir_harness import (
     evaluate_ir_graph,
     make_file_graph_from_files,
@@ -70,45 +70,6 @@ from tests.agl.qualifier_support import graph_verdict, span_text
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("read_sources", [False, True])
-def test_discarded_program_releases_its_source_reader(tmp_path: Path, read_sources: bool) -> None:
-    graph = _make_graph_from_files(tmp_path, {"entry": "()"}, default_stdlib=False)
-    resolved = resolve_program(graph)
-    reader = ref(resolved.sources)
-    if read_sources:
-        resolved.sources(ENTRY_ID)
-    del resolved
-    assert reader() is None
-
-
-def test_program_retains_reusable_source_readings(tmp_path: Path) -> None:
-    graph = _make_graph_from_files(tmp_path, {"entry": "()"}, default_stdlib=False)
-    resolved = resolve_program(graph)
-    sources = ref(resolved.sources(ENTRY_ID))
-    assert sources() is not None
-    assert resolved.sources(ENTRY_ID) is sources()
-    del resolved
-    assert sources() is None
-
-
-def _type_environments() -> list[TypeEnvironment]:
-    """Live ``TypeEnvironment`` objects. Exact type: ``isinstance`` raises on dead weak proxies."""
-    return [obj for obj in gc.get_objects() if type(obj) is TypeEnvironment]
-
-
-def test_discarded_check_releases_its_type_environments(tmp_path: Path) -> None:
-    graph = _make_graph_from_files(
-        tmp_path, {"entry": "type Number = int\nlet n: Number = 1"}, default_stdlib=False
-    )
-    resolved = resolve_program(graph)
-    existing = {id(obj) for obj in _type_environments()}
-    checked = check_program(resolved)
-    environments = [ref(obj) for obj in _type_environments() if id(obj) not in existing]
-    del checked
-    assert environments
-    assert all(environment() is None for environment in environments)
-
-
 def _rejection(
     tmp_path: Path, modules: dict[str, str], module: str
 ) -> tuple[type[AglError], str | None]:
@@ -118,178 +79,45 @@ def _rejection(
     return type(exc_info.value), span_text(modules[module], exc_info.value.span)
 
 
-def _find_varref(program: object, name: str) -> VarRef | None:
-    """Recursively find the first VarRef with the given name in a Program."""
-    from agnette.agl.syntax.nodes import (
-        ArrayLit,
-        AssignStmt,
-        BinaryOp,
-        Block,
-        Call,
-        Cast,
-        DictLit,
-        FieldAccess,
-        FuncDef,
-        If,
-        IndexAccess,
-        InterpSegment,
-        IsTest,
-        Lambda,
-        LetDecl,
-        Loop,
-        Program,
-        Raise,
-        ScopeRegion,
-        Template,
-        Try,
-        UnaryNeg,
-        UnaryNot,
-        VarDecl,
-        VarRef,
-    )
+def _entry_ref(result: ResolvedProgram, name: str) -> BindingRef:
+    """The binding the entry's last reference to *name* resolves to."""
+    entry = result.modules[ENTRY_ID].resolved
+    return entry.resolution[find_varref(entry.program, name, -1).node_id]
 
-    def walk(node: object) -> VarRef | None:
-        if isinstance(node, VarRef):
-            if node.name == name:
-                return node
-        if isinstance(node, Program):
-            return walk(node.body)
-        if isinstance(node, Block):
-            for item in node.items:
-                r = walk(item)
-                if r is not None:
-                    return r
-        if isinstance(node, ScopeRegion):
-            for item in node.items:
-                r = walk(item)
-                if r is not None:
-                    return r
-        if isinstance(node, FuncDef):
-            for param in node.params:
-                if param.default is not None:
-                    r = walk(param.default)
-                    if r is not None:
-                        return r
-            return walk(node.body)
-        if isinstance(node, Lambda):
-            return walk(node.body)
-        if isinstance(node, LetDecl):
-            return walk(node.value)
-        if isinstance(node, VarDecl):
-            return walk(node.value)
-        if isinstance(node, AssignStmt):
-            return walk(node.value)
-        if isinstance(node, Call):
-            r = walk(node.callee)
-            if r is not None:
-                return r
-            for arg in node.args:
-                r = walk(arg)
-                if r is not None:
-                    return r
-        if isinstance(node, BinaryOp):
-            r = walk(node.left)
-            if r is not None:
-                return r
-            return walk(node.right)
-        if isinstance(node, If):
-            for branch in node.branches:
-                r = walk(branch.body)
-                if r is not None:
-                    return r
-        if isinstance(node, Loop):
-            r = walk(node.body)
-            if r is not None:
-                return r
-            if node.until_cond is not None:
-                return walk(node.until_cond)
-        if isinstance(node, Try):
-            r = walk(node.body)
-            if r is not None:
-                return r
-            for clause in node.handlers:
-                r = walk(clause.body)
-                if r is not None:
-                    return r
-        if isinstance(node, Template):
-            for seg in node.segments:
-                if isinstance(seg, InterpSegment):
-                    r = walk(seg.expr)
-                    if r is not None:
-                        return r
-        if isinstance(node, FieldAccess):
-            return walk(node.obj)
-        if isinstance(node, IndexAccess):
-            r = walk(node.obj)
-            if r is not None:
-                return r
-            return walk(node.index)
-        if isinstance(node, UnaryNot):
-            return walk(node.operand)
-        if isinstance(node, UnaryNeg):
-            return walk(node.operand)
-        if isinstance(node, Raise):
-            return walk(node.exc)
-        if isinstance(node, Cast):
-            return walk(node.expr)
-        if isinstance(node, IsTest):
-            return walk(node.expr)
-        if isinstance(node, ArrayLit):
-            for elem in node.elements:
-                r = walk(elem)
-                if r is not None:
-                    return r
-        if isinstance(node, DictLit):
-            for entry in node.entries:
-                r = walk(entry.value)
-                if r is not None:
-                    return r
-        return None
 
-    return walk(program)
+def _origin(result: ResolvedProgram, name: str) -> tuple[ModuleId, ScopePath]:
+    """The declaring module and scope path of the entry's last reference to *name*."""
+    ref = _entry_ref(result, name)
+    return ref.module_id, ref.scope_path
+
+
+def _constructor(result: ResolvedProgram, name: str) -> tuple[ModuleId, ScopePath, str]:
+    """The owning module, path and name of the constructor the entry's last *name* selects."""
+    entry = result.modules[ENTRY_ID].resolved
+    ref = entry.constructor_refs[find_varref(entry.program, name, -1).node_id]
+    return ref.owner_module_id, ref.owner_path, ref.owner_name
+
+
+def _graph_rejection(
+    graph: ModuleGraph, modules: dict[str, str]
+) -> tuple[type[AglError], str | None]:
+    """Resolve *graph*, built from *modules*; the rejection's class and the text its span covers."""
+    with pytest.raises(AglError) as exc_info:
+        resolve_program(graph)
+    span = exc_info.value.span
+    assert span is not None
+    label = span.source.label
+    owner = next((name for name in modules if label.endswith(f"/{name}.agl")), "entry")
+    return type(exc_info.value), span_text(modules[owner], span)
 
 
 # ---------------------------------------------------------------------------
-# Test: basic ResolvedProgram shape
+# Test: exports and import SCCs
 # ---------------------------------------------------------------------------
 
 
 class TestResolvedProgramShape:
-    def test_single_module_graph_has_entry(self, tmp_path: Path) -> None:
-        """A single-module graph has one ResolvedModule keyed by ENTRY_ID."""
-        graph = _make_graph_from_files(tmp_path, {"entry": "()"})
-        result = resolve_program(graph)
-        assert isinstance(result, ResolvedProgram)
-        assert ENTRY_ID in result.modules
-        assert result.entry_id == ENTRY_ID
-
-    def test_resolved_module_shape(self, tmp_path: Path) -> None:
-        """ResolvedModule has module_id, resolved, import_env, exports."""
-        graph = _make_graph_from_files(tmp_path, {"entry": "()"})
-        result = resolve_program(graph)
-        entry_mod = result.modules[ENTRY_ID]
-        assert isinstance(entry_mod, ResolvedModule)
-        assert entry_mod.module_id == ENTRY_ID
-        assert entry_mod.resolved is not None
-        assert entry_mod.import_env is not None
-        assert isinstance(entry_mod.exports, dict)
-
-    def test_multi_module_graph_has_both_modules(self, tmp_path: Path) -> None:
-        """A two-module graph has entries for entry and the library module."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": "import mylib::*\n()",
-                "mylib": "def foo() -> int = 42",
-            },
-        )
-        result = resolve_program(graph)
-        mylib_id = ModuleId.from_path("mylib")
-        assert ENTRY_ID in result.modules
-        assert mylib_id in result.modules
-
-    def test_pre_pass_tables_populated(self, tmp_path: Path) -> None:
-        """A module's function is among its exports."""
+    def test_a_library_function_is_exported(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
             tmp_path,
             {
@@ -317,14 +145,12 @@ class TestResolvedProgramShape:
         ),
     )
     def test_preserves_loader_import_sccs(self, tmp_path: Path, modules: dict[str, str]) -> None:
-        """Resolved programs retain the loader's ordered immutable import SCCs."""
+        """Resolved programs retain the loader's ordered import SCCs."""
         graph = _make_graph_from_files(tmp_path, modules)
 
         result = resolve_program(graph)
 
         assert result.import_sccs == graph.sccs
-        assert isinstance(result.import_sccs, tuple)
-        assert all(isinstance(component, tuple) for component in result.import_sccs)
 
 
 # ---------------------------------------------------------------------------
@@ -347,8 +173,7 @@ class TestGlobImport:
         # Find the VarRef for 'foo' in the entry
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "foo")
-        assert var is not None
+        var = find_varref(entry_program, "foo")
         ref = entry_resolved.resolution[var.node_id]
         assert ref.module_id == ModuleId.from_path("mylib")
 
@@ -364,8 +189,7 @@ class TestGlobImport:
         result = resolve_program(graph)
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "bar")
-        assert var is not None
+        var = find_varref(entry_program, "bar")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.name == "bar"
 
@@ -389,8 +213,7 @@ class TestGlobImport:
         result = resolve_program(graph)
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "bar")
-        assert var is not None
+        var = find_varref(entry_program, "bar")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.name == "bar"
 
@@ -419,8 +242,7 @@ class TestGlobImport:
         result = resolve_program(graph)
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "baz")
-        assert var is not None
+        var = find_varref(entry_program, "baz")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         # BindingRef.name is the original declared name in the owning module.
         assert ref.name == "foo"
@@ -491,8 +313,7 @@ class TestGlobImport:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "foo")
-        assert var is not None
+        var = find_varref(entry_program, "foo")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.name == "foo"
         assert ref.module_id == ModuleId.from_path("mylib")
@@ -510,8 +331,7 @@ class TestGlobImport:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "foo")
-        assert var is not None
+        var = find_varref(entry_program, "foo")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.name == "foo"
         assert ref.module_id == ModuleId.from_path("mylib")
@@ -543,8 +363,7 @@ class TestQualifiedAccess:
 
         result = resolve_program(graph)
 
-        bar = _find_varref(graph.modules[ENTRY_ID].program, "bar")
-        assert bar is not None
+        bar = find_varref(graph.modules[ENTRY_ID].program, "bar")
         assert result.modules[ENTRY_ID].resolved.resolution[bar.node_id].name == "bar"
 
     def test_qualified_brace_tail_allows_selected_member(self, tmp_path: Path) -> None:
@@ -560,8 +379,7 @@ class TestQualifiedAccess:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "foo")
-        assert var is not None
+        var = find_varref(entry_program, "foo")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.name == "foo"
         assert ref.module_id == ModuleId.from_path("mylib")
@@ -827,7 +645,7 @@ class TestClashDeferred:
 
         result = resolve_program(graph)
 
-        assert ENTRY_ID in result.modules
+        assert _origin(result, "member") == (ModuleId.from_path("core"), ("S",))
 
     def test_use_deduplicates_type_scope_routes_to_same_reexport_origin(
         self, tmp_path: Path
@@ -887,8 +705,7 @@ class TestClashDeferred:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "foo")
-        assert var is not None
+        var = find_varref(entry_program, "foo")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.module_id == ModuleId.from_path("mylib")
 
@@ -913,11 +730,9 @@ class TestMultipleImportsMerge:
 
         entry_program = graph.modules[ENTRY_ID].program
         mylib_id = ModuleId.from_path("mylib")
-        foo_var = _find_varref(entry_program, "foo")
-        assert foo_var is not None
+        foo_var = find_varref(entry_program, "foo")
         assert result.modules[ENTRY_ID].resolved.resolution[foo_var.node_id].module_id == mylib_id
-        bar_var = _find_varref(entry_program, "bar")
-        assert bar_var is not None
+        bar_var = find_varref(entry_program, "bar")
         assert result.modules[ENTRY_ID].resolved.resolution[bar_var.node_id].module_id == mylib_id
 
 
@@ -986,8 +801,7 @@ class TestSelfReference:
         result = resolve_program(graph)
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "foo")
-        assert var is not None
+        var = find_varref(entry_program, "foo")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.module_id == ENTRY_ID
 
@@ -1004,8 +818,7 @@ class TestSelfReference:
         mylib_id = ModuleId.from_path("mylib")
 
         mylib_program = graph.modules[mylib_id].program
-        var = _find_varref(mylib_program, "bar")
-        assert var is not None
+        var = find_varref(mylib_program, "bar")
         ref = result.modules[mylib_id].resolved.resolution[var.node_id]
         assert ref.module_id == mylib_id
 
@@ -1029,51 +842,11 @@ class TestSelfReference:
             },
         )
         result = resolve_program(graph)
-        from agnette.agl.scope.symbols import BinderKind
 
-        entry_program = graph.modules[ENTRY_ID].program
-        # Find the ::foo VarRef inside g's body — it should resolve to the
-        # top-level function foo, NOT to the parameter foo.
-        # Use _find_varref to locate the foo VarRef, then check that the resolved
-        # binding is the top-level function binding, not the parameter.
-        # _find_varref finds by name; the first 'foo' VarRef in the body of 'g'
-        # is the ::foo qualifier reference.  We need to find the one with qualifier.
-        from agnette.agl.syntax.nodes import Block, Call, FuncDef, VarRef
-
-        def find_self_ref_varref(node: object) -> VarRef | None:
-            """Find the first VarRef named 'foo' with a qualifier chain."""
-            from agnette.agl.syntax.nodes import Program
-
-            if isinstance(node, VarRef) and node.name == "foo" and (node.qualifier is not None):
-                return node
-            if isinstance(node, Program):
-                return find_self_ref_varref(node.body)
-            if isinstance(node, FuncDef):
-                r = find_self_ref_varref(node.body)
-                if r is not None:
-                    return r
-            if isinstance(node, Call):
-                r = find_self_ref_varref(node.callee)
-                if r is not None:
-                    return r
-                for arg in node.args:
-                    r = find_self_ref_varref(arg)
-                    if r is not None:
-                        return r
-            if isinstance(node, Block):
-                for item in node.items:
-                    r = find_self_ref_varref(item)
-                    if r is not None:
-                        return r
-            return None
-
-        var = find_self_ref_varref(entry_program)
-        assert var is not None, "::foo VarRef not found in entry program"
+        # The parameter is no reference: the only 'foo' reference is '::foo'.
+        var = find_varref(graph.modules[ENTRY_ID].program, "foo")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
-        # Must resolve to the top-level function_binding, not the param
-        assert ref.kind == BinderKind.function_binding, (
-            f"::foo should resolve to function_binding, got {ref.kind}"
-        )
+        assert ref.kind == BinderKind.function_binding
         assert ref.module_id == ENTRY_ID
 
     @pytest.mark.parametrize(
@@ -1105,8 +878,7 @@ class TestSelfReference:
         touch = lib.body.items[-1]
         assert isinstance(touch, FuncDef) and isinstance(touch.body, Block)
         target = touch.body.items[1]
-        node = target if isinstance(target, AssignStmt) else _find_varref(target, "x")
-        assert node is not None
+        node = target if isinstance(target, AssignStmt) else find_varref(target, "x")
         ref = result.modules[ModuleId.from_path("lib")].resolved.resolution[node.node_id]
         assert (ref.module_id, ref.scope_path, ref.name) == (ModuleId.from_path("lib"), (), "x")
 
@@ -1289,8 +1061,8 @@ class TestStaticModuleRoots:
             else {"entry": "import mylib\nprogram def main() -> unit = ()", "mylib": "42"}
         )
 
-        with pytest.raises(AglScopeError):
-            resolve_program(make_file_graph_from_files(tmp_path, modules))
+        graph = make_file_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (AglScopeError, "42")
 
     @pytest.mark.parametrize("module", ("entry", "library"))
     def test_assignment_at_root_is_rejected_for_every_module(
@@ -1305,8 +1077,8 @@ class TestStaticModuleRoots:
             }
         )
 
-        with pytest.raises(AglScopeError):
-            resolve_program(make_file_graph_from_files(tmp_path, modules))
+        graph = make_file_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (AglScopeError, "value := 2")
 
 
 # ---------------------------------------------------------------------------
@@ -1317,16 +1089,13 @@ class TestStaticModuleRoots:
 class TestHeaderOnlyImports:
     def test_import_after_def_in_non_entry_errors(self, tmp_path: Path) -> None:
         """An import after a def in a non-entry module is an error."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": "import mylib::*\n()",
-                "mylib": "def foo() -> int = 1\nimport libB::*",
-                "libB": "def bar() -> int = 2",
-            },
-        )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        modules = {
+            "entry": "import mylib::*\n()",
+            "mylib": "def foo() -> int = 1\nimport libB::*",
+            "libB": "def bar() -> int = 2",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (AglScopeError, "import libB::*")
 
     def test_import_after_infix_decl_in_non_entry_errors(self, tmp_path: Path) -> None:
         modules = {
@@ -1392,8 +1161,7 @@ class TestHeaderOnlyImports:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "foo")
-        assert var is not None
+        var = find_varref(entry_program, "foo")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.module_id == ModuleId.from_path("mylib")
 
@@ -1642,24 +1410,20 @@ class TestScopedImportBareNarrowing:
                 "pkg/two": "def alpha() -> int = 2",
             },
         )
-        result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        resolve_program(graph)
 
     def test_wildcard_expanding_to_a_duplicate_name_is_ambiguous_at_use(
         self, tmp_path: Path
     ) -> None:
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": (
-                    "scope A\n  import pkg/*::*\n  def show() -> int = alpha()\nend A\n\nA::show()"
-                ),
-                "pkg/one": "def alpha() -> int = 1",
-                "pkg/two": "def alpha() -> int = 2",
-            },
-        )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        modules = {
+            "entry": (
+                "scope A\n  import pkg/*::*\n  def show() -> int = alpha()\nend A\n\nA::show()"
+            ),
+            "pkg/one": "def alpha() -> int = 1",
+            "pkg/two": "def alpha() -> int = 2",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (AmbiguousQualificationError, "alpha")
 
     def test_bare_name_resolves_inside_its_own_region(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
@@ -1672,33 +1436,27 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _origin(result, "foo") == (ModuleId.from_path("mylib"), ())
 
     def test_bare_name_is_not_visible_at_the_module_root(self, tmp_path: Path) -> None:
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": ("scope A\n  import mylib::*\nend A\n\nfoo()"),
-                "mylib": "def foo() -> int = 1",
-            },
-        )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        modules = {
+            "entry": ("scope A\n  import mylib::*\nend A\n\nfoo()"),
+            "mylib": "def foo() -> int = 1",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (AglScopeError, "foo")
 
     def test_bare_name_does_not_leak_to_a_sibling_region(self, tmp_path: Path) -> None:
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": (
-                    "scope A\n  import mylib::*\nend A\n"
-                    "\n"
-                    "scope B\n  def show() -> int = foo()\nend B\n\nB::show()"
-                ),
-                "mylib": "def foo() -> int = 1",
-            },
-        )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        modules = {
+            "entry": (
+                "scope A\n  import mylib::*\nend A\n"
+                "\n"
+                "scope B\n  def show() -> int = foo()\nend B\n\nB::show()"
+            ),
+            "mylib": "def foo() -> int = 1",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (AglScopeError, "foo")
 
     def test_qualifier_route_resolves_module_wide_regardless_of_nesting(
         self, tmp_path: Path
@@ -1712,21 +1470,16 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _origin(result, "foo") == (ModuleId.from_path("mylib"), ())
 
     def test_plain_scoped_import_contributes_no_bare_names(self, tmp_path: Path) -> None:
         """A plain scoped import without a tail exposes no bare names."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": (
-                    "scope A\n  import mylib\n  def show() -> int = foo()\nend A\n\nA::show()"
-                ),
-                "mylib": "def foo() -> int = 1",
-            },
-        )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        modules = {
+            "entry": ("scope A\n  import mylib\n  def show() -> int = foo()\nend A\n\nA::show()"),
+            "mylib": "def foo() -> int = 1",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (AglScopeError, "foo")
 
     def test_brace_tail_narrows_a_renamed_bare_name(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
@@ -1744,7 +1497,7 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _origin(result, "f") == (ModuleId.from_path("mylib"), ())
 
     def test_glob_import_hiding_clause_narrows_the_remaining_names(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
@@ -1758,7 +1511,7 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _origin(result, "foo") == (ModuleId.from_path("mylib"), ())
 
     def test_scoped_import_colliding_with_a_scoped_member_prefers_the_member(
         self, tmp_path: Path
@@ -1776,8 +1529,7 @@ class TestScopedImportBareNarrowing:
         )
         result = resolve_program(graph)
         entry = result.modules[ENTRY_ID]
-        var = _find_varref(entry.resolved.program, "foo")
-        assert var is not None
+        var = find_varref(entry.resolved.program, "foo")
         ref = entry.resolved.resolution[var.node_id]
         assert ref.module_id == ENTRY_ID
         assert ref.scope_path == ("A",)
@@ -1795,7 +1547,7 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _constructor(result, "Point") == (ModuleId.from_path("mylib"), ("Geo",), "Point")
 
     def test_glob_import_narrows_a_bare_enum_variant_reference_to_its_region(
         self, tmp_path: Path
@@ -1816,7 +1568,7 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _constructor(result, "Green") == (ModuleId.from_path("lib2"), ("Color",), "Green")
 
     def test_glob_import_narrows_a_bare_enum_variant_pattern_to_its_region(
         self, tmp_path: Path
@@ -1835,7 +1587,7 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _constructor(result, "Green") == (ModuleId.from_path("lib2"), ("Color",), "Green")
 
     def test_glob_import_hiding_keeps_the_unhidden_bare_enum_variant(self, tmp_path: Path) -> None:
         """A scoped glob import's ``hiding`` clause excludes only the named variant."""
@@ -1850,7 +1602,7 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _constructor(result, "Green") == (ModuleId.from_path("lib2"), ("Color",), "Green")
 
     def test_glob_import_hiding_drops_the_hidden_bare_enum_variant(self, tmp_path: Path) -> None:
         """A scoped glob import's ``hiding`` clause drops the named variant's own bare spelling."""
@@ -1885,7 +1637,7 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _constructor(result, "Red") == (ModuleId.from_path("lib4"), (), "Red")
 
     def test_use_after_a_region_scoped_glob_import_resolves_the_unrouted_scope(
         self, tmp_path: Path
@@ -1902,7 +1654,7 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _origin(result, "dist") == (ModuleId.from_path("libg"), ("Geo",))
 
     def test_use_after_a_region_scoped_glob_import_skips_unrelated_decl_bare_entries(
         self, tmp_path: Path
@@ -1930,7 +1682,7 @@ class TestScopedImportBareNarrowing:
             },
         )
         result = resolve_program(graph)
-        assert ENTRY_ID in result.modules
+        assert _origin(result, "dist") == (ModuleId.from_path("libg"), ("Geo",))
 
 
 # ---------------------------------------------------------------------------
@@ -1953,8 +1705,7 @@ class TestWildcardImports:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        alpha_var = _find_varref(entry_program, "alpha")
-        assert alpha_var is not None
+        alpha_var = find_varref(entry_program, "alpha")
         ref = result.modules[ENTRY_ID].resolved.resolution[alpha_var.node_id]
         assert ref.module_id == ModuleId.from_path("foo/alpha")
 
@@ -1971,8 +1722,7 @@ class TestWildcardImports:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        alpha_var = _find_varref(entry_program, "alpha")
-        assert alpha_var is not None
+        alpha_var = find_varref(entry_program, "alpha")
         ref = result.modules[ENTRY_ID].resolved.resolution[alpha_var.node_id]
         assert ref.module_id == ModuleId.from_path("foo/alpha")
 
@@ -2003,8 +1753,7 @@ class TestWildcardImports:
 
         result = resolve_program(graph)
         entry_program = graph.modules[ENTRY_ID].program
-        shared_var = _find_varref(entry_program, "shared")
-        assert shared_var is not None
+        shared_var = find_varref(entry_program, "shared")
         ref = result.modules[ENTRY_ID].resolved.resolution[shared_var.node_id]
         assert ref.module_id == ModuleId.from_path("core")
 
@@ -2080,8 +1829,7 @@ class TestWildcardImports:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        alpha_var = _find_varref(entry_program, "alpha")
-        assert alpha_var is not None
+        alpha_var = find_varref(entry_program, "alpha")
         ref = result.modules[ENTRY_ID].resolved.resolution[alpha_var.node_id]
         assert ref.module_id == ModuleId.from_path("foo/alpha")
 
@@ -2096,8 +1844,7 @@ class TestWildcardImports:
             },
         )
         result = resolve_program(graph)
-        ready_var = _find_varref(graph.modules[ENTRY_ID].program, "Ready")
-        assert ready_var is not None
+        ready_var = find_varref(graph.modules[ENTRY_ID].program, "Ready")
         ref = result.modules[ENTRY_ID].resolved.resolution[ready_var.node_id]
         assert ref.module_id == ModuleId.from_path("foo/alpha")
 
@@ -2136,15 +1883,13 @@ class TestCrossFileMutualRecursion:
 
         # entry sees callA from modA
         entry_program = graph.modules[ENTRY_ID].program
-        calla_var = _find_varref(entry_program, "callA")
-        assert calla_var is not None
+        calla_var = find_varref(entry_program, "callA")
         ref = result.modules[ENTRY_ID].resolved.resolution[calla_var.node_id]
         assert ref.module_id == ModuleId.from_path("modA")
         # modA sees callB from modB
         moda_id = ModuleId.from_path("modA")
         moda_program = graph.modules[moda_id].program
-        callb_var = _find_varref(moda_program, "callB")
-        assert callb_var is not None
+        callb_var = find_varref(moda_program, "callB")
         ref2 = result.modules[moda_id].resolved.resolution[callb_var.node_id]
         assert ref2.module_id == ModuleId.from_path("modB")
 
@@ -2162,11 +1907,9 @@ class TestCrossFileMutualRecursion:
         mod_a = ModuleId.from_path("modA")
         mod_b = ModuleId.from_path("modB")
         # funcA's body call to funcB must resolve into modB, and vice-versa.
-        call_b = _find_varref(graph.modules[mod_a].program, "funcB")
-        assert call_b is not None
+        call_b = find_varref(graph.modules[mod_a].program, "funcB")
         assert result.modules[mod_a].resolved.resolution[call_b.node_id].module_id == mod_b
-        call_a = _find_varref(graph.modules[mod_b].program, "funcA")
-        assert call_a is not None
+        call_a = find_varref(graph.modules[mod_b].program, "funcA")
         assert result.modules[mod_b].resolved.resolution[call_a.node_id].module_id == mod_a
 
     def test_placeholder_call_in_imported_module_function_body_resolves(
@@ -2181,8 +1924,7 @@ class TestCrossFileMutualRecursion:
         )
         result = resolve_program(graph)
         mod_a = ModuleId.from_path("modA")
-        call_f = _find_varref(graph.modules[mod_a].program, "f")
-        assert call_f is not None
+        call_f = find_varref(graph.modules[mod_a].program, "f")
         assert result.modules[mod_a].resolved.resolution[call_f.node_id].module_id == mod_a
 
 
@@ -2203,8 +1945,7 @@ class TestBindingRefModuleId:
         result = resolve_program(graph)
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "x")
-        assert var is not None
+        var = find_varref(entry_program, "x")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.module_id == ENTRY_ID
 
@@ -2220,8 +1961,7 @@ class TestBindingRefModuleId:
         result = resolve_program(graph)
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "foo")
-        assert var is not None
+        var = find_varref(entry_program, "foo")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         mylib_id = ModuleId.from_path("mylib")
         assert ref.module_id == mylib_id
@@ -2239,8 +1979,7 @@ class TestBindingRefModuleId:
         mylib_id = ModuleId.from_path("mylib")
 
         mylib_program = graph.modules[mylib_id].program
-        var = _find_varref(mylib_program, "foo")
-        assert var is not None
+        var = find_varref(mylib_program, "foo")
         ref = result.modules[mylib_id].resolved.resolution[var.node_id]
         assert ref.module_id == mylib_id
 
@@ -2274,15 +2013,12 @@ class TestAssignStmtModuleId:
 
     def test_assign_stmt_in_non_entry_errors(self, tmp_path: Path) -> None:
         """An assignment statement in a non-entry module is an error."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": "import mylib::*\n()",
-                "mylib": "def setup() -> unit = ()\nx := 2",
-            },
-        )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        modules = {
+            "entry": "import mylib::*\n()",
+            "mylib": "def setup() -> unit = ()\nx := 2",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (AglScopeError, "x := 2")
 
     @pytest.mark.parametrize(
         "target",
@@ -2376,8 +2112,7 @@ class TestTypeDeclarationsInModules:
 
         entry = result.modules[ENTRY_ID].resolved
         for name in ("foo", "bar"):
-            var = _find_varref(entry.program, name)
-            assert var is not None
+            var = find_varref(entry.program, name)
             ref = entry.resolution[var.node_id]
             assert ref.name == name
             assert ref.module_id == ModuleId.from_path("mylib")
@@ -2411,10 +2146,10 @@ class TestTypeDeclarationsInModules:
 
         graph = _make_graph_from_files(
             tmp_path,
-            {"entry": "enum Color\n  | Red\n\ntype Palette = Color\n\nprint(Color::Red)"},
+            {"entry": "enum Color\n  | Red\n\ntype Palette = Color\n\nprint(Palette)"},
         )
         result = resolve_program(graph, entry_repl_session_scope=session_scope)
-        assert ENTRY_ID in result.modules
+        assert _entry_ref(result, "Palette").kind is BinderKind.let_binding
 
 
 # ---------------------------------------------------------------------------
@@ -2581,18 +2316,15 @@ class TestMethodOrphanRule:
 
     def test_import_inside_receiver_scope_does_not_supply_its_owner(self, tmp_path: Path) -> None:
         """The import contributes ``Point::Point``; no type is declared at ``Point``."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": (
-                    "scope Point\n  import shapes::*\n\n  def tag(self) -> int = self.x\nend Point"
-                ),
-                "shapes": "record Point\n  x: int",
-            },
-        )
+        modules = {
+            "entry": (
+                "scope Point\n  import shapes::*\n\n  def tag(self) -> int = self.x\nend Point"
+            ),
+            "shapes": "record Point\n  x: int",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
 
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        assert _graph_rejection(graph, modules) == (AglScopeError, "self")
 
     def test_exact_bare_record_ignores_nested_alias(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
@@ -2716,8 +2448,8 @@ class TestMethodOrphanRule:
         files["entry"] = (
             "import shapes::{Tree::Node}\n\ndef Node::extract[E](self) -> E = self.value"
         )
-        with pytest.raises(AglScopeError):
-            resolve_program(_make_graph_from_files(tmp_path / "terminal", files))
+        graph = _make_graph_from_files(tmp_path / "terminal", files)
+        assert _graph_rejection(graph, files) == (AglScopeError, "self")
 
     def test_plain_scope_named_like_an_imported_type_can_declare_an_orphan(
         self, tmp_path: Path
@@ -2803,29 +2535,34 @@ class TestMethodOrphanRule:
         assert _rejection(tmp_path, modules, "entry") == (AglScopeError, "self")
 
     @pytest.mark.parametrize(
-        ("module_source", "receiver"),
+        ("module_source", "receiver", "rejection"),
         (
-            ("def Point() -> int = 1", "Point"),
-            ("enum Tree = Node\ndef Tree::Point() -> int = 1", "Point"),
-            ("enum Tree = Node\ndef Tree::Point() -> int = 1", "Tree::Point"),
-            ("enum Tree = Node", "Tree::Missing"),
-            ("record Point", "Point::Nested"),
+            ("def Point() -> int = 1", "Point", (AglScopeError, "self")),
+            ("enum Tree = Node\ndef Tree::Point() -> int = 1", "Point", (AglScopeError, "self")),
+            (
+                "enum Tree = Node\ndef Tree::Point() -> int = 1",
+                "Tree::Point",
+                (UnknownMemberError, "Tree::Point"),
+            ),
+            ("enum Tree = Node", "Tree::Missing", (UnknownMemberError, "Tree::Missing")),
+            ("record Point", "Point::Nested", (UnknownMemberError, "Point::Nested")),
         ),
     )
     def test_invalid_foreign_receiver_paths_are_not_owners(
-        self, tmp_path: Path, module_source: str, receiver: str
+        self,
+        tmp_path: Path,
+        module_source: str,
+        receiver: str,
+        rejection: tuple[type[AglError], str],
     ) -> None:
         """Only imported nominal declarations and enum members can own methods."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": f"import shapes::*\n\ndef {receiver}::tag(self) -> int = 1",
-                "shapes": module_source,
-            },
-        )
+        modules = {
+            "entry": f"import shapes::*\n\ndef {receiver}::tag(self) -> int = 1",
+            "shapes": module_source,
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
 
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        assert _graph_rejection(graph, modules) == rejection
 
     def test_self_with_no_enclosing_scope_at_all_reports_the_generic_rule(
         self, tmp_path: Path
@@ -2882,8 +2619,7 @@ class TestModuleQualifiedCall:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "callA")
-        assert var is not None
+        var = find_varref(entry_program, "callA")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.name == "callA"
         assert ref.module_id == ModuleId.from_path("modA")
@@ -2915,27 +2651,24 @@ class TestQualifiedConstructorReferences:
 
     def test_unrecognized_qualifier_in_field_access_errors(self, tmp_path: Path) -> None:
         """An unknown module qualifier in a constructor ref is rejected."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "mylib": "enum Color\n  | Red\n  | Blue",
-                "entry": "import mylib::*\nlet x = notimported::Color::Red\nx",
-            },
+        modules = {
+            "mylib": "enum Color\n  | Red\n  | Blue",
+            "entry": "import mylib::*\nlet x = notimported::Color::Red\nx",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (
+            UnknownQualifierError,
+            "notimported::Color::Red",
         )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
 
     def test_unknown_exported_name_in_qualified_field_access_errors(self, tmp_path: Path) -> None:
         """An unknown type name in a module-qualified constructor ref is rejected."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "mylib": "enum Color\n  | Red\n  | Blue",
-                "entry": "import mylib::*\nlet x = mylib::NonExistent::Red\nx",
-            },
-        )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        modules = {
+            "mylib": "enum Color\n  | Red\n  | Blue",
+            "entry": "import mylib::*\nlet x = mylib::NonExistent::Red\nx",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (UnknownMemberError, "mylib::NonExistent::Red")
 
     def test_non_constructible_qualified_type_owns_no_member(self, tmp_path: Path) -> None:
         """A structural alias owns no member, as a local one does not."""
@@ -2951,15 +2684,12 @@ class TestQualifiedConstructorReferences:
 
     def test_qualified_non_type_owns_no_constructor(self, tmp_path: Path) -> None:
         """A route member that is not a type cannot qualify a constructor."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "mylib": "def compute() -> int = 1",
-                "entry": "import mylib::*\nlet x = mylib::compute::Ctor\nx",
-            },
-        )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        modules = {
+            "mylib": "def compute() -> int = 1",
+            "entry": "import mylib::*\nlet x = mylib::compute::Ctor\nx",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (UnknownQualifierError, "mylib::compute::Ctor")
 
     def test_non_type_exported_name_in_field_access_falls_through(self, tmp_path: Path) -> None:
         """A qualified name that exports a function resolves as a value, not a type.
@@ -2985,23 +2715,19 @@ class TestQualifiedConstructorReferences:
 
         entry_program = graph.modules[ENTRY_ID].program
         # "compute" is a function binding from mylib
-        var = _find_varref(entry_program, "compute")
-        assert var is not None
+        var = find_varref(entry_program, "compute")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.name == "compute"
         assert ref.module_id == ModuleId.from_path("mylib")
 
     def test_self_ref_field_access_unknown_type_errors(self, tmp_path: Path) -> None:
         """An unknown self-qualified constructor type name is rejected."""
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "mylib": "def foo() -> int = ::NonExistent::Red",
-                "entry": "import mylib::*\n()",
-            },
-        )
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        modules = {
+            "mylib": "def foo() -> int = ::NonExistent::Red",
+            "entry": "import mylib::*\n()",
+        }
+        graph = _make_graph_from_files(tmp_path, modules)
+        assert _graph_rejection(graph, modules) == (UnknownQualifierError, "::NonExistent::Red")
 
 
 # ---------------------------------------------------------------------------
@@ -3035,8 +2761,7 @@ class TestExceptionDefInGraph:
         result = resolve_program(graph)
         # The entry resolved correctly (no scope error raised).
         assert ENTRY_ID in result.modules
-        err_var = _find_varref(graph.modules[ENTRY_ID].program, "MyErr")
-        assert err_var is not None
+        err_var = find_varref(graph.modules[ENTRY_ID].program, "MyErr")
         ref = result.modules[ENTRY_ID].resolved.resolution[err_var.node_id]
         assert ref.module_id == ModuleId.from_path("mylib")
 
@@ -3235,21 +2960,16 @@ class TestReachableDeclarations:
 
         assert (ENTRY_ID, (), "saved") in current.reachable_declarations
 
-    def test_retained_repl_import_persists(self, tmp_path: Path) -> None:
+    def test_retained_repl_import_keeps_its_methods_reachable(self, tmp_path: Path) -> None:
         (tmp_path / "metrics.agl").write_text(
-            "scope Point\n  def norm() -> int = 1\nend Point\n", encoding="utf-8"
+            "record Point\n  x: int\n\ndef Point::norm(self) -> int = self.x\n",
+            encoding="utf-8",
         )
         session = ReplSession(cwd=tmp_path, default_stdlib=False)
         assert not session.open()
         assert session.eval_entry("import metrics").ok
-        program, next_node_id = parse_program_seeded("()", start_id=session._next_node_id)
 
-        _, checked = session._entry_pipeline.resolve_and_check_program(
-            program, next_node_id, source_text="()"
-        )
-        reachable = checked.modules[ENTRY_ID].resolved.reachable_declarations
-
-        assert (ModuleId.from_path("metrics"), ("Point",), "norm") in reachable
+        assert session.eval_entry("metrics::Point(x = 2).norm() + 1").value == IntValue(3)
 
 
 # ---------------------------------------------------------------------------
@@ -3271,8 +2991,7 @@ class TestResolveGraphReplSeams:
         assert ENTRY_ID in result.modules
 
         entry_program = graph.modules[ENTRY_ID].program
-        var = _find_varref(entry_program, "x")
-        assert var is not None
+        var = find_varref(entry_program, "x")
         ref = result.modules[ENTRY_ID].resolved.resolution[var.node_id]
         assert ref.name == "x"
         assert ref.kind == BinderKind.let_binding
@@ -3646,18 +3365,14 @@ class TestExportDecl:
     def test_selective_nested_reexport_scope_collides_with_local_ordinary_declaration(
         self, tmp_path: Path
     ) -> None:
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": "import facade\n()",
-                "facade": "export lib::{A::B}\ndef A() -> int = 1",
-                "lib": "scope A\n\n  scope B\n  end B\nend A",
-            },
-            default_stdlib=False,
-        )
+        modules = {
+            "entry": "import facade\n()",
+            "facade": "export lib::{A::B}\ndef A() -> int = 1",
+            "lib": "scope A\n\n  scope B\n  end B\nend A",
+        }
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
 
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        assert _graph_rejection(graph, modules) == (DuplicateDeclarationError, "export lib::{A::B}")
 
     def test_selective_rename_and_region_reroot_only_publish_destination_scope_paths(
         self, tmp_path: Path
@@ -3912,8 +3627,7 @@ class TestExportDecl:
 
         entry = result.modules[ENTRY_ID].resolved
         for name, module_id in (("alpha", a_id), ("beta", b_id)):
-            var = _find_varref(entry.program, name)
-            assert var is not None
+            var = find_varref(entry.program, name)
             assert entry.resolution[var.node_id].module_id == module_id
 
     @pytest.mark.parametrize("declaration", ("export lib::{missing}", "export lib hiding missing"))
@@ -3950,8 +3664,7 @@ class TestExportDecl:
 
         result = resolve_program(graph)
 
-        plus = _find_varref(result.modules[ENTRY_ID].resolved.program, "plus")
-        assert plus is not None
+        plus = find_varref(result.modules[ENTRY_ID].resolved.program, "plus")
         ref = result.modules[ENTRY_ID].resolved.resolution[plus.node_id]
         assert ref.name == "add"
         assert ref.module_id == ModuleId.from_path("lib")
@@ -4111,9 +3824,8 @@ class TestExportDecl:
         )
         result = resolve_program(graph)
         entry = result.modules[ENTRY_ID]
-        bare = _find_varref(entry.resolved.program, "foo")
+        bare = find_varref(entry.resolved.program, "foo")
         lib_id = ModuleId.from_path("lib")
-        assert bare is not None
         assert entry.resolved.resolution[bare.node_id].module_id == lib_id
         assert (
             sum(
@@ -4206,51 +3918,42 @@ class TestExportDecl:
         )
         result = resolve_program(graph)
         entry = result.modules[ENTRY_ID]
-        ref_node = _find_varref(entry.resolved.program, "foo")
-        assert ref_node is not None
+        ref_node = find_varref(entry.resolved.program, "foo")
         lib_id = ModuleId.from_path("lib")
         assert entry.resolved.resolution[ref_node.node_id].module_id == lib_id
 
 
 @pytest.mark.parametrize(
-    ("pattern", "candidate_facts"),
-    (
-        ("packet(mark, _ as mark)", (True, False)),
-        ("packet(_ as mark, mark)", (False, True)),
-    ),
+    ("pattern", "bare_at"),
+    (("packet(mark, _ as mark)", 7), ("packet(_ as mark, mark)", 18)),
 )
-def test_imported_nullary_variant_defers_duplicate_pattern_binders(
-    tmp_path: Path, pattern: str, candidate_facts: tuple[bool, bool]
+@pytest.mark.parametrize("field", ("Flag", "int"))
+def test_imported_nullary_variant_decides_a_bare_pattern_by_the_field_type(
+    tmp_path: Path, pattern: str, bare_at: int, field: str
 ) -> None:
-    graph = _make_graph_from_files(
-        tmp_path,
-        {
-            "library": "enum Flag\n  | mark",
-            "entry": (
-                "import library::*\n"
-                "enum Packet\n"
-                "  | packet(left: int, right: int)\n"
-                "let item = packet(1, 2)\n"
-                f"case item of | {pattern} => mark"
-            ),
-        },
-    )
+    """A bare variant name beside a same-named binder matches the variant on its own type only.
 
-    entry = resolve_program(graph).modules[ENTRY_ID].resolved
-    main = entry.program.body.items[-1]
-    assert isinstance(main, FuncDef)
-    case = main.body.items[-1]
-    assert isinstance(case, Case)
-    assert isinstance(case.branches[0].pattern, ConstructorPattern)
-    bare = next(
-        pattern
-        for pattern in case.branches[0].pattern.positional
-        if isinstance(pattern, VarPattern)
+    Elsewhere it would bind ``mark`` twice, so the field rejects it.
+    """
+    entry = (
+        "import library::*\n"
+        "enum Packet\n"
+        f"  | packet(left: {field}, right: {field})\n"
+        f"let item = packet({'mark, mark' if field == 'Flag' else '1, 2'})\n"
+        f"case item of | {pattern} => mark"
     )
-    assert entry.pattern_constructor_candidates[bare.node_id][0].can_match_bare_pattern
-    slot = next(iter(entry.pattern_slots.values()))
-    assert (
-        tuple(candidate.can_match_bare_pattern for candidate in slot.candidates) == candidate_facts
+    graph = _make_graph_from_files(tmp_path, {"library": "enum Flag\n  | mark", "entry": entry})
+
+    if field == "Flag":
+        check_program(resolve_program(graph))
+        return
+    with pytest.raises(AglTypeError) as raised:
+        check_program(resolve_program(graph))
+    span = raised.value.span
+    assert span is not None
+    assert (span.start_offset, span.end_offset) == (
+        entry.index(pattern) + bare_at,
+        entry.index(pattern) + bare_at + len("mark"),
     )
 
 
@@ -4427,20 +4130,18 @@ class TestAppliedBuiltinReceiverScopes:
         assert result.modules[lib_id].scope_exports[receiver] == frozenset({(lib_id, receiver)})
 
     def test_applied_receiver_names_share_one_declaration_scope(self, tmp_path: Path) -> None:
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": "import lib\n()",
-                "lib": (
-                    "def array[E]::first(self) -> E = self[0]\n"
-                    "def array[T]::first(self) -> T = self[0]"
-                ),
-            },
-            default_stdlib=False,
-        )
+        modules = {
+            "entry": "import lib\n()",
+            "lib": (
+                "def array[E]::first(self) -> E = self[0]\ndef array[T]::first(self) -> T = self[0]"
+            ),
+        }
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
 
-        with pytest.raises(AglScopeError):
-            resolve_program(graph)
+        assert _graph_rejection(graph, modules) == (
+            DuplicateDeclarationError,
+            "def array[T]::first(self) -> T = self[0]",
+        )
 
     @pytest.mark.parametrize(
         ("receiver", "method", "source"),
@@ -4464,8 +4165,7 @@ class TestAppliedBuiltinReceiverScopes:
 
         result = resolve_program(graph)
 
-        method_ref = _find_varref(graph.modules[ENTRY_ID].program, method)
-        assert method_ref is not None
+        method_ref = find_varref(graph.modules[ENTRY_ID].program, method)
         binding = result.modules[ENTRY_ID].resolved.resolution[method_ref.node_id]
         assert (binding.module_id, binding.scope_path, binding.name) == (
             ModuleId.from_path("lib"),

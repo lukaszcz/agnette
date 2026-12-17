@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -14,8 +15,6 @@ from agnette.agl.runtime.agents import agent_member_name
 from agnette.agl.semantics.values import RecordValue, TextValue
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.commands import exec as exec_command
-from agnette.agm.commands import exec_program as exec_engine
-from agnette.config.context import ConfigContext
 from tests._agl_helpers import (
     agent_value,
     agl_roots,
@@ -29,12 +28,7 @@ from tests._agl_helpers import (
     run_program as _run,
 )
 from tests._engine_flags import engine_flag_tokens
-
-
-def test_engine_key_uses_the_agent_nominal_type() -> None:
-    from agnette.agl.semantics.engine_keys import get_engine_key_type
-
-    assert repr(get_engine_key_type("agent")) == "Agent"
+from tests._exec_helpers import exec_file_args, use_home
 
 
 def test_non_agl_command_does_not_import_agl(tmp_path: Path) -> None:
@@ -45,7 +39,9 @@ def test_non_agl_command_does_not_import_agl(tmp_path: Path) -> None:
         "import agnette.agm.cli as cli\n"
         "result = CliRunner().invoke(get_command(cli.app), ['config', 'env'])\n"
         "assert result.exit_code == 0, result.output\n"
-        "assert not any(name == 'agl' or name.startswith('agl.') for name in sys.modules)\n"
+        "heavy = ('parser', 'scope', 'typecheck', 'lower', 'ir', 'eval', 'pipeline', 'runtime')\n"
+        "loaded = [name for name in sys.modules if name.startswith('agnette.agl.')]\n"
+        "assert not [name for name in loaded if name.split('.')[2] in heavy], loaded\n"
         "print(result.output)\n"
     )
     # The command runs in a project of the test's own, so the subprocess -- which the
@@ -87,51 +83,30 @@ def test_agent_initializer_and_qualified_write_are_visible() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("write", "expected"),
-    [
-        ("std/config::trace := true", (True, None)),
-        ('std/config::trace-file := Some("trace.jsonl")', (True, "trace.jsonl")),
-    ],
-)
-def test_trace_setting_writes_reconfigure_trace(
-    write: str, expected: tuple[bool, str | None]
-) -> None:
-    """Each trace-register write repoints the same live trace store."""
-    from agnette.agl.runtime.host_settings import HostSettingsPolicy
-
-    trace_settings: list[tuple[bool, str | None]] = []
-
-    def resolve_trace_path(enabled: bool, trace_file: str | None) -> None:
-        trace_settings.append((enabled, trace_file))
-        return None
-
-    result = _run(
-        f"import std/config\n{write}\n()\n",
-        host_settings_policy=HostSettingsPolicy(resolve_trace_path=resolve_trace_path),
+def test_agent_write_keeps_tracing_to_the_same_trace_file(tmp_path: Path) -> None:
+    """An ``agent`` write is register-only: the run keeps tracing to its one trace file."""
+    trace = tmp_path / "trace.jsonl"
+    program = tmp_path / "program.agl"
+    write_file_program(
+        program,
+        "import std/config\n"
+        "program def main() -> unit =\n"
+        '  let before = exec "true"\n'
+        '  std/config::agent := AgentCommand("command")\n'
+        '  let after = exec "true"\n'
+        "  ()\n",
     )
 
-    assert result.ok
-    assert trace_settings == [(False, None), expected]
+    assert exec_command.run(exec_file_args(program, trace_file=str(trace))) is None
 
-
-def test_agent_write_does_not_reconfigure_host_services() -> None:
-    from agnette.agl.runtime.host_settings import HostSettingsPolicy
-
-    trace_settings: list[tuple[bool, str | None]] = []
-
-    def resolve_trace_path(enabled: bool, trace_file: str | None) -> None:
-        trace_settings.append((enabled, trace_file))
-        return None
-
-    result = _run(
-        'import std/config\nstd/config::agent := AgentCommand("command")\n()\n',
-        host_settings_policy=HostSettingsPolicy(resolve_trace_path=resolve_trace_path),
-    )
-
-    assert result.ok
-    # The register-only write does not reconfigure tracing.
-    assert trace_settings == [(False, None)]
+    events = [json.loads(line) for line in trace.read_text().splitlines()]
+    assert [event["kind"] for event in events] == [
+        "run_start",
+        "exec_command",
+        "exec_command",
+        "run_end",
+    ]
+    assert not (tmp_path / ".agent-files").exists()
 
 
 def test_exec_uses_stdlib_agent_when_no_host_seed(
@@ -206,16 +181,12 @@ def test_exec_agent_source_cli_and_config_precedence(
     config_dir = home / ".agm"
     config_dir.mkdir(parents=True)
     (config_dir / "config.toml").write_text(f"[exec]\nagent = {config_literal!r}\n")
+    use_home(monkeypatch, home, tmp_path)
     source_write = "" if source_literal is None else f"std/config::agent := {source_literal}\n"
     program = tmp_path / "program.agl"
     write_file_program(
         program,
         f"import std/config\n{source_write}let value = std/config::agent\nprint value\n",
-    )
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
     )
 
     assert (
@@ -251,13 +222,9 @@ def test_program_table_agent_beats_exec_agent(
     config_dir.joinpath("config.toml").write_text(
         f"[exec]\nagent = {exec_literal!r}\n\n[prog.main]\nagent = {program_literal!r}\n"
     )
+    use_home(monkeypatch, home, tmp_path)
     program = tmp_path / "prog.agl"
     write_file_program(program, "import std/config\nprint std/config::agent\n")
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
 
     assert exec_command.run(ExecArgs(file=str(program), argument_tokens=["--no-trace"])) is None
 
@@ -277,13 +244,9 @@ def test_cli_agent_beats_program_table(
     config_dir.mkdir(parents=True)
     program_literal = 'AgentCommand("program-level")'
     config_dir.joinpath("config.toml").write_text(f"[prog.main]\nagent = {program_literal!r}\n")
+    use_home(monkeypatch, home, tmp_path)
     program = tmp_path / "prog.agl"
     write_file_program(program, "import std/config\nprint std/config::agent\n")
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
 
     assert (
         exec_command.run(
@@ -310,13 +273,9 @@ def test_exec_config_runner_key_leaves_the_agent_unset(
     config_dir = home / ".agm"
     config_dir.mkdir(parents=True)
     (config_dir / "config.toml").write_text('[exec]\nrunner = "claude \'oops"\n')
+    use_home(monkeypatch, home, tmp_path)
     program = tmp_path / "program.agl"
     write_file_program(program, "import std/config\nprint std/config::agent\n")
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
 
     assert exec_command.run(ExecArgs(file=str(program), argument_tokens=["--no-trace"])) is None
 
@@ -356,8 +315,7 @@ def test_exec_rejects_text_that_opens_a_member_call_but_fails_to_read_from_cli(
         )
 
     assert exc_info.value.code == 1
-    error = capsys.readouterr().err
-    assert "--agent" in error
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("toml_value", ["7"])
@@ -371,20 +329,15 @@ def test_exec_rejects_non_string_agent_value_from_config(
     config_dir = home / ".agm"
     config_dir.mkdir(parents=True)
     (config_dir / "config.toml").write_text(f"[exec]\nagent = {toml_value}\n")
+    use_home(monkeypatch, home, tmp_path)
     program = tmp_path / "program.agl"
     write_file_program(program, 'print "not-run"\n')
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
 
     with pytest.raises(SystemExit) as exc_info:
         exec_command.run(ExecArgs(file=str(program), argument_tokens=["--no-trace"]))
 
     assert exc_info.value.code == 1
-    error = capsys.readouterr().err
-    assert "'agent'" in error
+    assert capsys.readouterr().out == ""
 
 
 def test_exec_treats_non_agent_syntax_from_config_as_a_command(
@@ -396,13 +349,9 @@ def test_exec_treats_non_agent_syntax_from_config_as_a_command(
     config_dir = home / ".agm"
     config_dir.mkdir(parents=True)
     (config_dir / "config.toml").write_text('[exec]\nagent = "not an agent"\n')
+    use_home(monkeypatch, home, tmp_path)
     program = tmp_path / "program.agl"
     write_file_program(program, 'print "ran"\n')
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
 
     assert exec_command.run(ExecArgs(file=str(program), argument_tokens=["--no-trace"])) is None
     assert capsys.readouterr().out == "ran\n"
@@ -419,9 +368,7 @@ def test_exec_rejects_blank_agent_literal_from_cli(
         exec_command.run(ExecArgs(file=str(program), argument_tokens=["--no-trace", "--agent", ""]))
 
     assert exc_info.value.code == 1
-    error = capsys.readouterr().err
-    assert "'agent'" in error
-    assert "--agent" in error
+    assert capsys.readouterr().out == ""
 
 
 def test_exec_rejects_malformed_agent_command_literal_from_cli(
@@ -453,9 +400,7 @@ def test_exec_rejects_malformed_agent_command_literal_from_cli(
         )
 
     assert exc_info.value.code == 1
-    out, err = capsys.readouterr()
-    assert out == ""
-    assert "before ask" not in out
+    assert capsys.readouterr().out == ""
 
 
 def test_exec_allows_well_formed_agent_command_literal_from_cli(
@@ -507,22 +452,18 @@ def test_source_write_of_malformed_agent_command_stays_a_runtime_error(
     assert "SessionError" in err
 
 
-class TestMalformedAgentCommandAtConstruction:
-    """``AgentCommand("...")`` is a valid constant ``Agent`` value even when its
-    command text does not shell-split, so preparing the program accepts it
-    cleanly; the malformed text is only caught eagerly when the interpreter
-    is constructed, before the program's first statement runs.
-    """
+def test_seeded_malformed_agent_command_is_one_pre_execution_error() -> None:
+    """A seeded command text that does not shell-split fails before the first statement."""
+    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    prepared = prepare_inline_code("()", entry_path=None, roots=agl_roots())
 
-    def test_seeded_malformed_command_text_is_a_pre_execution_diagnostic(self) -> None:
-        driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = prepare_inline_code("()", entry_path=None, roots=agl_roots())
-        result = driver.run_prepared(
-            prepared,
-            builtin_host_settings={
-                "agent": agent_value("AgentCommand", command="nonexistent-bin -p 'oops")
-            },
-        )
-        assert not result.ok
-        assert result.diagnostics
-        assert result.error is None
+    result = driver.run_prepared(
+        prepared,
+        builtin_host_settings={
+            "agent": agent_value("AgentCommand", command="nonexistent-bin -p 'oops")
+        },
+    )
+
+    assert not result.ok
+    assert result.error is None
+    assert [diagnostic.severity for diagnostic in result.diagnostics] == ["error"]

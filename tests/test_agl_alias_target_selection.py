@@ -41,6 +41,7 @@ from tests.agl.qualifier_support import (
     probe_table,
     rejected,
     scenario_params,
+    span_text,
     verdict_parts,
 )
 
@@ -825,17 +826,25 @@ class TestPathBeneathAnAliasIsReadThroughItsTarget:
         )
 
     @pytest.mark.parametrize(
-        "source",
+        ("source", "error", "span"),
         [
-            "type A = A::B\nA::f()",
-            "scope P\n  type B = Q::C::D\nend P\n\nscope Q\n  type C = P::B\nend Q",
+            ("type A = A::B\nA::f()", AglScopeError, "A::f()"),
+            (
+                "scope P\n  type B = Q::C::D\nend P\n\nscope Q\n  type C = P::B\nend Q",
+                UnknownMemberError,
+                "Q::C::D",
+            ),
         ],
         ids=["root", "across-scopes"],
     )
-    def test_re_entrant_alias_target_is_rejected(self, source: str) -> None:
+    def test_re_entrant_alias_target_is_rejected(
+        self, source: str, error: type[AglScopeError], span: str
+    ) -> None:
         """A scope error, not a crash."""
-        with pytest.raises(AglScopeError):
+        with pytest.raises(AglScopeError) as caught:
             resolve_entry(source)
+
+        assert (type(caught.value), span_text(source, caught.value.span)) == (error, span)
 
     def test_target_beneath_its_own_alias_is_read_at_an_outer_step(self, tmp_path: Path) -> None:
         """Beneath the alias itself the target reaches nothing, so an outer step selects it."""

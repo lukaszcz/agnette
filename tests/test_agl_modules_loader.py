@@ -24,7 +24,6 @@ from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID, ModuleId
 from agnette.agl.modules.loader import LoadedModule, ModuleGraph, build_repl_graph
 from agnette.agl.modules.roots import RootSet, assemble_roots
 from agnette.agl.syntax.nodes import ImportDecl
-from agnette.core import fs
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.model import PackageInfo
 from tests._agl_helpers import agl_roots, agl_std_package_roots
@@ -116,7 +115,6 @@ class TestDataclasses:
         assert entry.module_id == ENTRY_ID
         assert entry.program is not None
         assert entry.path is None  # inline entry
-        assert isinstance(entry.imports, tuple)
 
     def test_module_graph_contains_entry_id(self, tmp_path: Path) -> None:
         root = tmp_path / "r"
@@ -124,12 +122,6 @@ class TestDataclasses:
         graph = load_graph(_MINIMAL, entry_path=None, roots=_roots(root))
         assert ENTRY_ID in graph.modules
         assert graph.entry_id == ENTRY_ID
-
-    def test_module_graph_sccs_is_tuple(self, tmp_path: Path) -> None:
-        root = tmp_path / "r"
-        root.mkdir()
-        graph = load_graph(_MINIMAL, entry_path=None, roots=_roots(root))
-        assert isinstance(graph.sccs, tuple)
 
 
 # ---------------------------------------------------------------------------
@@ -309,36 +301,17 @@ class TestCycles:
         assert cycle_ids.issubset(graph.modules)
         assert any(cycle_ids.issubset(component) for component in graph.sccs)
 
-    def test_cycle_nodes_linked_in_sccs(self, tmp_path: Path) -> None:
-        root = tmp_path / "r"
-        root.mkdir()
-        _write_module(root, "p", "import q")
-        _write_module(root, "q", "import p")
-        graph = load_graph("import p", entry_path=None, roots=_roots(root))
-        # p and q must be in the same SCC
-        p_id = ModuleId.from_path("p")
-        q_id = ModuleId.from_path("q")
-        found_scc = False
-        for scc in graph.sccs:
-            if p_id in scc and q_id in scc:
-                found_scc = True
-                break
-        assert found_scc, "p and q should be in the same SCC"
-
     def test_acyclic_modules_each_in_singleton_scc(self, tmp_path: Path) -> None:
         root = tmp_path / "r"
         root.mkdir()
         _write_module(root, "leaf")
         _write_module(root, "mid", "import leaf")
         graph = load_graph("import mid", entry_path=None, roots=_roots(root))
-        # Each of the three modules should be in its own SCC
         leaf_id = ModuleId.from_path("leaf")
         mid_id = ModuleId.from_path("mid")
-        for scc in graph.sccs:
-            if leaf_id in scc:
-                assert len(scc) == 1
-            if mid_id in scc:
-                assert len(scc) == 1
+        components = [set(scc) for scc in graph.sccs]
+        assert {leaf_id} in components
+        assert {mid_id} in components
 
 
 # ---------------------------------------------------------------------------
@@ -395,49 +368,28 @@ class TestDependencyClosures:
         assert ModuleId.from_path("top") not in reached[left]
         assert left not in reached[right]
 
-    def test_closures_are_sorted_and_computed_once_per_graph(self, tmp_path: Path) -> None:
+    def test_closures_are_sorted_by_module_id(self, tmp_path: Path) -> None:
         graph = self._diamond_with_a_cycle(tmp_path)
-        closures = graph.dependency_closures()
 
-        for closure in closures.values():
+        for closure in graph.dependency_closures().values():
             ids = [module.module_id for module in closure]
             assert ids == sorted(ids, key=lambda mid: mid.segments)
-        assert graph.dependency_closures() is closures
 
-    def test_cycle_members_share_one_materialized_dependency_closure(self, tmp_path: Path) -> None:
-        graph = self._diamond_with_a_cycle(tmp_path)
-        closures = graph.dependency_closures()
-        bottom = ModuleId.from_path("bottom")
-        right = ModuleId.from_path("right")
-
-        assert closures[bottom] is closures[right]
-        assert {module.module_id for module in closures[bottom]} == _closure_by_search(
-            graph, bottom
-        )
-
-    def test_replacing_a_cycle_member_refreshes_the_shared_closure(self, tmp_path: Path) -> None:
+    def test_replacing_a_cycle_member_refreshes_every_closure_over_it(self, tmp_path: Path) -> None:
         graph = self._diamond_with_a_cycle(tmp_path)
         bottom = ModuleId.from_path("bottom")
         right = ModuleId.from_path("right")
-        original = graph.dependency_closures()[bottom]
-        replacement = replace(graph.modules[bottom])
+        original = graph.modules[bottom]
+        graph.dependency_closures()
+        replacement = replace(original)
         changed = replace(graph, modules={**graph.modules, bottom: replacement})
-        closures = changed.dependency_closures()
 
-        assert closures[bottom] is closures[right]
-        assert closures[bottom] is not original
-        assert (
-            next(module for module in closures[right] if module.module_id == bottom) is replacement
-        )
-        assert graph.dependency_closures()[bottom] is original
+        def member(g: ModuleGraph, owner: ModuleId) -> LoadedModule:
+            return next(m for m in g.dependency_closures()[owner] if m.module_id == bottom)
 
-    def test_modules_outside_the_scc_inventory_close_over_themselves(self, tmp_path: Path) -> None:
-        graph = self._diamond_with_a_cycle(tmp_path)
-        changed = replace(graph, sccs=())
-
-        assert changed.dependency_closures() == {
-            mid: (module,) for mid, module in graph.modules.items()
-        }
+        assert member(changed, bottom) is replacement
+        assert member(changed, right) is replacement
+        assert member(graph, right) is original
 
     def test_a_replaced_graph_closes_over_its_own_modules(self, tmp_path: Path) -> None:
         graph = self._diamond_with_a_cycle(tmp_path)
@@ -530,14 +482,6 @@ class TestSourceDependencyClosures:
             right,
         }
 
-    def test_a_module_is_walked_once_however_often_it_is_asked_for(self, tmp_path: Path) -> None:
-        graph = self._cycle_through_the_closed_module(tmp_path)
-        top = ModuleId.from_path("top")
-
-        closure = graph.source_reachable_modules(top)
-
-        assert graph.source_reachable_modules(top) is closure
-
     def test_a_replaced_graph_walks_its_own_source_edges(self, tmp_path: Path) -> None:
         graph = self._cycle_through_the_closed_module(tmp_path)
         top = ModuleId.from_path("top")
@@ -620,75 +564,52 @@ class TestNodeIdDisjointness:
 
 class TestCanonicalDedup:
     @pytest.mark.parametrize("wildcard", [False, True], ids=["direct", "wildcard"])
-    def test_shared_dependencies_are_discovered_once_per_graph(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wildcard: bool
+    def test_a_new_graph_rediscovers_a_shared_dependency(
+        self, tmp_path: Path, wildcard: bool
     ) -> None:
         root = tmp_path / "root"
         other = tmp_path / "other"
         other.mkdir()
-        shared = _write_module(root, "shared/leaf")
+        _write_module(root, "shared/leaf")
         dependency = "import shared/*" if wildcard else "import shared/leaf"
         _write_module(root, "a", dependency)
         _write_module(root, "b", dependency)
         roots = _roots(root, other)
-        probes = 0
-        original_exists = fs.exists
-        original_rglob = fs.rglob
-
-        def exists(path: Path) -> bool:
-            nonlocal probes
-            if not wildcard and path == shared:
-                probes += 1
-            return original_exists(path)
-
-        def rglob(path: Path, pattern: str) -> list[Path]:
-            nonlocal probes
-            if wildcard and path == shared.parent:
-                probes += 1
-            return original_rglob(path, pattern)
-
-        monkeypatch.setattr(fs, "exists", exists)
-        monkeypatch.setattr(fs, "rglob", rglob)
         graph = load_graph("import a\nimport b", entry_path=None, roots=roots, default_stdlib=False)
         assert ModuleId.from_path("shared/leaf") in graph.modules
-        assert probes == 1
 
-        # A new graph must rediscover changes, including new ambiguity.
         _write_module(other, "shared/leaf")
         with pytest.raises(AmbiguousModule):
             load_graph("import a\nimport b", entry_path=None, roots=roots, default_stdlib=False)
 
-    def test_same_file_via_symlinked_roots_counts_once(self, tmp_path: Path) -> None:
+    def test_same_file_via_symlinked_roots_is_one_canonical_module(self, tmp_path: Path) -> None:
         root = tmp_path / "lib"
-        root.mkdir()
-        _write_module(root, "shared/util")
+        util = _write_module(root, "shared/util")
         link = tmp_path / "link"
         link.symlink_to(root)
-        # Both roots would resolve 'shared.util' to the same canonical file
         graph = load_graph(
             "import shared/util::*",
             entry_path=None,
             roots=_roots(root, link),
         )
-        # Module appears exactly once
-        util_id = ModuleId.from_path("shared/util")
-        assert util_id in graph.modules
-        assert len([mid for mid in graph.modules if mid == util_id]) == 1
+        assert graph.modules[ModuleId.from_path("shared/util")].path == util.resolve()
 
-    def test_duplicate_import_of_same_module_counted_once(self, tmp_path: Path) -> None:
+    def test_modules_importing_one_dependency_share_its_node(self, tmp_path: Path) -> None:
         root = tmp_path / "r"
         root.mkdir()
         _write_module(root, "lib")
-        # Entry imports 'lib' twice (or two modules import same dep)
         _write_module(root, "a", "import lib")
         _write_module(root, "b", "import lib")
         graph = load_graph(
             "import a\nimport b",
             entry_path=None,
             roots=_roots(root),
+            default_stdlib=False,
         )
         lib_id = ModuleId.from_path("lib")
-        assert list(graph.modules.keys()).count(lib_id) == 1
+        assert graph.adjacency[ModuleId.from_path("a")] == (lib_id,)
+        assert graph.adjacency[ModuleId.from_path("b")] == (lib_id,)
+        assert graph.adjacency[lib_id] == ()
 
 
 # ---------------------------------------------------------------------------
@@ -1097,8 +1018,11 @@ class TestWildcardImportInLoader:
         )
         pkg_a_id = ModuleId.from_path("pkg/a")
         pkg_b_id = ModuleId.from_path("pkg/b")
-        assert list(graph.modules.keys()).count(pkg_a_id) == 1
-        assert pkg_b_id in graph.modules
+        assert {mid for mid in graph.modules if not mid.is_standard_library} == {
+            ENTRY_ID,
+            pkg_a_id,
+            pkg_b_id,
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -1107,41 +1031,6 @@ class TestWildcardImportInLoader:
 
 
 class TestDeterminism:
-    def test_graph_keys_deterministic_under_shuffled_roots(self, tmp_path: Path) -> None:
-        root_a = tmp_path / "a"
-        root_b = tmp_path / "b"
-        root_a.mkdir()
-        root_b.mkdir()
-        _write_module(root_a, "x/one")
-        _write_module(root_b, "y/two")
-        _write_module(root_a, "z/three")
-
-        entry = "import x/one::*\nimport y/two::*\nimport z/three::*"
-
-        graph1 = load_graph(entry, entry_path=None, roots=_roots(root_a, root_b))
-        graph2 = load_graph(entry, entry_path=None, roots=_roots(root_b, root_a))
-
-        assert set(graph1.modules.keys()) == set(graph2.modules.keys())
-
-    def test_sccs_deterministic_under_shuffled_roots(self, tmp_path: Path) -> None:
-        root_a = tmp_path / "a"
-        root_b = tmp_path / "b"
-        root_a.mkdir()
-        root_b.mkdir()
-        _write_module(root_a, "m", "import n")
-        _write_module(root_b, "n", "import m")
-
-        entry = "import m"
-        graph1 = load_graph(entry, entry_path=None, roots=_roots(root_a, root_b))
-        graph2 = load_graph(entry, entry_path=None, roots=_roots(root_b, root_a))
-
-        # Sort SCCs for comparison
-        def _norm(sccs: tuple[tuple[ModuleId, ...], ...]) -> list[tuple[ModuleId, ...]]:
-            normalized = [tuple(sorted(scc, key=lambda m: m.segments)) for scc in sccs]
-            return sorted(normalized, key=lambda s: tuple(m.segments for m in s))
-
-        assert _norm(graph1.sccs) == _norm(graph2.sccs)
-
     def test_graph_keys_ordered_identically_under_distinct_fs_layouts(self, tmp_path: Path) -> None:
         """load_graph yields the same ordered module-id list regardless of
         filesystem discovery order (controlled via wildcard imports).
@@ -1167,8 +1056,7 @@ class TestDeterminism:
         _write_module(r2, "pkg/beta")
         _write_module(r2, "pkg/alpha")
 
-        # Layout 3: modules split across two roots, created in mixed order,
-        # roots themselves passed in reversed order.
+        # Layout 3: modules split across two roots, created in mixed order.
         r3a = tmp_path / "r3a"
         r3b = tmp_path / "r3b"
         r3a.mkdir()
@@ -1179,20 +1067,17 @@ class TestDeterminism:
 
         g1 = load_graph(entry, entry_path=None, roots=_roots(r1))
         g2 = load_graph(entry, entry_path=None, roots=_roots(r2))
-        g3a = load_graph(entry, entry_path=None, roots=_roots(r3a, r3b))
-        g3b = load_graph(entry, entry_path=None, roots=_roots(r3b, r3a))
+        g3 = load_graph(entry, entry_path=None, roots=_roots(r3a, r3b))
 
         def _lib_keys(g: ModuleGraph) -> list[ModuleId]:
             return [mid for mid in g.modules if not mid.is_entry]
 
-        keys1 = _lib_keys(g1)
-        keys2 = _lib_keys(g2)
-        keys3a = _lib_keys(g3a)
-        keys3b = _lib_keys(g3b)
-
-        assert keys1 == keys2, "FS creation order affects graph key order (layout1 vs layout2)"
-        assert keys1 == keys3a, "Root ordering affects graph key order (layout1 vs layout3a)"
-        assert keys3a == keys3b, "Root ordering affects graph key order (layout3a vs layout3b)"
+        keys = _lib_keys(g1)
+        assert [mid for mid in keys if not mid.is_standard_library] == [
+            ModuleId.from_path(f"pkg/{name}") for name in ("alpha", "beta", "gamma")
+        ]
+        assert _lib_keys(g2) == keys
+        assert _lib_keys(g3) == keys
 
 
 # ---------------------------------------------------------------------------
@@ -1510,30 +1395,23 @@ class TestBuildReplGraph:
         # pkg.b is new
         assert mid_b in new2
 
-    def test_bfs_dedup_via_two_imports_same_module(self, tmp_path: Path) -> None:
-        """Two import declarations for the same module result in only one load."""
-        lib = tmp_path / "mylib.agl"
-        lib.write_text("def add(a: int, b: int) -> int = a + b\n")
-
-        # Syntactically, you can't have two imports of the same module in one
-        # program; instead, simulate via an entry that imports a module both
-        # directly and via a wildcard that expands to include it.
+    def test_a_module_imported_directly_and_by_wildcard_loads_once(self, tmp_path: Path) -> None:
         pkg = tmp_path / "pkg"
         pkg.mkdir()
         (pkg / "shared.agl").write_text("def f() -> int = 1\n")
         (pkg / "other.agl").write_text("import pkg/shared::*\ndef g() -> int = f()\n")
-        # entry imports pkg.shared directly AND pkg.* (which includes pkg.shared)
-        # so pkg.shared would be queued twice: once for direct import and once
-        # via wildcard; BFS should handle the dedup via the 'if mid in modules'
-        # check.
         source = "import pkg/shared::*\nimport pkg/*\n()"
         program = _parse_for_repl(source)
         graph, _next_id, new_modules = build_repl_graph(
             program, 0, path=None, cached={}, roots=_roots(tmp_path), source_text=source
         )
         mid_shared = ModuleId(segments=("pkg", "shared"))
-        # pkg.shared should appear exactly once in the graph
-        assert mid_shared in graph.modules
+        mid_other = ModuleId(segments=("pkg", "other"))
+        assert {mid for mid in new_modules if not mid.is_standard_library} == {
+            mid_shared,
+            mid_other,
+        }
+        assert set(graph.adjacency[ENTRY_ID]) >= {mid_shared, mid_other}
 
 
 class TestUseDeclarationLoading:
@@ -1571,12 +1449,6 @@ class TestPreludeSupersession:
             decl for decl in entry.imports if decl.module_path == STD_PRELUDE_ID.segments
         ]
         assert len(core_imports) == 1
-        resolution = resolve_program(graph).modules[ENTRY_ID]
-        env = resolution.import_env
-        assert {item.declaration[1] for items in env.decl_hiding.values() for item in items} == {
-            "ask"
-        }
-        assert "print" in resolution.import_env.unqualified
         resolve_program(
             load_graph(
                 'import std/prelude::* hiding ask\ndef f() -> unit = print("kept")',

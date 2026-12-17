@@ -1,4 +1,4 @@
-"""Comprehensive tests for agnette.agm.project.dependency_checkout, .remove, and .switch."""
+"""Tests for agnette.agm.project.dependency_checkout and the dep remove/switch commands."""
 
 from __future__ import annotations
 
@@ -11,10 +11,7 @@ import pytest
 import agnette.agm.commands.dep.remove as dep_remove
 import agnette.agm.commands.dep.switch as dep_switch
 from agnette.agm.cli_support.args import DepRemoveArgs, DepSwitchArgs
-from agnette.agm.project.dependency_checkout import (
-    derive_dep_name,
-    main_dep_repo,
-)
+from agnette.agm.project.dependency_checkout import main_dep_repo
 from agnette.vcs.git import default_branch_from_remote, default_branch_from_repo
 from tests._git_helpers import (
     add_linked_worktree,
@@ -25,63 +22,6 @@ from tests._git_helpers import (
     git_run,
     init_repo,
 )
-
-# ---------------------------------------------------------------------------
-# agnette.agm.project.dependency_checkout – derive_dep_name
-# ---------------------------------------------------------------------------
-
-
-class TestDeriveDependencyName:
-    def test_plain_repo_name(self) -> None:
-        assert derive_dep_name("mylib") == "mylib"
-
-    def test_https_url(self) -> None:
-        assert derive_dep_name("https://github.com/org/mylib") == "mylib"
-
-    def test_https_url_with_git_suffix(self) -> None:
-        assert derive_dep_name("https://github.com/org/mylib.git") == "mylib"
-
-    def test_ssh_url_with_git_suffix(self) -> None:
-        assert derive_dep_name("git@github.com:org/mylib.git") == "mylib"
-
-    def test_ssh_url_without_git_suffix(self) -> None:
-        assert derive_dep_name("git@github.com:org/mylib") == "mylib"
-
-    def test_trailing_slash_stripped(self) -> None:
-        assert derive_dep_name("https://github.com/org/mylib/") == "mylib"
-
-    def test_multiple_trailing_slashes_stripped(self) -> None:
-        assert derive_dep_name("https://github.com/org/mylib//") == "mylib"
-
-    def test_git_suffix_removed_only_once(self) -> None:
-        # .git.git should become .git, NOT strip twice
-        assert derive_dep_name("https://github.com/org/mylib.git.git") == "mylib.git"
-
-    def test_name_with_hyphens(self) -> None:
-        assert derive_dep_name("https://github.com/org/my-lib.git") == "my-lib"
-
-    def test_name_with_underscores(self) -> None:
-        assert derive_dep_name("https://github.com/org/my_lib.git") == "my_lib"
-
-    def test_empty_url_exits(self) -> None:
-        with pytest.raises(SystemExit):
-            derive_dep_name("")
-
-    def test_root_slash_url_exits(self) -> None:
-        with pytest.raises(SystemExit):
-            derive_dep_name("/")
-
-    def test_url_resolving_to_dot_exits(self) -> None:
-        # A URL whose path component reduces to '.'
-        with pytest.raises(SystemExit):
-            derive_dep_name(".")
-
-    def test_git_suffix_on_plain_name(self) -> None:
-        assert derive_dep_name("mylib.git") == "mylib"
-
-    def test_local_path(self) -> None:
-        assert derive_dep_name("/home/user/repos/myproject") == "myproject"
-
 
 # ---------------------------------------------------------------------------
 # agnette.agm.project.dependency_checkout – default_branch_from_remote

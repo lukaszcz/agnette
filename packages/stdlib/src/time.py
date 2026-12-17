@@ -11,8 +11,8 @@ from agl import AglException, nominals
 
 from agnette.agl.runtime.boundary import raise_parse_error
 
-RangeError = nominals.std.errors.RangeError
 TimeParseError = nominals.std.time.TimeParseError
+RangeError = nominals.std.errors.RangeError
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECONDS_PER_SECOND = Decimal(1_000_000)
 _NANOSECONDS_PER_SECOND = Decimal(1_000_000_000)
@@ -43,7 +43,8 @@ def _datetime_from_epoch(epoch: Decimal) -> datetime:
     try:
         return _EPOCH + timedelta(microseconds=microseconds)
     except OverflowError:
-        _range_error(f"Time {epoch} is outside the supported years 1 through 9999")
+        message = f"Epoch {epoch} is outside the representable date range"
+        raise AglException(RangeError(message=message)) from None
 
 
 def now() -> Decimal:

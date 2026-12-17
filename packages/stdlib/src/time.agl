@@ -1,7 +1,5 @@
 import std/result::Result
 import std/option::Option
-# Imported so the companion can raise it from `sleep`, `format` and `format-iso`.
-import std/errors::RangeError
 
 @doc("Unix epoch seconds, including fractional seconds. A transparent alias of `decimal`.")
 type time = decimal
@@ -45,14 +43,14 @@ def parse-iso?(value: text) -> Option[time] =
 @doc("""
   Format Unix epoch seconds as a UTC ISO-8601 timestamp.
 
-  Raises `RangeError` when the time falls outside the years 1 through 9999.
+  Raises `RangeError` when the epoch lies outside years 1 to 9999.
 """)
 extern def format-iso(epoch: time) -> text
 
 @doc("""
   Format Unix epoch seconds in UTC with a strftime format.
 
-  Raises `RangeError` when the time falls outside the years 1 through 9999.
+  Raises `RangeError` when the epoch lies outside years 1 to 9999.
 """)
 extern def format(epoch: time, fmt: text) -> text
 

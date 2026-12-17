@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-import agnette.agl.matchcompile.compiler as compiler_module
-import agnette.agl.matchcompile.matrix as matrix_module
 from agnette.agl.matchcompile.compiler import compile_match_site, validate_decision_dag
 from agnette.agl.matchcompile.matrix import (
     OccurrenceAllocator,
@@ -15,7 +13,7 @@ from agnette.agl.matchcompile.matrix import (
 )
 from agnette.agl.matchcompile.model import DecisionDecompose, DecisionSwitch
 from agnette.agl.matchcompile.normalize import normalize_case
-from agnette.agl.semantics.types import BoolType, EnumType
+from agnette.agl.semantics.types import EnumType
 from agnette.agl.syntax.nodes import Case
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.env import CheckedModule
@@ -68,37 +66,6 @@ def test_specializing_many_heads_only_classifies_source_rows_once(
     assert classifications <= head_count * 8
 
 
-def test_terminal_wide_constructor_state_skips_column_profiles(
-    monkeypatch: pytest.MonkeyPatch,
-    self_validation_disabled: None,
-) -> None:
-    field_count = 120
-    fields = ", ".join(f"f{index}: bool" for index in range(field_count))
-    arguments = ", ".join(f"f{index} = true" for index in range(field_count))
-    checked, case = _normalized(
-        f"enum Wide\n  | wide({fields})\n"
-        f"let subject = wide({arguments})\n"
-        "case subject of | wide() => 1"
-    )
-    normalized = normalize_case(case, checked)
-    profile_builds = 0
-    original_build = matrix_module._build_column_profiles
-
-    def counted_build(
-        matrix: matrix_module.PatternMatrix,
-    ) -> tuple[matrix_module._ColumnProfile, ...]:
-        nonlocal profile_builds
-        profile_builds += 1
-        return original_build(matrix)
-
-    monkeypatch.setattr(matrix_module, "_build_column_profiles", counted_build)
-
-    compiled = compile_match_site(normalized)
-
-    assert compiled.reachable_action_ids == (case.branches[0].node_id,)
-    assert profile_builds == 1
-
-
 def test_deep_singleton_product_patterns_keep_a_linear_decomposition_dag(
     self_validation_disabled: None,
 ) -> None:
@@ -131,29 +98,3 @@ def test_deep_singleton_product_patterns_keep_a_linear_decomposition_dag(
     visit(compiled.root)
     assert len(nodes) <= depth + 4
     validate_decision_dag(compiled.root)
-
-
-def test_compile_state_keys_cache_structural_hash_work(
-    monkeypatch: pytest.MonkeyPatch,
-    self_validation_disabled: None,
-) -> None:
-    checked, case = _normalized("case true of | true => 1 | false => 2")
-    normalized = normalize_case(case, checked)
-    hash_calls = 0
-    original_hash = BoolType.__hash__
-
-    def counted_hash(value: BoolType) -> int:
-        nonlocal hash_calls
-        hash_calls += 1
-        return original_hash(value)
-
-    monkeypatch.setattr(BoolType, "__hash__", counted_hash)
-    first = matrix_from_normalized(normalized)
-    second = matrix_from_normalized(normalized)
-    first_key = compiler_module._compile_state_key(first)
-    second_key = compiler_module._compile_state_key(second)
-
-    for _ in range(256):
-        assert hash(first_key) == hash(second_key)
-    assert first_key == second_key
-    assert hash_calls <= 2

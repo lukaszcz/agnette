@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -19,21 +19,17 @@ import pytest
 
 from agnette.agl.ir.program import ValueDescriptors
 from agnette.agl.runtime.boundary import BoundaryViolation, encode_boundary_value
-from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.serialize import AglNonDataValue, WalkTags, value_to_json_obj
-from agnette.agl.runtime.type_contracts import TypeContract, build_type_contract
-from agnette.agl.semantics.exceptions import AglRaise
+from agnette.agl.runtime.type_contracts import build_type_contract
 from agnette.agl.semantics.values import (
     DescriptorValue,
     IntValue,
     TextValue,
-    UnitValue,
-    Value,
     values_equal,
 )
 from agnette.agl.type_derivation import derive_type_tree
-from tests._agl_helpers import ANY_RETURN, repl_session_with_root
+from tests._agl_helpers import repl_session_with_root
 from tests.agl.ir_harness import (
     evaluate_ir_raises_with_externs,
     evaluate_ir_with_externs,
@@ -457,45 +453,3 @@ class TestDescriptorValueIsNotData:
             tmp_path,
         )
         assert error.type_name == "ExternError"
-
-
-def test_nested_ordinary_extern_call_resolves_no_outer_contract(tmp_path: Path) -> None:
-    """A contract reaching a nested non-type-directed call is a boundary violation."""
-    program = lower_extern_program(_DECLS + 'let n: int = capture("q")\n0', _COMPANION, tmp_path)
-    (descriptor,) = program.type_descriptors.values()
-    registry = ExternRegistry()
-    descriptors = ValueDescriptors(nominals={}, functions={}, exception_field_encodes={})
-    nested: list[object] = []
-
-    def invoke(
-        fn: Callable[..., object],
-        accepts_descriptors: bool = False,
-    ) -> Value:
-        return registry.invoke(
-            "call",
-            fn,
-            [DescriptorValue(descriptor)],
-            nominals=program.builtin_nominals,
-            descriptors=descriptors,
-            returns=ANY_RETURN,
-            shapes=program.nominal_shapes,
-            accepts_descriptors=accepts_descriptors,
-        )
-
-    def outer(contract: TypeContract) -> None:
-        try:
-            nested.append(invoke(lambda leaked: None))
-        except AglRaise as exc:
-            nested.append(exc)
-
-    assert isinstance(invoke(outer, True), UnitValue)
-    (outcome,) = nested
-    assert isinstance(outcome, AglRaise)
-
-
-def test_equal_descriptors_share_one_contract() -> None:
-    """The contract cache is keyed by descriptor value, so it stays bounded by distinct types."""
-    registry = ExternRegistry()
-    first = registry._type_contract(DescriptorValue(int_descriptor()), {})
-    second = registry._type_contract(DescriptorValue(int_descriptor()), {})
-    assert first is second

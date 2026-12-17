@@ -293,7 +293,7 @@ _BOOM_EXTENDS = "exception Local extends Boom"
 
 
 class TestAmbiguousBareExceptionName:
-    """``Boom`` from two ``use``s: a call asks for the constructor, the rest for the type."""
+    """``Boom`` from two ``use``s: a call asks for the constructor, each type position the type."""
 
     @pytest.mark.parametrize("part", verdict_parts(5))
     def test_every_position(self, tmp_path: Path, part: Part) -> None:
@@ -301,6 +301,8 @@ class TestAmbiguousBareExceptionName:
         probes = {
             "call": 'Boom(message = "m")',
             "annotation": "fn(x: Boom) => 1",
+            "alias": "type A = Boom",
+            "type-argument": "def g(x: array[Boom]) -> int = 1",
             "catch": _BOOM_CATCH,
             "extends": _BOOM_EXTENDS,
         }
@@ -313,12 +315,16 @@ class TestAmbiguousBareExceptionName:
                 {
                     "call": _CONSTRUCTOR,
                     "annotation": _QUALIFICATION,
+                    "alias": _QUALIFICATION,
+                    "type-argument": _QUALIFICATION,
                     "catch": _QUALIFICATION,
                     "extends": _QUALIFICATION,
                 },
                 span_texts={
                     "call": "Boom",
                     "annotation": "Boom",
+                    "alias": "Boom",
+                    "type-argument": "Boom",
                     "catch": _BOOM_CATCH.split("\n", 2)[2],
                     "extends": _BOOM_EXTENDS,
                 },

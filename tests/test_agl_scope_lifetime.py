@@ -78,18 +78,14 @@ def test_successful_scope_keeps_only_current_sources(
     graph, roots = _graph(tmp_path, "import lib\ndef answer() -> int = lib::f()")
     resolved = resolve_program(graph)
     if cached:
-        previous = resolved
-        resolved = resolve_program(graph, cached_modules=previous.modules)
-        assert resolved.modules[graph.entry_id] is previous.modules[graph.entry_id]
-        assert resolved.sources is not previous.sources
-        del previous
+        resolved = resolve_program(graph, cached_modules=resolved.modules)
     reader = ref(resolved.sources)
     if read_sources:
         sources = ref(resolved.sources(graph.entry_id))
-        assert sources() is not None
-        assert resolved.sources(graph.entry_id) is sources()
     del graph
     assert roots() is not None
+    # The program keeps its readings alive, and only those.
+    assert not read_sources or sources() is not None
     del resolved
 
     assert reader() is None

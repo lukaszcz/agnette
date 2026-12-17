@@ -143,32 +143,26 @@ def complete_warning(incomplete: str) -> list[str]:
 
 
 def _resolve_project_repo_dir() -> Path | None:
-    try:
-        project_dir = discover_current_project_dir()
-    except SystemExit:
-        return None
-    if project_dir is None:
-        return None
-    return project_repo_dir(project_dir)
+    project_dir = discover_current_project_dir()
+    return None if project_dir is None else project_repo_dir(project_dir)
 
 
 def _resolve_project_deps_dir() -> Path | None:
-    try:
-        project_dir = discover_current_project_dir()
-    except SystemExit:
-        return None
-    if project_dir is None:
-        return None
-    return project_deps_dir(project_dir)
+    project_dir = discover_current_project_dir()
+    return None if project_dir is None else project_deps_dir(project_dir)
 
 
 def _branch_candidates(repo_dir: Path) -> set[str]:
     candidates: set[str] = set()
 
     try:
-        candidates.add(git_helpers.current_branch(repo_dir))
+        branch = git_helpers.current_branch(repo_dir)
     except SystemExit:
         pass
+    else:
+        # A detached checkout reports ``HEAD``, which names no branch.
+        if branch != "HEAD":
+            candidates.add(branch)
 
     try:
         for worktree in git_helpers.worktree_list(repo_dir):
@@ -177,20 +171,18 @@ def _branch_candidates(repo_dir: Path) -> set[str]:
     except SystemExit:
         pass
 
-    for ref in ("refs/heads", "refs/remotes/origin"):
+    # Full refnames: a short name can be disambiguated (``heads/x``, ``remotes/origin/x``).
+    for namespace in ("refs/heads/", "refs/remotes/origin/"):
         returncode, stdout, _ = git_helpers.fetch_output(
-            ["git", "-C", str(repo_dir), "for-each-ref", "--format=%(refname:short)", ref]
+            ["git", "-C", str(repo_dir), "for-each-ref", "--format=%(refname)", namespace]
         )
         if returncode != 0:
             continue
-        for line in stdout.splitlines():
-            if ref == "refs/remotes/origin":
-                if line == "origin/HEAD":
-                    continue
-                if line.startswith("origin/"):
-                    candidates.add(line.removeprefix("origin/"))
-            elif line:
-                candidates.add(line)
+        candidates.update(
+            refname.removeprefix(namespace)
+            for refname in stdout.splitlines()
+            if refname != "refs/remotes/origin/HEAD"
+        )
     return candidates
 
 

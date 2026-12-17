@@ -10,6 +10,7 @@ import pytest
 from agnette.util.unicode import (
     LoneSurrogateError,
     holds_surrogate,
+    loads_exact_json,
     loads_json,
     require_scalar_text,
     surrogate_index,
@@ -149,3 +150,16 @@ def test_loads_json_passes_its_hooks_through() -> None:
         return items
 
     assert loads_json('{"a": 1}', object_pairs_hook=pairs) == [("a", 1)]
+
+
+def test_loads_exact_json_keeps_decimals_exact() -> None:
+    result = loads_exact_json('{"a": 1.10, "b": [2]}')
+    assert result == {"a": Decimal("1.10"), "b": [2]}
+    assert isinstance(result, dict)
+    assert str(result["a"]) == "1.10"
+
+
+@pytest.mark.parametrize("doc", ['{"a": 1, "a": 2}', "[NaN]", "Infinity", '{"x": -Infinity}'])
+def test_loads_exact_json_rejects_duplicate_keys_and_non_finite_constants(doc: str) -> None:
+    with pytest.raises(ValueError):
+        loads_exact_json(doc)

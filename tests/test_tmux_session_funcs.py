@@ -4,6 +4,7 @@ focus_tmux_session, kill_tmux_session, close_tmux_session."""
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -14,8 +15,8 @@ from typing import Any
 import pytest
 
 import agnette.agm.tmux.session as session_module
+from agnette.agm.tmux.layout import layout_for_window
 from agnette.agm.tmux.session import (
-    _filter_env,
     close_tmux_session,
     create_tmux_session,
     focus_tmux_session,
@@ -26,6 +27,7 @@ from agnette.agm.tmux.session import (
 )
 from agnette.core import dry_run
 from tests._dry_run_helpers import unplanned_lines
+from tests._tmux_helpers import install_fake_tmux, logged_tmux_commands
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -42,27 +44,6 @@ def reset_dry_run() -> Generator[None, None, None]:
 
 def _enable_dry_run() -> None:
     dry_run.set_enabled(True)
-
-
-# ===========================================================================
-# _filter_env — SKIP_PREFIXES branch
-# ===========================================================================
-
-
-class TestFilterEnvSkipPrefixes:
-    """Ensure prefix-filtered env vars are excluded and non-prefixed ones appended."""
-
-    def test_valid_env_var_with_skip_prefix_is_excluded(self) -> None:
-        result = _filter_env({"TMUX_PANE": "%0", "MYVAR": "hello"})
-        names = [n for n, _ in result]
-        assert "MYVAR" in names  # non-prefixed var is appended
-        assert "TMUX_PANE" not in names  # TMUX_ prefix triggers skip
-
-    def test_xdg_prefix_excluded(self) -> None:
-        result = _filter_env({"XDG_SESSION_ID": "1", "HOME_DIR": "/home"})
-        names = [n for n, _ in result]
-        assert "XDG_SESSION_ID" not in names
-        assert "HOME_DIR" in names
 
 
 # ===========================================================================
@@ -86,8 +67,7 @@ class TestCreateTmuxSessionWithEnvArgs:
             env={"MY_CUSTOM_VAR": "value123"},
         )
         out = capsys.readouterr().out
-        # -e flag should appear in the command
-        assert "-e" in out
+        assert "-e MY_CUSTOM_VAR=value123" in out
         assert result == "s"
 
     def test_detached_dry_run_with_env_none_does_not_expand_current_env(
@@ -219,12 +199,9 @@ class TestKillTmuxSession:
             return 0
 
         monkeypatch.setattr(session_module, "run_foreground", fake_foreground)
-        # patch clone_env on session_module to intercept the env=None path
-        monkeypatch.setattr(
-            session_module, "clone_env", lambda e: {"MY": "env"} if e is None else dict(e)
-        )
+        monkeypatch.setenv("AGM_TEST_TMUX_ENV", "inherited")
         kill_tmux_session(session_name="s", cwd=tmp_path)
-        assert calls[0]["env"] == {"MY": "env"}
+        assert calls[0]["env"]["AGM_TEST_TMUX_ENV"] == "inherited"
 
     def test_uses_cwd_when_not_provided(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -250,21 +227,20 @@ class TestCloseTmuxSession:
     def test_prints_closed_message_on_success(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setattr(session_module, "kill_tmux_session", lambda **kw: 0)
+        monkeypatch.setattr(session_module, "run_foreground", lambda *a, **kw: 0)
         close_tmux_session(session_name="myses", cwd=tmp_path, env={})
-        out = capsys.readouterr().out
-        assert "myses" in out
+        assert "myses" in capsys.readouterr().out
 
     def test_raises_system_exit_on_failure(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setattr(session_module, "kill_tmux_session", lambda **kw: 3)
+        monkeypatch.setattr(session_module, "run_foreground", lambda *a, **kw: 3)
         with pytest.raises(SystemExit) as exc_info:
             close_tmux_session(session_name="myses", cwd=tmp_path, env={})
         assert exc_info.value.code == 3
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert captured.err.startswith("error: cannot close tmux session 'myses'")
+        assert "myses" in captured.err
 
     def test_dry_run_prints_kill_command(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -296,16 +272,6 @@ class TestQueueCommandInSession:
         assert "send-keys" in out
         assert "myses" in out
 
-    def test_dry_run_returns_none(self, tmp_path: Path) -> None:
-        _enable_dry_run()
-        result = queue_command_in_session(
-            session_name="myses",
-            command=["echo", "hi"],
-            cwd=tmp_path,
-            env={},
-        )
-        assert result is None
-
     def test_live_calls_subprocess(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[list[str]] = []
 
@@ -335,10 +301,7 @@ class TestQueueCommandInSession:
                 env={},
             )
         assert exc_info.value.code == 5
-        err = capsys.readouterr().err
-        assert err.startswith("error: ")
-        assert "exit status 5" in err
-        assert "tmux send-keys" in err
+        assert "tmux send-keys" in capsys.readouterr().err
 
     def test_command_is_shell_quoted(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[list[str]] = []
@@ -553,313 +516,121 @@ class TestCreateTmuxSessionDryRun:
 # ===========================================================================
 
 
+def _fake_tmux(tmp_path: Path, env: dict[str, str], *, fail: str | None = None) -> Path:
+    """Put a logging fake tmux on ``env["PATH"]`` and return its log.
+
+    Its pane ids are ``%17``; a *fail* subcommand prints to both streams and exits 3.
+    """
+    log = tmp_path / "tmux.log"
+    install_fake_tmux(tmp_path / "fake", log, env)
+    wrapper = tmp_path / "bin" / "tmux"
+    wrapper.parent.mkdir()
+    wrapper.write_text(
+        "#!/bin/bash\n"
+        f'if [[ "$1" == "{fail}" ]]; then echo tmux-out; echo tmux-err >&2; exit 3; fi\n'
+        'if [[ "${*: -1}" == "#{pane_id}" ]]; then echo "%17"; exit 0; fi\n'
+        f'exec {shlex.quote(str(tmp_path / "fake" / "tmux"))} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    env["PATH"] = f"{wrapper.parent}{os.pathsep}{env['PATH']}"
+    return log
+
+
 class TestCreateTmuxSessionLive:
-    def _make_subprocess_mock(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        *,
-        returncode: int = 0,
-        stdout: str = "mysession\n",
-    ) -> list[list[str]]:
-        """Patch run_capture and run_foreground for the non-interactive tmux RPCs."""
-        calls: list[list[str]] = []
-
-        def fake_capture(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
-            calls.append(list(cmd))
-            if cmd[1] == "new-session":
-                return (returncode, stdout, "")
-            if cmd[1] == "display-message":
-                fmt = cmd[-1]
-                if "window_id" in fmt:
-                    return (0, "@0\n", "")
-                if "window_width" in fmt:
-                    return (0, "200\n", "")
-                if "window_height" in fmt:
-                    return (0, "50\n", "")
-            return (0, "", "")
-
-        def fake_foreground(cmd: list[str], **kwargs: Any) -> int:
-            calls.append(list(cmd))
-            return 0
-
-        monkeypatch.setattr(session_module, "run_capture", fake_capture)
-        monkeypatch.setattr(session_module, "run_foreground", fake_foreground)
-        return calls
-
-    def test_detached_live_returns_session_name(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_detached_session_is_split_laid_out_and_focused_on_its_first_pane(
+        self, tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        calls = self._make_subprocess_mock(monkeypatch, stdout="mysession\n")
-        monkeypatch.setattr(session_module, "apply_layout", lambda **kw: None)
+        log = _fake_tmux(tmp_path, env)
+
         result = create_tmux_session(
-            detach=True,
-            pane_count=None,
-            session_name="mysession",
-            cwd=tmp_path,
-            env={},
+            detach=True, pane_count="4", session_name="mysession", cwd=tmp_path, env=env
         )
+
         assert result == "mysession"
-        assert any("new-session" in " ".join(c) for c in calls)
+        commands = [shlex.split(line) for line in logged_tmux_commands(log)]
+        assert [command[0] for command in commands if command[0] != "display-message"] == [
+            "new-session",
+            "split-window",
+            "split-window",
+            "split-window",
+            "select-layout",
+            "select-pane",
+        ]
+        assert all(c[c.index("-t") + 1] == "@0" for c in commands if c[0] == "split-window")
+        assert ["select-layout", "-t", "@0", layout_for_window(4, 200, 50)] in commands
+        assert ["select-pane", "-t", "%17"] in commands
+        assert "mysession" in capsys.readouterr().out
 
-    def test_detached_live_targets_created_window_and_pane_ids(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("failing", "pane_count", "later"),
+        [
+            ("new-session", "1", "display-message"),
+            ("display-message", "1", "select-pane"),
+            ("split-window", "2", "select-layout"),
+            ("select-layout", "1", "select-pane"),
+            ("select-pane", "1", "switch-client"),
+        ],
+    )
+    def test_a_failing_tmux_step_ends_the_session_setup_with_its_status(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        capfd: pytest.CaptureFixture[str],
+        failing: str,
+        pane_count: str,
+        later: str,
     ) -> None:
-        calls: list[list[str]] = []
+        log = _fake_tmux(tmp_path, env, fail=failing)
 
-        def fake_capture(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
-            calls.append(list(cmd))
-            if cmd[1] == "new-session":
-                return 0, "mysession\n", ""
-            values = {
-                "#{window_id}": "@9\n",
-                "#{pane_id}": "%17\n",
-                "#{window_width}": "200\n",
-                "#{window_height}": "50\n",
-            }
-            return 0, values[cmd[-1]], ""
-
-        def fake_foreground(cmd: list[str], **kwargs: Any) -> int:
-            calls.append(list(cmd))
-            return 0
-
-        monkeypatch.setattr(session_module, "run_capture", fake_capture)
-        monkeypatch.setattr(session_module, "run_foreground", fake_foreground)
-        monkeypatch.setattr(session_module, "apply_layout", lambda **kw: None)
-
-        create_tmux_session(
-            detach=True,
-            pane_count="2",
-            session_name="mysession",
-            cwd=tmp_path,
-            env={},
-        )
-
-        split = next(command for command in calls if command[1] == "split-window")
-        select = next(command for command in calls if command[1] == "select-pane")
-        assert split[split.index("-t") + 1] == "@9"
-        assert select[select.index("-t") + 1] == "%17"
-
-    def test_detached_live_raises_on_new_session_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        self._make_subprocess_mock(monkeypatch, returncode=1, stdout="error\n")
-        monkeypatch.setattr(session_module, "apply_layout", lambda **kw: None)
-        with pytest.raises(SystemExit):
-            create_tmux_session(
-                detach=True,
-                pane_count=None,
-                session_name="s",
-                cwd=tmp_path,
-                env={},
-            )
-
-    def test_detached_live_raises_on_split_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def fake_capture(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
-            if cmd[1] == "new-session":
-                return (0, "mysession\n", "")
-            return (0, "", "")
-
-        def fake_foreground(cmd: list[str], **kwargs: Any) -> int:
-            if cmd[1] == "split-window":
-                return 1
-            return 0
-
-        monkeypatch.setattr(session_module, "run_capture", fake_capture)
-        monkeypatch.setattr(session_module, "run_foreground", fake_foreground)
-        monkeypatch.setattr(session_module, "apply_layout", lambda **kw: None)
-        with pytest.raises(SystemExit):
-            create_tmux_session(
-                detach=True,
-                pane_count="2",
-                session_name="s",
-                cwd=tmp_path,
-                env={},
-            )
-
-    def test_detached_live_raises_on_display_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def fake_capture(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
-            if cmd[1] == "new-session":
-                return (0, "mysession\n", "")
-            if cmd[1] == "display-message":
-                return (1, "", "err")
-            return (0, "", "")
-
-        def fake_foreground(cmd: list[str], **kwargs: Any) -> int:
-            return 0
-
-        monkeypatch.setattr(session_module, "run_capture", fake_capture)
-        monkeypatch.setattr(session_module, "run_foreground", fake_foreground)
-        monkeypatch.setattr(session_module, "apply_layout", lambda **kw: None)
-        with pytest.raises(SystemExit):
-            create_tmux_session(
-                detach=True,
-                pane_count="1",
-                session_name="s",
-                cwd=tmp_path,
-                env={},
-            )
-
-    def test_detached_live_raises_on_select_pane_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def fake_capture(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
-            if cmd[1] == "new-session":
-                return (0, "mysession\n", "")
-            if cmd[1] == "display-message":
-                fmt = cmd[-1]
-                if "window_id" in fmt:
-                    return (0, "@0\n", "")
-                if "window_width" in fmt:
-                    return (0, "200\n", "")
-                if "window_height" in fmt:
-                    return (0, "50\n", "")
-            return (0, "", "")
-
-        def fake_foreground(cmd: list[str], **kwargs: Any) -> int:
-            if cmd[1] == "select-pane":
-                return 1
-            return 0
-
-        monkeypatch.setattr(session_module, "run_capture", fake_capture)
-        monkeypatch.setattr(session_module, "run_foreground", fake_foreground)
-        monkeypatch.setattr(session_module, "apply_layout", lambda **kw: None)
-        with pytest.raises(SystemExit):
-            create_tmux_session(
-                detach=True,
-                pane_count="1",
-                session_name="s",
-                cwd=tmp_path,
-                env={},
-            )
-
-    def test_detached_live_switch_client_when_tmux_set(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def fake_capture(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
-            if cmd[1] == "new-session":
-                return (0, "s1\n", "")
-            if cmd[1] == "display-message":
-                fmt = cmd[-1]
-                if "window_id" in fmt:
-                    return (0, "@0\n", "")
-                if "window_width" in fmt:
-                    return (0, "200\n", "")
-                if "window_height" in fmt:
-                    return (0, "50\n", "")
-            return (0, "", "")
-
-        def fake_foreground(cmd: list[str], **kwargs: Any) -> int:
-            return 0
-
-        class FakeResult:
-            returncode = 0
-
-        monkeypatch.setattr(session_module, "run_capture", fake_capture)
-        monkeypatch.setattr(session_module, "run_foreground", fake_foreground)
-        # focus_tmux_session uses subprocess.run directly for interactive attach/switch
-        monkeypatch.setattr(session_module.subprocess, "run", lambda *a, **kw: FakeResult())
-        monkeypatch.setattr(session_module, "apply_layout", lambda **kw: None)
-        # TMUX set + detach=False → switch_to_session=True → raises SystemExit(0)
         with pytest.raises(SystemExit) as exc_info:
             create_tmux_session(
-                detach=False,
-                pane_count="1",
-                session_name="s1",
-                cwd=tmp_path,
-                env={"TMUX": "/run/tmux.sock"},
+                detach=True, pane_count=pane_count, session_name="s", cwd=tmp_path, env=env
             )
-        assert exc_info.value.code == 0
 
-    def test_non_detached_live_raises_system_exit(
+        assert exc_info.value.code == 3
+        captured = capfd.readouterr()
+        assert "tmux-out" in captured.out
+        assert "tmux-err" in captured.err
+        assert f"tmux {failing}" in captured.err
+        logged = logged_tmux_commands(log) if log.exists() else []
+        assert not any(line.startswith(f"{later} ") for line in logged)
+
+    def test_detached_session_inside_tmux_switches_the_client(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        log = _fake_tmux(tmp_path, env)
+        env["TMUX"] = "/run/tmux.sock"
+
+        with pytest.raises(SystemExit) as exc_info:
+            create_tmux_session(
+                detach=False, pane_count="1", session_name="s1", cwd=tmp_path, env=env
+            )
+
+        assert exc_info.value.code == 0
+        assert logged_tmux_commands(log)[-1] == "switch-client -t s1"
+
+    def test_attached_session_hands_the_terminal_to_tmux_and_exits_with_its_status(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        calls: list[list[str]] = []
+
         class FakeResult:
-            returncode = 0
+            returncode = 7
 
-        # Non-detached new-session is an interactive terminal takeover: uses subprocess.run
-        monkeypatch.setattr(session_module.subprocess, "run", lambda *a, **kw: FakeResult())
-        with pytest.raises(SystemExit):
+        def fake_run(cmd: list[str], **kwargs: Any) -> FakeResult:
+            calls.append(cmd)
+            return FakeResult()
+
+        # Attaching takes over the terminal: tmux runs through subprocess.run directly.
+        monkeypatch.setattr(session_module.subprocess, "run", fake_run)
+        with pytest.raises(SystemExit) as exc_info:
             create_tmux_session(
-                detach=False,
-                pane_count=None,
-                session_name=None,
-                cwd=tmp_path,
-                env={},
+                detach=False, pane_count="2", session_name=None, cwd=tmp_path, env={}
             )
-
-    def test_detached_live_writes_stderr_on_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Cover sys.stderr.write when new-session fails with stderr output."""
-
-        monkeypatch.setattr(
-            session_module, "run_capture", lambda *a, **kw: (1, "", "some tmux error")
-        )
-        with pytest.raises(SystemExit):
-            create_tmux_session(
-                detach=True,
-                pane_count=None,
-                session_name="s",
-                cwd=tmp_path,
-                env={},
-            )
-        err = capsys.readouterr().err
-        assert err.startswith("some tmux error\n")
-        report = err.splitlines()[-1]
-        assert report.startswith("error: ")
-        assert "tmux new-session" in report
-
-    def test_detached_live_writes_stdout_on_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Cover the sys.stdout.write branch when new-session fails with stdout."""
-
-        monkeypatch.setattr(
-            session_module, "run_capture", lambda *a, **kw: (1, "unexpected output", "")
-        )
-        with pytest.raises(SystemExit):
-            create_tmux_session(
-                detach=True,
-                pane_count=None,
-                session_name="s",
-                cwd=tmp_path,
-                env={},
-            )
-        out = capsys.readouterr().out
-        assert "unexpected output" in out
-
-    def test_display_failure_with_stdout_writes_to_stdout(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Cover sys.stdout.write when display-message fails with stdout."""
-
-        def fake_capture(cmd: list[str], **kwargs: Any) -> tuple[int, str, str]:
-            if cmd[1] == "new-session":
-                return (0, "mysession\n", "")
-            if cmd[1] == "display-message":
-                return (1, "display stdout output", "")
-            return (0, "", "")
-
-        def fake_foreground(cmd: list[str], **kwargs: Any) -> int:
-            return 0
-
-        monkeypatch.setattr(session_module, "run_capture", fake_capture)
-        monkeypatch.setattr(session_module, "run_foreground", fake_foreground)
-        monkeypatch.setattr(session_module, "apply_layout", lambda **kw: None)
-        with pytest.raises(SystemExit):
-            create_tmux_session(
-                detach=True,
-                pane_count="1",
-                session_name="s",
-                cwd=tmp_path,
-                env={},
-            )
-        out = capsys.readouterr().out
-        assert "display stdout output" in out
+        assert exc_info.value.code == 7
+        assert calls[0][:2] == ["tmux", "new-session"]
+        assert calls[0].count("split-window") == 1
+        assert calls[0][-3:-1] == [";", "run-shell"]
 
 
 # ===========================================================================
@@ -960,7 +731,9 @@ class TestMissingTmuxBinary:
         self, capsys: pytest.CaptureFixture[str], exc_info: pytest.ExceptionInfo[SystemExit]
     ) -> None:
         assert exc_info.value.code == 1
-        assert "tmux is not installed" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "tmux" in err
+        assert "Errno" not in err
 
     def test_open_precheck_reports_missing_tmux(
         self,

@@ -14,14 +14,12 @@ import pytest
 import semver
 
 import agnette.agm.commands.pkg.info as info_command
-import agnette.packages.install as install_module
 from agnette.agm.cli_support.args import PkgInfoArgs
 from agnette.config.context import ConfigContext
 from agnette.core import dry_run
 from agnette.core.pyenv import RequirementState
 from agnette.packages import python_deps
 from agnette.packages.activation import (
-    PackageActivationError,
     load_activation_index,
     resolve_indexed_packages,
 )
@@ -42,6 +40,7 @@ from agnette.packages.python_deps import (
     unsatisfied_python_dependencies,
 )
 from agnette.packages.store import PackageStore, StoreLayers, global_store, project_store
+from tests._package_fault_helpers import fail_atomic_writes
 from tests._package_helpers import PythonInstaller, write_distribution, write_python_package
 
 _A = "agm-test-absent-a>=1"
@@ -260,11 +259,8 @@ def test_an_interrupted_build_leaves_the_previous_overlay(world: _World) -> None
     assert world.generations() == [previous]
 
 
-def _fail_publication(monkeypatch: pytest.MonkeyPatch) -> None:
-    def failing(*_args: object, **_kwargs: object) -> None:
-        raise PackageActivationError("publication failed")
-
-    monkeypatch.setattr(install_module, "_publish_activation", failing)
+def _fail_publication(monkeypatch: pytest.MonkeyPatch, world: _World) -> None:
+    fail_atomic_writes(monkeypatch, world.project.index_path)
 
 
 def test_a_failed_publication_discards_the_new_overlay(
@@ -273,7 +269,7 @@ def test_a_failed_publication_discards_the_new_overlay(
     world.install("alpha", _A)
     world.install("bravo", _B)
     previous = world.current()
-    _fail_publication(monkeypatch)
+    _fail_publication(monkeypatch, world)
 
     with pytest.raises(PackageInstallError):
         world.install("charlie", _C)
@@ -290,7 +286,7 @@ def test_a_failed_publication_without_requirements_changes_nothing(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world.install("alpha")
-    _fail_publication(monkeypatch)
+    _fail_publication(monkeypatch, world)
 
     with pytest.raises(PackageInstallError):
         world.install("bravo")
@@ -863,7 +859,7 @@ class TestUnchangedUnion:
     ) -> None:
         world.install("alpha", _A)
         current = world.current()
-        _fail_publication(monkeypatch)
+        _fail_publication(monkeypatch, world)
 
         with pytest.raises(PackageInstallError):
             world.install("bravo")

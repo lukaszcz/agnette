@@ -8,7 +8,12 @@ from pathlib import Path
 import pytest
 
 from agnette.config.home import agm_home_dir, agm_path_candidates
-from agnette.config.module_roots import ModuleRootsConfig, resolve_lib_root, select_stdlib_root
+from agnette.config.module_roots import (
+    ModuleRootsConfig,
+    load_module_roots,
+    resolve_lib_root,
+    select_stdlib_root,
+)
 from agnette.packages.store import global_store
 
 
@@ -42,28 +47,28 @@ class TestAgmHomeDir:
         assert agm_home_dir(home=home, env={"AGM_HOME": "   "}) == home / ".agm"
 
     def test_uses_populated_installation_prefix_without_override(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, installed_agm_prefix: Callable[[Path], None]
     ) -> None:
         home = tmp_path / "home"
         prefix = tmp_path / "prefix"
         activation_index = prefix / ".agm" / "packages" / "index.toml"
         activation_index.parent.mkdir(parents=True)
         activation_index.write_text("")
-        monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: prefix)
+        installed_agm_prefix(prefix)
 
         assert agm_home_dir(home=home, env={}) == prefix / ".agm"
 
     def test_installation_prefix_without_activation_index_falls_back_to_home(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, installed_agm_prefix: Callable[[Path], None]
     ) -> None:
         home = tmp_path / "home"
         prefix = tmp_path / "prefix"
-        monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: prefix)
+        installed_agm_prefix(prefix)
 
         assert agm_home_dir(home=home, env={}) == home / ".agm"
 
     def test_agm_home_override_wins_over_installation_prefix(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, installed_agm_prefix: Callable[[Path], None]
     ) -> None:
         home = tmp_path / "home"
         override = tmp_path / "custom-agm"
@@ -71,7 +76,7 @@ class TestAgmHomeDir:
         activation_index = prefix / ".agm" / "packages" / "index.toml"
         activation_index.parent.mkdir(parents=True)
         activation_index.write_text("")
-        monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: prefix)
+        installed_agm_prefix(prefix)
 
         assert agm_home_dir(home=home, env={"AGM_HOME": str(override)}) == override
 
@@ -91,8 +96,25 @@ class TestAgmPathCandidatesHonorHomeOverride:
         candidates = agm_path_candidates(
             home=home, relative_path=Path("config.toml"), env={"AGM_HOME": str(override)}
         )
-        assert override / "config.toml" in candidates
-        assert home / ".agm" / "config.toml" not in candidates
+        assert candidates == [override / "config.toml"]
+
+    def test_an_installation_home_is_a_single_candidate(
+        self, tmp_path: Path, installed_agm_prefix: Callable[[Path], None]
+    ) -> None:
+        prefix = tmp_path / "prefix"
+        activation_index = prefix / ".agm" / "packages" / "index.toml"
+        activation_index.parent.mkdir(parents=True)
+        activation_index.write_text("")
+        (prefix / ".agm" / "config.toml").write_text('[modules]\nroots = ["x"]\n')
+        installed_agm_prefix(prefix)
+
+        candidates = agm_path_candidates(
+            home=tmp_path / "home", relative_path=Path("config.toml"), env={}
+        )
+        roots = load_module_roots(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
+
+        assert candidates == [prefix / ".agm" / "config.toml"]
+        assert roots.extra == (("x", prefix / ".agm"),)
 
 
 class TestResolveLibRootEnvOverride:

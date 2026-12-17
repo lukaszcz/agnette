@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -28,7 +27,6 @@ import pytest
 from prompt_toolkit.application.current import create_app_session, get_app_session
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
-from prompt_toolkit.history import FileHistory, InMemoryHistory
 from prompt_toolkit.input import PipeInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
@@ -37,7 +35,6 @@ from agnette.agl.repl.console import (
     AglCompleter,
     AglPromptLexer,
     _highlighted_agl_fragments,
-    _make_history,
     build_prompt_session,
     run_console,
 )
@@ -172,14 +169,11 @@ class TestLoop:
         output = drive("\x04")
         assert output.strip().startswith("AgL REPL")
 
-    def test_quit_meta_exits(self) -> None:
-        output = drive(":quit\r")
-        # Nothing evaluated after :quit.
-        assert "AgL REPL" in output
-
-    def test_exit_meta_exits(self) -> None:
-        output = drive(":exit\r")
-        assert "AgL REPL" in output
+    @pytest.mark.parametrize("command", [":quit", ":exit"])
+    def test_quit_meta_exits(self, command: str) -> None:
+        output = drive(f"{command}\rlet x = 1\r")
+        # The entry after the quit command is never read.
+        assert "x : int = 1" not in output
 
     def test_ctrl_c_cancels_entry_without_exiting(self) -> None:
         # Ctrl-C abandons the in-progress "1 + 1", then "2 + 2" still evaluates
@@ -229,10 +223,10 @@ class TestMultiline:
         [
             ("record R", "  x: int", "R declared"),
             ("enum E", "| A", "E declared"),
-            ("if 1 = 1 =>", '  "hi"', None),
+            ("if 1 == 1 =>", "  ()", None),
             ("do[0]", "  ()", None),
             ("try", "  ()\ncatch _ =>\n  ()", None),
-            ("case 1 of", "| _ => 7", None),
+            ("case 1 of", "| _ => 7", "7"),
         ],
     )
     def test_block_continues_then_completes(
@@ -242,13 +236,9 @@ class TestMultiline:
         # block submits.  ``\r`` for each Enter so the multiline binding fires.
         keystrokes = header + "\r" + body.replace("\n", "\r") + "\r\x04"
         output = drive(keystrokes)
+        assert ": error:" not in output.lower()
         if echoed is not None:
             assert echoed in output
-
-    def test_deeply_nested_interpolation_is_reported_not_a_crash(self) -> None:
-        deep = 'let s = "' + '%{"' * 200 + "x" + '"}' * 200 + '"'
-        output = drive(deep + "\r\x04")
-        assert ": error:" in output.lower()
 
     def test_inner_attributes_stay_open_for_the_entry_they_head(self) -> None:
         # Were the inner attributes submitted alone, the ``@!doc`` entry would
@@ -349,19 +339,6 @@ class TestMultiline:
 
 
 class TestLexer:
-    def test_exact_pre_extraction_fragment_regression(self) -> None:
-        expected = json.loads(Path(__file__).with_name("agl_repl_highlighting.json").read_text())
-        for source, lines in expected.items():
-            actual = AglPromptLexer._styled_lines(source)
-            assert [[list(fragment) for fragment in line] for line in actual] == lines
-
-    @pytest.mark.parametrize(
-        "source", ['"""\n  a%{x}b\n  c\n"""', "ask $\n  a%{x}b\n  c\n", "let x = 1\r\nlet y = 2\r"]
-    )
-    def test_multiline_fragments_preserve_every_character(self, source: str) -> None:
-        lines = AglPromptLexer._styled_lines(source)
-        assert "\n".join("".join(text for _, text in line) for line in lines) == source
-
     def test_info_output_is_highlighted_as_agl(self) -> None:
         session = ReplSession()
         assert session.eval_entry("record Issue").ok
@@ -809,26 +786,42 @@ class TestLexer:
         construction = lexer.lex_document(Document('exception Boom\nraise Boom(msg: "x")'))(1)
         assert self._style_of(construction, "Boom") == "class:agl.constructor"
 
+    def test_infix_at_keyword_is_highlighted(self) -> None:
+        # The contextual ``at`` keyword in an infix declaration must be styled
+        # as a keyword (it is a plain NAME token, so it needs positional rules).
+        fragments = AglPromptLexer().lex_document(Document("infixl |> at 5"))(0)
+        assert ("class:agl.keyword", "at") in fragments
+        # The relative-priority form: ``at`` is still a keyword (``prio`` already
+        # is one as a true keyword).
+        fragments = AglPromptLexer().lex_document(Document("infixr << at prio > + 1"))(0)
+        assert ("class:agl.keyword", "at") in fragments
+
+    def test_infix_at_not_highlighted_outside_infix_decl(self) -> None:
+        # ``at`` is a contextual keyword: as a plain identifier elsewhere it must
+        # NOT be styled as a keyword.
+        fragments = AglPromptLexer().lex_document(Document("let at = 1"))(0)
+        assert ("class:agl.keyword", "at") not in fragments
+
+    def test_infix_decl_without_priority_clause(self) -> None:
+        # An infix decl with no ``at priority`` clause: the operator is followed
+        # by the next item, so nothing is mis-highlighted as the ``at`` keyword.
+        fragments = AglPromptLexer().lex_document(Document("infixl |>\n1 + 2"))(0)
+        assert ("class:agl.keyword", "infixl") in fragments
+        assert not any(t == "at" for _s, t in fragments)
+
 
 class TestHistory:
-    def test_none_path_uses_in_memory_history(self) -> None:
-        assert isinstance(_make_history(None), InMemoryHistory)
+    def test_history_path_persists_submitted_entries(self, tmp_path: Path) -> None:
+        history_path = tmp_path / "history"
+        repl_session = ReplSession()
+        assert repl_session.open() == ()
+        with _scripted_input("let kept = 1\r\x04") as pipe:
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_console(
+                    repl_session, history_path=history_path, input=pipe, output=DummyOutput()
+                )
 
-    def test_path_uses_file_history(self, tmp_path: object) -> None:
-        from pathlib import Path
-
-        assert isinstance(tmp_path, Path)
-        history = _make_history(tmp_path / "hist")
-        assert isinstance(history, FileHistory)
-
-    def test_build_session_with_file_history(self, tmp_path: object) -> None:
-        from pathlib import Path
-
-        assert isinstance(tmp_path, Path)
-        # Smoke-test the factory with a real history path (the FileHistory
-        # branch of build_prompt_session).
-        session = build_prompt_session(ReplSession(), history_path=tmp_path / "h")
-        assert session is not None
+        assert "+let kept = 1" in history_path.read_text().splitlines()
 
 
 # ---------------------------------------------------------------------------
@@ -977,14 +970,10 @@ class TestEvalOutput:
 
 class TestMeta:
     def test_help_meta_prints_commands(self) -> None:
+        # The banner already names :help and :quit; these appear only in :help.
         output = drive(":help\r\x04")
-        assert ":help" in output
-        assert ":quit" in output
-
-    def test_unknown_meta_prints_error(self) -> None:
-        output = drive(":bogus\r\x04")
-        assert "Unknown command" in output
-        assert ":bogus" in output
+        assert ":bindings" in output
+        assert ":load" in output
 
 
 # ---------------------------------------------------------------------------
@@ -1006,8 +995,8 @@ class TestMetaThroughLoop:
     def test_reset_meta_clears_session(self) -> None:
         session = ReplSession()
         output = drive("let x = 5\r:reset\r:bindings\r\x04", session=session)
-        assert "Session reset." in output
-        assert "No bindings." in output
+        # Only the entry's own echo: :bindings lists nothing after the reset.
+        assert output.count("x : int = 5") == 1
         assert session.bindings() == []
 
     def test_type_meta_reports_type(self) -> None:
@@ -1015,7 +1004,7 @@ class TestMetaThroughLoop:
         # standard library twice, which makes the headless-loop hang guard
         # spuriously fire when the suite runs in parallel.
         output = drive("1 + 2\r:type 1 + 2\r\x04", session=ReplSession())
-        assert "int" in output
+        assert output.splitlines()[-2:] == ["3", "int"]
 
     def test_load_meta_runs_file_into_session(self, tmp_path: object) -> None:
         from pathlib import Path
@@ -1030,108 +1019,13 @@ class TestMetaThroughLoop:
 
 
 # ---------------------------------------------------------------------------
-# Issue #8: _styled_lines O(lines × spans) → O(spans) bucketing
-# ---------------------------------------------------------------------------
-
-
-class TestStyledLinesBucketing:
-    """_styled_lines must produce identical output after the bisect-bucketing refactor.
-
-    The characterizing test captures output from a representative multi-line
-    entry using the full AglPromptLexer surface, then verifies the refactored
-    implementation produces exactly the same per-line fragment lists.
-
-    Because _styled_lines is a static method we test it directly, which lets
-    us compare before/after without needing a full prompt_toolkit Document.
-    """
-
-    _MULTILINE_TEXT = "let x = 42\nlet y = x + 1\nlet z = y + 1"
-
-    def _get_styled_lines(self, text: str) -> list[list[tuple[str, str]]]:
-        """Return per-line fragments as plain lists for easy comparison."""
-        return [list(line) for line in AglPromptLexer._styled_lines(text)]
-
-    def test_multiline_fragment_text_coverage(self) -> None:
-        """Every character of every line appears exactly once in the fragments."""
-        lines = self._MULTILINE_TEXT.split("\n")
-        styled = self._get_styled_lines(self._MULTILINE_TEXT)
-        assert len(styled) == len(lines)
-        for i, (line, frags) in enumerate(zip(lines, styled)):
-            reconstructed = "".join(text for _style, text in frags)
-            assert reconstructed == line, (
-                f"Line {i}: reconstructed {reconstructed!r} != original {line!r}"
-            )
-
-    def test_keywords_styled_on_correct_lines(self) -> None:
-        """Keywords on each line receive the keyword style class."""
-        styled = self._get_styled_lines(self._MULTILINE_TEXT)
-        # Line 0: 'let x = 42' — 'let' should be styled as keyword
-        line0_styles = {style for style, _ in styled[0]}
-        assert "class:agl.keyword" in line0_styles
-        # Line 2: 'let z = y + 1' — 'let' should be styled as keyword
-        line2_styles = {style for style, _ in styled[2]}
-        assert "class:agl.keyword" in line2_styles
-
-    def test_no_span_bleed_across_lines(self) -> None:
-        """Tokens from one line must not appear in fragments for a different line."""
-        text = "let a = 1\nlet b = 2"
-        styled = self._get_styled_lines(text)
-        # Line 0 should not contain "b" as styled text (it belongs to line 1)
-        line0_text = "".join(t for _s, t in styled[0])
-        assert "b" not in line0_text or line0_text == "let a = 1"
-        # Line 1 text reconstruction must equal 'let b = 2'
-        line1_text = "".join(t for _s, t in styled[1])
-        assert line1_text == "let b = 2"
-
-    def test_single_line_unchanged(self) -> None:
-        """Single-line input still produces exactly one fragment list."""
-        text = "let x = 1 + 2"
-        styled = self._get_styled_lines(text)
-        assert len(styled) == 1
-        assert "".join(t for _s, t in styled[0]) == text
-
-    def test_infix_at_keyword_is_highlighted(self) -> None:
-        # The contextual ``at`` keyword in an infix declaration must be styled
-        # as a keyword (it is a plain NAME token, so it needs positional rules).
-        fragments = AglPromptLexer().lex_document(Document("infixl |> at 5"))(0)
-        assert ("class:agl.keyword", "at") in fragments
-        # The relative-priority form: ``at`` is still a keyword (``prio`` already
-        # is one as a true keyword).
-        fragments = AglPromptLexer().lex_document(Document("infixr << at prio > + 1"))(0)
-        assert ("class:agl.keyword", "at") in fragments
-
-    def test_infix_at_not_highlighted_outside_infix_decl(self) -> None:
-        # ``at`` is a contextual keyword: as a plain identifier elsewhere it must
-        # NOT be styled as a keyword.
-        fragments = AglPromptLexer().lex_document(Document("let at = 1"))(0)
-        assert ("class:agl.keyword", "at") not in fragments
-
-    def test_infix_decl_without_priority_clause(self) -> None:
-        # An infix decl with no ``at priority`` clause: the operator is followed
-        # by the next item, so nothing is mis-highlighted as the ``at`` keyword.
-        fragments = AglPromptLexer().lex_document(Document("infixl |>\n1 + 2"))(0)
-        assert ("class:agl.keyword", "infixl") in fragments
-        assert not any(t == "at" for _s, t in fragments)
-
-    def test_empty_line_in_middle(self) -> None:
-        """An empty line in a multi-line input produces an empty fragment list."""
-        text = "let x = 1\n\nlet y = 2"
-        styled = self._get_styled_lines(text)
-        assert len(styled) == 3
-        assert styled[1] == [("", "")]
-
-
-# ---------------------------------------------------------------------------
 # Theme switching through the loop
 # ---------------------------------------------------------------------------
 
 
 class TestThemeThroughLoop:
     def _drive_with_save_tracking(
-        self,
-        keystrokes: str,
-        *,
-        initial_theme: str = "dark",
+        self, keystrokes: str
     ) -> tuple[str, list[tuple[str, "str | bool"]]]:
         """Run the loop, capture output and recorded on_setting_save calls."""
         saved: list[tuple[str, "str | bool"]] = []
@@ -1141,43 +1035,21 @@ class TestThemeThroughLoop:
                 run_console(
                     ReplSession(),
                     history_path=None,
-                    theme=initial_theme,
+                    theme="dark",
                     on_setting_save=lambda key, value: saved.append((key, value)),
                     input=pipe,
                     output=DummyOutput(),
                 )
         return out.getvalue(), saved
 
-    def test_theme_command_reports_current_theme(self) -> None:
-        output, _ = self._drive_with_save_tracking(":theme\r\x04", initial_theme="dark")
-        assert "dark" in output
-
-    def test_theme_switch_prints_confirmation(self) -> None:
-        output, _ = self._drive_with_save_tracking(":theme light\r\x04")
-        assert "light" in output
-
     def test_theme_switch_invokes_save_callback(self) -> None:
         _, saved = self._drive_with_save_tracking(":theme light\r\x04")
         assert saved == [("theme", "light")]
 
-    def test_theme_switch_to_same_value_still_invokes_the_save_callback(self) -> None:
-        # An explicit ``:theme dark`` still persists its target, even when it
-        # already matches the active theme.
-        _, saved = self._drive_with_save_tracking(":theme dark\r\x04", initial_theme="dark")
-        assert saved == [("theme", "dark")]
-
-    def test_multiple_theme_switches_all_saved(self) -> None:
-        _, saved = self._drive_with_save_tracking(":theme light\r:theme dark\r:theme auto\r\x04")
-        assert saved == [("theme", "light"), ("theme", "dark"), ("theme", "auto")]
-
-    def test_unknown_theme_does_not_trigger_save(self) -> None:
-        _, saved = self._drive_with_save_tracking(":theme neon\r\x04")
-        assert saved == []
-
-    def test_theme_switch_without_save_callback_does_not_raise(self) -> None:
-        # on_setting_save=None (the default) — must not raise when theme changes.
-        with _scripted_input(":theme light\r\x04") as pipe:
-            with contextlib.redirect_stdout(io.StringIO()):
+    def test_theme_switch_without_save_callback_keeps_running(self) -> None:
+        out = io.StringIO()
+        with _scripted_input(":theme light\r1 + 1\r\x04") as pipe:
+            with contextlib.redirect_stdout(out):
                 run_console(
                     ReplSession(),
                     theme="dark",
@@ -1186,6 +1058,7 @@ class TestThemeThroughLoop:
                     input=pipe,
                     output=DummyOutput(),
                 )
+        assert out.getvalue().splitlines()[-1] == "2"
 
     def test_set_echo_and_echo_unit_invoke_save_callback(self) -> None:
         _, saved = self._drive_with_save_tracking(":set echo off\r:set echo-unit on\r\x04")

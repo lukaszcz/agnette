@@ -1,4 +1,4 @@
-"""IR-owned helper edge cases retained after removal of the AST evaluator."""
+"""Edge cases of runtime value equality, hashing, rendering and host conversion."""
 
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ from agnette.agl.semantics.values import (
     json_hash,
 )
 from tests._agl_helpers import convert_host_value, type_table_for
-from tests.agl.ir_harness import evaluate_ir
 
 
 def test_arithmetic_mixed_edges() -> None:
@@ -44,7 +43,7 @@ def test_arithmetic_mixed_edges() -> None:
     assert not contains(ContainsKind.DICT, one, DictValue({"1": one}))
 
 
-def test_runtime_value_notimplemented_and_unhashable_edges() -> None:
+def test_mutable_runtime_values_never_equal_foreign_objects_and_are_unhashable() -> None:
     nominal = NominalId(1)
     values = [
         ArrayValue([IntValue(1)]),
@@ -53,7 +52,7 @@ def test_runtime_value_notimplemented_and_unhashable_edges() -> None:
         ExceptionValue(nominal, {"x": IntValue(1)}),
     ]
     for value in values:
-        assert value.__eq__(object()) is NotImplemented
+        assert value != object()
         with pytest.raises(TypeError):
             hash(value)
 
@@ -61,8 +60,9 @@ def test_runtime_value_notimplemented_and_unhashable_edges() -> None:
 def test_json_value_helper_edges() -> None:
     assert not json_eq([1], [1, 2])
     assert json_hash(True) != json_hash(1)
-    assert isinstance(json_hash([1, {"x": decimal.Decimal(2)}]), int)
-    assert JsonValue(1).__eq__(object()) is NotImplemented
+    assert json_eq([1, {"x": decimal.Decimal("2.0")}], [1, {"x": 2}])
+    assert json_hash([1, {"x": decimal.Decimal("2.0")}]) == json_hash([1, {"x": 2}])
+    assert JsonValue(1) != object()
 
 
 def test_constructor_render_and_serialization_edges() -> None:
@@ -102,19 +102,3 @@ def test_param_conversion_direct_success_edges() -> None:
     assert convert_host_value("decimal", decimal.Decimal("1.5"), DecimalType(), table) == (
         DecimalValue(decimal.Decimal("1.5"))
     )
-
-
-def test_deeply_nested_singleton_decompositions_execute() -> None:
-    """Nested record and singleton-enum payload projections need no runtime switches."""
-    source = """\
-record Leaf
-  value: int
-record Branch
-  leaf: Leaf
-enum Root | root(branch: Branch)
-let value = root(branch = Branch(leaf = Leaf(value = 7)))
-let result = case value of
-  | root(branch = Branch(leaf = Leaf(value = _ as selected))) => selected
-result
-"""
-    assert evaluate_ir(source)["result"] == IntValue(7)

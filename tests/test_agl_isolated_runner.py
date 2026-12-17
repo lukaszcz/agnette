@@ -284,28 +284,25 @@ def test_children_output_is_captured_at_fd_level(tmp_path: Path, launch: str) ->
 
 
 def test_a_forked_child_that_returns_does_not_overwrite_the_report(
-    tmp_path: Path, launch: str
+    tmp_path: Path, zygote: None
 ) -> None:
     assert run_callable(_fork_and_return_in_child, tmp_path).value == "parent"
 
 
 def test_the_subprocess_runs_in_the_suites_environment(tmp_path: Path, launch: str) -> None:
-    value = run_callable(_report_environment, tmp_path).value
-    assert value["threads"] == 1
-    assert value["workdir"] == str(tmp_path)
-    assert Path(value["cwd"]) == Path(__file__).parent.parent
-    assert value["self_validation"]
-    assert value["session_leader"]
-    assert value["stdin_is_null"]
-
-
-def test_the_subprocess_restores_the_default_interrupt_handler(tmp_path: Path, launch: str) -> None:
+    # An ignored interrupt in the caller must not leak into the run.
     previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         value = run_callable(_report_environment, tmp_path).value
     finally:
         signal.signal(signal.SIGINT, previous)
+    assert value["threads"] == 1
+    assert value["workdir"] == str(tmp_path)
+    assert Path(value["cwd"]) == Path(__file__).parent.parent
+    assert value["self_validation"]
     assert value["sigint_default"]
+    assert value["session_leader"]
+    assert value["stdin_is_null"]
 
 
 def test_the_subprocess_refuses_real_agent_clis_and_network_requests(
@@ -351,7 +348,7 @@ def test_a_relative_coverage_data_file_is_resolved_against_the_invocation_direct
 
 
 def test_a_failure_in_the_subprocess_fails_the_caller_with_its_traceback(
-    tmp_path: Path, launch: str
+    tmp_path: Path, zygote: None
 ) -> None:
     with pytest.raises(pytest.fail.Exception, match="boom from the subprocess"):
         run_callable(_fail, tmp_path)
@@ -366,7 +363,7 @@ def test_a_failing_scenario_reports_the_actual_output(tmp_path: Path) -> None:
         run_scenario(program, "mismatch", tmp_path)
 
 
-def test_a_skip_in_the_subprocess_skips_the_caller(tmp_path: Path, launch: str) -> None:
+def test_a_skip_in_the_subprocess_skips_the_caller(tmp_path: Path, zygote: None) -> None:
     with pytest.raises(pytest.skip.Exception, match="skipped in the subprocess"):
         run_callable(_skip, tmp_path)
 

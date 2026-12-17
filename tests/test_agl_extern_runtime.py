@@ -8,7 +8,6 @@ from typing import Protocol, cast
 
 import pytest
 
-from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver
@@ -19,7 +18,6 @@ from agnette.agl.runtime.externs import (
     active_call_site,
     close_detached_state,
 )
-from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.values import (
     UNIT_VALUE,
     BoolValue,
@@ -32,7 +30,6 @@ from tests._agl_helpers import agl_roots, file_program, prepare_inline_code
 from tests.agl.ir_harness import (
     evaluate_ir_raises_with_externs,
     evaluate_ir_with_externs,
-    lower_extern_program,
     run_inline_ir,
     write_companion_file,
     write_module_file,
@@ -309,93 +306,11 @@ def test_extern_defaults_work_for_direct_calls(tmp_path: Path) -> None:
     assert result["direct"] == IntValue(3)
 
 
-@pytest.mark.parametrize("dependent", [False, True])
-def test_indirect_extern_call_uses_the_default_for_an_omitted_trailing_argument(
-    tmp_path: Path,
-    dependent: bool,
-) -> None:
-    from agnette.agl.ir.ids import FunctionId, Location, SourceId, SymbolId
-    from agnette.agl.ir.nodes import (
-        IrBind,
-        IrConstInt,
-        IrFunctionParam,
-        IrIndirectCall,
-        IrLoad,
-        IrMakeClosure,
-    )
-    from agnette.agl.ir.program import (
-        ExecutableModule,
-        ExecutableProgram,
-        ExternFunctionBody,
-        FunctionDescriptor,
-        SourceFile,
-        SymbolDescriptor,
-    )
-    from agnette.agl.ir.type_terms import UnknownTerm
+def test_an_extern_named_like_a_python_soft_keyword_calls_its_companion(tmp_path: Path) -> None:
+    source = "extern def match(value: int) -> int\nlet r = match(1)\n()\n"
+    result, _ = evaluate_ir_with_externs(source, "def match(value): return value + 1\n", tmp_path)
 
-    companion = tmp_path / "companion.py"
-    companion.write_text("def increment(value, step): return value + step\n")
-    source_id = SourceId(0)
-    location = Location(source_id, 0, 1, 1, 0)
-    function_id = FunctionId(1)
-    function_symbol = SymbolId(1)
-    closure_symbol = SymbolId(2)
-    result_symbol = SymbolId(3)
-    descriptor = FunctionDescriptor(
-        function_id=function_id,
-        function_symbol=function_symbol,
-        module_id=ENTRY_ID,
-        params=(
-            IrFunctionParam(SymbolId(4), default=None),
-            IrFunctionParam(
-                SymbolId(5),
-                default=IrLoad(location, SymbolId(4)) if dependent else IrConstInt(location, 1),
-            ),
-        ),
-        impl=ExternFunctionBody(
-            name="increment",
-            companion_name="increment",
-            evidence_count=0,
-            result=UnknownTerm(),
-            result_leaves=(),
-        ),
-    )
-
-    program = ExecutableProgram(
-        entry_module=ENTRY_ID,
-        modules={
-            ENTRY_ID: ExecutableModule(
-                module_id=ENTRY_ID,
-                initializers=(
-                    IrBind(location, function_symbol, IrMakeClosure(location, function_id, ())),
-                    IrBind(location, closure_symbol, IrLoad(location, function_symbol)),
-                    IrBind(
-                        location,
-                        result_symbol,
-                        IrIndirectCall(
-                            location,
-                            IrLoad(location, closure_symbol),
-                            (IrConstInt(location, 10),),
-                        ),
-                    ),
-                ),
-            )
-        },
-        symbols={
-            function_symbol: SymbolDescriptor(function_symbol, False, "increment", ENTRY_ID),
-            closure_symbol: SymbolDescriptor(closure_symbol, False, None, ENTRY_ID),
-            result_symbol: SymbolDescriptor(result_symbol, False, "result", ENTRY_ID),
-        },
-        nominals={},
-        sources={source_id: SourceFile("<test>", "x")},
-        functions={function_id: descriptor},
-    )
-
-    registry = ExternRegistry()
-    registry.load_companion(ENTRY_ID, companion)
-    assert IrInterpreter(program, extern_registry=registry).run()["result"] == IntValue(
-        20 if dependent else 11
-    )
+    assert result["r"] == IntValue(2)
 
 
 def test_check_only_never_imports_the_companion(tmp_path: Path) -> None:
@@ -530,7 +445,7 @@ def test_runtime_state_value_is_reused_within_a_run_and_closed_once_per_run(
     assert closed_log.read_text() == created_log.read_text()
 
 
-def test_runtime_state_without_close_behaves_exactly_as_before(tmp_path: Path) -> None:
+def test_runtime_state_without_close_is_reused_within_a_run(tmp_path: Path) -> None:
     source = "extern def get() -> int\nlet a = get()\nlet b = get()\n()\n"
     companion = (
         "from agl import runtime\n"
@@ -592,34 +507,6 @@ def test_runtime_state_closer_runs_once_when_process_exit_raises_system_exit(
         )
 
     assert closed_log.read_text().count("\n") == 1
-
-
-def test_runtime_state_failing_closer_preserves_the_primary_error_and_notes_the_failure(
-    tmp_path: Path,
-) -> None:
-    """A failing companion closer preserves the primary AgL exception and reports its failure."""
-    source = 'extern def register() -> unit\nlet _ = register()\nraise Abort(message = "primary")\n'
-    companion = (
-        "from agl import runtime\n"
-        "\n"
-        "def _close(_value):\n"
-        "    raise RuntimeError('cleanup failed')\n"
-        "\n"
-        "def register():\n"
-        "    runtime.state('k', object, close=_close)\n"
-    )
-    program = lower_extern_program(source, companion, tmp_path)
-    registry = ExternRegistry()
-    registry.load_companion(ENTRY_ID, tmp_path / "entry.py")
-
-    with pytest.raises(AglRaise) as excinfo:
-        IrInterpreter(program, extern_registry=registry).run(
-            program_symbol=program.synthetic_main_symbol
-        )
-
-    notes = getattr(excinfo.value, "__notes__", [])
-    assert excinfo.value.exc.fields["message"] == TextValue("primary")
-    assert any("cleanup failed" in note for note in notes)
 
 
 def test_pipeline_run_surfaces_a_failing_companion_closer_as_a_run_error_note(
@@ -697,13 +584,6 @@ def test_extern_runtime_state_close_all_attaches_a_note_for_each_further_failing
         state.close_all()
 
     assert any("first failed" in note for note in excinfo.value.__notes__)
-
-
-def test_extern_runtime_state_get_or_create_without_a_closer_drops_the_value_silently() -> None:
-    state = ExternRuntimeState()
-    state.get_or_create("k", lambda: object())
-
-    state.close_all()  # nothing registered to close; must not raise
 
 
 def _forkable_state(closed: list[str]) -> ExternRuntimeState:

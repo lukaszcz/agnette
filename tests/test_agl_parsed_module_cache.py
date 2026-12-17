@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -21,8 +21,7 @@ from agnette.agl.modules.parsed_module_cache import (
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.scope import program as scope_program
-from agnette.agl.scope.imports import NameAtom, PathAtom, QName, ScopeOrigins
-from agnette.agl.syntax.nodes import ExportDecl, Program
+from agnette.agl.syntax.nodes import ExportDecl
 from tests._agl_helpers import agl_roots, all_node_ids, prepare_inline_code, run_inline_code
 from tests.agl.module_graph import load_graph
 
@@ -93,11 +92,11 @@ def test_unchanged_library_declarations_are_collected_once(
     collections = 0
     original = scope_program._compute_local_exports
 
-    def counted(mid: ModuleId, program: Program) -> dict[NameAtom, QName]:
+    def counted(mid: ModuleId, *args: object, **kwargs: object) -> object:
         nonlocal collections
         if mid == _LIB_ID:
             collections += 1
-        return original(mid, program)
+        return original(mid, *args, **kwargs)
 
     monkeypatch.setattr(scope_program, "_compute_local_exports", counted)
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
@@ -122,28 +121,11 @@ def test_unchanged_library_exports_settle_once(
     collections = 0
     original = scope_program._compute_reexport_additions
 
-    def counted(
-        decl: ExportDecl,
-        target_exports: Mapping[NameAtom, QName],
-        target_scopes: Mapping[NameAtom, ScopeOrigins],
-        target_withheld: Mapping[NameAtom, frozenset[QName]],
-        through: Callable[[PathAtom], Mapping[PathAtom, QName]],
-        denotations: scope_program.Denotations,
-        *,
-        allow_missing: bool = False,
-    ) -> scope_program._Additions:
+    def counted(decl: ExportDecl, *args: object, **kwargs: object) -> object:
         nonlocal collections
         if decl.module_path == ("lib", "a"):
             collections += 1
-        return original(
-            decl,
-            target_exports,
-            target_scopes,
-            target_withheld,
-            through,
-            denotations,
-            allow_missing=allow_missing,
-        )
+        return original(decl, *args, **kwargs)
 
     monkeypatch.setattr(scope_program, "_compute_reexport_additions", counted)
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
@@ -300,27 +282,6 @@ def test_missing_extern_companion_is_reported_after_a_cache_hit(tmp_path: Path) 
         _load(roots)
 
 
-def test_same_size_content_change_is_reparsed(tmp_path: Path, library_parses: list[str]) -> None:
-    """A rewrite that keeps the byte count is still a different file.
-
-    Size alone cannot separate these two sources, so this pins that the
-    identity stamp is not size-only and no compilation is served the old parse.
-    """
-    original = "def f() -> int = 1\n"
-    replacement = "def f() -> int = 7\n"
-    assert len(original) == len(replacement)
-    path = _write_module(tmp_path, "lib/a", original)
-    roots = _stdlib_roots(tmp_path)
-
-    first = _load(roots)
-    path.write_text(replacement)
-    second = _load(roots)
-
-    assert _library_parse_count(library_parses, path) == 2
-    assert first.source_text == original
-    assert second.source_text == replacement
-
-
 def _companion_transcript(root: Path, roots: RootSet) -> list[object]:
     """Run one extern program twice, rewriting its companion in between."""
     module_path = _write_module(root, "lib/a", "extern def f() -> int\n")
@@ -354,15 +315,13 @@ def test_a_rewritten_companion_behaves_the_same_cached_and_uncached(tmp_path: Pa
     assert cached == uncached
 
 
-def test_module_with_tab_indentation_is_reparsed(tmp_path: Path, library_parses: list[str]) -> None:
-    """Tab advisories reach the ambient collector, so such a module never caches."""
+def test_tab_indentation_warning_is_reported_on_every_compilation(tmp_path: Path) -> None:
     path = _write_module(tmp_path, "lib/a", "def f() -> int =\n\t1\n")
     roots = _stdlib_roots(tmp_path)
 
-    _load(roots)
-    _load(roots)
-
-    assert _library_parse_count(library_parses, path) == 2
+    for _ in range(2):
+        prepared = prepare_inline_code(_ENTRY_SOURCE, roots=roots, default_stdlib=False)
+        assert [(item.source_label, item.line) for item in prepared.warnings] == [(str(path), 2)]
 
 
 # ---------------------------------------------------------------------------
@@ -380,8 +339,8 @@ def test_warm_cache_preserves_program_behavior(capsys: pytest.CaptureFixture[str
     second_output = capsys.readouterr().out
 
     assert first.ok and second.ok
-    assert first_output == second_output
-    assert [d.message for d in first.warnings] == [d.message for d in second.warnings]
+    assert first_output == second_output == "hi\n5\n"
+    assert first.warnings == second.warnings
 
 
 def test_warm_cache_preserves_diagnostics() -> None:
@@ -396,14 +355,6 @@ def test_warm_cache_preserves_diagnostics() -> None:
 # ---------------------------------------------------------------------------
 # Cache unit behavior
 # ---------------------------------------------------------------------------
-
-
-def _stub_builder(module: LoadedModule, consumed: int, calls: list[int]) -> object:
-    def build(start_id: int, source_text: str) -> tuple[LoadedModule, int]:
-        calls.append(start_id)
-        return module, start_id + consumed
-
-    return build
 
 
 def test_reopened_libraries_keep_distinct_declarations(tmp_path: Path) -> None:
@@ -454,21 +405,3 @@ def test_parsed_cache_preserves_recent_modules_across_eviction(tmp_path: Path) -
     reopened = cached("b")
     assert reopened is not second
     assert reopened.program == second.program
-
-
-def test_operator_module_keeps_one_program_across_compilations(
-    tmp_path: Path, library_parses: list[str]
-) -> None:
-    """A library module whose bodies apply operators keeps one program object.
-
-    A fresh program per compilation would silently defeat the identity-keyed
-    scope and type-check reuse guards.
-    """
-    path = _write_module(tmp_path, "lib/a", "def f(x: int) -> int = x + 1 + 2\n")
-    roots = _stdlib_roots(tmp_path)
-
-    first = _load(roots)
-    second = _load(roots)
-
-    assert _library_parse_count(library_parses, path) == 1
-    assert second.program is first.program

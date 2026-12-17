@@ -320,17 +320,13 @@ class ExceptionFieldEncodes:
             base: tuple[ExceptionFieldEncode, ...],
             link: TypeDef,
             own: tuple[tuple[str, str, Type], ...],
-            redeclares: bool,
         ) -> tuple[ExceptionFieldEncode, ...]:
-            if redeclares:
-                return tuple(map(self._encode, table.json_fields(link.exception_handle())))
             return (*base, *map(self._encode, own))
 
         return table.extend_exception_chain(
             table.exception_def(handle),
             built=lambda link: self._by_decl.get(link.decl_node_id),
             empty=(),
-            size=len,
             extend=extend,
             keep=lambda link, entries: self._by_decl.__setitem__(link.decl_node_id, entries),
         )

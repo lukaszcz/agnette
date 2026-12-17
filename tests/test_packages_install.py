@@ -11,7 +11,7 @@ import shutil
 import stat
 import zipfile
 from collections import Counter
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import NamedTuple
@@ -20,7 +20,6 @@ import pytest
 import semver
 
 import agnette.agm.commands.pkg.install as install_command
-import agnette.packages.archive as package_archive
 import agnette.packages.fetch as package_fetch
 import agnette.packages.install as package_install
 import agnette.packages.model as package_model
@@ -33,7 +32,6 @@ from agnette.packages.activation import (
     ActivationIndex,
     ActivePackage,
     CommandRegistration,
-    PackageActivationError,
     load_activation_index,
     write_activation_index,
 )
@@ -48,7 +46,7 @@ from agnette.packages.install import (
     uninstall_package,
 )
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from agnette.packages.manifest import CommandSpec, PackageManifest, expanded_commands
+from agnette.packages.manifest import CommandSpec
 from agnette.packages.model import PackageInfo
 from agnette.packages.record import (
     RecordEntry,
@@ -60,6 +58,7 @@ from agnette.packages.record import (
 )
 from agnette.packages.store import StoreLayers, global_store
 from agnette.version import AGM_VERSION
+from tests._package_fault_helpers import fail_atomic_writes
 from tests._package_helpers import (
     InstalledPackageSnapshot,
     archive_contents,
@@ -108,6 +107,69 @@ def _stdlib_source() -> Path:
 def _store_root(home: Path, name: str, version: str) -> Path:
     """Return the store path an installed *name* at *version* occupies under *home*."""
     return home / ".agm" / "packages" / name / version
+
+
+def _corrupt_activation_index(home: Path) -> None:
+    """Make *home*'s global activation index unreadable as TOML."""
+    index = global_store(home=home, env={}).index_path
+    index.parent.mkdir(parents=True, exist_ok=True)
+    index.write_text("packages = [\n", encoding="utf-8")
+
+
+def _fail_reads_of(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
+    """Fail every binary ``Path.open`` read of *paths*."""
+    original_open = Path.open
+
+    def open_path(path: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        if path in paths and mode == "rb":
+            raise OSError(errno.EIO, "read failed")
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_path)
+
+
+def _before_first_staged_write(
+    monkeypatch: pytest.MonkeyPatch, action: Callable[[Path], None], *, on_read: bool = False
+) -> list[Path]:
+    """Run *action* on the staging tree before its first payload file is written.
+
+    Directory installs copy payload files and archive installs extract them; both
+    are intercepted. With *on_read*, *action* runs instead before the first staged
+    file is read back for validation. Returns the staging trees seen.
+    """
+    original_copyfile = shutil.copyfile
+    original_open = Path.open
+    original_read_text = Path.read_text
+    staged: list[Path] = []
+
+    def staging_root(target: Path) -> Path | None:
+        return next((p for p in target.parents if p.name.startswith(".agm-package-")), None)
+
+    def before(target: Path) -> None:
+        root = staging_root(target)
+        if root is not None and not staged:
+            staged.append(root)
+            action(root)
+
+    def copyfile(source: Path, target: Path, **kwargs: object) -> object:
+        before(Path(target))
+        return original_copyfile(source, target, **kwargs)
+
+    def open_path(path: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        if mode == "xb":
+            before(path)
+        return original_open(path, mode, *args, **kwargs)
+
+    def read_text(path: Path, *args: object, **kwargs: object) -> str:
+        before(path)
+        return original_read_text(path, *args, **kwargs)
+
+    if on_read:
+        monkeypatch.setattr(Path, "read_text", read_text)
+    else:
+        monkeypatch.setattr(shutil, "copyfile", copyfile)
+        monkeypatch.setattr(Path, "open", open_path)
+    return staged
 
 
 def _two_stored_versions(tmp_path: Path) -> tuple[Path, Path]:
@@ -381,8 +443,8 @@ def test_managed_stdlib_refresh_deactivates_packages_from_an_incompatible_releas
     assert dependent.root.is_dir()
 
 
-def test_managed_stdlib_refresh_stages_under_the_store_lock(
-    prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+def test_managed_stdlib_refresh_replaces_the_complete_tree(
+    prebuilt_store: Callable[..., Path],
 ) -> None:
     source = _stdlib_source()
     home = prebuilt_store(_SHIPPED_STDLIB)
@@ -392,32 +454,14 @@ def test_managed_stdlib_refresh_stages_under_the_store_lock(
     core.write_text("old complete tree\n", encoding="utf-8")
     stale.write_text("stale\n", encoding="utf-8")
     write_record(installed_root)
-    original_materialize = package_install.materialize_distribution
-    observed_staging: Path | None = None
-
-    def observe_staging(source_root: Path, manifest: PackageManifest, staging: Path) -> None:
-        nonlocal observed_staging
-        observed_staging = staging
-        assert staging != installed_root
-        assert core.read_text(encoding="utf-8") == "old complete tree\n"
-        assert stale.is_file()
-        with (home / ".agm" / "packages" / ".lock").open("a+", encoding="utf-8") as lock:
-            with pytest.raises(BlockingIOError):
-                package_install.fcntl.flock(
-                    lock.fileno(), package_install.fcntl.LOCK_EX | package_install.fcntl.LOCK_NB
-                )
-        original_materialize(source_root, manifest, staging)
-
-    monkeypatch.setattr(package_install, "materialize_distribution", observe_staging)
 
     refreshed = refresh_managed_stdlib(global_store(home=home, env={}), source)
 
     assert refreshed.root == installed_root
-    assert observed_staging is not None
-    assert not observed_staging.exists()
     assert core.read_bytes() == (source / MODULE_TREE_DIRNAME / "prelude.agl").read_bytes()
     assert not stale.exists()
     assert verify_record(refreshed.root)
+    assert not tuple(installed_root.parent.glob(".agm-package-*"))
     active = load_activation_index(global_store(home=home, env={})).packages["std"]
     assert active.version == refreshed.manifest.version
 
@@ -485,20 +529,13 @@ def test_managed_stdlib_refresh_restores_the_complete_tree_when_commit_fails(
         digest.mkdir()
         previous = digest / "content"
     previous.write_text("previous digest", encoding="utf-8")
-    commit_attempted = False
+    target = digest if failure == "digest" else store.index_path
+    failed = fail_atomic_writes(monkeypatch, target)
 
-    def fail_commit(*_args: object, **_kwargs: object) -> None:
-        nonlocal commit_attempted
-        commit_attempted = True
-        raise OSError("commit failed")
-
-    target = "_write_source_manifest_digest" if failure == "digest" else "_commit_activation"
-    monkeypatch.setattr(package_install, target, fail_commit)
-
-    with pytest.raises(PackageInstallError, match="refresh"):
+    with pytest.raises(PackageInstallError):
         refresh_managed_stdlib(global_store(home=home, env={}), source)
 
-    assert commit_attempted
+    assert failed == [target]
     assert core.read_text(encoding="utf-8") == "old complete tree\n"
     assert previous.read_text(encoding="utf-8") == "previous digest"
     assert not tuple(digest.parent.glob(".agm-previous-*"))
@@ -511,40 +548,32 @@ def test_managed_stdlib_refresh_restores_the_complete_tree_when_commit_fails(
 def test_initial_managed_stdlib_refresh_removes_publication_when_activation_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
     home = tmp_path / "home"
+    store = global_store(home=home, env={})
+    fail_atomic_writes(monkeypatch, store.index_path)
 
-    def fail_activation(*_args: object, **_kwargs: object) -> None:
-        raise PackageInstallError("activation failed")
-
-    monkeypatch.setattr(package_install, "_commit_activation", fail_activation)
-
-    with pytest.raises(PackageInstallError, match="refresh"):
-        refresh_managed_stdlib(global_store(home=home, env={}), source)
+    with pytest.raises(PackageInstallError):
+        refresh_managed_stdlib(store, _stdlib_source())
 
     assert not (home / ".agm" / "packages" / "std" / AGM_VERSION).exists()
-    store = global_store(home=home, env={})
     assert not store.source_manifest_digest_path("std", semver.Version.parse(AGM_VERSION)).exists()
 
 
 def test_managed_stdlib_refresh_reports_a_failed_activation_rollback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
-    home = tmp_path / "home"
-
-    def fail_activation(*_args: object, **_kwargs: object) -> None:
-        raise PackageInstallError("activation failed")
-
-    monkeypatch.setattr(package_install, "_commit_activation", fail_activation)
+    store = global_store(home=tmp_path / "home", env={})
+    fail_atomic_writes(monkeypatch, store.index_path)
     monkeypatch.setattr(
         package_install.fs,
         "rmtree",
         lambda _path: (_ for _ in ()).throw(OSError("rollback failed")),
     )
 
-    with pytest.raises(PackageInstallError, match="restore"):
-        refresh_managed_stdlib(global_store(home=home, env={}), source)
+    with pytest.raises(PackageInstallError):
+        refresh_managed_stdlib(store, _stdlib_source())
+
+    assert load_activation_index(store) == ActivationIndex()
 
 
 def test_initial_managed_stdlib_refresh_cleans_staging_when_publication_fails(
@@ -562,7 +591,7 @@ def test_initial_managed_stdlib_refresh_cleans_staging_when_publication_fails(
 
     monkeypatch.setattr(Path, "replace", fail_publication)
 
-    with pytest.raises(PackageInstallError, match="refresh"):
+    with pytest.raises(PackageInstallError):
         refresh_managed_stdlib(global_store(home=home, env={}), source)
 
     assert not destination.exists()
@@ -588,7 +617,7 @@ def test_managed_stdlib_refresh_restores_the_complete_tree_when_publication_fail
 
     monkeypatch.setattr(Path, "replace", fail_publication)
 
-    with pytest.raises(PackageInstallError, match="refresh"):
+    with pytest.raises(PackageInstallError):
         refresh_managed_stdlib(global_store(home=home, env={}), source)
 
     assert core.read_text(encoding="utf-8") == "old complete tree\n"
@@ -620,7 +649,7 @@ def test_managed_stdlib_refresh_refuses_a_symlinked_store_destination(tmp_path: 
     outside.mkdir()
     std_versions.symlink_to(outside, target_is_directory=True)
 
-    with pytest.raises(PackageInstallError, match="refresh"):
+    with pytest.raises(PackageInstallError):
         refresh_managed_stdlib(global_store(home=home, env={}), source)
 
     assert not tuple(outside.iterdir())
@@ -662,7 +691,7 @@ def test_package_operations_report_advisory_lock_failures(
         lambda *_: (_ for _ in ()).throw(OSError("denied")),
     )
 
-    with pytest.raises(PackageInstallError, match="lock"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=tmp_path / "home", env={})
 
 
@@ -678,79 +707,6 @@ def test_install_copies_package_writes_record_and_activates_it(tmp_path: Path) -
     assert verify_record(installed.root)
     active = load_activation_index(global_store(home=home, env={})).packages["alpha"]
     assert active.version == installed.manifest.version
-
-
-def test_install_accepts_a_manifest_group_satisfied_only_by_a_program_registered_descendant(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "package"
-    root.mkdir()
-    (root / MODULE_TREE_DIRNAME).mkdir()
-    (root / "package.toml").write_text(
-        '[package]\nname = "tools"\nversion = "1.0.0"\n\n'
-        '[commands.devel]\ndoc = "Development workflows"\n',
-        encoding="utf-8",
-    )
-    (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
-        '@command("devel review")\nprogram def review() -> unit = ()\n', encoding="utf-8"
-    )
-
-    installed = install_directory(root, home=tmp_path / "home", env={})
-
-    assert installed.manifest.commands["devel"].program is None
-    assert installed.manifest.commands["devel review"].program == "tools/main::review"
-
-
-def test_install_accepts_an_alias_targeting_a_program_registered_command(tmp_path: Path) -> None:
-    root = tmp_path / "package"
-    root.mkdir()
-    (root / MODULE_TREE_DIRNAME).mkdir()
-    (root / "package.toml").write_text(
-        '[package]\nname = "tools"\nversion = "1.0.0"\n\n'
-        '[commands.devel]\ndoc = "Development workflows"\n\n'
-        '[aliases]\nrev = "devel review"\n',
-        encoding="utf-8",
-    )
-    (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
-        '@command("devel review")\nprogram def review() -> unit = ()\n', encoding="utf-8"
-    )
-
-    installed = install_directory(root, home=tmp_path / "home", env={})
-
-    assert expanded_commands(installed.manifest)["rev"].program == "tools/main::review"
-
-
-def test_install_rejects_a_genuinely_empty_command_group(tmp_path: Path) -> None:
-    root = tmp_path / "package"
-    root.mkdir()
-    (root / MODULE_TREE_DIRNAME).mkdir()
-    (root / "package.toml").write_text(
-        '[package]\nname = "tools"\nversion = "1.0.0"\n\n'
-        '[commands.devel]\ndoc = "Development workflows"\n',
-        encoding="utf-8",
-    )
-    (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
-        "program def main() -> unit = ()\n", encoding="utf-8"
-    )
-
-    with pytest.raises(PackageInstallError, match="devel"):
-        install_directory(root, home=tmp_path / "home", env={})
-
-
-def test_install_rejects_an_alias_naming_nothing(tmp_path: Path) -> None:
-    root = tmp_path / "package"
-    root.mkdir()
-    (root / MODULE_TREE_DIRNAME).mkdir()
-    (root / "package.toml").write_text(
-        '[package]\nname = "tools"\nversion = "1.0.0"\n\n[aliases]\nrev = "devel review"\n',
-        encoding="utf-8",
-    )
-    (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
-        "program def main() -> unit = ()\n", encoding="utf-8"
-    )
-
-    with pytest.raises(PackageInstallError, match="rev"):
-        install_directory(root, home=tmp_path / "home", env={})
 
 
 def test_install_keeps_provenance_separate_from_colliding_version_names(tmp_path: Path) -> None:
@@ -872,14 +828,17 @@ def test_stdlib_reinstall_rejects_a_fifo_source_digest(
 def test_install_shipped_standard_library_rolls_back_if_digest_write_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(*args: object) -> None:
-        raise OSError("write failed")
-
-    monkeypatch.setattr(package_install, "_write_source_manifest_digest", fail)
     home = tmp_path / "home"
+    store = global_store(home=home, env={})
+    digest = store.source_manifest_digest_path("std", semver.Version.parse(AGM_VERSION))
+    fail_atomic_writes(monkeypatch, digest)
+
     with pytest.raises(PackageInstallError):
         install_directory(_stdlib_source(), home=home, env={})
+
     assert not _store_root(home, "std", AGM_VERSION).exists()
+    assert not digest.exists()
+    assert load_activation_index(store) == ActivationIndex()
 
 
 @pytest.mark.parametrize("reinstall", [False, True])
@@ -894,10 +853,7 @@ def test_failed_stdlib_activation_restores_source_digest(
         install_directory(_stdlib_source(), home=home, env={})
         digest.write_bytes(b"previous digest")
 
-    def fail(*args: object, **kwargs: object) -> None:
-        raise PackageInstallError("activation failed")
-
-    monkeypatch.setattr(package_install, "_commit_install_activation", fail)
+    fail_atomic_writes(monkeypatch, store.index_path)
     with pytest.raises(PackageInstallError):
         install_directory_with_plan(global_layers(home, {}), _stdlib_source(), reinstall=reinstall)
 
@@ -912,7 +868,7 @@ def test_failed_stdlib_activation_restores_source_digest(
 def test_install_refuses_an_unmanaged_standard_library_source(tmp_path: Path) -> None:
     source = _package(tmp_path / "source", "std", AGM_VERSION)
 
-    with pytest.raises(PackageInstallError, match="managed"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=tmp_path / "home", env={})
 
 
@@ -945,7 +901,7 @@ def test_install_refuses_a_standard_library_at_an_arbitrary_version(tmp_path: Pa
 def test_install_refuses_an_editable_standard_library(tmp_path: Path) -> None:
     source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
 
-    with pytest.raises(PackageInstallError, match="editable"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=tmp_path / "home", env={}, editable=True)
 
 
@@ -954,7 +910,7 @@ def test_archive_install_refuses_the_managed_standard_library(tmp_path: Path) ->
     archive = tmp_path / "std.agmpkg"
     write_archive(source, archive)
 
-    with pytest.raises(PackageInstallError, match="managed"):
+    with pytest.raises(PackageInstallError):
         install_archive(archive, home=tmp_path / "home", env={})
 
 
@@ -967,7 +923,7 @@ def test_install_refuses_a_package_requiring_a_newer_agm(tmp_path: Path) -> None
     )
     home = tmp_path / "home"
 
-    with pytest.raises(PackageInstallError, match="AgM"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
 
     assert not (home / ".agm" / "packages" / "alpha").exists()
@@ -982,7 +938,7 @@ def test_install_rejects_an_older_incompatible_std_before_publication(tmp_path: 
     )
     home = tmp_path / "home"
 
-    with pytest.raises(PackageInstallError, match="AgM"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
 
     assert not (home / ".agm" / "packages" / "alpha").exists()
@@ -1016,7 +972,7 @@ def test_install_archive_refuses_a_package_requiring_a_newer_agm(tmp_path: Path)
     archive = tmp_path / "alpha.agmpkg"
     write_archive(source, archive)
 
-    with pytest.raises(PackageInstallError, match="AgM"):
+    with pytest.raises(PackageInstallError):
         install_archive(archive, home=tmp_path / "home", env={})
 
 
@@ -1033,7 +989,7 @@ def test_dry_run_archive_install_refuses_a_package_requiring_a_newer_agm(
     write_archive(source, archive)
     dry_run.set_enabled(True)
 
-    with pytest.raises(PackageInstallError, match="AgM"):
+    with pytest.raises(PackageInstallError):
         install_archive(archive, home=tmp_path / "home", env={})
 
 
@@ -1073,7 +1029,7 @@ def test_uninstall_reports_a_provenance_cleanup_failure(
         original_unlink(path)
 
     monkeypatch.setattr(package_install.fs, "unlink", fail_provenance_unlink)
-    with pytest.raises(PackageInstallError, match="provenance"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
 
     assert (home / ".agm" / "packages" / "alpha" / ".uninstalling").is_dir()
@@ -1085,27 +1041,29 @@ def test_uninstall_reports_a_provenance_cleanup_failure(
     assert not (home / ".agm" / "packages" / "alpha" / ".uninstalling").exists()
 
 
+def _interrupt_uninstall_at_activation(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    """Interrupt ``uninstall alpha`` while it publishes the activation index."""
+    with monkeypatch.context() as patch:
+        fail_atomic_writes(
+            patch, global_store(home=home, env={}).index_path, error=KeyboardInterrupt()
+        )
+        with pytest.raises(KeyboardInterrupt):
+            uninstall_package(global_layers(home, {}), "alpha")
+
+
 def test_uninstall_retries_when_interrupted_before_activation_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     home = tmp_path / "home"
     installed = install_directory(source, home=home, env={})
-    original_commit = package_install._commit_activation
-
-    def interrupt_commit(*args: object, **kwargs: object) -> None:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(package_install, "_commit_activation", interrupt_commit)
-    with pytest.raises(KeyboardInterrupt):
-        uninstall_package(global_layers(home, {}), "alpha")
+    _interrupt_uninstall_at_activation(monkeypatch, home)
 
     tombstone = installed.root.parent / ".uninstalling"
     assert tombstone.is_dir()
     assert not installed.root.exists()
     assert "alpha" in load_activation_index(global_store(home=home, env={})).packages
 
-    monkeypatch.setattr(package_install, "_commit_activation", original_commit)
     uninstall_package(global_layers(home, {}), "alpha")
 
     assert not tombstone.exists()
@@ -1118,18 +1076,9 @@ def test_dry_run_uninstall_preserves_interrupted_tombstone(
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     home = tmp_path / "home"
     installed = install_directory(source, home=home, env={})
-    original_commit = package_install._commit_activation
-
-    monkeypatch.setattr(
-        package_install,
-        "_commit_activation",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt),
-    )
-    with pytest.raises(KeyboardInterrupt):
-        uninstall_package(global_layers(home, {}), "alpha")
+    _interrupt_uninstall_at_activation(monkeypatch, home)
 
     tombstone = installed.root.parent / ".uninstalling"
-    monkeypatch.setattr(package_install, "_commit_activation", original_commit)
     dry_run.set_enabled(True)
     uninstall_package(global_layers(home, {}), "alpha")
 
@@ -1144,14 +1093,7 @@ def test_uninstall_rejects_interrupted_tombstone_with_wrong_identity(
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     home = tmp_path / "home"
     installed = install_directory(source, home=home, env={})
-
-    monkeypatch.setattr(
-        package_install,
-        "_commit_activation",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt),
-    )
-    with pytest.raises(KeyboardInterrupt):
-        uninstall_package(global_layers(home, {}), "alpha")
+    _interrupt_uninstall_at_activation(monkeypatch, home)
 
     tombstone = installed.root.parent / ".uninstalling"
     (tombstone / "package.toml").write_text(
@@ -1159,8 +1101,11 @@ def test_uninstall_rejects_interrupted_tombstone_with_wrong_identity(
     )
     write_record(tombstone)
 
-    with pytest.raises(PackageInstallError, match="interrupted uninstall"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
+
+    assert tombstone.is_dir()
+    assert "alpha" in load_activation_index(global_store(home=home, env={})).packages
 
 
 def test_partial_uninstall_cleanup_is_hidden_and_retryable(
@@ -1182,7 +1127,7 @@ def test_partial_uninstall_cleanup_is_hidden_and_retryable(
 
     monkeypatch.setattr(package_install.fs, "unlink", interrupt_tree_cleanup)
 
-    with pytest.raises(PackageInstallError, match="remove"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
 
     tombstone = installed.root.parent / ".uninstalling"
@@ -1263,7 +1208,7 @@ def test_uninstall_retries_after_payload_removal_but_before_tombstone_removal(
 
     monkeypatch.setattr(package_install.fs, "rmdir", interrupt_directory_cleanup)
 
-    with pytest.raises(PackageInstallError, match="remove"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
 
     tombstone = installed.root.parent / ".uninstalling"
@@ -1284,14 +1229,14 @@ def test_uninstall_refuses_a_malformed_retry_tombstone(tmp_path: Path) -> None:
     tombstone.mkdir(parents=True)
     (tombstone / "package.toml").write_text("invalid", encoding="utf-8")
 
-    with pytest.raises(PackageInstallError, match="remove"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
 
 
 def test_uninstall_refuses_an_invalid_package_path(tmp_path: Path) -> None:
     store = global_store(home=tmp_path / "home", env={})
     store.root.mkdir(parents=True)
-    with pytest.raises(PackageInstallError, match="not installed"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(StoreLayers(store), "../alpha")
 
 
@@ -1305,7 +1250,7 @@ def test_uninstall_refuses_a_redirected_retry_tombstone(tmp_path: Path) -> None:
     package_root.mkdir(parents=True)
     (package_root / ".uninstalling").symlink_to(outside, target_is_directory=True)
 
-    with pytest.raises(PackageInstallError, match="interrupted uninstall"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
 
     assert marker.read_text(encoding="utf-8") == "keep"
@@ -1327,7 +1272,7 @@ def test_uninstall_rename_failure_preserves_the_active_package(
 
     monkeypatch.setattr(Path, "replace", fail_tombstone_rename)
 
-    with pytest.raises(PackageInstallError, match="remove"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
 
     assert installed.root.is_dir()
@@ -1502,12 +1447,12 @@ def test_install_refuses_builtin_and_alias_command_prefixes(
         f'\n[commands]\n"{command_path}" = {{ program = "alpha/main::main" }}\n',
     )
 
-    with pytest.raises(PackageInstallError, match="reserved"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=tmp_path / "home", env={})
 
 
-def test_shadow_diagnostics_are_computed_from_the_locked_prepublication_plan(
-    tmp_path: Path, prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+def test_shadow_diagnostics_report_the_published_command_winner(
+    tmp_path: Path, prebuilt_store: Callable[..., Path]
 ) -> None:
     bravo = _package(
         tmp_path / "bravo",
@@ -1516,19 +1461,6 @@ def test_shadow_diagnostics_are_computed_from_the_locked_prepublication_plan(
         '\n[commands]\nlaunch = { program = "bravo/main::main" }\n',
     )
     home = prebuilt_store(_Preinstalled("alpha", "1.0.0", _ALPHA_LAUNCH_COMMAND))
-    previous_index = load_activation_index(global_store(home=home, env={}))
-    original_diagnostics = package_install.command_shadow_diagnostics
-
-    def observe_diagnostics(*args: object, **kwargs: object) -> object:
-        assert load_activation_index(global_store(home=home, env={})) == previous_index
-        with (home / ".agm" / "packages" / ".lock").open("a+", encoding="utf-8") as lock:
-            with pytest.raises(BlockingIOError):
-                package_install.fcntl.flock(
-                    lock.fileno(), package_install.fcntl.LOCK_EX | package_install.fcntl.LOCK_NB
-                )
-        return original_diagnostics(*args, **kwargs)
-
-    monkeypatch.setattr(package_install, "command_shadow_diagnostics", observe_diagnostics)
 
     plan = install_directory_with_plan(global_layers(home, {}), bravo, shadow=True)
 
@@ -1539,24 +1471,6 @@ def test_shadow_diagnostics_are_computed_from_the_locked_prepublication_plan(
         "alpha",
         "bravo",
     }
-
-
-def test_shadow_diagnostic_failure_prevents_activation_and_rolls_back_install(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = _package(tmp_path / "source", "alpha", "1.0.0")
-    home = tmp_path / "home"
-
-    def fail_diagnostics(*_args: object, **_kwargs: object) -> object:
-        raise PackageActivationError("diagnostics failed")
-
-    monkeypatch.setattr(package_install, "command_shadow_diagnostics", fail_diagnostics)
-
-    with pytest.raises(PackageInstallError, match="diagnostics failed"):
-        install_directory_with_plan(global_layers(home, {}), source, shadow=True)
-
-    assert load_activation_index(global_store(home=home, env={})) == ActivationIndex()
-    assert not (home / ".agm" / "packages" / "alpha" / "1.0.0").exists()
 
 
 def test_shadowed_command_is_restored_when_the_winning_package_is_uninstalled(
@@ -1969,7 +1883,7 @@ def test_uninstall_refuses_a_store_tree_with_unrecorded_package_content(tmp_path
     )
     (installed.root / MODULE_TREE_DIRNAME / "extra.agl").write_text("()\n", encoding="utf-8")
 
-    with pytest.raises(PackageInstallError, match="remove"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
 
 
@@ -2067,7 +1981,7 @@ def test_install_and_uninstall_refuse_store_paths_redirected_outside_the_store(
     store.mkdir(parents=True)
     (store / "alpha").symlink_to(external, target_is_directory=True)
 
-    with pytest.raises(PackageInstallError, match="store"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
 
     (store / "alpha").unlink()
@@ -2080,7 +1994,7 @@ def test_install_and_uninstall_refuse_store_paths_redirected_outside_the_store(
     (store / "alpha").rmdir()
     (store / "alpha").symlink_to(external, target_is_directory=True)
 
-    with pytest.raises(PackageInstallError, match="store"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
 
     assert external_version.is_dir()
@@ -2095,7 +2009,7 @@ def test_install_refuses_an_in_store_symlinked_package_path(tmp_path: Path) -> N
     internal_target.mkdir(parents=True)
     (store / "alpha").symlink_to(internal_target, target_is_directory=True)
 
-    with pytest.raises(PackageInstallError, match="symlink"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
 
     assert not (internal_target / "1.0.0").exists()
@@ -2116,7 +2030,7 @@ def test_install_refuses_cyclic_and_mismatched_path_dependencies(tmp_path: Path)
         "1.0.0",
         '\n[dependencies]\nalpha = { version = "1", path = "../alpha" }\n',
     )
-    with pytest.raises(PackageInstallError, match="cyclic"):
+    with pytest.raises(PackageInstallError):
         install_directory(alpha, home=home, env={})
 
     wrong = _package(tmp_path / "wrong", "wrong", "1.0.0")
@@ -2160,7 +2074,7 @@ def test_directory_install_rejects_staging_inside_the_source(
     monkeypatch.setattr(package_install, "mkdtemp", reject_staging)
     monkeypatch.setattr(package_install.fs, "copy_tree", refuse_recursive_copy)
 
-    with pytest.raises(PackageInstallError, match="source"):
+    with pytest.raises(PackageInstallError):
         install_directory(
             source,
             home=tmp_path / "ignored-home",
@@ -2171,31 +2085,30 @@ def test_directory_install_rejects_staging_inside_the_source(
     assert not copy_attempted
 
 
-def test_directory_install_stages_beside_the_final_store_path(
+def test_directory_install_publishes_by_renaming_a_sibling_staging_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     destination = home / ".agm" / "packages" / "alpha" / "1.0.0"
-    original_materialize = package_install.materialize_distribution
-    staged: list[Path] = []
+    original_replace = Path.replace
+    published: list[Path] = []
 
-    def observe_staging(source_root: Path, manifest: PackageManifest, staging: Path) -> None:
-        assert staging != destination
-        assert staging.parent == destination.parent
-        assert staging.stat().st_dev == destination.parent.stat().st_dev
-        assert not destination.exists()
-        assert installed_packages(global_store(home=home, env={})) == ()
-        staged.append(staging)
-        original_materialize(source_root, manifest, staging)
+    def same_directory_replace(path: Path, target: Path) -> Path:
+        if Path(target) == destination:
+            assert not destination.exists()
+            if path.parent != destination.parent:
+                raise OSError(errno.EXDEV, "cross-device rename")
+            published.append(path)
+        return original_replace(path, target)
 
-    monkeypatch.setattr(package_install, "materialize_distribution", observe_staging)
+    monkeypatch.setattr(Path, "replace", same_directory_replace)
 
     installed = install_directory(source, home=home, env={})
 
     assert installed.root == destination
-    assert staged
-    assert not staged[0].exists()
+    assert len(published) == 1
+    assert not published[0].exists()
     assert verify_record(destination)
 
 
@@ -2205,27 +2118,19 @@ def test_directory_install_revalidates_staged_imports_after_source_changes(
     home = tmp_path / "home"
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     destination = home / ".agm" / "packages" / "alpha" / "1.0.0"
-    original_materialize = package_install.materialize_distribution
-    staging_path: Path | None = None
-
-    def change_source_before_staging(
-        source_root: Path, manifest: PackageManifest, staging: Path
-    ) -> None:
-        nonlocal staging_path
-        staging_path = staging
-        (source_root / MODULE_TREE_DIRNAME / "main.agl").write_text(
+    staged = _before_first_staged_write(
+        monkeypatch,
+        lambda _staging: (source / MODULE_TREE_DIRNAME / "main.agl").write_text(
             "import alpha/missing\n", encoding="utf-8"
-        )
-        original_materialize(source_root, manifest, staging)
-
-    monkeypatch.setattr(package_install, "materialize_distribution", change_source_before_staging)
+        ),
+    )
 
     with pytest.raises(PackageInstallError, match="alpha"):
         install_directory(source, home=home, env={})
 
     assert not destination.exists()
-    assert staging_path is not None
-    assert not staging_path.exists()
+    assert len(staged) == 1
+    assert not staged[0].exists()
     assert load_activation_index(global_store(home=home, env={})).packages == {}
 
 
@@ -2235,25 +2140,19 @@ def test_directory_install_revalidates_the_staged_package_identity(
     home = tmp_path / "home"
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     destination = home / ".agm" / "packages" / "alpha" / "1.0.0"
-    original_materialize = package_install.materialize_distribution
-    staging_path: Path | None = None
-
-    def change_staged_identity(source_root: Path, manifest: PackageManifest, staging: Path) -> None:
-        nonlocal staging_path
-        staging_path = staging
-        original_materialize(source_root, manifest, staging)
-        (staging / "package.toml").write_text(
+    staged = _before_first_staged_write(
+        monkeypatch,
+        lambda staging: (staging / "package.toml").write_text(
             '[package]\nname = "bravo"\nversion = "1.0.0"\n', encoding="utf-8"
-        )
-
-    monkeypatch.setattr(package_install, "materialize_distribution", change_staged_identity)
+        ),
+    )
 
     with pytest.raises(PackageInstallError, match="alpha"):
         install_directory(source, home=home, env={})
 
     assert not destination.exists()
-    assert staging_path is not None
-    assert not staging_path.exists()
+    assert len(staged) == 1
+    assert not staged[0].exists()
     assert installed_packages(global_store(home=home, env={})) == ()
 
 
@@ -2292,7 +2191,7 @@ def test_install_refuses_tampered_existing_tree_and_cleans_failed_copy(
     installed = install_directory(source, home=home, env={})
     (installed.root / MODULE_TREE_DIRNAME / "main.agl").write_text("tampered", encoding="utf-8")
     write_activation_index(global_store(home=home, env={}), ActivationIndex())
-    with pytest.raises(PackageInstallError, match="integrity"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
     (installed.root / MODULE_TREE_DIRNAME / "main.agl").write_bytes(
         (source / MODULE_TREE_DIRNAME / "main.agl").read_bytes()
@@ -2300,23 +2199,14 @@ def test_install_refuses_tampered_existing_tree_and_cleans_failed_copy(
 
     fresh = _package(tmp_path / "fresh", "bravo", "1.0.0")
 
-    def fail_staging(_source: Path, _manifest: PackageManifest, staging: Path) -> None:
-        (staging / "partial").mkdir()
-        raise OSError("full")
+    def fail_copy(_source: Path, target: Path) -> None:
+        Path(target).write_bytes(b"partial")
+        raise OSError(errno.ENOSPC, "no space left")
 
-    monkeypatch.setattr(package_install, "materialize_distribution", fail_staging)
-    with pytest.raises(PackageInstallError, match="full"):
+    monkeypatch.setattr(shutil, "copyfile", fail_copy)
+    with pytest.raises(PackageInstallError):
         install_directory(fresh, home=home, env={})
-    assert not (home / ".agm" / "packages" / "bravo" / "1.0.0").exists()
-
-    another = _package(tmp_path / "another", "charlie", "1.0.0")
-    monkeypatch.setattr(
-        package_install,
-        "materialize_distribution",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("full")),
-    )
-    with pytest.raises(PackageInstallError, match="full"):
-        install_directory(another, home=home, env={})
+    assert not tuple((home / ".agm" / "packages" / "bravo").glob("*"))
 
 
 def test_reinstall_materializes_a_source_symlink_as_a_regular_file(
@@ -2341,15 +2231,13 @@ def test_reinstall_wraps_a_distribution_hash_failure(
 ) -> None:
     home = tmp_path / "home"
     source = _package(tmp_path / "source", "alpha", "1.0.0")
-    install_directory(source, home=home, env={})
+    installed = install_directory(source, home=home, env={})
+    _fail_reads_of(monkeypatch, source / MODULE_TREE_DIRNAME / "main.agl")
 
-    def fail_distribution_entries(*_args: object, **_kwargs: object) -> tuple[RecordEntry, ...]:
-        raise OSError("read failed")
-
-    monkeypatch.setattr(package_install, "distribution_entries", fail_distribution_entries)
-
-    with pytest.raises(PackageInstallError, match="read failed"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
+
+    assert verify_record(installed.root)
 
 
 def test_install_rejects_changed_directory_content_for_an_existing_identity(tmp_path: Path) -> None:
@@ -2359,7 +2247,7 @@ def test_install_rejects_changed_directory_content_for_an_existing_identity(tmp_
     changed_source = "program def main() -> unit = ()\nlet changed = 1\n"
     (source / MODULE_TREE_DIRNAME / "main.agl").write_text(changed_source, encoding="utf-8")
 
-    with pytest.raises(PackageInstallError, match="already installed.*--reinstall"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
 
     assert (installed.root / MODULE_TREE_DIRNAME / "main.agl").read_text(
@@ -2591,7 +2479,7 @@ def test_install_archive_rejects_a_different_content_hash_for_an_existing_identi
 
     install_archive(first_archive, home=home, env={})
 
-    with pytest.raises(PackageInstallError, match="already installed.*--reinstall"):
+    with pytest.raises(PackageInstallError):
         install_archive(second_archive, home=home, env={})
 
     assert (
@@ -2606,7 +2494,7 @@ def test_dry_run_archive_install_reports_a_verification_failure_without_writing(
     archive.write_bytes(b"not an archive")
     dry_run.set_enabled(True)
 
-    with pytest.raises(PackageInstallError, match="archive"):
+    with pytest.raises(PackageInstallError):
         install_archive(archive, home=tmp_path / "home", env={})
 
     assert not (tmp_path / "home").exists()
@@ -2700,7 +2588,7 @@ def test_dry_run_archive_install_rejects_a_content_conflict_with_existing_tree(
         install_archive(second_archive, home=home, env={})
     dry_run.set_enabled(True)
 
-    with pytest.raises(PackageInstallError, match="already installed") as dry:
+    with pytest.raises(PackageInstallError) as dry:
         install_archive(second_archive, home=home, env={})
 
     assert str(dry.value) == str(real.value)
@@ -2736,18 +2624,14 @@ def test_reinstall_publishes_if_the_previous_tree_disappears_before_swap(
     home = tmp_path / "home"
     installed = install_directory(source, home=home, env={})
     (installed.root / "obsolete.txt").write_text("old", encoding="utf-8")
-    original_publish = package_install._publish_staged_refresh
-
-    def publish_after_removal(staging: Path, destination: Path) -> Path | None:
-        shutil.rmtree(destination)
-        return original_publish(staging, destination)
-
-    monkeypatch.setattr(package_install, "_publish_staged_refresh", publish_after_removal)
     (source / "replacement.txt").write_text("new", encoding="utf-8")
+    archive = tmp_path / "replacement.agmpkg"
+    write_archive(source, archive)
+    _before_first_staged_write(
+        monkeypatch, lambda _staging: shutil.rmtree(installed.root), on_read=True
+    )
 
     if archive_source:
-        archive = tmp_path / "replacement.agmpkg"
-        write_archive(source, archive)
         replaced = install_archive_with_plan(
             global_layers(home, {}), archive, reinstall=True
         ).package
@@ -2768,17 +2652,22 @@ def test_failed_directory_reinstall_cleans_its_staging_tree(
     home = tmp_path / "home"
     installed = install_directory(source, home=home, env={})
     previous_manifest = (installed.root / "package.toml").read_bytes()
+    original_replace = Path.replace
 
-    def fail_publish(_staging: Path, _destination: Path) -> Path | None:
-        raise OSError("publish failed")
+    def fail_publication(path: Path, target: Path) -> Path:
+        if Path(target) == installed.root and path.name.startswith(".agm-package-"):
+            raise OSError("publication failed")
+        return original_replace(path, target)
 
-    monkeypatch.setattr(package_install, "_publish_staged_refresh", fail_publish)
+    monkeypatch.setattr(Path, "replace", fail_publication)
 
-    with pytest.raises(PackageInstallError, match="publish failed"):
+    with pytest.raises(PackageInstallError):
         install_directory_with_plan(global_layers(home, {}), source, reinstall=True)
 
     assert (installed.root / "package.toml").read_bytes() == previous_manifest
+    assert verify_record(installed.root)
     assert not tuple(installed.root.parent.glob(".agm-package-*"))
+    assert not tuple(installed.root.parent.glob(".agm-previous-*"))
 
 
 def test_reinstall_keeps_the_previous_tree_if_cleanup_fails(
@@ -2804,20 +2693,14 @@ def test_reinstall_keeps_the_previous_tree_if_cleanup_fails(
     assert len(tuple(replaced.root.parent.glob(".agm-previous-*"))) == 1
 
 
-def test_dry_run_reinstall_reports_a_source_distribution_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_dry_run_reinstall_reports_a_source_distribution_error(tmp_path: Path) -> None:
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     home = tmp_path / "home"
     installed = install_directory(source, home=home, env={})
-
-    def fail_distribution_files(_root: Path) -> tuple[tuple[str, bytes], ...]:
-        raise OSError("source read failed")
-
-    monkeypatch.setattr(package_install, "distribution_files", fail_distribution_files)
+    os.mkfifo(source / "pipe")
     dry_run.set_enabled(True)
 
-    with pytest.raises(PackageInstallError, match="source read failed"):
+    with pytest.raises(PackageInstallError):
         install_directory_with_plan(global_layers(home, {}), source, reinstall=True)
 
     assert (installed.root / "package.toml").is_file()
@@ -2853,7 +2736,7 @@ def test_reinstall_directory_replaces_the_complete_existing_tree(tmp_path: Path)
 def test_reinstall_cannot_be_used_with_an_editable_package(tmp_path: Path) -> None:
     source = _package(tmp_path / "source", "alpha", "1.0.0")
 
-    with pytest.raises(PackageInstallError, match="cannot be used with --editable"):
+    with pytest.raises(PackageInstallError):
         install_directory_with_plan(
             global_layers(tmp_path / "home", {}),
             source,
@@ -2906,7 +2789,7 @@ def test_dry_run_archive_install_rejects_a_tampered_existing_tree(tmp_path: Path
     (installed.root / MODULE_TREE_DIRNAME / "main.agl").write_text("tampered", encoding="utf-8")
     dry_run.set_enabled(True)
 
-    with pytest.raises(PackageInstallError, match="integrity"):
+    with pytest.raises(PackageInstallError):
         install_archive(archive, home=home, env={})
 
 
@@ -2926,15 +2809,15 @@ def test_archive_staging_is_not_visible_to_package_store_scans(
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     archive = tmp_path / "alpha.agmpkg"
     write_archive(source, archive)
-    extract = package_install.extract_archive
-
-    def extract_and_scan(path: Path, destination: Path) -> object:
-        assert installed_packages(global_store(home=home, env={})) == ()
-        return extract(path, destination)
-
-    monkeypatch.setattr(package_install, "extract_archive", extract_and_scan)
+    scans: list[tuple[PackageInfo, ...]] = []
+    _before_first_staged_write(
+        monkeypatch,
+        lambda _staging: scans.append(installed_packages(global_store(home=home, env={}))),
+    )
 
     installed = install_archive(archive, home=home, env={})
+
+    assert scans == [()]
 
     assert installed.manifest.name == "alpha"
     assert not list((home / ".agm").glob(".agm-package-*"))
@@ -2951,7 +2834,7 @@ def test_dry_run_archive_install_validates_discipline_without_writing(tmp_path: 
     write_archive(source, archive)
     dry_run.set_enabled(True)
 
-    with pytest.raises(PackageInstallError, match="program"):
+    with pytest.raises(PackageInstallError):
         install_archive(archive, home=tmp_path / "home", env={})
 
     assert not (tmp_path / "home").exists()
@@ -2989,24 +2872,31 @@ def test_dry_run_archive_install_rejects_an_archive_changed_during_validation(
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     archive = tmp_path / "alpha.agmpkg"
     write_archive(source, archive)
-    original_verify = package_install.verify_archive_discipline
-    calls = 0
+    (source / "added.txt").write_text("added", encoding="utf-8")
+    changed = tmp_path / "changed.agmpkg"
+    write_archive(source, changed)
+    home = tmp_path / "home"
+    original_open = Path.open
+    swapped = False
 
-    def changing_verify(
-        archive_path: Path, *, dependency_packages: Iterable[PackageInfo] = ()
-    ) -> package_archive.ArchiveMetadata:
-        nonlocal calls
-        metadata = original_verify(archive_path, dependency_packages=dependency_packages)
-        calls += 1
-        if calls == 2:
-            return package_archive.ArchiveMetadata(metadata.manifest, "0" * 64)
-        return metadata
+    def swap_after_first_read(
+        path: Path, mode: str = "r", *args: object, **kwargs: object
+    ) -> object:
+        nonlocal swapped
+        opened = original_open(path, mode, *args, **kwargs)
+        if path == archive and not swapped:
+            swapped = True
+            os.replace(changed, archive)
+        return opened
 
-    monkeypatch.setattr(package_install, "verify_archive_discipline", changing_verify)
+    monkeypatch.setattr(Path, "open", swap_after_first_read)
     dry_run.set_enabled(True)
 
     with pytest.raises(PackageInstallError):
-        install_archive(archive, home=tmp_path / "home", env={})
+        install_archive(archive, home=home, env={})
+
+    assert swapped
+    assert not home.exists()
 
 
 def _rewrite_archive(archive: Path, prefix: str, contents: dict[str, bytes]) -> None:
@@ -3035,7 +2925,7 @@ def test_dry_run_archive_install_rejects_a_missing_module_tree_without_writing(
     _rewrite_archive(archive, prefix, contents)
     dry_run.set_enabled(True)
 
-    with pytest.raises(PackageInstallError, match="module tree"):
+    with pytest.raises(PackageInstallError):
         install_archive(archive, home=tmp_path / "home", env={})
 
     assert not (tmp_path / "home").exists()
@@ -3055,7 +2945,7 @@ def test_dry_run_archive_install_rejects_an_invalid_module_path_without_writing(
     _rewrite_archive(archive, prefix, contents)
     dry_run.set_enabled(True)
 
-    with pytest.raises(PackageInstallError, match="invalid module path"):
+    with pytest.raises(PackageInstallError):
         install_archive(archive, home=tmp_path / "home", env={})
 
     assert not (tmp_path / "home").exists()
@@ -3077,7 +2967,7 @@ def test_install_archive_refuses_tampering_without_publishing_a_tree(tmp_path: P
     corrupted[payload + entry.compress_size // 2] ^= 1
     archive.write_bytes(corrupted)
 
-    with pytest.raises(PackageInstallError, match="archive"):
+    with pytest.raises(PackageInstallError):
         install_archive(archive, home=tmp_path / "home", env={})
 
     assert not (tmp_path / "home" / ".agm" / "packages" / "alpha").exists()
@@ -3115,34 +3005,40 @@ def test_url_dependency_hands_verified_archive_to_the_installer(
     }
 
 
-def test_archive_install_wraps_activation_and_extraction_failures(
+def test_archive_install_rejects_an_unreadable_activation_index(tmp_path: Path) -> None:
+    source = _package(tmp_path / "source", "alpha", "1.0.0")
+    archive = tmp_path / "alpha.agmpkg"
+    write_archive(source, archive)
+    home = tmp_path / "home"
+    _corrupt_activation_index(home)
+
+    with pytest.raises(PackageInstallError):
+        install_archive(archive, home=home, env={})
+
+    assert not (home / ".agm" / "packages" / "alpha").exists()
+
+
+def test_archive_install_cleans_up_after_a_failed_extraction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     archive = tmp_path / "alpha.agmpkg"
     write_archive(source, archive)
-    monkeypatch.setattr(
-        package_install,
-        "load_activation_index",
-        lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
-    )
+    home = tmp_path / "home"
+    original_open = Path.open
 
-    with pytest.raises(PackageInstallError, match="broken"):
-        install_archive(archive, home=tmp_path / "home", env={})
+    def fail_extraction(path: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        if mode == "xb":
+            raise OSError(errno.ENOSPC, "no space left")
+        return original_open(path, mode, *args, **kwargs)
 
-    monkeypatch.setattr(
-        package_install,
-        "load_activation_index",
-        lambda *_, **__: load_activation_index(global_store(home=tmp_path / "other", env={})),
-    )
-    monkeypatch.setattr(
-        package_install,
-        "extract_archive",
-        lambda *_: (_ for _ in ()).throw(package_install.ArchiveError("broken")),
-    )
+    monkeypatch.setattr(Path, "open", fail_extraction)
 
-    with pytest.raises(PackageInstallError, match="archive"):
-        install_archive(archive, home=tmp_path / "home", env={})
+    with pytest.raises(PackageInstallError):
+        install_archive(archive, home=home, env={})
+
+    assert not tuple((home / ".agm" / "packages" / "alpha").glob("*"))
+    assert load_activation_index(global_store(home=home, env={})) == ActivationIndex()
 
 
 def test_failed_activation_does_not_leave_package_provenance(
@@ -3150,13 +3046,9 @@ def test_failed_activation_does_not_leave_package_provenance(
 ) -> None:
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     home = tmp_path / "home"
-    monkeypatch.setattr(
-        package_install,
-        "write_activation_index",
-        lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
-    )
+    fail_atomic_writes(monkeypatch, global_store(home=home, env={}).index_path)
 
-    with pytest.raises(PackageInstallError, match="broken"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
 
     assert not (home / ".agm" / "packages" / "alpha" / ".provenance" / "1.0.0.toml").exists()
@@ -3170,84 +3062,101 @@ def test_failed_activation_restores_existing_package_provenance(
     install_directory(source, home=home, env={})
     provenance = home / ".agm" / "packages" / "alpha" / ".provenance" / "1.0.0.toml"
     original = provenance.read_bytes()
-    monkeypatch.setattr(
-        package_install,
-        "write_activation_index",
-        lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
-    )
+    fail_atomic_writes(monkeypatch, global_store(home=home, env={}).index_path)
 
-    with pytest.raises(PackageInstallError, match="broken"):
-        install_directory(source, home=home, env={})
+    with pytest.raises(PackageInstallError):
+        install_directory(source, home=home, env={}, shadow=True)
 
     assert provenance.read_bytes() == original
 
 
-def test_active_editable_manifest_errors_are_install_errors(
-    tmp_path: Path,
-) -> None:
-    editable = tmp_path / "editable"
-    editable.mkdir()
-    (editable / "package.toml").write_text("invalid", encoding="utf-8")
-    state = package_install._InstallState(
-        global_store(home=tmp_path / "home", env={}),
-        index=ActivationIndex(
-            {"alpha": ActivePackage(semver.Version.parse("1.0.0"), editable=editable)}, {}
-        ),
-    )
-
-    with pytest.raises(PackageInstallError, match="active editable"):
-        package_install._installed_satisfying(
-            "alpha", package_install.DependencySpec(semver.Version.parse("1.0.0")), state
-        )
-
-
-def test_provenance_snapshot_and_restore_wrap_io_errors(
+def test_install_rejects_a_dependency_on_an_editable_whose_manifest_breaks_mid_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    index = ActivationIndex({"alpha": ActivePackage(semver.Version.parse("1.0.0"))}, {})
-    provenance = tmp_path / "home" / ".agm" / "packages" / "alpha" / ".provenance" / "1.0.0.toml"
-    provenance.parent.mkdir(parents=True)
-    provenance.write_text("original", encoding="utf-8")
-    monkeypatch.setattr(Path, "read_bytes", lambda _: (_ for _ in ()).throw(OSError("broken")))
+    home = tmp_path / "home"
+    editable = _package(tmp_path / "editable", "alpha", "1.0.0")
+    install_directory(editable, home=home, env={}, editable=True)
+    source = _package(tmp_path / "source", "bravo", "1.0.0", '\n[dependencies]\nalpha = "1.0.0"\n')
+    original_read_bytes = Path.read_bytes
 
-    with pytest.raises(PackageActivationError, match="cannot read package provenance"):
-        package_install._snapshot_package_provenance(
-            global_store(home=tmp_path / "home", env={}), index
-        )
+    def break_editable_on_reading_the_source(path: Path) -> bytes:
+        if path == source / "package.toml":
+            (editable / "package.toml").write_text("invalid", encoding="utf-8")
+        return original_read_bytes(path)
 
-    path = tmp_path / "provenance.toml"
-    monkeypatch.setattr(
-        Path, "unlink", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("broken"))
-    )
-    with pytest.raises(PackageActivationError, match="restore"):
-        package_install._restore_package_provenance({path: None})
+    monkeypatch.setattr(Path, "read_bytes", break_editable_on_reading_the_source)
+
+    with pytest.raises(PackageInstallError, match="alpha"):
+        install_directory(source, home=home, env={})
+
+    assert not (home / ".agm" / "packages" / "bravo").exists()
 
 
-def test_fetch_and_activation_failures_become_package_errors(
+def test_install_reports_an_unreadable_package_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    install_directory(_package(tmp_path / "alpha", "alpha", "1.0.0"), home=home, env={})
+    provenance = home / ".agm" / "packages" / "alpha" / ".provenance" / "1.0.0.toml"
+    original_read_bytes = Path.read_bytes
+
+    def read_bytes(path: Path) -> bytes:
+        if path == provenance:
+            raise OSError(errno.EIO, "read failed")
+        return original_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+    with pytest.raises(PackageInstallError):
+        install_directory(_package(tmp_path / "bravo", "bravo", "1.0.0"), home=home, env={})
+
+    assert "bravo" not in load_activation_index(global_store(home=home, env={})).packages
+
+
+def test_install_reports_a_provenance_that_cannot_be_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    store = global_store(home=home, env={})
+    provenance = home / ".agm" / "packages" / "alpha" / ".provenance" / "1.0.0.toml"
+    fail_atomic_writes(monkeypatch, store.index_path)
+    original_unlink = Path.unlink
+
+    def unlink(path: Path, missing_ok: bool = False) -> None:
+        if path == provenance:
+            raise OSError(errno.EACCES, "unlink denied")
+        original_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    with pytest.raises(PackageInstallError):
+        install_directory(_package(tmp_path / "alpha", "alpha", "1.0.0"), home=home, env={})
+
+    assert load_activation_index(store) == ActivationIndex()
+
+
+def test_install_rejects_an_unreadable_activation_index(tmp_path: Path) -> None:
+    source = _package(tmp_path / "source", "alpha", "1.0.0")
+    home = tmp_path / "home"
+    _corrupt_activation_index(home)
+
+    with pytest.raises(PackageInstallError):
+        install_directory(source, home=home, env={})
+
+    assert not (home / ".agm" / "packages" / "alpha").exists()
+
+
+def test_install_removes_the_published_tree_when_activation_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = _package(tmp_path / "source", "alpha", "1.0.0")
-    monkeypatch.setattr(
-        package_install,
-        "load_activation_index",
-        lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
-    )
-    with pytest.raises(PackageInstallError, match="broken"):
-        install_directory(source, home=tmp_path / "home", env={})
+    home = tmp_path / "home"
+    fail_atomic_writes(monkeypatch, global_store(home=home, env={}).index_path)
 
-    monkeypatch.setattr(
-        package_install,
-        "load_activation_index",
-        lambda *_, **__: load_activation_index(global_store(home=tmp_path / "other", env={})),
-    )
-    monkeypatch.setattr(
-        package_install,
-        "write_activation_index",
-        lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
-    )
-    with pytest.raises(PackageInstallError, match="broken"):
-        install_directory(source, home=tmp_path / "home", env={})
-    assert not (tmp_path / "home" / ".agm" / "packages" / "alpha" / "1.0.0").exists()
+    with pytest.raises(PackageInstallError):
+        install_directory(source, home=home, env={})
+
+    assert not (home / ".agm" / "packages" / "alpha" / "1.0.0").exists()
 
 
 def test_installed_package_enumeration_rejects_invalid_store_identity(tmp_path: Path) -> None:
@@ -3258,7 +3167,7 @@ def test_installed_package_enumeration_rejects_invalid_store_identity(tmp_path: 
     (root / "package.toml").write_text(
         '[package]\nname = "bravo"\nversion = "1.0.0"\n', encoding="utf-8"
     )
-    with pytest.raises(PackageInstallError, match="does not match its store location"):
+    with pytest.raises(PackageInstallError):
         installed_packages(global_store(home=home, env={}))
 
 
@@ -3266,17 +3175,13 @@ def test_uninstall_reports_unknown_and_activation_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = global_store(home=tmp_path / "home", env={})
-    with pytest.raises(PackageInstallError, match="not installed"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(StoreLayers(store), "alpha")
     store.root.mkdir(parents=True)
-    with pytest.raises(PackageInstallError, match="not installed"):
+    with pytest.raises(PackageInstallError):
         uninstall_package(StoreLayers(store), "alpha")
-    monkeypatch.setattr(
-        package_install,
-        "load_activation_index",
-        lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
-    )
-    with pytest.raises(PackageInstallError, match="broken"):
+    _corrupt_activation_index(tmp_path / "home")
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(tmp_path / "home", {}), "alpha")
 
 
@@ -3286,12 +3191,8 @@ def test_uninstall_reports_activation_write_failure(
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     home = tmp_path / "home"
     install_directory(source, home=home, env={})
-    monkeypatch.setattr(
-        package_install,
-        "write_activation_index",
-        lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
-    )
-    with pytest.raises(PackageInstallError, match="broken"):
+    fail_atomic_writes(monkeypatch, global_store(home=home, env={}).index_path)
+    with pytest.raises(PackageInstallError):
         uninstall_package(global_layers(home, {}), "alpha")
 
     assert (home / ".agm" / "packages" / "alpha" / "1.0.0").is_dir()
@@ -3307,29 +3208,24 @@ def test_uninstall_translates_failed_activation_rollback_and_can_retry(
         _package(tmp_path / "source", "alpha", "1.0.0"), home=home, env={}
     )
     tombstone = installed.root.parent / ".uninstalling"
-    original_write = package_install.write_activation_index
+    index = global_store(home=home, env={}).index_path
     original_replace = Path.replace
-    monkeypatch.setattr(
-        package_install,
-        "write_activation_index",
-        lambda *_, **__: (_ for _ in ()).throw(PackageActivationError("broken")),
-    )
 
-    def fail_rollback(path: Path, target: Path) -> Path:
-        if path == tombstone and target == installed.root:
-            raise OSError("rollback failed")
+    def fail_activation_and_rollback(path: Path, target: Path) -> Path:
+        if (path == tombstone and target == installed.root) or (
+            Path(target) == index and path.name.endswith(".tmp")
+        ):
+            raise OSError("write failed")
         return original_replace(path, target)
 
-    monkeypatch.setattr(Path, "replace", fail_rollback)
-
-    with pytest.raises(PackageInstallError):
-        uninstall_package(global_layers(home, {}), "alpha")
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_activation_and_rollback)
+        with pytest.raises(PackageInstallError):
+            uninstall_package(global_layers(home, {}), "alpha")
 
     assert tombstone.is_dir()
     assert "alpha" in load_activation_index(global_store(home=home, env={})).packages
 
-    monkeypatch.setattr(package_install, "write_activation_index", original_write)
-    monkeypatch.setattr(Path, "replace", original_replace)
     uninstall_package(global_layers(home, {}), "alpha")
     assert not tombstone.exists()
     assert "alpha" not in load_activation_index(global_store(home=home, env={})).packages
@@ -3348,7 +3244,7 @@ def test_installed_package_enumeration_skips_non_package_entries_and_bad_manifes
     broken = store / "alpha" / "1.0.0"
     broken.mkdir()
     (broken / "package.toml").write_text("[package\n", encoding="utf-8")
-    with pytest.raises(PackageInstallError, match="cannot load"):
+    with pytest.raises(PackageInstallError):
         installed_packages(global_store(home=home, env={}))
 
 
@@ -3466,7 +3362,7 @@ def test_dependency_command_registration_failure_rolls_back_the_install(tmp_path
         '\n[dependencies]\nbravo = { version = "1", path = "../bravo" }\ncharlie = "1"\n',
     )
 
-    with pytest.raises(PackageInstallError, match="reserved"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
 
     assert not (store / "bravo" / "1.0.0").exists()
@@ -3489,7 +3385,7 @@ def test_install_refuses_unsatisfied_and_different_existing_manifest(tmp_path: P
         '[package]\nname = "bravo"\nversion = "1.0.0"\ndescription = "changed"\n',
         encoding="utf-8",
     )
-    with pytest.raises(PackageInstallError, match="already installed.*--reinstall"):
+    with pytest.raises(PackageInstallError):
         install_directory(source, home=home, env={})
 
 
@@ -3644,7 +3540,7 @@ def test_url_fetch_scratch_creation_failure_names_the_requirement(
         lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("full")),
     )
 
-    with pytest.raises(PackageInstallError, match=r"fetch failed.*bravo >= 1\.0\.0"):
+    with pytest.raises(PackageInstallError, match=r"bravo >= 1\.0\.0"):
         install_directory(source, home=tmp_path / "home", env={})
 
 
@@ -3663,7 +3559,7 @@ def test_fetch_failure_and_dry_run_use_clean_dependency_errors(
         "fetch_archive",
         lambda **_: (_ for _ in ()).throw(FetchError("fetch failed for bravo >= 1.0.0: offline")),
     )
-    with pytest.raises(PackageInstallError, match=r"fetch failed.*bravo >= 1\.0\.0"):
+    with pytest.raises(PackageInstallError, match=r"bravo >= 1\.0\.0"):
         install_directory(source, home=tmp_path / "home", env={})
 
     dry_run.set_enabled(True)

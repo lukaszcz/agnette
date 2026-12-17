@@ -24,6 +24,7 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
 )
 from tests.agl.qualifier_support import (
+    Probe,
     Scenario,
     accepted,
     assert_repl_verdicts,
@@ -45,6 +46,57 @@ _AL_2 = "type Geo = int\n"
 _TL_2 = "record R\n  x: int\nrecord R::Geo\n  y: int\nrecord R::Geo::X\n  z: int\n"
 _PAL = "enum Color\n  | Red\n"
 _SHAPES_2 = "scope Geo\n\n  scope In\n    record Point\n      x: int\n  end In\nend Geo\n"
+
+
+def _in_use_region(body: str, *, method: bool) -> str:
+    """*body* inside region ``r`` opening ``shapes``, beside a ``def Geo::f`` when *method*."""
+    lines = ["  use shapes::*", *(["  def Geo::f() -> int = 1"] if method else [])]
+    lines += [f"  {line}" for line in body.split("\n")]
+    return "\n".join(("scope r", *lines, "end r"))
+
+
+def _use_region_probes(prefix: str, *, method: bool) -> dict[str, Probe]:
+    """The root's imported ``Geo`` beside the ``use``-opened region ``Geo`` inside ``r``."""
+
+    def region(body: str) -> str:
+        return _in_use_region(body, method=method)
+
+    return {
+        f"{prefix}-inner-annot": accepted(
+            region("def g(p: Geo::Inner) -> int = 1") + "\n\nr::g", "tl::Geo::Inner -> int"
+        ),
+        f"{prefix}-inner-val": accepted(
+            region("let q = Geo::Inner(y = 1)") + "\n\nr::q", "record tl::Geo::Inner\n  y: int"
+        ),
+        f"{prefix}-inner-pat": accepted(
+            region("def g(v: tl::Geo::Inner) -> int =\n  case v of\n    | Geo::Inner(y) => y")
+            + "\n\nr::g",
+            "tl::Geo::Inner -> int",
+        ),
+        f"{prefix}-inner-is": rejected(
+            region("def q() = 1 is Geo::Inner"),
+            AglTypeError,
+            "1 is Geo::Inner",
+            phase="typecheck",
+        ),
+        f"{prefix}-inner-narrow": rejected(
+            region("def q() = 1 as? Geo::Inner"),
+            AglTypeError,
+            "1 as? Geo::Inner",
+            phase="typecheck",
+        ),
+        f"{prefix}-point-annot": accepted(
+            region("def g(p: Geo::Point) -> int = 1") + "\n\nr::g", "shapes::Geo::Point -> int"
+        ),
+        f"{prefix}-point-val": accepted(
+            region("let q = Geo::Point(x = 1)") + "\n\nr::q",
+            "record shapes::Geo::Point\n  x: int",
+        ),
+        f"{prefix}-f": accepted(region("def q() = Geo::f()") + "\n\nr::q()", "int")
+        if method
+        else rejected(region("let q = Geo::f()"), UnknownMemberError, "Geo::f"),
+    }
+
 
 _SCENARIOS = {
     "method-on-imported-record": Scenario(
@@ -307,6 +359,12 @@ _SCENARIOS = {
                 "Option::Some(1)", "record std/option::Option::Some[int]\n  value: int"
             ),
             "opt-nope-2": rejected("Option::Nope", UnknownMemberError, "Option::Nope"),
+            "opt-member-pat": accepted(
+                "let o: Option[int] = None\n"
+                "case o of\n  | Option::Some(value) => value\n  | _ => 0",
+                "int",
+            ),
+            "opt-member-is": accepted("let o: Option[int] = None\no is Option::Some", "bool"),
             "opt-pat": rejected(
                 "case Option::Some(1) of\n  | Option::Some(v) => v\n  | _ => 2",
                 AglTypeError,
@@ -404,79 +462,9 @@ _SCENARIOS = {
             "import shapes",
         ),
         probes={
-            "nodef-inner-annot": accepted(
-                "scope r\n  use shapes::*\n  def g(p: Geo::Inner) -> int = 1\nend r\n\nr::g",
-                "tl::Geo::Inner -> int",
-            ),
-            "nodef-inner-val": accepted(
-                "scope r\n  use shapes::*\n  let q = Geo::Inner(y = 1)\nend r\n\nr::q",
-                "record tl::Geo::Inner\n  y: int",
-            ),
-            "nodef-point-annot": accepted(
-                ("scope r\n  use shapes::*\n  def g(p: Geo::Point) -> int = 1\nend r\n\nr::g"),
-                "shapes::Geo::Point -> int",
-            ),
-            "nodef-point-val": accepted(
-                "scope r\n  use shapes::*\n  let q = Geo::Point(x = 1)\nend r\n\nr::q",
-                "record shapes::Geo::Point\n  x: int",
-            ),
-            "nodef-f": rejected(
-                "scope r\n  use shapes::*\n  let q = Geo::f()\nend r",
-                UnknownMemberError,
-                "Geo::f",
-            ),
-            "near-inner-annot": accepted(
-                "scope r\n"
-                "  use shapes::*\n"
-                "  def Geo::f() -> int = 1\n"
-                "  def g(p: Geo::Inner) -> int = 1\n"
-                "end r\n\nr::g",
-                "tl::Geo::Inner -> int",
-            ),
-            "near-inner-val": accepted(
-                "scope r\n"
-                "  use shapes::*\n"
-                "  def Geo::f() -> int = 1\n"
-                "  let q = Geo::Inner(y = 1)\n"
-                "end r\n\nr::q",
-                "record tl::Geo::Inner\n  y: int",
-            ),
-            "near-point-annot": accepted(
-                (
-                    "scope r\n"
-                    "  use shapes::*\n"
-                    "  def Geo::f() -> int = 1\n"
-                    "  def g(p: Geo::Point) -> int = 1\n"
-                    "end r\n"
-                    "\n"
-                    "r::g"
-                ),
-                "shapes::Geo::Point -> int",
-            ),
-            "near-point-val": accepted(
-                (
-                    "scope r\n"
-                    "  use shapes::*\n"
-                    "  def Geo::f() -> int = 1\n"
-                    "  let q = Geo::Point(x = 1)\n"
-                    "end r\n"
-                    "\n"
-                    "r::q"
-                ),
-                "record shapes::Geo::Point\n  x: int",
-            ),
-            "near-f": accepted(
-                (
-                    "scope r\n"
-                    "  use shapes::*\n"
-                    "  def Geo::f() -> int = 1\n"
-                    "  def q() = Geo::f()\n"
-                    "end r\n"
-                    "\n"
-                    "r::q()"
-                ),
-                "int",
-            ),
+            probe: value
+            for prefix, method in (("nodef", False), ("near", True))
+            for probe, value in _use_region_probes(prefix, method=method).items()
         },
     ),
     "imported-enum-without-method": Scenario(

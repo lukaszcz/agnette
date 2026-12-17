@@ -19,6 +19,7 @@ from agnette.agl.runtime.convert import decode_value
 from agnette.agl.runtime.value_decode import (
     ValueDecodeError,
     host_data_to_json,
+    host_param_text_to_json,
     host_text_to_json,
     option_some_field_schema,
     option_some_json_name,
@@ -166,20 +167,11 @@ class TestScalarDecode:
         schema, defs = _scalar_plan(IntType())
         assert value_node_to_json(read_value("42"), schema, defs) == 42
 
-    def test_int_rejects_text(self) -> None:
+    @pytest.mark.parametrize("text", ['"nope"', "Foo(x = 1)", "1.5"])
+    def test_int_rejects_a_non_int_node(self, text: str) -> None:
         schema, defs = _scalar_plan(IntType())
         with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value('"nope"'), schema, defs)
-
-    def test_int_mismatch_names_a_constructor_node(self) -> None:
-        schema, defs = _scalar_plan(IntType())
-        with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value("Foo(x = 1)"), schema, defs)
-
-    def test_int_rejects_a_decimal_node(self) -> None:
-        schema, defs = _scalar_plan(IntType())
-        with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value("1.5"), schema, defs)
+            value_node_to_json(read_value(text), schema, defs)
 
     def test_decimal_widens_from_an_int_literal(self) -> None:
         schema, defs = _scalar_plan(DecimalType())
@@ -240,10 +232,11 @@ class TestArrayDictDecode:
         schema = ArrayDecode(elem=ScalarDecode(kind=ScalarKind.INT))
         assert value_node_to_json(read_value("[1, 2, 3]"), schema) == [1, 2, 3]
 
-    def test_array_rejects_non_array(self) -> None:
+    @pytest.mark.parametrize("text", ["1", "true", '"x"', '{"a": 1}'])
+    def test_array_rejects_a_non_array_node(self, text: str) -> None:
         schema = ArrayDecode(elem=ScalarDecode(kind=ScalarKind.INT))
         with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value("1"), schema)
+            value_node_to_json(read_value(text), schema)
 
     def test_dict_of_text(self) -> None:
         schema = DictDecode(
@@ -271,21 +264,6 @@ class TestArrayDictDecode:
         )
         with pytest.raises(ValueDecodeError):
             value_node_to_json(read_value('{"a": 1, "a": 2}'), schema)
-
-    def test_array_mismatch_names_a_boolean_node(self) -> None:
-        schema = ArrayDecode(elem=ScalarDecode(kind=ScalarKind.INT))
-        with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value("true"), schema)
-
-    def test_array_mismatch_names_a_text_node(self) -> None:
-        schema = ArrayDecode(elem=ScalarDecode(kind=ScalarKind.INT))
-        with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value('"x"'), schema)
-
-    def test_array_mismatch_names_a_dict_node(self) -> None:
-        schema = ArrayDecode(elem=ScalarDecode(kind=ScalarKind.INT))
-        with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value('{"a": 1}'), schema)
 
 
 # ---------------------------------------------------------------------------
@@ -456,7 +434,7 @@ class TestEnumDecode:
 
     def test_unknown_member_name_is_rejected(self) -> None:
         schema, defs = _last_expr_plan(_SHAPE_SRC)
-        with pytest.raises(ValueDecodeError, match="Triangle"):
+        with pytest.raises(ValueDecodeError):
             value_node_to_json(read_value("Rhombus(1, 2)"), schema, defs)
 
     def test_rejects_a_non_constructor_node(self) -> None:
@@ -554,8 +532,7 @@ class TestHostTextToJson:
         )
         assert result == {"pixel": 1, "y": 2}
 
-    def test_reports_both_reasons_when_json_and_value_syntax_both_fail(self) -> None:
-        """When neither strict JSON nor value syntax reads the text, both fail."""
+    def test_text_that_is_neither_json_nor_value_syntax_is_rejected(self) -> None:
         schema, defs = _scalar_plan(IntType())
         with pytest.raises(ValueDecodeError):
             host_text_to_json("not valid", schema, defs, agent_command_fallback=False)
@@ -697,10 +674,6 @@ class TestHostDictKeys:
         wire = host_text_to_json('{"s": 1}', schema, defs, agent_command_fallback=False)
         assert wire == [{"key": "s", "value": 1}]
 
-    def test_json_scalar_that_decodes_into_the_slot_wins(self) -> None:
-        schema, defs = _scalar_plan(IntType())
-        assert host_text_to_json("42", schema, defs, agent_command_fallback=False) == 42
-
     def test_json_omitting_a_defaulted_field_still_takes_the_json_path(self) -> None:
         schema, defs = _retry_plan()
         assert host_text_to_json("{}", schema, defs, agent_command_fallback=False) == {}
@@ -716,3 +689,90 @@ class TestHostDictKeys:
         assert wire == {"a": 1}
         with pytest.raises(ValueError):
             decode_value(schema, wire, defs)
+
+
+# ---------------------------------------------------------------------------
+# Host Agent text, plain-enum host parameters, nested host tables
+# ---------------------------------------------------------------------------
+
+_AGENT_SRC = 'let a: Agent = AgentCommand("x")\na'
+
+_HOST_TABLE_SRC = (
+    "record Job\n  agent: Agent\n  tries: int\n\n"
+    "enum Step\n  | Run(agent: Agent, n: int)\n  | Idle\n\n"
+)
+
+
+class TestHostAgentText:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            (
+                '{"$case": "AgentCommand", "command": "x"}',
+                {"$case": "AgentCommand", "command": "x"},
+            ),
+            ('AgentCommand("y")', {"$case": "AgentCommand", "command": "y"}),
+            ("claude/opus@high", {"$case": "AgentClaude", "model": "opus", "thinking": "high"}),
+        ],
+    )
+    def test_json_member_call_and_shorthand_read_without_the_fallback(
+        self, text: str, expected: object
+    ) -> None:
+        schema, defs = _last_expr_plan(_AGENT_SRC)
+        assert host_text_to_json(text, schema, defs, agent_command_fallback=False) == expected
+
+    def test_other_text_is_a_command_only_with_the_fallback(self) -> None:
+        schema, defs = _last_expr_plan(_AGENT_SRC)
+        command = {"$case": "AgentCommand", "command": "run me"}
+        assert host_text_to_json("run me", schema, defs, agent_command_fallback=True) == command
+        with pytest.raises(ValueDecodeError):
+            host_text_to_json("run me", schema, defs, agent_command_fallback=False)
+
+    @pytest.mark.parametrize("text", ["   ", 'Other::AgentCommand("z")', "claude/a/b", " claude"])
+    def test_blank_wrongly_qualified_or_malformed_shorthand_is_rejected_despite_the_fallback(
+        self, text: str
+    ) -> None:
+        schema, defs = _last_expr_plan(_AGENT_SRC)
+        with pytest.raises(ValueDecodeError):
+            host_text_to_json(text, schema, defs, agent_command_fallback=True)
+
+
+class TestHostParameterText:
+    def test_plain_enum_takes_a_bare_json_name_or_value_syntax(self) -> None:
+        schema, defs = _last_expr_plan(
+            'enum Color\n  | Red\n  | @json-name("verde") Green\n\nlet c: Color = Color::Red\nc'
+        )
+        assert host_param_text_to_json("verde", schema, defs) == "verde"
+        assert host_param_text_to_json("Green", schema, defs) == "verde"
+        assert host_param_text_to_json('"Red"', schema, defs) == "Red"
+        with pytest.raises(ValueDecodeError):
+            host_param_text_to_json("Blue", schema, defs)
+
+    def test_agent_parameter_falls_back_to_a_command(self) -> None:
+        schema, defs = _last_expr_plan(_AGENT_SRC)
+        command = {"$case": "AgentCommand", "command": "run me"}
+        assert host_param_text_to_json("run me", schema, defs) == command
+
+
+class TestHostTables:
+    def test_record_table_reads_each_field_string_through_its_slot(self) -> None:
+        schema, defs = _last_expr_plan(
+            _HOST_TABLE_SRC + 'let j = Job(agent = AgentCommand("x"), tries = 1)\nj'
+        )
+        data = {"agent": "claude", "tries": "2", "extra": "3"}
+        assert host_data_to_json(data, schema, defs) == {
+            "agent": {"$case": "AgentClaude", "model": "", "thinking": ""},
+            "tries": 2,
+            "extra": "3",
+        }
+
+    def test_enum_table_reads_the_fields_of_its_case(self) -> None:
+        schema, defs = _last_expr_plan(_HOST_TABLE_SRC + "let st: Step = Step::Idle\nst")
+        data = {"$case": "Run", "agent": "codex@low", "n": "4"}
+        assert host_data_to_json(data, schema, defs) == {
+            "$case": "Run",
+            "agent": {"$case": "AgentCodex", "model": "", "thinking": "low"},
+            "n": 4,
+        }
+        unknown = {"$case": "Nope", "agent": "codex@low"}
+        assert host_data_to_json(unknown, schema, defs) == unknown

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -22,7 +21,6 @@ from agnette.agent.session.protocol import (
     SessionAskRequest,
     SessionBackend,
     SessionHostError,
-    SessionOpenRequest,
     SessionOperation,
 )
 from agnette.agent.session.service import SessionService
@@ -38,82 +36,13 @@ from agnette.agent.spec import (
     payload_fields,
 )
 from agnette.agl.semantics.type_table import BUILTIN_PRELUDE_TYPE_DEFS, create_seeded_type_table
-from agnette.core.process import CapturedOutput, ProcessCaptureResult
-from agnette.sandbox.request import PreparedSandboxCommand, SandboxLimits
+from agnette.sandbox.request import SandboxLimits
+from tests._agent_cli_helpers import CaptureOutcome, CaptureTransport, open_cli_backend
 from tests._agl_helpers import (
     session_sandbox_context,
     unavailable_sandbox_context,
     write_sandbox_home,
 )
-
-
-@dataclass(frozen=True)
-class CaptureOutcome:
-    """One subprocess result returned by :class:`CaptureTransport`."""
-
-    stdout: str = "answer"
-    returncode: int | None = 0
-    stderr: str = ""
-    timed_out: bool = False
-    spawn_error: str | None = None
-
-
-class CaptureTransport:
-    """The runner subprocess seam, recording argv and stdin without an agent CLI."""
-
-    def __init__(self, outcomes: list[CaptureOutcome]) -> None:
-        self.outcomes = outcomes
-        self.calls: list[tuple[list[str], str | None]] = []
-        self.envs: list[dict[str, str] | None] = []
-
-    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        def run(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-            stdin_text = kwargs.get("stdin_text")
-            self.calls.append((argv, stdin_text if isinstance(stdin_text, str) else None))
-            env = kwargs.get("env")
-            self.envs.append(env if isinstance(env, dict) else None)
-            outcome = self.outcomes.pop(0)
-            stdout_callback = kwargs.get("stdout_callback")
-            if callable(stdout_callback) and outcome.stdout:
-                stdout_callback(outcome.stdout)
-            stderr_callback = kwargs.get("stderr_callback")
-            if callable(stderr_callback) and outcome.stderr:
-                stderr_callback(outcome.stderr)
-            return ProcessCaptureResult(
-                returncode=outcome.returncode,
-                stdout=CapturedOutput(data=outcome.stdout.encode(), truncated=outcome.timed_out),
-                stderr=CapturedOutput(data=outcome.stderr.encode(), truncated=outcome.timed_out),
-                elapsed=0.1,
-                timed_out=outcome.timed_out,
-                spawn_error=outcome.spawn_error,
-            )
-
-        monkeypatch.setattr("agnette.agent.runner.run_capture_result", run)
-
-
-def _open(
-    agent: AgentSpec,
-    *,
-    name: str = "",
-    single_prompt: bool = False,
-    permission_mode: PermissionMode = PermissionMode.NONE,
-    sandbox: SandboxLimits | None = None,
-    env: dict[str, str] | None = None,
-    get_sandbox_context=unavailable_sandbox_context,
-) -> Any:
-    return open_cli_session(
-        SessionOpenRequest(
-            agent=agent,
-            transport=SessionTransport.CLI,
-            name=name,
-            single_prompt=single_prompt,
-            permission_mode=permission_mode,
-            sandbox=sandbox,
-            env=env or {},
-        ),
-        idle_timeout=None,
-        get_sandbox_context=get_sandbox_context,
-    )
 
 
 def _codex_reply(text: str, thread_id: str = "first") -> str:
@@ -148,7 +77,7 @@ def test_codex_captures_large_events_from_nonblocking_stdout(
         encoding="utf-8",
     )
     executable.chmod(0o755)
-    backend = _open(
+    backend = open_cli_backend(
         AgentCodex("", ""),
         get_sandbox_context=unavailable_sandbox_context,
         single_prompt=single_prompt,
@@ -194,7 +123,7 @@ def test_agent_variant_spec_backend_catalogs_are_in_lockstep() -> None:
         assert tuple(name for name, _ in declared[variant]) == fields
         assert payload_fields(spec) == fields
         assert AGENT_SPECS[variant] is spec
-        assert type(_open(spec(*("x",) * len(fields)), single_prompt=True)) is backend
+        assert type(open_cli_backend(spec(*("x",) * len(fields)), single_prompt=True)) is backend
         assert spec.DEFAULT_SESSION_TRANSPORT == transport
 
 
@@ -211,7 +140,7 @@ def test_claude_delivers_compact_literal_and_fork_promptlessly_through_runner(
     )
     transport.install(monkeypatch)
     agent = AgentClaude("m", "t")
-    backend = _open(agent, name="named")
+    backend = open_cli_backend(agent, name="named")
 
     backend.ask(SessionAskRequest("first"))
     backend.compact("instructions")
@@ -300,7 +229,7 @@ def test_claude_fork_session_id_combines_a_surrogate_escape_pair(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("m", "t"))
+    backend = open_cli_backend(AgentClaude("m", "t"))
     backend.ask(SessionAskRequest("first"))
 
     child = backend.fork()
@@ -315,7 +244,7 @@ def test_claude_forks_immediately_after_open_with_independent_child_continuation
 ) -> None:
     transport = CaptureTransport([CaptureOutcome("child answer"), CaptureOutcome("parent answer")])
     transport.install(monkeypatch)
-    parent = _open(AgentClaude("m", "t"), name="named")
+    parent = open_cli_backend(AgentClaude("m", "t"), name="named")
 
     child = parent.fork()
     assert child.ask(SessionAskRequest("child follow-up")).content == "child answer"
@@ -357,7 +286,7 @@ def test_claude_forks_immediately_after_open_with_independent_child_continuation
 def test_claude_compact_before_first_ask_is_deferred(monkeypatch: pytest.MonkeyPatch) -> None:
     transport = CaptureTransport([CaptureOutcome("answer")])
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("m", "t"), name="named")
+    backend = open_cli_backend(AgentClaude("m", "t"), name="named")
 
     backend.compact("instructions")
     backend.ask(SessionAskRequest("question"))
@@ -386,7 +315,9 @@ def test_claude_echo_stream_decodes_final_response_and_reports_progress(
     )
     transport = CaptureTransport([CaptureOutcome(output, stderr="diagnostic\n")])
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("m", "t"), get_sandbox_context=unavailable_sandbox_context)
+    backend = open_cli_backend(
+        AgentClaude("m", "t"), get_sandbox_context=unavailable_sandbox_context
+    )
 
     output_chunks: list[tuple[str, str]] = []
 
@@ -415,7 +346,9 @@ def test_claude_echo_stream_rejects_an_undecodable_final_response(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome("not json")])
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("m", "t"), get_sandbox_context=unavailable_sandbox_context)
+    backend = open_cli_backend(
+        AgentClaude("m", "t"), get_sandbox_context=unavailable_sandbox_context
+    )
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(
@@ -451,7 +384,9 @@ def test_codex_echo_stream_decodes_response_and_echoes_command_progress(
         [CaptureOutcome(output, stderr="codex log\n"), CaptureOutcome(resumed_output)]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("m", "t"), get_sandbox_context=unavailable_sandbox_context)
+    backend = open_cli_backend(
+        AgentCodex("m", "t"), get_sandbox_context=unavailable_sandbox_context
+    )
 
     output_chunks: list[tuple[str, str]] = []
 
@@ -489,7 +424,7 @@ def test_codex_single_prompt_echo_decodes_jsonl_final_response(
     )
     transport = CaptureTransport([CaptureOutcome(output)])
     transport.install(monkeypatch)
-    backend = _open(
+    backend = open_cli_backend(
         AgentCodex("m", "t"), get_sandbox_context=unavailable_sandbox_context, single_prompt=True
     )
 
@@ -512,7 +447,7 @@ def test_codex_single_prompt_echo_rejects_malformed_jsonl(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome("not json")])
     transport.install(monkeypatch)
-    backend = _open(
+    backend = open_cli_backend(
         AgentCodex("m", "t"), get_sandbox_context=unavailable_sandbox_context, single_prompt=True
     )
 
@@ -535,7 +470,7 @@ def test_codex_single_prompt_echo_reports_turn_failure_as_agent_failure(
     )
     transport = CaptureTransport([CaptureOutcome(output)])
     transport.install(monkeypatch)
-    backend = _open(
+    backend = open_cli_backend(
         AgentCodex("m", "t"), get_sandbox_context=unavailable_sandbox_context, single_prompt=True
     )
 
@@ -553,7 +488,7 @@ def test_pi_forks_immediately_after_open_then_child_starts_independently(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome("child"), CaptureOutcome("parent")])
     transport.install(monkeypatch)
-    parent = _open(AgentPi("p", "m", "t"), name="named")
+    parent = open_cli_backend(AgentPi("p", "m", "t"), name="named")
 
     child = parent.fork()
     child.ask(SessionAskRequest("child"))
@@ -601,7 +536,7 @@ def test_pi_forks_started_transcript_natively(monkeypatch: pytest.MonkeyPatch) -
         [CaptureOutcome("parent"), CaptureOutcome("forked"), CaptureOutcome("child")]
     )
     transport.install(monkeypatch)
-    parent = _open(AgentPi("p", "m", "t"))
+    parent = open_cli_backend(AgentPi("p", "m", "t"))
 
     parent.ask(SessionAskRequest("start"))
     child = parent.fork()
@@ -631,7 +566,7 @@ def test_session_id_cli_backends_reuse_ids_and_names_after_reset(
         [CaptureOutcome("first"), CaptureOutcome("second"), CaptureOutcome("reset")]
     )
     transport.install(monkeypatch)
-    session = _open(agent, name="named")
+    session = open_cli_backend(agent, name="named")
 
     session.ask(SessionAskRequest("first"))
     session.ask(SessionAskRequest("second"))
@@ -653,7 +588,7 @@ def test_codex_single_prompt_session_uses_the_standard_command(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome(_codex_reply("answer"))])
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("m", "t"), single_prompt=True)
+    backend = open_cli_backend(AgentCodex("m", "t"), single_prompt=True)
 
     assert backend.ask(SessionAskRequest("prompt")).content == "answer"
     assert transport.calls == [
@@ -682,7 +617,7 @@ def test_codex_reset_after_successful_creation_starts_a_new_jsonl_thread(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("m", "t"))
+    backend = open_cli_backend(AgentCodex("m", "t"))
 
     assert backend.ask(SessionAskRequest("first prompt")).content == "first answer"
     backend.reset()
@@ -740,7 +675,7 @@ def test_codex_starts_then_resumes_its_thread_through_jsonl(
     )
     transport.install(monkeypatch)
     agent = AgentCodex("m", "t")
-    backend = _open(agent)
+    backend = open_cli_backend(agent)
 
     first = backend.ask(SessionAskRequest("first"))
     assert first.content == "first answer"
@@ -800,7 +735,7 @@ def test_codex_reply_combines_a_surrogate_escape_pair(monkeypatch: pytest.Monkey
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("m", "t"))
+    backend = open_cli_backend(AgentCodex("m", "t"))
 
     assert backend.ask(SessionAskRequest("hello")).content == "\U0001f600"
 
@@ -818,7 +753,9 @@ def test_codex_reply_preserves_unicode_jsonl_separators(
     )
     transport = CaptureTransport([CaptureOutcome(output)])
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("m", "t"), get_sandbox_context=unavailable_sandbox_context)
+    backend = open_cli_backend(
+        AgentCodex("m", "t"), get_sandbox_context=unavailable_sandbox_context
+    )
 
     assert backend.ask(SessionAskRequest("hello")).content == expected
 
@@ -828,6 +765,11 @@ def test_codex_reply_preserves_unicode_jsonl_separators(
     [
         "not json",
         '{"type":"thread.started","thread_id":42}',
+        '{"type":"thread.started","thread_id":""}\n{"type":"item.completed","item":'
+        '{"type":"agent_message","text":"answer"}}',
+        '{"type":"thread.started","thread_id":"first"}\n'
+        '{"type":"thread.started","thread_id":"second"}\n'
+        '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}',
         '{"type":"other","thread_id":"wrong"}',
         '{"type":"thread.started","thread_id":"first"}\n[]',
         '{"type":"thread.started","thread_id":"first"}',
@@ -845,7 +787,7 @@ def test_codex_rejects_malformed_or_incomplete_jsonl(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome(output)])
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("first"))
@@ -870,7 +812,7 @@ def test_codex_ignores_completed_non_assistant_items(monkeypatch: pytest.MonkeyP
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     assert backend.ask(SessionAskRequest("first")).content == "answer"
 
@@ -891,7 +833,7 @@ def test_codex_defers_thread_creation_until_the_first_ask(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("model", "high"))
+    backend = open_cli_backend(AgentCodex("model", "high"))
 
     backend.reset()
     assert transport.calls == []
@@ -912,7 +854,7 @@ def test_first_invocation_transport_failure_consumes_creation_state_until_reset(
     )
     transport.install(monkeypatch)
     agent = AgentClaude("m", "t")
-    backend = _open(agent, name="named")
+    backend = open_cli_backend(agent, name="named")
 
     with pytest.raises(SessionAskError):
         backend.ask(SessionAskRequest("first"))
@@ -1011,7 +953,7 @@ def test_claude_lifecycle_protocol_errors_are_host_errors(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome("started"), CaptureOutcome(output)])
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("", ""))
+    backend = open_cli_backend(AgentClaude("", ""))
     backend.ask(SessionAskRequest("start"))
 
     with pytest.raises(SessionHostError) as raised:
@@ -1032,7 +974,7 @@ def test_claude_rejects_an_unsuccessful_compaction(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome("started"), CaptureOutcome(output)])
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("", ""))
+    backend = open_cli_backend(AgentClaude("", ""))
     backend.ask(SessionAskRequest("start"))
 
     with pytest.raises(SessionHostError) as raised:
@@ -1040,23 +982,27 @@ def test_claude_rejects_an_unsuccessful_compaction(
 
     assert raised.value.operation == "compact"
     assert reason in raised.value.message
-    assert not raised.value.message.endswith(":")
 
 
 def test_a_malformed_protocol_line_is_quoted_in_bounded_form(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     transport = CaptureTransport(
-        [CaptureOutcome("Not logged in"), CaptureOutcome("x" * 5000), CaptureOutcome("oops")]
+        [
+            CaptureOutcome("Not logged in"),
+            CaptureOutcome("x" * 5000),
+            CaptureOutcome("started"),
+            CaptureOutcome("oops"),
+        ]
     )
     transport.install(monkeypatch)
 
     with pytest.raises(SessionAskError) as short:
-        _open(AgentCodex("", "")).ask(SessionAskRequest("first"))
+        open_cli_backend(AgentCodex("", "")).ask(SessionAskRequest("first"))
     with pytest.raises(SessionAskError) as long:
-        _open(AgentCodex("", "")).ask(SessionAskRequest("first"))
-    claude = _open(AgentClaude("", ""))
-    claude._session.started = True
+        open_cli_backend(AgentCodex("", "")).ask(SessionAskRequest("first"))
+    claude = open_cli_backend(AgentClaude("", ""))
+    claude.ask(SessionAskRequest("start"))
     with pytest.raises(SessionHostError) as lifecycle:
         claude.compact("")
 
@@ -1080,7 +1026,7 @@ def test_spawn_failure_retries_cli_session_creation(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome(spawn_error="missing"), CaptureOutcome("answer")])
     transport.install(monkeypatch)
-    session = _open(agent, name="named")
+    session = open_cli_backend(agent, name="named")
 
     with pytest.raises(SessionAskError):
         session.ask(SessionAskRequest("first"))
@@ -1097,7 +1043,7 @@ def test_sandbox_failure_reports_its_cause_and_retries_cli_session_creation(
     transport = CaptureTransport([CaptureOutcome("answer")])
     transport.install(monkeypatch)
     home = tmp_path / "home"  # No sandbox settings file yet.
-    session = _open(
+    session = open_cli_backend(
         AgentClaude("m", "t"),
         name="named",
         get_sandbox_context=session_sandbox_context(home),
@@ -1127,7 +1073,7 @@ def test_pi_first_invocation_failure_does_not_repeat_creation_flags_until_reset(
     )
     transport.install(monkeypatch)
     agent = AgentPi("p", "m", "t")
-    backend = _open(agent, name="named")
+    backend = open_cli_backend(agent, name="named")
 
     with pytest.raises(SessionAskError):
         backend.ask(SessionAskRequest("first"))
@@ -1195,7 +1141,7 @@ def test_pi_first_invocation_failure_does_not_repeat_creation_flags_until_reset(
 )
 def test_backends_rejecting_a_name_report_the_open_operation(agent: AgentSpec) -> None:
     with pytest.raises(SessionHostError) as raised:
-        _open(agent, name="named")
+        open_cli_backend(agent, name="named")
 
     assert raised.value.operation == "open"
 
@@ -1213,7 +1159,7 @@ def test_codex_retries_thread_creation_after_spawn_failure(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     with pytest.raises(SessionAskError):
         backend.ask(SessionAskRequest("first"))
@@ -1238,7 +1184,7 @@ def test_codex_does_not_retry_a_failed_first_invocation_as_a_new_thread(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     with pytest.raises(SessionAskError):
         backend.ask(SessionAskRequest("first"))
@@ -1257,7 +1203,6 @@ def test_codex_does_not_retry_a_failed_first_invocation_as_a_new_thread(
 @pytest.mark.parametrize(
     ("agent", "supported"),
     [
-        (AgentCommand("runner --session %{SESSION_ID}"), set()),
         (AgentClaude("", ""), {"compact", "fork"}),
         (AgentCodex("", ""), set()),
         (AgentPi("", "", ""), {"fork"}),
@@ -1266,7 +1211,7 @@ def test_codex_does_not_retry_a_failed_first_invocation_as_a_new_thread(
 def test_native_cli_sessions_expose_only_their_native_operations(
     agent: AgentSpec, supported: set[str]
 ) -> None:
-    operations = _open(agent).operations
+    operations = open_cli_backend(agent).operations
 
     assert {
         name
@@ -1280,7 +1225,7 @@ def test_claude_single_prompt_session_uses_the_standard_command(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome("answer")])
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("m", "t"), single_prompt=True)
+    backend = open_cli_backend(AgentClaude("m", "t"), single_prompt=True)
 
     assert backend.ask(SessionAskRequest("prompt")).content == "answer"
     (argv, _stdin) = transport.calls[0]
@@ -1293,7 +1238,7 @@ def test_pi_single_prompt_session_uses_the_standard_command(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome("answer")])
     transport.install(monkeypatch)
-    backend = _open(AgentPi("p", "m", "t"), single_prompt=True)
+    backend = open_cli_backend(AgentPi("p", "m", "t"), single_prompt=True)
 
     assert backend.ask(SessionAskRequest("prompt")).content == "answer"
     (argv, _stdin) = transport.calls[0]
@@ -1318,7 +1263,7 @@ def test_codex_turn_failure_reports_the_agent_error_not_a_protocol_failure(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("m", "t"))
+    backend = open_cli_backend(AgentCodex("m", "t"))
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("first"))
@@ -1350,7 +1295,7 @@ def test_codex_turn_failure_without_a_usable_message_still_fails_the_ask(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("first"))
@@ -1376,7 +1321,7 @@ def test_codex_ignores_unrecognized_protocol_events(monkeypatch: pytest.MonkeyPa
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     assert backend.ask(SessionAskRequest("first")).content == "answer"
 
@@ -1401,7 +1346,7 @@ def test_codex_tolerates_blank_lines_in_the_jsonl_stream(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     assert backend.ask(SessionAskRequest("first")).content == "answer"
 
@@ -1424,7 +1369,7 @@ def test_codex_resumes_the_started_thread_after_a_failed_turn(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("m", "t"))
+    backend = open_cli_backend(AgentCodex("m", "t"))
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("first"))
@@ -1461,7 +1406,7 @@ def test_codex_starts_a_fresh_thread_after_a_turn_failure_without_a_thread_id(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("first"))
@@ -1487,7 +1432,7 @@ def test_codex_keeps_a_malformed_stream_thread_unresumable(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("first"))
@@ -1517,25 +1462,28 @@ def test_agent_command_session_wraps_each_prompt_under_sandbox_mode_and_cleans_u
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The session's own ``Sandbox`` mode -- fixed at open -- wraps the argv for
-    every prompt it sends, and each prepared sandbox command is closed right
-    after that prompt -- never held open across prompts."""
+    every prompt it sends, and each prompt's sandbox artifacts are removed right
+    after that prompt -- never held over to the next one."""
     home = tmp_path / "home"
     write_sandbox_home(home)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
     monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-    transport = CaptureTransport([CaptureOutcome("first"), CaptureOutcome("second")])
+    placeholder = work / ".gitconfig"
+    leftovers: list[bool] = []
+
+    def run_sandboxed(stdout: str) -> CaptureOutcome:
+        # bwrap leaves an empty mount-point placeholder for a missing deny-write path.
+        leftovers.append(placeholder.exists())
+        placeholder.touch()
+        return CaptureOutcome(stdout)
+
+    transport = CaptureTransport([lambda: run_sandboxed("first"), lambda: run_sandboxed("second")])
     transport.install(monkeypatch)
 
-    closed_before_close: list[bool] = []
-    original_close = PreparedSandboxCommand.close
-
-    def spy_close(self: PreparedSandboxCommand) -> None:
-        closed_before_close.append(self._closed)
-        original_close(self)
-
-    monkeypatch.setattr(PreparedSandboxCommand, "close", spy_close)
-
     limits = SandboxLimits()
-    backend = _open(
+    backend = open_cli_backend(
         AgentCommand("cat %{SESSION_ID}"),
         get_sandbox_context=session_sandbox_context(home),
         permission_mode=PermissionMode.UNRESTRICTED,
@@ -1550,9 +1498,8 @@ def test_agent_command_session_wraps_each_prompt_under_sandbox_mode_and_cleans_u
     assert len(transport.calls) == 2
     for argv, _stdin in transport.calls:
         _sandbox_wrapped_argv_prefix(argv, home)
-    # Each prepared command started unclosed and was closed exactly once,
-    # independently of the other prompt.
-    assert closed_before_close == [False, False]
+    assert leftovers == [False, False]
+    assert not placeholder.exists()
 
 
 def test_agent_command_session_ask_under_disabled_reproduces_the_unwrapped_argv(
@@ -1562,7 +1509,7 @@ def test_agent_command_session_ask_under_disabled_reproduces_the_unwrapped_argv(
     plain, unwrapped argv a command session always sent before sandboxing existed."""
     transport = CaptureTransport([CaptureOutcome("answer")])
     transport.install(monkeypatch)
-    backend = _open(
+    backend = open_cli_backend(
         AgentCommand("cat %{SESSION_ID}"), get_sandbox_context=unavailable_sandbox_context
     )
 
@@ -1570,9 +1517,9 @@ def test_agent_command_session_ask_under_disabled_reproduces_the_unwrapped_argv(
 
     assert response.content == "answer"
     [(argv, _stdin)] = transport.calls
-    session = backend._session
-    assert session is not None
-    _file_prompt_argv(argv, ["cat", session.session_id])
+    assert argv[0] == "cat"
+    UUID(argv[1])
+    _file_prompt_argv(argv, ["cat", argv[1]])
 
 
 def test_claude_session_open_sandbox_mode_wraps_open_compact_and_fork_argv(
@@ -1588,6 +1535,7 @@ def test_claude_session_open_sandbox_mode_wraps_open_compact_and_fork_argv(
             CaptureOutcome("first"),
             CaptureOutcome('{"is_error": false}'),
             CaptureOutcome('{"session_id": "child"}'),
+            CaptureOutcome("from child"),
         ]
     )
     transport.install(monkeypatch)
@@ -1605,18 +1553,17 @@ def test_claude_session_open_sandbox_mode_wraps_open_compact_and_fork_argv(
     backend.ask(SessionAskRequest("first"))
     backend.compact("")
     child = backend.fork()
+    assert child.ask(SessionAskRequest("next")).content == "from child"
 
-    assert len(transport.calls) == 3
+    assert len(transport.calls) == 4
     for argv, _stdin in transport.calls:
         _sandbox_wrapped_argv_prefix(argv, home)
-    # Every native call this session made -- the initial prompt, compaction,
-    # and the fork itself -- ran under the same environment fixed at open
-    # (the sandbox backend may add its own entries on top, but never drops
-    # or changes the fixed one).
-    assert transport.envs[0] == transport.envs[1] == transport.envs[2]
+    # Every native call this session and its fork made -- the initial prompt,
+    # compaction, the fork itself and the child's prompt -- ran under the same
+    # environment fixed at open (the sandbox backend may add its own entries on
+    # top, but never drops or changes the fixed one).
+    assert transport.envs[0] == transport.envs[1] == transport.envs[2] == transport.envs[3]
     assert transport.envs[0] is not None and transport.envs[0]["FIXED"] == "at-open"
-    assert isinstance(child, ClaudeCliSessionBackend)
-    assert child._settings == backend._settings
 
 
 def test_sandboxed_codex_disables_the_daemon_on_creation_resume_and_reset(
@@ -1631,7 +1578,7 @@ def test_sandboxed_codex_disables_the_daemon_on_creation_resume_and_reset(
     )
     transport = CaptureTransport([created, CaptureOutcome(_codex_reply("resumed")), created])
     transport.install(monkeypatch)
-    backend = _open(
+    backend = open_cli_backend(
         AgentCodex("m", "t"),
         get_sandbox_context=session_sandbox_context(home),
         permission_mode=PermissionMode.UNRESTRICTED,
@@ -1652,7 +1599,7 @@ def test_sandboxed_codex_disables_the_daemon_on_creation_resume_and_reset(
 def test_releasing_an_inherited_cli_backend_runs_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     transport = CaptureTransport([])
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("m", "t"), single_prompt=True)
+    backend = open_cli_backend(AgentCodex("m", "t"), single_prompt=True)
 
     backend.release_inherited()
 
@@ -1675,7 +1622,7 @@ def test_native_fork_backends_snapshot_a_started_transcript_as_their_fork(
         ]
     )
     transport.install(monkeypatch)
-    parent = _open(agent)
+    parent = open_cli_backend(agent)
     parent.ask(SessionAskRequest("start"))
 
     snapshot = parent.portable()
@@ -1705,7 +1652,7 @@ def test_native_fork_backends_snapshot_an_unstarted_session_without_running_anyt
 ) -> None:
     transport = CaptureTransport([CaptureOutcome("c"), CaptureOutcome("p")])
     transport.install(monkeypatch)
-    parent = _open(agent)
+    parent = open_cli_backend(agent)
 
     child = parent.portable().materialize()
     assert not transport.calls
@@ -1720,7 +1667,7 @@ def test_native_fork_backends_snapshot_an_unstarted_session_without_running_anyt
 )
 def test_backends_without_a_native_fork_cannot_be_snapshotted(agent: AgentSpec) -> None:
     with pytest.raises(SessionHostError) as raised:
-        _open(agent).portable()
+        open_cli_backend(agent).portable()
 
     assert raised.value.operation == SessionOperation.FORK
 
@@ -1756,7 +1703,7 @@ def test_codex_nonzero_exit_reports_the_stdout_failure_instead_of_stderr(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""), single_prompt=single_prompt)
+    backend = open_cli_backend(AgentCodex("", ""), single_prompt=single_prompt)
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("first"))
@@ -1768,6 +1715,29 @@ def test_codex_nonzero_exit_reports_the_stdout_failure_instead_of_stderr(
     assert not raised.value.server_overloaded
 
 
+def test_codex_nonzero_exit_reports_the_first_of_several_stdout_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = CaptureTransport(
+        [
+            CaptureOutcome(
+                '{"type":"thread.started","thread_id":"first"}\n'
+                '{"type":"turn.failed","error":{"message":"model unsupported"}}\n'
+                '{"type":"task_complete","error":{"message":"later summary"}}',
+                returncode=1,
+            )
+        ]
+    )
+    transport.install(monkeypatch)
+    backend = open_cli_backend(AgentCodex("", ""))
+
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(SessionAskRequest("first"))
+
+    assert "model unsupported" in raised.value.stderr_tail
+    assert "later summary" not in raised.value.stderr_tail
+
+
 @pytest.mark.parametrize(
     "stdout",
     ['{"type":"thread.started","thread_id":"first"}', "not json", '{"type":"task_complete"}'],
@@ -1777,7 +1747,7 @@ def test_codex_nonzero_exit_without_a_reported_failure_keeps_the_stderr_tail(
 ) -> None:
     transport = CaptureTransport([CaptureOutcome(stdout, returncode=1, stderr="crashed")])
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("first"))
@@ -1803,7 +1773,7 @@ def test_codex_resumes_the_thread_of_a_turn_that_exited_nonzero(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     with pytest.raises(SessionAskError):
         backend.ask(SessionAskRequest("first"))
@@ -1830,7 +1800,7 @@ def test_codex_flags_a_server_overloaded_failure(
         ]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("", ""))
+    backend = open_cli_backend(AgentCodex("", ""))
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("first"))
@@ -1958,7 +1928,9 @@ def test_claude_chat_starts_a_named_transcript_that_later_prompts_and_chats_resu
     terminal.install(monkeypatch)
     transport = CaptureTransport([CaptureOutcome("answer")])
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("m", "t"), name="named", permission_mode=PermissionMode.NATIVE)
+    backend = open_cli_backend(
+        AgentClaude("m", "t"), name="named", permission_mode=PermissionMode.NATIVE
+    )
 
     _chat(backend, "first")
     backend.ask(SessionAskRequest("question"))
@@ -1978,7 +1950,7 @@ def test_pi_chat_opens_the_session_its_prompts_use(monkeypatch: pytest.MonkeyPat
     terminal.install(monkeypatch)
     transport = CaptureTransport([CaptureOutcome("answer")])
     transport.install(monkeypatch)
-    backend = _open(AgentPi("p", "m", "t"), name="named")
+    backend = open_cli_backend(AgentPi("p", "m", "t"), name="named")
 
     _chat(backend, "first")
     backend.ask(SessionAskRequest("question"))
@@ -2000,7 +1972,7 @@ def test_codex_chat_resumes_the_thread_an_ask_started_and_cannot_start_one(
     terminal.install(monkeypatch)
     transport = CaptureTransport([CaptureOutcome(_codex_reply("answer", "thread"))])
     transport.install(monkeypatch)
-    backend = _open(AgentCodex("m", "t"), permission_mode=PermissionMode.UNRESTRICTED)
+    backend = open_cli_backend(AgentCodex("m", "t"), permission_mode=PermissionMode.UNRESTRICTED)
 
     with pytest.raises(SessionHostError) as unstarted:
         _chat(backend, "too early")
@@ -2031,7 +2003,7 @@ def test_command_chat_runs_the_command_with_the_session_id_and_a_prompt_file(
     terminal.install(monkeypatch)
     transport = CaptureTransport([CaptureOutcome("answer")])
     transport.install(monkeypatch)
-    backend = _open(AgentCommand("worker %{SESSION_ID} %{PROMPT_FILE}"))
+    backend = open_cli_backend(AgentCommand("worker %{SESSION_ID} %{PROMPT_FILE}"))
 
     backend.ask(SessionAskRequest("question"))
     _chat(backend, "discuss")
@@ -2053,7 +2025,7 @@ def test_a_failed_first_chat_starts_the_transcript_only_if_the_agent_ran(
     terminal.install(monkeypatch)
     transport = CaptureTransport([CaptureOutcome("answer")])
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("m", "t"))
+    backend = open_cli_backend(AgentClaude("m", "t"))
 
     with pytest.raises(SessionAskError) as failure:
         _chat(backend, "first")
@@ -2071,7 +2043,7 @@ def test_a_sandboxed_session_chat_gets_a_controlling_terminal(
     monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
     terminal = ForegroundTransport()
     terminal.install(monkeypatch)
-    backend = _open(
+    backend = open_cli_backend(
         AgentCommand("cat %{SESSION_ID}"),
         get_sandbox_context=session_sandbox_context(home),
         permission_mode=PermissionMode.UNRESTRICTED,

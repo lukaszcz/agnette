@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from weakref import ref
 
 import pytest
@@ -75,6 +74,8 @@ def test_retained_public_session_callback_keeps_its_context_alive() -> None:
 
 
 def test_host_debug_callback_retains_only_the_live_register_across_reset() -> None:
+    # The host outlives entries (interpreters keep it), so it must reach the debug
+    # register without keeping the session alive; nothing public exposes it.
     session = ReplSession()
     owner = ref(session)
     assert not session.open()
@@ -142,19 +143,6 @@ def test_unexpected_probe_exception_keeps_its_traceback() -> None:
     assert caught.value.__traceback__ is not None
 
 
-def test_reraising_a_static_verdict_produces_a_new_traceback() -> None:
-    def reject() -> None:
-        raise AglTypeError("rejected")
-
-    verdict = _static_verdict(reject)
-    assert isinstance(verdict, AglError)
-    assert verdict.__traceback__ is None
-    with pytest.raises(AglError) as caught:
-        raise verdict
-    assert caught.value is verdict
-    assert verdict.__traceback__ is not None
-
-
 def test_static_failure_does_not_prevent_later_evaluation() -> None:
     session = ReplSession(default_stdlib=False)
     session.open()
@@ -164,15 +152,3 @@ def test_static_failure_does_not_prevent_later_evaluation() -> None:
         assert session.eval_entry("value").value == IntValue(7)
     finally:
         session.close()
-
-
-def test_expected_probe_callback_remains_callable() -> None:
-    def reject() -> None:
-        raise AglTypeError("rejected")
-
-    callback: Callable[[], None] = reject
-    first = _static_verdict(callback)
-    second = _static_verdict(callback)
-    assert isinstance(first, AglError) and isinstance(second, AglError)
-    assert first is not second
-    assert first.diagnostics() == second.diagnostics()

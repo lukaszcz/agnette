@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from agnette.agm.cli_support.exec_target import (
     ExecTargetError,
     FileEntry,
@@ -176,21 +174,13 @@ class TestResolveInstalledReference:
             PackageProgramReference,
         )
 
-    def test_broken_active_package_selection_is_an_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import agnette.agm.cli_support.exec_target as exec_target
-
-        monkeypatch.setattr(
-            exec_target,
-            "select_active_packages",
-            lambda *_, **__: (_ for _ in ()).throw(ValueError("broken")),
-        )
+    def test_broken_active_package_selection_is_an_error(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        write_installed_package(home, "tools")
+        (home / ".agm" / "config.toml").write_text("packages = 1\n")
 
         result = resolve_installed_reference(
-            "tools/main::main", home=tmp_path, proj_dir=None, cwd=tmp_path
+            "tools/main::main", home=home, proj_dir=None, cwd=tmp_path
         )
 
         assert isinstance(result, ExecTargetError)
-        # The underlying selection failure is propagated, not swallowed.
-        assert "broken" in result.message

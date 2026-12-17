@@ -73,15 +73,10 @@ class AglLexer(Lexer):
         else:
             types, constructors = self.context.declared_names
             spans = lexical_spans(text, types, constructors)
-        cursor = 0
+        # Both tiers return total source partitions.
         for start, end, category in spans:
-            if start > cursor:
-                yield cursor, Text, text[cursor:start]
             value = text[start:end]
             token = _TOKENS[category]
             if category == Category.NUMBER and "." in value:
                 token = Number.Float
             yield start, token, value
-            cursor = end
-        if cursor < len(text):
-            yield cursor, Text, text[cursor:]

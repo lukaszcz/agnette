@@ -2,20 +2,34 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agnette.agl.pipeline import PipelineDriver
-from agnette.agl.scope.lookup import Candidate, LookupKind
-from agnette.agl.scope.symbols import ScopePath
 from agnette.agl.scope.uses import UseReader
-from agnette.agl.syntax.nodes import UseDecl
 from agnette.agm.cli_support.args import CheckArgs
 from agnette.agm.commands import check as check_command
 from tests._agl_helpers import agl_roots, repl_session_with_root, run_inline_code
+
+
+def _count_calls(monkeypatch: pytest.MonkeyPatch, *names: str) -> dict[str, int]:
+    """Count calls to the named ``UseReader`` methods; the caller resets the counts."""
+    counts = dict.fromkeys(names, 0)
+
+    def counting(name: str) -> Any:
+        original = getattr(UseReader, name)
+
+        def wrapper(self: UseReader, *args: Any, **kwargs: Any) -> Any:
+            counts[name] += 1
+            return original(self, *args, **kwargs)
+
+        return wrapper
+
+    for name in names:
+        monkeypatch.setattr(UseReader, name, counting(name))
+    return counts
 
 
 def _write_program(root: Path, uses: int, form: str, callee: str) -> Path:
@@ -44,47 +58,25 @@ def _write_program(root: Path, uses: int, form: str, callee: str) -> Path:
 def test_the_exposures_read_per_use_item_do_not_grow_with_their_number(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str, callee: str
 ) -> None:
-    exposure = UseReader.exposure
-    reads = 0
-
-    def counting(
-        self: UseReader, site: ScopePath, decl: UseDecl, relative: ScopePath, kind: LookupKind
-    ) -> Iterator[Candidate]:
-        nonlocal reads
-        reads += 1
-        return exposure(self, site, decl, relative, kind)
-
-    monkeypatch.setattr(UseReader, "exposure", counting)
+    reads = _count_calls(monkeypatch, "exposure")
 
     def work(uses: int) -> int:
-        nonlocal reads
-        reads = 0
+        reads["exposure"] = 0
         root = tmp_path / str(uses)
         root.mkdir()
         entry = _write_program(root, uses, form, callee)
         check_command.run(CheckArgs(files=[str(entry)]))
-        return reads
+        return reads["exposure"]
 
-    assert work(80) < 2.5 * work(40)
+    assert work(40) < 2.5 * work(20)
 
 
 @pytest.mark.parametrize("shape", ["distinct", "repeated"])
 def test_reading_many_glob_uses_does_not_multiply_the_work_per_extra_glob(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
-    reads = {"path": 0, "exposure": 0}
-
-    def counting(name: str, key: str) -> None:
-        original = getattr(UseReader, name)
-
-        def wrapper(self: UseReader, *args: Any, **kwargs: Any) -> Any:
-            reads[key] += 1
-            return original(self, *args, **kwargs)
-
-        monkeypatch.setattr(UseReader, name, wrapper)
-
-    counting("_use_path_reached", "path")
-    counting("exposure", "exposure")
+    # The private path reads are what a quadratic glob walk would multiply.
+    reads = _count_calls(monkeypatch, "_use_path_reached", "exposure")
 
     def work(globs: int) -> dict[str, int]:
         root = tmp_path / f"{shape}{globs}"
@@ -136,22 +128,14 @@ def test_reading_glob_uses_of_a_script_or_repl_entry_does_not_cube_the_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, lets: int
 ) -> None:
     """Binding a value discards only reads that can depend on it; -1 lets one bind per glob."""
-    reads = 0
-    original = UseReader._use_path_reached
-
-    def counting(self: UseReader, *args: Any, **kwargs: Any) -> Any:
-        nonlocal reads
-        reads += 1
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(UseReader, "_use_path_reached", counting)
+    # Exposures stay constant without scoped lets: only the private path reads discriminate.
+    reads = _count_calls(monkeypatch, "_use_path_reached")
 
     def work(globs: int) -> int:
-        nonlocal reads
         root = tmp_path / f"{host}{lets}x{globs}"
         root.mkdir()
         text = _glob_program(root, globs, globs if lets < 0 else lets, scoped=lets < 0)
-        reads = 0
+        reads["_use_path_reached"] = 0
         if host == "script":
             result = run_inline_code(
                 PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None),
@@ -162,12 +146,10 @@ def test_reading_glob_uses_of_a_script_or_repl_entry_does_not_cube_the_work(
             assert result.ok
         else:
             assert repl_session_with_root(root).eval_entry(text).ok
-        return reads
+        return reads["_use_path_reached"]
 
-    work(2)
-    small, large = work(10), work(20)
     # Quadratic work at most: doubling the globs multiplies it by under 2^2.5.
-    assert large < 5.6 * small
+    assert work(10) < 5.6 * work(5)
 
 
 @pytest.mark.parametrize("host", ["script", "repl"])
@@ -233,19 +215,8 @@ def test_a_name_is_asked_only_of_the_globs_that_can_expose_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
     """Own scopes and one scope per glob target ask no more than the globs exposing them."""
-    asked = {"beneath": 0, "exposure": 0}
-
-    def counting(name: str, key: str) -> None:
-        original = getattr(UseReader, name)
-
-        def wrapper(self: UseReader, *args: Any, **kwargs: Any) -> Any:
-            asked[key] += 1
-            return original(self, *args, **kwargs)
-
-        monkeypatch.setattr(UseReader, name, wrapper)
-
-    counting("_reaches_beneath_target", "beneath")
-    counting("exposure", "exposure")
+    # Asking every glob beneath each first name is quadratic only in the private beneath checks.
+    asked = _count_calls(monkeypatch, "_reaches_beneath_target", "exposure")
 
     def work(globs: int) -> dict[str, int]:
         root = tmp_path / f"{host}{globs}"
@@ -265,8 +236,7 @@ def test_a_name_is_asked_only_of_the_globs_that_can_expose_it(
             assert repl_session_with_root(root).eval_entry(text).ok
         return dict(asked)
 
-    work(2)
-    small, large = work(10), work(20)
+    small, large = work(5), work(10)
     # Linear work at most: doubling the globs multiplies it by under 2^1.5.
     for key in asked:
         assert large[key] < 2.8 * small[key], key

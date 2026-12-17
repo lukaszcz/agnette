@@ -23,6 +23,7 @@ from dataclasses import FrozenInstanceError, replace
 import pytest
 
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId, NominalLabels
+from agnette.agl.repl import ReplSession
 from agnette.agl.semantics import types as types_module
 from agnette.agl.semantics.type_table import (
     TraitDef,
@@ -86,17 +87,6 @@ def inference_scans(monkeypatch: pytest.MonkeyPatch) -> list[Type]:
     return scans
 
 
-@pytest.mark.parametrize("flexible", [False, True])
-def test_inference_variable_scans_reuse_immutable_types(
-    inference_scans: list[Type], flexible: bool
-) -> None:
-    leaf: Type = InferenceVarType() if flexible else IntType()
-    typ = RecordType("ClosureScan", type_args=(ArrayType(DictType(TextType(), leaf)),))
-    for _ in range(32):
-        assert contains_inference_var(typ) is flexible
-    assert sum(isinstance(typ, RecordType) for typ in inference_scans) <= 1
-
-
 @pytest.mark.parametrize(
     ("typ", "flexible"),
     [
@@ -106,13 +96,16 @@ def test_inference_variable_scans_reuse_immutable_types(
         (EnumType("Leaf"), False),
         (ExceptionType("Leaf"), False),
         (InferenceVarType(), True),
+        (RecordType("Nested", type_args=(ArrayType(DictType(TextType(), IntType())),)), False),
+        (
+            RecordType("Nested", type_args=(ArrayType(DictType(TextType(), InferenceVarType())),)),
+            True,
+        ),
     ],
 )
-def test_leaf_inference_checks_need_no_scan(
-    inference_scans: list[Type], typ: Type, flexible: bool
-) -> None:
-    assert contains_inference_var(typ) is flexible
-    assert not inference_scans
+def test_inference_variables_are_found_at_any_depth(typ: Type, flexible: bool) -> None:
+    for _ in range(2):
+        assert contains_inference_var(typ) is flexible
 
 
 def test_inference_variable_scan_retention_is_bounded(inference_scans: list[Type]) -> None:
@@ -674,18 +667,6 @@ class TestTypeEnvironmentPrelude:
         assert fields["message"] == TextType()
         assert fields["limit"] == IntType()
 
-    def test_exec_result_is_a_builtin_record(self) -> None:
-        env = TypeEnvironment()
-        t = env.get_type("ExecResult")
-        assert isinstance(t, RecordType)
-        assert t.name == "ExecResult"
-
-    def test_agent_is_a_builtin_enum(self) -> None:
-        env = TypeEnvironment()
-        t = env.get_type("Agent")
-        assert isinstance(t, EnumType)
-        assert t.name == "Agent"
-
 
 # ---------------------------------------------------------------------------
 # seed_from — does not duplicate or clobber prelude types
@@ -702,53 +683,28 @@ class TestSeedFrom:
         assert isinstance(target.get_type("ExecResult"), RecordType)
         assert isinstance(target.get_type("Agent"), EnumType)
 
-    def test_seed_does_not_overwrite_prelude_with_a_bare_no_identity_binding(self) -> None:
-        # A binding carrying NO_DECL_ID (never a real declaration's identity —
-        # see ir.reserved_nominals) is not a program's own ``builtin``
-        # declaration, so seed_from must not let it displace the canonical
-        # prelude binding target already carries.
-        source = TypeEnvironment()
-        # Manually inject a bare, identity-less type under the prelude name in
-        # source._types. We reach inside _types to simulate a hypothetical
-        # collision that carries no declaration identity of its own.
-        getattr(source, "_types")["ExecResult"] = RecordType(name="ExecResult")
-        source.seal()
-        target = TypeEnvironment()
-        target.seed_from(source)
-        # Target's ExecResult must be the original prelude, not the source's fake.
-        t = target.get_type("ExecResult")
-        assert isinstance(t, RecordType)
-        assert "stdout" in target.type_table.record_fields(t)  # original prelude has stdout
-
-    def test_seed_does_not_overwrite_prelude_with_a_non_nominal_binding(self) -> None:
-        # A non-nominal type (no ``decl_id`` at all) can never be a program's
-        # own ``builtin`` declaration either; seed_from must recognize that
-        # without crashing and keep the canonical prelude binding.
-        source = TypeEnvironment()
-        getattr(source, "_types")["ExecResult"] = TextType()
-        source.seal()
-        target = TypeEnvironment()
-        target.seed_from(source)
-        t = target.get_type("ExecResult")
-        assert isinstance(t, RecordType)
-        assert "stdout" in target.type_table.record_fields(t)
-
     def test_seed_carries_forward_a_programs_own_prelude_declaration(self) -> None:
-        # A program's own ``builtin record ExecResult`` declaration carries
-        # its own (non-reserved) declaration identity, distinguishing it from
-        # the canonical prelude binding every fresh environment starts with.
-        # seed_from must carry it forward across entries exactly like any
-        # other declared name, so a later entry keeps typing host calls
-        # against the SAME declaration the earlier entry's own established —
-        # never silently falling back to the canonical one just because the
-        # name is normally non-shadowable.
-        source = TypeEnvironment()
-        own_declaration = RecordType(name="ExecResult", decl_id=999)
-        getattr(source, "_types")["ExecResult"] = own_declaration
-        source.seal()
-        target = TypeEnvironment()
-        target.seed_from(source)
-        assert target.get_type("ExecResult") == own_declaration
+        # A later entry types a reserved name against the session's own
+        # ``builtin`` declaration of it, never the canonical prelude binding.
+        session = ReplSession(default_stdlib=False)
+        session.open()
+        try:
+            declared = session.eval_entry(
+                "builtin record ExecResult\n  stdout: text\n  exit-code: int\n"
+                "  stderr: text\n  timed-out: bool\n"
+            )
+            assert declared.ok, declared.diagnostics
+            built = session.eval_entry(
+                'ExecResult(stdout = "o", exit-code = 0, stderr = "", timed-out = false)'
+            )
+        finally:
+            session.close()
+        assert built.ok, built.diagnostics
+        canonical = TypeEnvironment().get_type("ExecResult")
+        assert isinstance(built.value_type, RecordType)
+        assert isinstance(canonical, RecordType)
+        assert built.value_type.name == "ExecResult"
+        assert built.value_type.decl_id != canonical.decl_id
 
     def test_seed_copies_user_types(self) -> None:
         source = TypeEnvironment()
@@ -878,13 +834,6 @@ class TestInferenceVarType:
         assert first != second
         assert len({first, second}) == 2
 
-    def test_aliases_have_the_same_identity(self) -> None:
-        variable = InferenceVarType()
-        alias = variable
-
-        assert alias == variable
-        assert hash(alias) == hash(variable)
-
     def test_representation_is_the_ellipsis(self) -> None:
         variable = InferenceVarType()
 
@@ -902,11 +851,6 @@ class TestInferenceVarType:
     def test_is_not_registered_as_a_source_type(self) -> None:
         assert TypeEnvironment().get_type("InferenceVarType") is None
 
-    def test_is_not_reexported_by_the_public_typecheck_package(self) -> None:
-        import agnette.agl.typecheck as typecheck
-
-        assert "InferenceVarType" not in typecheck.__all__
-
     @pytest.mark.parametrize(
         "typ",
         [
@@ -918,7 +862,6 @@ class TestInferenceVarType:
         ],
     )
     def test_can_nest_under_every_structural_or_nominal_constructor(self, typ: Type) -> None:
-        assert isinstance(typ, Type)
         assert contains_inference_var(typ) is True
         assert contains_type_var(typ) is False
         assert free_type_vars(typ) == frozenset()

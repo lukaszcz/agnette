@@ -19,3 +19,8 @@ def test_is_plain_name_accepts_ordinary_and_soft_keyword_spellings(name: str) ->
 )
 def test_is_plain_name_rejects_reserved_words(name: str) -> None:
     assert not is_plain_name(name)
+
+
+@pytest.mark.parametrize("text", ("1abc", "a b", "a::b", "-a", "$"))
+def test_is_plain_name_rejects_non_identifiers(text: str) -> None:
+    assert not is_plain_name(text)

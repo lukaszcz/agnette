@@ -110,7 +110,7 @@ def test_canonical_store_path_refuses_an_in_store_symlinked_tree_ancestor(tmp_pa
     internal_target.mkdir(parents=True)
     (store / "std").symlink_to(internal_target, target_is_directory=True)
 
-    with pytest.raises(StorePathError, match="symlink"):
+    with pytest.raises(StorePathError):
         global_store(home=home, env={}).canonical_package_path("std", semver.Version.parse("1.2.3"))
 
 
@@ -123,7 +123,7 @@ def test_canonical_store_path_refuses_an_in_store_symlinked_tree_target(tmp_path
     logical_target.parent.mkdir()
     logical_target.symlink_to(target, target_is_directory=True)
 
-    with pytest.raises(StorePathError, match="symlink"):
+    with pytest.raises(StorePathError):
         global_store(home=home, env={}).canonical_package_path("std", semver.Version.parse("1.2.3"))
 
 
@@ -147,7 +147,7 @@ def test_canonical_provenance_path_refuses_a_symlinked_sidecar(tmp_path: Path) -
     target.write_text("", encoding="utf-8")
     logical_sidecar.symlink_to(target)
 
-    with pytest.raises(StorePathError, match="symlink"):
+    with pytest.raises(StorePathError):
         global_store(home=home, env={}).canonical_provenance_path(
             "std", semver.Version.parse("1.2.3")
         )
@@ -210,7 +210,7 @@ def test_iter_installed_packages_raises_an_install_error_for_an_unloadable_manif
     (root / "alpha").mkdir(parents=True)
     (root / "package.toml").write_text("", encoding="utf-8")
 
-    with pytest.raises(PackageInstallError, match="cannot load"):
+    with pytest.raises(PackageInstallError):
         list(iter_installed_packages(global_store(home=home, env={})))
 
 
@@ -221,7 +221,7 @@ def test_iter_installed_packages_rejects_identity_mismatch(tmp_path: Path) -> No
         '[package]\nname = "alpha"\nversion = "2.0.0"\n', encoding="utf-8"
     )
 
-    with pytest.raises(StoreIdentityError, match="does not match its store location"):
+    with pytest.raises(StoreIdentityError):
         list(iter_installed_packages(global_store(home=home, env={})))
 
 

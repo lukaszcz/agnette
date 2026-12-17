@@ -520,18 +520,16 @@ class TestCheckCommand:
     def test_unreadable_file_exits_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        unreadable = tmp_path / "secret.agl"
-        unreadable.write_text("def value() -> int = 1\n")
-        unreadable.chmod(0o000)
-        try:
-            with pytest.raises(SystemExit) as exc_info:
-                check_command.run(CheckArgs(files=[str(unreadable)]))
-            assert exc_info.value.code == 1
-            captured = capsys.readouterr()
-            assert captured.err
-            assert "secret.agl" in captured.err
-        finally:
-            unreadable.chmod(0o644)
+        # An over-long name fails every access, whatever privileges the runner has.
+        unreadable = tmp_path / ("x" * 300 + ".agl")
+
+        with pytest.raises(SystemExit) as exc_info:
+            check_command.run(CheckArgs(files=[str(unreadable)]))
+
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert err
+        assert "Traceback" not in err
 
     def test_program_def_is_validated_but_never_run(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -551,7 +549,7 @@ class TestCheckCommand:
 
         result = invoke(runner, ["check", str(agl_file), "--dry-run"])
 
-        assert result.exit_code != 0
+        assert result.exit_code == 2
 
     def test_warning_only_file_exits_0_and_prints_warning(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

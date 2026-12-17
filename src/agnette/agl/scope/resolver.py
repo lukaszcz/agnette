@@ -3784,12 +3784,10 @@ class _Resolver(ModuleSources):
                     loop_scope.define(node.for_var, ref)
                 if node.while_cond is not None:
                     self._resolve_expr(node.while_cond)
-                if isinstance(node.body, Block):
-                    # Inline block items directly — no extra block scope.
-                    self._resolve_block_items(node.body.items)
-                else:
-                    self._resolve_expr(node.body)
-                # until_cond sees all body bindings.
+                # The parser always yields a block body; its items share the loop
+                # scope, so ``until_cond`` sees all body bindings.
+                assert isinstance(node.body, Block)
+                self._resolve_block_items(node.body.items)
                 if node.until_cond is not None:
                     self._resolve_expr(node.until_cond)
 

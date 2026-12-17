@@ -6,7 +6,6 @@ import os
 import pickle
 import subprocess
 import sys
-from collections.abc import Callable
 from dataclasses import FrozenInstanceError, replace
 from itertools import product
 from pathlib import Path
@@ -110,11 +109,10 @@ else:
         )
 
 
-@pytest.mark.parametrize("constructor", _PRIMITIVES)
-def test_empty_primitive_hash_is_discriminated_by_its_exact_class(
-    constructor: Callable[[], Type],
-) -> None:
-    assert hash(constructor()) == hash(constructor)
+def test_empty_primitive_hash_is_discriminated_by_its_exact_class() -> None:
+    """Field-less primitives of different classes never share one hash bucket."""
+    hashes = {hash(constructor()) for constructor in (*_PRIMITIVES, _OtherText)}
+    assert len(hashes) == len(_PRIMITIVES) + 1
 
 
 def test_empty_primitives_use_exact_type_equality() -> None:

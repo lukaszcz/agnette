@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,8 @@ import pytest
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.navigation import Location, definitions, source_offset
 from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.scope.program import ResolvedProgram
+from agnette.agl.typecheck.program import CheckedProgram
 
 _STDLIB = Path(__file__).resolve().parents[1] / "packages/stdlib"
 
@@ -156,34 +160,62 @@ def _cursor(text: str, needle: str, delta: int) -> int:
     return text.index(needle) + delta
 
 
+_Checked = tuple[ResolvedProgram, CheckedProgram | None]
+_CHECKED: dict[tuple[Path, str], _Checked] = {}
+"""Checked programs per (file-set directory, entry); navigation only reads them."""
+
+
+@pytest.fixture(scope="module")
+def nav_dir(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """One directory per module run; each file set gets its own subdirectory."""
+    yield tmp_path_factory.mktemp("navigation")
+    _CHECKED.clear()
+
+
+def _root(base: Path, files: dict[str, str]) -> Path:
+    digest = hashlib.sha256(repr(sorted(files.items())).encode()).hexdigest()[:16]
+    return (base / digest).resolve()
+
+
+def _checked(root: Path, entry: str, files: dict[str, str]) -> _Checked:
+    key = (root, entry)
+    if key not in _CHECKED:
+        if not root.exists():
+            root.mkdir()
+            for name, text in files.items():
+                (root / name).write_text(text, encoding="utf-8")
+        parsed = PipelineDriver.parse_entry(files[entry], entry_path=root / entry)
+        roots = RootSet(roots=frozenset({root}), stdlib_roots=frozenset({_STDLIB}))
+        prepared = PipelineDriver.prepare_parsed_entry(parsed, roots=roots)
+        assert prepared.resolved is not None, prepared.diagnostics
+        _CHECKED[key] = (prepared.resolved, PipelineDriver.typecheck_resolved(prepared.resolved))
+    return _CHECKED[key]
+
+
 def _find(
-    tmp_path: Path, entry: str, needle: str, delta: int = 0, files: dict[str, str] = _FILES
+    base: Path, entry: str, needle: str, delta: int = 0, files: dict[str, str] = _FILES
 ) -> list[Location]:
-    for name, text in files.items():
-        (tmp_path / name).write_text(text, encoding="utf-8")
-    entry_path = (tmp_path / entry).resolve()
+    resolved, checked = _checked(_root(base, files), entry, files)
     source = files[entry]
-    parsed = PipelineDriver.parse_entry(source, entry_path=entry_path)
-    roots = RootSet(roots=frozenset({tmp_path.resolve()}), stdlib_roots=frozenset({_STDLIB}))
-    prepared = PipelineDriver.prepare_parsed_entry(parsed, roots=roots)
-    assert prepared.resolved is not None, prepared.diagnostics
-    checked = PipelineDriver.typecheck_resolved(prepared.resolved)
-    return definitions(prepared.resolved, checked, source, _cursor(source, needle, delta))
+    return definitions(resolved, checked, source, _cursor(source, needle, delta))
+
+
+def _location(path: Path, text: str, offset: int) -> Location:
+    line = text.count("\n", 0, offset) + 1
+    line_start = text.rfind("\n", 0, offset) + 1
+    line_text = text[line_start:].split("\n", 1)[0]
+    return Location(path, line, offset - line_start + 1, line_text)
 
 
 def _at(
-    tmp_path: Path,
+    base: Path,
     name: str,
     needle: str,
     delta: int = 0,
     files: dict[str, str] = _FILES,
 ) -> Location:
     text = files[name]
-    offset = _cursor(text, needle, delta)
-    line = text.count("\n", 0, offset) + 1
-    line_start = text.rfind("\n", 0, offset) + 1
-    line_text = text[line_start:].split("\n", 1)[0]
-    return Location((tmp_path / name).resolve(), line, offset - line_start + 1, line_text)
+    return _location(_root(base, files) / name, text, _cursor(text, needle, delta))
 
 
 @pytest.mark.parametrize(
@@ -282,7 +314,7 @@ def _at(
     ],
 )
 def test_definitions_resolve_names(
-    tmp_path: Path,
+    nav_dir: Path,
     entry: str,
     needle: str,
     delta: int,
@@ -290,8 +322,8 @@ def test_definitions_resolve_names(
     target_needle: str,
     target_delta: int,
 ) -> None:
-    found = _find(tmp_path, entry, needle, delta)
-    assert found == [_at(tmp_path, target, target_needle, target_delta)]
+    found = _find(nav_dir, entry, needle, delta)
+    assert found == [_at(nav_dir, target, target_needle, target_delta)]
 
 
 @pytest.mark.parametrize(
@@ -306,9 +338,9 @@ def test_definitions_resolve_names(
     ],
 )
 def test_definitions_reach_the_standard_library(
-    tmp_path: Path, entry: str, needle: str, delta: int, declaration: str
+    nav_dir: Path, entry: str, needle: str, delta: int, declaration: str
 ) -> None:
-    [location] = _find(tmp_path, entry, needle, delta)
+    [location] = _find(nav_dir, entry, needle, delta)
     assert location.path.is_relative_to(_STDLIB)
     assert declaration in location.text
 
@@ -326,9 +358,9 @@ def test_definitions_reach_the_standard_library(
     ],
 )
 def test_definitions_ignore_unresolved_positions(
-    tmp_path: Path, entry: str, needle: str, delta: int
+    nav_dir: Path, entry: str, needle: str, delta: int
 ) -> None:
-    assert _find(tmp_path, entry, needle, delta) == []
+    assert _find(nav_dir, entry, needle, delta) == []
 
 
 _CONFIG_FILES = {
@@ -393,13 +425,13 @@ program def main(x: int = 0) -> unit = ()
     ],
 )
 def test_definitions_resolve_config_function_parameter_keys(
-    tmp_path: Path, needle: str, delta: int, target: str, target_needle: str, target_delta: int
+    nav_dir: Path, needle: str, delta: int, target: str, target_needle: str, target_delta: int
 ) -> None:
-    found = _find(tmp_path, "main.agl", needle, delta, _CONFIG_FILES)
-    assert found == [_at(tmp_path, target, target_needle, target_delta, _CONFIG_FILES)]
+    found = _find(nav_dir, "main.agl", needle, delta, _CONFIG_FILES)
+    assert found == [_at(nav_dir, target, target_needle, target_delta, _CONFIG_FILES)]
 
 
-def test_definitions_locate_outer_binder_in_chained_as_pattern(tmp_path: Path) -> None:
+def test_definitions_locate_outer_binder_in_chained_as_pattern(nav_dir: Path) -> None:
     files = {
         "main.agl": """\
 enum Shape
@@ -411,8 +443,8 @@ def example(shape: Shape) -> Shape =
 """
     }
 
-    assert _find(tmp_path, "main.agl", "=> whole", 3, files) == [
-        _at(tmp_path, "main.agl", "as whole", 3, files=files)
+    assert _find(nav_dir, "main.agl", "=> whole", 3, files) == [
+        _at(nav_dir, "main.agl", "as whole", 3, files=files)
     ]
 
 
@@ -426,7 +458,7 @@ def test_definitions_locate_repeated_declarations_in_scoped_members() -> None:
     offset = source.index("flag: Flag") + len("flag: ")
 
     assert definitions(prepared.resolved, checked, source, offset) == [
-        Location(path, 48, 10, "    enum Flag | inner")
+        _location(path, source, _cursor(source, "enum Flag | inner", len("enum ")))
     ]
 
 
@@ -437,25 +469,25 @@ def test_definitions_need_a_file_backed_entry() -> None:
     assert definitions(prepared.resolved, None, source, source.index("= n") + 2) == []
 
 
-def test_definitions_fall_back_to_scope_when_type_checking_fails(tmp_path: Path) -> None:
+def test_definitions_fall_back_to_scope_when_type_checking_fails(nav_dir: Path) -> None:
     files = {
         **_FILES,
         "main.agl": _MAIN + '  let bad: int = "text"\n  bad\n',
         "lib.agl": _LIB + 'def broken() -> int = "text"\n',
     }
-    assert _find(tmp_path, "main.agl", "twice(p.x)", files=files) == [
-        _at(tmp_path, "main.agl", "def twice", 4)
+    assert _find(nav_dir, "main.agl", "twice(p.x)", files=files) == [
+        _at(nav_dir, "main.agl", "def twice", 4, files=files)
     ]
-    assert _find(tmp_path, "main.agl", "p.x)", 2, files=files) == []
+    assert _find(nav_dir, "main.agl", "p.x)", 2, files=files) == []
     # A bare pattern is a binder unless it could also name a constructor.
-    assert _find(tmp_path, "lib.agl", "Circle(r) =>", 7, files=files) == [
-        _at(tmp_path, "lib.agl", "Circle(r) =>", 7)
+    assert _find(nav_dir, "lib.agl", "Circle(r) =>", 7, files=files) == [
+        _at(nav_dir, "lib.agl", "Circle(r) =>", 7, files=files)
     ]
-    assert _find(tmp_path, "lib.agl", "None =>", files=files) == []
+    assert _find(nav_dir, "lib.agl", "None =>", files=files) == []
 
 
-def test_definitions_select_bare_constructor_patterns(tmp_path: Path) -> None:
-    [location] = _find(tmp_path, "lib.agl", "None =>")
+def test_definitions_select_bare_constructor_patterns(nav_dir: Path) -> None:
+    [location] = _find(nav_dir, "lib.agl", "None =>")
     assert location.path.is_relative_to(_STDLIB)
     assert "None" in location.text
 
@@ -510,15 +542,15 @@ program def main() -> unit = print("")
     ],
 )
 def test_definitions_resolve_instance_members_of_qualified_heads(
-    tmp_path: Path, needle: str, target_file: str, target_needle: str
+    nav_dir: Path, needle: str, target_file: str, target_needle: str
 ) -> None:
     files = _QUALIFIED_HEADS
-    found = _find(tmp_path, "main.agl", needle, 0, files)
-    assert found == [_at(tmp_path, target_file, target_needle, 0, files)]
+    found = _find(nav_dir, "main.agl", needle, 0, files)
+    assert found == [_at(nav_dir, target_file, target_needle, 0, files)]
 
 
 @pytest.mark.parametrize("result", ['"shown"', "false"], ids=["checked", "scope-only"])
-def test_definitions_resolve_instance_members_through_aliases(tmp_path: Path, result: str) -> None:
+def test_definitions_resolve_instance_members_through_aliases(nav_dir: Path, result: str) -> None:
     files = {
         "kit.agl": "trait Show[A]\n  def show(self) -> text\n",
         "aliases.agl": "import kit\ntype IntShow = kit::Show[int]\n",
@@ -531,16 +563,16 @@ instance ShowInt
   def show(self) = {result}
 """,
     }
-    assert _find(tmp_path, "main.agl", "show(self)", files=files) == [
-        _at(tmp_path, "kit.agl", "show(self)", files=files)
+    assert _find(nav_dir, "main.agl", "show(self)", files=files) == [
+        _at(nav_dir, "kit.agl", "show(self)", files=files)
     ]
-    assert _find(tmp_path, "main.agl", "instance ShowInt", 9, files=files) == [
-        _at(tmp_path, "main.agl", "type ShowInt", 5, files=files)
+    assert _find(nav_dir, "main.agl", "instance ShowInt", 9, files=files) == [
+        _at(nav_dir, "main.agl", "type ShowInt", 5, files=files)
     ]
 
 
 def test_definitions_resolve_instance_members_of_a_trait_passed_through_an_alias(
-    tmp_path: Path,
+    nav_dir: Path,
 ) -> None:
     files = {
         "main.agl": """\
@@ -553,8 +585,8 @@ instance Id[Show[int]]
   def show(self) = "shown"
 """,
     }
-    assert _find(tmp_path, "main.agl", 'show(self) = "shown"', files=files) == [
-        _at(tmp_path, "main.agl", "show(self) -> text", files=files)
+    assert _find(nav_dir, "main.agl", 'show(self) = "shown"', files=files) == [
+        _at(nav_dir, "main.agl", "show(self) -> text", files=files)
     ]
 
 
@@ -567,10 +599,10 @@ instance Id[Show[int]]
     ],
 )
 def test_definitions_ignore_instance_members_of_non_trait_heads(
-    tmp_path: Path, declaration: str, head: str
+    nav_dir: Path, declaration: str, head: str
 ) -> None:
     files = {"main.agl": f'{declaration}\ninstance {head}\n  def show(self) = "not a trait"\n'}
-    assert _find(tmp_path, "main.agl", "show(self)", files=files) == []
+    assert _find(nav_dir, "main.agl", "show(self)", files=files) == []
 
 
 _SIGNATURES = {
@@ -742,7 +774,7 @@ program def main() -> unit =
     ],
 )
 def test_definitions_resolve_signature_names(
-    tmp_path: Path,
+    nav_dir: Path,
     entry: str,
     needle: str,
     delta: int,
@@ -750,13 +782,13 @@ def test_definitions_resolve_signature_names(
     target_needle: str,
     target_delta: int,
 ) -> None:
-    found = _find(tmp_path, entry, needle, delta, _SIGNATURES)
-    assert found == [_at(tmp_path, target, target_needle, target_delta, _SIGNATURES)]
+    found = _find(nav_dir, entry, needle, delta, _SIGNATURES)
+    assert found == [_at(nav_dir, target, target_needle, target_delta, _SIGNATURES)]
 
 
 @pytest.mark.parametrize("result", ['"shown"', "false"], ids=["checked", "scope-only"])
 def test_definitions_resolve_named_constructor_arguments_through_aliases(
-    tmp_path: Path, result: str
+    nav_dir: Path, result: str
 ) -> None:
     files = {
         "kit.agl": "trait Show[A]\n  def show(self) -> text\n",
@@ -768,11 +800,11 @@ type IntShow = kit::Show[int]
 def shower() -> IntShow = IntShow(show = fn(x: int) => {result})
 """,
     }
-    assert _find(tmp_path, "main.agl", "IntShow(show", files=files) == [
-        _at(tmp_path, "main.agl", "type IntShow", 5, files=files)
+    assert _find(nav_dir, "main.agl", "IntShow(show", files=files) == [
+        _at(nav_dir, "main.agl", "type IntShow", 5, files=files)
     ]
-    expected = [_at(tmp_path, "kit.agl", "show(self)", files=files)] if result != "false" else []
-    assert _find(tmp_path, "main.agl", "show = fn", files=files) == expected
+    expected = [_at(nav_dir, "kit.agl", "show(self)", files=files)] if result != "false" else []
+    assert _find(nav_dir, "main.agl", "show = fn", files=files) == expected
 
 
 _UNOWNED_ARGUMENTS = """\
@@ -794,34 +826,34 @@ program def main() -> unit =
 
 @pytest.mark.parametrize("needle", ["zz = 2", "a = 1))", "a = 2"])
 def test_definitions_ignore_named_arguments_without_a_declared_callee(
-    tmp_path: Path, needle: str
+    nav_dir: Path, needle: str
 ) -> None:
     files = {"main.agl": _UNOWNED_ARGUMENTS}
-    assert _find(tmp_path, "main.agl", needle, 0, files) == []
+    assert _find(nav_dir, "main.agl", needle, 0, files) == []
 
 
-def test_definitions_resolve_record_update_fields_of_a_local_record(tmp_path: Path) -> None:
+def test_definitions_resolve_record_update_fields_of_a_local_record(nav_dir: Path) -> None:
     files = {"main.agl": "record Box\n  a: int\n\ndef edit(b: Box) -> Box = b with a = 3\n"}
-    assert _find(tmp_path, "main.agl", "a = 3", 0, files) == [
-        _at(tmp_path, "main.agl", "a: int", 0, files)
+    assert _find(nav_dir, "main.agl", "a = 3", 0, files) == [
+        _at(nav_dir, "main.agl", "a: int", 0, files)
     ]
 
 
-def test_definitions_ignore_unknown_record_update_fields(tmp_path: Path) -> None:
+def test_definitions_ignore_unknown_record_update_fields(nav_dir: Path) -> None:
     files = {"main.agl": "record Box\n  a: int\n\ndef edit(b: Box) -> Box = b with zz = 3\n"}
-    assert _find(tmp_path, "main.agl", "zz = 3", 0, files) == []
+    assert _find(nav_dir, "main.agl", "zz = 3", 0, files) == []
 
 
-def test_definitions_ignore_named_arguments_of_a_function_parameter(tmp_path: Path) -> None:
+def test_definitions_ignore_named_arguments_of_a_function_parameter(nav_dir: Path) -> None:
     files = {"main.agl": "def apply(g: (int) -> int) -> int = g(a = 1)\n"}
-    assert _find(tmp_path, "main.agl", "a = 1", 0, files) == []
+    assert _find(nav_dir, "main.agl", "a = 1", 0, files) == []
 
 
-def test_definitions_ignore_pattern_field_labels(tmp_path: Path) -> None:
+def test_definitions_ignore_pattern_field_labels(nav_dir: Path) -> None:
     files = {
         "main.agl": (
             "enum Shape\n  | Circle(r: int)\n\n"
             "def radius(s: Shape) -> int =\n  case s of\n    | Circle(r = x) => x\n"
         )
     }
-    assert _find(tmp_path, "main.agl", "r = x", 0, files) == []
+    assert _find(nav_dir, "main.agl", "r = x", 0, files) == []

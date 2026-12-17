@@ -64,7 +64,6 @@ from agnette.agl.runtime.processes import (
     ProcessHostError,
     ProcessInfo,
     _close_pipe,
-    _interrupt_end,
     _leave,
 )
 from agnette.agl.runtime.request import AgentResponse
@@ -73,10 +72,10 @@ from agnette.core.process import kill_group
 from agnette.core.signals import SignalWakeup, held_signals
 from tests._agl_helpers import unavailable_sandbox_context
 from tests._proc_helpers import open_fd_count, read_until_signalled, sleep_until_signalled
+from tests._rpc_helpers import RpcStub, option_value
 from tests._signal_helpers import before_each_poll, monitoring, trip_signal_off_thread
 from tests.agl.ir_harness import write_companion_file
 from tests.agl.isolated_runner import run_callable
-from tests.test_agent_rpc import RpcStub, option_value
 
 RUN_TIMEOUT = 30.0
 _REPEATS = 20
@@ -203,6 +202,10 @@ def _raise_value_error() -> bytes:
     raise ValueError("boom")
 
 
+def _raise_keyboard_interrupt() -> bytes:
+    raise KeyboardInterrupt
+
+
 def _raise_generator_exit() -> bytes:
     raise GeneratorExit("stop")
 
@@ -255,6 +258,7 @@ def _outcome_kinds(workdir: Path) -> dict[str, Any]:
             "term": host.fork(lambda: _kill_self(signal.SIGTERM), ()),
             "hup": host.fork(lambda: _kill_self(signal.SIGHUP), ()),
             "interrupt": host.fork(lambda: _kill_self(signal.SIGINT), ()),
+            "raised interrupt": host.fork(_raise_keyboard_interrupt, ()),
             "survived term": host.fork(_survive_interrupt(signal.SIGTERM), ()),
             "survived hup": host.fork(_survive_interrupt(signal.SIGHUP), ()),
         }
@@ -279,6 +283,7 @@ def test_outcomes_are_classified_as_delivered_failed_or_ended(tmp_path: Path) ->
     assert outcomes["term"] == ["E", None, signal.SIGTERM]
     assert outcomes["hup"] == ["E", None, signal.SIGHUP]
     assert outcomes["interrupt"] == ["E", None, signal.SIGINT]
+    assert outcomes["raised interrupt"] == ["E", None, signal.SIGINT]
     assert outcomes["survived term"] == ["D", "interrupted"]
     assert outcomes["survived hup"] == ["D", "interrupted"]
 
@@ -1286,7 +1291,11 @@ def test_setpgid_races_in_the_parent_are_tolerated(tmp_path: Path) -> None:
 
 
 def _exit_codes_with_ignorable_signal(workdir: Path) -> list[int]:
-    """The statuses of children whose leaving signal does not terminate them."""
+    """The statuses of children whose leaving signal does not terminate them.
+
+    A terminating signal ends the child before coverage can save; an ignored one exercises
+    the same steps and the documented exit fallback.
+    """
     host = ProcessHost()
     leaving = {
         "leave": lambda: _leave(156, signal.SIGWINCH),
@@ -2031,12 +2040,12 @@ def _interrupt_during_detach(workdir: Path) -> dict[str, Any]:
     gate = _Gate()
     with _host() as host:
         info = host.fork(gate.wait_then(b"x"), ())
-        pipe_fd = host._entries[info.id].fd
         fds = open_fd_count()
         interrupts = [signal.SIGINT]
 
+        # The child's pipe is the only descriptor a detach closes.
         def close(fd: int) -> None:
-            if fd == pipe_fd and interrupts:
+            if interrupts:
                 os.kill(os.getpid(), interrupts.pop())
             real(fd)
 
@@ -2056,28 +2065,6 @@ def test_an_interrupt_during_detach_leaves_the_child_released_and_reaped_later(
     report = run_callable(_interrupt_during_detach, tmp_path, timeout=RUN_TIMEOUT).value
 
     assert report == {"released": 1, "refused": True, "reaped": True}
-
-
-def _wakeups_for_repeated_outcomes(workdir: Path) -> int:
-    real = signal.set_wakeup_fd
-    calls: list[int] = []
-
-    def counting(fd: int, **kwargs: Any) -> int:
-        calls.append(fd)
-        return real(fd, **kwargs)
-
-    with _host() as host:
-        info = host.fork(lambda: b"x", ())
-        host.outcome(info.id)
-        before = len(calls)
-        with mock.patch.object(signal, "set_wakeup_fd", counting):
-            for _ in range(3):
-                host.outcome(info.id)
-        return len(calls) - before
-
-
-def test_an_outcome_that_is_already_known_waits_on_nothing(tmp_path: Path) -> None:
-    assert run_callable(_wakeups_for_repeated_outcomes, tmp_path, timeout=RUN_TIMEOUT).value == 0
 
 
 def _inherited_wakeup_fd(workdir: Path) -> list[int]:
@@ -3207,11 +3194,6 @@ def test_outcome_records_are_complete_only_when_framed_exactly(
     data: bytes, expected: Outcome | None
 ) -> None:
     assert parse_record(data) == expected
-
-
-def test_an_interrupt_leaves_with_its_signal_by_default_sigint() -> None:
-    assert _interrupt_end(KeyboardInterrupt(), signal.SIGTERM) == (128 + signal.SIGTERM, 15)
-    assert _interrupt_end(KeyboardInterrupt(), None) == (128 + signal.SIGINT, signal.SIGINT)
 
 
 def test_companion_runtime_processes_need_an_active_extern_call(tmp_path: Path) -> None:

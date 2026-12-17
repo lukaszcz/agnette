@@ -792,9 +792,6 @@ class EntryPipeline:
                 resolve_agent_sandbox=self._ctx._resolve_agent_sandbox,
                 strict_json=self._ctx._default_strict_json,
                 max_call_depth=self._ctx._default_call_depth_limit,
-                shell_exec_timeout=(
-                    self._ctx._shell_exec_timeout if "timeout" not in self._ctx._current else None
-                ),
                 trace=trace,
                 echo_agent_output=self._ctx._echo_agent_output,
                 base_frame=self._ctx._ir_base_frame,

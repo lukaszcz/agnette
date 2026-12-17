@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import heapq
 from collections.abc import Sequence
+from typing import cast
 
 from lark.lexer import Token
 
@@ -86,6 +87,11 @@ _PUNCTUATION_TOKENS = frozenset(
         "SEMICOLON",
     }
 )
+
+
+def _offsets(token: Token) -> tuple[int, int]:
+    """Every AgL lexer token carries its offsets; Lark merely types them optional."""
+    return cast(int, token.start_pos), cast(int, token.end_pos)
 
 
 def _category_for(
@@ -303,7 +309,7 @@ def _token_categories(
             )
         elif token.type in {"VERBATIM_END", "TEMPLATE_END"} and literal_modes:
             literal_modes.pop()
-        start, end = token.start_pos, token.end_pos
+        start, end = _offsets(token)
         category = forced.get(index)
         if category is None:
             category = _category_for(
@@ -324,9 +330,7 @@ def _literal_backgrounds(text: str, tokens: list[Token]) -> list[Span]:
     stack: list[tuple[int, Category]] = []
     spans: list[Span] = []
     for index, token in enumerate(tokens):
-        start, end = token.start_pos, token.end_pos
-        if start is None or end is None:
-            continue
+        start, end = _offsets(token)
         # A bracket-deferred `$` resumes CODE without a payload or closer.
         if token.type == "VERBATIM_START" and (
             index + 1 == len(tokens)
@@ -367,11 +371,9 @@ def _token_spans(
     candidates.extend((a, b, Category.COMMENT) for a, b in comments)
     categories = _token_categories(text, tokens, type_names, constructor_names)
     for token, category in zip(tokens, categories):
-        start, end = token.start_pos, token.end_pos
+        start, end = _offsets(token)
         if (
-            start is not None
-            and end is not None
-            and end > start
+            end > start
             and token.type not in LAYOUT_TOKENS | {"STRING_FRAGMENT"}
             and not (token.type == "done" and text[start:end] != "done")
         ):
@@ -441,14 +443,13 @@ def repl_spans(
     following = len(source)
     for index in range(len(tokens) - 1, -1, -1):
         next_starts[index] = following
-        start, end = tokens[index].start_pos, tokens[index].end_pos
-        if start is not None and end is not None and end > start:
+        start, end = _offsets(tokens[index])
+        if end > start:
             following = start
     spans = [(a, b, Category.COMMENT) for a, b in result.comments]
     for token, category, following in zip(tokens, categories, next_starts):
-        start, end = token.start_pos, token.end_pos
-        if start is not None and end is not None:
-            end = min(end, following)
-            if end > start and category != Category.TEXT:
-                spans.append((start, end, category))
+        start, end = _offsets(token)
+        end = min(end, following)
+        if end > start and category != Category.TEXT:
+            spans.append((start, end, category))
     return spans

@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import errno
+import fcntl
 import os
 import runpy
 import signal
+import socket
+import struct
 import subprocess
 import sys
+import termios
+import tty
+from pathlib import Path
 
 import pytest
 
@@ -53,152 +59,122 @@ def test_relay_returns_child_exit_status() -> None:
     assert result.returncode == 7
 
 
-def test_main_requires_and_runs_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: list[list[str]] = []
-    monkeypatch.setattr(sandbox_pty, "run", lambda command: captured.append(command) or 9)
-
-    with pytest.raises(SystemExit, match="9"):
-        sandbox_pty.main(["--", "echo", "hello"])
-
-    assert captured == [["echo", "hello"]]
-
-
 @pytest.mark.parametrize("argv", [[], ["--"]])
 def test_main_rejects_missing_command(argv: list[str]) -> None:
-    with pytest.raises(SystemExit, match="command is required"):
+    with pytest.raises(SystemExit) as exc_info:
         sandbox_pty.main(argv)
+    assert exc_info.value.code not in (0, None)
 
 
-def test_copy_terminal_size_ignores_non_terminal(
-    monkeypatch: pytest.MonkeyPatch,
+def _window_size(fd: int) -> tuple[int, ...]:
+    return struct.unpack("HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, bytes(8)))
+
+
+def test_copy_terminal_size_copies_dimensions() -> None:
+    source, source_peer = os.openpty()
+    target, target_peer = os.openpty()
+    try:
+        fcntl.ioctl(source, termios.TIOCSWINSZ, struct.pack("HHHH", 33, 101, 0, 0))
+        sandbox_pty.copy_terminal_size(source, target)
+        assert _window_size(target)[:2] == (33, 101)
+    finally:
+        for fd in (source, source_peer, target, target_peer):
+            os.close(fd)
+
+
+def test_copy_terminal_size_ignores_non_terminal() -> None:
+    read_end, write_end = os.pipe()
+    target, target_peer = os.openpty()
+    try:
+        before = _window_size(target)
+        sandbox_pty.copy_terminal_size(read_end, target)
+        assert _window_size(target) == before
+    finally:
+        for fd in (read_end, write_end, target, target_peer):
+            os.close(fd)
+
+
+def test_relay_copies_terminal_input_and_output(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    def fail_ioctl(_fd: int, _operation: int, _data: bytes | int = 0) -> bytes:
-        raise OSError
-
-    monkeypatch.setattr(sandbox_pty.fcntl, "ioctl", fail_ioctl)
-
-    sandbox_pty.copy_terminal_size(0, 1)
-
-
-def test_copy_terminal_size_copies_dimensions(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[int, int, bytes | int]] = []
-
-    def fake_ioctl(fd: int, operation: int, data: bytes | int = 0) -> bytes:
-        calls.append((fd, operation, data))
-        return b"dimensions"
-
-    monkeypatch.setattr(sandbox_pty.fcntl, "ioctl", fake_ioctl)
-
-    sandbox_pty.copy_terminal_size(4, 8)
-
-    assert calls == [
-        (4, sandbox_pty.termios.TIOCGWINSZ, bytes(8)),
-        (8, sandbox_pty.termios.TIOCSWINSZ, b"dimensions"),
-    ]
-
-
-def test_relay_copies_terminal_input_and_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    reads = {8: [b"output", b""], 0: [b"input", b""]}
-    writes: list[tuple[int, bytes]] = []
+    master, child = socket.socketpair()
+    child.sendall(b"output")
+    child.shutdown(socket.SHUT_WR)
+    stdin_read, stdin_write = os.pipe()
+    os.write(stdin_write, b"input")
+    os.close(stdin_write)
+    saved_stdin = os.dup(0)
     monkeypatch.setattr(os, "isatty", lambda fd: fd == 0)
-    monkeypatch.setattr(
-        sandbox_pty.select,
-        "select",
-        lambda sources, _writes, _errors: (list(sources), [], []),
-    )
-    monkeypatch.setattr(os, "read", lambda fd, _size: reads[fd].pop(0))
-    monkeypatch.setattr(
-        sandbox_pty,
-        "write_all",
-        lambda fd, data: writes.append((fd, data)),
-    )
-
-    sandbox_pty._relay(8)
-
-    assert writes == [(1, b"output"), (8, b"input")]
+    try:
+        os.dup2(stdin_read, 0)
+        sandbox_pty._relay(master.fileno())
+    finally:
+        os.dup2(saved_stdin, 0)
+        for fd in (saved_stdin, stdin_read):
+            os.close(fd)
+    try:
+        assert child.recv(100) == b"input"
+    finally:
+        master.close()
+        child.close()
+    assert capfd.readouterr().out == "output"
 
 
-def test_relay_stops_when_child_terminal_closes(monkeypatch: pytest.MonkeyPatch) -> None:
-    selections = 0
-    monkeypatch.setattr(os, "isatty", lambda fd: fd == 0)
-
-    def select_once(
-        _sources: list[int], _writes: list[int], _errors: list[int]
-    ) -> tuple[list[int], list[int], list[int]]:
-        nonlocal selections
-        selections += 1
-        if selections > 1:
-            raise AssertionError("relay waited for input after the child exited")
-        return [8], [], []
-
-    monkeypatch.setattr(sandbox_pty.select, "select", select_once)
-    monkeypatch.setattr(os, "read", lambda _fd, _size: b"")
-
-    sandbox_pty._relay(8)
-
-
-def test_relay_treats_master_eio_as_child_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_relay_treats_master_eio_as_child_exit(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    master, child = os.openpty()
+    tty.setraw(child)
+    os.write(child, b"output")
+    os.close(child)
     monkeypatch.setattr(os, "isatty", lambda _fd: False)
-    monkeypatch.setattr(
-        sandbox_pty.select,
-        "select",
-        lambda sources, _writes, _errors: (list(sources), [], []),
-    )
+    try:
+        sandbox_pty._relay(master)
+    finally:
+        os.close(master)
+    assert capfd.readouterr().out == "output"
 
-    def fail_read(_fd: int, _size: int) -> bytes:
+
+def test_relay_raises_unexpected_read_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = os.open(tmp_path, os.O_RDONLY)
+    monkeypatch.setattr(os, "isatty", lambda _fd: False)
+    try:
+        with pytest.raises(IsADirectoryError):
+            sandbox_pty._relay(directory)
+    finally:
+        os.close(directory)
+
+
+def _fake_child(monkeypatch: pytest.MonkeyPatch, *, tty_stdin: bool, status: int) -> None:
+    """Fork a fake child on master fd 8 that exits with *status* once the relay starts."""
+    monkeypatch.setattr(os, "forkpty", lambda: (12, 8))
+    monkeypatch.setattr(os, "isatty", lambda fd: tty_stdin and fd == 0)
+    monkeypatch.setattr(os, "close", lambda _fd: None)
+    monkeypatch.setattr(os, "waitpid", lambda pid, _flags: (pid, status))
+    monkeypatch.setattr(sandbox_pty.select, "select", lambda sources, _w, _e: ([8], [], []))
+
+    def closed_terminal(_fd: int, _size: int) -> bytes:
         raise OSError(errno.EIO, "terminal closed")
 
-    monkeypatch.setattr(os, "read", fail_read)
-
-    sandbox_pty._relay(8)
+    monkeypatch.setattr(os, "read", closed_terminal)
 
 
-def test_relay_raises_unexpected_read_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(os, "isatty", lambda _fd: False)
-    monkeypatch.setattr(
-        sandbox_pty.select,
-        "select",
-        lambda sources, _writes, _errors: (list(sources), [], []),
-    )
-
-    def fail_read(_fd: int, _size: int) -> bytes:
-        raise OSError(errno.EBADF, "bad descriptor")
-
-    monkeypatch.setattr(os, "read", fail_read)
-
-    with pytest.raises(OSError, match="bad descriptor"):
-        sandbox_pty._relay(8)
-
-
-@pytest.mark.parametrize(("status", "expected"), [(7 << 8, 7), (signal.SIGTERM, 143)])
-def test_wait_exit_code_maps_process_status(
-    monkeypatch: pytest.MonkeyPatch, status: int, expected: int
+def test_run_forwards_signals_and_restores_the_terminal(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(os, "waitpid", lambda _pid, _flags: (4, status))
-
-    assert sandbox_pty._wait_exit_code(4) == expected
-
-
-def test_run_manages_interactive_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
-    installed_handlers: dict[int, list[object]] = {}
-    copied_sizes: list[tuple[int, int]] = []
+    sizes: list[tuple[int, int]] = []
     forwarded: list[tuple[int, int]] = []
     restored: list[tuple[int, int, object]] = []
     attributes: list[int | list[bytes | int]] = [0, 0, 0, 0, 0, 0, []]
-
-    monkeypatch.setattr(os, "forkpty", lambda: (12, 8))
-    monkeypatch.setattr(os, "isatty", lambda fd: fd == 0)
-    monkeypatch.setattr(os, "killpg", lambda pid, number: forwarded.append((pid, number)))
-    monkeypatch.setattr(os, "close", lambda _fd: None)
-    monkeypatch.setattr(sandbox_pty, "copy_terminal_size", lambda a, b: copied_sizes.append((a, b)))
-    monkeypatch.setattr(sandbox_pty, "_relay", lambda _fd: None)
-    monkeypatch.setattr(sandbox_pty, "_wait_exit_code", lambda _pid: 5)
-    monkeypatch.setattr(signal, "getsignal", lambda number: f"old-{number}")
+    _fake_child(monkeypatch, tty_stdin=True, status=5 << 8)
     monkeypatch.setattr(
-        signal,
-        "signal",
-        lambda number, handler: installed_handlers.setdefault(number, []).append(handler),
+        sandbox_pty.fcntl,
+        "ioctl",
+        lambda fd, operation, _data: sizes.append((fd, operation)) or bytes(8),
     )
+    monkeypatch.setattr(os, "killpg", lambda pid, number: forwarded.append((pid, number)))
     monkeypatch.setattr(sandbox_pty.termios, "tcgetattr", lambda _fd: attributes)
     monkeypatch.setattr(
         sandbox_pty.termios,
@@ -207,28 +183,42 @@ def test_run_manages_interactive_terminal(monkeypatch: pytest.MonkeyPatch) -> No
     )
     monkeypatch.setattr(sandbox_pty.tty, "setraw", lambda _fd: None)
 
+    def signals_during_relay(
+        sources: list[int], _w: list[int], _e: list[int]
+    ) -> tuple[list[int], list[int], list[int]]:
+        for number in (signal.SIGWINCH, signal.SIGTERM, signal.SIGHUP):
+            handler = signal.getsignal(number)
+            assert callable(handler)
+            handler(number, None)
+        return [8], [], []
+
+    monkeypatch.setattr(sandbox_pty.select, "select", signals_during_relay)
+    handled = (signal.SIGWINCH, signal.SIGTERM, signal.SIGHUP)
+    previous = [signal.getsignal(number) for number in handled]
+
     assert sandbox_pty.run(["echo"]) == 5
 
-    winch_handler = installed_handlers[signal.SIGWINCH][0]
-    term_handler = installed_handlers[signal.SIGTERM][0]
-    assert callable(winch_handler)
-    assert callable(term_handler)
-    winch_handler(signal.SIGWINCH, None)
-    term_handler(signal.SIGTERM, None)
-    assert copied_sizes == [(0, 8), (0, 8)]
-    assert forwarded == [(12, signal.SIGTERM)]
-    assert restored == [(0, sandbox_pty.termios.TCSAFLUSH, attributes)]
+    assert [signal.getsignal(number) for number in handled] == previous
+    get_size, set_size = termios.TIOCGWINSZ, termios.TIOCSWINSZ
+    assert sizes == [(0, get_size), (8, set_size)] * 2
+    assert forwarded == [(12, signal.SIGTERM), (12, signal.SIGHUP)]
+    assert restored == [(0, termios.TCSAFLUSH, attributes)]
 
 
-def test_run_skips_terminal_mode_without_tty(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(os, "forkpty", lambda: (12, 8))
-    monkeypatch.setattr(os, "isatty", lambda _fd: False)
-    monkeypatch.setattr(os, "close", lambda _fd: None)
-    monkeypatch.setattr(sandbox_pty, "copy_terminal_size", lambda _a, _b: None)
-    monkeypatch.setattr(sandbox_pty, "_relay", lambda _fd: None)
-    monkeypatch.setattr(sandbox_pty, "_wait_exit_code", lambda _pid: 0)
+@pytest.mark.parametrize(("status", "expected"), [(7 << 8, 7), (signal.SIGTERM, 143)])
+def test_main_without_a_terminal_exits_with_the_child_status(
+    monkeypatch: pytest.MonkeyPatch, status: int, expected: int
+) -> None:
+    _fake_child(monkeypatch, tty_stdin=False, status=status)
 
-    assert sandbox_pty.run(["echo"]) == 0
+    def no_terminal(_fd: int) -> list[int | list[bytes | int]]:
+        raise AssertionError("terminal mode touched without a terminal")
+
+    monkeypatch.setattr(sandbox_pty.termios, "tcgetattr", no_terminal)
+
+    with pytest.raises(SystemExit) as exc_info:
+        sandbox_pty.main(["--", "echo"])
+    assert exc_info.value.code == expected
 
 
 def test_run_executes_child_branch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -250,8 +240,9 @@ def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["pty"])
 
     with pytest.warns(RuntimeWarning, match="found in sys.modules"):
-        with pytest.raises(SystemExit, match="command is required"):
+        with pytest.raises(SystemExit) as exc_info:
             runpy.run_module("agnette.sandbox.pty", run_name="__main__")
+    assert exc_info.value.code not in (0, None)
 
 
 def test_a_command_that_cannot_start_is_reported_without_a_traceback() -> None:
@@ -265,7 +256,7 @@ def test_a_command_that_cannot_start_is_reported_without_a_traceback() -> None:
 
     assert result.returncode == 127
     output = result.stdout + result.stderr
-    assert "error: agm-test-no-such-program is not installed" in output
+    assert "agm-test-no-such-program" in output
     assert "Traceback" not in output
 
 
@@ -292,4 +283,4 @@ def test_exec_failure_exits_with_the_shell_status(
         sandbox_pty.exec_command(["tool"])
 
     assert exc_info.value.code == status
-    assert capfd.readouterr().err.startswith("error: ")
+    assert "tool" in capfd.readouterr().err

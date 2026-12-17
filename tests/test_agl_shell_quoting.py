@@ -40,24 +40,28 @@ def _literal(value: str) -> str:
 
 
 @cache
-def _quoted_words() -> tuple[str, list[str]]:
-    """Return ``shell-join`` of all values and ``shell-quote`` of each value, one by one."""
+def _quoted_words() -> tuple[str, str, list[str]]:
+    """Return ``shell-join`` of all values, of none, and ``shell-quote`` of each value."""
     values = ", ".join(_literal(value) for value in TRICKY)
     source = (
         "program def main() -> unit =\n"
         f"  let values = [{values}]\n"
         f'  print(shell-join(values) ++ "{SEPARATOR_ESCAPE}")\n'
+        f'  print(shell-join([]) ++ "{SEPARATOR_ESCAPE}")\n'
         "  for value in values do\n"
         f'    print(shell-quote(value) ++ "{SEPARATOR_ESCAPE}")\n'
     )
     chunks = evaluate_ir_output(source).split(SEPARATOR + "\n")
     assert chunks.pop() == ""
-    return chunks[0], chunks[1:]
+    return chunks[0], chunks[1], chunks[2:]
 
 
 def _words_through_sh(words: str) -> list[str]:
     result = subprocess.run(
-        ["sh", "-c", f"printf '%s\\0' {words}"], capture_output=True, check=True, timeout=10
+        ["sh", "-c", f'for word in {words}; do printf "%s\\0" "$word"; done'],
+        capture_output=True,
+        check=True,
+        timeout=10,
     )
     return result.stdout.decode().split("\0")[:-1]
 
@@ -66,5 +70,10 @@ def test_shell_join_round_trips_through_sh() -> None:
     assert _words_through_sh(_quoted_words()[0]) == TRICKY
 
 
+def test_shell_join_of_no_values_is_no_words() -> None:
+    assert _quoted_words()[1] == ""
+    assert _words_through_sh(_quoted_words()[1]) == []
+
+
 def test_shell_quote_round_trips_through_sh() -> None:
-    assert _words_through_sh(" ".join(_quoted_words()[1])) == TRICKY
+    assert _words_through_sh(" ".join(_quoted_words()[2])) == TRICKY

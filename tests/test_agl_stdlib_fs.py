@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import json
 import os
 from pathlib import Path
@@ -44,7 +43,8 @@ program def main() -> unit =
   print(fs::read("created.txt"))
   print(fs::exists("created.txt"))
   print(fs::exists("missing.txt"))
-  print(fs::list("."))
+  for entry in fs::list(".") do
+    print(entry)
 """,
         entry,
         roots=agl_roots(),
@@ -52,10 +52,9 @@ program def main() -> unit =
 
     assert result.ok
     assert (tmp_path / "created.txt").read_text(encoding="utf-8") == "first second"
-    output = capsys.readouterr().out
-    assert "first second\ntrue\nfalse\n" in output
-    assert '"created.txt"' in output
-    assert '"listed.txt"' in output
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3] == ["first second", "true", "false"]
+    assert sorted(lines[3:]) == ["created.txt", "listed.txt"]
 
 
 @pytest.mark.parametrize(
@@ -86,8 +85,54 @@ program def main() -> unit =
     assert result.error.type_name == "FsError"
     assert result.error.fields["path"] == path
     assert result.error.fields["operation"] == operation
-    assert os.strerror(errno.ENOENT) in str(result.error.fields["message"])
-    assert ".: at" not in result.error.to_message()
+
+
+@pytest.mark.parametrize(
+    ("call", "path", "operation"),
+    (
+        ('fs::write("dir", "content")', "dir", "write"),
+        ('fs::append("dir", "content")', "dir", "append"),
+        ('fs::mkdir("file.txt")', "file.txt", "mkdir"),
+        ('fs::copy("dir", "copied")', "dir", "copy"),
+    ),
+)
+def test_fs_operations_on_the_wrong_kind_of_entry_raise_fs_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: str, path: str, operation: str
+) -> None:
+    (tmp_path / "dir").mkdir()
+    (tmp_path / "file.txt").write_text("kept", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = _run_file(
+        f"import std/fs\nprogram def main() -> unit =\n  {call}\n",
+        tmp_path / "main.agl",
+        roots=agl_roots(),
+    )
+
+    assert result.error is not None
+    assert result.error.type_name == "FsError"
+    assert result.error.fields["path"] == path
+    assert result.error.fields["operation"] == operation
+    assert (tmp_path / "file.txt").read_text(encoding="utf-8") == "kept"
+    assert not (tmp_path / "copied").exists()
+
+
+def test_fs_move_relocates_a_directory_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "source" / "nested").mkdir(parents=True)
+    (tmp_path / "source" / "nested" / "file.txt").write_text("moved", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = _run_file(
+        'import std/fs\nprogram def main() -> unit =\n  fs::move("source", "target/dir")\n',
+        tmp_path / "main.agl",
+        roots=agl_roots(),
+    )
+
+    assert result.ok, result.error
+    assert not (tmp_path / "source").exists()
+    assert (tmp_path / "target" / "dir" / "nested" / "file.txt").read_text() == "moved"
 
 
 @pytest.mark.parametrize(

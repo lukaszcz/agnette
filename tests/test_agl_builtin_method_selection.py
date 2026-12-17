@@ -7,18 +7,6 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.ir.nodes import (
-    CopyKind,
-    IrBind,
-    IrBlock,
-    IrCopyValue,
-    IrDirectCall,
-    IrMakeClosure,
-    IrPrint,
-    IrRenderValue,
-)
-from agnette.agl.ir.program import IrFunctionBody
-from agnette.agl.lower.program import lower_program
 from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID, ModuleId
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.semantics.type_table import MethodDef, TypeTable
@@ -36,6 +24,10 @@ from agnette.agl.semantics.types import (
 )
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._agl_helpers import agl_std_package_roots
+from tests.agl.ir_harness import run_inline_ir
+
+_FIXTURE_STDLIB = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
+_FIXTURE_ROOTS = RootSet(roots=frozenset(), stdlib_roots=frozenset({_FIXTURE_STDLIB}))
 
 
 @pytest.mark.parametrize(
@@ -105,15 +97,15 @@ def test_default_prelude_exposes_receiver_methods() -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "owner_import"),
+    ("source", "owner_import", "column"),
     (
-        ("def get-size() -> int = [1].size()\n", "std/array"),
-        ('def get-trimmed() -> text = " value ".trim()\n', "std/text"),
-        ("def get-absolute() -> int = (-1).abs()\n", "std/math"),
+        ("def get-size() -> int = [1].size()\n", "std/array", 25),
+        ('def get-trimmed() -> text = " value ".trim()\n', "std/text", 29),
+        ("def get-absolute() -> int = (-1).abs()\n", "std/math", 29),
     ),
 )
 def test_receiver_methods_require_an_import_without_the_prelude(
-    source: str, owner_import: str
+    source: str, owner_import: str, column: int
 ) -> None:
     unavailable = PipelineDriver.prepare_program(source, default_stdlib=False)
 
@@ -122,7 +114,7 @@ def test_receiver_methods_require_an_import_without_the_prelude(
     )
 
     assert rejected.checked is None
-    assert rejected.diagnostics
+    assert [(d.line, d.column) for d in rejected.diagnostics] == [(1, column)]
 
     available = PipelineDriver.prepare_program(
         f"import {owner_import}\n{source}", default_stdlib=False
@@ -179,17 +171,16 @@ def test_prelude_hiding_a_method_keeps_other_receiver_methods_visible() -> None:
     )
 
     assert rejected.checked is None
-    assert rejected.diagnostics
+    assert [(d.line, d.column) for d in rejected.diagnostics] == [(2, 23)]
 
 
 def test_fixture_prelude_exposes_array_text_and_scalar_methods() -> None:
-    stdlib_root = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
     prepared = PipelineDriver.prepare_program(
         "program def main() -> unit =\n"
         "  let _: int = [1].size()\n"
         '  let _: text = " value ".trim()\n'
         "  let _: int = (-1).abs()\n",
-        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib_root})),
+        roots=_FIXTURE_ROOTS,
     )
 
     discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
@@ -199,116 +190,67 @@ def test_fixture_prelude_exposes_array_text_and_scalar_methods() -> None:
     assert discovery.checked is not None, discovery.diagnostics
 
 
-def test_builtin_direct_method_calls_lower_as_receiver_first_direct_calls() -> None:
-    stdlib_root = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
-    prepared = PipelineDriver.prepare_program(
-        "program def main() -> unit = print([1].size())\n",
-        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib_root})),
-    )
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.compiled is not None, discovery.diagnostics
-    executable = lower_program(discovery.compiled)
-    ((_, entry_function_id),) = executable.program_functions.items()
-    entry = executable.functions[entry_function_id]
-    assert isinstance(entry.impl, IrFunctionBody)
-    assert isinstance(entry.impl.body, IrPrint)
-    assert isinstance(entry.impl.body.value, IrDirectCall)
-    assert len(entry.impl.body.value.arguments) == 1
+def _run_with_fixture_stdlib(source: str) -> str:
+    result, output = run_inline_ir(source, roots=_FIXTURE_ROOTS)
+    assert result.ok, result.diagnostics
+    return output
 
 
-def test_builtin_receiver_host_method_values_reuse_core_lowering_routes() -> None:
-    stdlib_root = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
-    prepared = PipelineDriver.prepare_program(
+def test_builtin_direct_method_calls_select_the_receiver_scope_method() -> None:
+    # The fixture's ``array::size`` returns 2 for any array.
+    assert _run_with_fixture_stdlib("program def main() -> unit = print([1].size())\n") == "2\n"
+
+
+def test_builtin_receiver_host_methods_behave_as_values() -> None:
+    output = _run_with_fixture_stdlib(
         "program def main() -> unit =\n"
         "  let emit = true.print\n"
         '  let show = "x".render\n'
-        "  let clone = [1].copy\n"
+        "  let clone = [[1]].copy\n"
         "  let shallow = decimal::shallow-copy\n"
-        "  ()\n",
-        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib_root})),
-    )
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
+        "  let copied = clone()\n"
+        "  copied[0][0] := 9\n"
+        "  emit()\n"
+        "  print(show())\n"
+        "  print(copied)\n"
+        "  print(shallow(1.5))\n"
     )
 
-    assert discovery.compiled is not None, discovery.diagnostics
-    executable = lower_program(discovery.compiled)
-    ((_, entry_function_id),) = executable.program_functions.items()
-    entry = executable.functions[entry_function_id]
-    assert isinstance(entry.impl, IrFunctionBody)
-    assert isinstance(entry.impl.body, IrBlock)
-    closures: list[IrMakeClosure] = []
-    for item in entry.impl.body.items[:-1]:
-        assert isinstance(item, IrBind)
-        value = item.value
-        if isinstance(value, IrBlock):
-            value = value.items[-1]
-        assert isinstance(value, IrMakeClosure)
-        closures.append(value)
-    bodies = []
-    for closure in closures:
-        descriptor = executable.functions[closure.function_id]
-        assert isinstance(descriptor.impl, IrFunctionBody)
-        bodies.append(descriptor.impl.body)
+    assert output == 'true\n"x"\n[[9]]\n1.5\n'
 
-    assert isinstance(bodies[0], IrPrint)
-    assert isinstance(bodies[1], IrRenderValue)
-    assert isinstance(bodies[2], IrCopyValue)
-    assert bodies[2].kind is CopyKind.DEEP
-    assert isinstance(bodies[3], IrCopyValue)
-    assert bodies[3].kind is CopyKind.SHALLOW
+
+def test_builtin_receiver_copy_method_copies_deeply() -> None:
+    output = _run_with_fixture_stdlib(
+        "program def main() -> unit =\n"
+        "  let xs = [[1]]\n"
+        "  let ys = xs.copy()\n"
+        "  ys[0][0] := 9\n"
+        "  print(xs)\n"
+        "  print(ys)\n"
+    )
+
+    assert output == "[[1]]\n[[9]]\n"
 
 
 def test_generic_unbound_builtin_method_calls_infer_or_accept_receiver_type_args() -> None:
-    stdlib_root = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
-    prepared = PipelineDriver.prepare_program(
+    output = _run_with_fixture_stdlib(
         "program def main() -> unit =\n"
         "  let inferred: array[int] = array::copy([1])\n"
         "  let explicit = array::copy::[int]([2])\n"
-        "  ()\n",
-        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib_root})),
-    )
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
+        "  print(inferred)\n"
+        "  print(explicit)\n"
     )
 
-    assert discovery.compiled is not None, discovery.diagnostics
-    lower_program(discovery.compiled)
+    assert output == "[1]\n[2]\n"
 
 
 def test_generic_unbound_builtin_method_rejects_too_many_type_args() -> None:
-    stdlib_root = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
-    prepared = PipelineDriver.prepare_program(
-        "program def main() -> unit = array::copy::[int, text]([1])\n",
-        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib_root})),
-    )
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
+    result, _ = run_inline_ir(
+        "program def main() -> unit = array::copy::[int, text]([1])\n", roots=_FIXTURE_ROOTS
     )
 
-    assert discovery.compiled is None
-
-
-def test_builtin_receiver_host_method_reuses_its_core_lowering_route() -> None:
-    stdlib_root = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
-    prepared = PipelineDriver.prepare_program(
-        "program def main() -> unit = print([1].copy())\n",
-        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib_root})),
-    )
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.compiled is not None, discovery.diagnostics
-    executable = lower_program(discovery.compiled)
-    ((_, entry_function_id),) = executable.program_functions.items()
-    entry = executable.functions[entry_function_id]
-    assert isinstance(entry.impl, IrFunctionBody)
-    assert isinstance(entry.impl.body, IrPrint)
-    assert isinstance(entry.impl.body.value, IrCopyValue)
+    assert not result.ok
+    assert [(d.line, d.column) for d in result.diagnostics] == [(1, 30)]
 
 
 @pytest.mark.parametrize(
@@ -321,7 +263,6 @@ def test_builtin_receiver_host_method_reuses_its_core_lowering_route() -> None:
 def test_applied_receiver_scope_is_reexportable_and_selectable_by_route(
     tmp_path: Path, receiver: str, method: str, argument: str, receiver_call: str
 ) -> None:
-    stdlib_root = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
     (tmp_path / "facade.agl").write_text(
         f"export std/{receiver}::{{{receiver}}}\n", encoding="utf-8"
     )
@@ -330,7 +271,7 @@ def test_applied_receiver_scope_is_reexportable_and_selectable_by_route(
         "program def main() -> unit =\n"
         f"  print({receiver}::{method}({argument}))\n"
         f"  print({receiver_call})\n",
-        roots=RootSet(roots=frozenset({tmp_path}), stdlib_roots=frozenset({stdlib_root})),
+        roots=RootSet(roots=frozenset({tmp_path}), stdlib_roots=_FIXTURE_ROOTS.stdlib_roots),
     )
 
     assert prepared.resolved is not None, prepared.diagnostics
@@ -343,11 +284,10 @@ def test_applied_receiver_scope_is_reexportable_and_selectable_by_route(
 
 def test_prelude_method_modules_are_inferred_before_consumers() -> None:
     """Prelude scope exports make method modules ordinary dependencies."""
-    stdlib_root = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
     prepared = PipelineDriver.prepare_program(
         "def generic-first[E](values: array[E]) = values.first()\n"
         "program def main() = print(generic-first([9]))\n",
-        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib_root})),
+        roots=_FIXTURE_ROOTS,
     )
 
     assert prepared.resolved is not None, prepared.diagnostics
@@ -397,10 +337,9 @@ def test_method_modules_reached_through_source_imports_wire_their_externs(
 
 
 def test_receiver_methods_are_available_but_owning_module_free_functions_are_not() -> None:
-    stdlib_root = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
     prepared = PipelineDriver.prepare_program(
         'program def main() -> unit = print("value".surround("[", "]"))\n',
-        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib_root})),
+        roots=_FIXTURE_ROOTS,
     )
 
     selected = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
@@ -411,11 +350,11 @@ def test_receiver_methods_are_available_but_owning_module_free_functions_are_not
 
     unavailable = PipelineDriver.prepare_program(
         "program def main() -> unit = unavailable()\n",
-        roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib_root})),
+        roots=_FIXTURE_ROOTS,
     )
     rejected = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
         unavailable
     )
 
     assert rejected.checked is None
-    assert rejected.diagnostics
+    assert [(d.line, d.column) for d in rejected.diagnostics] == [(1, 30)]

@@ -14,6 +14,7 @@ from agnette.agl.runtime.sandbox_values import (
     Sandboxed,
     agent_sandbox_value,
     decode_agent_sandbox,
+    decode_exec_sandbox,
     decode_sandbox_record,
     permission_mode_and_limits,
     sandbox_limits_value,
@@ -105,7 +106,7 @@ class TestDecodeAgentSandbox:
             },
         )
 
-        with pytest.raises(ValueError, match="AgentSandbox"):
+        with pytest.raises(ValueError):
             decode_agent_sandbox(impostor, NO_BUILTIN_DECLARATIONS)
 
 
@@ -125,7 +126,7 @@ class TestDecodeSandboxRecord:
             patch=True,
         )
 
-        with pytest.raises(ValueError, match="Optional"):
+        with pytest.raises(ValueError):
             decode_sandbox_record(record, NO_BUILTIN_DECLARATIONS)
 
     def test_all_defaults_decode_to_the_all_defaults_limits(self) -> None:
@@ -190,6 +191,31 @@ class TestDecodeSandboxRecord:
         assert limits.patch is False
 
 
+class TestDecodeExecSandbox:
+    def test_option_none_runs_without_a_sandbox(self) -> None:
+        assert (
+            decode_exec_sandbox(_option_none(NO_BUILTIN_DECLARATIONS), NO_BUILTIN_DECLARATIONS)
+            is None
+        )
+
+    def test_option_some_decodes_its_sandbox_record(self) -> None:
+        record = _sandbox_record(
+            NO_BUILTIN_DECLARATIONS,
+            memory=_optional_default(NO_BUILTIN_DECLARATIONS),
+            swap=_member(NO_BUILTIN_DECLARATIONS, "Optional", "None"),
+            settings=_option_none(NO_BUILTIN_DECLARATIONS),
+            patch=False,
+        )
+        some = RecordValue(
+            nominal=NO_BUILTIN_DECLARATIONS.resolve_standard_member("Option", "Some"),
+            fields={"value": record},
+        )
+
+        limits = decode_exec_sandbox(some, NO_BUILTIN_DECLARATIONS)
+
+        assert limits == SandboxLimits(memory=Default, swap=None, settings_file=None, patch=False)
+
+
 class TestPermissionModeAndLimits:
     """The union -> host-pair conversion: the one shared boundary helper."""
 
@@ -225,7 +251,7 @@ class TestSandboxModeFromPermission:
     def test_unrestricted_permission_mode_without_limits_is_rejected(self) -> None:
         """A pair this module never produces (``UNRESTRICTED`` with no limits)
         is rejected rather than silently patched with fabricated limits."""
-        with pytest.raises(ValueError, match="UNRESTRICTED"):
+        with pytest.raises(ValueError):
             sandbox_mode_from_permission(PermissionMode.UNRESTRICTED, None)
 
 

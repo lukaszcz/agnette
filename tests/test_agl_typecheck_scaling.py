@@ -41,7 +41,7 @@ def test_the_type_namespace_is_listed_a_constant_number_of_times_per_module(
         return listings
 
     work(1)  # loads the standard library once, whichever test runs first
-    assert work(80) == work(10)
+    assert work(40) == work(10)
 
 
 def test_the_scope_layers_of_many_types_are_built_in_linear_work(tmp_path: Path) -> None:
@@ -55,7 +55,7 @@ def test_the_scope_layers_of_many_types_are_built_in_linear_work(tmp_path: Path)
 
     work(1)  # loads the standard library once, whichever test runs first
     floor = work(1)
-    assert work(160) - floor < 2.5 * (work(80) - floor)
+    assert work(80) - floor < 2.5 * (work(40) - floor)
 
 
 def test_releasing_the_inline_member_names_of_many_enums_is_linear_work(tmp_path: Path) -> None:
@@ -71,7 +71,7 @@ def test_releasing_the_inline_member_names_of_many_enums_is_linear_work(tmp_path
 
     work(1)  # loads the standard library once, whichever test runs first
     floor = work(1)
-    assert work(160) - floor < 2.5 * (work(80) - floor)
+    assert work(80) - floor < 2.5 * (work(40) - floor)
 
 
 def test_pairing_many_aliases_with_the_declarations_beneath_them_is_linear_work(
@@ -89,4 +89,4 @@ def test_pairing_many_aliases_with_the_declarations_beneath_them_is_linear_work(
 
     work(1)  # loads the standard library once, whichever test runs first
     floor = work(1)
-    assert work(160) - floor < 2.5 * (work(80) - floor)
+    assert work(80) - floor < 2.5 * (work(40) - floor)

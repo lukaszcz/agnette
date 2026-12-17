@@ -7,13 +7,7 @@ from typing import Literal
 
 import pytest
 
-from agnette.agl.modules.ids import ModuleId
-from agnette.agl.scope.imports import (
-    ImportEnv,
-    SingleTarget,
-    build_import_env,
-    qualifier_member_ways,
-)
+from agnette.agl.diagnostics import AglError, HiddenMemberError
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import (
     AglScopeError,
@@ -21,99 +15,60 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
     UnknownQualifierError,
 )
-from agnette.agl.syntax.nodes import ImportDecl, ImportItem, QualifierChain, QualifierSegment
-from agnette.agl.syntax.spans import UNKNOWN_SOURCE, SourceSpan
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.typecheck.program import check_program
 from tests.agl.ir_harness import make_graph_from_files
 from tests.agl.module_graph import build_inline_entry_graph, resolve_inline_entry
-from tests.agl.qualifier_support import graph_verdict, inline_verdict
+from tests.agl.qualifier_support import (
+    Phase,
+    ProgramVerdict,
+    graph_verdict,
+    inline_verdict,
+    span_text,
+)
 
 Outcome = Literal["accepted", "scope", "typecheck"]
+Summary = tuple[Phase, type[BaseException] | type[None], str | None]
+"""A verdict's phase and class, with its identity when accepted, else the text its span covers."""
+
+_NONE = type(None)
 
 
-def _import_env(
-    module_path: str,
-    public_atoms: tuple[str | tuple[str, ...], ...],
-    *,
-    tail: tuple[ImportItem, ...] | None = None,
-    hidden: tuple[ImportItem, ...] = (),
-) -> ImportEnv:
-    span = SourceSpan(1, 1, 1, 1, 0, 0, UNKNOWN_SOURCE)
-    module = ModuleId.from_path(module_path)
-    decl = ImportDecl(
-        module_path=module.segments,
-        wildcard=False,
-        alias=None,
-        tail=tail,
-        hidden=hidden,
-        span=span,
-        node_id=1,
-    )
-    return build_import_env(
-        (decl,),
-        {decl.node_id: SingleTarget(module)},
-        {module: {atom: (module, atom) for atom in public_atoms}},
-        {module: {}},
-    )
+def _summary(entry: str, verdict: ProgramVerdict) -> Summary:
+    phase, cls, span, identity = verdict
+    return phase, cls, identity if phase == "accepted" else span_text(entry, span)
 
 
-def _item(name: str) -> ImportItem:
-    span = SourceSpan(1, 1, 1, 1, 0, 0, UNKNOWN_SOURCE)
-    return ImportItem(name, None, span, 2)
-
-
-def _qualifier(*segments: str, member: str = "") -> QualifierChain:
-    span = SourceSpan(1, 1, 1, 1, 0, 0, UNKNOWN_SOURCE)
-    return QualifierChain(
-        anchor=None,
-        segments=tuple(
-            QualifierSegment(name=name, type_args=None, span=span, node_id=index)
-            for index, name in enumerate(segments)
-        ),
-        member=member,
-        span=span,
-        node_id=1,
-    )
-
-
-def _module_outcome(source: str) -> Outcome:
-    """A phase-accurate verdict: which phase, if any, first rejects *source*.
-
-    *source* is a tiny inline snippet; its graph is built through
-    :func:`~tests.agl.module_graph.build_inline_entry_graph` and classified
-    by :func:`~tests.agl.qualifier_support.graph_verdict`.
-    """
+def _module_verdict(source: str) -> Summary:
+    """*source*'s verdict as one tiny inline snippet with no library module."""
     graph, _import_node_id = build_inline_entry_graph(source)
-    phase, _cls, _span, _identity = graph_verdict(graph)
-    if phase == "matchcompile":
-        raise AssertionError(f"unexpected matchcompile phase for {source!r}")
-    return phase
+    return _summary(source, graph_verdict(graph))
 
 
-def _program_outcome(tmp_path: Path, modules: dict[str, str]) -> Outcome:
-    """A phase-accurate verdict: which call raised, not which class."""
-    phase, _cls, _span, _identity = inline_verdict(tmp_path, modules)
-    if phase == "matchcompile":
-        raise AssertionError(f"unexpected matchcompile phase for {modules!r}")
-    return phase
+def _program_verdict(tmp_path: Path, modules: dict[str, str]) -> Summary:
+    """The inline ``entry`` of *modules*' verdict beside its file-backed libraries."""
+    return _summary(modules["entry"], inline_verdict(tmp_path, modules))
+
+
+def _rejected(cls: type[AglError], span: str) -> Summary:
+    return "scope", cls, span
 
 
 @pytest.mark.parametrize(
-    ("expression", "pattern", "expression_outcome", "pattern_outcome"),
+    ("expression", "pattern", "expression_verdict", "pattern_verdict"),
     [
         (
             "enum Color\n  | Red\n::Color::Red",
             "enum Color\n  | Red\nlet value: Color = Color::Red\ncase value of | ::Color::Red => 1",
-            "accepted",
-            "accepted",
+            ("accepted", _NONE, "record Color::Red"),
+            ("accepted", _NONE, "int"),
         ),
         (
             "enum Color\n  | Red\nNope::Red",
             "enum Color\n  | Red\nlet value: Color = Color::Red\n"
             "case value of | Nope::Red => 1 | _ => 2",
-            "scope",
-            "scope",
+            _rejected(UnknownQualifierError, "Nope::Red"),
+            _rejected(UnknownQualifierError, "Nope::Red"),
         ),
         (
             "enum Color\n  | Red\n::Missing::Red",
@@ -121,8 +76,8 @@ def _program_outcome(tmp_path: Path, modules: dict[str, str]) -> Outcome:
                 "enum Color\n  | Red\nlet value: Color = Color::Red\n"
                 "case value of | ::Missing::Red => 1 | _ => 2"
             ),
-            "scope",
-            "scope",
+            _rejected(UnknownQualifierError, "::Missing::Red"),
+            _rejected(UnknownQualifierError, "::Missing::Red"),
         ),
         (
             "enum Color\n  | Red\nColor::Gone",
@@ -130,51 +85,58 @@ def _program_outcome(tmp_path: Path, modules: dict[str, str]) -> Outcome:
                 "enum Color\n  | Red\nlet value: Color = Color::Red\n"
                 "case value of | Color::Gone => 1 | _ => 2"
             ),
-            "scope",
-            "scope",
+            _rejected(UnknownMemberError, "Color::Gone"),
+            _rejected(UnknownMemberError, "Color::Gone"),
         ),
     ],
 )
 def test_expression_and_pattern_qualifier_verdicts_remain_in_parity(
     expression: str,
     pattern: str,
-    expression_outcome: Outcome,
-    pattern_outcome: Outcome,
+    expression_verdict: Summary,
+    pattern_verdict: Summary,
 ) -> None:
-    assert _module_outcome(expression) == expression_outcome
-    assert _module_outcome(pattern) == pattern_outcome
+    assert _module_verdict(expression) == expression_verdict
+    assert _module_verdict(pattern) == pattern_verdict
 
 
-def test_own_type_beats_module_route_in_both_positions(tmp_path: Path) -> None:
-    expression = {
-        "entry": "import pkg/Foo\nenum Foo\n  | local\nFoo::local",
-        "pkg/Foo": "def local() -> int = 1",
-    }
-    pattern = {
-        "entry": (
+@pytest.mark.parametrize(
+    ("entry", "verdict"),
+    (
+        ("import pkg/Foo\nFoo::local", ("accepted", _NONE, "() -> int")),
+        (
+            "import pkg/Foo\nenum Foo\n  | local\nFoo::local",
+            ("accepted", _NONE, "record Foo::local"),
+        ),
+        (
             "import pkg/Foo\n"
             "enum Foo\n"
             "  | local\n"
             "let value: Foo = local\n"
-            "case value of | Foo::local => 1"
+            "case value of | Foo::local => 1",
+            ("accepted", _NONE, "int"),
         ),
-        "pkg/Foo": "def local() -> int = 1",
-    }
+    ),
+    ids=("route-alone", "expression", "pattern"),
+)
+def test_own_type_beats_module_route_in_both_positions(
+    tmp_path: Path, entry: str, verdict: Summary
+) -> None:
+    modules = {"entry": entry, "pkg/Foo": "def local() -> int = 1"}
 
-    assert _program_outcome(tmp_path / "expression", expression) == "accepted"
-    assert _program_outcome(tmp_path / "pattern", pattern) == "accepted"
+    assert _program_verdict(tmp_path, modules) == verdict
 
 
 @pytest.mark.parametrize(
-    ("annotation", "member"),
+    ("annotation", "member", "span"),
     (
-        ("types::Color", "enum Color = Red | Green"),
-        ("types::Box[int]", "enum Box[T] = Box(value: T)"),
+        ("types::Color", "enum Color = Red | Green", "types::Color"),
+        ("types::Box[int]", "enum Box[T] = Box(value: T)", "types::Box"),
     ),
     ids=("bare-owner", "applied-owner"),
 )
 def test_type_parameter_shadowing_a_real_module_route_is_rejected(
-    tmp_path: Path, annotation: str, member: str
+    tmp_path: Path, annotation: str, member: str, span: str
 ) -> None:
     """A type parameter's name can coincide with an actually-imported module's.
 
@@ -187,7 +149,7 @@ def test_type_parameter_shadowing_a_real_module_route_is_rejected(
         "types": member,
     }
 
-    assert _program_outcome(tmp_path, modules) == "scope"
+    assert _program_verdict(tmp_path, modules) == _rejected(UnknownQualifierError, span)
 
 
 @pytest.mark.parametrize(
@@ -212,7 +174,7 @@ def test_type_parameter_never_shadows_a_slash_module_route(tmp_path: Path, entry
         "one/types": "enum Color\n  | Red",
     }
 
-    assert _program_outcome(tmp_path, modules) == "accepted"
+    assert _program_verdict(tmp_path, modules) == ("accepted", _NONE, None)
 
 
 def _needle_span(entry: str, locate: str, span_len: int) -> tuple[int, int, int]:
@@ -356,15 +318,6 @@ def test_scoped_binder_shorthand_matches_its_region_form(
         )
 
 
-def test_import_tail_keeps_an_unselected_qualified_owner_reachable() -> None:
-    module = ModuleId.from_path("Pal")
-    env = _import_env("Pal", ("public", ("Secret", "hidden")), tail=(_item("public"),))
-
-    assert set(qualifier_member_ways(env, ("Pal",), ("Secret", "hidden"))) == {
-        (module, ("Secret", "hidden"))
-    }
-
-
 def test_explicit_owner_matching_the_route_segment_is_rejected(tmp_path: Path) -> None:
     """A route segment sharing its spelling with a bogus explicit owner is rejected.
 
@@ -382,7 +335,7 @@ def test_explicit_owner_matching_the_route_segment_is_rejected(tmp_path: Path) -
         "pal": "enum Color\n  | Red",
     }
 
-    assert _program_outcome(tmp_path, modules) == "scope"
+    assert _program_verdict(tmp_path, modules) == _rejected(UnknownMemberError, "pal::pal::Red")
 
 
 def test_correctly_spelled_module_and_owner_route_still_resolves(tmp_path: Path) -> None:
@@ -395,13 +348,25 @@ def test_correctly_spelled_module_and_owner_route_still_resolves(tmp_path: Path)
         "pal": "enum Color\n  | Red\n  | Green",
     }
 
-    assert _program_outcome(tmp_path, modules) == "accepted"
+    assert _program_verdict(tmp_path, modules) == ("accepted", _NONE, "int")
 
 
-def test_import_hiding_keeps_a_qualified_owner_in_the_route_surface() -> None:
-    module = ModuleId.from_path("Pal")
-    env = _import_env("Pal", ("public", ("Secret", "hidden")), hidden=(_item("Secret"),))
+_PAL = "def public() -> int = 1\n\nscope Secret\n  def hidden() -> int = 2\nend Secret"
 
-    assert set(qualifier_member_ways(env, ("Pal",), ("Secret", "hidden"))) == {
-        (module, ("Secret", "hidden"))
-    }
+
+@pytest.mark.parametrize(
+    ("entry", "verdict"),
+    (
+        ("import Pal::{public}\nPal::Secret::hidden()", ("accepted", _NONE, "int")),
+        (
+            "import Pal hiding Secret\nPal::Secret::hidden()",
+            _rejected(HiddenMemberError, "Pal::Secret::hidden"),
+        ),
+    ),
+    ids=("tail", "hiding"),
+)
+def test_an_import_item_list_governs_a_qualified_owner_through_its_route(
+    tmp_path: Path, entry: str, verdict: Summary
+) -> None:
+    """An import tail leaves an unselected owner reachable by route; hiding withholds it."""
+    assert _program_verdict(tmp_path, {"entry": entry, "Pal": _PAL}) == verdict

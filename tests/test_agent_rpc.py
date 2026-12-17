@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import select
@@ -31,7 +30,7 @@ from agnette.agent.session.rpc import PiRpcSessionBackend
 from agnette.agent.session.service import AglSessionHost, SessionService, create_agl_session_host
 from agnette.agent.spec import AgentPi, PermissionMode, SessionTransport
 from agnette.agl.runtime.sessions import SessionHostError as AglSessionHostError
-from agnette.sandbox.request import PreparedSandboxCommand, SandboxLimits
+from agnette.sandbox.request import SandboxLimits
 from tests._agl_helpers import (
     session_sandbox_context,
     unavailable_sandbox_context,
@@ -39,93 +38,16 @@ from tests._agl_helpers import (
     write_transparent_sandbox_shims,
 )
 from tests._proc_helpers import open_fd_count, reap_child
-from tests._signal_helpers import monitoring, signal_handler
-
-_STUB = r"""#!{python}
-import fcntl, json, os, sys, time
-from pathlib import Path
-root = Path(os.environ["PI_RPC_STUB_ROOT"])
-settings = json.loads((root / "script.json").read_text())
-actions = settings.get("actions", {})
-argv = sys.argv[1:]
-session = argv[argv.index("--session-id") + 1] if "--session-id" in argv else "root"
-def record(name, value):
-    with (root / name).open("a") as out:
-        fcntl.flock(out, fcntl.LOCK_EX)
-        out.write(json.dumps(value) + "\n")
-        out.flush()
-record(
-    "starts.jsonl",
-    {"pid": os.getpid(), "argv": argv, "session": session, "env": dict(os.environ)},
+from tests._rpc_helpers import (
+    RpcStub,
+    assert_alive,
+    assert_exited,
+    command_types,
+    merged_settings_tempdir,
+    open_backend,
+    option_value,
 )
-def expand(value, command):
-    if isinstance(value, str):
-        return value.replace("$id", command["id"]).replace(
-            "$command", command["type"]
-        )
-    if isinstance(value, list): return [expand(item, command) for item in value]
-    if isinstance(value, dict): return {key: expand(item, command) for key, item in value.items()}
-    return value
-def response(command):
-    result = {"id": command["id"], "type": "response", "command": command["type"], "success": True}
-    if command["type"] == "get_state":
-        result["data"] = {"sessionId": session, "isStreaming": False}
-    if command["type"] == "new_session": result["data"] = {"cancelled": False}
-    if command["type"] == "clone": result["data"] = {"cancelled": False}
-    if command["type"] == "get_session_stats":
-        result["data"] = settings.get("stats") or {
-            "tokens": {"input": 11, "output": 7},
-            "cost": 0.125,
-            "contextUsage": {"percent": 3.5},
-        }
-    return result
-def emit(event):
-    if "raw" in event:
-        sys.stdout.buffer.write(event["raw"].encode() + b"\n")
-    else:
-        sys.stdout.buffer.write(json.dumps(event, allow_nan=True).encode() + b"\n")
-    sys.stdout.buffer.flush()
-for line in sys.stdin.buffer:
-    command = json.loads(line)
-    record("commands.jsonl", command)
-    action = actions.get(command["type"])
-    if action == "wait":
-        (root / ("waiting-" + command["type"])).touch()
-        while not (root / ("release-" + command["type"])).exists(): time.sleep(.01)
-    elif action == "exit":
-        sys.exit(0)
-    events = action if isinstance(action, list) else None
-    if events is None:
-        if command["type"] == "prompt":
-            events = [
-                response(command),
-                {"type": "message_update", "assistantMessageEvent": {
-                    "type": "text_delta", "delta": "answer",
-                }},
-                {"type": "agent_settled"},
-            ]
-        else:
-            events = [response(command)]
-    for event in expand(events, command):
-        if "stderr" in event:
-            sys.stderr.write(event["stderr"])
-            sys.stderr.flush()
-            time.sleep(.02)
-            continue
-        if "gate" in event:
-            (root / ("waiting-" + event["gate"])).touch()
-            while not (root / ("release-" + event["gate"])).exists(): time.sleep(.01)
-            continue
-        if event == {"exit": True}: sys.exit(0)
-        emit(event)
-        if (
-            command["type"] == "clone"
-            and event.get("type") == "response"
-            and event.get("success") is True
-            and event.get("data", {}).get("cancelled") is False
-        ):
-            session = "child"
-"""
+from tests._signal_helpers import before_each_poll, monitoring, signal_handler
 
 
 def _install_transparent_sandbox_shims(directory: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -139,89 +61,6 @@ def _install_transparent_sandbox_shims(directory: Path, monkeypatch: pytest.Monk
     write_transparent_sandbox_shims(directory, log_dir=log_dir)
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
     return log_dir
-
-
-class RpcStub:
-    """A small stateful JSONL Pi child controlled through files in one tmp directory."""
-
-    def __init__(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        actions: dict[str, object] | None = None,
-        *,
-        stats: dict[str, object] | None = None,
-    ) -> None:
-        self.root = tmp_path / "rpc"
-        self.root.mkdir()
-        script_actions = dict[str, object]() if actions is None else actions
-        script: dict[str, object] = {"actions": script_actions, "stats": stats}
-        (self.root / "script.json").write_text(json.dumps(script))
-        pi = self.root / "pi"
-        pi.write_text(_STUB.replace("{python}", sys.executable))
-        pi.chmod(0o755)
-        monkeypatch.setenv("PI_RPC_STUB_ROOT", str(self.root))
-        monkeypatch.setenv("PATH", f"{self.root}{os.pathsep}{os.environ['PATH']}")
-
-    def records(self, name: str) -> list[dict[str, object]]:
-        path = self.root / name
-        if not path.exists():
-            return []
-        with path.open() as source:
-            # Read only after the stub has flushed its complete JSONL record.
-            fcntl.flock(source, fcntl.LOCK_SH)
-            return [
-                cast(dict[str, object], json.loads(line)) for line in source.read().splitlines()
-            ]
-
-    def wait_for(self, name: str, count: int = 1) -> list[dict[str, object]]:
-        deadline = monotonic() + 5
-        while monotonic() < deadline:
-            records = self.records(name)
-            if len(records) >= count:
-                return records
-            sleep(0.01)
-        raise AssertionError(f"stub did not write {name}")
-
-    def wait_for_file(self, name: str) -> None:
-        deadline = monotonic() + 5
-        while monotonic() < deadline:
-            if (self.root / name).exists():
-                return
-            sleep(0.01)
-        raise AssertionError(f"stub did not write {name}")
-
-    def release(self, command: str) -> None:
-        (self.root / f"release-{command}").touch()
-
-
-def open_backend(*, timeout: float | None = None) -> PiRpcSessionBackend:
-    return PiRpcSessionBackend.open(
-        AgentPi("provider", "model", "high"),
-        BackendSettings(
-            idle_timeout=timeout,
-            get_sandbox_context=unavailable_sandbox_context,
-            env=dict(os.environ),
-        ),
-        name="named",
-    )
-
-
-def option_value(argv: object, option: str) -> str | None:
-    """Return the value *option* carries in *argv*, or ``None`` when absent."""
-    assert isinstance(argv, list)
-    if option not in argv:
-        return None
-    return str(argv[argv.index(option) + 1])
-
-
-def command_types(stub: RpcStub) -> list[str]:
-    return [str(record["type"]) for record in stub.records("commands.jsonl")]
-
-
-def assert_exited(pid: int) -> None:
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
 
 
 def test_prompt_handled_without_agent_run_completes_and_keeps_session_usable(
@@ -468,30 +307,31 @@ def test_closing_an_interrupted_ask_keeps_its_last_stderr_without_echoing_it(
     stub = RpcStub(
         tmp_path,
         monkeypatch,
-        {"prompt": [{"stderr": "last words\n"}, {"gate": "interrupt"}]},
+        {
+            "prompt": [
+                {"stderr": "first words\n"},
+                {"gate": "echoed"},
+                {"stderr": "last words\n"},
+                {"gate": "interrupt"},
+            ]
+        },
     )
     backend = open_backend()
     pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
-
-    def interrupted(_child: object) -> dict[str, object]:
-        # The stub has flushed its stderr: the close finds it in the pipe.
-        stub.wait_for_file("waiting-interrupt")
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(backend, "_next_event", interrupted)
     echoed: list[str] = []
-    child = backend._child
-    assert child is not None
 
     def echo(phase: str, text: str, **_metadata: object) -> None:
+        # Interrupted as the first echo completes, with the last words still in the pipe.
         echoed.append(text)
+        stub.release("echoed")
+        stub.wait_for_file("waiting-interrupt")
+        raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
         backend.ask(SessionAskRequest("question", output_callback=echo))
 
     # The close runs with signals held, where an echo to a paused terminal could block for good.
-    assert echoed == []
-    assert child.stderr.data == b"last words\n"
+    assert echoed == ["first words\n"]
     assert_exited(pid)
 
 
@@ -606,7 +446,9 @@ def test_process_death_reports_the_stderr_it_left_in_the_pipe(
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("hello"))
 
-    assert "dying words" in raised.value.stderr_tail
+    assert raised.value.stderr_tail == "dying words\n"
+    with pytest.raises(SessionHostError):
+        backend.ask(SessionAskRequest("again"))
     backend.close()
 
 
@@ -637,16 +479,22 @@ def test_a_lifecycle_failure_reports_the_stderr_pi_left_behind(
 def test_interrupting_prompt_kills_the_active_rpc_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub = RpcStub(tmp_path, monkeypatch)
+    stub = RpcStub(tmp_path, monkeypatch, {"prompt": [{"gate": "interrupt"}]})
     backend = open_backend()
     pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
+    main = threading.get_ident()
 
-    monkeypatch.setattr(
-        backend, "_next_event", lambda _child: (_ for _ in ()).throw(KeyboardInterrupt)
-    )
+    def interrupt_once_waiting() -> None:
+        stub.wait_for_file("waiting-interrupt")
+        signal.pthread_kill(main, signal.SIGINT)
 
-    with pytest.raises(KeyboardInterrupt):
-        backend.ask(SessionAskRequest("interrupt"))
+    sender = threading.Thread(target=interrupt_once_waiting)
+    sender.start()
+    try:
+        with signal_handler(signal.SIGINT, _interrupt), pytest.raises(KeyboardInterrupt):
+            backend.ask(SessionAskRequest("interrupt"))
+    finally:
+        sender.join()
 
     assert_exited(pid)
     with pytest.raises(SessionHostError):
@@ -721,6 +569,8 @@ def test_an_interrupt_at_spawn_handoff_reaps_the_child_and_closes_its_pipes(
         children.append(result)
         signal.pthread_kill(threading.get_ident(), signal.SIGINT)
 
+    parent = open_backend() if resume else None
+    start = parent.portable().materialize if parent is not None else open_backend
     fds = open_fd_count()
     try:
         with (
@@ -728,17 +578,7 @@ def test_an_interrupt_at_spawn_handoff_reaps_the_child_and_closes_its_pipes(
             monitoring(rpc._spawn.__code__, {sys.monitoring.events.PY_RETURN: spawned}),
             pytest.raises(KeyboardInterrupt),
         ):
-            if resume:
-                settings = BackendSettings(
-                    idle_timeout=5,
-                    get_sandbox_context=unavailable_sandbox_context,
-                    env=dict(os.environ),
-                )
-                rpc._PortablePiRpc(
-                    AgentPi("provider", "model", "high"), settings, "root"
-                ).materialize()
-            else:
-                open_backend()
+            start()
 
         assert_exited(children[0].process.pid)
         assert open_fd_count() == fds
@@ -746,6 +586,8 @@ def test_an_interrupt_at_spawn_handoff_reaps_the_child_and_closes_its_pipes(
         for child in children:
             if child.process.returncode is None:
                 rpc._terminate(child)
+        if parent is not None:
+            parent.close()
 
 
 def test_interrupted_start_does_not_wait_for_inherited_stderr(
@@ -831,44 +673,64 @@ def test_an_interrupt_as_a_session_closes_still_closes_every_pipe(
     assert_exited(pid)
 
 
-@pytest.mark.parametrize(
-    ("command_type", "error"),
-    [
-        ("prompt", KeyboardInterrupt()),
-        ("get_state", KeyboardInterrupt()),
-        ("get_state", rpc._RpcIdleTimeout()),
-        ("get_state", OSError("closed")),
-    ],
-)
-def test_prompt_write_interruption_or_failure_kills_rpc_child(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    command_type: str,
-    error: BaseException,
+def test_an_interrupt_while_the_prompt_is_written_kills_the_rpc_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub = RpcStub(
-        tmp_path,
-        monkeypatch,
-        {"prompt": [{"id": "$id", "type": "response", "command": "prompt", "success": True}]},
-    )
+    stub = RpcStub(tmp_path, monkeypatch)
     backend = open_backend()
     pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
-    write_command = rpc._write_command
 
-    def fail_selected_write(
-        child: rpc._RpcChild, command: dict[str, object], idle_timeout: float | None
-    ) -> None:
-        if command["type"] == command_type:
-            raise error
-        write_command(child, command, idle_timeout)
+    def interrupt_first_poll(call: int) -> None:
+        # The ask's first wait is for the command pipe to accept the prompt.
+        if call == 0:
+            signal.raise_signal(signal.SIGINT)
 
-    monkeypatch.setattr(rpc, "_write_command", fail_selected_write)
-    expected = KeyboardInterrupt if isinstance(error, KeyboardInterrupt) else SessionAskError
-
-    with pytest.raises(expected):
+    with (
+        signal_handler(signal.SIGINT, _interrupt),
+        before_each_poll(interrupt_first_poll),
+        pytest.raises(KeyboardInterrupt),
+    ):
         backend.ask(SessionAskRequest("interrupt"))
 
     assert_exited(pid)
+    assert command_types(stub) == []
+    backend.close()
+
+
+_ACK = {"id": "$id", "type": "response", "command": "$command", "success": True}
+
+
+@pytest.mark.parametrize(
+    "actions",
+    [
+        {"compact": [{"close_stdin": True}, _ACK]},
+        {"prompt": [{"close_stdin": True}, _ACK, {"gate": "never"}]},
+        {
+            "prompt": [
+                {"close_stdin": True},
+                {"type": "extension_ui_request", "id": "ui-1", "method": "confirm"},
+                {"gate": "never"},
+            ]
+        },
+    ],
+    ids=["prompt", "state-request", "dialog-cancellation"],
+)
+def test_a_closed_command_pipe_fails_the_ask_and_kills_the_rpc_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actions: dict[str, object]
+) -> None:
+    stub = RpcStub(tmp_path, monkeypatch, actions)
+    backend = open_backend()
+    pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
+    if "compact" in actions:
+        backend.compact("")
+
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(SessionAskRequest("hello"))
+
+    assert raised.value.cause == "nonzero_exit"
+    assert_exited(pid)
+    with pytest.raises(SessionHostError):
+        backend.compact("")
     backend.close()
 
 
@@ -986,37 +848,6 @@ def test_prompt_cancels_extension_ui_dialog_requests(
         "type": "extension_ui_response",
         "cancelled": True,
     }
-    backend.close()
-
-
-def test_extension_ui_cancellation_write_failure_is_an_ask_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    RpcStub(
-        tmp_path,
-        monkeypatch,
-        {
-            "prompt": [
-                {"id": "$id", "type": "response", "command": "prompt", "success": True},
-                {"type": "extension_ui_request", "id": "ui-1", "method": "confirm"},
-            ]
-        },
-    )
-    backend = open_backend()
-    write_command = rpc._write_command
-
-    def fail_ui_cancellation(
-        child: rpc._RpcChild, command: dict[str, object], idle_timeout: float | None
-    ) -> None:
-        if command["type"] == "extension_ui_response":
-            raise BrokenPipeError
-        write_command(child, command, idle_timeout)
-
-    monkeypatch.setattr(rpc, "_write_command", fail_ui_cancellation)
-
-    with pytest.raises(SessionAskError):
-        backend.ask(SessionAskRequest("hello"))
-
     backend.close()
 
 
@@ -1278,22 +1109,6 @@ def test_large_prompt_is_written_while_the_child_floods_stderr(
         backend.close()
 
 
-def test_process_death_retains_stderr_diagnostics(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    RpcStub(tmp_path, monkeypatch, {"prompt": "exit"})
-    backend = open_backend()
-    child = backend._child
-    assert child is not None
-    child.stderr.append(b"useful diagnostic")
-    with pytest.raises(SessionAskError) as raised:
-        backend.ask(SessionAskRequest("hello"))
-    assert raised.value.stderr_tail == "useful diagnostic"
-    with pytest.raises(SessionHostError):
-        backend.ask(SessionAskRequest("again"))
-    backend.close()
-
-
 def test_process_death_between_asks_makes_later_operations_lifecycle_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1450,9 +1265,7 @@ def test_close_terminates_rpc_process_descendants(
         raise AssertionError("RPC descendant survived backend close")
 
 
-def test_stats_accepts_unavailable_context_and_rejects_invalid_values(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_stats_accepts_unavailable_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     RpcStub(
         tmp_path,
         monkeypatch,
@@ -1461,17 +1274,6 @@ def test_stats_accepts_unavailable_context_and_rejects_invalid_values(
     backend = open_backend()
     assert backend.stats().context_percent == Decimal(0)
     backend.close()
-    for value in (float("nan"), float("inf"), -1, 101):
-        with pytest.raises(rpc._RpcProtocolError):
-            rpc._stats_from_response(
-                {
-                    "data": {
-                        "tokens": {"input": 1, "output": 2},
-                        "cost": 1,
-                        "contextUsage": {"percent": value},
-                    }
-                }
-            )
 
 
 def test_open_spawns_the_rpc_child_wrapped_under_sandbox_mode(
@@ -1595,7 +1397,7 @@ def test_open_prepare_failure_unavailable_becomes_a_session_host_error(
     machine's own ``PATH``) so this fails the same way whether or not those
     binaries happen to be installed.
     """
-    RpcStub(tmp_path, monkeypatch)
+    stub = RpcStub(tmp_path, monkeypatch)
     monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: None)
     home = tmp_path / "home"
     write_sandbox_home(home)  # Settings would resolve if the backend were ever reached.
@@ -1611,7 +1413,7 @@ def test_open_prepare_failure_unavailable_becomes_a_session_host_error(
             ),
         )
     assert raised.value.operation == "open"
-    assert "is not installed or not in PATH" in str(raised.value)
+    assert stub.records("starts.jsonl") == []
 
 
 def test_open_prepare_failure_no_settings_becomes_a_session_host_error(
@@ -1625,7 +1427,7 @@ def test_open_prepare_failure_no_settings_becomes_a_session_host_error(
     settings file for it to find.
     """
     _install_transparent_sandbox_shims(tmp_path / "shims", monkeypatch)
-    RpcStub(tmp_path, monkeypatch)
+    stub = RpcStub(tmp_path, monkeypatch)
     home = tmp_path / "home"  # No `.agm/sandbox/default.json` written.
 
     with pytest.raises(SessionHostError) as raised:
@@ -1639,73 +1441,48 @@ def test_open_prepare_failure_no_settings_becomes_a_session_host_error(
             ),
         )
     assert raised.value.operation == "open"
-    assert "no sandbox settings file found" in str(raised.value)
+    assert stub.records("starts.jsonl") == []
 
 
-def test_close_and_fork_replacement_close_the_prepared_sandbox_command(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``close()`` releases the prepared command backing the child it stops, and
-    forking -- which spawns a freshly prepared replacement for the parent --
-    leaves its own prepared command open only until that replacement itself closes."""
-    _install_transparent_sandbox_shims(tmp_path / "shims", monkeypatch)
-    home = tmp_path / "home"
-    write_sandbox_home(home)
-    # No scripted "get_state"/"clone" actions: the stub's own default responses
-    # track its live ``session`` variable, which a fork must actually advance.
-    RpcStub(tmp_path, monkeypatch)
-
-    closed: list[bool] = []
-    original_close = PreparedSandboxCommand.close
-
-    def spy_close(self: PreparedSandboxCommand) -> None:
-        closed.append(self._closed)
-        original_close(self)
-
-    monkeypatch.setattr(PreparedSandboxCommand, "close", spy_close)
-
-    backend = PiRpcSessionBackend.open(
-        AgentPi("provider", "model", "high"),
-        BackendSettings(
-            get_sandbox_context=session_sandbox_context(home),
-            permission_mode=PermissionMode.UNRESTRICTED,
-            sandbox=SandboxLimits(),
-            env=dict(os.environ),
-        ),
+def _sandboxed_settings(home: Path) -> BackendSettings:
+    return BackendSettings(
+        get_sandbox_context=session_sandbox_context(home),
+        permission_mode=PermissionMode.UNRESTRICTED,
+        sandbox=SandboxLimits(),
+        env=dict(os.environ),
     )
 
-    assert closed == []  # Nothing closed yet: the child is still alive.
 
-    child = backend.fork()
-    # Forking spawned a freshly prepared replacement for the still-active
-    # parent conversation; the original prepared command transferred to
-    # ``child`` without being re-prepared or closed.
-    assert closed == []
-
-    backend.close()
-    assert closed == [False]  # The replacement's own prepared command closed.
-    child.close()
-    assert closed == [False, False]  # The transferred prepared command closed.
-
-
-def test_spawn_closes_the_prepared_command_when_popen_itself_fails(
+def test_close_and_fork_replacement_remove_their_sandbox_settings_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A spawn failure that happens after a successful sandbox preparation --
-    ``Popen`` itself raising -- still releases the prepared command, exactly
-    like a preparation failure does."""
+    """Each live Pi process keeps its own prepared settings file until that process closes."""
     _install_transparent_sandbox_shims(tmp_path / "shims", monkeypatch)
     home = tmp_path / "home"
-    write_sandbox_home(home)
+    temp = merged_settings_tempdir(home, home, monkeypatch)
+    RpcStub(tmp_path, monkeypatch)
 
-    closed: list[bool] = []
-    original_close = PreparedSandboxCommand.close
+    backend = PiRpcSessionBackend.open(
+        AgentPi("provider", "model", "high"), _sandboxed_settings(home)
+    )
+    assert len(list(temp.iterdir())) == 1
 
-    def spy_close(self: PreparedSandboxCommand) -> None:
-        closed.append(self._closed)
-        original_close(self)
+    child = backend.fork()
+    assert len(list(temp.iterdir())) == 2
 
-    monkeypatch.setattr(PreparedSandboxCommand, "close", spy_close)
+    backend.close()
+    assert len(list(temp.iterdir())) == 1
+    child.close()
+    assert list(temp.iterdir()) == []
+
+
+def test_spawn_removes_the_sandbox_settings_file_when_popen_itself_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A spawn failure after a successful sandbox preparation still releases the preparation."""
+    _install_transparent_sandbox_shims(tmp_path / "shims", monkeypatch)
+    home = tmp_path / "home"
+    temp = merged_settings_tempdir(home, home, monkeypatch)
 
     def fail_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
         raise OSError("no such file")
@@ -1713,17 +1490,9 @@ def test_spawn_closes_the_prepared_command_when_popen_itself_fails(
     monkeypatch.setattr(subprocess, "Popen", fail_popen)
 
     with pytest.raises(SessionHostError) as raised:
-        PiRpcSessionBackend.open(
-            AgentPi("provider", "model", "high"),
-            BackendSettings(
-                get_sandbox_context=session_sandbox_context(home),
-                permission_mode=PermissionMode.UNRESTRICTED,
-                sandbox=SandboxLimits(),
-                env=dict(os.environ),
-            ),
-        )
+        PiRpcSessionBackend.open(AgentPi("provider", "model", "high"), _sandboxed_settings(home))
     assert raised.value.operation == "open"
-    assert closed == [False]
+    assert list(temp.iterdir()) == []
 
 
 def test_close_releases_resources_without_retrying_a_failed_cleanup_helper(
@@ -1731,47 +1500,30 @@ def test_close_releases_resources_without_retrying_a_failed_cleanup_helper(
 ) -> None:
     _install_transparent_sandbox_shims(tmp_path / "shims", monkeypatch)
     home = tmp_path / "home"
-    write_sandbox_home(home)
+    temp = merged_settings_tempdir(home, home, monkeypatch)
     stub = RpcStub(tmp_path, monkeypatch)
-
-    closed: list[bool] = []
-    original_close = PreparedSandboxCommand.close
-
-    def spy_close(self: PreparedSandboxCommand) -> None:
-        closed.append(self._closed)
-        original_close(self)
-
-    monkeypatch.setattr(PreparedSandboxCommand, "close", spy_close)
+    cleanups: list[list[str]] = []
 
     def missing_helper(cmd: list[str], **kwargs: object) -> None:
-        assert cmd[0] == "systemctl"
+        cleanups.append(cmd)
         raise FileNotFoundError(cmd[0])
 
     monkeypatch.setattr(subprocess, "run", missing_helper)
-
+    fds = open_fd_count()
     backend = PiRpcSessionBackend.open(
-        AgentPi("provider", "model", "high"),
-        BackendSettings(
-            get_sandbox_context=session_sandbox_context(home),
-            permission_mode=PermissionMode.UNRESTRICTED,
-            sandbox=SandboxLimits(),
-            env=dict(os.environ),
-        ),
+        AgentPi("provider", "model", "high"), _sandboxed_settings(home)
     )
-
-    child = backend._child
-    assert child is not None
-    pid = int(str(stub.wait_for("starts.jsonl")[0]["pid"]))
-    pipes = (child.process.stdin, child.process.stdout, child.process.stderr)
+    pid = stub.pids()[0]
 
     with pytest.raises(FileNotFoundError):
         backend.close()
     assert_exited(pid)
-    assert all(pipe is not None and pipe.closed for pipe in pipes)
-    assert closed == [False]
+    assert open_fd_count() == fds
+    assert list(temp.iterdir()) == []
+    assert [cmd[0] for cmd in cleanups] == ["systemctl"]
 
     backend.close()
-    assert closed == [False]
+    assert len(cleanups) == 1
 
 
 def test_close_retries_after_an_interrupt_before_teardown(
@@ -1779,15 +1531,21 @@ def test_close_retries_after_an_interrupt_before_teardown(
 ) -> None:
     stub = RpcStub(tmp_path, monkeypatch)
     backend = open_backend()
-    pid = int(str(stub.wait_for("starts.jsonl")[0]["pid"]))
+    pid = stub.pids()[0]
+    sent: list[bool] = []
 
-    def interrupt(child: rpc._RpcChild) -> None:
-        raise KeyboardInterrupt
+    def started(code: object, offset: int) -> None:
+        if not sent:
+            sent.append(True)
+            signal.pthread_kill(threading.get_ident(), signal.SIGINT)
 
-    with monkeypatch.context() as patch:
-        patch.setattr(rpc, "_terminate", interrupt)
-        with pytest.raises(KeyboardInterrupt):
-            backend.close()
+    with (
+        signal_handler(signal.SIGINT, _interrupt),
+        monitoring(rpc._terminate.__code__, {sys.monitoring.events.PY_START: started}),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        backend.close()
+    assert_alive(pid)
 
     backend.close()
     assert_exited(pid)

@@ -10,7 +10,7 @@ from agnette.agl.diagnostics import HiddenMemberError
 from agnette.agl.repl import ReplSession
 from agnette.agl.scope.symbols import UnknownMemberError
 from agnette.agl.semantics.values import IntValue
-from tests.agl.qualifier_support import inline_verdict
+from tests.agl.qualifier_support import inline_verdict, span_text
 
 _LIB = (
     "record Base\n  x: int\n"
@@ -77,11 +77,10 @@ def test_an_unrestricted_route_does_not_excuse_an_invalid_hiding_item(
     imports = [f"import lib::* hiding {item}", "import lib::*"]
     if unhidden_first:
         imports.reverse()
-    phase, error, span, _selected = inline_verdict(
-        tmp_path, {"lib": _LIB, "entry": "\n".join((*imports, "1"))}
-    )
-    assert (phase, error) == ("scope", UnknownMemberError)
-    assert span is not None
+    entry = "\n".join((*imports, "1"))
+    phase, error, span, _selected = inline_verdict(tmp_path, {"lib": _LIB, "entry": entry})
+    declaration = f"import lib::* hiding {item}"
+    assert (phase, error, span_text(entry, span)) == ("scope", UnknownMemberError, declaration)
 
 
 def test_unhidden_region_route_does_not_escape_its_region(tmp_path: Path) -> None:

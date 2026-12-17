@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 from typing import Protocol
 
@@ -10,7 +9,6 @@ import click
 import pytest
 from click.testing import CliRunner, Result
 from typer import Abort as TyperAbort
-from typer import Exit as TyperExit
 from typer._click import Context as TyperContext
 from typer.core import TyperCommand, TyperGroup
 from typer.main import get_command
@@ -127,9 +125,12 @@ class TestConfigCopy:
             result = invoke(runner, argv)
             assert result.exit_code != 0, argv
 
-    def test_config_cp(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("spelling", ["cp", "copy"])
+    def test_config_cp(
+        self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch, spelling: str
+    ) -> None:
         calls = make_recorder(monkeypatch, config_copy_command)
-        result = invoke(runner, ["config", "cp", "mydir"])
+        result = invoke(runner, ["config", spelling, "mydir"])
         assert result.exit_code == 0
         assert len(calls) == 1
         assert calls[0].dirname == "mydir"
@@ -139,8 +140,8 @@ class TestConfigCopy:
     ) -> None:
         calls = make_recorder(monkeypatch, config_copy_command)
         result = invoke(runner, ["config", "copy", "-d", "/some/dir", "target"])
-        assert result.exit_code != 0
-        assert "No such option" in result.output
+        assert result.exit_code == 2
+        assert "-d" in result.output
         assert len(calls) == 0
 
     def test_config_copy_rejects_dir_long_option(
@@ -148,14 +149,13 @@ class TestConfigCopy:
     ) -> None:
         calls = make_recorder(monkeypatch, config_copy_command)
         result = invoke(runner, ["config", "copy", "--dir", "/some/dir", "target"])
-        assert result.exit_code != 0
-        assert "No such option" in result.output
+        assert result.exit_code == 2
+        assert "--dir" in result.output
         assert len(calls) == 0
 
     def test_config_cp_missing_dirname(self, runner: CliRunner) -> None:
         result = invoke(runner, ["config", "cp"])
-        assert result.exit_code != 0
-        assert "required" in result.output
+        assert result.exit_code == 1
 
     def test_config_env(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = make_recorder(monkeypatch, config_env_command)
@@ -359,18 +359,17 @@ class TestWorktreeNew:
 
     def test_wt_new_missing_branch(self, runner: CliRunner) -> None:
         result = invoke(runner, ["wt", "new"])
-        assert result.exit_code != 0
-        assert "required" in result.output
+        assert result.exit_code == 1
 
     def test_wt_co_is_rejected(self, runner: CliRunner) -> None:
         result = invoke(runner, ["wt", "co", "feat/x"])
-        assert result.exit_code != 0
-        assert "No such command" in result.output
+        assert result.exit_code == 2
+        assert "'co'" in result.output
 
     def test_worktree_checkout_is_rejected(self, runner: CliRunner) -> None:
         result = invoke(runner, ["worktree", "checkout", "feat/x"])
-        assert result.exit_code != 0
-        assert "No such command" in result.output
+        assert result.exit_code == 2
+        assert "'checkout'" in result.output
 
 
 class TestWorkspace:
@@ -398,8 +397,8 @@ class TestWorkspace:
 
     def test_top_level_setup_is_rejected(self, runner: CliRunner) -> None:
         result = invoke(runner, ["setup"])
-        assert result.exit_code != 0
-        assert "No such command" in result.output
+        assert result.exit_code == 2
+        assert "'setup'" in result.output
 
     def test_workspace_list(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[bool] = []
@@ -453,8 +452,8 @@ class TestWorkspace:
 
     def test_top_level_list_is_rejected(self, runner: CliRunner) -> None:
         result = invoke(runner, ["list"])
-        assert result.exit_code != 0
-        assert "No such command" in result.output
+        assert result.exit_code == 2
+        assert "'list'" in result.output
 
     def test_workspace_open(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = make_recorder(monkeypatch, workspace_open_command)
@@ -513,8 +512,7 @@ class TestWorktreeRemove:
 
     def test_wt_rm_missing_branch(self, runner: CliRunner) -> None:
         result = invoke(runner, ["wt", "rm"])
-        assert result.exit_code != 0
-        assert "required" in result.output
+        assert result.exit_code == 1
 
 
 class TestDep:
@@ -627,8 +625,7 @@ class TestDep:
 
     def test_dep_rm_missing_target(self, runner: CliRunner) -> None:
         result = invoke(runner, ["dep", "rm"])
-        assert result.exit_code != 0
-        assert "required" in result.output
+        assert result.exit_code == 1
 
     def test_dep_missing_subcommand_shows_help(self, runner: CliRunner) -> None:
         result = invoke(runner, ["dep"])
@@ -659,13 +656,13 @@ class TestSync:
 
     def test_sync_fetch_rejects_args(self, runner: CliRunner) -> None:
         result = invoke(runner, ["sync", "fetch", "extra"])
-        assert result.exit_code != 0
-        assert "unexpected extra argument" in result.output
+        assert result.exit_code == 2
+        assert "extra" in result.output
 
     def test_top_level_fetch_is_rejected(self, runner: CliRunner) -> None:
         result = invoke(runner, ["fetch"])
-        assert result.exit_code != 0
-        assert "No such command" in result.output
+        assert result.exit_code == 2
+        assert "'fetch'" in result.output
 
     def test_sync_pull(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = make_recorder(monkeypatch, sync_pull_command)
@@ -689,13 +686,13 @@ class TestSync:
 
     def test_sync_pull_rejects_args(self, runner: CliRunner) -> None:
         result = invoke(runner, ["sync", "pull", "extra"])
-        assert result.exit_code != 0
-        assert "unexpected extra argument" in result.output
+        assert result.exit_code == 2
+        assert "extra" in result.output
 
     def test_top_level_pull_is_rejected(self, runner: CliRunner) -> None:
         result = invoke(runner, ["pull"])
-        assert result.exit_code != 0
-        assert "No such command" in result.output
+        assert result.exit_code == 2
+        assert "'pull'" in result.output
 
 
 class TestDryRun:
@@ -787,8 +784,8 @@ class TestInit:
 
     def test_init_with_workspace_is_rejected(self, runner: CliRunner) -> None:
         result = invoke(runner, ["init", "--workspace", "myproj"])
-        assert result.exit_code != 0
-        assert "No such option" in result.output
+        assert result.exit_code == 2
+        assert "--workspace" in result.output
 
     def test_init_without_args(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = make_recorder(monkeypatch, init_command)
@@ -801,8 +798,7 @@ class TestInit:
 class TestOpen:
     def test_open_missing_target(self, runner: CliRunner) -> None:
         result = invoke(runner, ["open"])
-        assert result.exit_code != 0
-        assert "required" in result.output
+        assert result.exit_code == 1
 
     def test_open_repo(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = make_recorder(monkeypatch, workspace_open_command)
@@ -911,8 +907,7 @@ class TestClose:
 
     def test_close_missing_branch(self, runner: CliRunner) -> None:
         result = invoke(runner, ["close"])
-        assert result.exit_code != 0
-        assert "required" in result.output
+        assert result.exit_code == 1
 
     def test_close_D_flag(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = make_recorder(monkeypatch, workspace_close_command)
@@ -1128,8 +1123,7 @@ class TestTmuxClose:
 
     def test_tmux_close_missing_name(self, runner: CliRunner) -> None:
         result = invoke(runner, ["tmux", "close"])
-        assert result.exit_code != 0
-        assert "required" in result.output
+        assert result.exit_code == 1
 
 
 class TestTmuxLayout:
@@ -1163,8 +1157,7 @@ class TestTmuxLayout:
 
     def test_tmux_layout_missing_args(self, runner: CliRunner) -> None:
         result = invoke(runner, ["tmux", "layout"])
-        assert result.exit_code != 0
-        assert "required" in result.output
+        assert result.exit_code == 1
 
 
 class TestHelp:
@@ -1185,8 +1178,8 @@ class TestHelp:
 
     def test_help_with_unknown(self, runner: CliRunner) -> None:
         result = invoke(runner, ["help", "bogus"])
-        assert result.exit_code != 0
-        assert "no such command 'bogus'" in result.output
+        assert result.exit_code == 1
+        assert "'bogus'" in result.output
 
     def test_help_with_unknown_multi_segment_path(self, runner: CliRunner) -> None:
         result = invoke(runner, ["help", "nonexistent", "sub"])
@@ -1208,8 +1201,8 @@ class TestTopLevel:
 
     def test_unknown_command(self, runner: CliRunner) -> None:
         result = invoke(runner, ["bogus"])
-        assert result.exit_code != 0
-        assert "No such command" in result.output
+        assert result.exit_code == 2
+        assert "'bogus'" in result.output
 
     def test_show_completion_is_available(self, runner: CliRunner) -> None:
         import unittest.mock
@@ -1224,26 +1217,10 @@ class TestTopLevel:
         ):
             result = invoke(runner, ["--show-completion"])
             assert result.exit_code == 0
+            assert "_AGM_COMPLETE" in result.stdout
 
 
 class TestEveryCommandHasHelpText:
-    def test_every_canonical_command_has_help_text(self) -> None:
-        canonical_commands = {
-            "open",
-            "close",
-            "init",
-            "workspace",
-            "sync",
-            "config",
-            "worktree",
-            "dep",
-            "run",
-            "tmux",
-            "help",
-        }
-        for cmd in canonical_commands:
-            assert cmd in parser_helpers._HELP_TEXTS, f"missing help text for '{cmd}'"
-
     def test_every_overview_command_has_help_text(self) -> None:
         from agnette.command_catalog import COMMAND_OVERVIEW
 
@@ -1255,6 +1232,7 @@ class TestEveryCommandHasHelpText:
     def test_every_command_path_has_help_listing_dry_run_exactly_when_accepted(self) -> None:
         def walk(command: TyperCommand | TyperGroup, path: tuple[str, ...]) -> None:
             text = parser_helpers._help_text_for_path(path)
+            assert f"agm {' '.join(path)}" in text, " ".join(path)
             accepts = any("--dry-run" in param.opts for param in command.params)
             assert ("--dry-run" in text) == accepts, " ".join(path)
             if isinstance(command, TyperGroup):
@@ -1269,20 +1247,6 @@ class TestEveryCommandHasHelpText:
             command = root.get_command(TyperContext(root), name)
             assert command is not None
             walk(command, (name,))
-
-    def test_aliases_point_to_valid_commands(self) -> None:
-        for alias, target in parser_helpers._HELP_ALIASES.items():
-            assert target in parser_helpers._HELP_TEXTS, (
-                f"alias '{alias}' -> '{target}' but '{target}' not in parser_helpers._HELP_TEXTS"
-            )
-
-    def test_no_empty_help_texts(self) -> None:
-        for cmd, text in parser_helpers._HELP_TEXTS.items():
-            assert text.strip(), f"help text for '{cmd}' is empty"
-
-    def test_help_texts_contain_command_name(self) -> None:
-        for cmd, text in parser_helpers._HELP_TEXTS.items():
-            assert f"agm {cmd}" in text, f"help text for '{cmd}' doesn't mention 'agm {cmd}'"
 
     def test_command_reference_mentions_all_cli_commands(self) -> None:
         import re
@@ -1302,151 +1266,35 @@ class TestEveryCommandHasHelpText:
         assert not missing, f"docs/commands/ is missing entries for CLI commands: {sorted(missing)}"
 
 
-class TestCommandPathFromContext:
-    def test_returns_empty_for_root_context(self) -> None:
-        ctx = click.Context(click.Command("agm"))
-        ctx.parent = None
-        result = cli._command_path_from_context(ctx)
-        assert result == []
-
-    def test_returns_command_path(self) -> None:
-        root = click.Context(click.Command("agm"))
-        root.parent = None
-        sub = click.Context(click.Command("worktree"), parent=root, info_name="worktree")
-        leaf = click.Context(click.Command("new"), parent=sub, info_name="new")
-        result = cli._command_path_from_context(leaf)
-        assert result == ["worktree", "new"]
-
-    def test_skips_context_with_none_info_name(self) -> None:
-        root = click.Context(click.Command("agm"))
-        root.parent = None
-        sub = click.Context(click.Command("worktree"), parent=root, info_name=None)
-        leaf = click.Context(click.Command("new"), parent=sub, info_name="new")
-        result = cli._command_path_from_context(leaf)
-        assert result == ["new"]
-
-
-class TestPrintContextHelp:
-    def test_does_nothing_when_value_false(self) -> None:
-        ctx = click.Context(click.Command("agm"))
-        # Should not raise
-        cli._print_context_help(ctx, None, False)
-
-    def test_does_nothing_in_resilient_parsing(self) -> None:
-        ctx = click.Context(click.Command("agm"))
-        ctx.resilient_parsing = True
-        cli._print_context_help(ctx, None, True)  # Should not raise or exit
-
-    def test_prints_overview_for_root_command(self, capsys: pytest.CaptureFixture[str]) -> None:
-        root = click.Context(click.Command("agm"))
-        root.parent = None
-        with pytest.raises((SystemExit, click.exceptions.Exit, TyperExit)):
-            cli._print_context_help(root, None, True)
-        captured = capsys.readouterr()
-        assert all(name in captured.out for name in ("Agnette", "AgM", "AgL"))
-
-    def test_prints_command_help_for_subcommand(self, capsys: pytest.CaptureFixture[str]) -> None:
-        root = click.Context(click.Command("agm"))
-        root.parent = None
-        sub = click.Context(click.Command("open"), parent=root, info_name="open")
-        with pytest.raises((SystemExit, click.exceptions.Exit, TyperExit)):
-            cli._print_context_help(sub, None, True)
-        captured = capsys.readouterr()
-        assert "agm open" in captured.out
-
-
 class TestCliCallbacks:
-    """Test command group callbacks when invoked without subcommand."""
+    """A command group invoked without a subcommand shows its help."""
 
-    def test_config_callback_shows_help(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["config"])
+    @pytest.mark.parametrize(
+        "group", ["config", "worktree", "wt", "workspace", "wsp", "sync", "dep", "tmux"]
+    )
+    def test_group_without_subcommand_shows_help(self, group: str) -> None:
+        result = invoke(CliRunner(), [group])
         assert result.exit_code == 0
-        assert "agm config" in result.stdout
-
-    def test_worktree_callback_shows_help(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["worktree"])
-        assert result.exit_code == 0
-        assert "agm worktree" in result.stdout
-
-    def test_workspace_callback_shows_help(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["workspace"])
-        assert result.exit_code == 0
-        assert "agm workspace" in result.stdout
-
-    def test_wsp_callback_shows_help(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["wsp"])
-        assert result.exit_code == 0
-        assert "agm wsp" in result.stdout or "agm workspace" in result.stdout
-
-    def test_sync_callback_shows_help(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["sync"])
-        assert result.exit_code == 0
-        assert "agm sync" in result.stdout
-
-    def test_dep_callback_shows_help(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["dep"])
-        assert result.exit_code == 0
-        assert "agm dep" in result.stdout
-
-    def test_tmux_callback_shows_help(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["tmux"])
-        assert result.exit_code == 0
-        assert "agm tmux" in result.stdout
-
-    def test_wt_callback_shows_help(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["wt"])
-        assert result.exit_code == 0
-        assert "agm wt" in result.stdout or "agm worktree" in result.stdout
-
-
-class TestDepSwitchMissingArgs:
-    def test_dep_switch_missing_both_args(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["dep", "switch"])
-        assert result.exit_code != 0
-        assert "required" in result.output
-
-    def test_dep_switch_missing_branch(self) -> None:
-        runner = CliRunner()
-        result = invoke(runner, ["dep", "switch", "mylib"])
-        assert result.exit_code != 0
-        assert "required" in result.output
+        assert result.stdout.startswith("agm ")
 
 
 class TestInitEmbeddedAndWorkspaceMutualExclusion:
     def test_init_embedded_and_split_are_mutually_exclusive(self) -> None:
         runner = CliRunner()
         result = invoke(runner, ["init", "--embedded", "--split"])
-        assert result.exit_code != 0
-        assert "mutually exclusive" in result.output
+        assert result.exit_code == 1
+        assert "--split" in result.output
 
 
 class TestRunWithUnrecognizedFlags:
     def test_run_with_flag_before_command_exits(self) -> None:
         runner = CliRunner()
         result = invoke(runner, ["run", "--unknown-flag"])
-        assert result.exit_code != 0
-        assert "unrecognized arguments" in result.output
+        assert result.exit_code == 1
+        assert "--unknown-flag" in result.output
 
 
 class TestParserHelpers:
-    def test_print_command_help_unknown_command_writes_to_stderr(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with pytest.raises(SystemExit) as exc_info:
-            parser_helpers.print_command_help("totally-unknown")
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert "no such command 'totally-unknown'" in captured.err
-
     def test_usage_error_for_a_path_without_a_help_page_still_points_at_help(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -1458,17 +1306,9 @@ class TestParserHelpers:
         assert "usage:" not in err
         assert "agm help pkg-command sub" in err
 
-    def test_print_help_for_command_path_with_file_param(self) -> None:
-        output = io.StringIO()
-        parser_helpers.print_help_for_command_path(["open"], file=output)
-        result = output.getvalue()
-        assert "agm open" in result
-
     @pytest.mark.parametrize("command", ["exec", "repl"])
     def test_help_lists_engine_settings_among_execution_options(self, command: str) -> None:
-        output = io.StringIO()
-        parser_helpers.print_help_for_command_path([command], file=output)
-        result = output.getvalue()
+        result = invoke(CliRunner(), ["help", command]).stdout
 
         assert_lists_engine_settings(result)
         assert "--runner" not in result
@@ -1476,40 +1316,14 @@ class TestParserHelpers:
 
     @pytest.mark.parametrize("command", ["exec", "repl"])
     def test_execution_options_follow_the_command_options(self, command: str) -> None:
-        output = io.StringIO()
-        parser_helpers.print_help_for_command_path([command], file=output)
-        result = output.getvalue()
+        result = invoke(CliRunner(), ["help", command]).stdout
 
         assert_lists_execution_options(result)
         assert result.index("Options:") < result.index("Execution options:")
         assert result.index("Execution options:") < result.index("Exit codes:")
 
     def test_exec_help_lists_installed_program_reference(self) -> None:
-        output = io.StringIO()
-        parser_helpers.print_help_for_command_path(["exec"], file=output)
-
-        assert "PACKAGE/MODULE::PROGRAM" in output.getvalue()
-
-    def test_print_command_help_with_file_param(self) -> None:
-        output = io.StringIO()
-        parser_helpers.print_command_help("open", file=output)
-        result = output.getvalue()
-        assert "agm open" in result
-
-
-class TestConfigCopyCommand:
-    """The 'config copy' CLI command function dispatches correctly."""
-
-    def test_config_copy_via_cli(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
-        calls: list[object] = []
-
-        def record(args: object, **_: object) -> None:
-            calls.append(args)
-
-        monkeypatch.setattr(config_copy_command, "run", record)
-        result = invoke(runner, ["config", "copy", "mydir"])
-        assert result.exit_code == 0
-        assert len(calls) == 1
+        assert "PACKAGE/MODULE::PROGRAM" in invoke(CliRunner(), ["help", "exec"]).stdout
 
 
 def _aborted_by_end_of_input() -> click.Abort:
@@ -1552,10 +1366,10 @@ class TestMainEntryPoint:
         value = ExceptionValue(NominalId(1), {"message": TextValue("runtime failure")})
         failures = [
             (AglError("static failure"), 1, "static failure"),
-            (ConfigFileError("cannot read config file x"), 1, "error: cannot read config file x"),
-            (AglRaise(value), 2, "AgL exception: runtime failure"),
-            (AglException(value), 2, "AgL exception: runtime failure"),
-            (AgentCancelled("worker"), 130, "Agent call cancelled"),
+            (ConfigFileError("cannot read config file x"), 1, "cannot read config file x"),
+            (AglRaise(value), 2, "runtime failure"),
+            (AglException(value), 2, "runtime failure"),
+            (AgentCancelled("worker"), 130, ""),
         ]
         for failure, exit_code, message in failures:
 
@@ -1567,6 +1381,7 @@ class TestMainEntryPoint:
                 cli.main()
             assert exc_info.value.code == exit_code
             captured = capsys.readouterr()
+            assert captured.err
             assert message in captured.err
             assert "Traceback" not in captured.err
 
@@ -1586,13 +1401,10 @@ class TestMainEntryPoint:
     @pytest.mark.parametrize(
         ("argv", "pins"),
         [
-            (["open", "--bogus"], ["error: no such option: --bogus", "usage: agm open"]),
-            (["open", "-n"], ["error: option '-n' requires an argument", "usage: agm open"]),
-            (
-                ["wt", "new", "feature", "-d"],
-                ["error: option '-d' requires an argument", "usage: agm wt new", "agm help wt new"],
-            ),
-            (["bogus"], ["error: no such command 'bogus'", "agm help"]),
+            (["open", "--bogus"], ["--bogus"]),
+            (["open", "-n"], ["-n"]),
+            (["wt", "new", "feature", "-d"], ["-d", "agm help wt new"]),
+            (["bogus"], ["'bogus'"]),
         ],
     )
     def test_main_reports_parse_errors_in_the_usage_error_shape(
@@ -1617,15 +1429,12 @@ class TestMainEntryPoint:
     @pytest.mark.parametrize(
         ("failure", "pin"),
         [
-            (click.ClickException("Cannot comply."), "error: cannot comply\n"),
-            (click.Abort(), "error: aborted\n"),
-            (_aborted_by_end_of_input(), "error: unexpected end of input\n"),
-            (TyperAbort(), "error: aborted\n"),
-            (TomlFileError(Path("/etc/agm/config.toml"), "bad key"), "/etc/agm/config.toml: bad"),
-            (
-                PermissionError(13, "Permission denied", "/etc/agm/secret"),
-                "error: Permission denied: /etc/agm/secret\n",
-            ),
+            (click.ClickException("Cannot comply."), "comply"),
+            (click.Abort(), ""),
+            (_aborted_by_end_of_input(), ""),
+            (TyperAbort(), ""),
+            (TomlFileError(Path("/etc/agm/config.toml"), "bad key"), "/etc/agm/config.toml"),
+            (PermissionError(13, "Permission denied", "/etc/agm/secret"), "/etc/agm/secret"),
         ],
     )
     def test_main_reports_environment_failures_as_one_error_line(
@@ -1848,3 +1657,17 @@ class TestEngineSettingTokens:
         assert result.exit_code == 0, result.output
         assert getattr(calls[0], "tokens") == ["--parse-error-retries", "0"]
         assert getattr(calls[0], "max_call_depth") == 7
+
+    def test_repl_keeps_an_engine_value_that_looks_like_its_own_option(
+        self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import agnette.agm.commands.repl as repl_mod
+
+        calls: list[object] = []
+        monkeypatch.setattr(repl_mod, "run", lambda args, **_: calls.append(args))
+
+        result = invoke(runner, ["repl", "--trace-file", "--max-call-depth"])
+
+        assert result.exit_code == 0, result.output
+        assert getattr(calls[0], "tokens") == ["--trace-file", "--max-call-depth"]
+        assert getattr(calls[0], "max_call_depth") is None

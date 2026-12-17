@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,6 @@ import pytest
 
 import agnette.core.process as process_mod
 from agnette.core.process import (
-    CapturedOutput,
-    ProcessCaptureResult,
     deferred_interrupts,
     run_capture,
     run_capture_result,
@@ -211,260 +210,140 @@ def test_file_capture_reports_spawn_failure(command: list[str]) -> None:
     assert result.stdout.data == b""
 
 
-def test_run_foreground_preserves_controlling_terminal_for_interactive_prompts(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("run", "isolated"),
+    [
+        pytest.param(run_foreground, False, id="foreground"),
+        pytest.param(
+            lambda cmd: run_foreground(cmd, isolate_process_group=True), True, id="isolated"
+        ),
+        pytest.param(lambda cmd: run_capture_result(cmd).returncode, True, id="capture"),
+    ],
+)
+def test_a_child_leaves_the_terminal_session_only_when_isolated(
+    run: Callable[[list[str]], int | None], isolated: bool
 ) -> None:
-    popen_kwargs: dict[str, Any] = {}
-
-    class FakeProcess:
-        stdout = None
-        stderr = None
-        returncode = 0
-
-        def poll(self) -> int:
-            return self.returncode
-
-        def wait(self, timeout: float | None = None) -> int:
-            return self.returncode
-
-    def fake_popen(cmd: list[str], **kwargs: Any) -> FakeProcess:
-        popen_kwargs.update(kwargs)
-        return FakeProcess()
-
-    monkeypatch.setattr("subprocess.Popen", fake_popen)
-
-    assert run_foreground(["git", "fetch"]) == 0
-
-    assert popen_kwargs.get("stdin") is None
-    assert popen_kwargs.get("start_new_session") is not True
-    assert "process_group" not in popen_kwargs
-
-
-def test_run_foreground_can_isolate_process_group_for_tree_cleanup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    popen_kwargs: dict[str, Any] = {}
-
-    class FakeProcess:
-        stdout = None
-        stderr = None
-        returncode = 0
-
-        def poll(self) -> int:
-            return self.returncode
-
-        def wait(self, timeout: float | None = None) -> int:
-            return self.returncode
-
-    def fake_popen(cmd: list[str], **kwargs: Any) -> FakeProcess:
-        popen_kwargs.update(kwargs)
-        return FakeProcess()
-
-    monkeypatch.setattr("subprocess.Popen", fake_popen)
-
-    assert run_foreground(["runner"], isolate_process_group=True) == 0
-
-    assert popen_kwargs["start_new_session"] is True
+    """An interactive prompt needs this session; an isolated tree is torn down as one group."""
+    probe = f"import os, sys; sys.exit(os.getsid(0) != {os.getsid(0)})"
+    assert run([sys.executable, "-c", probe]) == int(isolated)
 
 
 # ---------------------------------------------------------------------------
-# ProcessCaptureResult + run_capture_result
+# run_capture_result
 # ---------------------------------------------------------------------------
 
 
-class TestProcessCaptureResultDataclass:
-    """ProcessCaptureResult is a frozen dataclass with the expected fields."""
-
-    def test_is_frozen(self) -> None:
-        result = ProcessCaptureResult(
-            returncode=0,
-            stdout=CapturedOutput(data=b"", truncated=False),
-            stderr=CapturedOutput(data=b"", truncated=False),
-            elapsed=0.1,
-            timed_out=False,
-            spawn_error=None,
-        )
-        with pytest.raises((AttributeError, TypeError)):
-            setattr(result, "returncode", 1)
-
-    def test_all_fields_accessible(self) -> None:
-        result = ProcessCaptureResult(
-            returncode=42,
-            stdout=CapturedOutput(data=b"out", truncated=False),
-            stderr=CapturedOutput(data=b"err", truncated=False),
-            elapsed=1.5,
-            timed_out=True,
-            spawn_error="No such file",
-        )
-        assert result.returncode == 42
-        assert result.stdout.text() == "out"
-        assert result.stderr.text() == "err"
-        assert result.elapsed == 1.5
-        assert result.timed_out is True
-        assert result.spawn_error == "No such file"
-
-    def test_spawn_error_none_by_default(self) -> None:
-        result = ProcessCaptureResult(
-            returncode=0,
-            stdout=CapturedOutput(data=b"", truncated=False),
-            stderr=CapturedOutput(data=b"", truncated=False),
-            elapsed=0.0,
-            timed_out=False,
-            spawn_error=None,
-        )
-        assert result.spawn_error is None
+def _enoexec_file(tmp_path: Path) -> Path:
+    """An executable file the kernel cannot run (ELF magic, no valid image)."""
+    path = tmp_path / "garbage_binary"
+    path.write_bytes(b"\x7fELFgarbage")
+    path.chmod(0o755)
+    return path
 
 
-class TestRunCaptureResultZeroExit:
-    """Zero-exit, no output: returncode=0, empty streams, elapsed>0, not timed_out."""
-
-    def test_zero_exit_empty_output(self) -> None:
-        result = run_capture_result([sys.executable, "-c", "pass"])
-        assert result.returncode == 0
-        assert result.stdout.text() == ""
-        assert result.stderr.text() == ""
-        assert result.elapsed > 0
-        assert result.timed_out is False
-        assert result.spawn_error is None
-
-    def test_elapsed_is_positive(self) -> None:
-        result = run_capture_result([sys.executable, "-c", "pass"])
-        assert result.elapsed > 0
+def _non_executable_file(tmp_path: Path) -> Path:
+    path = tmp_path / "not_executable.sh"
+    path.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+    path.chmod(0o644)
+    return path
 
 
-class TestRunCaptureResultSeparateStreams:
-    """stdout and stderr are captured separately."""
-
-    def test_separate_stdout_and_stderr(self) -> None:
-        result = run_capture_result(
-            [
-                sys.executable,
-                "-c",
-                "import sys; print('hello'); print('world', file=sys.stderr)",
-            ]
-        )
-        assert result.returncode == 0
-        assert result.stdout.text() == "hello\n"
-        assert result.stderr.text() == "world\n"
-
-    def test_stdout_only(self) -> None:
-        result = run_capture_result([sys.executable, "-c", "print('only-out')"])
-        assert result.stdout.text() == "only-out\n"
-        assert result.stderr.text() == ""
-
-    def test_stderr_only(self) -> None:
-        result = run_capture_result(
-            [sys.executable, "-c", "import sys; print('only-err', file=sys.stderr)"]
-        )
-        assert result.stdout.text() == ""
-        assert result.stderr.text() == "only-err\n"
+_UNSTARTABLE: list[Any] = [
+    pytest.param(lambda _tmp: ["agm-test-no-such-program"], FileNotFoundError, id="absent"),
+    pytest.param(lambda _tmp: ["/nonexistent/binary"], FileNotFoundError, id="missing-path"),
+    pytest.param(
+        lambda tmp: [str(_non_executable_file(tmp))], PermissionError, id="not-executable"
+    ),
+    pytest.param(lambda tmp: [str(_enoexec_file(tmp))], OSError, id="enoexec"),
+    pytest.param(lambda _tmp: ["sh", "-c", "echo \x00bad"], ValueError, id="null-byte"),
+]
 
 
-class TestRunCaptureResultNonzeroExit:
-    """Nonzero exit is represented in returncode; no exception raised."""
-
-    def test_nonzero_returncode(self) -> None:
-        result = run_capture_result([sys.executable, "-c", "raise SystemExit(7)"])
-        assert result.returncode == 7
-        assert result.timed_out is False
-        assert result.spawn_error is None
-
-    def test_nonzero_does_not_raise(self) -> None:
-        # Must not raise SystemExit or any other exception
-        result = run_capture_result([sys.executable, "-c", "raise SystemExit(99)"])
-        assert result.returncode == 99
+@pytest.mark.parametrize(("make_cmd", "_error"), _UNSTARTABLE)
+def test_a_command_that_cannot_start_is_a_spawn_error_result(
+    tmp_path: Path, make_cmd: Callable[[Path], list[str]], _error: type[Exception]
+) -> None:
+    cmd = make_cmd(tmp_path)
+    result = run_capture_result(cmd)
+    assert result.spawn_error is not None
+    assert cmd[0] in result.spawn_error
+    assert "[Errno" not in result.spawn_error
+    assert result.returncode is None
+    assert (result.stdout.data, result.stderr.data, result.timed_out) == (b"", b"", False)
 
 
-class TestRunCaptureResultStdin:
-    """stdin_text is forwarded to the process."""
-
-    def test_stdin_text_is_passed(self) -> None:
-        result = run_capture_result(
-            [sys.executable, "-c", "import sys; print(sys.stdin.read().strip())"],
-            stdin_text="hello from stdin",
-        )
-        assert result.returncode == 0
-        assert "hello from stdin" in result.stdout.text()
-
-
-class TestRunCaptureResultSpawnError:
-    """Nonexistent binary yields spawn_error set, returncode=None, no raise."""
-
-    def test_nonexistent_binary_sets_spawn_error(self) -> None:
-        result = run_capture_result(["/nonexistent/binary/that/does/not/exist"])
-        assert result.spawn_error is not None
-        assert len(result.spawn_error) > 0
-
-    def test_nonexistent_binary_returncode_is_none(self) -> None:
-        result = run_capture_result(["/nonexistent/binary/that/does/not/exist"])
-        assert result.returncode is None
-
-    def test_nonexistent_binary_does_not_raise(self) -> None:
-        # Must not raise FileNotFoundError or anything else
-        result = run_capture_result(["/nonexistent/binary/that/does/not/exist"])
-        assert result.spawn_error is not None
-
-    def test_spawn_error_streams_empty(self) -> None:
-        result = run_capture_result(["/nonexistent/binary/that/does/not/exist"])
-        assert result.stdout.text() == ""
-        assert result.stderr.text() == ""
+@pytest.mark.parametrize(("make_cmd", "error"), _UNSTARTABLE)
+def test_run_capture_reraises_the_original_spawn_error(
+    tmp_path: Path, make_cmd: Callable[[Path], list[str]], error: type[Exception]
+) -> None:
+    cmd = make_cmd(tmp_path)
+    with pytest.raises(error) as raised:
+        run_capture(cmd)
+    assert type(raised.value) is error
+    if isinstance(raised.value, OSError):
+        assert raised.value.filename == cmd[0]
 
 
-class TestRunCaptureResultEmbeddedNullByte:
-    """A NUL byte in an argv element is a spawn failure, not a raw ValueError.
+def test_a_clean_exit_with_no_output() -> None:
+    result = run_capture_result([sys.executable, "-c", "pass"])
+    assert result.returncode == 0
+    assert (result.stdout.text(), result.stderr.text()) == ("", "")
+    assert result.elapsed > 0
+    assert (result.timed_out, result.spawn_error) == (False, None)
 
-    ``subprocess.Popen`` raises ``ValueError('embedded null byte')`` before the
-    child is launched.  ``run_capture_result`` must map that to a spawn-failure
-    result (spawn_error set, returncode None) rather than letting the
-    ``ValueError`` escape — mirroring the FileNotFoundError/PermissionError
-    handling so every spawn outcome is represented in the result.
-    """
 
-    def test_null_byte_arg_sets_spawn_error(self) -> None:
-        result = run_capture_result(["sh", "-c", "echo \x00bad"])
-        assert result.spawn_error is not None
-        assert len(result.spawn_error) > 0
+@pytest.mark.parametrize(
+    ("script", "stdout", "stderr"),
+    [
+        ("print('hello'); print('world', file=sys.stderr)", "hello\n", "world\n"),
+        ("print('only-out')", "only-out\n", ""),
+        ("print('only-err', file=sys.stderr)", "", "only-err\n"),
+    ],
+)
+def test_stdout_and_stderr_are_captured_separately(script: str, stdout: str, stderr: str) -> None:
+    result = run_capture_result([sys.executable, "-c", f"import sys; {script}"])
+    assert (result.stdout.text(), result.stderr.text()) == (stdout, stderr)
 
-    def test_null_byte_arg_returncode_is_none(self) -> None:
-        result = run_capture_result(["sh", "-c", "echo \x00bad"])
-        assert result.returncode is None
 
-    def test_null_byte_arg_does_not_raise(self) -> None:
-        # Must not raise ValueError("embedded null byte") or anything else.
-        result = run_capture_result(["sh", "-c", "echo \x00bad"])
-        assert result.spawn_error is not None
+def test_a_nonzero_exit_is_a_result_not_an_error() -> None:
+    result = run_capture_result([sys.executable, "-c", "raise SystemExit(7)"])
+    assert (result.returncode, result.timed_out, result.spawn_error) == (7, False, None)
 
-    def test_null_byte_arg_streams_empty(self) -> None:
-        result = run_capture_result(["sh", "-c", "echo \x00bad"])
-        assert result.stdout.text() == ""
-        assert result.stderr.text() == ""
+
+def test_stdin_text_is_passed() -> None:
+    result = run_capture_result(
+        [sys.executable, "-c", "import sys; print(sys.stdin.read())"],
+        stdin_text="hello from stdin",
+    )
+    assert (result.returncode, result.stdout.text()) == (0, "hello from stdin\n")
+
+
+def test_cwd_and_env_are_forwarded(tmp_path: Path) -> None:
+    env = {**os.environ, "_AGM_RCR_TEST": "magic42"}
+    result = run_capture_result(
+        [sys.executable, "-c", "import os; print(os.getcwd()); print(os.environ['_AGM_RCR_TEST'])"],
+        cwd=tmp_path,
+        env=env,
+    )
+    assert result.stdout.text() == f"{tmp_path.resolve()}\nmagic42\n"
 
 
 class TestRunCaptureResultIdleTimeout:
-    """Idle timeout fires: timed_out=True, returncode reflects kill, no SystemExit raised."""
-
-    def test_idle_timeout_sets_timed_out(self) -> None:
+    @pytest.mark.parametrize("idle_timeout", [0, 0.2])
+    def test_a_silent_child_is_killed(self, idle_timeout: float) -> None:
         result = run_capture_result(
             [sys.executable, "-c", "import time; time.sleep(60)"],
-            idle_timeout=0.2,
+            idle_timeout=idle_timeout,
         )
         assert result.timed_out is True
+        assert result.returncode == -signal.SIGTERM
+        assert result.elapsed >= idle_timeout
 
-    def test_idle_timeout_returncode_is_set(self) -> None:
-        result = run_capture_result(
-            [sys.executable, "-c", "import time; time.sleep(60)"],
-            idle_timeout=0.2,
-        )
-        # returncode is the kill exit code (nonzero), not None
-        assert result.returncode is not None
-        assert result.returncode != 0
-
-    def test_idle_timeout_elapsed_is_positive(self) -> None:
-        result = run_capture_result(
-            [sys.executable, "-c", "import time; time.sleep(60)"],
-            idle_timeout=0.3,
-        )
-        assert result.elapsed > 0
+    def test_a_silent_child_is_killed_after_output_before_silence(self) -> None:
+        script = "import sys, time\nprint('initial')\nsys.stdout.flush()\ntime.sleep(60)\n"
+        result = run_capture_result([sys.executable, "-c", script], idle_timeout=0.3)
+        assert result.timed_out is True
+        assert result.stdout.data == b"initial\n"
 
     def test_process_with_output_survives_idle_timeout(self) -> None:
         """A process that keeps producing output within the timeout window completes."""
@@ -475,173 +354,15 @@ class TestRunCaptureResultIdleTimeout:
             "    sys.stdout.flush()\n"
             "    time.sleep(0.1)\n"
         )
-        result = run_capture_result(
-            [sys.executable, "-c", script],
-            idle_timeout=1.0,
-        )
-        assert result.returncode == 0
-        assert result.timed_out is False
-        assert "chunk 0" in result.stdout.text()
+        result = run_capture_result([sys.executable, "-c", script], idle_timeout=1.0)
+        assert (result.returncode, result.timed_out) == (0, False)
+        assert result.stdout.text() == "chunk 0\nchunk 1\nchunk 2\n"
 
-    def test_idle_timeout_remains_active_after_output_streams_close(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        class ClosedStreamsProcess:
-            returncode: int | None = None
-            stdin = None
-
-            def __init__(self) -> None:
-                empty = tmp_path / "empty"
-                empty.touch()
-                self.stdout = empty.open("rb")
-                self.stderr = empty.open("rb")
-
-            def poll(self) -> int | None:
-                return self.returncode
-
-            def wait(self, timeout: float | None = None) -> int:
-                if self.returncode is not None:
-                    return self.returncode
-                if timeout is not None:
-                    raise subprocess.TimeoutExpired(["child"], timeout)
-                self.returncode = 0
-                return 0
-
-            def terminate(self) -> None:
-                self.returncode = -15
-
-        process = ClosedStreamsProcess()
-        monkeypatch.setattr("subprocess.Popen", lambda *_args, **_kwargs: process)
-
-        monkeypatch.setattr(process_mod, "kill_process_group", lambda proc: proc.terminate())
-
-        result = run_capture_result(["child"], idle_timeout=1.0)
-
+    def test_idle_timeout_remains_active_after_output_streams_close(self) -> None:
+        script = "import os, time; os.close(1); os.close(2); time.sleep(60)"
+        result = run_capture_result([sys.executable, "-c", script], idle_timeout=0.2)
         assert result.timed_out is True
-        assert result.returncode == -15
-
-
-class TestRunCaptureResultCwdEnv:
-    """cwd and env are forwarded to the process."""
-
-    def test_cwd_is_set(self, tmp_path: Path) -> None:
-        result = run_capture_result(
-            [sys.executable, "-c", "import os; print(os.getcwd())"],
-            cwd=tmp_path,
-        )
-        assert result.returncode == 0
-        assert str(tmp_path) in result.stdout.text()
-
-    def test_env_is_forwarded(self) -> None:
-        custom_env = os.environ.copy()
-        custom_env["_AGM_RCR_TEST"] = "magic42"
-        result = run_capture_result(
-            [
-                sys.executable,
-                "-c",
-                "import os; print(os.environ.get('_AGM_RCR_TEST', ''))",
-            ],
-            env=custom_env,
-        )
-        assert result.returncode == 0
-        assert result.stdout.text().strip() == "magic42"
-
-
-# ---------------------------------------------------------------------------
-# ENOEXEC (spawn hole) — run_capture_result must return spawn-error
-# ---------------------------------------------------------------------------
-
-
-class TestRunCaptureResultEnoexec:
-    """ENOEXEC ('Exec format error') from running a file with no shebang / binary
-    content must be caught at the spawn boundary and returned as a spawn-error
-    result rather than escaping as a raw OSError.
-    """
-
-    def _make_enoexec_script(self, tmp_path: Path) -> Path:
-        """Create a file with exec permission but no shebang (binary junk)."""
-        script = tmp_path / "garbage_binary"
-        script.write_bytes(b"\x7f\x45\x4c\x46garbage")  # ELF magic but not valid
-        script.chmod(script.stat().st_mode | 0o111)  # add exec bit
-        return script
-
-    def test_enoexec_does_not_raise(self, tmp_path: Path) -> None:
-        """run_capture_result must never raise on ENOEXEC."""
-        script = self._make_enoexec_script(tmp_path)
-        # Must not raise OSError or any other exception
-        result = run_capture_result([str(script)])
-        assert result.spawn_error is not None
-
-    def test_enoexec_returns_spawn_error_result(self, tmp_path: Path) -> None:
-        """ENOEXEC must produce spawn_error set and returncode=None."""
-        script = self._make_enoexec_script(tmp_path)
-        result = run_capture_result([str(script)])
-        assert result.spawn_error is not None
-        assert result.returncode is None
-
-    def test_enoexec_streams_are_empty(self, tmp_path: Path) -> None:
-        """When ENOEXEC fires, no output was produced."""
-        script = self._make_enoexec_script(tmp_path)
-        result = run_capture_result([str(script)])
-        assert result.stdout.text() == ""
-        assert result.stderr.text() == ""
-
-
-class TestRunCaptureEnoexecReraise:
-    """run_capture must re-raise ENOEXEC as OSError (not FileNotFoundError/PermissionError)."""
-
-    def _make_enoexec_script(self, tmp_path: Path) -> Path:
-        script = tmp_path / "garbage_binary"
-        script.write_bytes(b"\x7f\x45\x4c\x46garbage")
-        script.chmod(script.stat().st_mode | 0o111)
-        return script
-
-    def test_enoexec_raises_os_error_not_file_not_found(self, tmp_path: Path) -> None:
-        """ENOEXEC re-raises as OSError (or subclass), not FileNotFoundError."""
-        script = self._make_enoexec_script(tmp_path)
-        with pytest.raises(OSError) as exc_info:
-            run_capture([str(script)])
-        # Must NOT be FileNotFoundError (wrong semantic) — it's an exec format error
-        assert not isinstance(exc_info.value, FileNotFoundError)
-
-    def test_enoexec_errno_intact(self, tmp_path: Path) -> None:
-        """The re-raised OSError must preserve errno=ENOEXEC."""
-        import errno as errno_mod
-
-        script = self._make_enoexec_script(tmp_path)
-        with pytest.raises(OSError) as exc_info:
-            run_capture([str(script)])
-        assert exc_info.value.errno == errno_mod.ENOEXEC
-
-
-class TestRunCaptureErrnoIntact:
-    """run_capture re-raises FileNotFoundError/PermissionError with errno/filename intact."""
-
-    def test_file_not_found_errno_intact(self) -> None:
-        """FileNotFoundError from run_capture preserves errno=ENOENT."""
-        import errno as errno_mod
-
-        with pytest.raises(FileNotFoundError) as exc_info:
-            run_capture(["/nonexistent/binary/that/does/not/exist"])
-        assert exc_info.value.errno == errno_mod.ENOENT
-
-    def test_permission_error_errno_intact(self, tmp_path: Path) -> None:
-        """PermissionError from run_capture preserves errno=EACCES."""
-        import errno as errno_mod
-
-        script = tmp_path / "not_executable.sh"
-        script.write_text("#!/bin/sh\necho hi\n")
-        script.chmod(0o644)
-        with pytest.raises(PermissionError) as exc_info:
-            run_capture([str(script)])
-        assert exc_info.value.errno == errno_mod.EACCES
-
-    def test_file_not_found_filename_intact(self) -> None:
-        """FileNotFoundError from run_capture preserves the filename."""
-        path = "/nonexistent/binary/that/does/not/exist"
-        with pytest.raises(FileNotFoundError) as exc_info:
-            run_capture([path])
-        assert exc_info.value.filename == path or path in str(exc_info.value)
+        assert result.returncode == -signal.SIGTERM
 
 
 # ---------------------------------------------------------------------------
@@ -666,36 +387,6 @@ class TestRunCaptureResultLargeStdin:
         assert result.stdout.text() == payload
 
 
-# ---------------------------------------------------------------------------
-# NUL-byte spawn failure — run_capture must re-raise ValueError
-# ---------------------------------------------------------------------------
-
-
-class TestRunCaptureNullByteReraise:
-    """run_capture with a NUL-byte argv element must re-raise the original ValueError.
-
-    _run_capture_result_impl stores the ValueError alongside OSError, and
-    run_capture re-raises it, while run_capture_result discards it and returns
-    the structured result.
-    """
-
-    def test_null_byte_in_run_capture_raises_value_error(self) -> None:
-        """run_capture(['sh', '-c', 'echo \\x00bad']) raises ValueError, not returns."""
-        with pytest.raises(ValueError):
-            run_capture(["sh", "-c", "echo \x00bad"])
-
-    def test_null_byte_run_capture_error_message(self) -> None:
-        """The re-raised ValueError retains the 'embedded null byte' message."""
-        with pytest.raises(ValueError, match="null"):
-            run_capture(["sh", "-c", "echo \x00bad"])
-
-    def test_null_byte_run_capture_result_returns_structured(self) -> None:
-        """run_capture_result maps a NUL byte to a spawn-error result instead of raising."""
-        result = run_capture_result(["sh", "-c", "echo \x00bad"])
-        assert result.spawn_error is not None
-        assert result.returncode is None
-
-
 def test_capture_can_run_from_a_worker_thread() -> None:
     with ThreadPoolExecutor(max_workers=1) as executor:
         result = executor.submit(run_capture, [sys.executable, "-c", "print(42)"]).result(timeout=5)
@@ -713,7 +404,7 @@ def test_run_foreground_ignoring_signals_ignores_a_signal_the_child_sends_the_pa
     """A child that signals the parent mid-wait must not interrupt it; the handler restores.
 
     The child waits for the parent's ignore to actually be installed before
-    signalling it -- ignoring begins only after the child is spawned (B1), so
+    signalling it -- ignoring begins only after the child is spawned, so
     signalling immediately on exec would race the parent's own startup.
     """
     script = tmp_path / "signal-parent.sh"
@@ -775,7 +466,7 @@ def test_run_foreground_ignoring_signals_does_not_ignore_before_the_child_is_spa
     default_sigint: None,
 ) -> None:
     """SIG_IGN survives exec, so installing it before spawn would leave the child ignoring
-    SIGINT/SIGQUIT too (regression for B1: the ignore must start only after spawn)."""
+    SIGINT/SIGQUIT too (the ignore must start only after spawn)."""
     previous_sigquit = signal.signal(signal.SIGQUIT, signal.SIG_DFL)
     try:
         returncode = run_foreground_ignoring_signals(

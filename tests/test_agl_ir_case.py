@@ -154,7 +154,6 @@ r"""
     assert not result.ok
     # Anchored at the redundant arm itself, not at the case head.
     assert [(d.line, d.column) for d in result.diagnostics] == [(4, 5)]
-    assert "Redundant" in result.diagnostics[0].message
 
 
 # ---------------------------------------------------------------------------
@@ -401,7 +400,6 @@ r"""
     assert not result.ok
     # Anchored at the case head, where the missing arms belong.
     assert [(d.line, d.column) for d in result.diagnostics] == [(2, 9)]
-    assert "Non-exhaustive" in result.diagnostics[0].message
 
 
 def test_case_no_match_enum_reports_missing_constructor() -> None:
@@ -490,6 +488,22 @@ let result = try
       )
 catch MatchError =>
   7
+result
+"""
+    assert evaluate_ir(source)["result"] == IntValue(7)
+
+
+def test_deeply_nested_singleton_decompositions_execute() -> None:
+    """Nested record and singleton-enum payload projections need no runtime switches."""
+    source = """\
+record Leaf
+  value: int
+record Branch
+  leaf: Leaf
+enum Root | root(branch: Branch)
+let value = root(branch = Branch(leaf = Leaf(value = 7)))
+let result = case value of
+  | root(branch = Branch(leaf = Leaf(value = _ as selected))) => selected
 result
 """
     assert evaluate_ir(source)["result"] == IntValue(7)

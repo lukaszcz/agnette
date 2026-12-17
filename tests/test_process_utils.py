@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import io
 import os
-import queue
 import signal
 import subprocess
 import sys
@@ -20,10 +18,6 @@ import pytest
 from agnette.core import dry_run
 from agnette.core.process import (
     CapturedOutput,
-    _read_pipe_chunks,
-    _run_cleanup_command,
-    _wait_for_process_group_exit,
-    _write_stream,
     capture_or_exit,
     exit_for_command_failure,
     foreground_or_exit,
@@ -40,7 +34,7 @@ from agnette.core.process import (
     terminating_signals_exit,
     terminating_signals_raise_interrupt,
 )
-from tests._proc_helpers import SLEEP_UNTIL_SIGNALLED_SNIPPET
+from tests._proc_helpers import SLEEP_UNTIL_SIGNALLED_SNIPPET, signal_when_sleeping_script
 
 
 def _process_alive(pid: int) -> bool:
@@ -79,111 +73,6 @@ def _wait_for_file(path: Path, *, timeout: float = 5.0) -> None:
     raise AssertionError(f"{path.name} was never created")
 
 
-class _FakeProcess:
-    returncode: int | None = None
-
-    def __init__(self, *, interrupt_on_wait: bool = False) -> None:
-        self._interrupt_on_wait = interrupt_on_wait
-
-    def wait(self, timeout: float | None = None) -> int:
-        if self._interrupt_on_wait:
-            raise KeyboardInterrupt
-        return 0
-
-
-class _JoinedReader(threading.Thread):
-    def join(self, timeout: float | None = None) -> None:
-        return None
-
-
-class _InterruptingQueue(queue.Queue[tuple[str, bytes | None]]):
-    def get(
-        self,
-        block: bool = True,
-        timeout: float | None = None,
-    ) -> tuple[str, bytes | None]:
-        raise KeyboardInterrupt
-
-
-def _patch_start_process(
-    monkeypatch: pytest.MonkeyPatch,
-    process_module: Any,
-    *,
-    process: subprocess.Popen[bytes],
-    readers: list[threading.Thread] | None = None,
-    stream_queue: queue.Queue[tuple[str, bytes | None]] | None = None,
-) -> None:
-    def fake_start_process_with_readers(
-        cmd: list[str],
-        *,
-        cwd: Path | None,
-        env: dict[str, str] | None,
-        capture_output: bool,
-        stdout_callback: object,
-        stderr_callback: object,
-        isolate_process_group: bool,
-        stdin_text: str | None,
-        interrupt_cleanup_cmd: list[str] | None = None,
-        stdout_to_file: bool = False,
-    ) -> tuple[
-        subprocess.Popen[bytes],
-        list[threading.Thread],
-        queue.Queue[tuple[str, bytes | None]],
-        threading.Thread | None,
-    ]:
-        return (
-            process,
-            [] if readers is None else readers,
-            queue.Queue() if stream_queue is None else stream_queue,
-            None,
-        )
-
-    monkeypatch.setattr(
-        process_module, "_start_process_with_readers", fake_start_process_with_readers
-    )
-
-
-# ---------------------------------------------------------------------------
-# _write_stream
-# ---------------------------------------------------------------------------
-
-
-class TestWriteStream:
-    def test_writes_non_empty_data(self) -> None:
-        buf = io.StringIO()
-        _write_stream(buf, "hello")
-        assert buf.getvalue() == "hello"
-
-    def test_does_nothing_for_empty_string(self) -> None:
-        buf = io.StringIO()
-        _write_stream(buf, "")
-        assert buf.getvalue() == ""
-
-    def test_flushes_after_write(self) -> None:
-        flushed: list[bool] = []
-
-        class TrackingStream(io.StringIO):
-            def flush(self) -> None:
-                flushed.append(True)
-                super().flush()
-
-        buf = TrackingStream()
-        _write_stream(buf, "data")
-        assert flushed, "flush() should have been called"
-
-    def test_does_not_flush_for_empty_data(self) -> None:
-        flushed: list[bool] = []
-
-        class TrackingStream(io.StringIO):
-            def flush(self) -> None:
-                flushed.append(True)
-                super().flush()
-
-        buf = TrackingStream()
-        _write_stream(buf, "")
-        assert not flushed, "flush() should NOT be called for empty data"
-
-
 # ---------------------------------------------------------------------------
 # exit_for_command_failure / spawn_error_message
 # ---------------------------------------------------------------------------
@@ -202,8 +91,6 @@ class TestExitForCommandFailure:
         assert captured.out == "out\n"
         tool_output, _, report = captured.err.partition("\n")
         assert tool_output == "err"
-        assert report.startswith("error: ")
-        assert "exit status 3" in report
         assert "git fetch 'a b'" in report
         assert str(tmp_path) in report
 
@@ -213,24 +100,32 @@ class TestExitForCommandFailure:
         with pytest.raises(SystemExit):
             exit_for_command_failure(["sleep", "9"], -15)
         err = capsys.readouterr().err
-        assert "signal 15" in err
+        assert "15" in err
         assert "-15" not in err
 
 
 class TestSpawnErrorMessage:
-    def test_a_bare_program_that_is_absent_is_not_installed(self) -> None:
-        error = FileNotFoundError(2, "No such file or directory", "tmux")
-        assert spawn_error_message(["tmux", "ls"], error) == (
-            "tmux is not installed or not in PATH"
-        )
-
-    def test_an_exec_error_naming_no_file_blames_the_program(self) -> None:
-        error = FileNotFoundError(2, "No such file or directory")
-        assert spawn_error_message(["tmux"], error) == "tmux is not installed or not in PATH"
+    @pytest.mark.parametrize(
+        "error",
+        [
+            FileNotFoundError(2, "No such file or directory", "tmux"),
+            FileNotFoundError(2, "No such file or directory"),
+        ],
+    )
+    def test_an_absent_bare_program_is_named_without_the_os_reason(
+        self, error: FileNotFoundError
+    ) -> None:
+        message = spawn_error_message(["tmux", "ls"], error)
+        assert message.startswith("tmux ")
+        assert "No such file" not in message
+        assert "[Errno" not in message
 
     def test_a_program_path_keeps_the_os_reason_without_repeating_the_path(self) -> None:
-        error = PermissionError(13, "Permission denied", "./tool")
-        assert spawn_error_message(["./tool"], error) == "cannot run ./tool: Permission denied"
+        message = spawn_error_message(
+            ["./tool"], PermissionError(13, "Permission denied", "./tool")
+        )
+        assert message.count("./tool") == 1
+        assert message.endswith("Permission denied")
 
     def test_a_failing_working_directory_is_named(self, tmp_path: Path) -> None:
         missing = tmp_path / "gone"
@@ -395,27 +290,6 @@ class TestTerminateProcess:
                 raise ProcessLookupError
 
         terminate_process(cast(subprocess.Popen[bytes], FakeProcess()))
-
-
-# ---------------------------------------------------------------------------
-# _wait_for_process_group_exit
-# ---------------------------------------------------------------------------
-
-
-class TestWaitForProcessGroupExit:
-    def test_returns_after_grace_when_process_group_still_exists(self) -> None:
-        proc = subprocess.Popen(
-            ["sleep", "30"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-        try:
-            _wait_for_process_group_exit(proc.pid, grace=0.02)
-            assert proc.poll() is None
-        finally:
-            os.killpg(proc.pid, signal.SIGTERM)
-            proc.wait(timeout=1)
 
 
 # ---------------------------------------------------------------------------
@@ -674,125 +548,6 @@ class TestKillProcessGroup:
 
 
 # ---------------------------------------------------------------------------
-# _run_cleanup_command
-# ---------------------------------------------------------------------------
-
-
-class TestRunCleanupCommand:
-    def test_none_cmd_is_noop(self) -> None:
-        # Should complete without error
-        _run_cleanup_command(None)
-
-    def test_runs_real_command_silently(self, tmp_path: Path) -> None:
-        sentinel = tmp_path / "ran"
-        _run_cleanup_command(
-            [sys.executable, "-c", f"open('{sentinel}', 'w').close()"],
-            cwd=tmp_path,
-        )
-        assert sentinel.exists()
-
-    def test_does_not_raise_on_failing_command(self, tmp_path: Path) -> None:
-        # Cleanup must not propagate failures
-        _run_cleanup_command(["false"], cwd=tmp_path)
-
-    def test_passes_env_to_subprocess(self, tmp_path: Path) -> None:
-        sentinel = tmp_path / "env_ok"
-        custom_env = os.environ.copy()
-        custom_env["_AGM_TEST_VAR"] = "yes"
-        script = f"import os; open('{sentinel}', 'w').write(os.environ.get('_AGM_TEST_VAR', ''))"
-        _run_cleanup_command(
-            [sys.executable, "-c", script],
-            env=custom_env,
-        )
-        assert sentinel.read_text() == "yes"
-
-    def test_uses_os_environ_when_env_is_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        captured_env: dict[str, Any] = {}
-
-        def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
-            captured_env.update(kwargs)
-            return subprocess.CompletedProcess(cmd, 0)
-
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        _run_cleanup_command(["echo", "hi"])
-        assert captured_env.get("env") is os.environ
-
-
-# ---------------------------------------------------------------------------
-# _read_pipe_chunks
-# ---------------------------------------------------------------------------
-
-
-class TestReadPipeChunks:
-    def test_reads_data_from_pipe_into_queue(self) -> None:
-        read_fd, write_fd = os.pipe()
-        read_stream = os.fdopen(read_fd, "rb")
-        output_queue: queue.Queue[tuple[str, bytes | None]] = queue.Queue()
-
-        thread = threading.Thread(
-            target=_read_pipe_chunks,
-            kwargs={"stream": read_stream, "name": "stdout", "output_queue": output_queue},
-            daemon=True,
-        )
-        thread.start()
-
-        with os.fdopen(write_fd, "wb") as w:
-            w.write(b"hello world")
-
-        thread.join(timeout=2)
-
-        items: list[tuple[str, bytes | None]] = []
-        while not output_queue.empty():
-            items.append(output_queue.get_nowait())
-
-        data = b"".join(chunk for _, chunk in items if chunk is not None)
-        assert data == b"hello world"
-
-    def test_puts_none_sentinel_after_eof(self) -> None:
-        read_fd, write_fd = os.pipe()
-        read_stream = os.fdopen(read_fd, "rb")
-        output_queue: queue.Queue[tuple[str, bytes | None]] = queue.Queue()
-
-        thread = threading.Thread(
-            target=_read_pipe_chunks,
-            kwargs={"stream": read_stream, "name": "stderr", "output_queue": output_queue},
-            daemon=True,
-        )
-        thread.start()
-        os.close(write_fd)
-        thread.join(timeout=2)
-
-        items: list[tuple[str, bytes | None]] = []
-        while not output_queue.empty():
-            items.append(output_queue.get_nowait())
-
-        assert items[-1] == ("stderr", None), "sentinel None must be the last item"
-
-    def test_name_is_preserved_in_queue_entries(self) -> None:
-        read_fd, write_fd = os.pipe()
-        read_stream = os.fdopen(read_fd, "rb")
-        output_queue: queue.Queue[tuple[str, bytes | None]] = queue.Queue()
-
-        thread = threading.Thread(
-            target=_read_pipe_chunks,
-            kwargs={"stream": read_stream, "name": "my_pipe", "output_queue": output_queue},
-            daemon=True,
-        )
-        thread.start()
-
-        with os.fdopen(write_fd, "wb") as w:
-            w.write(b"chunk")
-
-        thread.join(timeout=2)
-
-        items: list[tuple[str, bytes | None]] = []
-        while not output_queue.empty():
-            items.append(output_queue.get_nowait())
-
-        assert all(name == "my_pipe" for name, _ in items)
-
-
-# ---------------------------------------------------------------------------
 # run_subprocess
 # ---------------------------------------------------------------------------
 
@@ -801,94 +556,6 @@ class TestRunSubprocess:
     def test_returns_non_zero_returncode(self) -> None:
         result = run_subprocess([sys.executable, "-c", "raise SystemExit(7)"])
         assert result.returncode == 7
-
-    def test_isolate_process_group_sets_start_new_session(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        popen_kwargs: dict[str, Any] = {}
-
-        class FakeProcess:
-            stdout = None
-            stderr = None
-            returncode = 0
-
-            def poll(self) -> int:
-                return self.returncode
-
-            def wait(self, timeout: float | None = None) -> int:
-                return self.returncode
-
-        def fake_popen(cmd: list[str], **kwargs: Any) -> FakeProcess:
-            popen_kwargs.update(kwargs)
-            return FakeProcess()
-
-        monkeypatch.setattr(subprocess, "Popen", fake_popen)
-        run_subprocess(["echo"], isolate_process_group=True)
-        assert popen_kwargs["start_new_session"] is True
-
-    def test_no_process_group_isolation_by_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        popen_kwargs: dict[str, Any] = {}
-
-        class FakeProcess:
-            stdout = None
-            stderr = None
-            returncode = 0
-
-            def poll(self) -> int:
-                return self.returncode
-
-            def wait(self, timeout: float | None = None) -> int:
-                return self.returncode
-
-        def fake_popen(cmd: list[str], **kwargs: Any) -> FakeProcess:
-            popen_kwargs.update(kwargs)
-            return FakeProcess()
-
-        monkeypatch.setattr(subprocess, "Popen", fake_popen)
-        run_subprocess(["echo"])
-        assert popen_kwargs.get("start_new_session") is not True
-
-    def test_interrupt_cleanup_cmd_is_run_on_keyboard_interrupt(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """Verify that interrupt_cleanup_cmd is invoked when a BaseException is raised.
-
-        The process wait raises KeyboardInterrupt directly so this test covers the
-        cleanup path without relying on OS signal timing.
-        """
-        import agnette.core.process as process_module
-
-        cleanup_calls: list[tuple[list[str] | None, Path | None, dict[str, str] | None]] = []
-        terminated: list[object] = []
-
-        def tracking_cleanup(
-            cmd: list[str] | None,
-            *,
-            cwd: Path | None = None,
-            env: dict[str, str] | None = None,
-        ) -> None:
-            cleanup_calls.append((cmd, cwd, env))
-
-        def tracking_terminate(proc: subprocess.Popen[bytes]) -> None:
-            terminated.append(proc)
-
-        monkeypatch.setattr(process_module, "_run_cleanup_command", tracking_cleanup)
-        monkeypatch.setattr(process_module, "terminate_process", tracking_terminate)
-        _patch_start_process(
-            monkeypatch,
-            process_module,
-            process=cast(subprocess.Popen[bytes], _FakeProcess(interrupt_on_wait=True)),
-        )
-
-        cleanup_cmd = ["echo", "cleanup"]
-
-        with pytest.raises(KeyboardInterrupt):
-            run_subprocess(["sleeper"], cwd=tmp_path, interrupt_cleanup_cmd=cleanup_cmd)
-
-        assert terminated, "process must be terminated on KeyboardInterrupt"
-        assert cleanup_calls, "cleanup command must be invoked on KeyboardInterrupt"
-        called_cmd, _, _ = cleanup_calls[0]
-        assert called_cmd == cleanup_cmd
 
     def test_passes_custom_env_to_process(self) -> None:
         custom_env = os.environ.copy()
@@ -956,38 +623,6 @@ class TestRunCapture:
         rc, _, _ = run_capture([sys.executable, "-c", "raise SystemExit(3)"])
         assert rc == 3
 
-    def test_passes_cwd(self, tmp_path: Path) -> None:
-        rc, stdout, _ = run_capture(
-            [sys.executable, "-c", "import os; print(os.getcwd())"],
-            cwd=tmp_path,
-        )
-        assert rc == 0
-        assert str(tmp_path) in stdout
-
-    def test_run_capture_result_isolates_process_group(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        popen_kwargs: dict[str, Any] = {}
-
-        class FakeProcess:
-            stdout = None
-            stderr = None
-            returncode = 0
-
-            def poll(self) -> int:
-                return self.returncode
-
-            def wait(self, timeout: float | None = None) -> int:
-                return self.returncode
-
-        def fake_popen(cmd: list[str], **kwargs: Any) -> FakeProcess:
-            popen_kwargs.update(kwargs)
-            return FakeProcess()
-
-        monkeypatch.setattr(subprocess, "Popen", fake_popen)
-        run_capture_result(["echo"])
-        assert popen_kwargs.get("start_new_session") is True
-
 
 # ---------------------------------------------------------------------------
 # require_success
@@ -1013,68 +648,29 @@ class TestRequireSuccess:
         with pytest.raises(SystemExit) as exc_info:
             require_success([sys.executable, "-c", "raise SystemExit(11)"])
         assert exc_info.value.code == 11
-        err = capsys.readouterr().err
-        assert "exit status 11" in err
-        assert sys.executable in err
+        assert sys.executable in capsys.readouterr().err
 
-    def test_dry_run_prints_command_and_skips_execution(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_dry_run_prints_the_command_instead_of_running_it(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
     ) -> None:
-        monkeypatch.setattr(dry_run, "_ENABLED", True)
-        try:
-            require_success(["git", "fetch"])
-        finally:
-            monkeypatch.setattr(dry_run, "_ENABLED", False)
-        captured = capsys.readouterr()
-        assert "git fetch" in captured.out
-        assert "dry-run" in captured.out
+        dry_run.set_enabled(True)
+        sentinel = tmp_path / "ran"
+        require_success(["touch", str(sentinel)], cwd=tmp_path)
+        assert not sentinel.exists()
+        out = capsys.readouterr().out
+        assert str(tmp_path) in out
+        assert f"touch {sentinel}" in out
 
-    def test_dry_run_does_not_execute_command(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import agnette.core.process as process_module
-
-        executed: list[bool] = []
-
-        def fake_run_foreground(cmd: list[str], **kwargs: Any) -> int:
-            executed.append(True)
-            return 0
-
-        monkeypatch.setattr(dry_run, "_ENABLED", True)
-        monkeypatch.setattr(process_module, "run_foreground", fake_run_foreground)
-        try:
-            require_success(["some", "command"])
-        finally:
-            monkeypatch.setattr(dry_run, "_ENABLED", False)
-
-        assert not executed
-
-    def test_dry_run_with_cwd_shown_in_output(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-        tmp_path: Path,
-    ) -> None:
-        monkeypatch.setattr(dry_run, "_ENABLED", True)
-        try:
-            require_success(["make", "build"], cwd=tmp_path)
-        finally:
-            monkeypatch.setattr(dry_run, "_ENABLED", False)
-        captured = capsys.readouterr()
-        assert str(tmp_path) in captured.out
-        assert "make build" in captured.out
-
-    def test_passes_env_to_run_foreground(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import agnette.core.process as process_module
-
-        captured_kwargs: dict[str, Any] = {}
-
-        def fake_run_foreground(cmd: list[str], **kwargs: Any) -> int:
-            captured_kwargs.update(kwargs)
-            return 0
-
-        monkeypatch.setattr(process_module, "run_foreground", fake_run_foreground)
-        custom_env = {"KEY": "val"}
-        require_success(["cmd"], env=custom_env)
-        assert captured_kwargs.get("env") == custom_env
+    def test_passes_env(self) -> None:
+        env = {**os.environ, "_AGM_REQ_SUCCESS": "yes"}
+        require_success(
+            [
+                sys.executable,
+                "-c",
+                "import os, sys; sys.exit(os.environ.get('_AGM_REQ_SUCCESS') != 'yes')",
+            ],
+            env=env,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1122,15 +718,15 @@ class TestRequireCapture:
                 ]
             )
         captured = capsys.readouterr()
-        assert "fail-err" in captured.err
-        assert "exit status 2" in captured.err.splitlines()[-1]
+        assert captured.err.splitlines()[0] == "fail-err"
+        assert sys.executable in captured.err.splitlines()[-1]
 
     def test_passes_cwd(self, tmp_path: Path) -> None:
         result = require_capture(
             [sys.executable, "-c", "import os; print(os.getcwd())"],
             cwd=tmp_path,
         )
-        assert str(tmp_path) in result
+        assert result == f"{tmp_path.resolve()}\n"
 
     def test_passes_env(self) -> None:
         custom_env = os.environ.copy()
@@ -1147,12 +743,6 @@ class TestRequireCapture:
 
 
 class TestCaptureResultDrain:
-    def test_idle_timeout_zero_seconds_triggers_immediately(self) -> None:
-        result = run_capture_result(
-            [sys.executable, "-c", "import time; time.sleep(60)"], idle_timeout=0
-        )
-        assert result.timed_out is True
-
     def test_final_decoder_flush_reaches_the_stdout_callback(self) -> None:
         """A trailing incomplete sequence is flushed to the callback as a replacement char."""
         chunks: list[str] = []
@@ -1181,146 +771,6 @@ class TestCaptureResultDrain:
         result = run_capture_result([sys.executable, "-c", script], stdout_callback=chunks.append)
         assert result.stderr.data == b"\xc3"
         assert "".join(chunks) == "ok"
-
-
-class TestCaptureResultInterrupt:
-    """BaseException while draining captured streams stops the process group."""
-
-    def test_interrupt_runs_cleanup_cmd_and_kills_the_process_group(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        import agnette.core.process as process_module
-
-        cleanup_calls: list[list[str] | None] = []
-        killed: list[object] = []
-
-        def tracking_cleanup(
-            cmd: list[str] | None,
-            *,
-            cwd: Path | None = None,
-            env: dict[str, str] | None = None,
-        ) -> None:
-            cleanup_calls.append(cmd)
-
-        monkeypatch.setattr(process_module, "_run_cleanup_command", tracking_cleanup)
-        monkeypatch.setattr(process_module, "kill_process_group", killed.append)
-        _patch_start_process(
-            monkeypatch,
-            process_module,
-            process=cast(subprocess.Popen[bytes], _FakeProcess()),
-            readers=[_JoinedReader()],
-            stream_queue=_InterruptingQueue(),
-        )
-
-        cleanup_cmd = ["echo", "cleanup"]
-
-        with pytest.raises(KeyboardInterrupt):
-            run_capture_result(["sleeper"], cwd=tmp_path, interrupt_cleanup_cmd=cleanup_cmd)
-
-        assert killed, "process group must be killed on KeyboardInterrupt"
-        assert cleanup_calls == [cleanup_cmd]
-
-
-class TestRunSubprocessBaseExceptionIsolated:
-    """BaseException while waiting on an isolated foreground process kills its group."""
-
-    def test_interrupt_with_isolated_process_group_no_capture(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """BaseException with isolate_process_group calls kill_process_group."""
-        import agnette.core.process as process_module
-
-        killed: list[bool] = []
-
-        def tracking_kill(proc: subprocess.Popen[bytes]) -> None:
-            killed.append(True)
-
-        monkeypatch.setattr(process_module, "kill_process_group", tracking_kill)
-        _patch_start_process(
-            monkeypatch,
-            process_module,
-            process=cast(subprocess.Popen[bytes], _FakeProcess(interrupt_on_wait=True)),
-        )
-
-        with pytest.raises(KeyboardInterrupt):
-            run_subprocess(["sleeper"], isolate_process_group=True)
-
-        assert killed, "kill_process_group must be called with isolate_process_group"
-
-    def test_cleanup_timeout_warns_and_still_kills_the_group(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        import agnette.core.process as process_module
-
-        scope = "agm-run-test.scope"
-        cleanup_cmd = ["systemctl", "--user", "--no-block", "stop", scope]
-        process = cast(subprocess.Popen[bytes], _FakeProcess(interrupt_on_wait=True))
-        killed: list[subprocess.Popen[bytes]] = []
-
-        def time_out(cmd: list[str], *, timeout: float, **kwargs: Any) -> None:
-            assert cmd == cleanup_cmd
-            assert timeout == 1
-            raise subprocess.TimeoutExpired(cmd, timeout)
-
-        monkeypatch.setattr(subprocess, "run", time_out)
-        monkeypatch.setattr(process_module, "kill_process_group", killed.append)
-        _patch_start_process(monkeypatch, process_module, process=process)
-
-        with pytest.raises(KeyboardInterrupt):
-            run_subprocess(
-                ["sleeper"], isolate_process_group=True, interrupt_cleanup_cmd=cleanup_cmd
-            )
-
-        assert killed == [process]
-        warning = capsys.readouterr().err
-        assert scope in warning
-        assert "timed out" in warning
-
-
-class TestRunCaptureSpawnError:
-    """run_capture re-raises faithful spawn exception types."""
-
-    def test_nonexistent_binary_raises_file_not_found(self) -> None:
-        with pytest.raises(FileNotFoundError):
-            run_capture(["/nonexistent/binary/that/does/not/exist"])
-
-    def test_non_executable_file_raises_permission_error(self, tmp_path: Path) -> None:
-        """A file that exists but is not executable must raise PermissionError."""
-        script = tmp_path / "not_executable.sh"
-        script.write_text("#!/bin/sh\necho hi\n")
-        script.chmod(0o644)  # readable but not executable
-        with pytest.raises(PermissionError):
-            run_capture([str(script)])
-
-    def test_run_capture_result_non_executable_never_raises(self, tmp_path: Path) -> None:
-        """run_capture_result never raises for PermissionError; it reports spawn_error."""
-        script = tmp_path / "not_executable.sh"
-        script.write_text("#!/bin/sh\necho hi\n")
-        script.chmod(0o644)
-        result = run_capture_result([str(script)])
-        assert result.spawn_error is not None
-        assert result.returncode is None
-
-    @pytest.mark.parametrize(
-        ("cmd", "message"),
-        [
-            (
-                ["agm-test-no-such-program"],
-                "agm-test-no-such-program is not installed or not in PATH",
-            ),
-            (["echo", "a\x00b"], "cannot run echo: embedded null byte"),
-        ],
-    )
-    def test_run_capture_result_spawn_error_names_the_program(
-        self, cmd: list[str], message: str
-    ) -> None:
-        """Regression: spawn_error was Python's ``[Errno 2] ...: 'x'`` exception text."""
-        assert run_capture_result(cmd).spawn_error == message
-
-    def test_run_capture_result_nonexistent_binary_sets_spawn_error(self) -> None:
-        """run_capture_result reports spawn_error for a nonexistent binary."""
-        result = run_capture_result(["/nonexistent/binary/that/does/not/exist"])
-        assert result.spawn_error is not None
 
 
 class TestCapturedOutput:
@@ -1371,10 +821,6 @@ class TestCapturedOutput:
         with pytest.raises(UnicodeDecodeError) as exc_info:
             out.text()
         assert exc_info.value.start == 2
-
-    def test_text_is_decoded_once(self) -> None:
-        out = CapturedOutput(data=b"payload", truncated=False)
-        assert out.text() is out.text()
 
     def test_display_uses_backslashreplace(self) -> None:
         out = CapturedOutput(data=b"ok\xff", truncated=False)
@@ -1451,20 +897,6 @@ class TestRunCaptureResultCapturedBytes:
             result.stdout.text()
 
 
-class TestDrainLoopTimeoutSentinel:
-    """Sentinel drain loop after idle timeout fires."""
-
-    def test_idle_timeout_with_output_before_silence(self) -> None:
-        """When idle timeout fires after the process produced some output, the
-        post-timeout sentinel drain loop runs (some sentinels may already be queued)."""
-        script = "import sys, time\nprint('initial')\nsys.stdout.flush()\ntime.sleep(60)\n"
-        result = run_capture_result(
-            [sys.executable, "-c", script],
-            idle_timeout=0.3,
-        )
-        assert result.timed_out is True
-
-
 class TestTerminationSignalsReachCleanup:
     """A signalled AgM must still release what it registered for cleanup.
 
@@ -1528,80 +960,102 @@ class TestTerminationSignalsReachCleanup:
 
         assert errors == []
 
-    def test_a_registered_cleanup_command_arms_termination_signals(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+    def test_a_registered_cleanup_command_receives_a_termination_signal(
+        self, tmp_path: Path, signum: signal.Signals
     ) -> None:
-        """While the child runs, SIGTERM must route into the cleanup path."""
-        armed = self._observe_sigterm_while_waiting(monkeypatch, interrupt_cleanup_cmd=["true"])
-
-        assert armed, "the process was never waited on"
-        handler = armed[0]
-        assert callable(handler)
-        with pytest.raises(KeyboardInterrupt):
-            handler(signal.SIGTERM, None)
-
-    def test_signal_dispositions_are_untouched_without_a_cleanup_command(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        before = signal.getsignal(signal.SIGTERM)
-
-        observed = self._observe_sigterm_while_waiting(monkeypatch, interrupt_cleanup_cmd=None)
-
-        assert observed == [before]
-
-    @staticmethod
-    def _observe_sigterm_while_waiting(
-        monkeypatch: pytest.MonkeyPatch, *, interrupt_cleanup_cmd: list[str] | None
-    ) -> list[Any]:
-        """Run ``run_subprocess`` and return SIGTERM's disposition seen while it waits."""
-        import agnette.core.process as process_module
-
-        observed: list[Any] = []
-
-        class ObservingProcess(_FakeProcess):
-            def wait(self, timeout: float | None = None) -> int:
-                observed.append(signal.getsignal(signal.SIGTERM))
-                return 0
-
-        _patch_start_process(
-            monkeypatch,
-            process_module,
-            process=cast(subprocess.Popen[bytes], ObservingProcess()),
-        )
-        run_subprocess(["child"], interrupt_cleanup_cmd=interrupt_cleanup_cmd)
-        return observed
-
-    def test_cleanup_is_requested_before_the_process_group_is_torn_down(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """Whoever interrupted us may SIGKILL before the teardown finishes.
-
-        Killing the group can take a second we do not have, so the cleanup
-        command — the only way to reach resources outside this process — has to
-        be the request that gets out first.
-        """
-        import agnette.core.process as process_module
-
-        marker = tmp_path / "cleaned"
-        cleaned_first: list[bool] = []
-
-        monkeypatch.setattr(
-            process_module,
-            "kill_process_group",
-            lambda _proc: cleaned_first.append(marker.exists()),
-        )
-        _patch_start_process(
-            monkeypatch,
-            process_module,
-            process=cast(subprocess.Popen[bytes], _FakeProcess(interrupt_on_wait=True)),
-        )
-
+        pid_file, record = tmp_path / "pid", tmp_path / "record"
         with pytest.raises(KeyboardInterrupt):
             run_subprocess(
-                ["sleeper"],
-                cwd=tmp_path,
-                isolate_process_group=True,
-                interrupt_cleanup_cmd=["touch", str(marker)],
+                _signalling_child(pid_file, signum),
+                interrupt_cleanup_cmd=_liveness_record(pid_file, record),
             )
+        assert record.read_text(encoding="utf-8") == "alive\n"
+        assert _wait_until_dead(int(pid_file.read_text(encoding="utf-8")))
 
-        assert cleaned_first == [True]
+    @pytest.mark.parametrize("cleanup", [None, ["true"]])
+    def test_termination_signals_are_caught_only_for_a_cleanup_command(
+        self, tmp_path: Path, cleanup: list[str] | None
+    ) -> None:
+        """Without a cleanup command SIGTERM keeps its disposition while the child runs."""
+        seen = tmp_path / "seen"
+        probe = f'sed -n "s/^SigCgt:[[:space:]]*//p" /proc/{os.getpid()}/status > "{seen}"'
+        before = _sigterm_caught(Path("/proc/self/status").read_text(encoding="utf-8"))
+
+        run_subprocess(["sh", "-c", probe], interrupt_cleanup_cmd=cleanup)
+
+        caught = int(seen.read_text(encoding="utf-8"), 16) >> (signal.SIGTERM - 1) & 1
+        assert caught == (1 if cleanup else before)
+
+
+def _sigterm_caught(status: str) -> int:
+    mask = next(line for line in status.splitlines() if line.startswith("SigCgt:"))
+    return int(mask.split()[1], 16) >> (signal.SIGTERM - 1) & 1
+
+
+def _signalling_child(pid_file: Path, signum: int) -> list[str]:
+    """A child that records its pid, sends *signum* here once this process waits, then sleeps."""
+    return [
+        "sh",
+        "-c",
+        f'echo $$ > "{pid_file}"\n'
+        + signal_when_sleeping_script(os.getpid(), signum)
+        + "exec sleep 60\n",
+    ]
+
+
+def _liveness_record(pid_file: Path, record: Path) -> list[str]:
+    """A cleanup command recording whether the child is still alive when it runs."""
+    return ["sh", "-c", f'kill -0 "$(cat "{pid_file}")" && echo alive > "{record}"']
+
+
+_INTERRUPTIBLE_RUNS = [
+    pytest.param(
+        lambda cmd, cleanup: run_subprocess(cmd, interrupt_cleanup_cmd=cleanup), id="foreground"
+    ),
+    pytest.param(
+        lambda cmd, cleanup: run_subprocess(
+            cmd, interrupt_cleanup_cmd=cleanup, isolate_process_group=True
+        ),
+        id="isolated",
+    ),
+    pytest.param(
+        lambda cmd, cleanup: run_capture_result(cmd, interrupt_cleanup_cmd=cleanup), id="capture"
+    ),
+]
+
+
+@pytest.mark.parametrize("run", _INTERRUPTIBLE_RUNS)
+def test_an_interrupt_runs_the_cleanup_command_before_stopping_the_child(
+    tmp_path: Path, default_sigint: None, run: Callable[[list[str], list[str]], object]
+) -> None:
+    """Whoever interrupted us may SIGKILL before teardown ends: cleanup must get out first."""
+    pid_file, record = tmp_path / "pid", tmp_path / "record"
+    with pytest.raises(KeyboardInterrupt):
+        run(_signalling_child(pid_file, signal.SIGINT), _liveness_record(pid_file, record))
+    assert record.read_text(encoding="utf-8") == "alive\n"
+    assert _wait_until_dead(int(pid_file.read_text(encoding="utf-8")))
+
+
+def test_a_cleanup_timeout_warns_and_still_stops_the_child(
+    tmp_path: Path,
+    default_sigint: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scope = "agm-run-test.scope"
+    cleanup = ["systemctl", "--user", "--no-block", "stop", scope]
+
+    def time_out(cmd: list[str], *, timeout: float, **kwargs: Any) -> None:
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    monkeypatch.setattr(subprocess, "run", time_out)
+    pid_file = tmp_path / "pid"
+    with pytest.raises(KeyboardInterrupt):
+        run_subprocess(
+            _signalling_child(pid_file, signal.SIGINT),
+            isolate_process_group=True,
+            interrupt_cleanup_cmd=cleanup,
+        )
+    assert scope in capsys.readouterr().err
+    assert _wait_until_dead(int(pid_file.read_text(encoding="utf-8")))

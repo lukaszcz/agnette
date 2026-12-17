@@ -1,6 +1,5 @@
 import std/env::Environ
-# `exit` raises `RangeError` and `chdir` `FsError`; imported so the companion can construct them.
-import std/errors::RangeError
+# `chdir` raises `FsError`; imported so the companion can construct it.
 import std/fs::FsError
 import std/option::Option
 import std/path::path

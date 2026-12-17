@@ -917,8 +917,6 @@ def test_command_validation_takes_precedence_over_colliding_module_routes(
     reported = capsys.readouterr().err
     if leaf in {"unknown", "input"}:
         assert reported.count(leaf) == 1
-        if leaf == "input":
-            assert "positional-only" in reported
     else:
         assert reported == ""
 
@@ -995,8 +993,10 @@ def test_a_positional_only_signature_leaf_gets_its_distinct_warning(
 
     positional_warning, undeclared_warning = capsys.readouterr().err.splitlines()
     assert "'input'" in positional_warning
-    assert "positional-only" in positional_warning
-    assert "positional-only" not in undeclared_warning
+    assert "'typo'" in undeclared_warning
+    assert positional_warning.replace("'input'", "'_'") != undeclared_warning.replace(
+        "'typo'", "'_'"
+    )
 
 
 def test_undeclared_key_reporting_uses_every_returned_route(

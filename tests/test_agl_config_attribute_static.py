@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.diagnostics import AglError
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.typecheck.env import AglTypeError
@@ -31,6 +32,29 @@ def _check_multi(tmp_path: Path, modules: dict[str, str]) -> None:
     graph = make_file_graph_from_files(tmp_path, modules)
     resolved_program = resolve_program(graph)
     check_program(resolved_program)
+
+
+def _spanned(error: AglError, source: str) -> tuple[int, str]:
+    """Return *error*'s line and the *source* text its span covers."""
+    span = error.span
+    assert span is not None
+    return span.start_line, source[span.start_offset : span.end_offset]
+
+
+def _rejected(error: type[AglError], source: str) -> tuple[int, str]:
+    """Check single-module *source*, expecting *error*; return its location."""
+    with pytest.raises(error) as raised:
+        resolve_and_check_entry(source)
+    return _spanned(raised.value, source)
+
+
+def _rejected_multi(
+    error: type[AglError], tmp_path: Path, modules: dict[str, str]
+) -> tuple[int, str]:
+    """Check a multi-module program, expecting *error* located in its entry module."""
+    with pytest.raises(error) as raised:
+        _check_multi(tmp_path, modules)
+    return _spanned(raised.value, modules["entry"])
 
 
 class TestAcceptedConfigTargets:
@@ -290,266 +314,282 @@ class TestAcceptedFunctionParameterTargets:
 
 class TestRejectedConfigTargets:
     def test_a_plain_var_is_not_a_legal_target(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check("let count: int = 1\n\n@config(count = 2)\nprogram def main() -> unit = ()\n")
+        assert _rejected(
+            AglTypeError,
+            "let count: int = 1\n\n@config(count = 2)\nprogram def main() -> unit = ()\n",
+        ) == (3, "count")
 
     def test_a_function_is_not_a_legal_target(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "def helper() -> int = 1\n\n@config(helper = 2)\nprogram def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "def helper() -> int = 1\n\n@config(helper = 2)\nprogram def main() -> unit = ()\n",
+        ) == (3, "helper")
 
     def test_a_constructor_is_not_a_legal_target(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check("@config(Some = 2)\nprogram def main() -> unit = ()\n")
+        assert _rejected(AglTypeError, "@config(Some = 2)\nprogram def main() -> unit = ()\n") == (
+            1,
+            "Some",
+        )
 
     def test_the_program_own_signature_parameter_is_unresolved(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check("@config(count = 2)\nprogram def main(count: int) -> unit = ()\n")
+        assert _rejected(
+            AglScopeError, "@config(count = 2)\nprogram def main(count: int) -> unit = ()\n"
+        ) == (1, "count")
 
     def test_an_undefined_key_is_unresolved(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check("@config(unknown-name = 2)\nprogram def main() -> unit = ()\n")
+        assert _rejected(
+            AglScopeError, "@config(unknown-name = 2)\nprogram def main() -> unit = ()\n"
+        ) == (1, "unknown-name")
 
     def test_an_opt_name_spelling_does_not_name_the_param(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check(
-                '@param @opt-name("threshold") let count: int = 1\n\n'
-                "@config(threshold = 2)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglScopeError,
+            '@param @opt-name("threshold") let count: int = 1\n\n'
+            "@config(threshold = 2)\n"
+            "program def main() -> unit = ()\n",
+        ) == (3, "threshold")
 
     def test_duplicate_target_via_two_spellings_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "@param let count: int = 1\n\n"
-                "@config(count = 2, ::count = 3)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "@param let count: int = 1\n\n"
+            "@config(count = 2, ::count = 3)\n"
+            "program def main() -> unit = ()\n",
+        ) == (3, "::count")
 
     def test_a_non_constant_call_value_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "@param let count: int = 1\n"
-                "def helper() -> int = 2\n\n"
-                "@config(count = helper())\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "@param let count: int = 1\n"
+            "def helper() -> int = 2\n\n"
+            "@config(count = helper())\n"
+            "program def main() -> unit = ()\n",
+        ) == (4, "helper()")
 
     def test_a_reference_to_a_non_constant_binding_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "@param let count: int = 1\n"
-                "def helper() -> int = 2\n"
-                "let other: int = helper()\n\n"
-                "@config(count = other)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "@param let count: int = 1\n"
+            "def helper() -> int = 2\n"
+            "let other: int = helper()\n\n"
+            "@config(count = other)\n"
+            "program def main() -> unit = ()\n",
+        ) == (3, "helper()")
 
     def test_a_wrong_typed_value_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "@param let count: int = 1\n\n"
-                '@config(count = "not a number")\n'
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "@param let count: int = 1\n\n"
+            '@config(count = "not a number")\n'
+            "program def main() -> unit = ()\n",
+        ) == (3, '"not a number"')
 
     def test_an_engine_setting_wrong_typed_value_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "import std/config\n\n@config(config::trace = 1)\nprogram def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "import std/config\n\n@config(config::trace = 1)\nprogram def main() -> unit = ()\n",
+        ) == (3, "1")
 
     def test_a_non_engine_builtin_var_is_not_a_legal_target(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check("import std/env\n\n@config(env::environ = 0)\nprogram def main() -> unit = ()\n")
+        assert _rejected(
+            AglTypeError,
+            "import std/env\n\n@config(env::environ = 0)\nprogram def main() -> unit = ()\n",
+        ) == (3, "env::environ")
 
     def test_a_non_engine_builtin_var_is_not_a_legal_target_via_use_bare(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "import std/env\nuse std/env::environ\n\n"
-                "@config(environ = 0)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "import std/env\nuse std/env::environ\n\n"
+            "@config(environ = 0)\n"
+            "program def main() -> unit = ()\n",
+        ) == (4, "environ")
 
     def test_duplicate_target_via_two_engine_spellings_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "import std/config\nuse std/config::trace\n\n"
-                "@config(trace = true, config::trace = false)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "import std/config\nuse std/config::trace\n\n"
+            "@config(trace = true, config::trace = false)\n"
+            "program def main() -> unit = ()\n",
+        ) == (4, "config::trace")
 
     def test_duplicate_cross_module_target_via_two_spellings_is_rejected(
         self, tmp_path: Path
     ) -> None:
-        with pytest.raises(AglTypeError):
-            _check_multi(
-                tmp_path,
-                {
-                    "entry": (
-                        "import helper\n"
-                        "import helper::{value as v}\n\n"
-                        "@config(helper::value = 2, v = 3)\n"
-                        "program def main() -> unit = ()\n"
-                    ),
-                    "helper": "@param let value: int = 1\n",
-                },
-            )
+        assert _rejected_multi(
+            AglTypeError,
+            tmp_path,
+            {
+                "entry": (
+                    "import helper\n"
+                    "import helper::{value as v}\n\n"
+                    "@config(helper::value = 2, v = 3)\n"
+                    "program def main() -> unit = ()\n"
+                ),
+                "helper": "@param let value: int = 1\n",
+            },
+        ) == (4, "v")
 
     def test_a_body_local_let_is_not_in_scope_for_a_key(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check(
-                "def helper() -> int =\n"
-                "  let x: int = 1\n"
-                "  x\n\n"
-                "@config(x = 2)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglScopeError,
+            "def helper() -> int =\n"
+            "  let x: int = 1\n"
+            "  x\n\n"
+            "@config(x = 2)\n"
+            "program def main() -> unit = ()\n",
+        ) == (5, "x")
 
     def test_a_type_name_is_not_a_legal_key(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "enum Color =\n"
-                "  | Red\n"
-                "  | Green\n\n"
-                "@config(Color = 2)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "enum Color =\n"
+            "  | Red\n"
+            "  | Green\n\n"
+            "@config(Color = 2)\n"
+            "program def main() -> unit = ()\n",
+        ) == (5, "Color")
 
 
 class TestRejectedFunctionParameterTargets:
     def test_an_unknown_def_is_unresolved(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check("@config(nothing::steps = 7)\nprogram def main() -> unit = ()\n")
+        assert _rejected(
+            AglScopeError, "@config(nothing::steps = 7)\nprogram def main() -> unit = ()\n"
+        ) == (1, "nothing::steps")
 
     def test_an_unknown_parameter_of_a_def_is_unresolved(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check(
-                "def refine(@param steps: int = 4) -> int = steps\n\n"
-                "@config(refine::missing = 7)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglScopeError,
+            "def refine(@param steps: int = 4) -> int = steps\n\n"
+            "@config(refine::missing = 7)\n"
+            "program def main() -> unit = ()\n",
+        ) == (3, "refine::missing")
 
     def test_a_non_param_parameter_of_a_plain_def_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check(
-                "def refine(steps: int = 4) -> int = steps\n\n"
-                "@config(refine::steps = 7)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglScopeError,
+            "def refine(steps: int = 4) -> int = steps\n\n"
+            "@config(refine::steps = 7)\n"
+            "program def main() -> unit = ()\n",
+        ) == (3, "refine::steps")
 
     def test_a_non_param_parameter_of_an_imported_def_is_rejected(self, tmp_path: Path) -> None:
-        with pytest.raises(AglScopeError):
-            _check_multi(
-                tmp_path,
-                {
-                    "entry": (
-                        "import helper\n\n"
-                        "@config(helper::refine::steps = 7)\n"
-                        "program def main() -> unit = ()\n"
-                    ),
-                    "helper": "def refine(steps: int = 4) -> int = steps\n",
-                },
-            )
+        assert _rejected_multi(
+            AglScopeError,
+            tmp_path,
+            {
+                "entry": (
+                    "import helper\n\n"
+                    "@config(helper::refine::steps = 7)\n"
+                    "program def main() -> unit = ()\n"
+                ),
+                "helper": "def refine(steps: int = 4) -> int = steps\n",
+            },
+        ) == (3, "helper::refine::steps")
 
     def test_a_type_is_not_a_def(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check(
-                "record Box\n  steps: int\n\n"
-                "@config(Box::steps = 7)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglScopeError,
+            "record Box\n  steps: int\n\n"
+            "@config(Box::steps = 7)\n"
+            "program def main() -> unit = ()\n",
+        ) == (4, "Box::steps")
 
     def test_a_wrong_typed_value_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "def refine(@param steps: int = 4) -> int = steps\n\n"
-                '@config(refine::steps = "many")\n'
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "def refine(@param steps: int = 4) -> int = steps\n\n"
+            '@config(refine::steps = "many")\n'
+            "program def main() -> unit = ()\n",
+        ) == (3, '"many"')
 
     def test_a_wrong_typed_program_argument_value_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check('@config(main::x = "many")\nprogram def main(x: int) -> unit = ()\n')
+        assert _rejected(
+            AglTypeError, '@config(main::x = "many")\nprogram def main(x: int) -> unit = ()\n'
+        ) == (1, '"many"')
 
     def test_a_non_constant_value_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "def refine(@param steps: int = 4) -> int = steps\n"
-                "def helper() -> int = 2\n\n"
-                "@config(refine::steps = helper())\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "def refine(@param steps: int = 4) -> int = steps\n"
+            "def helper() -> int = 2\n\n"
+            "@config(refine::steps = helper())\n"
+            "program def main() -> unit = ()\n",
+        ) == (4, "helper()")
 
     def test_duplicate_target_via_two_spellings_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check(
-                "def refine(@param steps: int = 4) -> int = steps\n\n"
-                "@config(refine::steps = 7, ::refine::steps = 8)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglTypeError,
+            "def refine(@param steps: int = 4) -> int = steps\n\n"
+            "@config(refine::steps = 7, ::refine::steps = 8)\n"
+            "program def main() -> unit = ()\n",
+        ) == (3, "::refine::steps")
 
     def test_duplicate_cross_module_target_via_two_spellings_is_rejected(
         self, tmp_path: Path
     ) -> None:
-        with pytest.raises(AglTypeError):
-            _check_multi(
-                tmp_path,
-                {
-                    "entry": (
-                        "import helper\n\n"
-                        "@config(helper::refine::steps = 7, /helper::refine::steps = 8)\n"
-                        "program def main() -> unit = ()\n"
-                    ),
-                    "helper": "def refine(@param steps: int = 4) -> int = steps\n",
-                },
-            )
+        assert _rejected_multi(
+            AglTypeError,
+            tmp_path,
+            {
+                "entry": (
+                    "import helper\n\n"
+                    "@config(helper::refine::steps = 7, /helper::refine::steps = 8)\n"
+                    "program def main() -> unit = ()\n"
+                ),
+                "helper": "def refine(@param steps: int = 4) -> int = steps\n",
+            },
+        ) == (3, "/helper::refine::steps")
 
     def test_a_signature_parameter_is_still_unresolved_bare(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check("@config(x = 2)\nprogram def main(x: int) -> unit = ()\n")
+        assert _rejected(
+            AglScopeError, "@config(x = 2)\nprogram def main(x: int) -> unit = ()\n"
+        ) == (1, "x")
 
     def test_another_programs_argument_is_rejected(self) -> None:
-        with pytest.raises(AglScopeError):
-            _check(
-                "program def other(x: int = 1) -> unit = ()\n\n"
-                "@config(other::x = 2)\n"
-                "program def main() -> unit = ()\n"
-            )
+        assert _rejected(
+            AglScopeError,
+            "program def other(x: int = 1) -> unit = ()\n\n"
+            "@config(other::x = 2)\n"
+            "program def main() -> unit = ()\n",
+        ) == (3, "other::x")
 
     def test_another_modules_programs_argument_is_rejected(self, tmp_path: Path) -> None:
-        with pytest.raises(AglScopeError):
-            _check_multi(
-                tmp_path,
-                {
-                    "entry": (
-                        "import helper\n\n"
-                        "@config(helper::other::x = 2)\n"
-                        "program def main() -> unit = ()\n"
-                    ),
-                    "helper": "program def other(x: int = 1) -> unit = ()\n",
-                },
-            )
+        assert _rejected_multi(
+            AglScopeError,
+            tmp_path,
+            {
+                "entry": (
+                    "import helper\n\n"
+                    "@config(helper::other::x = 2)\n"
+                    "program def main() -> unit = ()\n"
+                ),
+                "helper": "program def other(x: int = 1) -> unit = ()\n",
+            },
+        ) == (3, "helper::other::x")
 
     def test_a_positional_only_program_argument_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check("@config(main::x = 5)\nprogram def main(@arg-pos x: int) -> unit = ()\n")
+        assert _rejected(
+            AglTypeError, "@config(main::x = 5)\nprogram def main(@arg-pos x: int) -> unit = ()\n"
+        ) == (1, "main::x")
 
     def test_a_positional_only_program_argument_with_default_is_rejected(self) -> None:
-        with pytest.raises(AglTypeError):
-            _check("@config(main::x = 5)\nprogram def main(@arg-pos x: int = 1) -> unit = ()\n")
+        assert _rejected(
+            AglTypeError,
+            "@config(main::x = 5)\nprogram def main(@arg-pos x: int = 1) -> unit = ()\n",
+        ) == (1, "main::x")
 
-    def test_the_diagnostic_names_the_function_as_spelled(self, tmp_path: Path) -> None:
-        with pytest.raises(AglScopeError, match="'r'"):
-            _check_multi(
-                tmp_path,
-                {
-                    "entry": (
-                        "import helper::{refine as r}\n\n"
-                        "@config(r::missing = 5)\n"
-                        "program def main() -> unit = ()\n"
-                    ),
-                    "helper": "def refine(@param steps: int = 4) -> int = steps\n",
-                },
-            )
+    def test_an_unknown_parameter_of_a_renamed_import_is_located_as_spelled(
+        self, tmp_path: Path
+    ) -> None:
+        assert _rejected_multi(
+            AglScopeError,
+            tmp_path,
+            {
+                "entry": (
+                    "import helper::{refine as r}\n\n"
+                    "@config(r::missing = 5)\n"
+                    "program def main() -> unit = ()\n"
+                ),
+                "helper": "def refine(@param steps: int = 4) -> int = steps\n",
+            },
+        ) == (3, "r::missing")

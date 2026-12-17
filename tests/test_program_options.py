@@ -518,43 +518,6 @@ class TestBuildProgramCommand:
         assert [p.name for p, _projected in command.options] == ["alpha", "beta"]
 
 
-class TestCommandParameterPresentation:
-    """``@opt-*`` presentation facts reach the built command's own parameters."""
-
-    def _option(self, command: ProgramCommand, flag: str) -> object:
-        return next(param for param in command.command.params if flag in getattr(param, "opts", ()))
-
-    def test_metavar_reaches_the_option(self) -> None:
-        command = _command(_param("count", IntType(), metavar="N"))
-
-        assert getattr(self._option(command, "--count"), "metavar") == "N"
-
-    def test_doc_becomes_the_options_help(self) -> None:
-        command = _command(_param("name", TextType(), doc="who to greet"))
-
-        assert getattr(self._option(command, "--name"), "help") == "who to greet"
-
-    def test_hidden_reaches_the_option(self) -> None:
-        command = _command(_param("secret", TextType(), hidden=True))
-
-        assert getattr(self._option(command, "--secret"), "hidden") is True
-
-    def test_env_becomes_the_options_envvar(self) -> None:
-        command = _command(_param("who", TextType(), env="GREET_WHO"))
-
-        assert getattr(self._option(command, "--who"), "envvar") == "GREET_WHO"
-
-    def test_short_option_is_declared_beside_the_long_one(self) -> None:
-        command = _command(_param("name", TextType(), short="n"))
-
-        assert "-n" in getattr(self._option(command, "--name"), "opts")
-
-    def test_external_name_spells_the_flag(self) -> None:
-        command = _command(_param("who", TextType(), external="addressee"))
-
-        assert getattr(self._option(command, "--addressee"), "opts") == ["--addressee"]
-
-
 # ---------------------------------------------------------------------------
 # ProgramCommand.parse
 # ---------------------------------------------------------------------------

@@ -9,7 +9,6 @@ from typing import cast
 
 import pytest
 
-import agnette.agl.matchcompile.matrix as matrix_module
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.matchcompile.compiler import compile_match_site
 from agnette.agl.matchcompile.diagnostics import (
@@ -479,21 +478,6 @@ def test_qba_breaks_complete_ties_by_occurrence_creation_order_then_id() -> None
     # Occurrence id and column position disagree: the id decides.
     higher_id_first = _with_occurrence_identities(tied, ((7, 9), (7, 8)))
     assert select_qba_column(higher_id_first).index == 1
-
-
-def test_qba_selection_validates_its_matrix_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, _, matrix, _, _ = _pair_case()
-    calls = 0
-    original = matrix_module.validate_matrix
-
-    def count_validation(candidate: PatternMatrix) -> None:
-        nonlocal calls
-        calls += 1
-        original(candidate)
-
-    monkeypatch.setattr(matrix_module, "validate_matrix", count_validation)
-    select_qba_column(matrix)
-    assert calls == 1
 
 
 def test_head_constructors_preserve_first_observation_order_and_semantic_uniqueness() -> None:

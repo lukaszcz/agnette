@@ -316,7 +316,7 @@ class TestEngineSettingShadowing:
         with pytest.raises(SystemExit) as exc_info:
             run(ExecArgs(file=str(entry), argument_tokens=["--no-trace", "--no-timeout"]))
 
-        assert exc_info.value.code != 0
+        assert exc_info.value.code == 1
 
     def test_the_exec_table_sets_the_engine_setting_and_leaves_the_argument(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], config_home: Callable[[str], None]

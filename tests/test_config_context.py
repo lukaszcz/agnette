@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-import agnette.config.context as context_module
 from agnette.config.context import current_config_context
 
 
@@ -46,49 +45,43 @@ def test_current_config_context_uses_explicit_proj_dir_pointing_to_agm(
     assert context.cwd == tmp_path
 
 
-def test_current_config_context_uses_discovered_project(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    home = tmp_path / "home"
-    cwd = tmp_path / "cwd"
-    project = tmp_path / "project"
-    cwd.mkdir()
-    monkeypatch.setattr(
-        context_module, "discover_current_project_dir", lambda cwd, env=None: project
-    )
+def _split_project(root: Path, env: dict[str, str]) -> Path:
+    project = root / "project"
+    (project / "repo" / "sub").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project / "repo", env=env, check=True)
+    return project
 
-    context = current_config_context(cwd=cwd, env={"HOME": str(home)})
+
+def test_current_config_context_discovers_the_project_of_its_cwd(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    project = _split_project(tmp_path, env)
+
+    context = current_config_context(cwd=project / "repo" / "sub", env=env)
 
     assert context.proj_dir == project
 
 
-def test_current_config_context_uses_none_when_discovery_exits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_current_config_context_has_no_project_outside_one(
+    tmp_path: Path, env: dict[str, str]
 ) -> None:
-    home = tmp_path / "home"
+    outside = tmp_path / "outside"
+    outside.mkdir()
 
-    def fail(_cwd: Path, *, env: dict[str, str] | None = None) -> Path:
-        del env
-        raise SystemExit(1)
-
-    monkeypatch.setattr(context_module, "discover_current_project_dir", fail)
-
-    context = current_config_context(cwd=tmp_path, env={"HOME": str(home)})
+    context = current_config_context(cwd=outside, env=env)
 
     assert context.proj_dir is None
 
 
 def test_current_config_context_resolves_implicit_cwd(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    home = tmp_path / "home"
-    target = tmp_path / "target"
-    target.mkdir()
+    project = _split_project(tmp_path, env)
     link = tmp_path / "link"
-    link.symlink_to(target, target_is_directory=True)
+    link.symlink_to(project / "repo" / "sub", target_is_directory=True)
     monkeypatch.chdir(link)
-    monkeypatch.setattr(context_module, "discover_current_project_dir", lambda cwd, env=None: cwd)
 
-    context = current_config_context(env={"HOME": str(home)})
+    context = current_config_context(env=env)
 
-    assert context.cwd == target
+    assert context.cwd == project / "repo" / "sub"
+    assert context.proj_dir == project

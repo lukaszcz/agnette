@@ -31,7 +31,6 @@ from tests._jev_helpers import (
     JevTransport,
     install_jev_transport,
     jev_roots,
-    load_jev_companion,
     mount_jev,
 )
 from tests._package_helpers import package_info
@@ -122,17 +121,6 @@ def probe(state: json) -> unit =
     )
 
     assert result.ok, result.diagnostics
-
-
-def test_registry_returns_the_loaded_jev_companion() -> None:
-    registry = ExternRegistry()
-    companion = load_jev_companion(
-        PipelineDriver(resolve_agent_spec=None, extern_registry=registry, get_sandbox_context=None),
-        registry,
-    )
-
-    assert callable(companion.open_client)
-    assert callable(companion.system_one)
 
 
 def test_scripted_transport_answers_through_the_swapped_client_seam(

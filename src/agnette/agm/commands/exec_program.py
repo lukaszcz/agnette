@@ -706,22 +706,6 @@ def run(
         resolve_trace_path=LiveTracePathResolver(command_name="exec", auto_path=trace_file),
     )
 
-    # Warnings live on their own channel and never affect the exit code;
-    # ``result.diagnostics`` holds only error-severity pre-execution failures.
-    # Warnings carry a ``warning:`` prefix to disambiguate them from error
-    # diagnostics on the shared stderr channel.
-    printed_warnings = {
-        (
-            diag.line,
-            diag.column,
-            diag.end_line,
-            diag.end_column,
-            diag.message,
-            diag.severity,
-        )
-        for diag in discovery.warnings
-    }
-
     # Keep result-to-exit handling inside the cleanup boundary: a failed result is a
     # primary program failure, just like an exception, and must not be replaced by a
     # secondary close failure. A termination signal exits through the same boundary,
@@ -753,21 +737,7 @@ def run(
             exit_for_agl_exception(exc)
             raise
 
-        for diag in result.warnings:
-            warning_key = (
-                diag.line,
-                diag.column,
-                diag.end_line,
-                diag.end_column,
-                diag.message,
-                diag.severity,
-            )
-            if warning_key not in printed_warnings:
-                print(
-                    format_diagnostic(diag, source_name=diagnostic_source_name),
-                    file=sys.stderr,
-                )
-
+        # The run's warnings are discovery's, already printed above.
         if result.ok:
             return
 
@@ -818,10 +788,6 @@ def run_registered(
     active package, and reserve ``agm exec``'s flags rather than a registered
     command's.
     """
-    if (package is None) != (command_path is None):
-        print("error: incomplete registered package command metadata", file=sys.stderr)
-        raise SystemExit(1)
-
     context = current_config_context()
     target = _resolve_installed_reference_or_exit(program, context=context, package_name=package)
 

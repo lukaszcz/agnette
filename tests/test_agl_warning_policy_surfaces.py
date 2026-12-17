@@ -468,7 +468,6 @@ def test_repl_open_denies_bootstrap_warnings_before_promoting_modules(tmp_path: 
     diagnostics = opened.open()
 
     assert _names(diagnostics) == [("error", "tab-indentation")]
-    assert opened._loaded_lib_modules == {}
     assert _names(opened.eval_entry("1").diagnostics) == [("error", "tab-indentation")]
 
 
@@ -497,7 +496,7 @@ def test_repl_open_applies_the_current_policy_to_cached_bootstrap_warnings(
     denied = ReplSession(stdlib_root=stdlib, warning_policy=_DENY_TAB)
 
     assert _names(denied.open()) == [("error", "tab-indentation")]
-    assert denied._loaded_lib_modules == {}
+    assert _names(denied.eval_entry("1").diagnostics) == [("error", "tab-indentation")]
 
 
 def test_repl_reset_discards_pending_bootstrap_warnings(tmp_path: Path) -> None:

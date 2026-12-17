@@ -42,7 +42,7 @@ program def main(mode: int) -> unit =
         print("banana".index-of?("zz"))
         let missing = try
           "banana".index-of("zz") as text
-        catch IndexError => "missing caught"
+        catch IndexError as error => "missing caught at %{error.index} of %{error.length}"
         print(missing)
     | 4 =>
         let value = " one,two,one "
@@ -52,6 +52,10 @@ program def main(mode: int) -> unit =
         print("ab".repeat(3))
         print("cat".pad-start(8, "01"))
         print("cat".pad-end(8, "01"))
+        print("😀".pad-start(3, "éx"))
+        print("😀".pad-end(4, "éx"))
+        print("text".pad-start(2, "0"))
+        print("text".pad-end(8, ""))
         print(value.starts-with(" one"))
         print(value.ends-with("one "))
         print(value.contains("two"))

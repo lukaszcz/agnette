@@ -1,6 +1,6 @@
 import std/array
 import std/option::Option
-import std/errors::{IndexError, RangeError}
+import std/errors::IndexError
 
 infixr ++ at prio + + 0
 

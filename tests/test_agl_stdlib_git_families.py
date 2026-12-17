@@ -1240,14 +1240,17 @@ try
   let _ = git::config::get?("nodots", "repo")
   print("returned")
 catch GitError as e =>
-  print(e.args == ["-C", "repo", "config", "-z", "--get", "--end-of-options", "nodots"])
+  print(e.args.contains("nodots"))
+  print(e.args.contains("--default"))
+  print(e.exit-code)
 """,
         tmp_path,
         monkeypatch,
         capsys,
     )
 
-    assert out.splitlines() == ["true"]
+    # The error reports the read itself, not the `--default` probe behind `get?`.
+    assert out.splitlines() == ["true", "false", "1"]
 
 
 def test_config_value_forms(

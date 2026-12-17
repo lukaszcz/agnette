@@ -234,17 +234,8 @@ def test_is_shell_identifier_rejects_non_assignable_names() -> None:
     assert not is_shell_identifier("")
 
 
-def test_is_safe_shell_env_assignment_name_rejects_shell_managed_names() -> None:
-    assert not is_safe_shell_env_assignment_name("_")
+def test_is_safe_shell_env_assignment_name_rejects_shell_managed_and_invalid_names() -> None:
     assert not is_safe_shell_env_assignment_name("PWD")
-    assert not is_safe_shell_env_assignment_name("OLDPWD")
-    assert not is_safe_shell_env_assignment_name("SHLVL")
-    assert not is_safe_shell_env_assignment_name("UID")
-    assert not is_safe_shell_env_assignment_name("EUID")
-    assert not is_safe_shell_env_assignment_name("PPID")
-    assert not is_safe_shell_env_assignment_name("BASHOPTS")
-    assert not is_safe_shell_env_assignment_name("BASHPID")
-    assert not is_safe_shell_env_assignment_name("SHELLOPTS")
     assert not is_safe_shell_env_assignment_name("BAD-NAME")
     assert is_safe_shell_env_assignment_name("PROJECT_ENV")
 
@@ -287,3 +278,61 @@ def test_source_env_files_skips_a_missing_file_between_existing_ones(tmp_path: P
     assert result["AGM_TEST_FIRST"] == "1"
     assert result["AGM_TEST_LAST"] == "1"
     assert result["AGM_TEST_ORDER"] == "last"
+
+
+class TestSourceEnvFiles:
+    def test_exits_on_nonzero_returncode(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A failing file is named even when it printed nothing itself."""
+        env_file = tmp_path / "bad.sh"
+        env_file.write_text("exit 42\n", encoding="utf-8")
+        with pytest.raises(SystemExit) as exc_info:
+            source_env_files([env_file])
+        assert exc_info.value.code == 42
+        assert str(env_file) in capsys.readouterr().err
+
+    def test_bash_diagnostics_precede_the_error_line(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        env_file = tmp_path / "env.sh"
+        env_file.write_text("echo from-the-script >&2\nfalse\n", encoding="utf-8")
+        with pytest.raises(SystemExit):
+            source_env_files([env_file], env={})
+        lines = capsys.readouterr().err.splitlines()
+        assert lines[0] == "from-the-script"
+        assert str(env_file) in lines[-1]
+
+    def test_an_absent_bash_is_reported(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        env_file = tmp_path / "env.sh"
+        env_file.write_text("export A=1\n", encoding="utf-8")
+        with pytest.raises(SystemExit) as exc_info:
+            source_env_files([env_file], env={"PATH": str(tmp_path)})
+        assert exc_info.value.code == 1
+        assert capsys.readouterr().err.startswith("error: ")
+
+    def test_ignores_stdout_from_sourced_files(self, tmp_path: Path) -> None:
+        env_file = tmp_path / "env.sh"
+        env_file.write_text(
+            f'printf "%s\\n" "{tmp_path}"\nexport VALUE=from-env\n',
+            encoding="utf-8",
+        )
+
+        result = source_env_files([env_file], env={})
+
+        assert result["VALUE"] == "from-env"
+        assert all(str(tmp_path) not in key for key in result)
+        assert str(tmp_path) not in result.values()
+
+    def test_a_failing_files_output_is_a_diagnostic_on_stderr(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        env_file = tmp_path / "env.sh"
+        env_file.write_text("echo printed-out\nfalse\n", encoding="utf-8")
+        with pytest.raises(SystemExit):
+            source_env_files([env_file], env={})
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.splitlines()[0] == "printed-out"

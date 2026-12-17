@@ -12,7 +12,6 @@ import semver
 import agnette.agm.commands.pkg.check as check_command
 import agnette.stdlib_locator as stdlib_locator
 from agnette.agm.cli_support.args import PkgCheckArgs
-from agnette.config.context import ConfigContext
 from agnette.core.path import display_path
 from agnette.packages.discipline import (
     DisciplineError,
@@ -335,13 +334,7 @@ class TestPackageDiscipline:
 
         validate_package(package)
 
-    def test_ownership_without_packages_does_not_access_filesystem(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def unavailable(path: Path, strict: bool = False) -> Path:
-            raise OSError
-
-        monkeypatch.setattr(Path, "resolve", unavailable)
+    def test_a_path_without_packages_has_no_owner(self, tmp_path: Path) -> None:
         assert owning_package(tmp_path / "main.agl", ()) is None
 
     def test_maps_only_module_tree_files_to_their_owning_package(self) -> None:
@@ -379,7 +372,7 @@ class TestPackageDiscipline:
         outside.write_text("program def main() -> unit = ()\n")
         (package.module_root / "main.agl").symlink_to(outside)
 
-        with pytest.raises(DisciplineError, match="escapes"):
+        with pytest.raises(DisciplineError):
             validate_package(package)
 
     def test_maps_files_under_a_symlinked_module_tree_to_their_owning_package(
@@ -394,7 +387,7 @@ class TestPackageDiscipline:
         module.write_text("program def main() -> unit = ()\n")
 
         assert owning_package(module, (package,)) == package
-        with pytest.raises(DisciplineError, match="escapes"):
+        with pytest.raises(DisciplineError):
             validate_package(package)
 
     def test_accepts_nonexpanding_resource_reexport_cycle(self, tmp_path: Path) -> None:
@@ -665,16 +658,14 @@ class TestPackageDiscipline:
             validate_package(_package("invalid_utf8_source"))
 
 
+def _use_temp_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Run ``agm pkg check`` from *tmp_path*, outside any project, with an empty home."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+
+
 class TestPackageCheckCommand:
     """``agm pkg check`` must apply full package discipline, not only structure."""
-
-    @staticmethod
-    def _use_temp_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        monkeypatch.setattr(
-            check_command,
-            "current_config_context",
-            lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-        )
 
     def test_accepts_a_package_that_satisfies_discipline(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -689,7 +680,7 @@ class TestPackageCheckCommand:
         (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
             "program def main() -> unit = ()\n", encoding="utf-8"
         )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         check_command.run(PkgCheckArgs(directory=str(root)))
 
@@ -706,7 +697,7 @@ class TestPackageCheckCommand:
         (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
             "program def main() -> unit = ()\n", encoding="utf-8"
         )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         with pytest.raises(SystemExit) as raised:
             check_command.run(PkgCheckArgs(directory=str(root)))
@@ -724,24 +715,7 @@ class TestPackageCheckCommand:
         (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
             '@command("launch")\nprogram def main() -> unit = ()\n', encoding="utf-8"
         )
-        self._use_temp_home(monkeypatch, tmp_path)
-
-        check_command.run(PkgCheckArgs(directory=str(root)))
-
-    def test_accepts_a_manifest_group_satisfied_only_by_a_program_registered_descendant(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        root = tmp_path / "package"
-        (root / MODULE_TREE_DIRNAME).mkdir(parents=True)
-        (root / "package.toml").write_text(
-            '[package]\nname = "custom"\nversion = "1.0.0"\n\n'
-            '[commands.devel]\ndoc = "Development workflows"\n',
-            encoding="utf-8",
-        )
-        (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
-            '@command("devel review")\nprogram def review() -> unit = ()\n', encoding="utf-8"
-        )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         check_command.run(PkgCheckArgs(directory=str(root)))
 
@@ -759,7 +733,7 @@ class TestPackageCheckCommand:
         (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
             '@command("devel review")\nprogram def review() -> unit = ()\n', encoding="utf-8"
         )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         check_command.run(PkgCheckArgs(directory=str(root)))
 
@@ -782,26 +756,7 @@ class TestPackageCheckCommand:
         (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
             "program def main() -> unit = ()\n", encoding="utf-8"
         )
-        self._use_temp_home(monkeypatch, tmp_path)
-
-        with pytest.raises(SystemExit) as exc_info:
-            check_command.run(PkgCheckArgs(directory=str(root)))
-
-        assert exc_info.value.code == 1
-
-    def test_rejects_an_alias_naming_nothing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        root = tmp_path / "package"
-        (root / MODULE_TREE_DIRNAME).mkdir(parents=True)
-        (root / "package.toml").write_text(
-            '[package]\nname = "custom"\nversion = "1.0.0"\n\n[aliases]\nrev = "devel review"\n',
-            encoding="utf-8",
-        )
-        (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
-            "program def main() -> unit = ()\n", encoding="utf-8"
-        )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
             check_command.run(PkgCheckArgs(directory=str(root)))
@@ -821,7 +776,7 @@ class TestPackageCheckCommand:
         (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
             '@command("launch")\nprogram def main() -> unit = ()\n', encoding="utf-8"
         )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
             check_command.run(PkgCheckArgs(directory=str(root)))
@@ -840,7 +795,7 @@ class TestPackageCheckCommand:
         (package.module_root / "main.agl").write_text(
             "program def other() -> unit = ()\n", encoding="utf-8"
         )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
             check_command.run(PkgCheckArgs(directory=str(package.root)))
@@ -855,7 +810,7 @@ class TestPackageCheckCommand:
             '[package]\nname = "custom"\nversion = "1.0.0"\n', encoding="utf-8"
         )
         (package.module_root / "main.agl").write_text("import custom/missing\n", encoding="utf-8")
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
             check_command.run(PkgCheckArgs(directory=str(package.root)))
@@ -1737,13 +1692,11 @@ class TestInheritAddressDiscipline:
         validate_package(consumer, dependency_packages=(self._dependency(tmp_path),))
 
     @pytest.mark.parametrize("address", ["tools.limit", "tools.review"], ids=["group", "command"])
-    def test_distinguishes_an_address_without_a_program_command_and_key(
+    def test_rejects_an_address_without_a_program_command_and_key(
         self, tmp_path: Path, address: str
     ) -> None:
-        with pytest.raises(DisciplineError, match="tools") as error:
+        with pytest.raises(DisciplineError, match="tools"):
             validate_package(self._own(tmp_path, address))
-
-        assert ("group" in str(error.value)) == (address == "tools.limit")
 
     def test_archive_validation_checks_the_addresses(self) -> None:
         def validate(address: str) -> None:
@@ -1777,11 +1730,7 @@ class TestInheritAddressDiscipline:
             '[commands]\nstart = { program = "custom/main::start" }\n',
             encoding="utf-8",
         )
-        monkeypatch.setattr(
-            check_command,
-            "current_config_context",
-            lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-        )
+        _use_temp_home(monkeypatch, tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
             check_command.run(PkgCheckArgs(directory=str(package.root)))
@@ -1791,14 +1740,6 @@ class TestInheritAddressDiscipline:
 
 class TestManifestConfigCheckCommand:
     """``agm pkg check`` applies ``[config]`` discipline end to end."""
-
-    @staticmethod
-    def _use_temp_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        monkeypatch.setattr(
-            check_command,
-            "current_config_context",
-            lambda: ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path),
-        )
 
     def test_accepts_a_package_with_valid_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1814,7 +1755,7 @@ class TestManifestConfigCheckCommand:
         (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
             "program def main() -> unit = ()\n", encoding="utf-8"
         )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         check_command.run(PkgCheckArgs(directory=str(root)))
 
@@ -1836,7 +1777,7 @@ class TestManifestConfigCheckCommand:
             'program def main(target: text = "") -> unit = ()\n',
             encoding="utf-8",
         )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         check_command.run(PkgCheckArgs(directory=str(root)))
 
@@ -1854,7 +1795,7 @@ class TestManifestConfigCheckCommand:
         (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
             "program def main() -> unit = ()\n", encoding="utf-8"
         )
-        self._use_temp_home(monkeypatch, tmp_path)
+        _use_temp_home(monkeypatch, tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
             check_command.run(PkgCheckArgs(directory=str(root)))

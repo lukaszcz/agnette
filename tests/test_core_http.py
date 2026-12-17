@@ -360,17 +360,6 @@ def test_perform_keeps_caller_and_intermediate_cookies_on_a_same_host_redirect()
     adapter.assert_complete()
 
 
-def test_redirect_without_a_source_request_is_ignored() -> None:
-    session = http.open_session()
-    assert isinstance(session, http._Session)
-    prepared = requests.Request(method="GET", url="https://example.org/final").prepare()
-    response = requests.Response()
-
-    session.rebuild_auth(prepared, response)
-
-    assert "Cookie" not in prepared.headers
-
-
 def test_perform_strips_the_authorization_header_on_a_cross_host_redirect() -> None:
     session, adapter = fake_session(
         [
@@ -783,14 +772,16 @@ def test_perform_streams_the_response() -> None:
     adapter.assert_complete()
 
 
-def test_perform_reports_a_non_negative_elapsed_time() -> None:
+def test_perform_reports_the_elapsed_time(monkeypatch: pytest.MonkeyPatch) -> None:
     session, adapter = fake_session([{"status": 200, "body": ""}])
+    clock = iter([10.0, 12.5])
+    monkeypatch.setattr(http.time, "monotonic", lambda: next(clock))
 
     result = http.perform(
         session, http.RequestSpec(method="GET", url="https://example.org/x", timeout_seconds=5.0)
     )
 
-    assert result.elapsed >= 0
+    assert result.elapsed == 2.5
     adapter.assert_complete()
 
 

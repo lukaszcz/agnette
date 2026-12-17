@@ -48,7 +48,8 @@ def below(upper: int) -> int:
 def between(lower: int, upper: int) -> int:
     """Return an integer in the closed interval ``[lower, upper]``."""
     if lower > upper:
-        raise AglException(RangeError(message=f"Lower bound {lower} exceeds upper bound {upper}"))
+        message = f"Lower bound {lower} exceeds upper bound {upper}"
+        raise AglException(RangeError(message=message))
     return _random().randint(lower, upper)
 
 

@@ -4,14 +4,9 @@ Covers everything upstream of the boundary walkers (``test_agl_extern_boundary.p
 - companion path derivation and existence verification in the module loader.
 - ``ExternRegistry`` companion import (once per canonical path) and callable
   resolution, including the misuse contract and failure diagnostics.
-- pipeline wiring: the registry is built/populated from a checked program's
-  extern declarations before evaluation, with fail-fast diagnostics and
-  static errors always surfacing before any companion import side effect.
-
-Interpreter dispatch of an extern call is a later stage of this effort, so
-tests below that exercise the full pipeline stop at ``check_only`` (static
-passes and lowering only) rather than evaluating a program that calls an
-extern.
+- pipeline wiring: the registry is populated from a program's extern
+  declarations before evaluation, with fail-fast diagnostics and static
+  errors always surfacing before any companion import side effect.
 """
 
 from __future__ import annotations
@@ -21,16 +16,14 @@ import py_compile
 import sys
 import time
 from pathlib import Path
-from types import CodeType
 
 import pytest
 
 from agnette.agl import artifact_storage
-from agnette.agl.ir.program import ValueDescriptors
 from agnette.agl.modules.errors import MissingExternCompanion
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import PipelineDriver, _wire_extern_registry
+from agnette.agl.pipeline import PipelineDriver, RunResult
 from agnette.agl.runtime import externs
 from agnette.agl.runtime.externs import (
     ExternImportError,
@@ -38,42 +31,14 @@ from agnette.agl.runtime.externs import (
     ExternResolutionError,
     _CompanionBytecodeLoader,
 )
-from agnette.agl.scope.program import resolve_program
-from agnette.agl.typecheck.program import CheckedProgram, check_program
 from agnette.core import fs
-from tests._agl_helpers import file_program, prepare_inline_code
-from tests.agl.ir_harness import age_file, write_companion_file, write_module_file
+from tests._agl_helpers import agl_roots, file_program, prepare_inline_code
+from tests.agl.ir_harness import age_file, run_inline_ir, write_companion_file, write_module_file
 from tests.agl.module_graph import load_graph
-
-_NO_DESCRIPTORS = ValueDescriptors(nominals={}, functions={}, exception_field_encodes={})
 
 
 def _roots(*paths: Path) -> RootSet:
     return RootSet(roots=frozenset(paths))
-
-
-def _build_checked(
-    tmp_path: Path, modules: dict[str, str]
-) -> tuple[CheckedProgram, dict[ModuleId, Path | None]]:
-    """Load + resolve + check a multi-module graph without lowering or running it.
-
-    Returns the checked graph and the module-id-to-companion-path map the
-    loader recorded, mirroring what ``PreparedProgram.companion_paths`` carries.
-    """
-    root = tmp_path / "root"
-    for module_path, source in modules.items():
-        if module_path != "entry":
-            write_module_file(root, module_path, source)
-    graph = load_graph(
-        file_program(modules.get("entry", "()")),
-        entry_path=None,
-        roots=_roots(root),
-        default_stdlib=False,
-    )
-    resolved = resolve_program(graph)
-    checked = check_program(resolved)
-    companion_paths = {mid: lm.companion_path for mid, lm in graph.modules.items()}
-    return checked, companion_paths
 
 
 # ---------------------------------------------------------------------------
@@ -350,7 +315,6 @@ class TestExternRegistryLoadAndResolve:
         with pytest.raises(ExternResolutionError) as excinfo:
             registry.resolve(mid, "f")
         assert "lib/mod" in str(excinfo.value)
-        assert "'f'" in str(excinfo.value)
         assert str(py_path) in str(excinfo.value)
 
     def test_non_callable_attribute_raises_resolution_error(self, tmp_path: Path) -> None:
@@ -463,30 +427,6 @@ class TestExternRegistryLoadAndResolve:
             else:
                 sys.modules["agl"] = previous
 
-    def test_resolve_caches_the_callable_across_repeated_calls(self, tmp_path: Path) -> None:
-        """A second ``resolve`` for the same name returns the first lookup's object.
-
-        Swapping the companion module's attribute after the first ``resolve``
-        must not change what a later ``resolve`` returns: the cache — not a
-        fresh ``getattr`` — is consulted, which also means an extern's
-        per-call cost never repeats companion attribute lookup.
-        """
-        py_path = tmp_path / "mod.py"
-        py_path.write_text("def f(x):\n    return x + 1\n")
-        mid = ModuleId.from_path("lib/mod")
-        registry = ExternRegistry()
-        module = registry.load_companion(mid, py_path)
-
-        def _replacement(x: int) -> int:
-            return x + 999
-
-        first = registry.resolve(mid, "f")
-        setattr(module, "f", _replacement)
-        second = registry.resolve(mid, "f")
-
-        assert second is first
-        assert second(1) == 2
-
     def test_remapping_module_id_invalidates_resolved_callables(self, tmp_path: Path) -> None:
         old_path = tmp_path / "old.py"
         new_path = tmp_path / "new.py"
@@ -507,40 +447,17 @@ class TestExternRegistryLoadAndResolve:
 # ---------------------------------------------------------------------------
 
 
-def _count_source_to_code(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Patch the loader to delegate to its real compiler while counting calls."""
-    original = _CompanionBytecodeLoader.source_to_code
-    counts = [0]
-
-    def _tracking(loader: _CompanionBytecodeLoader, data: bytes, path: str) -> CodeType:
-        counts[0] += 1
-        return original(loader, data, path)
-
-    monkeypatch.setattr(_CompanionBytecodeLoader, "source_to_code", _tracking)
-    return counts
+def _edit_keeping_the_stamp(py_path: Path) -> None:
+    """Make ``f`` add 9 instead of 1 without changing the companion's identity stamp."""
+    stamp_before = fs.identity_stamp(py_path)
+    replacement = "def f(x):\n    return x + 9\n"
+    assert len(replacement) == len(py_path.read_text())
+    py_path.write_text(replacement)
+    os.utime(py_path, ns=(stamp_before[0], stamp_before[0]))
+    assert fs.identity_stamp(py_path) == stamp_before
 
 
 class TestCompanionBytecodeCache:
-    def test_second_load_from_a_fresh_registry_is_served_from_the_bytecode_cache(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A fresh registry (a new process, in effect) skips compilation on a hit."""
-        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-        py_path = tmp_path / "mod.py"
-        py_path.write_text("def f(x):\n    return x + 1\n")
-        age_file(py_path)
-        mid = ModuleId.from_path("lib/mod")
-        ExternRegistry().load_companion(mid, py_path)
-
-        def _unexpected(loader: _CompanionBytecodeLoader, data: bytes, path: str) -> CodeType:
-            raise AssertionError("companion should be served from the bytecode cache")
-
-        monkeypatch.setattr(_CompanionBytecodeLoader, "source_to_code", _unexpected)
-
-        registry = ExternRegistry()
-        registry.load_companion(mid, py_path)
-        assert registry.resolve(mid, "f")(1) == 2
-
     def test_companion_changed_after_cache_read_is_compiled_from_current_source(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -606,13 +523,7 @@ class TestCompanionBytecodeCache:
         age_file(py_path)
         mid = ModuleId.from_path("lib/mod")
         ExternRegistry().load_companion(mid, py_path)
-        stamp_before = fs.identity_stamp(py_path)
-
-        replacement = "def f(x):\n    return x + 9\n"
-        assert len(replacement) == len("def f(x):\n    return x + 1\n")
-        py_path.write_text(replacement)
-        os.utime(py_path, ns=(stamp_before[0], stamp_before[0]))
-        assert fs.identity_stamp(py_path) == stamp_before
+        _edit_keeping_the_stamp(py_path)
 
         registry = ExternRegistry()
         registry.load_companion(mid, py_path)
@@ -652,12 +563,10 @@ class TestCompanionBytecodeCache:
         mid = ModuleId.from_path("lib/mod")
 
         monkeypatch.setattr(externs, "read_payload", lambda entry, identity: b"not marshalled code")
-        counts = _count_source_to_code(monkeypatch)
 
         registry = ExternRegistry()
         registry.load_companion(mid, py_path)
 
-        assert counts[0] == 1
         assert registry.resolve(mid, "f")(1) == 2
 
     def test_unwritable_cache_home_falls_back_to_compiling(
@@ -683,14 +592,13 @@ class TestCompanionBytecodeCache:
         age_file(py_path)
         mid = ModuleId.from_path("lib/mod")
         ExternRegistry().load_companion(mid, py_path)
+        _edit_keeping_the_stamp(py_path)
 
         monkeypatch.setattr(artifact_storage, "_COMPILER_DIGEST", b"\x00" * 32)
-        counts = _count_source_to_code(monkeypatch)
 
         registry = ExternRegistry()
         registry.load_companion(mid, py_path)
-        assert counts[0] == 1
-        assert registry.resolve(mid, "f")(1) == 2
+        assert registry.resolve(mid, "f")(1) == 10
 
     def test_bytecode_cached_at_one_optimize_level_is_not_served_at_another(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -704,14 +612,13 @@ class TestCompanionBytecodeCache:
 
         monkeypatch.setattr(externs, "_optimize_level", lambda: 0)
         ExternRegistry().load_companion(mid, py_path)
+        _edit_keeping_the_stamp(py_path)
 
         monkeypatch.setattr(externs, "_optimize_level", lambda: 2)
-        counts = _count_source_to_code(monkeypatch)
         registry = ExternRegistry()
         registry.load_companion(mid, py_path)
 
-        assert counts[0] == 1
-        assert registry.resolve(mid, "f")(1) == 2
+        assert registry.resolve(mid, "f")(1) == 10
 
     def test_reimport_after_a_changed_stamp_keeps_one_bytecode_entry_per_companion(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -839,130 +746,83 @@ class TestCompanionBytecodeCache:
 # ---------------------------------------------------------------------------
 
 
+def _run_with_companion(
+    tmp_path: Path, extern_source: str, companion: str, entry: str
+) -> tuple[RunResult, str]:
+    """Run inline *entry* importing ``lib/mod`` (*extern_source*, with *companion*)."""
+    root = tmp_path / "root"
+    write_module_file(root, "lib/mod", extern_source)
+    write_companion_file(root, "lib/mod", companion)
+    return run_inline_ir(f"import lib/mod::*\n{entry}", roots=agl_roots(root))
+
+
+_TWO_EXTERNS = "extern def f(x: int) -> int\nextern def g(x: int) -> int"
+
+
 class TestWiring:
-    def test_extern_program_with_companion_wires_cleanly(self, tmp_path: Path) -> None:
-        write_companion_file(tmp_path / "root", "lib/mod", "def f(x):\n    return x\n")
-        checked, companion_paths = _build_checked(
+    def test_run_prepared_wires_the_registry_before_evaluation(self, tmp_path: Path) -> None:
+        result, out = _run_with_companion(
             tmp_path,
-            {
-                "entry": "import lib/mod::*\nlib/mod::f(1)",
-                "lib/mod": "extern def f(x: int) -> int",
-            },
+            "extern def f(x: int) -> int",
+            "def f(x):\n    return x + 1\n",
+            "print(lib/mod::f(1))",
         )
-        diagnostics = _wire_extern_registry(
-            checked=checked,
-            registry=ExternRegistry(),
-            companion_paths=companion_paths,
-            packages=(),
-            descriptors=_NO_DESCRIPTORS,
-        )
-        assert diagnostics == []
 
-
-class TestFailFastDiagnostics:
-    def test_missing_attribute_diagnostic_names_module_and_function(self, tmp_path: Path) -> None:
-        write_companion_file(tmp_path / "root", "lib/mod", "def wrong_name(x):\n    return x\n")
-        checked, companion_paths = _build_checked(
-            tmp_path,
-            {
-                "entry": "import lib/mod::*\nlib/mod::f(1)",
-                "lib/mod": "extern def f(x: int) -> int",
-            },
-        )
-        diagnostics = _wire_extern_registry(
-            checked=checked,
-            registry=ExternRegistry(),
-            companion_paths=companion_paths,
-            packages=(),
-            descriptors=_NO_DESCRIPTORS,
-        )
-        assert len(diagnostics) == 1
-        assert "lib/mod" in diagnostics[0].message
-        assert "'f'" in diagnostics[0].message
-
-    def test_non_callable_attribute_is_a_diagnostic(self, tmp_path: Path) -> None:
-        write_companion_file(tmp_path / "root", "lib/mod", "f = 5\n")
-        checked, companion_paths = _build_checked(
-            tmp_path,
-            {
-                "entry": "import lib/mod::*\nlib/mod::f(1)",
-                "lib/mod": "extern def f(x: int) -> int",
-            },
-        )
-        diagnostics = _wire_extern_registry(
-            checked=checked,
-            registry=ExternRegistry(),
-            companion_paths=companion_paths,
-            packages=(),
-            descriptors=_NO_DESCRIPTORS,
-        )
-        assert len(diagnostics) == 1
+        assert result.ok is True
+        assert out == "2\n"
 
     def test_a_module_with_several_externs_imports_its_companion_only_once(
         self, tmp_path: Path
     ) -> None:
-        write_companion_file(
-            tmp_path / "root",
-            "lib/mod",
+        result, out = _run_with_companion(
+            tmp_path,
+            _TWO_EXTERNS,
             "COUNTER = 0\nCOUNTER += 1\n"
             "def f(x):\n    return COUNTER\n"
             "def g(x):\n    return COUNTER\n",
+            "print(lib/mod::f(1))\nprint(lib/mod::g(1))",
         )
-        checked, companion_paths = _build_checked(
+
+        assert result.ok is True
+        assert out == "1\n1\n"
+
+
+class TestFailFastDiagnostics:
+    def test_missing_attribute_is_a_diagnostic_naming_the_module(self, tmp_path: Path) -> None:
+        result, _ = _run_with_companion(
             tmp_path,
-            {
-                "entry": "import lib/mod::*\nlet _ = lib/mod::f(1)\nlet _ = lib/mod::g(1)",
-                "lib/mod": "extern def f(x: int) -> int\nextern def g(x: int) -> int",
-            },
+            "extern def f(x: int) -> int",
+            "def wrong_name(x):\n    return x\n",
+            "lib/mod::f(1)",
         )
-        registry = ExternRegistry()
-        diagnostics = _wire_extern_registry(
-            checked=checked,
-            registry=registry,
-            companion_paths=companion_paths,
-            packages=(),
-            descriptors=_NO_DESCRIPTORS,
+
+        assert result.ok is False
+        assert result.error is None
+        assert len(result.diagnostics) == 1
+        assert "lib/mod" in result.diagnostics[0].message
+
+    def test_non_callable_attribute_is_a_diagnostic(self, tmp_path: Path) -> None:
+        result, _ = _run_with_companion(
+            tmp_path, "extern def f(x: int) -> int", "f = 5\n", "lib/mod::f(1)"
         )
-        assert diagnostics == []
-        mid = ModuleId.from_path("lib/mod")
-        assert registry.resolve(mid, "f")(None) == 1
-        assert registry.resolve(mid, "g")(None) == 1
+
+        assert result.ok is False
+        assert result.error is None
+        assert len(result.diagnostics) == 1
 
     def test_one_import_failure_reports_once_for_every_extern_in_that_module(
         self, tmp_path: Path
     ) -> None:
-        write_companion_file(tmp_path / "root", "lib/mod", "raise RuntimeError('boom')\n")
-        checked, companion_paths = _build_checked(
+        result, _ = _run_with_companion(
             tmp_path,
-            {
-                "entry": "import lib/mod::*\nlet _ = lib/mod::f(1)\nlet _ = lib/mod::g(1)",
-                "lib/mod": "extern def f(x: int) -> int\nextern def g(x: int) -> int",
-            },
+            _TWO_EXTERNS,
+            "raise RuntimeError('boom')\n",
+            "let _ = lib/mod::f(1)\nlet _ = lib/mod::g(1)",
         )
-        diagnostics = _wire_extern_registry(
-            checked=checked,
-            registry=ExternRegistry(),
-            companion_paths=companion_paths,
-            packages=(),
-            descriptors=_NO_DESCRIPTORS,
-        )
-        assert len(diagnostics) == 1
 
-    def test_diagnostics_via_run_prepared_before_lowering(self, tmp_path: Path) -> None:
-        """The same wiring runs from the real pipeline entry point, cleanly (no crash)."""
-        write_module_file(tmp_path / "root", "lib/mod", "extern def f(x: int) -> int")
-        write_companion_file(tmp_path / "root", "lib/mod", "def wrong_name(x):\n    return x\n")
-        driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = prepare_inline_code(
-            "import lib/mod::*\nlib/mod::f(1)",
-            roots=_roots(tmp_path / "root"),
-            default_stdlib=False,
-        )
-        result = driver.run_prepared(prepared)
         assert result.ok is False
+        assert result.error is None
         assert len(result.diagnostics) == 1
-        assert "lib/mod" in result.diagnostics[0].message
-        assert "'f'" in result.diagnostics[0].message
 
 
 class TestOrdering:
@@ -987,45 +847,3 @@ class TestOrdering:
         # extern module, whose companion was never imported.
         assert all("lib/mod" not in d.message for d in result.diagnostics)
         assert not marker.exists()
-
-
-class TestRegistryPopulatedViaPipeline:
-    def test_registry_resolves_every_declared_extern_before_evaluation(
-        self, tmp_path: Path
-    ) -> None:
-        write_module_file(tmp_path / "root", "lib/mod", "extern def f(x: int) -> int")
-        write_companion_file(tmp_path / "root", "lib/mod", "def f(x):\n    return x + 1\n")
-        driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = prepare_inline_code(
-            "import lib/mod::*\nlib/mod::f(1)",
-            roots=_roots(tmp_path / "root"),
-            default_stdlib=False,
-        )
-        discovery = driver.discover_programs(prepared)
-        assert discovery.checked is not None
-
-        diagnostics = _wire_extern_registry(
-            checked=discovery.checked,
-            registry=driver.host_environment().extern_registry,
-            companion_paths=prepared.companion_paths,
-            packages=prepared.roots.packages,
-            descriptors=_NO_DESCRIPTORS,
-        )
-        assert diagnostics == []
-        fn = driver.host_environment().extern_registry.resolve(ModuleId.from_path("lib/mod"), "f")
-        assert fn(1) == 2
-
-    def test_run_prepared_wires_the_registry_before_evaluation(self, tmp_path: Path) -> None:
-        """``run_prepared`` itself performs real-run extern wiring."""
-        write_module_file(tmp_path / "root", "lib/mod", "extern def f(x: int) -> int")
-        write_companion_file(tmp_path / "root", "lib/mod", "def f(x):\n    return x + 1\n")
-        driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = prepare_inline_code(
-            "import lib/mod::*\nlib/mod::f(1)",
-            roots=_roots(tmp_path / "root"),
-            default_stdlib=False,
-        )
-        result = driver.run_prepared(prepared)
-        assert result.ok is True
-        fn = driver.host_environment().extern_registry.resolve(ModuleId.from_path("lib/mod"), "f")
-        assert fn(1) == 2

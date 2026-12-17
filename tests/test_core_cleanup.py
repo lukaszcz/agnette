@@ -19,6 +19,20 @@ def test_preserve_primary_error_runs_cleanup_on_a_clean_exit() -> None:
     assert ran == [True]
 
 
+def test_preserve_primary_error_propagates_a_failing_cleanup_after_a_clean_body() -> None:
+    cleanup_error = RuntimeError("cleanup failed")
+
+    def _fail() -> None:
+        raise cleanup_error
+
+    with pytest.raises(RuntimeError) as raised:
+        with preserve_primary_error(_fail, label="cleanup"):
+            pass
+
+    assert raised.value is cleanup_error
+    assert notes_of(raised.value) == ()
+
+
 def test_preserve_primary_error_keeps_the_active_exception_and_still_cleans_up() -> None:
     ran = []
     with pytest.raises(ValueError, match="primary"):

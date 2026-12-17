@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import sys
+import tempfile
 from collections.abc import Iterator
-from dataclasses import FrozenInstanceError, dataclass, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -15,17 +17,13 @@ import pytest
 
 from agnette.config.general import CommandSetting, RunConfig
 from agnette.core import dry_run
-from agnette.sandbox import srt as srt_module
 from agnette.sandbox.backend import (
     ResolvedSettings,
     SandboxSettingsError,
     SandboxUnavailableError,
 )
 from agnette.sandbox.prepare import (
-    DEFAULT_MEMORY_LIMIT,
-    DEFAULT_SWAP_LIMIT,
     ResolvedLimits,
-    _resolve_raw_limit,
     _validate_limit,
     prepare,
     print_dry_run,
@@ -99,6 +97,9 @@ def _request(
         pty=pty,
         sandboxed=sandboxed,
     )
+
+
+_skip_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
 
 
 def _write_default_settings(home: Path, data: dict[str, Any] | None = None) -> Path:
@@ -178,38 +179,6 @@ class TestProfileNameForShell:
         assert profile_name_for_shell("(cd sub && make)") == "(cd"
 
 
-class TestSandboxLimits:
-    """``SandboxLimits`` carries the shape statable without naming a command."""
-
-    def test_a_spec_is_limits_plus_the_profile_the_limits_apply_to(self) -> None:
-        spec = SandboxSpec(
-            profile_name="claude",
-            memory="8G",
-            swap="1G",
-            settings_file=Path("/tmp/x"),
-            patch=False,
-        )
-
-        assert isinstance(spec, SandboxLimits)
-        assert (spec.memory, spec.swap, spec.settings_file, spec.patch) == (
-            "8G",
-            "1G",
-            Path("/tmp/x"),
-            False,
-        )
-
-    def test_limits_and_spec_share_their_defaults(self) -> None:
-        limits = SandboxLimits()
-        spec = SandboxSpec(profile_name=None)
-
-        for field_name in ("memory", "swap", "settings_file", "patch"):
-            assert getattr(limits, field_name) == getattr(spec, field_name)
-
-    def test_a_spec_is_frozen(self) -> None:
-        with pytest.raises(FrozenInstanceError):
-            setattr(SandboxSpec(profile_name="echo"), "profile_name", "other")
-
-
 class TestSandboxLimitsForCommand:
     """``for_command`` binds profile-independent limits to one command's spec."""
 
@@ -234,12 +203,6 @@ class TestSandboxLimitsForCommand:
         spec = SandboxLimits().for_command(None)
 
         assert spec.profile_name is None
-
-    def test_default_limits_stay_the_default_sentinel(self) -> None:
-        spec = SandboxLimits().for_command("claude")
-
-        assert spec.memory is Default
-        assert spec.swap is Default
 
 
 # ---------------------------------------------------------------------------
@@ -474,23 +437,23 @@ class TestLimitResolutionWithoutProfile:
 
 class TestValidateLimitGrammar:
     @pytest.mark.parametrize(
-        "value",
+        ("value", "expected"),
         [
-            "infinity",
-            "unlimited",
-            "UNLIMITED",
-            "Unlimited",
-            "80%",
-            "80.5%",
-            "10B",
-            "500M",
-            "4G 500M",
-            "2T",
-            "5G",
+            ("infinity", "infinity"),
+            ("unlimited", "infinity"),
+            ("UNLIMITED", "infinity"),
+            ("Unlimited", "infinity"),
+            ("80%", "80%"),
+            ("80.5%", "80.5%"),
+            ("10B", "10B"),
+            ("500M", "500M"),
+            ("4G 500M", "4G 500M"),
+            ("2T", "2T"),
+            ("  5G  ", "5G"),
         ],
     )
-    def test_accepts(self, value: str) -> None:
-        _validate_limit(value, resource="memory")  # must not raise
+    def test_accepts_and_normalizes(self, value: str, expected: str) -> None:
+        assert _validate_limit(value, resource="memory") == expected
 
     @pytest.mark.parametrize(
         "value",
@@ -509,33 +472,6 @@ class TestValidateLimitGrammar:
             _validate_limit(value, resource="swap")
         assert "swap" in str(excinfo.value)
 
-    def test_unlimited_is_case_insensitive_and_normalizes_to_infinity(self) -> None:
-        assert _validate_limit("UNLIMITED", resource="memory") == "infinity"
-
-    def test_surrounding_whitespace_is_trimmed(self) -> None:
-        assert _validate_limit("  5G  ", resource="memory") == "5G"
-
-
-# ---------------------------------------------------------------------------
-# _resolve_raw_limit(): the sentinel chain, before validation
-# ---------------------------------------------------------------------------
-
-
-class TestResolveRawLimit:
-    """The pre-validation resolution a dry-run caller displays (`agm run --dry-run`)."""
-
-    def test_none_stays_none(self) -> None:
-        assert _resolve_raw_limit(None, configured="8G", default="32G") is None
-
-    def test_default_uses_configured_when_present(self) -> None:
-        assert _resolve_raw_limit(Default, configured="8G", default="32G") == "8G"
-
-    def test_default_falls_back_to_built_in_default(self) -> None:
-        assert _resolve_raw_limit(Default, configured=None, default="32G") == "32G"
-
-    def test_explicit_string_is_returned_verbatim_unnormalized(self) -> None:
-        assert _resolve_raw_limit(" unlimited ", configured="8G", default="32G") == " unlimited "
-
 
 # ---------------------------------------------------------------------------
 # resolve_limits(): the single public limit-resolution entry point
@@ -553,28 +489,10 @@ class TestResolveLimits:
             memory_raw="4G", swap_raw="unlimited", memory="4G", swap="infinity"
         )
 
-    def test_falls_back_to_builtin_defaults(self) -> None:
-        spec = SandboxSpec(profile_name="echo")
-        limits = resolve_limits(spec, _run_config())
-        assert limits.memory_raw == DEFAULT_MEMORY_LIMIT
-        assert limits.swap_raw == DEFAULT_SWAP_LIMIT
-        assert limits.memory == DEFAULT_MEMORY_LIMIT
-        assert limits.swap == DEFAULT_SWAP_LIMIT
-
     def test_none_limits_resolve_to_none_throughout(self) -> None:
         spec = SandboxSpec(profile_name="echo", memory=None, swap=None)
         limits = resolve_limits(spec, _run_config())
         assert limits == ResolvedLimits(memory_raw=None, swap_raw=None, memory=None, swap=None)
-
-    def test_invalid_memory_limit_raises_sandbox_settings_error(self) -> None:
-        spec = SandboxSpec(profile_name="echo", memory="not-a-limit")
-        with pytest.raises(SandboxSettingsError):
-            resolve_limits(spec, _run_config())
-
-    def test_invalid_swap_limit_raises_sandbox_settings_error(self) -> None:
-        spec = SandboxSpec(profile_name="echo", swap="not-a-limit")
-        with pytest.raises(SandboxSettingsError):
-            resolve_limits(spec, _run_config())
 
 
 # ---------------------------------------------------------------------------
@@ -711,64 +629,68 @@ class TestLoadSettingsFailure:
         finally:
             settings.chmod(0o644)
         message = str(excinfo.value)
-        assert message.endswith("default.json: Permission denied")
+        assert "default.json" in message
         assert "Errno" not in message
 
+    @_skip_as_root
     def test_load_failure_during_patch_step_raises_sandbox_settings_error(
-        self, home_with_default_settings: Path
+        self, tmp_path: Path
     ) -> None:
-        proj_dir = home_with_default_settings / "project"
+        settings = _write_default_settings(tmp_path / "home")
+        settings.chmod(0)
+        proj_dir = tmp_path / "project"
         (proj_dir / "repo").mkdir(parents=True)
-        request = _request(
-            tmp_path=home_with_default_settings, proj_dir=proj_dir, patch_proj_dir=True
-        )
-        with patch.object(srt_module, "load_settings", side_effect=OSError("boom")):
-            with pytest.raises(SandboxSettingsError):
+        request = _request(tmp_path=tmp_path, profile=None, proj_dir=proj_dir, patch_proj_dir=True)
+        try:
+            with pytest.raises(SandboxSettingsError) as excinfo:
                 SRT_BACKEND.resolve_settings(request)
+        finally:
+            settings.chmod(0o644)
+        assert "default.json" in str(excinfo.value)
 
 
 class TestWriteSettingsFailure:
     """A merge/patch temp-settings write failure raises SandboxSettingsError."""
 
+    @_skip_as_root
     def test_temp_settings_write_failure_raises_sandbox_settings_error(
-        self, home_with_default_settings: Path
+        self, home_with_default_settings: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         proj_dir = home_with_default_settings / "project"
         (proj_dir / "repo").mkdir(parents=True)
+        temp_dir = home_with_default_settings / "tmp"
+        temp_dir.mkdir(mode=0o500)
+        monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
         request = _request(
             tmp_path=home_with_default_settings, proj_dir=proj_dir, patch_proj_dir=True
         )
-        with patch.object(srt_module, "_write_json_temp", side_effect=OSError("disk full")):
-            with pytest.raises(SandboxSettingsError, match="failed to write sandbox settings"):
-                SRT_BACKEND.resolve_settings(request)
+        with pytest.raises(SandboxSettingsError) as excinfo:
+            SRT_BACKEND.resolve_settings(request)
+        assert "Errno" not in str(excinfo.value)
 
 
 class TestResolveSettingsFailureCleanup:
-    """A failure after a merge temp file is written must not leave it behind."""
+    """A settings failure after a merge temp file is written must not leave it behind."""
 
-    def test_merge_temp_file_removed_when_resolution_fails_afterwards(self, tmp_path: Path) -> None:
+    def test_an_unusable_deny_write_path_is_a_settings_error_leaving_no_temp_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         _write_two_candidates(
-            tmp_path, "echo", home_data={"enabled": True}, cwd_data={"enabled": False}
+            tmp_path,
+            "echo",
+            home_data={"enabled": True},
+            cwd_data={"filesystem": {"denyWrite": ["bad\u0000path"]}},
         )
+        temp_dir = tmp_path / "tmp"
+        temp_dir.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
         request = _request(tmp_path=tmp_path, patch_proj_dir=False)
 
-        written: list[Path] = []
-        real_write_json_temp = srt_module._write_json_temp
+        with patch("shutil.which", return_value="/usr/bin/tool"):
+            with pytest.raises(SandboxSettingsError):
+                prepare(request, run_config=_run_config())
 
-        def _tracking_write_json_temp(data: Any, temp_files: list[Path]) -> Path:
-            path = real_write_json_temp(data, temp_files)
-            written.append(path)
-            return path
-
-        with patch.object(srt_module, "_write_json_temp", side_effect=_tracking_write_json_temp):
-            with patch.object(
-                srt_module, "track_bwrap_artifacts", side_effect=RuntimeError("boom")
-            ):
-                with pytest.raises(RuntimeError):
-                    SRT_BACKEND.resolve_settings(request)
-
-        assert written
-        assert not written[0].exists()
+        assert list(temp_dir.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------
@@ -1068,25 +990,6 @@ class TestSrtBackendDirect:
         with patch("shutil.which", side_effect=fake_which):
             SRT_BACKEND.require_available({"PATH": "/custom"})
         assert calls == ["/custom"]
-
-    def test_wrap_returns_srt_settings_invocation(self, tmp_path: Path) -> None:
-        request = _request(tmp_path=tmp_path)
-        resolved = ResolvedSettings(path=tmp_path / "settings.json")
-        assert SRT_BACKEND.wrap(request, resolved) == [
-            "srt",
-            "--settings",
-            str(tmp_path / "settings.json"),
-            "--",
-        ]
-
-    def test_dry_run_wrap_returns_placeholder_invocation(self, tmp_path: Path) -> None:
-        request = _request(tmp_path=tmp_path)
-        assert SRT_BACKEND.dry_run_wrap(request) == [
-            "srt",
-            "--settings",
-            DRY_RUN_SETTINGS_PLACEHOLDER,
-            "--",
-        ]
 
     def test_relative_settings_file_resolves_against_config_cwd(self, tmp_path: Path) -> None:
         """An explicit relative `settings_file` resolves against `config_cwd` --

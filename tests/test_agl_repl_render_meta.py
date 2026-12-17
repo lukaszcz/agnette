@@ -374,6 +374,15 @@ def _ctx() -> meta_mod.MetaContext:
     return meta_mod.MetaContext(session=_open_session())
 
 
+def _assert_rejected(outcome: meta_mod.MetaOutcome, ctx: meta_mod.MetaContext) -> None:
+    """A malformed command prints a hint and changes no setting, option, or binding."""
+    assert outcome.text
+    assert outcome.quit is False
+    assert outcome.setting_change is None
+    assert (ctx.echo, ctx.echo_unit) == (True, False)
+    assert ctx.session.bindings() == []
+
+
 class TestDispatchMeta:
     def test_help_lists_commands(self) -> None:
         outcome = meta_mod.dispatch_meta(":help", _ctx())
@@ -436,16 +445,11 @@ class TestDispatchMeta:
 
 
 class TestSetOptions:
-    def test_set_non_option_gives_usage(self) -> None:
-        s = _open_session()
-        outcome = meta_mod.dispatch_meta(":set count=5", _session_ctx(s))
-        assert outcome.text is not None
-        assert "usage" in outcome.text.lower()
-
     @pytest.mark.parametrize(
         "arg",
-        ("foo", "=5", "foo=", "", "echo", "echo on off", "echo-unit", "echo-unit maybe"),
+        ("count=5", "foo", "=5", "foo=", "", "echo", "echo on off", "echo-unit", "echo-unit maybe"),
         ids=(
+            "non-option",
             "missing-equals",
             "empty-name",
             "empty-value",
@@ -456,9 +460,9 @@ class TestSetOptions:
             "echo-unit-bad-state",
         ),
     )
-    def test_set_non_echo_forms_give_usage(self, arg: str) -> None:
-        outcome = meta_mod.dispatch_meta(f":set {arg}".rstrip(), _session_ctx())
-        assert "usage" in (outcome.text or "").lower()
+    def test_set_non_echo_forms_are_rejected(self, arg: str) -> None:
+        ctx = _session_ctx()
+        _assert_rejected(meta_mod.dispatch_meta(f":set {arg}".rstrip(), ctx), ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -504,8 +508,7 @@ class TestReset:
         s = _open_session()
         s.eval_entry("let x = 1")
         assert s.bindings()
-        outcome = meta_mod.dispatch_meta(":reset", _session_ctx(s))
-        assert "reset" in (outcome.text or "").lower()
+        meta_mod.dispatch_meta(":reset", _session_ctx(s))
         assert s.bindings() == []
 
 
@@ -540,9 +543,9 @@ class TestType:
         typ = RecordType(name="Empty", decl_id=1)
         assert format_type_for_repl(typ, None) == repr(typ)
 
-    def test_type_empty_arg_gives_usage(self) -> None:
-        outcome = meta_mod.dispatch_meta(":type", _session_ctx())
-        assert "usage" in (outcome.text or "").lower()
+    def test_type_empty_arg_is_rejected(self) -> None:
+        ctx = _session_ctx()
+        _assert_rejected(meta_mod.dispatch_meta(":type", ctx), ctx)
 
     @pytest.mark.parametrize(
         ("expression", "error", "span_text"),
@@ -1915,34 +1918,39 @@ class TestInfoAsEntry:
         assert str(raised.value).startswith("'Option'")
 
 
-class TestInfoDocsRetention:
-    """The session keeps docs only of declarations it still reaches."""
+class TestInfoDocsAfterRedeclaration:
+    """``:info`` shows the doc of the declaration a name reaches now."""
 
     @pytest.mark.parametrize(
         ("first", "second"),
         [
-            ('@doc("A")\ndef f() -> int = 1', "def f() -> int = 2"),
-            ('@doc("A")\nlet f = 1', "let f = 2"),
-            ('@doc("A")\ntype f = int', "type f = bool"),
-            ('@doc("A")\ndef f() -> int = 1', '@doc("B")\ndef f() -> int = 2'),
+            ('@doc("Alpha")\ndef f() -> int = 1', "def f() -> int = 2"),
+            ('@doc("Alpha")\nlet f = 1', "let f = 2"),
+            ('@doc("Alpha")\ntype f = int', "type f = bool"),
+            ('@doc("Alpha")\ndef f() -> int = 1', '@doc("Beta")\ndef f() -> int = 2'),
         ],
     )
-    def test_redeclaring_drops_the_superseded_docs(self, first: str, second: str) -> None:
+    def test_redeclaring_replaces_the_superseded_doc(self, first: str, second: str) -> None:
         session = _open_session()
         assert session.eval_entry(first).ok
         assert session.eval_entry(second).ok
 
-        retained = list(session._session_docs.values())
+        info = session.info_of("f")
 
-        assert "A" not in retained
-        assert len(retained) == (1 if '@doc("B")' in second else 0)
+        assert info is not None
+        assert "Alpha" not in info
+        assert ("Beta" in info) == ('@doc("Beta")' in second)
 
-    def test_failed_entry_keeps_the_live_docs(self) -> None:
+    def test_failed_entry_keeps_the_live_doc(self) -> None:
         session = _open_session()
-        assert session.eval_entry('@doc("A")\ndef f() -> int = 1').ok
-        assert not session.eval_entry('@doc("B")\ndef g() -> int = "x"').ok
+        assert session.eval_entry('@doc("Alpha")\ndef f() -> int = 1').ok
+        assert not session.eval_entry('@doc("Beta")\ndef f() -> int = "x"').ok
 
-        assert list(session._session_docs.values()) == ["A"]
+        info = session.info_of("f")
+
+        assert info is not None
+        assert "Alpha" in info
+        assert "Beta" not in info
 
 
 class TestBindings:
@@ -1977,10 +1985,6 @@ class TestBindings:
 
 
 class TestSet:
-    def test_set_non_echo_argument_reports_usage(self) -> None:
-        outcome = meta_mod.dispatch_meta(":set count=42", _session_ctx())
-        assert "usage" in (outcome.text or "").lower()
-
     def test_set_echo_off_then_on_toggles_ctx(self) -> None:
         ctx = _session_ctx()
         assert ctx.echo is True
@@ -1993,12 +1997,9 @@ class TestSet:
         assert "on" in (on.text or "").lower()
         assert on.setting_change == ("echo", True)
 
-    def test_set_echo_bad_state_gives_usage(self) -> None:
+    def test_set_echo_bad_state_is_rejected(self) -> None:
         ctx = _session_ctx()
-        outcome = meta_mod.dispatch_meta(":set echo maybe", ctx)
-        assert "usage" in (outcome.text or "").lower()
-        assert ctx.echo is True  # unchanged
-        assert outcome.setting_change is None
+        _assert_rejected(meta_mod.dispatch_meta(":set echo maybe", ctx), ctx)
 
     def test_set_echo_already_on_still_reports_the_change_to_persist(self) -> None:
         # Already on; setting it to "on" again live-changes nothing, but the
@@ -2019,13 +2020,6 @@ class TestSet:
         assert ctx.echo_unit is False
         assert "off" in (off.text or "").lower()
         assert off.setting_change == ("echo-unit", False)
-
-    def test_set_echo_unit_bad_state_gives_usage(self) -> None:
-        ctx = _session_ctx()
-        outcome = meta_mod.dispatch_meta(":set echo-unit maybe", ctx)
-        assert "usage" in (outcome.text or "").lower()
-        assert ctx.echo_unit is False  # unchanged
-        assert outcome.setting_change is None
 
 
 class TestLoad:
@@ -2063,9 +2057,9 @@ class TestLoad:
         assert outcome.text.startswith("error:")
         assert outcome.quit is False
 
-    def test_load_empty_arg_usage(self) -> None:
-        outcome = meta_mod.dispatch_meta(":load", _session_ctx())
-        assert "usage" in (outcome.text or "").lower()
+    def test_load_empty_arg_is_rejected(self) -> None:
+        ctx = _session_ctx()
+        _assert_rejected(meta_mod.dispatch_meta(":load", ctx), ctx)
 
     def test_load_renders_each_statement(self, tmp_path: Path) -> None:
         # Multiple statements load incrementally; each statement's echo surfaces.
@@ -2130,9 +2124,9 @@ class TestSave:
         assert isinstance(vals["x"], IntValue)
         assert vals["x"].value == 2
 
-    def test_save_empty_arg_usage(self) -> None:
-        outcome = meta_mod.dispatch_meta(":save", _session_ctx())
-        assert "usage" in (outcome.text or "").lower()
+    def test_save_empty_arg_is_rejected(self) -> None:
+        ctx = _session_ctx()
+        _assert_rejected(meta_mod.dispatch_meta(":save", ctx), ctx)
 
     def test_save_unwritable_path_clean_error(self, tmp_path: Path) -> None:
         # A path whose parent directory does not exist cannot be written.

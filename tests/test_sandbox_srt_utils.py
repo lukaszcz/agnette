@@ -1,4 +1,4 @@
-"""Comprehensive tests for agnette.config.sandbox.srt and the srt backend's private helpers."""
+"""Tests for SRT sandbox settings loading, merging, patching, and artifact tracking."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ import pytest
 import agnette.core.dry_run as dry_run
 from agnette.config.sandbox.srt import (
     JsonDict,
-    _first_missing_component,
-    _normalize_path,
     json_dict,
     load_settings,
     merge_settings,
@@ -22,8 +20,6 @@ from agnette.config.sandbox.srt import (
     sandbox_settings_path,
     track_bwrap_artifacts,
 )
-from agnette.sandbox.request import cleanup_artifacts
-from agnette.sandbox.srt import _write_json_temp
 
 # ---------------------------------------------------------------------------
 # Fixture: always reset dry-run state after each test
@@ -42,30 +38,14 @@ def reset_dry_run() -> Generator[None, None, None]:
 # ===========================================================================
 
 
-class TestJsonDict:
-    def test_returns_dict_unchanged(self) -> None:
-        d: dict[str, object] = {"key": "val"}
-        result = json_dict(d)
-        assert result is d
+@pytest.mark.parametrize("value", [None, "hello", 42, [1, 2, 3], True])
+def test_json_dict_maps_a_non_object_to_an_empty_dict(value: object) -> None:
+    assert json_dict(value) == {}
 
-    def test_returns_empty_dict_for_none(self) -> None:
-        assert json_dict(None) == {}
 
-    def test_returns_empty_dict_for_string(self) -> None:
-        assert json_dict("hello") == {}
-
-    def test_returns_empty_dict_for_int(self) -> None:
-        assert json_dict(42) == {}
-
-    def test_returns_empty_dict_for_list(self) -> None:
-        assert json_dict([1, 2, 3]) == {}
-
-    def test_returns_empty_dict_for_bool(self) -> None:
-        assert json_dict(True) == {}
-
-    def test_nested_dict_is_returned(self) -> None:
-        d: dict[str, object] = {"a": {"b": 1}}
-        assert json_dict(d) == {"a": {"b": 1}}
+def test_json_dict_returns_an_object_unchanged() -> None:
+    data: dict[str, object] = {"a": {"b": 1}}
+    assert json_dict(data) is data
 
 
 # ===========================================================================
@@ -408,312 +388,110 @@ class TestSandboxSettingsPath:
 
 
 class TestSandboxSettingsCandidates:
-    def test_without_proj_dir_returns_two_candidates(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        cwd = tmp_path / "work"
-        candidates = sandbox_settings_candidates(
-            cwd=cwd,
-            home=home,
-            proj_dir=None,
-            command_name="echo",
-        )
-        assert len(candidates) == 2
-
-    def test_with_proj_dir_returns_three_candidates(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        cwd = tmp_path / "work"
-        proj_dir = tmp_path / "project"
-        candidates = sandbox_settings_candidates(
-            cwd=cwd,
-            home=home,
-            proj_dir=proj_dir,
-            command_name="echo",
-        )
-        assert len(candidates) == 3
-
-    def test_first_candidate_is_from_home_agm_sandbox(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        cwd = tmp_path / "work"
-        candidates = sandbox_settings_candidates(
-            cwd=cwd,
-            home=home,
-            proj_dir=None,
-            command_name="echo",
-        )
-        assert str(home / ".agm" / "sandbox") in str(candidates[0])
-
-    def test_last_candidate_is_from_cwd_sandbox(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        cwd = tmp_path / "work"
-        candidates = sandbox_settings_candidates(
-            cwd=cwd,
-            home=home,
-            proj_dir=None,
-            command_name="echo",
-        )
-        assert str(cwd / ".sandbox") in str(candidates[-1])
-
-    def test_proj_dir_candidate_uses_project_config_dir(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        cwd = tmp_path / "work"
-        proj_dir = tmp_path / "project"
-        candidates = sandbox_settings_candidates(
-            cwd=cwd,
-            home=home,
-            proj_dir=proj_dir,
-            command_name="echo",
-        )
-        config_sandbox = proj_dir / "config" / "sandbox"
-        assert any(str(config_sandbox) in str(c) for c in candidates)
-
-    def test_command_json_used_when_file_exists(self, tmp_path: Path) -> None:
+    def test_lists_home_then_cwd_settings_without_a_project(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
         cwd = tmp_path / "work"
         home_sandbox = home / ".agm" / "sandbox"
         home_sandbox.mkdir(parents=True)
         (home_sandbox / "echo.json").write_text("{}", encoding="utf-8")
         candidates = sandbox_settings_candidates(
-            cwd=cwd,
-            home=home,
-            proj_dir=None,
-            command_name="echo",
+            cwd=cwd, home=home, proj_dir=None, command_name="echo", env={}
         )
-        assert candidates[0].name == "echo.json"
+        assert candidates == [home_sandbox / "echo.json", cwd / ".sandbox" / "default.json"]
 
-    def test_default_json_used_when_no_command_file(self, tmp_path: Path) -> None:
+    def test_lists_the_project_settings_between_home_and_cwd(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
         cwd = tmp_path / "work"
+        proj_dir = tmp_path / "project"
         candidates = sandbox_settings_candidates(
-            cwd=cwd,
-            home=home,
-            proj_dir=None,
-            command_name="unknown-cmd",
+            cwd=cwd, home=home, proj_dir=proj_dir, command_name="echo", env={}
         )
-        assert candidates[0].name == "default.json"
-
-
-# ===========================================================================
-# agnette.config.sandbox.srt — _normalize_path
-# ===========================================================================
-
-
-class TestNormalizePath:
-    def test_tilde_alone_resolves_to_home(self, tmp_path: Path) -> None:
-        result = _normalize_path("~", tmp_path)
-        assert result == Path.home().resolve(strict=False)
-
-    def test_tilde_slash_expands_user(self, tmp_path: Path) -> None:
-        result = _normalize_path("~/Documents", tmp_path)
-        expected = Path("~/Documents").expanduser().resolve(strict=False)
-        assert result == expected
-
-    def test_absolute_path_is_used_directly(self, tmp_path: Path) -> None:
-        result = _normalize_path("/etc/passwd", tmp_path)
-        assert result == Path("/etc/passwd")
-
-    def test_relative_path_resolves_against_cwd(self, tmp_path: Path) -> None:
-        result = _normalize_path("subdir/file.txt", tmp_path)
-        assert result == (tmp_path / "subdir" / "file.txt").resolve(strict=False)
-
-    def test_dot_relative_path(self, tmp_path: Path) -> None:
-        result = _normalize_path(".", tmp_path)
-        assert result == tmp_path.resolve(strict=False)
-
-    def test_non_tilde_leading_path_treated_as_relative(self, tmp_path: Path) -> None:
-        result = _normalize_path(".gitconfig", tmp_path)
-        assert result == (tmp_path / ".gitconfig").resolve(strict=False)
-
-    def test_absolute_path_with_dotdot_is_resolved(self, tmp_path: Path) -> None:
-        result = _normalize_path("/tmp/../etc", tmp_path)
-        assert result == Path("/etc")
-
-
-# ===========================================================================
-# agnette.config.sandbox.srt — _first_missing_component
-# ===========================================================================
-
-
-class TestFirstMissingComponent:
-    def test_returns_none_when_all_components_exist(self, tmp_path: Path) -> None:
-        d = tmp_path / "exists"
-        d.mkdir()
-        result = _first_missing_component(d, tmp_path)
-        assert result is None
-
-    def test_returns_first_missing_dir(self, tmp_path: Path) -> None:
-        target = tmp_path / "missing" / "deeper"
-        result = _first_missing_component(target, tmp_path)
-        assert result == tmp_path / "missing"
-
-    def test_returns_missing_file(self, tmp_path: Path) -> None:
-        target = tmp_path / "missing_file.txt"
-        result = _first_missing_component(target, tmp_path)
-        assert result == target
-
-    def test_returns_none_when_target_not_under_cwd(self, tmp_path: Path) -> None:
-        target = Path("/some/other/path")
-        result = _first_missing_component(target, tmp_path)
-        assert result is None
-
-    def test_partial_path_exists(self, tmp_path: Path) -> None:
-        existing = tmp_path / "a"
-        existing.mkdir()
-        target = existing / "b" / "c"
-        result = _first_missing_component(target, tmp_path)
-        assert result == existing / "b"
-
-    def test_cwd_itself_is_not_tracked(self, tmp_path: Path) -> None:
-        # tmp_path itself exists; target == cwd → relative_to gives empty parts
-        result = _first_missing_component(tmp_path, tmp_path)
-        assert result is None
+        assert candidates == [
+            home / ".agm" / "sandbox" / "default.json",
+            proj_dir / "config" / "sandbox" / "default.json",
+            cwd / ".sandbox" / "default.json",
+        ]
 
 
 # ===========================================================================
 # agnette.config.sandbox.srt — track_bwrap_artifacts
 # ===========================================================================
 
+_MANDATORY_ARTIFACTS = [
+    ".gitconfig",
+    ".gitmodules",
+    ".bashrc",
+    ".bash_profile",
+    ".zshrc",
+    ".zprofile",
+    ".profile",
+    ".ripgreprc",
+    ".mcp.json",
+    ".vscode",
+    ".idea",
+    ".claude",
+]
+
 
 class TestTrackBwrapArtifacts:
-    """`track_bwrap_artifacts` takes already-loaded settings data, not a path: it never
-    reads or parses a settings file itself (a caller that merged or patched settings
-    already has the data in hand, and must not re-parse it)."""
+    """`track_bwrap_artifacts` lists the first missing component of each denied path in cwd."""
 
-    def test_tracks_mandatory_deny_path(self, tmp_path: Path) -> None:
-        artifacts = track_bwrap_artifacts({}, tmp_path)
-        # .gitconfig should be tracked as a candidate under cwd
-        names = [a.name for a in artifacts]
-        assert ".gitconfig" in names
+    @pytest.fixture
+    def cwd(self, tmp_path: Path) -> Path:
+        cwd = tmp_path.resolve() / "work"
+        cwd.mkdir()
+        return cwd
 
-    def test_tracks_filesystem_deny_write_entries(self, tmp_path: Path) -> None:
-        data: JsonDict = {"filesystem": {"denyWrite": [".custom-deny"]}}
-        artifacts = track_bwrap_artifacts(data, tmp_path)
-        names = [a.name for a in artifacts]
-        assert ".custom-deny" in names
+    def test_tracks_the_mandatory_deny_paths(self, cwd: Path) -> None:
+        assert track_bwrap_artifacts({}, cwd) == [cwd / name for name in _MANDATORY_ARTIFACTS]
 
-    def test_skips_glob_patterns_in_deny_write(self, tmp_path: Path) -> None:
-        data: JsonDict = {"filesystem": {"denyWrite": ["*.txt", "dir/**"]}}
-        artifacts = track_bwrap_artifacts(data, tmp_path)
-        names = [a.name for a in artifacts]
-        assert "*.txt" not in names
-        assert "dir/**" not in names
+    def test_tracks_git_hooks_and_config_in_a_git_checkout(self, cwd: Path) -> None:
+        (cwd / ".git").mkdir()
+        assert track_bwrap_artifacts({}, cwd) == [
+            *(cwd / name for name in _MANDATORY_ARTIFACTS),
+            cwd / ".git" / "hooks",
+            cwd / ".git" / "config",
+        ]
 
-    def test_skips_paths_not_under_cwd(self, tmp_path: Path) -> None:
-        data: JsonDict = {"filesystem": {"denyWrite": ["/absolute/outside"]}}
-        artifacts = track_bwrap_artifacts(data, tmp_path)
-        paths = [str(a) for a in artifacts]
-        assert "/absolute/outside" not in paths
+    def test_skips_existing_paths(self, cwd: Path) -> None:
+        (cwd / ".gitconfig").write_text("", encoding="utf-8")
+        (cwd / ".claude").mkdir()
+        assert track_bwrap_artifacts({}, cwd) == [
+            *(cwd / name for name in _MANDATORY_ARTIFACTS if name not in {".gitconfig", ".claude"}),
+            cwd / ".claude" / "commands",
+            cwd / ".claude" / "agents",
+        ]
 
-    def test_does_not_track_already_existing_paths(self, tmp_path: Path) -> None:
-        existing = tmp_path / ".gitconfig"
-        existing.write_text("", encoding="utf-8")
-        artifacts = track_bwrap_artifacts({}, tmp_path)
-        # .gitconfig exists → _first_missing_component returns None → not tracked
-        assert existing not in artifacts
+    def test_tracks_deny_write_entries_in_cwd(
+        self, cwd: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOME", str(cwd))
+        (cwd / "a").mkdir()
+        deny_write: list[object] = [
+            "rel",
+            "a/b/c",
+            "sub/../other",
+            "~/from-home",
+            "~",
+            str(cwd / "abs"),
+            "/outside/cwd",
+            "*.txt",
+            "dir/**",
+            "file?",
+            "[ab]",
+            7,
+            ".gitconfig",
+            "rel",
+        ]
+        data: JsonDict = {"filesystem": {"denyWrite": deny_write}}
+        assert track_bwrap_artifacts(data, cwd)[len(_MANDATORY_ARTIFACTS) :] == [
+            cwd / "rel",
+            cwd / "a" / "b",
+            cwd / "other",
+            cwd / "from-home",
+            cwd / "abs",
+        ]
 
-    def test_no_duplicates_in_result(self, tmp_path: Path) -> None:
-        data: JsonDict = {"filesystem": {"denyWrite": [".gitconfig"]}}
-        artifacts = track_bwrap_artifacts(data, tmp_path)
-        names = [a.name for a in artifacts]
-        assert names.count(".gitconfig") <= 1
-
-    def test_adds_git_hook_paths_when_dot_git_dir_exists(self, tmp_path: Path) -> None:
-        (tmp_path / ".git").mkdir()
-        artifacts = track_bwrap_artifacts({}, tmp_path)
-        names = [a.name for a in artifacts]
-        assert "hooks" in names or "config" in names
-
-
-# ===========================================================================
-# agnette.sandbox.srt — _write_json_temp
-# ===========================================================================
-
-
-class TestWriteJsonTemp:
-    def test_creates_file_and_appends_to_list(self, tmp_path: Path) -> None:
-        temp_files: list[Path] = []
-        data: JsonDict = {"key": "value", "num": 42}
-        path = _write_json_temp(data, temp_files)
-        assert path.is_file()
-        assert temp_files == [path]
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-        assert loaded == {"key": "value", "num": 42}
-
-    def test_appends_to_existing_list(self, tmp_path: Path) -> None:
-        existing = tmp_path / "existing.json"
-        existing.write_text("{}", encoding="utf-8")
-        temp_files: list[Path] = [existing]
-        path = _write_json_temp({"a": 1}, temp_files)
-        assert len(temp_files) == 2
-        assert temp_files[0] == existing
-        assert temp_files[1] == path
-
-    def test_multiple_calls_create_distinct_files(self) -> None:
-        temp_files: list[Path] = []
-        path1 = _write_json_temp({"n": 1}, temp_files)
-        path2 = _write_json_temp({"n": 2}, temp_files)
-        assert path1 != path2
-        assert len(temp_files) == 2
-
-    def test_written_file_is_valid_json(self) -> None:
-        temp_files: list[Path] = []
-        data: JsonDict = {"nested": {"x": [1, 2, 3]}}
-        path = _write_json_temp(data, temp_files)
-        assert json.loads(path.read_text(encoding="utf-8")) == data
-
-    def teardown_method(self) -> None:
-        # Best-effort cleanup of any temp files created
-        pass
-
-
-# ===========================================================================
-# agnette.sandbox.request — cleanup_artifacts
-# ===========================================================================
-
-
-class TestCleanupArtifacts:
-    def test_removes_temp_files(self, tmp_path: Path) -> None:
-        f1 = tmp_path / "temp1.json"
-        f2 = tmp_path / "temp2.json"
-        f1.write_text("{}", encoding="utf-8")
-        f2.write_text("{}", encoding="utf-8")
-        cleanup_artifacts([f1, f2], [])
-        assert not f1.exists()
-        assert not f2.exists()
-
-    def test_ignores_missing_temp_files(self, tmp_path: Path) -> None:
-        missing = tmp_path / "ghost.json"
-        cleanup_artifacts([missing], [])  # should not raise
-
-    def test_removes_empty_artifact_dirs(self, tmp_path: Path) -> None:
-        empty_dir = tmp_path / "artifact_dir"
-        empty_dir.mkdir()
-        cleanup_artifacts([], [empty_dir])
-        assert not empty_dir.exists()
-
-    def test_removes_empty_artifact_files(self, tmp_path: Path) -> None:
-        empty_file = tmp_path / "artifact_file"
-        empty_file.write_bytes(b"")
-        cleanup_artifacts([], [empty_file])
-        assert not empty_file.exists()
-
-    def test_does_not_remove_non_empty_artifact_files(self, tmp_path: Path) -> None:
-        non_empty = tmp_path / "artifact_with_content"
-        non_empty.write_text("content", encoding="utf-8")
-        cleanup_artifacts([], [non_empty])
-        assert non_empty.exists()
-
-    def test_does_not_remove_non_empty_artifact_dirs(self, tmp_path: Path) -> None:
-        d = tmp_path / "dir_with_child"
-        d.mkdir()
-        (d / "child.txt").write_text("x", encoding="utf-8")
-        cleanup_artifacts([], [d])
-        assert d.exists()
-
-    def test_cleans_both_temp_files_and_artifacts(self, tmp_path: Path) -> None:
-        temp_file = tmp_path / "temp.json"
-        temp_file.write_text("{}", encoding="utf-8")
-        artifact = tmp_path / "artifact"
-        artifact.mkdir()
-        cleanup_artifacts([temp_file], [artifact])
-        assert not temp_file.exists()
-        assert not artifact.exists()
+    @pytest.mark.parametrize("data", [{"filesystem": []}, {"filesystem": {"denyWrite": "x"}}])
+    def test_ignores_malformed_deny_write(self, cwd: Path, data: JsonDict) -> None:
+        assert track_bwrap_artifacts(data, cwd) == [cwd / name for name in _MANDATORY_ARTIFACTS]

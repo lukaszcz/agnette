@@ -1,5 +1,5 @@
 import std/option::Option
-import std/errors::{IndexError, RangeError}
+import std/errors::IndexError
 
 @doc("Reset this module's pseudo-random sequence to `value`.")
 extern def seed(value: int) -> unit

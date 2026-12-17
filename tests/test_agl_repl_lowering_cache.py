@@ -61,6 +61,11 @@ def programs(monkeypatch: pytest.MonkeyPatch) -> list[ExecutableProgram]:
 def test_bootstrap_ir_is_reused_with_different_entry_allocations(
     tmp_path: Path, programs: list[ExecutableProgram]
 ) -> None:
+    """Sessions share lowered library IR, though their entries allocate differently.
+
+    Sharing is the cache's performance contract; the results check the shared IR
+    still runs correctly beside an entry with a different allocation.
+    """
     first = ReplSession(cwd=tmp_path)
     second = ReplSession(cwd=tmp_path)
     assert first.open() == second.open() == ()

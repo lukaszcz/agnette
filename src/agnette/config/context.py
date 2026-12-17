@@ -29,12 +29,7 @@ def current_config_context(
     resolved_env = resolve_env(env)
     resolved_cwd = Path.cwd().resolve() if cwd is None else cwd.resolve()
     home = resolve_home(resolved_env)
-
-    try:
-        proj_dir = discover_current_project_dir(resolved_cwd, env=resolved_env)
-    except SystemExit:
-        proj_dir = None
-
+    proj_dir = discover_current_project_dir(resolved_cwd, env=resolved_env)
     return ConfigContext(home=home, proj_dir=proj_dir, cwd=resolved_cwd)
 
 

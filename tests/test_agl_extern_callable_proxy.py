@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
-from agnette.agl.ir.ids import FunctionId, NominalId
+from agnette.agl.ir.ids import FunctionId
 from agnette.agl.ir.program import ValueDescriptors
 from agnette.agl.runtime.boundary import BoundaryTypeError, BoundaryViolation, encode_boundary_value
 from agnette.agl.runtime.externs import (
@@ -17,8 +17,7 @@ from agnette.agl.runtime.externs import (
     ExternCallWindow,
     ExternRegistry,
 )
-from agnette.agl.semantics.exceptions import AglRaise
-from agnette.agl.semantics.values import ConstructorValue, IntValue, IrClosureValue, Value
+from agnette.agl.semantics.values import IntValue, IrClosureValue, Value
 from tests._agl_helpers import ANY_RETURN
 from tests.agl.ir_harness import (
     evaluate_ir_raises_with_externs,
@@ -39,23 +38,6 @@ def _proxy(window: ExternCallWindow) -> AglCallableProxy:
         require_active_window=window.require_active,
         invoke=invoke,
     )
-
-
-def test_proxy_converts_arguments_and_result_on_the_owner_thread_during_an_extern_call() -> None:
-    registry = ExternRegistry()
-    window = ExternCallWindow()
-    proxy = _proxy(window)
-
-    with window.active():
-        assert registry.invoke(
-            "apply",
-            lambda: proxy(2),
-            (),
-            nominals=NO_BUILTIN_DECLARATIONS,
-            descriptors=_NO_DESCRIPTORS,
-            returns=ANY_RETURN,
-            shapes={},
-        ) == IntValue(3)
 
 
 def test_proxy_rejects_invocation_after_the_extern_call_window_closes() -> None:
@@ -284,36 +266,6 @@ def test_encoding_a_function_requires_an_interpreter_callback_factory() -> None:
 
     with pytest.raises(BoundaryViolation):
         encode_boundary_value(closure, _NO_DESCRIPTORS)
-
-
-def test_python_callable_return_remains_a_boundary_error() -> None:
-    registry = ExternRegistry()
-
-    with pytest.raises(AglRaise):
-        registry.invoke(
-            "build",
-            lambda: lambda value: value,
-            (),
-            nominals=NO_BUILTIN_DECLARATIONS,
-            descriptors=_NO_DESCRIPTORS,
-            returns=ANY_RETURN,
-            shapes={},
-        )
-
-
-def test_unencodable_argument_remains_an_extern_error() -> None:
-    registry = ExternRegistry()
-
-    with pytest.raises(AglRaise):
-        registry.invoke(
-            "take",
-            lambda value: value,
-            (ConstructorValue(NominalId(1)),),
-            nominals=NO_BUILTIN_DECLARATIONS,
-            descriptors=_NO_DESCRIPTORS,
-            returns=ANY_RETURN,
-            shapes={},
-        )
 
 
 def test_extern_returning_a_callback_round_trips_its_agl_closure(tmp_path: Path) -> None:

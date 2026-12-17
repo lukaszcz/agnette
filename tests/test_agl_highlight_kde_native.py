@@ -9,25 +9,22 @@ from agnette.agl.highlight.agl_grammar import AGL_GRAMMAR
 from agnette.agl.highlight.categories import Category
 from agnette.agl.highlight.grammar import Capture, Grammar, Rule, State, Switch, keyword_rule
 from agnette.agl.highlight.targets.kde import generate
-from tests.test_agl_highlight_native_frames import FRAME_CASES
+from tests._highlight_helpers import FRAME_CASES
 from tools.highlight_engine_support import NEWLINE_CASES, CorpusCase
 from tools.highlight_kde_support import run_corpus
 
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="requires pandoc")
 
 
-@pytest.fixture(scope="session")
-def builtin_definition(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Generate the immutable built-in grammar once per native-engine worker."""
-    definition = tmp_path_factory.mktemp("kde") / "agl.xml"
-    definition.write_text(generate(AGL_GRAMMAR), encoding="utf-8")
-    return definition
-
-
-def _assert_native(grammar: Grammar, source: str, tmp_path: Path) -> None:
+def _assert_native(grammar: Grammar, sources: list[str | CorpusCase], tmp_path: Path) -> None:
+    """Run all sources through one Pandoc process; each case is still compared separately."""
     definition = tmp_path / "agl.xml"
     definition.write_text(generate(grammar), encoding="utf-8")
-    run_corpus(definition, (CorpusCase("native", source),), grammar=grammar)
+    cases = tuple(
+        source if isinstance(source, CorpusCase) else CorpusCase(f"native-{index}", source)
+        for index, source in enumerate(sources)
+    )
+    run_corpus(definition, cases, grammar=grammar)
 
 
 @pytest.mark.parametrize(
@@ -55,23 +52,22 @@ def _assert_native(grammar: Grammar, source: str, tmp_path: Path) -> None:
 )
 def test_native_keyword_extent_before_switch(rule: Rule, source: str, tmp_path: Path) -> None:
     grammar = Grammar((State("root", (rule,)), State("body", (), Category.NUMBER)))
-    _assert_native(grammar, source, tmp_path)
+    _assert_native(grammar, [source], tmp_path)
 
 
 @pytest.mark.parametrize("pattern", ["a{65535}", "[ab]{65535}", "(?:ab){0,1}", "(ab){1}"])
 def test_native_supported_repeats(pattern: str, tmp_path: Path) -> None:
     grammar = Grammar((State("root", (Rule(pattern, Category.KEYWORD),)),))
-    _assert_native(grammar, "ab", tmp_path)
+    _assert_native(grammar, ["ab"], tmp_path)
 
 
 def test_native_unmatched_character_does_not_hide_following_rule(tmp_path: Path) -> None:
     grammar = Grammar((State("root", (Rule("b", Category.KEYWORD),), Category.STRING),))
-    _assert_native(grammar, "ab", tmp_path)
+    _assert_native(grammar, ["ab"], tmp_path)
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_native_builtin_states_and_input_newlines(tmp_path: Path) -> None:
+    sources: list[str | CorpusCase] = [
         *(source for source, _, _ in FRAME_CASES),
         "$\n  hi\n\n  tail\nlet x=1",
         "@ field record Thing | Some\nexception Problem\ntype Alias enum Choice",
@@ -87,12 +83,6 @@ def test_native_unmatched_character_does_not_hide_following_rule(tmp_path: Path)
         "'''abc\ndef'''",
         "$text %{ (record Thing) }",
         "record Ωmega @ attr | Variant\n# comment",
-    ],
-)
-def test_native_builtin_states(source: str, builtin_definition: Path) -> None:
-    run_corpus(builtin_definition, (CorpusCase("native", source),))
-
-
-@pytest.mark.parametrize("case", NEWLINE_CASES, ids=lambda case: case.name)
-def test_native_input_newlines(case: CorpusCase, builtin_definition: Path) -> None:
-    run_corpus(builtin_definition, (case,))
+        *NEWLINE_CASES,
+    ]
+    _assert_native(AGL_GRAMMAR, sources, tmp_path)

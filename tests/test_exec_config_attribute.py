@@ -16,7 +16,7 @@ real agent runs in these tests.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import os
 from pathlib import Path
 
 import pytest
@@ -25,13 +25,11 @@ from click.testing import CliRunner
 import agnette.agm.commands.exec as exec_command
 from agnette.agm.cli_support.args import CheckArgs, ExecArgs
 from agnette.agm.commands import check as check_command
-from agnette.agm.commands import exec_program as exec_engine
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from agnette.sandbox.prepare import SandboxContext
 from tests._agl_helpers import write_file_program
+from tests._exec_helpers import exec_args_no_trace, write_home_config
 from tests._package_helpers import install_directory
 from tests.test_cli_registered_commands import invoke
-from tests.test_exec_command import _config_home, _exec_args_no_trace, _spy_runtime
 
 
 class TestConfigParamPrecedence:
@@ -44,7 +42,7 @@ class TestConfigParamPrecedence:
             "@param let count: int = 1\n\n@config(count = 2)\nprogram def main() -> unit = "
             "print(count)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--count", "5"]))
+        exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--count", "5"]))
         assert capsys.readouterr().out == "5\n"
 
     def test_opt_env_beats_config(
@@ -58,7 +56,7 @@ class TestConfigParamPrecedence:
             "program def main() -> unit = print(count)\n",
         )
         monkeypatch.setenv("COUNT_ENV", "7")
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "7\n"
 
     def test_program_route_beats_config(
@@ -70,8 +68,8 @@ class TestConfigParamPrecedence:
             "@param let count: int = 1\n\n@config(count = 2)\nprogram def main() -> unit = "
             "print(count)\n",
         )
-        _config_home(tmp_path, monkeypatch, "[prog.main]\ncount = 9\n")
-        exec_command.run(_exec_args_no_trace(agl_file))
+        write_home_config(tmp_path, monkeypatch, "[prog.main]\ncount = 9\n")
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "9\n"
 
     def test_config_beats_module_route(
@@ -84,8 +82,8 @@ class TestConfigParamPrecedence:
             "import helper\n\n@config(helper::count = 2)\n"
             "program def main() -> unit = print(helper::count)\n",
         )
-        _config_home(tmp_path, monkeypatch, "[helper]\ncount = 9\n")
-        exec_command.run(_exec_args_no_trace(agl_file))
+        write_home_config(tmp_path, monkeypatch, "[helper]\ncount = 9\n")
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "2\n"
 
     def test_config_beats_declared_initializer(
@@ -97,7 +95,7 @@ class TestConfigParamPrecedence:
             "@param let count: int = 1\n\n@config(count = 42)\nprogram def main() -> unit = "
             "print(count)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "42\n"
 
 
@@ -111,7 +109,7 @@ class TestConfigParamTargetShapes:
             "@param let count: int = 1\n\n@config(count = 2)\nprogram def main() -> unit = "
             "print(count)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "2\n"
 
     def test_imported_module_target(
@@ -124,7 +122,7 @@ class TestConfigParamTargetShapes:
             "import helper\n\n@config(helper::count = 2)\n"
             "program def main() -> unit = print(helper::count)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "2\n"
 
     def test_scoped_target(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -137,7 +135,7 @@ class TestConfigParamTargetShapes:
             "@config(Logging::level = 2)\n"
             "program def main() -> unit = print(Logging::level)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "2\n"
 
 
@@ -156,7 +154,7 @@ class TestConfigEnginePrecedence:
             'import std/config\n\n@config(config::timeout = Some("2s"))\n'
             "program def main() -> unit = print(config::timeout)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file, timeout="9s"))
+        exec_command.run(exec_args_no_trace(agl_file, timeout="9s"))
         assert capsys.readouterr().out == 'Option::Some(value = "9s")\n'
 
     def test_program_table_beats_config(
@@ -168,8 +166,8 @@ class TestConfigEnginePrecedence:
             'import std/config\n\n@config(config::timeout = Some("2s"))\n'
             "program def main() -> unit = print(config::timeout)\n",
         )
-        _config_home(tmp_path, monkeypatch, '[prog.main]\ntimeout = "9s"\n')
-        exec_command.run(_exec_args_no_trace(agl_file))
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\ntimeout = "9s"\n')
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == 'Option::Some(value = "9s")\n'
 
     def test_config_beats_exec_table(
@@ -181,8 +179,8 @@ class TestConfigEnginePrecedence:
             'import std/config\n\n@config(config::timeout = Some("2s"))\n'
             "program def main() -> unit = print(config::timeout)\n",
         )
-        _config_home(tmp_path, monkeypatch, '[exec]\ntimeout = "9s"\n')
-        exec_command.run(_exec_args_no_trace(agl_file))
+        write_home_config(tmp_path, monkeypatch, '[exec]\ntimeout = "9s"\n')
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == 'Option::Some(value = "2s")\n'
 
     def test_config_beats_declared_default(
@@ -194,10 +192,12 @@ class TestConfigEnginePrecedence:
             'import std/config\n\n@config(config::timeout = Some("2s"))\n'
             "program def main() -> unit = print(config::timeout)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == 'Option::Some(value = "2s")\n'
 
-    def test_source_write_still_wins_over_config(self, tmp_path: Path) -> None:
+    def test_source_write_still_wins_over_config(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         """A ``std/config::strict-json := VALUE`` write overrides even a
         ``@config``-seeded initial value, exactly as it overrides every other tier."""
         agl_file = tmp_path / "prog.agl"
@@ -209,47 +209,36 @@ class TestConfigEnginePrecedence:
             "  let r: int = exec \"printf '```json\\n5\\n```'\"\n"
             "  print r\n",
         )
-        result = exec_command.run(_exec_args_no_trace(agl_file))
-        assert result is None  # lenient recovery succeeds; source write overrode @config
+        exec_command.run(exec_args_no_trace(agl_file))
+        assert capsys.readouterr().out == "5\n"
 
 
 class TestConfigTimeoutReachesEveryTimeoutConsumer:
-    def test_config_timeout_reaches_agent_idle_timeout_and_shell_exec_timeout(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_config_timeout_bounds_agent_calls_and_shell_execs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        captured: dict[str, object] = {}
-        real_factory = exec_engine.value_driven_agent_factory
-        real_session_host = exec_engine.create_agl_session_host
-
-        def factory_spy(
-            *, idle_timeout: float | None, get_sandbox_context: Callable[[], SandboxContext]
-        ) -> object:
-            captured["agent_idle_timeout"] = idle_timeout
-            return real_factory(idle_timeout=idle_timeout, get_sandbox_context=get_sandbox_context)
-
-        def session_host_spy(
-            *, idle_timeout: float | None, get_sandbox_context: Callable[[], SandboxContext]
-        ) -> object:
-            captured["session_idle_timeout"] = idle_timeout
-            return real_session_host(
-                idle_timeout=idle_timeout, get_sandbox_context=get_sandbox_context
-            )
-
-        monkeypatch.setattr(exec_engine, "value_driven_agent_factory", factory_spy)
-        monkeypatch.setattr(exec_engine, "create_agl_session_host", session_host_spy)
-        shell_captured = _spy_runtime(monkeypatch)
-
+        agent = tmp_path / "bin" / "silent-agent"
+        agent.parent.mkdir()
+        agent.write_text("#!/bin/sh\nexec sleep 30\n")
+        agent.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{agent.parent}{os.pathsep}{os.environ['PATH']}")
         agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            'import std/config\n\n@config(config::timeout = Some("3s"))\n'
-            "program def main() -> unit = ()\n",
+        agl_file.write_text(
+            "import std/config\n\n"
+            '@config(config::timeout = Some("0.2s"))\n'
+            "program def main() -> unit =\n"
+            "  try\n"
+            '    let _ = AgentCommand("silent-agent").ask("hi", sandbox = AgentSandbox::Disabled)\n'
+            "  catch AgentCallError as _error =>\n"
+            '    print "agent timed out"\n'
+            '  exec "sleep 30"\n'
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
 
-        assert captured["agent_idle_timeout"] == pytest.approx(3.0)
-        assert captured["session_idle_timeout"] == pytest.approx(3.0)
-        assert shell_captured["shell_exec_timeout"] == pytest.approx(3.0)
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(exec_args_no_trace(agl_file))
+
+        assert exc_info.value.code == 2
+        assert capsys.readouterr().out == "agent timed out\n"
 
 
 class TestConfigLogFileDerivesLog:
@@ -314,7 +303,7 @@ class TestConfigTimeoutValidation:
             "program def main() -> unit = ()\n",
         )
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
         assert exc_info.value.code == 1
 
 
@@ -333,7 +322,7 @@ class TestConfigAgent:
             '@config(config::agent = AgentCommand("config-agent"))\n'
             "program def main() -> unit = print(config::agent)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert "config-agent" in capsys.readouterr().out
 
 
@@ -352,7 +341,7 @@ class TestConfigSandbox:
             "program def main() -> unit = "
             "print(config::sandbox is AgentSandbox::Native)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "true\n"
 
 
@@ -367,7 +356,7 @@ class TestConfigStrictJson:
             "  print r\n",
         )
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
         assert exc_info.value.code == 2  # strict JSON rejects the fenced payload
 
 
@@ -388,7 +377,7 @@ class TestConfigCombinesParamAndEngineTargets:
             "  print count\n"
             "  print(config::timeout)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == '7\nOption::Some(value = "4s")\n'
 
 
@@ -405,7 +394,7 @@ class TestProgramDefCalledAsAnOrdinaryFunctionIgnoresConfig:
             "def call_build() -> unit = build()\n\n"
             "program def main() -> unit = call_build()\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file, program="main"))
+        exec_command.run(exec_args_no_trace(agl_file, program="main"))
         # build's own @config entry never applies: it is not the selected program.
         assert capsys.readouterr().out == "1\n"
 
@@ -424,7 +413,7 @@ class TestProgramDefCalledAsAnOrdinaryFunctionIgnoresConfig:
             "@config(count = 2)\n"
             "program def main() -> unit = print(count)\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file, program="build"))
+        exec_command.run(exec_args_no_trace(agl_file, program="build"))
         assert capsys.readouterr().out == "99\n"
 
 

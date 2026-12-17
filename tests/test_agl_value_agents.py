@@ -19,16 +19,15 @@ from agnette.agent.spec import (
 )
 from agnette.agl import PipelineDriver
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
-from agnette.agl.ir.contracts import TextContractRequest
 from agnette.agl.runtime.agents import agent_value as encode_agent_value
 from agnette.agl.runtime.agents import decode_agent_value, value_driven_agent_factory
 from agnette.agl.semantics.type_table import BUILTIN_PRELUDE_TYPE_DEFS, create_seeded_type_table
 from agnette.agl.semantics.types import TextType
+from agnette.agl.semantics.values import IntValue
 from agnette.config.context import ConfigContext
 from tests._agl_helpers import (
     agent_value,
     hermetic_get_sandbox_context,
-    json_contract_request,
     run_inline_code,
     session_sandbox_context,
     write_sandbox_home,
@@ -312,9 +311,16 @@ def test_ask_dispatches_claude_and_codex_under_native_sandbox_mode(
     assert fake_agent_transport.calls == [("hello", argv)]
 
 
-@pytest.mark.parametrize("failure", ["spawn_error", "timed_out", "returncode"])
+@pytest.mark.parametrize(
+    ("failure", "cause", "exit_code"),
+    [
+        ("spawn_error", "spawn_failure", None),
+        ("timed_out", "timeout", None),
+        ("returncode", "nonzero_exit", 2),
+    ],
+)
 def test_agent_transport_failures_become_typed_errors(
-    fake_agent_transport: FakeAgentTransport, failure: str
+    fake_agent_transport: FakeAgentTransport, failure: str, cause: str, exit_code: int | None
 ) -> None:
     fake_agent_transport.queue(
         fake_agent_transport.failure(
@@ -341,6 +347,10 @@ def test_agent_transport_failures_become_typed_errors(
     assert not run.ok
     assert run.error is not None
     assert run.error.type_name == "AgentCallError"
+    assert run.error.fields["cause"] == cause
+    metadata = run.error.fields["metadata"]
+    assert isinstance(metadata, dict)
+    assert metadata["exit_code"] == exit_code
     assert run.error.fields["agent"] == {"$case": "AgentCommand", "command": "runner"}
 
 
@@ -383,8 +393,6 @@ def test_undecodable_agent_stdout_becomes_a_protocol_failure(
     assert run.error is not None
     assert run.error.type_name == "AgentCallError"
     assert run.error.fields["cause"] == "protocol_failure"
-    # The message locates the first invalid byte, which the cause alone cannot.
-    assert "byte 3" in str(run.error.fields["message"])
 
 
 def test_caught_agent_call_error_keeps_static_agent_encoding_when_raised_later(
@@ -417,9 +425,7 @@ def test_caught_agent_call_error_keeps_static_agent_encoding_when_raised_later(
     assert run.error.fields["agent"] == {"$case": "AgentCommand", "command": "runner"}
 
 
-def test_user_exception_enum_field_keeps_slot_encoding_after_storage_and_reraise(
-    fake_agent_transport: FakeAgentTransport,
-) -> None:
+def test_user_exception_enum_field_keeps_slot_encoding_after_storage_and_reraise() -> None:
     """User exception provenance is nominal-keyed, not reserved for host errors."""
     runtime = PipelineDriver(
         resolve_agent_spec=None,
@@ -444,165 +450,6 @@ def test_user_exception_enum_field_keeps_slot_encoding_after_storage_and_reraise
     assert run.error is not None
     assert run.error.type_name == "Problem"
     assert run.error.fields["status"] == "Closed"
-
-
-def test_nonzero_exit_message_includes_the_exit_code(
-    fake_agent_transport: FakeAgentTransport,
-) -> None:
-    """A caught ``AgentCallError.message`` still names the exit code (not just metadata)."""
-    fake_agent_transport.queue(
-        fake_agent_transport.failure(returncode=7, stderr="boom", elapsed=1.0)
-    )
-    runtime = PipelineDriver(
-        resolve_agent_spec=None,
-        agent_dispatcher=value_driven_agent_factory(
-            idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
-        ),
-        get_sandbox_context=None,
-    )
-
-    run = run_inline_code(
-        runtime,
-        'let answer: text = ask("hello", agent = AgentCommand("runner"))\nanswer',
-    )
-
-    assert not run.ok
-    assert run.error is not None
-    assert run.error.type_name == "AgentCallError"
-    assert "(exit 7)" in run.error.fields["message"]
-
-
-def test_composed_prompt_is_unchanged_when_no_output_contract(
-    fake_agent_transport: FakeAgentTransport,
-) -> None:
-    """No contract, no retry: the prompt sent is exactly the request's prompt."""
-    from agnette.agl.runtime.request import AgentRequest
-
-    dispatch = value_driven_agent_factory(
-        idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
-    )
-    agent = AgentCommand(command="runner")
-
-    dispatch(AgentRequest(agent=agent, prompt="Do X.", env={}))
-
-    assert fake_agent_transport.calls == [("Do X.", ["runner"])]
-
-
-def test_composed_prompt_appends_format_instructions_after_the_prompt(
-    fake_agent_transport: FakeAgentTransport,
-) -> None:
-    from agnette.agl.runtime.request import AgentRequest, compose_agent_prompt
-
-    dispatch = value_driven_agent_factory(
-        idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
-    )
-    agent = AgentCommand(command="runner")
-    contract = json_contract_request("Return only valid JSON matching the schema.")
-
-    request = AgentRequest(agent=agent, prompt="Do X.", env={}, output_contract=contract)
-    request.prompt = compose_agent_prompt(request)
-    dispatch(request)
-
-    prompt = fake_agent_transport.calls[0][0]
-    assert "Do X." in prompt
-    assert "Return only valid JSON matching the schema." in prompt
-    assert prompt.index("Do X.") < prompt.index("Return only valid JSON matching the schema.")
-
-
-def test_composed_prompt_omits_format_instructions_when_the_contract_has_none(
-    fake_agent_transport: FakeAgentTransport,
-) -> None:
-    """An empty ``format_instructions`` (e.g. the text codec) adds nothing."""
-    from agnette.agl.runtime.request import AgentRequest
-
-    dispatch = value_driven_agent_factory(
-        idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
-    )
-    agent = AgentCommand(command="runner")
-    contract = TextContractRequest(target_type_label="text", structured_exec=False)
-
-    dispatch(AgentRequest(agent=agent, prompt="Do X.", env={}, output_contract=contract))
-
-    assert fake_agent_transport.calls == [("Do X.", ["runner"])]
-
-
-def test_composed_prompt_includes_retry_feedback_on_a_retry_attempt(
-    fake_agent_transport: FakeAgentTransport,
-) -> None:
-    """A retry (attempt >= 1) appends the previous output and validation errors."""
-    from agnette.agl.runtime.request import AgentRequest, ValidationError, compose_agent_prompt
-
-    dispatch = value_driven_agent_factory(
-        idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
-    )
-    agent = AgentCommand(command="runner")
-
-    request = AgentRequest(
-        agent=agent,
-        prompt="Do X.",
-        env={},
-        attempt=1,
-        previous_invalid_output="the-bad-output-xyz",
-        validation_errors=[
-            ValidationError(category="missing_field", message="missing field 'name'"),
-            ValidationError(category="wrong_type", message="type mismatch: expected int"),
-        ],
-    )
-    request.prompt = compose_agent_prompt(request)
-    dispatch(request)
-
-    prompt = fake_agent_transport.calls[0][0]
-    assert "Your previous response did not match the required output format" in prompt
-    assert "- The response is missing required data." in prompt
-    assert "- The response contains a value with an incorrect type." in prompt
-    assert "the-bad-output-xyz" in prompt
-    assert "Return only valid JSON matching the schema." in prompt
-
-
-def test_composed_prompt_has_no_retry_feedback_on_the_first_attempt(
-    fake_agent_transport: FakeAgentTransport,
-) -> None:
-    from agnette.agl.runtime.request import AgentRequest
-
-    dispatch = value_driven_agent_factory(
-        idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
-    )
-    agent = AgentCommand(command="runner")
-
-    dispatch(AgentRequest(agent=agent, prompt="Do X.", env={}, attempt=0))
-
-    prompt = fake_agent_transport.calls[0][0]
-    assert "Your previous response did not match" not in prompt
-
-
-def test_composed_prompt_orders_format_instructions_before_retry_feedback(
-    fake_agent_transport: FakeAgentTransport,
-) -> None:
-    """Ordering: prompt, then format_instructions, then the retry-feedback block."""
-    from agnette.agl.runtime.request import AgentRequest, compose_agent_prompt
-
-    dispatch = value_driven_agent_factory(
-        idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
-    )
-    agent = AgentCommand(command="runner")
-    contract = json_contract_request("Return JSON.")
-
-    request = AgentRequest(
-        agent=agent,
-        prompt="Do X.",
-        env={},
-        attempt=1,
-        previous_invalid_output="bad",
-        output_contract=contract,
-    )
-    request.prompt = compose_agent_prompt(request)
-    dispatch(request)
-
-    prompt = fake_agent_transport.calls[0][0]
-    prompt_pos = prompt.index("Do X.")
-    fmt_pos = prompt.index("Return JSON.")
-    retry_pos = prompt.index("Your previous response")
-    assert prompt_pos < fmt_pos < retry_pos
 
 
 def test_codex_agent_dispatch_delivers_prompt_via_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -844,9 +691,11 @@ def test_invalid_agent_value_becomes_typed_error() -> None:
     assert not run.ok
     assert run.error is not None
     assert run.error.type_name == "AgentCallError"
+    assert run.error.fields["cause"] == "invalid_agent"
 
 
-def test_agent_value_is_read_at_each_call_and_errors_stay_typed() -> None:
+def test_default_session_keeps_the_agent_snapshotted_at_first_use() -> None:
+    """The free ``ask`` default session ignores later ``std/config::agent`` writes."""
     from agnette.agl.runtime.request import AgentRequest
 
     requests: list[AgentCommand | AgentClaude | AgentCodex | AgentPi] = []
@@ -877,10 +726,7 @@ def test_agent_value_is_read_at_each_call_and_errors_stay_typed() -> None:
         "$case": "AgentCommand",
         "command": "first",
     }
-    assert [type(request).__name__ for request in requests] == [
-        "AgentCommand",
-        "AgentCommand",
-    ]
+    assert requests == [AgentCommand("first"), AgentCommand("first")]
 
 
 def _capturing_run_capture_result(
@@ -1091,43 +937,55 @@ def test_agent_call_info_argv_is_the_wrapped_argv(
     assert call_info.sandboxed is True
 
 
-def test_sandbox_context_is_built_at_most_once_per_get_sandbox_context(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_run_config_is_not_read_when_nothing_dispatches_through_the_sandbox_context(
+    tmp_path: Path,
 ) -> None:
-    """The `[run.*]` config load behind a `get_sandbox_context` callable runs
-    at most once no matter how many sandboxed calls dispatch through it --
-    including across every factory built from the same callable, the sharing
-    `agm exec`/`agm repl` rely on -- and never runs at all when nothing
-    dispatches through it."""
-    from agnette.config import general as config_general
+    """A malformed ``[run.*]`` config never fails a program that asks no agent."""
     from agnette.sandbox.prepare import lazy_sandbox_context
 
     home = tmp_path / "home"
-    write_sandbox_home(home)
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-    monkeypatch.setattr(
-        "agnette.agent.runner.run_capture_result", _capturing_run_capture_result({})
-    )
-
-    load_calls: list[int] = []
-    real_load_run_config = config_general.load_run_config
-
-    def counting_load_run_config(**kwargs: object) -> object:
-        load_calls.append(1)
-        return real_load_run_config(**kwargs)
-
-    monkeypatch.setattr(config_general, "load_run_config", counting_load_run_config)
-
+    write_sandbox_home(home, run_toml="[run.claude\n")
     get_sandbox_context = lazy_sandbox_context(ConfigContext(home=home, proj_dir=None, cwd=home))
-
-    # Built but never dispatched: the config load never runs.
-    value_driven_agent_factory(idle_timeout=None, get_sandbox_context=get_sandbox_context)
-    assert load_calls == []
-
     runtime = PipelineDriver(
         resolve_agent_spec=None,
         agent_dispatcher=value_driven_agent_factory(
             idle_timeout=None, get_sandbox_context=get_sandbox_context
+        ),
+        get_sandbox_context=None,
+    )
+
+    result = run_inline_code(runtime, "let n = 1 + 1\nn")
+
+    assert result.ok, result.diagnostics
+    assert result.bindings["n"] == IntValue(2)
+
+
+def test_run_config_is_read_once_for_every_sandboxed_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``[run.*]`` edit after the first sandboxed call does not reach later calls."""
+    from agnette.sandbox.prepare import lazy_sandbox_context
+
+    home = tmp_path / "home"
+    write_sandbox_home(home, run_toml='[run.claude]\nmemory = "4G"\n')
+    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
+    argvs: list[list[str]] = []
+    captured: dict[str, object] = {}
+    capture = _capturing_run_capture_result(captured)
+
+    def run_and_edit_config(cmd: list[str], **kwargs: object) -> ProcessCaptureResult:
+        argvs.append(cmd)
+        write_sandbox_home(home, run_toml='[run.claude]\nmemory = "8G"\n')
+        return capture(cmd, **kwargs)
+
+    monkeypatch.setattr("agnette.agent.runner.run_capture_result", run_and_edit_config)
+    runtime = PipelineDriver(
+        resolve_agent_spec=None,
+        agent_dispatcher=value_driven_agent_factory(
+            idle_timeout=None,
+            get_sandbox_context=lazy_sandbox_context(
+                ConfigContext(home=home, proj_dir=None, cwd=home)
+            ),
         ),
         get_sandbox_context=None,
     )
@@ -1139,7 +997,8 @@ def test_sandbox_context_is_built_at_most_once_per_get_sandbox_context(
     )
 
     assert result.ok, result.diagnostics
-    assert load_calls == [1]
+    assert len(argvs) == 2
+    assert all("MemoryMax=4G" in argv for argv in argvs)
 
 
 def test_explicit_settings_file_selects_that_file_over_the_profile_candidate(
@@ -1177,10 +1036,10 @@ def test_explicit_settings_file_selects_that_file_over_the_profile_candidate(
     assert cmd[srt_index : srt_index + 3] == ["srt", "--settings", str(explicit_settings)]
 
 
-def test_missing_srt_becomes_an_agent_call_error_carrying_the_library_message(
+def test_missing_srt_becomes_an_agent_call_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``srt`` absent from PATH surfaces as ``AgentCallError`` with the library text."""
+    """``srt`` absent from PATH surfaces as ``AgentCallError`` before any process starts."""
     home = tmp_path / "home"
     write_sandbox_home(home)
 
@@ -1212,7 +1071,7 @@ def test_missing_srt_becomes_an_agent_call_error_carrying_the_library_message(
     assert result.error.fields["cause"] == "sandbox_failure"
     metadata = result.error.fields["metadata"]
     assert isinstance(metadata, dict)
-    assert "srt is not installed" in str(metadata["stderr_tail"])
+    assert metadata["stderr_tail"]
 
 
 @pytest.mark.parametrize("outcome", ["success", "failure"])

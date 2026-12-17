@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from agnette.agl.runtime.arguments import option_none_raw
-from agnette.config import general
 from agnette.config.general import (
     ConfigFileError,
     ConfigKeyError,
@@ -122,7 +123,7 @@ def test_load_run_config_prefers_dot_agm_config_after_project_config(tmp_path: P
 
 
 def test_load_run_config_prefers_home_over_install_prefix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, installed_agm_prefix: Callable[[Path], None]
 ) -> None:
     prefix = tmp_path / "prefix"
     (prefix / ".agm").mkdir(parents=True)
@@ -132,7 +133,7 @@ def test_load_run_config_prefers_home_over_install_prefix(
     (home / ".agm").mkdir(parents=True)
     (home / ".agm" / "config.toml").write_text('[run.echo]\nalias = "cat"\n')
 
-    monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: prefix)
+    installed_agm_prefix(prefix)
 
     config = load_run_config(home=home, proj_dir=None, cwd=tmp_path / "work")
 
@@ -140,13 +141,13 @@ def test_load_run_config_prefers_home_over_install_prefix(
 
 
 def test_load_run_config_falls_back_to_home_when_install_prefix_is_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, installed_agm_prefix: Callable[[Path], None]
 ) -> None:
     home = tmp_path / "home"
     (home / ".agm").mkdir(parents=True)
     (home / ".agm" / "config.toml").write_text('[run.echo]\nalias = "printf"\n')
 
-    monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: tmp_path / "prefix")
+    installed_agm_prefix(tmp_path / "prefix")
 
     config = load_run_config(home=home, proj_dir=None, cwd=tmp_path / "work")
 
@@ -276,23 +277,42 @@ def test_a_blank_path_value_is_not_anchored(tmp_path: Path) -> None:
     assert _exec_values(home, tmp_path)["trace-file"] == option_none_raw()
 
 
-def test_a_later_layer_replaces_a_key_whose_kind_changed(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("home_entry", "project_entry", "expected"),
+    [
+        ('workflow = "claude"\n', '[workflow]\ncommand = "codex"\n', {"command": "codex"}),
+        ('[workflow]\ncommand = "codex"\n', 'workflow = "claude"\n', "claude"),
+    ],
+    ids=["scalar-to-table", "table-to-scalar"],
+)
+def test_a_later_layer_replaces_a_key_whose_kind_changed(
+    tmp_path: Path, home_entry: str, project_entry: str, expected: object
+) -> None:
     """Layers merge table into table; any other shape change is a plain override."""
     home = tmp_path / "home"
     (home / ".agm").mkdir(parents=True)
-    (home / ".agm" / "config.toml").write_text(
-        'version = 1\nworkflow = "claude"\n', encoding="utf-8"
-    )
+    (home / ".agm" / "config.toml").write_text(f"version = 1\n{home_entry}", encoding="utf-8")
 
     project = tmp_path / "project"
     (project / "config").mkdir(parents=True)
-    (project / "config" / "config.toml").write_text(
-        '[workflow]\ncommand = "codex"\n', encoding="utf-8"
-    )
+    (project / "config" / "config.toml").write_text(project_entry, encoding="utf-8")
 
     merged = load_merged_config(home=home, proj_dir=project, cwd=tmp_path)
 
-    assert merged["workflow"] == {"command": "codex"}
+    assert merged["workflow"] == expected
+
+
+def test_a_path_with_an_unresolved_hole_is_kept_as_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("AGM_TEST_UNSET_DIR", raising=False)
+    home = tmp_path / "home"
+    (home / ".agm").mkdir(parents=True)
+    (home / ".agm" / "config.toml").write_text(
+        '[exec]\ntrace-file = "%{AGM_TEST_UNSET_DIR}/agm.log"\n', encoding="utf-8"
+    )
+
+    assert _exec_values(home, tmp_path)["trace-file"] == "%{AGM_TEST_UNSET_DIR}/agm.log"
 
 
 def test_exec_trace_file_expands_tilde_and_interpolates(
@@ -336,17 +356,12 @@ class TestConfigFileErrors:
 
         assert str(config) in str(raised.value)
 
-    def test_an_unreadable_file_names_itself(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads unreadable files")
+    def test_an_unreadable_file_names_itself(self, tmp_path: Path) -> None:
         config = self._config(tmp_path, b"")
+        config.chmod(0)
 
-        def denied(path: Path) -> object:
-            raise PermissionError(13, "Permission denied", str(path))
-
-        monkeypatch.setattr(general, "load_toml_file", denied)
-
-        with pytest.raises(ConfigFileError, match="Permission denied") as raised:
+        with pytest.raises(ConfigFileError) as raised:
             load_merged_config(home=tmp_path, proj_dir=None, cwd=None)
 
         assert str(config) in str(raised.value)
@@ -357,8 +372,22 @@ class TestConfigFileErrors:
         home.mkdir()
         (home / ".agm").write_text("", encoding="utf-8")
 
-        with pytest.raises(ConfigFileError, match="cannot write config file"):
+        with pytest.raises(ConfigFileError) as raised:
             save_repl_setting("theme", "dark", home=home)
+
+        assert str(home / ".agm" / "config.toml") in str(raised.value)
+
+    def test_a_setting_under_a_non_table_repl_key_is_a_config_file_error(
+        self, tmp_path: Path
+    ) -> None:
+        # The REPL reports a ConfigFileError and keeps running; any other error ends it.
+        config = self._config(tmp_path, b'repl = "x"\n')
+
+        with pytest.raises(ConfigFileError) as raised:
+            save_repl_setting("echo", True, home=tmp_path)
+
+        assert str(config) in str(raised.value)
+        assert config.read_bytes() == b'repl = "x"\n'
 
 
 @pytest.mark.parametrize(

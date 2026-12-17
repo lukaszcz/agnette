@@ -6,13 +6,11 @@ from pathlib import Path
 
 import pytest
 import tomlkit
-from tomlkit.exceptions import KeyAlreadyPresent, ParseError
-from tomlkit.items import Table
+from tomlkit.exceptions import ParseError
 
 from agnette.config.general import ConfigFileError, load_run_config
 from agnette.core.toml import (
     TomlFileError,
-    _get_or_create_table,
     dumps_toml,
     load_toml_doc,
     load_toml_file,
@@ -93,21 +91,21 @@ class TestLoadTomlFile:
         assert "line 1" in str(raised.value)
 
     @pytest.mark.parametrize(
-        ("text", "detail"),
+        ("text", "location"),
         [
-            ("a = 1\na = 2\n", 'key "a" already exists at line 2, column 1'),
-            ("a = 1 2\n", "unexpected character: '2' at line 1, column 7"),
+            ("a = 1\na = 2\n", "line 2, column 1"),
+            ("a = 1 2\n", "line 1, column 7"),
         ],
     )
     def test_locates_a_syntax_error_by_one_based_line_and_column(
-        self, text: str, detail: str, tmp_path: Path
+        self, text: str, location: str, tmp_path: Path
     ) -> None:
-        """tomlkit counts columns from 0 and ends some sentences mid-message."""
+        """tomlkit counts columns from 0."""
         toml_file = tmp_path / "config.toml"
         toml_file.write_text(text, encoding="utf-8")
         with pytest.raises(TomlFileError) as raised:
             load_toml_file(toml_file)
-        assert str(raised.value).endswith(detail)
+        assert str(raised.value).endswith(location)
 
     def test_reports_end_of_file_not_tomlkit_sentinel(self, tmp_path: Path) -> None:
         toml_file = tmp_path / "config.toml"
@@ -156,61 +154,23 @@ class TestLoadTomlDoc:
         assert output == original
 
 
-class TestGetOrCreateTable:
-    def test_returns_existing_table(self) -> None:
-        doc = tomlkit.parse(DEPS_SIMPLE)
-        table = _get_or_create_table(doc, "deps")
-        assert isinstance(table, Table)
-        assert "mylib" in table
-
-    def test_creates_missing_table(self) -> None:
-        doc = tomlkit.document()
-        table = _get_or_create_table(doc, "deps")
-        assert isinstance(table, Table)
-        assert "deps" in doc
-
-    def test_raises_when_existing_value_is_not_a_table(self) -> None:
-        """When table_name exists but holds a non-Table value, the isinstance
-        check fails and _get_or_create_table attempts doc.add with the same
-        key, which tomlkit rejects with KeyAlreadyPresent."""
-        doc = tomlkit.document()
-        # Insert a plain string under the key that will be queried as a table
-        doc.add("deps", "not-a-table")
-        with pytest.raises(KeyAlreadyPresent):
-            _get_or_create_table(doc, "deps")
-
-
 class TestSetTomlTableValue:
     def test_creates_table_and_sets_value(self) -> None:
         doc = tomlkit.document()
         set_toml_table_value(doc, "deps", "mylib", "main")
-        result = tomlkit.dumps(doc)
-        assert "[deps]" in result
-        assert "mylib" in result and "main" in result
+        assert tomlkit.parse(dumps_toml(doc)).unwrap() == {"deps": {"mylib": "main"}}
 
     def test_updates_existing_key(self) -> None:
         doc = tomlkit.parse(DEPS_OLD)
         set_toml_table_value(doc, "deps", "mylib", "new")
-        result = tomlkit.dumps(doc)
-        assert "mylib" in result and "new" in result
-        assert "old" not in result
+        assert tomlkit.parse(dumps_toml(doc)).unwrap() == {"deps": {"mylib": "new"}}
 
     def test_adds_key_to_existing_table(self) -> None:
         doc = tomlkit.parse(DEPS_EXISTING)
-        set_toml_table_value(doc, "deps", "newlib", "feat")
-        result = tomlkit.dumps(doc)
-        assert "existing" in result and "branch" in result
-        assert "newlib" in result and "feat" in result
-
-
-class TestDumpsToml:
-    def test_serializes_document(self) -> None:
-        doc = tomlkit.document()
-        doc.add("section", tomlkit.table())
-        doc["section"]["key"] = "value"
-        result = dumps_toml(doc)
-        assert "[section]" in result
-        assert "key" in result and "value" in result
+        set_toml_table_value(doc, "deps", "newlib", True)
+        assert tomlkit.parse(dumps_toml(doc)).unwrap() == {
+            "deps": {"existing": "branch", "newlib": True}
+        }
 
 
 class TestParseTomlDoc:
@@ -268,13 +228,10 @@ class TestLoadTomlFileAndDocRejectEightDigitSurrogateEscape:
 
 
 class TestHigherLevelConfigLoaderErrors:
-    def test_load_run_config_names_an_undecodable_config_file(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_load_run_config_names_an_undecodable_config_file(self, tmp_path: Path) -> None:
         agm_dir = tmp_path / "home" / ".agm"
         agm_dir.mkdir(parents=True)
         (agm_dir / "config.toml").write_bytes(b'x = "\xff"\n')
-        monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: None)
         with pytest.raises(ConfigFileError) as raised:
             load_run_config(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
         assert str(agm_dir / "config.toml") in str(raised.value)
@@ -282,15 +239,12 @@ class TestHigherLevelConfigLoaderErrors:
         assert isinstance(cause, TomlFileError)
         assert isinstance(cause.__cause__, UnicodeDecodeError)
 
-    def test_load_run_config_names_an_unreadable_config_file(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_load_run_config_names_an_unreadable_config_file(self, tmp_path: Path) -> None:
         agm_dir = tmp_path / "home" / ".agm"
         agm_dir.mkdir(parents=True)
         config = agm_dir / "config.toml"
         config.write_text("", encoding="utf-8")
         config.chmod(0o000)
-        monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: None)
         try:
             with pytest.raises(ConfigFileError) as raised:
                 load_run_config(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
@@ -299,15 +253,12 @@ class TestHigherLevelConfigLoaderErrors:
         assert str(config) in str(raised.value)
         assert isinstance(raised.value.__cause__, OSError)
 
-    def test_load_run_config_names_a_malformed_config_file(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_load_run_config_names_a_malformed_config_file(self, tmp_path: Path) -> None:
         """load_run_config raises a malformed config file's located parse error, naming the file."""
         home = tmp_path / "home"
         agm_dir = home / ".agm"
         agm_dir.mkdir(parents=True)
         (agm_dir / "config.toml").write_text("not = valid = toml = [", encoding="utf-8")
-        monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: None)
         with pytest.raises(ConfigFileError) as raised:
             load_run_config(home=home, proj_dir=None, cwd=tmp_path)
         assert str(agm_dir / "config.toml") in str(raised.value)

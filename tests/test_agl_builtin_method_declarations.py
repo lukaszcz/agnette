@@ -30,21 +30,30 @@ def _prepare_stdlib_module(tmp_path: Path, module: str, source: str) -> Prepared
     )
 
 
-@pytest.mark.parametrize(
-    "source",
-    (
-        "def array[int]::copy(self) -> array[int] = self\n",
-        "def dict[text, array[int]]::copy(self) -> unit = ()\n",
-        "def bytes[int]::copy(self) -> unit = ()\n",
-    ),
-)
-def test_invalid_builtin_method_receivers_are_rejected(source: str) -> None:
-    prepared = PipelineDriver.prepare_program(source, default_stdlib=False)
+def _rejected_spans(prepared: PreparedProgram) -> list[tuple[str, int, int, int]]:
+    """Check *prepared* and return each error's source file name and one-line span."""
     discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
         prepared
     )
     assert discovery.checked is None
-    assert discovery.diagnostics
+    assert all(d.line == d.end_line for d in discovery.diagnostics)
+    return [
+        (Path(d.source_label).name, d.line, d.column, d.end_column) for d in discovery.diagnostics
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "end_column"),
+    (
+        ("def array[int]::copy(self) -> array[int] = self\n", 15),
+        ("def dict[text, array[int]]::copy(self) -> unit = ()\n", 27),
+        ("def bytes[int]::copy(self) -> unit = ()\n", 15),
+    ),
+)
+def test_invalid_builtin_method_receivers_are_rejected(source: str, end_column: int) -> None:
+    prepared = PipelineDriver.prepare_program(source, default_stdlib=False)
+
+    assert _rejected_spans(prepared) == [("<code>", 1, 5, end_column)]
 
 
 @pytest.mark.parametrize("receiver", ("array", "dict"))
@@ -54,12 +63,7 @@ def test_bare_generic_scope_is_not_a_builtin_receiver_head(receiver: str) -> Non
         default_stdlib=False,
     )
 
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.checked is None
-    assert discovery.diagnostics
+    assert _rejected_spans(prepared) == [("<code>", 1, 5, 5 + len(receiver))]
 
 
 def _signature_for(checked: CheckedProgram, module_path: str) -> FunctionSignature:
@@ -136,32 +140,19 @@ def test_builtin_receiver_host_declaration_requires_a_supported_route(tmp_path: 
         "builtin def text::host(self) -> text\n",
     )
 
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.checked is None
-    assert discovery.diagnostics
+    assert _rejected_spans(prepared) == [("text.agl", 1, 1, 37)]
 
 
 @pytest.mark.parametrize(
-    ("module", "source"),
-    (
-        ("std/math", "builtin def int::print(self) -> json\n"),
-        ("std/math", "builtin def int::copy(self) -> decimal\n"),
-    ),
+    "source",
+    ("builtin def int::print(self) -> json\n", "builtin def int::copy(self) -> decimal\n"),
 )
 def test_builtin_receiver_host_declaration_must_match_its_route(
-    tmp_path: Path, module: str, source: str
+    tmp_path: Path, source: str
 ) -> None:
-    prepared = _prepare_stdlib_module(tmp_path, module, source)
+    prepared = _prepare_stdlib_module(tmp_path, "std/math", source)
 
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.checked is None
-    assert discovery.diagnostics
+    assert _rejected_spans(prepared) == [("math.agl", 1, 1, len(source))]
 
 
 def test_builtin_receiver_wildcard_uses_a_private_rigid_type_parameter(tmp_path: Path) -> None:

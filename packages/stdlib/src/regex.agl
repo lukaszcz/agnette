@@ -35,7 +35,7 @@ extern def find-all(pattern: text, s: text) -> array[Match]
 @doc("""
   Replace all matches using Python `re` replacement/backreference syntax.
 
-  Raises `RegexError` when the pattern is invalid.
+  Raises `RegexError` when the pattern or the replacement is invalid.
 """)
 extern def replace(pattern: text, s: text, replacement: text) -> text
 

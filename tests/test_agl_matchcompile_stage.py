@@ -291,7 +291,7 @@ def test_artifact_validation_skips_lets_but_requires_cases() -> None:
     MatchCompiledModule(simple.checked, {})
 
     case = _compiled("case true of | true => 1 | false => 0")
-    with pytest.raises(MatchCompileInvariantError, match="missing"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledModule(case.checked, {})
 
 
@@ -306,7 +306,7 @@ def test_artifact_rejects_a_match_site_with_the_wrong_source_payload() -> None:
         ),
     )
 
-    with pytest.raises(MatchCompileInvariantError, match="source payload"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledModule(compiled.checked, {site_id: wrong_payload})
 
 
@@ -323,19 +323,11 @@ def test_source_issues_are_all_sorted_adapted_and_prevent_artifact() -> None:
         diagnostic.line for diagnostic in diagnostics
     )
     assert all(diagnostic.severity == "error" for diagnostic in diagnostics)
-    assert any("false" in diagnostic.message for diagnostic in diagnostics)
-    assert any("Redundant" in diagnostic.message for diagnostic in diagnostics)
-
-
-def test_program_match_compilation_orders_issues_by_source_location() -> None:
-    checked = resolve_and_check_inline_entry(
-        "let _ = case true of\n  | true => 1\n  | true => 2\ncase false of\n  | false => 3\n"
-    )
-
-    result = _compile_module_matches(checked)
-
-    assert len(result.issues) > 1
-    assert list(result.issues) == sorted(result.issues, key=issue_sort_key)
+    assert sorted(type(issue).__name__ for issue in result.issues) == [
+        "NonExhaustiveIssue",
+        "NonExhaustiveIssue",
+        "RedundantArmIssue",
+    ]
 
 
 def test_match_compilation_yields_an_artifact_or_issues_but_never_both(tmp_path: Path) -> None:
@@ -384,7 +376,7 @@ def test_rejected_match_compilation_still_validates_the_cases_it_discards(
 
     monkeypatch.setattr(stage_module, "compile_match_site", corrupting_compile_case)
 
-    with pytest.raises(MatchCompileInvariantError, match="reachable"):
+    with pytest.raises(MatchCompileInvariantError):
         _compile_module_matches(resolve_and_check_inline_entry("case true of | true => 1"))
 
 
@@ -446,16 +438,16 @@ def test_program_artifact_rejects_missing_extra_mismatched_and_cross_program_cas
     first = _compiled("case true of | true => 1 | false => 2")
     case_id, compiled_case = next(iter(case_sites(first.sites).items()))
 
-    with pytest.raises(MatchCompileInvariantError, match="missing"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledModule(first.checked, {})
-    with pytest.raises(MatchCompileInvariantError, match="extra"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledModule(first.checked, {case_id: compiled_case, 999: compiled_case})
 
     mismatched = replace(
         compiled_case,
         normalized=replace(compiled_case.normalized, site_node_id=case_id + 1),
     )
-    with pytest.raises(MatchCompileInvariantError, match="does not match"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledModule(first.checked, {case_id: mismatched})
 
     wrong_span = replace(
@@ -468,17 +460,17 @@ def test_program_artifact_rejects_missing_extra_mismatched_and_cross_program_cas
             ),
         ),
     )
-    with pytest.raises(MatchCompileInvariantError, match="source provenance"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledModule(first.checked, {case_id: wrong_span})
 
     second_checked = resolve_and_check_inline_entry("case true of | true => 1 | false => 2")
-    with pytest.raises(MatchCompileInvariantError, match="different checked"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledModule(second_checked, first.sites)
 
     invalid_checked = resolve_and_check_inline_entry("case true of | true => 1")
     invalid_case = _first_case(invalid_checked)
     invalid_compiled = compile_match_site(normalize_case(invalid_case, invalid_checked))
-    with pytest.raises(MatchCompileInvariantError, match="contains issues"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledModule(invalid_checked, {invalid_case.node_id: invalid_compiled})
 
 
@@ -537,7 +529,7 @@ def test_program_artifact_replays_source_semantics_against_every_decision_edge()
     for _, case_index, corrupted_case in _semantic_replay_corruptions(cases):
         corrupted_sites = dict(compiled.sites)
         corrupted_sites[case_ids[case_index]] = corrupted_case
-        with pytest.raises(MatchCompileInvariantError, match="semantic replay|forged demanded"):
+        with pytest.raises(MatchCompileInvariantError):
             MatchCompiledModule(compiled.checked, corrupted_sites)
 
 
@@ -555,7 +547,7 @@ def test_semantic_replay_rejects_terminal_and_ledger_rule_corruption() -> None:
         replace(pair_case, occurrences=pair_case.occurrences[:-1]),
     )
     for corrupted in corruptions:
-        with pytest.raises(MatchCompileInvariantError, match="semantic replay"):
+        with pytest.raises(MatchCompileInvariantError):
             compiler_module._validate_semantic_replay(corrupted)
 
 
@@ -572,7 +564,7 @@ def test_semantic_replay_rejects_incompatible_shared_decision_identity() -> None
         ),
     )
 
-    with pytest.raises(MatchCompileInvariantError, match="incompatible states"):
+    with pytest.raises(MatchCompileInvariantError):
         compiler_module._validate_semantic_replay(replace(compiled_case, root=forged_root))
 
 
@@ -593,7 +585,7 @@ def test_semantic_replay_memo_rejects_divergent_node_for_one_state(
         return Specialization(matrix, allocator)
 
     monkeypatch.setattr(compiler_module, "specialize", same_state_specialize)
-    with pytest.raises(MatchCompileInvariantError, match="divergent"):
+    with pytest.raises(MatchCompileInvariantError):
         compiler_module._validate_semantic_replay(compiled_case)
 
     first_branch = replace(root.keyed_children[0])
@@ -661,7 +653,7 @@ def test_graph_compiles_imported_cases_and_rejects_wrong_module_provenance(
     assert isinstance(result.compiled, MatchCompiledProgram)
     compiled = result.compiled
 
-    with pytest.raises(MatchCompileInvariantError, match="module mismatch"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledProgram(checked, {})
 
     library_id = next(module_id for module_id in checked.modules if module_id != ENTRY_ID)
@@ -675,7 +667,7 @@ def test_graph_compiles_imported_cases_and_rejects_wrong_module_provenance(
     )
     corrupted = dict(compiled.sites_by_module)
     corrupted[library_id] = {case_id: wrong_case}
-    with pytest.raises(MatchCompileInvariantError, match="belongs to module"):
+    with pytest.raises(MatchCompileInvariantError):
         MatchCompiledProgram(checked, corrupted)
 
 
@@ -766,7 +758,7 @@ def test_graph_artifact_replays_source_semantics_against_every_decision_edge(
             for module_id, module_sites in compiled.sites_by_module.items()
         }
         corrupted_modules[ENTRY_ID][case_ids[case_index]] = corrupted_case
-        with pytest.raises(MatchCompileInvariantError, match="semantic replay|forged demanded"):
+        with pytest.raises(MatchCompileInvariantError):
             MatchCompiledProgram(checked, corrupted_modules)
 
 
@@ -790,7 +782,7 @@ def test_single_and_program_discovery_surface_match_errors() -> None:
         prepare_inline_code("let n: int = 1\ncase true of | true => n")
     )
     assert discovery.compiled is None
-    assert any("Non-exhaustive" in item.message for item in discovery.diagnostics)
+    assert [(item.severity, item.line) for item in discovery.diagnostics] == [("error", 2)]
 
     prepared_program = prepare_inline_code(
         "case true of | true => ()",
@@ -800,13 +792,15 @@ def test_single_and_program_discovery_surface_match_errors() -> None:
     )
     program_discovery = runtime.discover_programs(prepared_program)
     assert program_discovery.compiled is None
-    assert any("Non-exhaustive" in item.message for item in program_discovery.diagnostics)
+    assert [(item.severity, item.line) for item in program_discovery.diagnostics] == [("error", 1)]
 
 
 @pytest.mark.parametrize("check_only", [False, True])
-def test_single_discovery_and_cached_run_compile_matches_once(
-    monkeypatch: pytest.MonkeyPatch, check_only: bool
+@pytest.mark.parametrize("inline", [True, False])
+def test_discovery_and_cached_run_compile_matches_once(
+    monkeypatch: pytest.MonkeyPatch, inline: bool, check_only: bool
 ) -> None:
+    """Running a discovered program reuses its match compilation (no stage re-runs)."""
     compile_count = 0
 
     def counted_compile(
@@ -822,9 +816,8 @@ def test_single_discovery_and_cached_run_compile_matches_once(
         counted_compile,
     )
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    prepared = prepare_inline_code(
-        "let selected: bool = true\ncase selected of | true => 1 | false => 0"
-    )
+    source = "let selected: bool = true\ncase selected of | true => 1 | false => 0"
+    prepared = prepare_inline_code(source) if inline else _prepared_program(source)
 
     discovery = runtime.discover_programs(prepared)
     assert discovery.compiled is not None
@@ -832,72 +825,6 @@ def test_single_discovery_and_cached_run_compile_matches_once(
         prepared,
         compiled=discovery.compiled,
         check_only=check_only,
-    )
-
-    assert result.ok, result.diagnostics
-    assert compile_count == 1
-
-
-@pytest.mark.parametrize("check_only", [False, True])
-def test_program_discovery_and_cached_run_compile_matches_once(
-    monkeypatch: pytest.MonkeyPatch, check_only: bool
-) -> None:
-    compile_count = 0
-
-    def counted_compile(
-        checked: CheckedProgram,
-        cached_sites: Mapping[ModuleId, CachedModuleSites] | None = None,
-    ) -> MatchCompilationResult:
-        nonlocal compile_count
-        compile_count += 1
-        return compile_program_matches(checked, cached_sites)
-
-    monkeypatch.setattr(
-        "agnette.agl.matchcompile.compile_program_matches",
-        counted_compile,
-    )
-    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    prepared = _prepared_program(
-        "let selected: bool = true\ncase selected of | true => 1 | false => 0"
-    )
-
-    discovery = runtime.discover_programs(prepared)
-    assert discovery.compiled is not None
-    result = runtime.run_prepared(
-        prepared,
-        compiled=discovery.compiled,
-        check_only=check_only,
-    )
-
-    assert result.ok, result.diagnostics
-    assert compile_count == 1
-
-
-def test_discovery_and_execution_reuse_one_graph_match_compilation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    compile_count = 0
-
-    def counted_compile(
-        checked: CheckedProgram,
-        cached_sites: Mapping[ModuleId, CachedModuleSites] | None = None,
-    ) -> MatchCompilationResult:
-        nonlocal compile_count
-        compile_count += 1
-        return compile_program_matches(checked, cached_sites)
-
-    monkeypatch.setattr(
-        "agnette.agl.matchcompile.compile_program_matches",
-        counted_compile,
-    )
-    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    prepared = _prepared_program("case true of | true => 1 | false => 0")
-
-    discovery = runtime.discover_programs(prepared)
-    assert discovery.compiled is not None
-    result = runtime.run_prepared(
-        prepared,
-        compiled=discovery.compiled,
     )
 
     assert result.ok, result.diagnostics

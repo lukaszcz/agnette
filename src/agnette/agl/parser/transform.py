@@ -849,7 +849,12 @@ class AstBuilder(Transformer):
 
     def _attribute(self, meta: Meta, args: _Args, *, inner: bool) -> syntax.Attribute:
         name_tok = next(a for a in args if _is_name_token(a))
-        span = self._span_from_meta(meta)
+        # Ends at the attribute's last token: Lark's meta also covers the
+        # filtered trailing `_NEWLINE`.
+        tokens = [a for a in args if isinstance(a, Token)]
+        span = span_covering(
+            token_span(tokens[0], self._source), token_span(tokens[-1], self._source)
+        )
         raw_pos: list[_RawAttrPosArg] = []
         keyed_args: list[syntax.AttributeKeyedArg] = []
         for a in args:

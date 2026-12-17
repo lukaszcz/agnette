@@ -52,7 +52,11 @@ def _probe(cmd: list[str], *, env: dict[str, str] | None = None) -> tuple[int, s
 def is_git_repo(path: Path) -> bool:
     """Return whether *path* is inside a git work tree."""
 
-    return _probe(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"])[0] == 0
+    returncode, stdout, _stderr = _probe(
+        ["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"]
+    )
+    # Inside a ``.git`` directory or a bare repository git succeeds but answers "false".
+    return returncode == 0 and stdout.strip() == "true"
 
 
 def checkout_root(cwd: Path | None = None) -> Path:
@@ -290,7 +294,7 @@ def _branch_upstream(
     )
     if returncode != 0:
         return None
-    return stdout.strip() or None
+    return stdout.strip()
 
 
 def _is_ancestor(
@@ -438,7 +442,7 @@ def remote_unmerged_branches(
         ],
         env=env,
     )
-    return [line for line in output.splitlines() if line]
+    return output.splitlines()
 
 
 def create_tracking_branch(
@@ -482,11 +486,18 @@ def default_branch_from_repo(repo_path: Path, *, env: dict[str, str] | None = No
 
 
 def repo_name_from_url(repo_url: str) -> str:
-    """Derive a repository name from *repo_url*."""
+    """Derive a repository name from *repo_url*: its last path segment without `.git`.
 
-    trimmed = repo_url.rstrip("/")
-    name = Path(trimmed).name.removesuffix(".git")
-    if name in {"", ".", "/"}:
+    Like git, a colon before any slash in a URL without a scheme marks scp-like
+    `host:path` syntax, whose path follows the colon.
+    """
+
+    path = repo_url
+    head = repo_url.split("/", 1)[0]
+    if "://" not in repo_url and ":" in head:
+        path = repo_url.split(":", 1)[1]
+    name = path.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    if name in {"", ".", ".."}:
         raise ValueError(f"could not derive repository name from repo url: {repo_url}")
     return name
 

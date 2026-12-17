@@ -1,9 +1,9 @@
-"""Regression tests for default stdlib version-mismatch diagnostics.
+"""Default stdlib resolution failures become diagnostics, never escaping exceptions.
 
 ``PipelineDriver.prepare_program``/``prepare_parsed_entry`` are non-raising:
 every load, override, or scope failure becomes a ``PreparedProgram``
-diagnostic. A mismatched active store ``std`` package must follow that same
-contract rather than escaping from default root resolution.
+diagnostic. A mismatched or unresolvable active store ``std`` package must follow
+that same contract rather than escaping from default root resolution.
 """
 
 from __future__ import annotations
@@ -12,67 +12,55 @@ from pathlib import Path
 
 import pytest
 
-import agnette.config.module_roots as module_roots
 from agnette.agl.pipeline import PipelineDriver
-from agnette.config.module_roots import StdlibResolutionError, StdlibVersionMismatchError
-from agnette.packages.stdlib import StdlibSelection
+from tests._agl_helpers import discover_program_declarations_from_source
+from tests._package_helpers import write_installed_package
+
+_SOURCE = "program def main() -> unit = ()"
 
 
-def _raise_version_mismatch(*, home: Path, anchor: Path | None = None) -> StdlibSelection:
-    raise StdlibVersionMismatchError("0.0.1", "0.1.0")
+@pytest.fixture
+def mismatched_store_std(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Activate a store ``std`` whose version differs from the running AgM."""
+    monkeypatch.delenv("AGM_STDLIB")
+    write_installed_package(Path.home(), "std", version="0.0.1")
 
 
-class TestPrepareProgramDefaultRootsVersionMismatch:
-    def test_version_mismatch_is_captured_as_a_diagnostic_not_raised(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``prepare_program(source)`` with ``roots=None`` must not raise."""
-        monkeypatch.setattr(module_roots, "select_stdlib_root", _raise_version_mismatch)
-
-        prepared = PipelineDriver.prepare_program("program def main() -> unit = ()")
-
-        assert prepared.resolved is None
-        assert prepared.diagnostics
-        assert "0.0.1" in prepared.diagnostics[0].message
-
-    def test_activation_resolution_error_is_captured_as_a_diagnostic_not_raised(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def raise_resolution_error(*, home: Path, anchor: Path | None = None) -> StdlibSelection:
-            raise StdlibResolutionError("corrupt active std package")
-
-        monkeypatch.setattr(module_roots, "select_stdlib_root", raise_resolution_error)
-
-        prepared = PipelineDriver.prepare_program("program def main() -> unit = ()")
-
-        assert prepared.resolved is None
-        assert prepared.diagnostics
-        assert "corrupt active std package" in prepared.diagnostics[0].message
-
-    def test_version_mismatch_diagnostic_surfaces_from_discover_programs(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``discover_programs`` reports why its default stdlib could not load."""
-        monkeypatch.setattr(module_roots, "select_stdlib_root", _raise_version_mismatch)
-
-        prepared = PipelineDriver.prepare_program("program def main() -> unit = ()")
-        discovery = PipelineDriver(
-            resolve_agent_spec=None, get_sandbox_context=None
-        ).discover_programs(prepared)
-
-        assert discovery.programs == ()
-        assert discovery.diagnostics
-        assert "0.0.1" in discovery.diagnostics[0].message
+@pytest.fixture
+def malformed_std_activation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the store's package activation index unreadable."""
+    monkeypatch.delenv("AGM_STDLIB")
+    index = Path.home() / ".agm" / "packages" / "index.toml"
+    index.parent.mkdir(parents=True)
+    index.write_text("not valid = [", encoding="utf-8")
 
 
-class TestDiscoverProgramDeclarationsFromSourceVersionMismatch:
-    def test_help_program_discovery_degrades_to_empty_without_crashing(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The ``--help``/completion path degrades gracefully on a mismatch."""
-        monkeypatch.setattr(module_roots, "select_stdlib_root", _raise_version_mismatch)
-        from tests._agl_helpers import discover_program_declarations_from_source
+@pytest.mark.parametrize("failure", ["mismatched_store_std", "malformed_std_activation"])
+def test_stdlib_resolution_failure_is_captured_as_a_diagnostic(
+    failure: str, request: pytest.FixtureRequest
+) -> None:
+    request.getfixturevalue(failure)
 
-        programs = discover_program_declarations_from_source("program def main() -> unit = ()")
+    prepared = PipelineDriver.prepare_program(_SOURCE)
 
-        assert programs == ()
+    assert prepared.resolved is None
+    assert [item.severity for item in prepared.diagnostics] == ["error"]
+
+
+@pytest.mark.usefixtures("mismatched_store_std")
+def test_stdlib_version_mismatch_surfaces_from_discover_programs() -> None:
+    prepared = PipelineDriver.prepare_program(_SOURCE)
+    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
+        prepared
+    )
+
+    assert discovery.programs == ()
+    assert discovery.diagnostics == prepared.diagnostics
+    assert [item.severity for item in discovery.diagnostics] == ["error"]
+    assert "0.0.1" in discovery.diagnostics[0].message  # names the installed version
+
+
+@pytest.mark.usefixtures("mismatched_store_std")
+def test_help_program_discovery_degrades_to_empty_on_a_stdlib_mismatch() -> None:
+    """The ``--help``/completion path degrades gracefully."""
+    assert discover_program_declarations_from_source(_SOURCE) == ()

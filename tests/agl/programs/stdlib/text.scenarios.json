@@ -20,7 +20,7 @@
       "name": "search_methods_distinguish_matches_options_and_typed_failures",
       "params": {"mode": 3},
       "expect": {
-        "stdout": "2\nOption::Some(value = 2)\n0\nOption::Some(value = 0)\nOption::None\nmissing caught\n",
+        "stdout": "2\nOption::Some(value = 2)\n0\nOption::Some(value = 0)\nOption::None\nmissing caught at -1 of 6\n",
         "calls": {}
       }
     },
@@ -28,7 +28,7 @@
       "name": "text_transformations_split_replace_slice_repeat_and_pad",
       "params": {"mode": 4},
       "expect": {
-        "stdout": "[\" one\", \"two\", \"one \"]\n 1,two,1 \none,two,one\nababab\n01010cat\ncat01010\ntrue\ntrue\ntrue\n",
+        "stdout": "[\" one\", \"two\", \"one \"]\n 1,two,1 \none,two,one\nababab\n01010cat\ncat01010\néx😀\n😀éxé\ntext\ntext\ntrue\ntrue\ntrue\n",
         "calls": {}
       }
     },

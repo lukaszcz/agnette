@@ -72,7 +72,7 @@ def resolve_module(
     for root in search_roots:
         candidate = root / rel
         tried.append(candidate)
-        if fs.exists(candidate):
+        if fs.is_file(candidate):
             canonical_hits[candidate.resolve()] = root
 
     if len(module_id.segments) > 1:
@@ -81,7 +81,7 @@ def resolve_module(
             searched.append(tree)
             candidate = tree / mounted_rel
             tried.append(candidate)
-            if fs.exists(candidate):
+            if fs.is_file(candidate):
                 canonical_hits[candidate.resolve()] = tree
 
     if not canonical_hits:

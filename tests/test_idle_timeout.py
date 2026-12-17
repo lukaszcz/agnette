@@ -8,7 +8,7 @@ import time
 import pytest
 
 from agnette.core.parse import parse_positive_timeout, parse_timeout
-from agnette.core.process import run_capture, run_capture_result
+from agnette.core.process import run_capture_result
 
 # ---------------------------------------------------------------------------
 # parse_timeout
@@ -91,30 +91,22 @@ class TestIdleTimeout:
         # Should be killed quickly, not after 60 seconds
         assert elapsed < 5
 
-    def test_idle_timeout_disabled_by_default(self) -> None:
-        """Without idle_timeout, a slow-but-producing process completes normally."""
-        script = "import time\nprint('chunk1')\ntime.sleep(0.3)\nprint('chunk2')\n"
-        returncode, stdout, stderr = run_capture(
-            [sys.executable, "-c", script],
-        )
-        assert returncode == 0
-        assert "chunk1" in stdout
-        assert "chunk2" in stdout
-
     def test_process_that_keeps_producing_output_survives_timeout(self) -> None:
-        """A process producing output within the timeout should not be killed."""
+        """Output resets the idle window, so a run longer than the window survives."""
         script = (
             "import time, sys\n"
-            "for i in range(3):\n"
+            "for i in range(12):\n"
             "    print(f'chunk {i}')\n"
             "    sys.stdout.flush()\n"
-            "    time.sleep(0.2)\n"
+            "    time.sleep(0.25)\n"
         )
-        result = run_capture_result([sys.executable, "-c", script], idle_timeout=1.0)
+        # The run outlasts the window twice over, while each gap is a sixth of it.
+        started = time.monotonic()
+        result = run_capture_result([sys.executable, "-c", script], idle_timeout=1.5)
+        assert time.monotonic() - started > 1.5
         assert result.returncode == 0
         assert result.timed_out is False
-        assert "chunk 0" in result.stdout.text()
-        assert "chunk 2" in result.stdout.text()
+        assert result.stdout.text() == "".join(f"chunk {i}\n" for i in range(12))
 
     def test_idle_timeout_kills_after_output_stops(self) -> None:
         """Process that outputs then goes silent should be killed after timeout."""

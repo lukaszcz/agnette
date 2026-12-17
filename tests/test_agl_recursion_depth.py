@@ -23,7 +23,7 @@ from typing import NoReturn
 
 import pytest
 
-from agnette.agl.diagnostics import AglError, Diagnostic
+from agnette.agl.diagnostics import AglError, Diagnostic, format_diagnostic
 from agnette.agl.eval import ir_interpreter
 from agnette.agl.pipeline import PipelineDriver, RunResult
 from agnette.agl.recursion import NestingTooDeepError, frontend_recursion_boundary
@@ -189,7 +189,11 @@ class TestPythonRecursionErrorBackstop:
     def test_a_pending_termination_survives_a_failing_finally_recursion_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Even when building the AgL ``RecursionError`` itself overflows, no catch intercepts."""
+        """Even when building the AgL ``RecursionError`` itself overflows, no catch intercepts.
+
+        Patching the builder is the only deterministic way to overflow at that exact
+        point: real stack depth there varies with the host's frames.
+        """
 
         def overflow(self: object) -> NoReturn:
             raise RecursionError
@@ -291,11 +295,11 @@ class TestFrontendNestingDegradesToDiagnostic:
     def test_deep_nesting_reports_a_diagnostic(
         self, build: Callable[[int], str], depth: int
     ) -> None:
+        assert _check_source(build(5)).ok
         result = _check_source(build(depth))
         assert not result.ok
         assert result.error is None
-        assert result.diagnostics
-        assert all(isinstance(d, Diagnostic) for d in result.diagnostics)
+        assert len(result.diagnostics) == 1
 
 
 def _sibling_scopes(count: int) -> str:
@@ -338,6 +342,8 @@ class TestEveryGuardedPassReportsStackExhaustion:
         monkeypatch.setattr(f"{module}.{name}", _raise_recursion_error)
         result = _check_source("print(1)\n")
         assert not result.ok
+        assert result.error is None
+        assert len(result.diagnostics) == 1
         assert result.error is None
         assert result.diagnostics
         assert all(isinstance(d, Diagnostic) for d in result.diagnostics)
@@ -408,10 +414,17 @@ class TestReplQueriesReportNestingAsDiagnostic:
             session.info_of(source)
 
     def test_meta_commands_show_a_diagnostic(self) -> None:
-        ctx = MetaContext(session=ReplSession())
+        """``:type`` and ``:info`` print the nesting diagnostic their query raises."""
+        session = ReplSession()
+        with pytest.raises(NestingTooDeepError) as raised:
+            session.type_of(DEEP_PARENS)
+        rendered = "\n".join(
+            format_diagnostic(diagnostic, source_name=None)
+            for diagnostic in raised.value.diagnostics()
+        )
+        ctx = MetaContext(session=session)
         for command in (":type", ":info"):
-            outcome = dispatch_meta(f"{command} {DEEP_PARENS}", ctx)
-            assert outcome.text and "Traceback" not in outcome.text
+            assert dispatch_meta(f"{command} {DEEP_PARENS}", ctx).text == rendered
 
     def test_load_reports_a_deeply_nested_file(self, tmp_path: Path) -> None:
         source = tmp_path / "deep.agl"

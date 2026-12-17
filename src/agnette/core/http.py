@@ -137,8 +137,8 @@ class _Session(requests.Session):
         """Strip caller credentials whenever a redirect changes hostname."""
         headers = prepared_request.headers
         previous_request = response.request
-        if previous_request is None:
-            return
+        # requests rebuilds auth only for a redirect response, which carries its request.
+        assert previous_request is not None
         previous_url = previous_request.url
         caller_cookies = self._caller_cookies.get(previous_request)
         if caller_cookies is not None:

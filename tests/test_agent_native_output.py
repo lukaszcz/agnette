@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from agnette.agent import runner
 from tests._agl_helpers import write_file_program
 from tests.conftest import FakeAgentTransport
 from tests.test_exec_agent_values import _invoke
@@ -18,26 +17,10 @@ from tests.test_exec_agent_values import _invoke
 @pytest.mark.parametrize("echo", [False, True])
 def test_typed_ask_uses_native_schema(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     fake_agent_transport: FakeAgentTransport,
     agent: str,
     echo: bool,
 ) -> None:
-    schemas: list[object] = []
-    paths: list[Path] = []
-    capture = runner.prepare_rendered_prompt_run
-
-    def run(prompt: str, *, runner: list[str], **kwargs: object):
-        argv = runner
-        if agent == "Codex":
-            path = Path(argv[argv.index("--output-schema") + 1])
-            paths.append(path)
-            schemas.append(json.loads(path.read_text()))
-        else:
-            schemas.append(json.loads(argv[argv.index("--json-schema") + 1]))
-        return capture(prompt, runner=runner, **kwargs)
-
-    monkeypatch.setattr(runner, "prepare_rendered_prompt_run", run)
     program = tmp_path / "program.agl"
     write_file_program(
         program,
@@ -57,14 +40,28 @@ def test_typed_ask_uses_native_schema(
             )
         )
     )
-    fake_agent_transport.queue(outcome)
+    schemas: list[object] = []
+    paths: list[Path] = []
+
+    def answer() -> object:
+        # Read the schema while the agent runs: a schema file is removed afterwards.
+        argv = fake_agent_transport.calls[-1][1]
+        if agent == "Codex":
+            path = Path(argv[argv.index("--output-schema") + 1])
+            paths.append(path)
+            schemas.append(json.loads(path.read_text()))
+        else:
+            schemas.append(json.loads(argv[argv.index("--json-schema") + 1]))
+        return outcome
+
+    fake_agent_transport.queue(answer)
 
     result = _invoke(
         CliRunner(), ["exec", "--no-trace", "--echo" if echo else "--no-echo", str(program)]
     )
 
     assert result.exit_code == 0, result.output
-    assert "42\n" in result.stdout
+    assert result.stdout == "42\n"
     assert schemas == [
         {
             "type": "object",
@@ -229,8 +226,14 @@ def test_native_schema_changes_between_asks_and_keeps_validation_retries(
         )
 
 
-@pytest.mark.parametrize("agent", ["Claude", "Codex"])
-@pytest.mark.parametrize("reply", ["{}", "broken", "[]"])
+@pytest.mark.parametrize(
+    ("agent", "reply"),
+    [
+        *((agent, reply) for agent in ("Claude", "Codex") for reply in ("{}", "broken", "[]")),
+        # A Claude result event that carries no structured output.
+        ("Claude", '{"type":"result","result":"I refuse"}'),
+    ],
+)
 def test_native_protocol_failures_are_agent_call_errors(
     tmp_path: Path,
     fake_agent_transport: FakeAgentTransport,
@@ -287,20 +290,18 @@ def test_open_dictionary_ask_keeps_prompt_contract(
 
 def test_codex_schema_file_is_removed_after_spawn_failure(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     fake_agent_transport: FakeAgentTransport,
 ) -> None:
     paths: list[Path] = []
-    prepare = runner.prepare_rendered_prompt_run
 
-    def capture(prompt: str, *, runner: list[str], **kwargs: object):
-        path = Path(runner[runner.index("--output-schema") + 1])
+    def spawn_failure() -> object:
+        argv = fake_agent_transport.calls[-1][1]
+        path = Path(argv[argv.index("--output-schema") + 1])
         assert path.is_file()
         paths.append(path)
-        return prepare(prompt, runner=runner, **kwargs)
+        return fake_agent_transport.failure(spawn_error="unavailable")
 
-    monkeypatch.setattr(runner, "prepare_rendered_prompt_run", capture)
-    fake_agent_transport.queue(fake_agent_transport.failure(spawn_error="unavailable"))
+    fake_agent_transport.queue(spawn_failure)
     program = tmp_path / "program.agl"
     write_file_program(
         program,
@@ -320,7 +321,7 @@ def test_claude_schema_annotations_are_verbatim_command_data(
     from agnette.agent.output_schema import native_output_schema
     from agnette.agent.session.protocol import SessionAskRequest
     from agnette.agent.spec import AgentClaude
-    from tests.test_agent_cli_session_adapters import CaptureOutcome, CaptureTransport, _open
+    from tests._agent_cli_helpers import CaptureOutcome, CaptureTransport, open_cli_backend
 
     description = r"Keep %{UNSET_SCHEMA_VARIABLE}, %% and \%{literal}."
     schema = native_output_schema(
@@ -331,7 +332,7 @@ def test_claude_schema_annotations_are_verbatim_command_data(
         [CaptureOutcome(stdout='{"type":"result","structured_output":{"result":42}}')]
     )
     transport.install(monkeypatch)
-    backend = _open(AgentClaude("", ""))
+    backend = open_cli_backend(AgentClaude("", ""))
     response = backend.ask(SessionAskRequest("Count.", output_schema=schema))
     assert response.content == "42"
     argv, _ = transport.calls[0]

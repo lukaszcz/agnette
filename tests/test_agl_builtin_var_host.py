@@ -4,8 +4,8 @@ Writing the ``agent``, ``trace``, or ``trace-file`` engine settings (via
 ``std/config::NAME := ...``) updates the host-visible state: ``agent``
 changes what unnamed ``ask`` calls dispatch through, and ``trace``/``trace-file``
 repoint the trace store. These tests drive the ``agm exec``
-command with the agent runner subprocess mocked, plus a direct pipeline test with
-a recording policy for the reconfiguration hooks.
+command with the agent runner subprocess mocked; a trace path failure is driven through
+the reconfigurer directly.
 """
 
 from __future__ import annotations
@@ -21,13 +21,11 @@ import pytest
 from agnette.agl.runtime.host_settings import HostSettingsPolicy
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.commands import exec as exec_command
-from agnette.agm.commands import exec_program as exec_engine
-from agnette.config.context import ConfigContext
-from agnette.packages.stdlib import StdlibSelection
+from agnette.core.log import TRACE_DIR
 from tests._agl_helpers import write_file_program
 from tests._engine_flags import engine_flag_tokens
+from tests._rpc_helpers import RpcStub
 from tests.conftest import FakeAgentTransport
-from tests.test_agent_rpc import RpcStub
 
 _STDLIB = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
 
@@ -68,55 +66,46 @@ def _trace_kinds_and_prints(path: Path) -> tuple[list[str], list[str]]:
     return kinds, rendered
 
 
-_RETRIES_DECL = "builtin var parse-error-retries: int = 4\n"
+def _use_command_stdlib(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> Path:
+    """Run ``agm exec`` with a stdlib copy whose minimal ``std/config`` declares *config*.
 
-
-def _write_command_stdlib(root: Path, config: str) -> Path:
-    """Create the minimal stdlib needed to exercise the real exec command."""
-    stdlib_root = root / "stdlib"
-    config_path = stdlib_root / "src" / "config.agl"
-    config_path.parent.mkdir(parents=True)
-    config_path.write_text(
-        'import std/prelude::*\nbuiltin var agent: Agent = AgentCommand("echo")\n'
-        "builtin var sandbox: AgentSandbox = Disabled\n"
-        + ("" if "builtin var parse-error-retries" in config else _RETRIES_DECL)
-        + config,
-        encoding="utf-8",
-    )
+    Returns the config directory of the run's own empty home.
+    """
+    source_dir = tmp_path / "stdlib" / "src"
+    source_dir.mkdir(parents=True)
     for source in (_STDLIB / "src").iterdir():
         if source.is_file() and source.name != "config.agl":
-            copyfile(source, config_path.parent / source.name)
-    return stdlib_root
+            copyfile(source, source_dir / source.name)
+    (source_dir / "config.agl").write_text(
+        'import std/prelude::*\nbuiltin var agent: Agent = AgentCommand("echo")\n'
+        "builtin var sandbox: AgentSandbox = Disabled\n"
+        "builtin var parse-error-retries: int = 4\n" + config,
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGM_STDLIB", str(source_dir.parent))
+    config_dir = tmp_path / "home" / ".agm"
+    config_dir.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(config_dir.parent))
+    return config_dir
 
 
 class TestCommandEngineSeeding:
-    """The command passes only explicit host controls into builtin registers."""
+    """The command passes only explicit host controls into builtin registers.
+
+    Each test compiles its own stdlib copy, the cost of a declared initializer of its own.
+    """
 
     def test_non_positive_config_timeout_unsets_the_declared_initializer(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        stdlib_root = _write_command_stdlib(
+        config_dir = _use_command_stdlib(
             tmp_path,
+            monkeypatch,
             'builtin var timeout: Option[text] = Option[text]::Some("2s")\n',
         )
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            "import std/config\nprint std/config::timeout\n",
-            encoding="utf-8",
-        )
-        config_dir = tmp_path / ".agm"
-        config_dir.mkdir()
         (config_dir / "config.toml").write_text("[exec]\ntimeout = 0\n")
-        monkeypatch.setattr(
-            "agnette.agm.cli_support.exec_roots.select_stdlib_root",
-            lambda *, home, anchor=None: StdlibSelection(stdlib_root, installed=False),
-        )
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=tmp_path, proj_dir=None, cwd=tmp_path),
-        )
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, "import std/config\nprint std/config::timeout\n")
 
         exec_command.run(_exec_args(agl_file))
 
@@ -125,21 +114,13 @@ class TestCommandEngineSeeding:
     def test_declared_invalid_timeout_returns_agl_run_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        stdlib_root = _write_command_stdlib(
+        _use_command_stdlib(
             tmp_path,
+            monkeypatch,
             'builtin var timeout: Option[text] = Option[text]::Some("bogus")\n',
         )
         agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "import std/config\n()\n", encoding="utf-8")
-        monkeypatch.setattr(
-            "agnette.agm.cli_support.exec_roots.select_stdlib_root",
-            lambda *, home, anchor=None: StdlibSelection(stdlib_root, installed=False),
-        )
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=tmp_path, proj_dir=None, cwd=tmp_path),
-        )
+        write_file_program(agl_file, "import std/config\n()\n")
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(_exec_args(agl_file))
@@ -222,8 +203,6 @@ class TestTraceReconfiguration:
         assert trace_path.exists()
         lines = [ln for ln in trace_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
         assert lines, "no JSONL records were written to the routed trace file"
-        import json
-
         rendered = [json.loads(ln).get("rendered") for ln in lines]
         assert "after" in rendered
         assert "before" not in rendered
@@ -233,7 +212,7 @@ class TestTraceReconfiguration:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Setting ``trace := false`` after logging was on stops later trace writes."""
-        monkeypatch.setattr("agnette.core.log.default_trace_dir", lambda: tmp_path)
+        monkeypatch.chdir(tmp_path)
 
         agl_file = tmp_path / "prog.agl"
         write_file_program(
@@ -247,11 +226,9 @@ class TestTraceReconfiguration:
 
         exec_command.run(_exec_args(agl_file))
 
-        logs = list(tmp_path.glob("exec-*.jsonl"))
+        logs = list((tmp_path / TRACE_DIR).glob("exec-*.jsonl"))
         assert len(logs) == 1, f"expected exactly one auto-named trace, got {logs}"
         text = logs[0].read_text(encoding="utf-8")
-        import json
-
         rendered = [
             json.loads(ln).get("rendered")
             for ln in text.splitlines()
@@ -264,7 +241,7 @@ class TestTraceReconfiguration:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``--trace`` seeds the ``trace`` register so a read before any write sees True."""
-        monkeypatch.setattr("agnette.core.log.default_trace_dir", lambda: tmp_path)
+        monkeypatch.chdir(tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "import std/config::*\nlet l = std/config::trace\nprint l\n")
 
@@ -281,8 +258,6 @@ class TestTraceReconfiguration:
         exec_command.run(_exec_args(agl_file, no_trace=False, trace_file=str(trace_path)))
 
         assert trace_path.exists()
-        import json
-
         rendered = [
             json.loads(ln).get("rendered")
             for ln in trace_path.read_text(encoding="utf-8").splitlines()
@@ -294,7 +269,7 @@ class TestTraceReconfiguration:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``--trace`` plus a mid-run ``trace := true`` keeps the run in ONE file."""
-        monkeypatch.setattr("agnette.core.log.default_trace_dir", lambda: tmp_path)
+        monkeypatch.chdir(tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
@@ -304,7 +279,7 @@ class TestTraceReconfiguration:
         with patch("agnette.core.log.datetime", _StepClock()):
             exec_command.run(_exec_args(agl_file, no_trace=False, trace=True))
 
-        logs = list(tmp_path.glob("exec-*.jsonl"))
+        logs = list((tmp_path / TRACE_DIR).glob("exec-*.jsonl"))
         assert len(logs) == 1, f"the run split its trace across {logs}"
         kinds, rendered = _trace_kinds_and_prints(logs[0])
         assert "run_start" in kinds
@@ -315,7 +290,7 @@ class TestTraceReconfiguration:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A program that turns logging on, off, then on again writes ONE file."""
-        monkeypatch.setattr("agnette.core.log.default_trace_dir", lambda: tmp_path)
+        monkeypatch.chdir(tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
@@ -331,7 +306,7 @@ class TestTraceReconfiguration:
         with patch("agnette.core.log.datetime", _StepClock()):
             exec_command.run(_exec_args(agl_file))
 
-        logs = list(tmp_path.glob("exec-*.jsonl"))
+        logs = list((tmp_path / TRACE_DIR).glob("exec-*.jsonl"))
         assert len(logs) == 1, f"re-enabling logging minted a second file: {logs}"
         _, rendered = _trace_kinds_and_prints(logs[0])
         assert rendered == ["first", "third"]
@@ -340,9 +315,7 @@ class TestTraceReconfiguration:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``--trace-file`` keeps the whole run in the named file, minting nothing."""
-        auto_dir = tmp_path / "agent-files"
-        auto_dir.mkdir()
-        monkeypatch.setattr("agnette.core.log.default_trace_dir", lambda: auto_dir)
+        monkeypatch.chdir(tmp_path)
         trace_path = tmp_path / "explicit.jsonl"
         agl_file = tmp_path / "prog.agl"
         write_file_program(
@@ -353,7 +326,7 @@ class TestTraceReconfiguration:
         with patch("agnette.core.log.datetime", _StepClock()):
             exec_command.run(_exec_args(agl_file, no_trace=False, trace_file=str(trace_path)))
 
-        assert list(auto_dir.glob("exec-*.jsonl")) == []
+        assert not (tmp_path / TRACE_DIR).exists()
         kinds, rendered = _trace_kinds_and_prints(trace_path)
         assert "run_start" in kinds
         assert "run_end" in kinds

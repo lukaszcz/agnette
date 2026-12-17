@@ -387,8 +387,10 @@ def _find_enum_decode_at_path(
     *,
     at_key: bool = False,
 ) -> EnumDecode | None:
-    """Navigate the decode schema to find an ``EnumDecode`` at the given JSON path.
+    """Navigate the decode schema to the ``EnumDecode`` at the given JSON path, if any.
 
+    The path leads through arrays, dicts, and record fields; it ends at no enum for a
+    ``bool`` dict key, whose stringified form is constrained by an ``enum`` of its own.
     *at_key*: the error is a ``propertyNames`` failure, whose path stops at the
     stringified-key object itself; the enum sought is that dict's key type.
     """
@@ -402,19 +404,9 @@ def _find_enum_decode_at_path(
             decode = decode.key if next(elements, None) == "key" else decode.value
         elif isinstance(decode, DictDecode):
             decode = decode.value
-        elif isinstance(decode, RecordDecode):
-            if not isinstance(elem, str):
-                return None
-            field_decode: DecodeSchema | None = None
-            for rfield in decode.fields:
-                if rfield.json_name == elem:
-                    field_decode = rfield.schema
-                    break
-            if field_decode is None:
-                return None
-            decode = field_decode
         else:
-            return None
+            record = cast(RecordDecode, decode)
+            decode = next(field.schema for field in record.fields if field.json_name == elem)
         decode = resolve_decode(decode, defs)
     if at_key and isinstance(decode, DictDecode):
         decode = resolve_decode(decode.key, defs)
@@ -429,27 +421,31 @@ def _plain_enum_tags(decode: DecodeSchema, defs: Mapping[str, DecodeSchema]) -> 
 
 
 def _make_validation_error(
-    error: object, decode_schema: DecodeSchema, defs: Mapping[str, DecodeSchema] = _EMPTY_DEFS
+    error: JsonschemaValidationError,
+    decode_schema: DecodeSchema,
+    defs: Mapping[str, DecodeSchema],
+    missing_seen: dict[tuple[object, ...], int],
 ) -> ValidationError:
-    """Map a jsonschema error into a structured :class:`ValidationError`."""
-    from jsonschema import ValidationError as JsonschemaValidationError
+    """Map a jsonschema error into a structured :class:`ValidationError`.
 
-    if not isinstance(error, JsonschemaValidationError):
-        return ValidationError(category="wrong_type", message=str(error), path="$", field=None)
-
+    *missing_seen* counts the ``required`` errors already mapped per instance path.
+    """
     path = json_path(error.path)
 
     message = validation_message(error)
     if error.validator == "required":
-        required = error.validator_value
-        instance = error.instance
-        name: str | None = None
-        if isinstance(required, list) and isinstance(instance, dict):
-            for n in required:
-                if isinstance(n, str) and n not in instance:
-                    name = n
-                    break
-        return ValidationError(category="missing_field", message=message, path=path, field=name)
+        # jsonschema yields one error per missing field, in ``required`` order, and
+        # names the field only in its message: the n-th error at a path is the
+        # n-th missing field there.
+        required = cast(list[str], error.validator_value)
+        instance = cast(dict[str, object], error.instance)
+        missing = [field for field in required if field not in instance]
+        key = tuple(error.absolute_path)
+        index = missing_seen.get(key, 0)
+        missing_seen[key] = index + 1
+        return ValidationError(
+            category="missing_field", message=message, path=path, field=missing[index]
+        )
     if error.validator == "additionalProperties":
         return ValidationError(category="unknown_field", message=message, path=path, field=None)
     if error.validator == "type":
@@ -469,9 +465,13 @@ def classify_violations(
     """Return jsonschema *errors*, in order, each worded against *decode_schema*.
 
     The one wording of a schema violation, whichever boundary found it: agent or
-    command output, a cast, or a host parameter value.
+    command output, a cast, or a host parameter value. *errors* holds every error
+    jsonschema yields, its per-instance order kept (a stable sort keeps it).
     """
-    return tuple(_make_validation_error(error, decode_schema, defs) for error in errors)
+    missing_seen: dict[tuple[object, ...], int] = {}
+    return tuple(
+        _make_validation_error(error, decode_schema, defs, missing_seen) for error in errors
+    )
 
 
 def violations_summary(errors: Iterable[ValidationError]) -> str:
@@ -488,7 +488,7 @@ def _classify_enum_failure(
     """Classify an enum validation failure using the typeless ``DecodeSchema``.
 
     Covers a tagged enum's ``oneOf`` and a plain enum's ``oneOf``/``enum``. A failure
-    at no enum of *decode_schema* keeps the generic wording.
+    at no enum (a ``bool`` dict key) keeps the generic wording.
     """
     instance = error.instance
     enum_decode = _find_enum_decode_at_path(
@@ -499,10 +499,7 @@ def _classify_enum_failure(
     )
     if enum_decode is None:
         return ValidationError(
-            category="bad_case",
-            message=validation_message(error),
-            path=path,
-            field="$case" if isinstance(instance, dict) else None,
+            category="bad_case", message=validation_message(error), path=path, field=None
         )
     valid = ", ".join(v.json_name for v in enum_decode.variants)
     name = quoted(enum_decode.display_name)

@@ -12,7 +12,6 @@ import agnette.vcs.git as git_helpers
 from agnette.agm.cli_support.args import InitArgs
 from agnette.agm.commands.init import (
     configure_project_dir,
-    derive_project_name,
     ensure_git_repo,
     ensure_gitignore_entry,
     looks_like_repo_url,
@@ -20,7 +19,7 @@ from agnette.agm.commands.init import (
     use_embedded_layout,
     write_file_if_missing,
 )
-from tests._git_helpers import git_output, init_repo
+from tests._git_helpers import git_output, git_run, init_repo
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -118,51 +117,26 @@ class TestLooksLikeRepoUrl:
 
 
 # ---------------------------------------------------------------------------
-# derive_project_name
+# derive_project_name (name derivation itself is tested with repo_name_from_url)
 # ---------------------------------------------------------------------------
 
 
-class TestDeriveProjectName:
-    def test_https_url(self) -> None:
-        assert derive_project_name("https://github.com/org/myrepo") == "myrepo"
+@pytest.mark.parametrize("repo_url", ["https://example.com/org/..", "git@example.com:"])
+def test_clone_of_a_url_naming_no_directory_exits_without_touching_the_cwd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    repo_url: str,
+) -> None:
+    """Regression: `..` named the parent directory, which init then claimed as the project."""
+    monkeypatch.chdir(tmp_path)
 
-    def test_https_url_with_git_suffix(self) -> None:
-        assert derive_project_name("https://github.com/org/myrepo.git") == "myrepo"
+    with pytest.raises(SystemExit) as exc_info:
+        run(make_args([repo_url], clone=True))
 
-    def test_scp_like_url(self) -> None:
-        assert derive_project_name("git@github.com:org/myrepo.git") == "myrepo"
-
-    def test_trailing_slash_is_stripped(self) -> None:
-        assert derive_project_name("https://github.com/org/myrepo/") == "myrepo"
-
-    def test_multiple_trailing_slashes(self) -> None:
-        assert derive_project_name("https://github.com/org/myrepo///") == "myrepo"
-
-    def test_no_git_suffix(self) -> None:
-        assert derive_project_name("https://github.com/org/proj") == "proj"
-
-    def test_simple_name_without_extension(self) -> None:
-        assert derive_project_name("myrepo") == "myrepo"
-
-    def test_only_dot_git_raises(self) -> None:
-        # Path(".git").name == ".git"; removesuffix(".git") == "" → error
-        with pytest.raises(SystemExit):
-            derive_project_name(".git")
-
-    def test_empty_string_raises(self) -> None:
-        with pytest.raises(SystemExit):
-            derive_project_name("")
-
-    def test_just_slashes_raises(self) -> None:
-        # rstrip("/") == "" → Path("").name == "" → error
-        with pytest.raises(SystemExit):
-            derive_project_name("///")
-
-    def test_error_message_contains_repo_url(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(SystemExit):
-            derive_project_name(".git")
-        captured = capsys.readouterr()
-        assert ".git" in captured.err
+    assert exc_info.value.code == 1
+    assert repo_url in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------
@@ -321,7 +295,6 @@ class TestConfigureProjectDirWorkspace:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project_dir = tmp_path / "proj"
         configure_project_dir(project_dir, embedded=False)
@@ -347,7 +320,6 @@ class TestConfigureProjectDirWorkspace:
 
     def test_creates_config_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project_dir = tmp_path / "proj"
         configure_project_dir(project_dir, embedded=False)
@@ -357,7 +329,6 @@ class TestConfigureProjectDirWorkspace:
 
     def test_setup_sh_is_executable(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project_dir = tmp_path / "proj"
         configure_project_dir(project_dir, embedded=False)
@@ -369,7 +340,6 @@ class TestConfigureProjectDirWorkspace:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project_dir = tmp_path / "proj"
         project_dir.mkdir()
@@ -392,7 +362,6 @@ class TestConfigureProjectDirEmbedded:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project = tmp_path / "proj"
         project.mkdir()
@@ -405,7 +374,6 @@ class TestConfigureProjectDirEmbedded:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project = tmp_path / "proj"
         project.mkdir()
@@ -421,7 +389,6 @@ class TestConfigureProjectDirEmbedded:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project = tmp_path / "proj"
         project.mkdir()
@@ -438,7 +405,6 @@ class TestConfigureProjectDirEmbedded:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project = tmp_path / "proj"
         project.mkdir()
@@ -455,7 +421,6 @@ class TestConfigureProjectDirEmbedded:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project = tmp_path / "proj"
         project.mkdir()
@@ -470,7 +435,6 @@ class TestConfigureProjectDirEmbedded:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         project = tmp_path / "proj"
         project.mkdir()
@@ -486,77 +450,33 @@ class TestConfigureProjectDirEmbedded:
 
 
 class TestUseEmbeddedLayout:
-    def test_returns_true_when_embedded_flag_set(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
-        args = make_args(embedded=True)
-        assert use_embedded_layout(args, project_dir=tmp_path, repo_url="") is True
-
-    def test_returns_false_when_split_flag_set(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
-        args = make_args(split=True)
-        assert use_embedded_layout(args, project_dir=tmp_path, repo_url="") is False
-
-    def test_returns_false_when_repo_url_provided(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
-        args = make_args()
-        result = use_embedded_layout(
-            args, project_dir=tmp_path, repo_url="https://github.com/org/repo"
-        )
-        assert result is False
-
-    def test_returns_true_when_project_dir_is_git_repo(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: True)
-        args = make_args()
-        # project_dir must exist for `exists()` to return True
-        result = use_embedded_layout(args, project_dir=tmp_path, repo_url="")
-        assert result is True
-
-    def test_returns_false_when_no_git_repo_detected(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
-        args = make_args()
-        non_existing = tmp_path / "newproject"
-        result = use_embedded_layout(args, project_dir=non_existing, repo_url="")
-        assert result is False
-
-    def test_split_flag_takes_priority_over_existing_git_repo(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: True)
-        args = make_args(split=True)
-        result = use_embedded_layout(args, project_dir=tmp_path, repo_url="")
-        assert result is False
-
-    def test_repo_url_takes_priority_over_existing_git_repo(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: True)
-        args = make_args()
-        result = use_embedded_layout(
-            args, project_dir=tmp_path, repo_url="https://github.com/org/repo"
-        )
-        assert result is False
-
-    def test_prints_message_when_git_repo_detected(
+    @pytest.mark.parametrize(
+        ("existing_repo", "flags", "repo_url", "expected"),
+        [
+            (False, {"embedded": True}, "", True),
+            (False, {"split": True}, "", False),
+            (False, {}, "https://github.com/org/repo", False),
+            (False, {}, "", False),
+            # An existing repository is embedded into, unless a flag or URL says otherwise.
+            (True, {}, "", True),
+            (True, {"split": True}, "", False),
+            (True, {}, "https://github.com/org/repo", False),
+        ],
+    )
+    def test_chooses_the_layout(
         self,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
+        env: dict[str, str],
+        existing_repo: bool,
+        flags: dict[str, bool],
+        repo_url: str,
+        expected: bool,
     ) -> None:
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: True)
-        args = make_args()
-        use_embedded_layout(args, project_dir=tmp_path, repo_url="")
-        captured = capsys.readouterr()
-        assert "embedded" in captured.out
+        project_dir = tmp_path / "proj"
+        if existing_repo:
+            init_repo(project_dir, env)
+        args = make_args(**flags)
+        assert use_embedded_layout(args, project_dir=project_dir, repo_url=repo_url) is expected
 
 
 # ---------------------------------------------------------------------------
@@ -567,8 +487,9 @@ class TestUseEmbeddedLayout:
 class TestRunArgumentValidation:
     def test_too_many_positional_args_exits(self) -> None:
         args = make_args(["a", "b", "c"])
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit) as exc_info:
             run(args)
+        assert exc_info.value.code == 1
 
     def test_clone_without_repo_url_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
         args = make_args(["myproject"], clone=True)
@@ -593,7 +514,6 @@ class TestRunLocalInit:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
 
         args = make_args(split=True)
@@ -601,37 +521,10 @@ class TestRunLocalInit:
 
         assert (tmp_path / "config").is_dir()
 
-    def test_init_commits_only_gitignore_when_embedded_repo_has_no_commits(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: True)
-        monkeypatch.setattr(git_helpers, "exact_repo_root", lambda _p: tmp_path)
-        monkeypatch.setattr(git_helpers, "has_commits", lambda _p: False)
-        commands: list[list[str]] = []
-        monkeypatch.setattr(init_module, "require_success", lambda cmd, **_kw: commands.append(cmd))
-
-        run(make_args(no_config_git=True, no_notes_git=True))
-
-        assert commands == [
-            ["git", "-C", str(tmp_path), "add", "--", ".gitignore"],
-            [
-                "git",
-                "-C",
-                str(tmp_path),
-                "commit",
-                "-m",
-                "chore: initialize project",
-                "--",
-                ".gitignore",
-            ],
-        ]
-
     def test_init_with_project_name_creates_subdir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
 
         args = make_args(["myproject"], split=True)
@@ -643,7 +536,6 @@ class TestRunLocalInit:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
 
         args = make_args(["notaurl"], split=True)
@@ -655,7 +547,6 @@ class TestRunLocalInit:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         cloned: list[list[str]] = []
 
         def fake_require_success(cmd: list[str], **_kw: object) -> None:
@@ -670,13 +561,12 @@ class TestRunLocalInit:
         args = make_args([url], split=True)
         run(args)
 
-        assert any("clone" in c for c in cloned)
+        assert cloned == [["git", "clone", url, str(tmp_path / "repo")]]
 
     def test_two_positionals_are_project_and_url(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         cloned: list[list[str]] = []
 
         def fake_require_success(cmd: list[str], **_kw: object) -> None:
@@ -690,9 +580,7 @@ class TestRunLocalInit:
         args = make_args(["customname", url], split=True)
         run(args)
 
-        assert (tmp_path / "customname" / "repo").is_dir() or any(
-            "customname" in str(c) for c in cloned
-        )
+        assert cloned == [["git", "clone", url, str(tmp_path / "customname" / "repo")]]
 
 
 # ---------------------------------------------------------------------------
@@ -705,7 +593,6 @@ class TestRunClone:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         clone_calls: list[list[str]] = []
 
         def fake_require_success(cmd: list[str], **_kw: object) -> None:
@@ -725,7 +612,6 @@ class TestRunClone:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         clone_calls: list[list[str]] = []
 
         def fake_require_success(cmd: list[str], **_kw: object) -> None:
@@ -750,7 +636,6 @@ class TestRunClone:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         url = "https://github.com/org/myrepo.git"
         # Pre-populate the repo directory with content
@@ -784,7 +669,6 @@ class TestRunClone:
         (repo_dir / "somefile.txt").write_text("content\n", encoding="utf-8")
 
         monkeypatch.chdir(cwd_dir)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
 
         # Use two-positional form so project_dir is an absolute path outside cwd
         url = "https://github.com/org/myrepo.git"
@@ -803,7 +687,6 @@ class TestRunClone:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         clone_calls: list[list[str]] = []
 
         def fake_require_success(cmd: list[str], **_kw: object) -> None:
@@ -831,7 +714,6 @@ class TestRunEmbeddedLayout:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
 
         args = make_args(["proj"], embedded=True)
@@ -843,7 +725,6 @@ class TestRunEmbeddedLayout:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(git_helpers, "is_git_repo", lambda _p: False)
         monkeypatch.setattr(init_module, "require_success", lambda _cmd, **_kw: None)
 
         args = make_args(["proj"], split=True)
@@ -851,6 +732,36 @@ class TestRunEmbeddedLayout:
 
         assert (tmp_path / "proj" / "repo").is_dir()
         assert not (tmp_path / "proj" / ".agm").exists()
+
+    @pytest.mark.parametrize("has_commits", [False, True])
+    def test_init_commits_the_gitignore_only_in_an_unborn_repository(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        env: dict[str, str],
+        has_commits: bool,
+    ) -> None:
+        """An unborn repository gets ``.gitignore`` as its first commit; history is left alone."""
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        project = tmp_path / "proj"
+        if has_commits:
+            init_repo(project, env)
+        else:
+            project.mkdir()
+            git_run(project, ["init", "-q", "-b", "main"], env)
+        before = git_output(project, ["rev-list", "--all"], env)
+        monkeypatch.chdir(project)
+
+        run(make_args(no_config_git=True, no_notes_git=True))
+
+        commits = git_output(project, ["rev-list", "--all"], env).splitlines()
+        if has_commits:
+            assert commits == before.splitlines()
+        else:
+            assert len(commits) == 1
+            committed = git_output(project, ["ls-tree", "--name-only", "HEAD"], env)
+            assert committed.splitlines() == [".gitignore"]
 
 
 # ---------------------------------------------------------------------------

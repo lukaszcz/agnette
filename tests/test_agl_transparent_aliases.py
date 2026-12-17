@@ -2027,10 +2027,32 @@ _SCENARIOS["an-alias-named-as-its-target-path-reaches-imports-beneath-that-path"
 )
 
 
+def _representative_boundaries(params: list[object]) -> list[object]:
+    """Keep one scenario's entry-boundary cases per one-line header's module set.
+
+    A one-line header has one boundary, between it and the probe; scenarios over
+    the same modules cross it with the same session state, differing only in what
+    the inline and file parts already check. Longer headers keep every split.
+    """
+    kept: list[object] = []
+    first: dict[object, str] = {}
+    for param in params:
+        # A ``pytest.param`` is a named tuple whose first field is its values.
+        assert isinstance(param, tuple)
+        scenario = param[0][0]
+        assert isinstance(scenario, Scenario)
+        if isinstance(scenario.part, tuple) and len(scenario.header) == 1:
+            key = (tuple(sorted(scenario.modules.items())), scenario.stdlib)
+            if first.setdefault(key, scenario.header[0]) != scenario.header[0]:
+                continue
+        kept.append(param)
+    return kept
+
+
 class TestTransparentAliases:
     """Alias spellings in every position, with cross-mode entry-boundary coverage."""
 
-    @pytest.mark.parametrize("scenario", scenario_params(_SCENARIOS))
+    @pytest.mark.parametrize("scenario", _representative_boundaries(scenario_params(_SCENARIOS)))
     def test_semantics_and_entry_boundaries(self, tmp_path: Path, scenario: Scenario) -> None:
         assert_scenario(tmp_path, scenario)
 

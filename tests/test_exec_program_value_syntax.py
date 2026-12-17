@@ -13,7 +13,7 @@ import pytest
 
 import agnette.agm.commands.exec as exec_command
 from tests._agl_helpers import write_file_program
-from tests.test_exec_command import _config_home, _exec_args_no_trace
+from tests._exec_helpers import exec_args_no_trace, write_home_config
 
 
 def _point_program(tmp_path: Path) -> Path:
@@ -98,7 +98,7 @@ class TestValueSyntaxOnHostSurfaces:
 
         assert (
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=["--point", "Point(x = 1, y = 2)"])
+                exec_args_no_trace(agl_file, argument_tokens=["--point", "Point(x = 1, y = 2)"])
             )
             is None
         )
@@ -112,7 +112,7 @@ class TestValueSyntaxOnHostSurfaces:
         agl_file = _point_program(tmp_path)
         monkeypatch.setenv("POINT", "Point(x = 3, y = 4)")
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
         out = capsys.readouterr().out
         assert out.splitlines()[0] == "3,4"
@@ -120,11 +120,11 @@ class TestValueSyntaxOnHostSurfaces:
     def test_qualified_toml_config_string_reads_value_syntax(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\npoint = "Point(x = 5, y = 6)"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\npoint = "Point(x = 5, y = 6)"\n')
         agl_file = _point_program(tmp_path)
         monkeypatch.delenv("POINT", raising=False)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
         out = capsys.readouterr().out
         assert out.splitlines()[0] == "5,6"
@@ -138,7 +138,7 @@ class TestValueSyntaxOnHostSurfaces:
 
         assert (
             exec_command.run(
-                _exec_args_no_trace(
+                exec_args_no_trace(
                     agl_file,
                     argument_tokens=[
                         "--point",
@@ -161,7 +161,7 @@ class TestValueSyntaxOnHostSurfaces:
 
         assert (
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=["--backup", "claude/opus@high"])
+                exec_args_no_trace(agl_file, argument_tokens=["--backup", "claude/opus@high"])
             )
             is None
         )
@@ -177,7 +177,7 @@ class TestValueSyntaxOnHostSurfaces:
 
         assert (
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=["--review-agent", "claude/opus"])
+                exec_args_no_trace(agl_file, argument_tokens=["--review-agent", "claude/opus"])
             )
             is None
         )
@@ -204,7 +204,7 @@ class TestValueSyntaxOnHostSurfaces:
 
         assert (
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=["--review-agent", token])
+                exec_args_no_trace(agl_file, argument_tokens=["--review-agent", token])
             )
             is None
         )
@@ -216,7 +216,7 @@ class TestValueSyntaxOnHostSurfaces:
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=["--review-agent", "claude/"])
+                exec_args_no_trace(agl_file, argument_tokens=["--review-agent", "claude/"])
             )
 
         assert exc_info.value.code not in (0, None)
@@ -224,10 +224,10 @@ class TestValueSyntaxOnHostSurfaces:
     def test_agent_typed_toml_string_reads_host_agent_shorthand(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\nworker = "codex/o3@high"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nworker = "codex/o3@high"\n')
         agl_file = _agent_program(tmp_path)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
         out = capsys.readouterr().out
         assert out.splitlines()[0] == "codex o3 high"
@@ -235,14 +235,14 @@ class TestValueSyntaxOnHostSurfaces:
     def test_agent_typed_toml_string_reads_a_constructor_call(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(
+        write_home_config(
             tmp_path,
             monkeypatch,
             '[prog.main]\nworker = \'AgentClaude(model = "sonnet", thinking = "high")\'\n',
         )
         agl_file = _agent_program(tmp_path)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
         out = capsys.readouterr().out
         assert out.splitlines()[0] == "claude sonnet high"
@@ -253,10 +253,10 @@ class TestValueSyntaxOnHostSurfaces:
         """Regression: a native TOML float boxed for ``Option[decimal]`` must
         still cross the canonical JSON boundary (float -> Decimal), not skip
         it the way a bare ``OptionSome`` native payload once did."""
-        _config_home(tmp_path, monkeypatch, "[prog.main]\nratio = 1.5\n")
+        write_home_config(tmp_path, monkeypatch, "[prog.main]\nratio = 1.5\n")
         agl_file = _numeric_program(tmp_path)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
         out = capsys.readouterr().out
         assert out.splitlines()[0] == "ratio 1.5"
@@ -295,7 +295,7 @@ class TestHostTextRejectsLoneSurrogates:
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=["--name", "a" + "\udc00" + "b"])
+                exec_args_no_trace(agl_file, argument_tokens=["--name", "a" + "\udc00" + "b"])
             )
 
         assert exc_info.value.code == 1
@@ -307,7 +307,7 @@ class TestHostTextRejectsLoneSurrogates:
         agl_file = _positional_text_program(tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["a" + "\udc00" + "b"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["a" + "\udc00" + "b"]))
 
         assert exc_info.value.code == 1
         assert "name" in capsys.readouterr().err
@@ -319,7 +319,7 @@ class TestHostTextRejectsLoneSurrogates:
         monkeypatch.setenv("NAME", "a" + "\udc80" + "b")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
         assert "name" in capsys.readouterr().err
@@ -327,10 +327,10 @@ class TestHostTextRejectsLoneSurrogates:
     def test_option_json_toml_string_stays_literal_json_data(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\nextra = "hello"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nextra = "hello"\n')
         agl_file = _numeric_program(tmp_path)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
         out = capsys.readouterr().out
         assert out.splitlines()[-1] == 'extra "hello"'
@@ -341,7 +341,7 @@ class TestHostTextRejectsLoneSurrogates:
         """A native TOML table for a ``json``-typed parameter crosses as data,
         not as value syntax: a config-native value is already typed, so an
         already-native dict is JSON data as-is (see ``native_raw_value``)."""
-        _config_home(
+        write_home_config(
             tmp_path,
             monkeypatch,
             '[prog.main]\npoint = "Point(x = 0, y = 0)"\n\n[prog.main.meta]\na = 1\nb = 2\n',
@@ -349,7 +349,7 @@ class TestHostTextRejectsLoneSurrogates:
         agl_file = _point_program(tmp_path)
         monkeypatch.delenv("POINT", raising=False)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
         out = capsys.readouterr().out
         assert out.splitlines()[-1] == '{"a": 1, "b": 2}'
@@ -360,7 +360,7 @@ class TestHostTextRejectsLoneSurrogates:
         """A native TOML *string* for a ``json``-typed parameter is the
         parameter's own JSON string value, never re-read as value syntax or
         JSON source text — only a CLI token (raw, unparsed text) does that."""
-        _config_home(
+        write_home_config(
             tmp_path,
             monkeypatch,
             '[prog.main]\npoint = "Point(x = 0, y = 0)"\nmeta = "Foo(x = 1)"\n',
@@ -368,7 +368,7 @@ class TestHostTextRejectsLoneSurrogates:
         agl_file = _point_program(tmp_path)
         monkeypatch.delenv("POINT", raising=False)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
         out = capsys.readouterr().out
         assert out.splitlines()[-1] == '"Foo(x = 1)"'
@@ -384,7 +384,7 @@ class TestHostTextRejectsLoneSurrogates:
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(
-                _exec_args_no_trace(
+                exec_args_no_trace(
                     agl_file,
                     argument_tokens=[
                         "--point",
@@ -446,9 +446,9 @@ class TestConfigStringsReadAlikeAtEveryDepth:
         config: str,
         *argument_tokens: str,
     ) -> list[str]:
-        _config_home(tmp_path, monkeypatch, config)
+        write_home_config(tmp_path, monkeypatch, config)
         agl_file = _nested_values_program(tmp_path)
-        args = _exec_args_no_trace(agl_file, argument_tokens=list(argument_tokens))
+        args = exec_args_no_trace(agl_file, argument_tokens=list(argument_tokens))
         assert exec_command.run(args) is None
         return capsys.readouterr().out.splitlines()
 
@@ -481,7 +481,7 @@ class TestConfigStringsReadAlikeAtEveryDepth:
         assert nested[:2] == [member, f"[{member}, Level::Info]"]
 
         flag = exec_command.run(
-            _exec_args_no_trace(tmp_path / "prog.agl", argument_tokens=["--level", spelling])
+            exec_args_no_trace(tmp_path / "prog.agl", argument_tokens=["--level", spelling])
         )
         assert flag is None
         assert capsys.readouterr().out.splitlines()[0] == member
@@ -562,11 +562,11 @@ class TestConfigStringsReadAlikeAtEveryDepth:
         config: str,
         parameter: str,
     ) -> None:
-        _config_home(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
+        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
         agl_file = _nested_values_program(tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
         assert parameter in capsys.readouterr().err
@@ -574,7 +574,7 @@ class TestConfigStringsReadAlikeAtEveryDepth:
     def test_json_name_wins_over_another_members_declared_name(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\npicks = ["First", "Swap::First"]\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\npicks = ["First", "Swap::First"]\n')
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
@@ -586,7 +586,7 @@ class TestConfigStringsReadAlikeAtEveryDepth:
             "  print picks\n",
         )
 
-        args = _exec_args_no_trace(agl_file, argument_tokens=["First"])
+        args = exec_args_no_trace(agl_file, argument_tokens=["First"])
         assert exec_command.run(args) is None
 
         assert capsys.readouterr().out.splitlines() == [
@@ -671,8 +671,8 @@ class TestDictParametersFromHostInputs:
         config: str,
         expected: str,
     ) -> None:
-        _config_home(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
-        exec_command.run(_exec_args_no_trace(self._program(tmp_path, _DICT_PROGRAM)))
+        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
+        exec_command.run(exec_args_no_trace(self._program(tmp_path, _DICT_PROGRAM)))
         assert expected in capsys.readouterr().out.splitlines()
 
     @pytest.mark.parametrize(
@@ -687,9 +687,9 @@ class TestDictParametersFromHostInputs:
     def test_bad_toml_config_fails_cleanly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str
     ) -> None:
-        _config_home(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
+        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(self._program(tmp_path, _DICT_PROGRAM)))
+            exec_command.run(exec_args_no_trace(self._program(tmp_path, _DICT_PROGRAM)))
         assert exc_info.value.code not in (0, None)
 
     @pytest.mark.parametrize(
@@ -703,21 +703,21 @@ class TestDictParametersFromHostInputs:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], token: str, expected: str
     ) -> None:
         agl_file = self._program(tmp_path, _DICT_PARAM_PROGRAM)
-        exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--table", token]))
+        exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--table", token]))
         assert capsys.readouterr().out == f"{expected}\n"
 
     def test_param_dict_from_toml_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(
+        write_home_config(
             tmp_path, monkeypatch, "[prog.main]\ntable = [{ key = { x = 1, y = 2 }, value = 3 }]\n"
         )
-        exec_command.run(_exec_args_no_trace(self._program(tmp_path, _DICT_PARAM_PROGRAM)))
+        exec_command.run(exec_args_no_trace(self._program(tmp_path, _DICT_PARAM_PROGRAM)))
         assert capsys.readouterr().out == "{Point(x = 1, y = 2): 3}\n"
 
     def test_param_dict_duplicate_keys_fail_cleanly(self, tmp_path: Path) -> None:
         agl_file = self._program(tmp_path, _DICT_PARAM_PROGRAM)
         tokens = ["--table", "{Point(x = 1, y = 2): 3, Point(x = 1, y = 2): 4}"]
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=tokens))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens))
         assert exc_info.value.code not in (0, None)

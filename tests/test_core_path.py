@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from agnette.core.path import is_portable_relative_path
+from agnette.core.path import display_path, is_portable_relative_path
 
 
 @pytest.mark.parametrize(
@@ -47,3 +49,28 @@ def test_portable_relative_paths_are_accepted(value: str) -> None:
 )
 def test_non_portable_relative_paths_are_rejected(value: str) -> None:
     assert not is_portable_relative_path(value)
+
+
+class TestDisplayPath:
+    def test_path_under_cwd_returns_relative(self, tmp_path: Path) -> None:
+        path = tmp_path / "sub" / "file.log"
+        assert display_path(path, cwd=tmp_path) == str(Path("sub") / "file.log")
+
+    def test_path_equals_cwd_returns_dot(self, tmp_path: Path) -> None:
+        assert display_path(tmp_path, cwd=tmp_path) == "."
+
+    def test_path_outside_cwd_returns_absolute(self, tmp_path: Path) -> None:
+        other = Path("/tmp/other/place.log")
+        assert display_path(other, cwd=tmp_path) == str(other)
+
+    def test_uses_path_cwd_by_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        child = tmp_path / "a.log"
+        assert display_path(child) == "a.log"
+
+    def test_nested_directory_under_cwd(self, tmp_path: Path) -> None:
+        path = tmp_path / ".agent-files" / "exec-20250101-120000.log"
+        result = display_path(path, cwd=tmp_path)
+        assert result == str(Path(".agent-files") / "exec-20250101-120000.log")

@@ -443,16 +443,14 @@ class EffectHandlers:
         """Reduce a failed parse ``result`` to validation errors for the next retry."""
         if result.errors:
             return result.errors
-        if result.error_msg:
-            return (
-                ReqValidationError(
-                    category="invalid_json",
-                    message=result.error_msg,
-                    path="$",
-                    field=None,
-                ),
-            )
-        return ()
+        return (
+            ReqValidationError(
+                category="invalid_json",
+                message=result.error_msg,
+                path="$",
+                field=None,
+            ),
+        )
 
     def _raise_agent_parse_error(
         self,

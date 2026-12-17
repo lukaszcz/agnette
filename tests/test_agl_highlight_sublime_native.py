@@ -8,7 +8,7 @@ from agnette.agl.highlight.agl_grammar import AGL_GRAMMAR
 from agnette.agl.highlight.categories import Category
 from agnette.agl.highlight.grammar import Capture, Grammar, Pop, Push, Rule, State, Switch
 from agnette.agl.highlight.targets.sublime import generate
-from tests.test_agl_highlight_native_frames import FRAME_CASES
+from tests._highlight_helpers import FRAME_CASES
 from tools.highlight_engine_support import NEWLINE_CASES, CorpusCase
 from tools.highlight_sublime_support import run_corpus
 from tools.install_highlighting import bat_executable

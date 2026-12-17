@@ -3,76 +3,52 @@
 from __future__ import annotations
 
 import gc
-from collections.abc import Callable, Iterable, Iterator
-from typing import Concatenate
+from collections.abc import Iterable, Iterator
 from weakref import ref
 
 import pytest
 
-from agnette.agl.ir.ids import SourceId
-from agnette.agl.lower.lowerer import _LinkState, _Lowerer
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
 from agnette.agl.semantics.types import FunctionType, IntType, RecordType, TextType
 from agnette.agl.syntax.nodes import FuncDef, LetDecl
-from agnette.agl.type_schema import ShapeBuilder
-from agnette.agl.typecheck.checker import _Checker
-from agnette.agl.typecheck.constant_bindings import ModuleConstantBindings
 from agnette.agl.typecheck.env import AglTypeError, TypeEnvironment
-from agnette.agl.typecheck.function_inference import (
-    CandidateModule,
-    ModuleCandidateComponent,
-    _candidate_functions,
-    _function_dependencies,
-)
 from agnette.agl.typecheck.program import check_program
 from agnette.util.graph import sccs
-from tests.agl.module_graph import build_module_graph
+from tests.agl.module_graph import build_inline_entry_graph, build_module_graph
 
 pytestmark = pytest.mark.usefixtures("no_cyclic_gc")
 
 
-def _observe_construction[T, **P](
-    monkeypatch: pytest.MonkeyPatch,
-    cls: type[T],
-    initialize: Callable[Concatenate[T, P], None],
-) -> list[ref[T]]:
-    instances: list[ref[T]] = []
-
-    def observe(instance: T, *args: P.args, **kwargs: P.kwargs) -> None:
-        initialize(instance, *args, **kwargs)
-        instances.append(ref(instance))
-
-    monkeypatch.setattr(cls, "__init__", observe)
-    return instances
-
-
-def _resolve(source: str) -> ResolvedProgram:
-    graph, _ = build_module_graph(source, origin_path=None, default_stdlib=False)
+def _resolve(source: str, *, inline: bool = False) -> ResolvedProgram:
+    build = build_inline_entry_graph if inline else build_module_graph
+    graph, _ = build(source, origin_path=None, default_stdlib=False)
     return resolve_program(graph)
+
+
+def _live_environments() -> int:
+    """Count live type environments; exact type, as a dead weak proxy breaks ``isinstance``."""
+    return sum(1 for item in gc.get_objects() if type(item) is TypeEnvironment)
 
 
 @pytest.mark.parametrize(
     "source",
     ["let value = 1", "record Box[T]\n  value: T\nlet item = Box(1)"],
 )
-def test_completed_checker_releases_scratch_but_preserves_module(
-    monkeypatch: pytest.MonkeyPatch, source: str
+def test_completed_check_preserves_its_module_and_releases_environments_after_drop(
+    source: str,
 ) -> None:
     resolved = _resolve(source)
-    checkers = _observe_construction(monkeypatch, _Checker, _Checker.__init__)
+    baseline = _live_environments()
     program = check_program(resolved)
     module = program.modules[ENTRY_ID]
     facts = module.type_env.own_facts()
     assert facts.entries
     del program, resolved
 
-    assert checkers and all(owner() is None for owner in checkers)
-    gc.collect()
     assert module.type_env.own_facts() == facts
-    assert module.node_types
     binding = module.resolved.program.body.items[-1]
     assert isinstance(binding, LetDecl)
     binding_type = module.type_env.get_binding_type(binding.node_id)
@@ -82,37 +58,52 @@ def test_completed_checker_releases_scratch_but_preserves_module(
     else:
         assert isinstance(binding_type, RecordType)
         assert module.type_env.type_table.record_fields(binding_type) == {"value": IntType()}
+    assert _live_environments() > baseline
+    del module, binding, binding_type
+
+    assert _live_environments() == baseline
 
 
 @pytest.mark.parametrize(
-    "source",
+    ("source", "inline"),
     [
-        "def identity(value: int) = value",
-        "def first(value: int) = second(value)\ndef second(value: int) = value",
-        "def odd(n: int) = if n == 0 => false else => even(n - 1)\n"
-        "def even(n: int) = if n == 0 => true else => odd(n - 1)",
-        'let outer = 1\ndef choose() =\n  let outer = "local"\n  outer',
-        "record Box\n  value: int\ndef Box::read(self) = self.value\n"
-        "def read(box: Box) = box.read()",
-        "def first(value: int = second()) = value\ndef second() = 1",
+        ("def identity(value: int) = value", False),
+        ("def first(value: int) = second(value)\ndef second(value: int) = value", False),
+        (
+            "def odd(n: int) = if n == 0 => false else => even(n - 1)\n"
+            "def even(n: int) = if n == 0 => true else => odd(n - 1)",
+            False,
+        ),
+        ('let outer = 1\ndef choose() =\n  let outer = "local"\n  outer', False),
+        (
+            "record Box\n  value: int\ndef Box::read(self) = self.value\n"
+            "def read(box: Box) = box.read()",
+            False,
+        ),
+        ("def first(value: int = second()) = value\ndef second() = 1", False),
+        # Entry bindings holding a function are followed into its references.
+        ("def second() = 1\nlet alias = second\ndef first() = alias() + 1\nfirst()", True),
+        ("def second() = 1\nvar alias = second\ndef first() = alias() + 1\nfirst()", True),
     ],
 )
-def test_candidate_workflows_release_environments_after_outputs_drop(
-    monkeypatch: pytest.MonkeyPatch, source: str
+def test_candidate_inference_releases_environments_after_outputs_drop(
+    source: str, inline: bool
 ) -> None:
-    resolved = _resolve(source)
-    environments = _observe_construction(monkeypatch, TypeEnvironment, TypeEnvironment.__init__)
+    resolved = _resolve(source, inline=inline)
+    baseline = _live_environments()
     checked = check_program(resolved)
-    module = checked.modules[ENTRY_ID]
+    module = checked.modules[resolved.entry_id]
     for item in module.resolved.program.body.items:
         if isinstance(item, FuncDef):
             signature = module.type_env.get_binding_type(item.node_id)
             assert isinstance(signature, FunctionType)
-            if item.name == "choose":
+            if item.name in {"choose"}:
                 assert signature.result == TextType()
-    del checked, module, resolved
+            if item.name in {"first", "second", "default"}:
+                assert signature.result == IntType()
+    del checked, module, item
 
-    assert environments and all(owner() is None for owner in environments)
+    assert _live_environments() == baseline
 
 
 @pytest.mark.parametrize(
@@ -123,37 +114,13 @@ def test_candidate_workflows_release_environments_after_outputs_drop(
         "def first() = second()\ndef second() = first()",
     ],
 )
-def test_failed_checks_release_scratch_after_exception_drop(
-    monkeypatch: pytest.MonkeyPatch, source: str
-) -> None:
+def test_failed_checks_release_their_environments_after_exception_drop(source: str) -> None:
     resolved = _resolve(source)
-    checkers = _observe_construction(monkeypatch, _Checker, _Checker.__init__)
-    environments = _observe_construction(monkeypatch, TypeEnvironment, TypeEnvironment.__init__)
+    baseline = _live_environments()
     with pytest.raises(AglTypeError):
         check_program(resolved)
-    del resolved
 
-    assert checkers and all(owner() is None for owner in checkers)
-    assert environments and all(owner() is None for owner in environments)
-
-
-@pytest.mark.parametrize("binding", ["let", "var"])
-def test_candidate_dependency_scan_releases_borrowed_environment(binding: str) -> None:
-    resolved = _resolve(
-        "def first(value: int = default()) = alias() + alias()\n"
-        f"{binding} alias = second\ndef second() = 1\ndef default() = 2"
-    )
-    env = TypeEnvironment()
-    owner = ref(env)
-    module = CandidateModule(resolved.modules[ENTRY_ID].resolved, env, ENTRY_ID)
-    functions = _candidate_functions(ModuleCandidateComponent((module,)))
-    first, second, default = functions
-    # Initializers are followed once; parameter defaults stay authoritative-only.
-    assert _function_dependencies(functions) == {first: (second,), second: (), default: ()}
-    assert tuple(functions) == (first, second, default)
-    del functions, module, env, resolved
-
-    assert owner() is None
+    assert _live_environments() == baseline
 
 
 class _Graph(dict[int, Iterable[int]]):
@@ -206,75 +173,13 @@ def test_scc_releases_inputs_after_successor_iteration_error() -> None:
     assert key_owner() is None
 
 
-def test_scc_observes_graph_mutation_during_component_sort() -> None:
-    graph = _Graph({1: (2, 3), 2: (), 3: ()})
-    calls = 0
-
-    def key(node: int) -> int:
-        nonlocal calls
-        calls += 1
-        if calls == 4:
-            # The first component closes after the outer keys have been sorted.
-            graph[3] = (4,)
-        return node
-
-    assert sccs(graph, key=key) == ((2,), (4,), (3,), (1,))
-    assert graph == {1: (2, 3), 2: (), 3: (4,)}
-
-
-def test_standalone_constant_classifier_owns_its_callbacks() -> None:
-    class Classifier:
-        def classify(self, node_id: int) -> bool:
-            return node_id >= 0
-
-    resolved = _resolve("record Box\nlet item = Box()")
-    classifier = Classifier()
-    owner = ref(classifier)
-    bindings = ModuleConstantBindings(
-        resolved.modules[ENTRY_ID].resolved,
-        ENTRY_ID,
-        is_constructor=classifier.classify,
-    )
-    binding = resolved.modules[ENTRY_ID].resolved.program.body.items[-1]
-    assert isinstance(binding, LetDecl)
-    del classifier, resolved
-    assert owner() is not None
-    assert bindings.is_constant(binding.value)
-    del bindings
-    assert owner() is None
-
-
-def test_completed_lowering_releases_scratch(monkeypatch: pytest.MonkeyPatch) -> None:
-    compiled = compile_program_matches(check_program(_resolve("let value = 1"))).compiled
+def test_completed_lowering_releases_the_checked_program_after_drop() -> None:
+    resolved = _resolve("let value = 1")
+    baseline = _live_environments()
+    compiled = compile_program_matches(check_program(resolved)).compiled
     assert compiled is not None
-    lowerers = _observe_construction(monkeypatch, _Lowerer, _Lowerer.__init__)
-    links = _observe_construction(monkeypatch, _LinkState, _LinkState.__init__)
     executable = lower_program(compiled)
-    assert executable.modules
-    assert lowerers and all(owner() is None for owner in lowerers)
-    assert links and all(owner() is None for owner in links)
+    del compiled
 
-
-def test_retained_lower_callback_owns_usable_lowerer() -> None:
-    checked = check_program(_resolve("let value = 1"))
-    module = checked.modules[ENTRY_ID]
-    binding = module.resolved.program.body.items[0]
-    assert isinstance(binding, LetDecl)
-    assert module.type_env.get_binding_type(binding.node_id) == IntType()
-    lowerer = _Lowerer(
-        module,
-        _LinkState(),
-        ENTRY_ID,
-        SourceId(0),
-        "let value = 1",
-        {},
-        ShapeBuilder(module.type_env.type_table),
-    )
-    owner = ref(lowerer)
-    callback = lowerer.lower_expr
-    del lowerer, module, checked
-
-    assert owner() is not None
-    assert callback(binding.value) is not None
-    del callback
-    assert owner() is None
+    assert _live_environments() == baseline
+    assert executable.modules[ENTRY_ID].initializers

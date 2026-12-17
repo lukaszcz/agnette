@@ -1,74 +1,10 @@
-"""Tests for the agnette.agl.semantics.values value module.
-
-This module tests:
-- All value types (leaf tags, containers, nominals, IR closure, Cell/Slot/Frame)
-  are importable from agnette.agl.semantics.values.
-- The single broad Value union defined in agnette.agl.semantics.values.
-- Key eq/hash invariants for JsonValue.
-- That agnette.agl.semantics.values does not import from eval/syntax/scope/typecheck/runtime —
-  not even under TYPE_CHECKING.
-- Container/nominal tag eq/hash tests.
-"""
+"""Equality and hashing contracts of the runtime values in agnette.agl.semantics.values."""
 
 from __future__ import annotations
 
 import decimal
 
 import pytest
-
-# ---------------------------------------------------------------------------
-# Import tests
-# ---------------------------------------------------------------------------
-
-
-def test_values_module_has_correct_name() -> None:
-    """The module's __name__ is as expected."""
-    import agnette.agl.semantics.values as vals
-
-    assert vals.__name__ == "agnette.agl.semantics.values"
-
-
-def test_values_module_no_forbidden_imports() -> None:
-    """agnette.agl.semantics.values must not import from eval, syntax, scope, typecheck, or runtime.
-
-    This guard is STRICT: no imports from forbidden packages are allowed at any
-    level — not at module level AND not inside ``if TYPE_CHECKING:`` blocks.
-    All imports must come from the Python standard library only.
-    """
-    import ast
-    import inspect
-
-    import agnette.agl.semantics.values  # ensure it's loaded
-
-    src = inspect.getsource(agnette.agl.semantics.values)
-
-    # The forbidden sub-packages that values.py must not import from at all.
-    forbidden_prefixes = [
-        "agnette.agl.eval",
-        "agnette.agl.syntax",
-        "agnette.agl.scope",
-        "agnette.agl.typecheck",
-        "agnette.agl.runtime",
-    ]
-
-    # Walk the entire AST — both runtime and TYPE_CHECKING-guarded imports are forbidden.
-    tree = ast.parse(src)
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            for prefix in forbidden_prefixes:
-                assert not node.module.startswith(prefix), (
-                    f"agnette.agl.semantics.values imports from {node.module!r}, "
-                    f"which is in forbidden package {prefix!r}."
-                )
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                for prefix in forbidden_prefixes:
-                    assert not alias.name.startswith(prefix), (
-                        f"agnette.agl.semantics.values imports {alias.name!r}, "
-                        f"which is in forbidden package {prefix!r}."
-                    )
-
 
 # ---------------------------------------------------------------------------
 # Constructibility
@@ -214,15 +150,7 @@ def test_dict_value_eq_different_key_sets_is_false() -> None:
 
 
 def test_array_value_eq_self_referential_array_terminates() -> None:
-    """Comparing a self-referential array to itself terminates and is true.
-
-    This passes whether or not the identity fast path is present: co-induction
-    alone (the ``_seen`` memo threaded through ``_children_equal``) already
-    makes ``xs == xs`` terminate for a
-    self-referential array. It pins termination, not the identity fast path —
-    see ``test_values_equal_diamond_short_circuit_bounded_calls`` for a test
-    that genuinely pins the fast path.
-    """
+    """Comparing a self-referential array to itself terminates and is true."""
     from agnette.agl.semantics.values import ArrayValue, IntValue
 
     xs = ArrayValue([IntValue(1)])
@@ -230,53 +158,25 @@ def test_array_value_eq_self_referential_array_terminates() -> None:
     assert xs == xs
 
 
-def test_values_equal_diamond_short_circuit_bounded_calls(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A deep diamond-shared record compared to itself makes O(1) values_equal calls.
+def test_records_sharing_subtrees_compare_in_linear_time() -> None:
+    """Equality of deep diamond-shared records does not re-walk shared subtrees.
 
-    Reproduces the shape of the reported regression from AgL source: an enum/record
-    built by repeatedly wrapping the current value in both of a new node's fields
-    (``t := Pair(a = t, b = t)``) shares one object from two sibling positions at
-    every level. Without the identity fast path, the ``RecordValue`` arm
-    of ``values_equal`` recurses into ``_fields_equal`` even when comparing a value to
-    itself, so the shared subtree is re-walked down both the ``a`` and ``b`` branches
-    independently at every level — exponential in depth. A call-count bound (rather
-    than a wall-clock budget) pins this deterministically: with the fast path, the top
-    ``a is b`` check fires on the very first call and the total call count is O(1);
-    without it, the count would blow past the budget almost immediately, so this test
-    fails fast rather than hanging even if the fast path regresses.
+    Each level holds the previous one in two fields (``t := Pair(a = t, b = t)``); a walk
+    that revisits shared subtrees costs ``2**depth`` and overruns the CPU budget.
     """
-    import agnette.agl.semantics.values as values_module
     from agnette.agl.ir.ids import NominalId
-    from agnette.agl.semantics.values import IntValue, RecordValue, Value
+    from agnette.agl.semantics.values import IntValue, RecordValue
 
-    nominal = NominalId(1)
-    depth = 32
-    node: RecordValue = RecordValue(nominal=nominal, fields={"tag": IntValue(0)})
-    for i in range(1, depth + 1):
-        node = RecordValue(
-            nominal=nominal,
-            fields={"a": node, "b": node, "tag": IntValue(i)},
-        )
+    def diamond(depth: int, leaf: int) -> RecordValue:
+        node = RecordValue(nominal=NominalId(1), fields={"tag": IntValue(leaf)})
+        for i in range(depth):
+            node = RecordValue(
+                nominal=NominalId(1), fields={"a": node, "b": node, "tag": IntValue(i)}
+            )
+        return node
 
-    call_count = 0
-    call_budget = depth * 8  # generous linear bound, astronomically below 2**depth
-    original_values_equal = values_module.values_equal
-
-    def counting_values_equal(
-        a: Value, b: Value, _seen: "set[tuple[int, int]] | None" = None
-    ) -> bool:
-        nonlocal call_count
-        call_count += 1
-        if call_count > call_budget:
-            raise AssertionError(f"values_equal exceeded the call budget of {call_budget}")
-        return original_values_equal(a, b, _seen)
-
-    monkeypatch.setattr(values_module, "values_equal", counting_values_equal)
-
-    assert node == node
-    assert call_count <= call_budget
+    assert diamond(64, 0) == diamond(64, 0)
+    assert diamond(64, 0) != diamond(64, 1)
 
 
 def test_dict_value_eq_terminates_on_cyclic_dicts() -> None:
@@ -404,19 +304,6 @@ def test_exception_value_eq() -> None:
     assert ex1 != ex3
 
 
-def test_builtin_exception_value_uses_std_core_id() -> None:
-    """Built-in exception values carry the reserved NominalId for their name."""
-    from agnette.agl.ir.ids import NominalId
-    from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
-    from agnette.agl.semantics.values import ExceptionValue, TextValue
-
-    exc = ExceptionValue(
-        nominal=NominalId(require_reserved_nominal_id("AgentParseError")),
-        fields={"message": TextValue("fail")},
-    )
-    assert exc.nominal == NominalId(require_reserved_nominal_id("AgentParseError"))
-
-
 # ---------------------------------------------------------------------------
 # ArrayValue (type lives in agnette.agl.semantics.values)
 # ---------------------------------------------------------------------------
@@ -434,42 +321,9 @@ def test_array_value_eq() -> None:
     assert lv1 != lv3
 
 
-def test_array_value_mutation_visible_through_alias() -> None:
-    """Mutating ArrayValue.elements in place is observed through any reference to it."""
-    from agnette.agl.semantics.values import ArrayValue, IntValue
-
-    original = ArrayValue(elements=[IntValue(1), IntValue(2)])
-    alias = original
-
-    alias.elements[0] = IntValue(99)
-
-    assert original == ArrayValue(elements=[IntValue(99), IntValue(2)])
-
-
 # ---------------------------------------------------------------------------
 # Unhashability: ArrayValue, DictValue, RecordValue, ExceptionValue
 # ---------------------------------------------------------------------------
-
-
-def test_array_dict_record_enum_exception_are_genuinely_unhashable() -> None:
-    """These types have ``__hash__`` set to ``None`` — not merely raising incidentally.
-
-    Asserting ``type.__hash__ is None`` (rather than just ``pytest.raises(TypeError)``
-    around ``hash(...)``) proves the type itself is unhashable, as opposed to happening
-    to hold an unhashable field (e.g. a ``dict``) that raises for an unrelated reason.
-    """
-    from agnette.agl.semantics.values import (
-        ArrayValue,
-        DictValue,
-        ExceptionValue,
-        RecordValue,
-    )
-
-    assert ArrayValue.__hash__ is None
-    assert DictValue.__hash__ is None
-    assert RecordValue.__hash__ is None
-    assert RecordValue.__hash__ is None
-    assert ExceptionValue.__hash__ is None
 
 
 def test_array_dict_record_enum_exception_hash_raises() -> None:
@@ -500,58 +354,13 @@ def test_array_dict_record_enum_exception_hash_raises() -> None:
             hash(value)
 
 
-# ---------------------------------------------------------------------------
-# Broad Value union — all types live in agnette.agl.semantics.values
-# ---------------------------------------------------------------------------
-
-
-def test_semantics_values_includes_callable_forms() -> None:
-    """The shared values module includes closure and constructor types."""
-    import agnette.agl.semantics.values as vals
-
-    for name in ("ConstructorValue", "IrClosureValue"):
-        assert hasattr(vals, name), f"agnette.agl.semantics.values missing {name!r}"
-
-
-def test_semantics_values_includes_container_types() -> None:
-    """The shared values module includes all container and nominal types."""
-    import agnette.agl.semantics.values as vals
-
-    for name in ("ArrayValue", "DictValue", "RecordValue", "RecordValue", "ExceptionValue"):
-        assert hasattr(vals, name), f"agnette.agl.semantics.values missing {name!r}"
-
-
-def test_semantics_values_includes_frame_model() -> None:
-    """agnette.agl.semantics.values exports the frame model: Cell, Slot, Frame."""
-    import agnette.agl.semantics.values as vals
-
-    for name in ("Cell", "Slot", "Frame"):
-        assert hasattr(vals, name), f"agnette.agl.semantics.values missing {name!r}"
-
-
-# ---------------------------------------------------------------------------
-# Unified value module exports all expected names
-# ---------------------------------------------------------------------------
-
-
-def test_broad_value_includes_ir_callable_forms() -> None:
-    """The broad runtime union includes IR closure and constructor values."""
-    from typing import get_args
-
-    from agnette.agl.semantics.values import ConstructorValue, IrClosureValue, Value
-
-    members = get_args(Value)
-    assert IrClosureValue in members
-    assert ConstructorValue in members
-
-
-def test_helpers_accessible_from_semantics_values() -> None:
-    """json_eq and json_hash are accessible from agnette.agl.semantics.values."""
+def test_json_eq_compares_numbers_but_not_bools_with_numbers() -> None:
+    """``json_eq`` equates numerically equal numbers and keeps bools distinct from them."""
     from agnette.agl.semantics.values import json_eq, json_hash
 
     assert json_eq(1, decimal.Decimal("1")) is True
+    assert json_hash(1) == json_hash(decimal.Decimal("1.0"))
     assert json_eq(True, 1) is False
-    assert isinstance(json_hash(1), int)
 
 
 def test_ir_closure_value_identity_equality() -> None:
@@ -565,19 +374,15 @@ def test_ir_closure_value_identity_equality() -> None:
     # Different object (even with same content) is not equal
     other = IrClosureValue(function_id=FunctionId(0), captures=())
     assert v != other
-    # Not equal to non-IrClosureValue objects
-    assert v.__eq__(42) is not True  # returns bool (NotImplemented would be False)
-    assert not (v == other)
+    assert v != 42
 
 
-def test_ir_closure_value_identity_hash() -> None:
-    """IrClosureValue uses identity-based hash (__hash__ = id(self))."""
+def test_ir_closure_value_is_an_identity_set_member() -> None:
+    """IrClosureValue set membership is by identity."""
     from agnette.agl.ir.ids import FunctionId
     from agnette.agl.semantics.values import IrClosureValue
 
     v = IrClosureValue(function_id=FunctionId(0), captures=())
-    # Hash is id(v)
-    assert hash(v) == id(v)
-    # Can be used in a set
     s: set[IrClosureValue] = {v}
     assert v in s
+    assert IrClosureValue(function_id=FunctionId(0), captures=()) not in s

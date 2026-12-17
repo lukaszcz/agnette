@@ -1781,6 +1781,10 @@ class TestPublicJsonRecoveryAdapter:
         assert extract_json_text("```json\n[1, 2]\n```") == "[1, 2]"
         assert extract_json_text("maybe true or maybe false") is None
 
+    def test_a_repaired_fenced_value_wins_over_json_in_the_surrounding_prose(self) -> None:
+        raw = 'Result:\n```json\n{"a": 1,}\n```\nAlso {"b": 2}'
+        assert extract_json_text(raw) == '{"a": 1}'
+
 
 class TestRecoveryRejectsDuplicateMembers:
     """Repair fixes format damage but never picks a duplicate member's winner."""
@@ -2151,37 +2155,39 @@ class TestStructuredValidationErrors:
     def _categories(self, result: ParseResult) -> list[str]:
         return [e.category for e in result.errors]
 
-    def test_missing_field_category(self) -> None:
+    def test_each_missing_field_is_named_once(self) -> None:
         result = _parse_typed('{"title": "Bug"}', _make_issue_type(), strict_json=False)
         assert result.ok is False
-        assert "missing_field" in self._categories(result)
-        missing = [e for e in result.errors if e.category == "missing_field"]
-        assert all(e.field is not None for e in missing)
+        assert [(e.category, e.field, e.path) for e in result.errors] == [
+            ("missing_field", "severity", "$"),
+            ("missing_field", "description", "$"),
+        ]
 
     def test_unknown_field_category(self) -> None:
         raw = '{"title": "Bug", "severity": 1, "description": "x", "extra": true}'
         result = _parse_typed(raw, _make_issue_type(), strict_json=False)
         assert result.ok is False
         assert self._categories(result) == ["unknown_field"]
-        # The opaque jsonschema phrasing must not leak verbatim as the category.
         assert "extra" in result.errors[0].message
 
     def test_wrong_type_category(self) -> None:
         raw = '{"title": "Bug", "severity": "high", "description": "x"}'
         result = _parse_typed(raw, _make_issue_type(), strict_json=False)
         assert result.ok is False
-        wrong = [e for e in result.errors if e.category == "wrong_type"]
-        assert wrong
-        assert wrong[0].field == "severity"
-        assert wrong[0].path == "$.severity"
+        assert [(e.category, e.field, e.path) for e in result.errors] == [
+            ("wrong_type", "severity", "$.severity")
+        ]
+
+    def test_non_numeric_key_of_an_int_keyed_dict_is_a_wrong_type(self) -> None:
+        result = _parse_typed('{"x": "a"}', DictType(key=IntType(), value=TextType()))
+        assert result.ok is False
+        assert [(e.category, e.field, e.path) for e in result.errors] == [("wrong_type", None, "$")]
 
     def test_bad_case_unknown_variant(self) -> None:
         result = _parse_typed('{"$case": "Nope"}', _make_review_type(), strict_json=False)
         assert result.ok is False
         assert self._categories(result) == ["bad_case"]
         msg = result.errors[0].message
-        # Type-directed: real variant names, not "not valid under any of ...".
-        assert "is not valid under any of the given schemas" not in msg
         assert "Nope" in msg
         assert "Pass" in msg and "Fail" in msg
 
@@ -2190,7 +2196,6 @@ class TestStructuredValidationErrors:
         assert result.ok is False
         assert self._categories(result) == ["bad_case"]
         assert result.errors[0].field == "$case"
-        assert "is not valid under any of the given schemas" not in result.errors[0].message
 
     def test_enum_missing_payload_field_is_missing_field(self) -> None:
         # Fail variant requires "issues".
@@ -2937,14 +2942,6 @@ class TestNormalizedRaw:
         # distinct from the fenced raw response.
         assert result.normalized_raw == '"oops"'
 
-    def test_conversion_failure_carries_normalized_raw(self) -> None:
-        """a value-conversion failure also threads the recovered text."""
-        # 1.5 passes a decimal schema check but cannot convert to an int Value;
-        # exercises the conversion-failure branch.  Use a shape jsonschema lets
-        # through but _json_to_value rejects: a float for an int via repair.
-        result = _parse_typed("not json at all", IntType(), strict_json=False)
-        assert result.ok is False
-
 
 # ---------------------------------------------------------------------------
 # 12. Record/enum params accepted via json codec
@@ -2970,9 +2967,7 @@ program def main(issue: Issue) -> unit =
             param_values={"issue": '{"title": "Bug", "severity": 5}'},
         )
         assert result.ok
-        out = capsys.readouterr().out
-        assert "Bug" in out
-        assert "5" in out
+        assert capsys.readouterr().out == "Bug\n5\n"
 
     def test_enum_param_parsed_from_json_string(self) -> None:
         """Enum can be parsed from a JSON string."""
@@ -2983,7 +2978,9 @@ program def main(issue: Issue) -> unit =
         assert isinstance(result.value, RecordValue)
         assert result.value.nominal == NominalId(table.enum_member_names(typ)["Done"].decl_id)
 
-    def test_array_program_argument_parsed_from_json_string(self) -> None:
+    def test_array_program_argument_parsed_from_json_string(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(
             rt,
@@ -2991,6 +2988,7 @@ program def main(issue: Issue) -> unit =
             param_values={"tags": '["a", "b"]'},
         )
         assert result.ok is True
+        assert capsys.readouterr().out == '["a", "b"]\n'
 
     def test_structured_param_accepts_python_list(self) -> None:
         """Structured params may be provided as a Python list (JSON-compatible)."""
@@ -3346,74 +3344,6 @@ class TestValidationErrorClassification:
         assert result.errors[0].category == "bad_case"
         assert result.errors[0].path == "$.k"
 
-    def test_required_clause_that_is_not_a_list_reports_no_field(self) -> None:
-        """A malformed ``required`` clause is still a missing-field failure, with no field."""
-        from unittest.mock import MagicMock
-
-        from jsonschema import ValidationError as JVE
-
-        from agnette.agl.ir.contracts import ScalarDecode, ScalarKind
-        from agnette.agl.runtime.codec import _make_validation_error
-
-        err = MagicMock(spec=JVE)
-        err.validator = "required"
-        err.validator_value = "not-a-list"
-        err.instance = {"x": 1}
-        err.message = "required"
-        err.path = []
-        decode = ScalarDecode(ScalarKind.INT)
-        ve = _make_validation_error(err, decode)
-        assert ve.category == "missing_field"
-        assert ve.field is None
-
-    def test_required_failure_with_all_fields_present_reports_no_field(self) -> None:
-        """A ``required`` failure with nothing actually missing names no field."""
-        from unittest.mock import MagicMock
-
-        from jsonschema import ValidationError as JVE
-
-        from agnette.agl.ir.contracts import ScalarDecode, ScalarKind
-        from agnette.agl.runtime.codec import _make_validation_error
-
-        err = MagicMock(spec=JVE)
-        err.validator = "required"
-        err.validator_value = ["a", "b"]
-        err.instance = {"a": 1, "b": 2}
-        err.message = "required"
-        err.path = []
-        decode = ScalarDecode(ScalarKind.INT)
-        ve = _make_validation_error(err, decode)
-        assert ve.category == "missing_field"
-        assert ve.field is None
-
-    def test_unrecognized_validator_is_reported_as_wrong_type(self) -> None:
-        """Any other validator failure is reported as a wrong-type failure."""
-        from unittest.mock import MagicMock
-
-        from jsonschema import ValidationError as JVE
-
-        from agnette.agl.ir.contracts import ScalarDecode, ScalarKind
-        from agnette.agl.runtime.codec import _make_validation_error
-
-        err = MagicMock(spec=JVE)
-        err.validator = "pattern"
-        err.validator_value = "X"
-        err.instance = "Y"
-        err.message = "pattern mismatch"
-        err.path = []
-        decode = ScalarDecode(ScalarKind.TEXT)
-        ve = _make_validation_error(err, decode)
-        assert ve.category == "wrong_type"
-        assert ve.message == "pattern mismatch"
-
-    def test_unknown_record_field_in_path_matches_no_enum(self) -> None:
-        """A path naming a field the record does not have matches no enum."""
-        from agnette.agl.runtime.codec import _find_enum_decode_at_path
-
-        rec, rec_def = record_type("R", {"a": IntType()})
-        decode = build_decode_schema(rec, type_table_for(rec_def)).root
-        assert _find_enum_decode_at_path(decode, ["missing"]) is None
-
     def test_bad_entries_form_key_is_classified_inside_the_key(self) -> None:
         """A mixed-enum entries key with an unknown ``$case`` is a bad-case failure at the key."""
         key_type, key_def = enum_type("K", {"A": {}, "B": {"x": IntType()}})
@@ -3465,24 +3395,6 @@ class TestValidationErrorClassification:
         assert result.errors[0].category == "bad_case"
         assert result.errors[0].path == "$.d"
 
-    def test_path_descending_past_a_scalar_matches_no_enum(self) -> None:
-        """A path that descends past a scalar matches no enum."""
-        from agnette.agl.runtime.codec import _find_enum_decode_at_path
-
-        decode = build_decode_schema(IntType(), type_table_for()).root
-        assert _find_enum_decode_at_path(decode, ["deeper"]) is None
-
-    def test_recursive_reference_resolves_to_the_enum_it_names(self) -> None:
-        """A root RefDecode that DOES resolve reaches the EnumDecode it points to."""
-        from agnette.agl.runtime.codec import _find_enum_decode_at_path
-
-        tree, tree_def = _tree_type_and_def()
-        plan = build_decode_schema(tree, type_table_for(tree_def))
-        assert plan.root == RefDecode("Tree")
-        defs = dict(plan.defs)
-        found = _find_enum_decode_at_path(plan.root, [], defs)
-        assert found is defs["Tree"]
-
     def test_resolve_decode_follows_a_multi_hop_defs_chain(self) -> None:
         """A ``$defs`` entry that is itself a reference forwards to the next hop."""
         from agnette.agl.ir.contracts import ScalarDecode, ScalarKind
@@ -3491,29 +3403,6 @@ class TestValidationErrorClassification:
         body = ScalarDecode(ScalarKind.INT)
         defs = {"A": RefDecode("B"), "B": body}
         assert resolve_decode(RefDecode("A"), defs) is body
-
-    def test_oneof_failure_without_an_enum_at_the_path_is_a_bad_case(self) -> None:
-        """A oneOf failure with no enum at the failing path still reports a bad ``$case``."""
-        from unittest.mock import MagicMock
-
-        from jsonschema import ValidationError as JVE
-
-        from agnette.agl.ir.contracts import ScalarDecode, ScalarKind
-        from agnette.agl.runtime.codec import _classify_enum_failure
-
-        # decode_schema is a ScalarDecode (not EnumDecode) → _find_enum_decode_at_path returns None.
-        # instance is a dict with a string $case to get past the first two guards.
-        decode = ScalarDecode(ScalarKind.INT)
-        err = MagicMock(spec=JVE)
-        err.validator = "oneOf"
-        err.validator_value = []
-        err.instance = {"$case": "X"}
-        err.absolute_path = []
-        err.relative_schema_path = []
-        err.path = []
-        ve = _classify_enum_failure(err, "$", decode)
-        assert ve.category == "bad_case"
-        assert ve.field == "$case"
 
 
 class TestSchemaPrecomputedInParse:

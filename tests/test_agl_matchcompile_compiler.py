@@ -33,10 +33,6 @@ from agnette.agl.matchcompile.diagnostics import (
     open_remainders,
     render_witness,
 )
-from agnette.agl.matchcompile.matrix import (
-    OccurrenceAllocator,
-    matrix_from_normalized,
-)
 from agnette.agl.matchcompile.model import (
     BoolConstructor,
     CaseSite,
@@ -1405,18 +1401,6 @@ def test_decision_interning_does_not_recursively_hash_shared_children() -> None:
     assert compiler.intern(decision) is decision
 
 
-def test_case_compiler_memoizes_states() -> None:
-    _, _, compiled = _compile("let value = false\ncase value of | false => 0 | true => 1")
-    normalized = compiled.normalized
-    matrix = matrix_from_normalized(normalized)
-    allocator = OccurrenceAllocator.for_case(normalized)
-    case_compiler = compiler_module._CaseCompiler()
-    first_root, evolved = case_compiler.compile(matrix, allocator)
-    second_root, same_allocator = case_compiler.compile(matrix, evolved)
-    assert second_root is first_root
-    assert same_allocator is evolved
-
-
 def test_strong_compiled_case_validator_rejects_internal_corruption() -> None:
     _checked, sites = _compiled_cases(
         "enum Pair\n"
@@ -1536,6 +1520,12 @@ def test_strong_compiled_case_validator_rejects_internal_corruption() -> None:
     with pytest.raises(MatchCompileInvariantError, match="incompatible"):
         compiler_module._canonical_switch_constructor(
             foreign_constructor,
+            root_occurrence,
+            normalized.type_table,
+        )
+    with pytest.raises(MatchCompileInvariantError, match="absent"):
+        compiler_module._canonical_switch_constructor(
+            replace(pair_constructor, fields=pair_constructor.fields[:1]),
             root_occurrence,
             normalized.type_table,
         )

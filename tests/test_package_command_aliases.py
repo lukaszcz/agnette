@@ -7,9 +7,7 @@ import pytest
 from click.testing import CliRunner
 from typer.main import get_command
 
-import agnette.agm.cli_dispatch as dispatch
 from agnette.agm.cli import app
-from agnette.packages.activation import ActivationIndex
 from agnette.packages.manifest import ManifestError, load_manifest_text
 from tests._package_helpers import install_directory, write_installed_package
 
@@ -129,20 +127,7 @@ def test_registered_command_defaults_required_scope_to_positional_only(
     assert result.output == "from environment\n"
 
 
-def test_help_command_uses_its_context_for_registered_programs(
-    command_package: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    load_command_index = dispatch.load_command_index
-
-    def fail_current_context() -> click.Context:
-        raise RuntimeError("no global Click context")
-
-    def disable_global_context(*, home: Path, proj_dir: Path | None, cwd: Path) -> ActivationIndex:
-        monkeypatch.setattr(dispatch.click, "get_current_context", fail_current_context)
-        return load_command_index(home=home, proj_dir=proj_dir, cwd=cwd)
-
-    monkeypatch.setattr(dispatch, "load_command_index", disable_global_context)
-
+def test_help_command_describes_a_registered_program(command_package: Path) -> None:
     result = CliRunner().invoke(
         get_command(app), ["help", "devel", "refine"], catch_exceptions=False
     )

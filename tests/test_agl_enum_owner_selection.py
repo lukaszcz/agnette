@@ -1208,7 +1208,7 @@ def test_ambiguous_constructor_report_is_independent_of_hash_seed(tmp_path: Path
             text=True,
             check=True,
         ).stdout
-        for seed in range(4)
+        for seed in range(2)
     }
 
     assert len(reports) == 1

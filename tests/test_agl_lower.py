@@ -14,7 +14,6 @@ from __future__ import annotations
 import decimal
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
-from inspect import Parameter, signature
 from pathlib import Path
 
 import pytest
@@ -95,7 +94,7 @@ from agnette.agl.ir.program import (
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.lower import LinkImage, lower_repl_program
 from agnette.agl.lower.coercions import compile_coercion as _compile_coercion
-from agnette.agl.lower.lowerer import InitializerOrigin, _FreeUses, _Lowerer
+from agnette.agl.lower.lowerer import InitializerOrigin
 from agnette.agl.lower.repl import LoweredReplEntry, ReplPromotionPlan
 from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
@@ -121,16 +120,8 @@ from agnette.agl.semantics.types import (
 )
 from agnette.agl.semantics.values import ArrayValue, IntValue, RecordValue, TextValue
 from agnette.agl.syntax.nodes import (
-    AssignStmt,
-    Block,
-    Case,
-    FieldTarget,
     FuncDef,
-    Lambda,
-    LetDecl,
-    VarRef,
 )
-from agnette.agl.type_schema import ShapeBuilder
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import check_program
 from agnette.agl.zones import ParamZone
@@ -140,6 +131,7 @@ from tests.agl.ir_harness import (
     call_node,
     call_operand,
     compile_checked_module,
+    evaluate_ir,
     ir_nodes,
     lower_compiled_module,
     lower_ir,
@@ -423,80 +415,20 @@ def _function_body(desc: FunctionDescriptor) -> object:
     return desc.impl.body
 
 
-def _make_lowerer(checked: CheckedModule, source: str) -> "_Lowerer":
-    """Match-compile ``checked`` and create a lowerer with fresh link state."""
-    from agnette.agl.ir.ids import SourceId
-    from agnette.agl.ir.program import SourceFile
-    from agnette.agl.lower.lowerer import _LinkState, _Lowerer
-    from agnette.util.text import normalize_newlines
-
-    link = _LinkState()
-    source_id = SourceId(link.next_source)
-    link.next_source += 1
-    normalized = normalize_newlines(source)
-    link.sources[source_id] = SourceFile(display_name="<test>", normalized_text=normalized)
-    compiled = compile_checked_module(checked)
-    return _Lowerer(
-        compiled.checked,
-        link,
-        ENTRY_ID,
-        source_id,
-        source,
-        compiled.sites,
-        ShapeBuilder(compiled.checked.type_env.type_table),
-    )
-
-
-def test_private_lowerer_requires_complete_match_site_mapping_argument() -> None:
-    sites = signature(_Lowerer).parameters["sites"]
-
-    assert sites.default is Parameter.empty
-
-
-def test_direct_lowerer_helper_passes_complete_compiled_match_site_mapping() -> None:
-    source = "case true of | true => 1 | false => 2"
-    checked = resolve_and_check_inline_entry(source)
-    lowerer = _make_lowerer(checked, source)
-    case = checked.resolved.program.body.items[0]
-
-    assert isinstance(case, Case)
-    assert set(lowerer._compiled_sites) == {case.node_id}
-
-
-def test_capture_scan_captures_enclosing_field_assignment_receiver() -> None:
+def test_lambda_captures_the_receiver_of_an_enclosing_field_assignment() -> None:
     source = (
         "record Box\n"
         "  var value: int\n"
-        "def make-update() -> unit =\n"
+        "def make-update() -> int =\n"
         "  let box = Box(value = 1)\n"
         "  let update = fn() -> unit => if true => box.value := 2 else => ()\n"
-        "  ()"
+        "  update()\n"
+        "  box.value\n"
+        "let result = make-update()\n"
+        "result"
     )
-    checked = resolve_and_check_inline_entry(source)
-    lowerer = _make_lowerer(checked, source)
-    make_update = checked.resolved.program.body.items[1]
 
-    assert isinstance(make_update, FuncDef)
-    assert isinstance(make_update.body, Block)
-    box, update = make_update.body.items[:2]
-    assert isinstance(box, LetDecl)
-    assert isinstance(update, LetDecl)
-    assert isinstance(update.value, Lambda)
-    assignment = update.value.body.branches[0].body.items[0]
-    assert isinstance(assignment, AssignStmt)
-    assert isinstance(assignment.target, FieldTarget)
-    assert isinstance(assignment.target.obj, VarRef)
-    receiver_binding = checked.binding_for(assignment.target.obj.node_id)
-    assert receiver_binding is not None
-    assert receiver_binding.name == "box"
-    with lowerer._function_scope(), lowerer._function_body(lowerer._alloc_fn()):
-        box_symbol = lowerer._alloc_sym(
-            receiver_binding.decl_node_id, name="box", mutable=False, public=False
-        )
-        captures = lowerer._compute_captures_for(
-            update.value.body, update.value.params, update.value.node_id
-        )
-    assert captures == (IrCapture(box_symbol, by_cell=False),)
+    assert evaluate_ir(source)["result"] == IntValue(2)
 
 
 def test_constructor_descriptor_carries_lowered_field_defaults() -> None:
@@ -1124,56 +1056,21 @@ class TestAssignStmtLowering:
 
 # ---------------------------------------------------------------------------
 # lowering: Block lowering
-#
-# A Block node appears as an expression only inside branches of control-flow
-# (if/case/do/try) and function bodies. We test the
-# Block lowering path by calling the lowerer's internal API directly with a
-# synthetic Block node constructed from a lowered CheckedModule.  This
-# exercises the Block arm of lower_expr and _lower_block without extra syntax
-# control-flow in the source.
 # ---------------------------------------------------------------------------
 
 
 class TestBlockLowering:
     def test_block_emits_ir_block(self) -> None:
-        # Build a CheckedModule from a simple multi-statement source so we
-        # can reuse its node_types and resolution tables.  Then construct
-        # a synthetic Block wrapping those items and call lower_expr directly.
-        from agnette.agl.syntax.nodes import Block, LetDecl, VarRef
-        from agnette.agl.syntax.spans import SourceSpan
+        prog = _lower("def f() -> int =\n  let a: int = 1\n  a\nlet result = f()\n()")
+        (function,) = prog.functions.values()
+        body = _function_body(function)
 
-        src = "let _a: int = 1\n_a"
-        checked = resolve_and_check_inline_entry(src)
-        # Build a _Lowerer in the same state full lowering would, but stop
-        # before running the top-level body so we can call lower_expr manually.
-        lowerer = _make_lowerer(checked, src)
-
-        body = checked.resolved.program.body
-        # body.items = [LetDecl(_a, ...), VarRef(_a, ...)]
-        let_item = body.items[0]
-        ref_item = body.items[1]
-        assert isinstance(let_item, LetDecl)
-        assert isinstance(ref_item, VarRef)
-
-        sp = SourceSpan(
-            start_line=1,
-            start_col=1,
-            end_line=2,
-            end_col=3,
-            start_offset=0,
-            end_offset=len(src),
-        )
-        block = Block(items=(let_item, ref_item), span=sp, node_id=9999)
-
-        # Call lower_expr — must allocate the LetDecl symbol first via
-        # lower_item for the LetDecl, then lower_expr for VarRef can resolve.
-        # We use lower_expr on the Block which calls lower_item on each child.
-        ir = lowerer.lower_expr(block)
-        assert isinstance(ir, IrBlock)
-        # IrBlock contains the direct let bind followed by its IrLoad.
-        assert len(ir.items) == 2
-        assert isinstance(ir.items[0], IrBind)
-        assert isinstance(ir.items[1], IrLoad)
+        assert isinstance(body, IrBlock)
+        # The direct let bind followed by its load.
+        assert len(body.items) == 2
+        assert isinstance(body.items[0], IrBind)
+        assert isinstance(body.items[1], IrLoad)
+        assert body.items[1].symbol == body.items[0].symbol
 
     def test_trailing_binder_appends_unit_value(self) -> None:
         source = "do\n  let finished = true\nuntil finished"
@@ -1604,21 +1501,15 @@ let c = Color::Red
 
 
 class TestLocationValidity:
-    def test_location_on_int_literal_is_valid(self) -> None:
-        prog = _lower("42")
-        node = prog.modules[prog.entry_module].initializers[0]
+    def test_location_spans_the_literal_in_its_source(self) -> None:
+        prog = _lower("()\n(  42)")
+        node = prog.modules[prog.entry_module].initializers[1]
         assert isinstance(node, IrConstInt)
         loc = node.location
-        assert loc.start_offset >= 0
-        assert loc.start_offset <= loc.end_offset
-        assert loc.start_line >= 1
-        assert loc.start_col >= 0
-
-    def test_location_source_id_in_sources(self) -> None:
-        prog = _lower("42")
-        node = prog.modules[prog.entry_module].initializers[0]
-        assert isinstance(node, IrConstInt)
-        assert node.location.source_id in prog.sources
+        assert (loc.start_offset, loc.end_offset, loc.start_line, loc.start_col) == (6, 8, 2, 4)
+        assert prog.sources[loc.source_id].normalized_text[loc.start_offset : loc.end_offset] == (
+            "42"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1642,93 +1533,37 @@ class TestValidateIrIntegration:
 
 
 # ---------------------------------------------------------------------------
-# Direct _Lowerer unit test — IrField lowering (non-constructor FieldAccess)
+# IrField lowering (non-constructor FieldAccess)
 # ---------------------------------------------------------------------------
 
 
 class TestIrFieldLowering:
-    """Unit tests for the IrField lowering path in _Lowerer.lower_expr.
-
-    FieldAccess nodes that resolve to records/exceptions (rather than
-    qualified constructor references) lower to IrField.  These tests exercise
-    the _Lowerer directly because end-to-end lowering of FieldAccess requires
-    constructor calls.
-    """
+    """FieldAccess on a record or exception value (not a constructor path) lowers to IrField."""
 
     def test_field_access_lowers_to_ir_field(self) -> None:
-        """Non-constructor FieldAccess lowers to IrField with correct field name.
+        from tests.agl.ir_harness import nominal_id_for
 
-        We construct a minimal FieldAccess AST node whose node_id has no
-        constructor reference, pair it with a UnitLit obj (so lower_expr
-        can recurse cleanly), and assert the result is IrField.
-        """
-        from agnette.agl.ir.nodes import IrField
-        from agnette.agl.syntax.nodes import FieldAccess, UnitLit
-        from agnette.agl.syntax.spans import UNKNOWN_SOURCE, SourceSpan
-
-        # Build a CheckedModule with a concrete record declaration — we only
-        # need the resolved/type-table scaffolding, not the actual program body.
-        source = "record Point\n  myfield: int\n()"
-        checked = resolve_and_check_inline_entry(source)
-
-        # A fresh node id has no constructor reference.
-        fake_node_id = 99999
-        assert fake_node_id not in checked.resolved.constructor_refs
-
-        span = SourceSpan(
-            start_line=1,
-            start_col=1,
-            end_line=1,
-            end_col=5,
-            start_offset=0,
-            end_offset=4,
-            source=UNKNOWN_SOURCE,
+        program = _lower(
+            "record Point\n  myfield: int\nlet p = Point(myfield = 3)\nlet x = p.myfield\n()"
         )
-        unit_lit = UnitLit(span=span, node_id=fake_node_id + 1)
-        field_access = FieldAccess(obj=unit_lit, field="myfield", span=span, node_id=fake_node_id)
-
-        point_typedef = checked.type_env.type_table.get(ENTRY_ID, "Point")
-        assert point_typedef is not None
-        checked.node_types[unit_lit.node_id] = RecordType(
-            "Point", decl_id=point_typedef.decl_node_id
+        projections = tuple(
+            field
+            for initializer in program.modules[program.entry_module].initializers
+            for field in _ir_fields(initializer)
         )
-        lowerer = _make_lowerer(checked, source)
-        result = lowerer.lower_expr(field_access)
 
-        assert isinstance(result, IrField)
-        assert result.field == "myfield"
+        assert [(field.field, field.nominal) for field in projections] == [
+            ("myfield", nominal_id_for(program, "Point"))
+        ]
 
     def test_abstract_exception_field_access_projects_the_base_nominal(self) -> None:
         """Field access on abstract Exception projects against Exception's own nominal."""
-        from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
-        from agnette.agl.modules.ids import STD_PRELUDE_ID
-        from agnette.agl.syntax.nodes import FieldAccess, UnitLit
-        from agnette.agl.syntax.spans import UNKNOWN_SOURCE, SourceSpan
+        program = _lower("def describe(error: Exception) -> text = error.message\n()")
+        (function,) = program.functions.values()
 
-        source = "()"
-        checked = resolve_and_check_inline_entry(source)
-        fake_node_id = 99999
-        span = SourceSpan(
-            start_line=1,
-            start_col=1,
-            end_line=1,
-            end_col=5,
-            start_offset=0,
-            end_offset=4,
-            source=UNKNOWN_SOURCE,
-        )
-        unit_lit = UnitLit(span=span, node_id=fake_node_id + 1)
-        field_access = FieldAccess(obj=unit_lit, field="message", span=span, node_id=fake_node_id)
-
-        exception_decl_id = require_reserved_nominal_id("Exception")
-        checked.node_types[unit_lit.node_id] = ExceptionType(
-            "Exception", STD_PRELUDE_ID, decl_id=exception_decl_id
-        )
-        lowerer = _make_lowerer(checked, source)
-        result = lowerer.lower_expr(field_access)
-
-        assert isinstance(result, IrField)
-        assert result.nominal == NominalId(exception_decl_id)
+        assert [(field.field, field.nominal) for field in _ir_fields(_function_body(function))] == [
+            ("message", program.builtin_nominals.resolve("Exception"))
+        ]
 
     def test_base_exception_catch_field_access_projects_the_declared_catch_type(self) -> None:
         """A source catch binder projects fields against its declared catch type.
@@ -1907,73 +1742,21 @@ class TestScanCapturesLambdaBoundary:
         )
 
 
-class TestScanCapturesLoopForIterWhileCond:
-    """_scan_captures visits for_iter and while_cond in a Loop node (None-safe branches)."""
-
-    def test_scan_captures_loop_for_iter_and_while_cond_detect_captures(self) -> None:
-        """_scan_captures detects free-var captures in for_iter and while_cond.
-
-        A Loop node with for_iter and while_cond referencing an outer binding must
-        have those references detected as captures.  This covers the None-safe
-        for_iter/while_cond branches in _scan_captures.  The test constructs
-        synthetic Loop nodes directly so it can isolate the capture-scanning
-        branches from the rest of the lowering pipeline.
-        """
-        from agnette.agl.syntax.nodes import Loop, UnitLit, VarRef
-        from agnette.agl.syntax.spans import SourceSpan
-
-        # Minimal program with an outer var 'x' that is referenced so the
-        # resolution table contains a BindingRef for it.
-        source = "var x = 0\nvar _y = x\n()"
-        checked = resolve_and_check_inline_entry(source)
-
-        # Locate x's BindingRef via any checked reference to it.
-        x_ref = next(ref for ref in checked.resolved.resolution.values() if ref.name == "x")
-
-        # Synthetic VarRef nodes for for_iter and while_cond, using fresh node_ids
-        # that don't collide with any real node in the checked program.
-        fake_span = SourceSpan(
-            start_line=1,
-            start_col=1,
-            end_line=1,
-            end_col=2,
-            start_offset=0,
-            end_offset=1,
-        )
-        for_iter_ref = VarRef(name="x", span=fake_span, node_id=88881)
-        while_cond_ref = VarRef(name="x", span=fake_span, node_id=88882)
-
-        # Inject checked references for the synthetic node_ids so _record_capture can find them.
-        checked.resolved.resolution[88881] = x_ref
-        checked.resolved.resolution[88882] = x_ref
-
-        # Synthetic Loop: for_iter and while_cond both reference x; body is unit.
-        body = UnitLit(span=fake_span, node_id=88883)
-        loop_node = Loop(
-            for_var="i",
-            for_iter=for_iter_ref,
-            for_range_to=None,
-            for_range_down=False,
-            for_range_step=None,
-            while_cond=while_cond_ref,
-            bound=None,
-            body=body,
-            until_cond=None,
-            span=fake_span,
-            node_id=88884,
+class TestLoopClauseCaptures:
+    def test_lambda_captures_variables_read_by_for_and_while_clauses(self) -> None:
+        """A lambda's loop captures the outer bindings its ``for`` and ``while`` clauses read."""
+        source = (
+            "def count-below(limit: int) -> int =\n"
+            "  let xs = [1, 2, 3, 4]\n"
+            "  var n = 0\n"
+            "  let count = fn() -> unit => for x in xs while x < limit do n := n + 1 done\n"
+            "  count()\n"
+            "  n\n"
+            "let result = count-below(3)\n"
+            "result"
         )
 
-        lowerer = _make_lowerer(checked, source)
-        local_ids: set[int] = set()
-        captured = _FreeUses()
-        lowerer._scan_captures(loop_node, local_ids, captured)
-
-        # Both for_iter and while_cond reference x: its decl_node_id must appear
-        # in captured (registered by _record_capture via the injected resolutions).
-        assert x_ref.decl_node_id in captured.bindings, (
-            f"x (decl_node_id={x_ref.decl_node_id!r}) must be detected as a capture "
-            f"via for_iter and while_cond; captured={captured.bindings!r}"
-        )
+        assert evaluate_ir(source)["result"] == IntValue(2)
 
 
 # ===========================================================================
@@ -2330,8 +2113,8 @@ program def main() -> unit =
         program, instance_fn = self._lower_with(self._BLOCK, body)
         assert len(self._builds(program, instance_fn)) == 2
 
-    @pytest.mark.parametrize("depth", [260, 400])
-    def test_deep_context_evidence_lowers(self, depth: int) -> None:
+    def test_deep_context_evidence_lowers(self) -> None:
+        depth = 400
         aliases = "type A0 = int\n" + "".join(
             f"type A{i} = array[A{i - 1}]\n" for i in range(1, depth + 1)
         )

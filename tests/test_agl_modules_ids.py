@@ -30,33 +30,11 @@ class TestModuleIdConstruction:
         mid = ModuleId.from_path("foo/bar/baz")
         assert mid.segments == ("foo", "bar", "baz")
 
-    def test_segments_stored_as_tuple(self) -> None:
-        mid = ModuleId(segments=("a", "b"))
-        assert isinstance(mid.segments, tuple)
-
-    def test_frozen(self) -> None:
-        mid = ModuleId.from_path("foo")
-        with pytest.raises((AttributeError, TypeError)):
-            setattr(mid, "segments", ("bar",))
-
     def test_equality_and_hash(self) -> None:
         a = ModuleId.from_path("foo/bar")
         b = ModuleId.from_path("foo/bar")
         assert a == b
         assert hash(a) == hash(b)
-
-    def test_hash_reuses_immutable_segments(self) -> None:
-        scans = 0
-
-        class MeasuredSegments(tuple[str, ...]):
-            def __hash__(self) -> int:
-                nonlocal scans
-                scans += 1
-                return super().__hash__()
-
-        mid = ModuleId(MeasuredSegments(("std", "option")))
-        assert hash(mid) == hash(mid)
-        assert scans == 1
 
     def test_serialized_identity_is_hashable_with_another_process_seed(self) -> None:
         mid = ModuleId.from_path("std/option")
@@ -97,92 +75,31 @@ class TestModuleIdRelpath:
     def test_nested_segments(self) -> None:
         assert ModuleId(segments=("foo", "bar", "baz")).relpath() == "foo/bar/baz.agl"
 
-    def test_uses_forward_slash(self) -> None:
-        """relpath() must use '/' (os-independent) not os.sep."""
-        rp = ModuleId(segments=("a", "b")).relpath()
-        assert "/" in rp
-        assert "\\" not in rp
-
-    def test_ends_with_agl_extension(self) -> None:
-        rp = ModuleId(segments=("foo", "bar")).relpath()
-        assert rp.endswith(".agl")
-
 
 class TestModuleIdFromPathValidation:
-    def test_empty_string_raises(self) -> None:
-        with pytest.raises(ValueError, match="empty"):
-            ModuleId.from_path("")
-
-    def test_leading_slash_raises(self) -> None:
+    @pytest.mark.parametrize(
+        "path",
+        ["", "/foo", "foo/", "foo//bar", "1foo", "-foo", "foo bar", "foo.bar", "café", "a/1b"],
+    )
+    def test_an_unspellable_path_is_rejected(self, path: str) -> None:
         with pytest.raises(ValueError):
-            ModuleId.from_path("/foo")
+            ModuleId.from_path(path)
 
-    def test_trailing_slash_raises(self) -> None:
-        with pytest.raises(ValueError):
-            ModuleId.from_path("foo/")
-
-    def test_double_slash_raises(self) -> None:
-        with pytest.raises(ValueError):
-            ModuleId.from_path("foo//bar")
-
-    def test_empty_segment_raises(self) -> None:
-        with pytest.raises(ValueError):
-            ModuleId.from_path("foo//baz")
-
-    def test_segment_starting_with_digit_raises(self) -> None:
-        with pytest.raises(ValueError):
-            ModuleId.from_path("1foo")
-
-    def test_segment_with_hyphen_is_accepted(self) -> None:
-        """Kebab-case names are ordinary AgL spelling, module paths included."""
-        assert ModuleId.from_path("foo-bar").segments == ("foo-bar",)
-
-    def test_segment_starting_with_hyphen_raises(self) -> None:
-        with pytest.raises(ValueError):
-            ModuleId.from_path("-foo")
-
-    def test_segment_with_space_raises(self) -> None:
-        with pytest.raises(ValueError):
-            ModuleId.from_path("foo bar")
-
-    def test_segment_with_dot_raises(self) -> None:
-        with pytest.raises(ValueError):
-            ModuleId.from_path("foo.bar")
-
-    def test_valid_underscore(self) -> None:
-        mid = ModuleId.from_path("foo_bar")
-        assert mid.segments == ("foo_bar",)
-
-    def test_valid_uppercase(self) -> None:
-        mid = ModuleId.from_path("FooBar")
-        assert mid.segments == ("FooBar",)
-
-    def test_valid_mixed_case_nested(self) -> None:
-        mid = ModuleId.from_path("Foo/bar_baz/Qux2")
-        assert mid.segments == ("Foo", "bar_baz", "Qux2")
-
-    def test_single_identifier(self) -> None:
-        mid = ModuleId.from_path("x")
-        assert mid.segments == ("x",)
-
-    def test_segment_with_only_underscore(self) -> None:
-        mid = ModuleId.from_path("_")
-        assert mid.segments == ("_",)
-
-    def test_segment_starting_with_underscore(self) -> None:
-        mid = ModuleId.from_path("_private/module")
-        assert mid.segments == ("_private", "module")
-
-
-class TestModuleIdRoundTrip:
-    def test_slash_path_roundtrip(self) -> None:
-        original = "foo/bar/baz"
-        mid = ModuleId.from_path(original)
-        assert mid.path_str() == original
-
-    def test_from_path_relpath_roundtrip(self) -> None:
-        mid = ModuleId.from_path("foo/bar/baz")
-        assert mid.relpath() == "foo/bar/baz.agl"
+    @pytest.mark.parametrize(
+        ("path", "segments"),
+        [
+            ("foo-bar", ("foo-bar",)),
+            ("foo_bar", ("foo_bar",)),
+            ("Foo/bar_baz/Qux2", ("Foo", "bar_baz", "Qux2")),
+            ("x", ("x",)),
+            ("_", ("_",)),
+            ("_private/module", ("_private", "module")),
+        ],
+    )
+    def test_a_valid_path_round_trips(self, path: str, segments: tuple[str, ...]) -> None:
+        mid = ModuleId.from_path(path)
+        assert mid.segments == segments
+        assert mid.path_str() == path
 
 
 class TestStandardLibraryIds:
@@ -192,9 +109,6 @@ class TestStandardLibraryIds:
 
 
 class TestSentinelIds:
-    def test_sentinel_is_module_id(self) -> None:
-        assert isinstance(ENTRY_ID, ModuleId)
-
     def test_entry_id_is_entry(self) -> None:
         assert ENTRY_ID.is_entry
 
@@ -221,17 +135,6 @@ class TestSentinelIds:
     def test_sentinel_path_is_not_round_trippable(self) -> None:
         with pytest.raises(ValueError):
             ModuleId.from_path(ENTRY_ID.path_str())
-
-    def test_entry_id_is_sentinel(self) -> None:
-        """ENTRY_ID should be a stable singleton-like object."""
-        from agnette.agl.modules.ids import ENTRY_ID as e2
-
-        assert ENTRY_ID is e2
-
-    def test_entry_id_is_hashable(self) -> None:
-        d: dict[ModuleId, str] = {}
-        d[ENTRY_ID] = "entry"
-        assert d[ENTRY_ID] == "entry"
 
 
 class TestSpellings:

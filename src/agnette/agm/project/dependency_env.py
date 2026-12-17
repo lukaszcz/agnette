@@ -154,7 +154,7 @@ def _rewrite_config_toml(config_file: Path, update: Callable[[str], str]) -> Non
     write_text(config_file, updated, encoding="utf-8")
 
 
-def update_dependency_toml_config(
+def update_dependency_config(
     *,
     project_dir: Path,
     dep_name: str,
@@ -166,23 +166,6 @@ def update_dependency_toml_config(
     _rewrite_config_toml(
         config_toml_file(project_dir, config_branch),
         partial(_set_toml_deps_value, dep_name=dep_name, dep_branch=dep_branch),
-    )
-
-
-def update_dependency_config(
-    *,
-    project_dir: Path,
-    dep_name: str,
-    dep_branch: str,
-    config_branch: str | None,
-) -> None:
-    """Update one dependency branch in the relevant config TOML file."""
-
-    update_dependency_toml_config(
-        project_dir=project_dir,
-        dep_name=dep_name,
-        dep_branch=dep_branch,
-        config_branch=config_branch,
     )
 
 
@@ -243,7 +226,7 @@ def _select_default_checkouts(
         checkout_name = _dependency_config_checkout_name(dep_dir, config_branch)
         if checkout_name is None:
             continue
-        update_dependency_toml_config(
+        update_dependency_config(
             project_dir=project_dir,
             dep_name=dep_name,
             dep_branch=checkout_name,

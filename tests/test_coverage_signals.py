@@ -96,3 +96,18 @@ def test_without_coverage_state_to_guard_nothing_changes(
     assert getattr(collector, "data_lock", None) is None
     assert not any(hasattr(tracer, "lock") for tracer in getattr(collector, "tracers", []))
     assert os._exit is exit_before
+
+
+@pytest.mark.skipif(coverage.Coverage.current() is None, reason="needs measurement")
+def test_the_running_coverage_is_guarded() -> None:
+    """The stand-ins above mirror real coverage internals; a renamed one would go unguarded."""
+    current = coverage.Coverage.current()
+    assert current is not None
+    collector = current._collector
+    assert collector is not None
+    rlock = type(threading.RLock())
+
+    assert isinstance(collector.data_lock, rlock)
+    assert all(
+        isinstance(tracer.lock, rlock) for tracer in collector.tracers if hasattr(tracer, "lock")
+    )

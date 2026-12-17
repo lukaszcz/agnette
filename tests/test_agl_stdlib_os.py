@@ -9,7 +9,6 @@ import shutil
 import signal
 import socket
 import stat
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -83,42 +82,11 @@ def test_os_metadata_uses_the_controlled_run_directory(
     result = _run(source)
 
     assert result.ok
-    cwd, pid, hostname = capsys.readouterr().out.splitlines()
-    assert cwd == str(tmp_path)
-    assert int(pid) > 0
-    assert hostname
-
-
-@pytest.mark.parametrize((("call", "expected_code")), [("", 0), ("0", 0), ("255", 255)])
-def test_os_exit_reaches_the_cli_process_and_finalizes_its_trace(
-    tmp_path: Path, env: dict[str, str], call: str, expected_code: int
-) -> None:
-    program = tmp_path / "exit.agl"
-    trace_path = tmp_path / "trace.jsonl"
-    program.write_text(_exit_program(call), encoding="utf-8")
-
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from agnette.agm.cli import main; main()",
-            "exec",
-            "--trace-file",
-            str(trace_path),
-            str(program),
-        ],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert completed.returncode == expected_code
-    records = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
-    assert records[0]["kind"] == "run_start"
-    assert records[-1]["kind"] == "run_end"
-    assert records[-1]["ok"] is (expected_code == 0)
+    assert capsys.readouterr().out.splitlines() == [
+        str(tmp_path),
+        str(os.getpid()),
+        socket.gethostname(),
+    ]
 
 
 def test_os_cwd_raises_encoding_error_when_the_working_directory_is_not_valid_unicode(
@@ -145,41 +113,6 @@ def test_os_hostname_raises_encoding_error_when_the_hostname_is_not_valid_unicod
     assert result.error is not None
     assert result.error.type_name == "EncodingError"
     assert result.error.fields["raw"] == "h\\udcffost"
-
-
-def test_os_metadata_matches_the_subprocess_identity(tmp_path: Path, env: dict[str, str]) -> None:
-    program = tmp_path / "metadata.agl"
-    program.write_text(
-        "import std/os\n"
-        "program def main() -> unit =\n"
-        "  print(os::cwd())\n"
-        "  print(os::pid())\n"
-        "  print(os::hostname())\n",
-        encoding="utf-8",
-    )
-
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            "from agnette.agm.cli import main; main()",
-            "exec",
-            "--no-trace",
-            str(program),
-        ],
-        cwd=tmp_path,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    stdout, stderr = process.communicate()
-
-    assert process.returncode == 0, stderr
-    cwd, pid, hostname = stdout.splitlines()
-    assert cwd == str(tmp_path)
-    assert int(pid) == process.pid
-    assert hostname
 
 
 # ---------------------------------------------------------------------------
@@ -535,11 +468,11 @@ def test_os_platform_matches_sys_platform(capsys: pytest.CaptureFixture[str]) ->
     assert capsys.readouterr().out == f"{sys.platform}\n"
 
 
-def test_os_cpu_count_is_at_least_one(capsys: pytest.CaptureFixture[str]) -> None:
-    result = _run("import std/os\nprogram def main() -> unit = print(os::cpu-count() >= 1)")
+def test_os_cpu_count_is_the_usable_cpu_count(capsys: pytest.CaptureFixture[str]) -> None:
+    result = _run("import std/os\nprogram def main() -> unit = print(os::cpu-count())")
 
     assert result.ok
-    assert capsys.readouterr().out == "true\n"
+    assert capsys.readouterr().out == f"{len(os.sched_getaffinity(0))}\n"
 
 
 def test_os_cpu_count_falls_back_to_one_when_the_host_cannot_tell(

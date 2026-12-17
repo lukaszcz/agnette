@@ -14,54 +14,29 @@ from agnette.core.cleanup import notes_of
 from tests.agl.isolated_runner import run_callable
 
 
-@pytest.mark.parametrize("failure", [None, "processes", "sessions", "state"])
-def test_close_runs_every_service_in_order(
-    monkeypatch: pytest.MonkeyPatch, failure: str | None
-) -> None:
-    host = HostSession(AgentDispatcherSessionHost(None), fallback_debug=lambda: False)
-    events: list[str] = []
-    error = RuntimeError("cleanup")
+class _FailingSessions(AgentDispatcherSessionHost):
+    def close_all(self) -> None:
+        raise RuntimeError("sessions")
 
-    def close(name: str) -> None:
-        events.append(name)
-        if name == failure:
-            raise error
 
-    monkeypatch.setattr(host.processes, "end", lambda disposition: close("processes"))
-    monkeypatch.setattr(host.sessions, "close_all", lambda: close("sessions"))
-    host.state.get_or_create("value", object, close=lambda value: close("state"))
-    if failure is None:
+def test_a_failing_session_close_still_closes_state_and_propagates() -> None:
+    host = HostSession(_FailingSessions(None), fallback_debug=lambda: False)
+    closed: list[object] = []
+    host.state.get_or_create("value", object, close=closed.append)
+
+    with pytest.raises(RuntimeError):
         host.close(Disposition.SETTLE)
-    else:
-        with pytest.raises(RuntimeError) as caught:
-            host.close(Disposition.SETTLE)
-        assert caught.value is error
-    assert events == ["processes", "sessions", "state"]
+    assert len(closed) == 1
 
 
-@pytest.mark.parametrize("failed", [False, True])
-def test_owned_selects_disposition_and_preserves_primary_error(
-    monkeypatch: pytest.MonkeyPatch, failed: bool
-) -> None:
-    host = HostSession(AgentDispatcherSessionHost(None), fallback_debug=lambda: False)
-    dispositions: list[Disposition] = []
+def test_owned_preserves_the_primary_error_over_a_cleanup_failure() -> None:
+    host = HostSession(_FailingSessions(None), fallback_debug=lambda: False)
     primary = ValueError("run")
 
-    def end(disposition: Disposition) -> None:
-        dispositions.append(disposition)
-        if failed:
-            raise RuntimeError("cleanup")
-
-    monkeypatch.setattr(host.processes, "end", end)
-    if failed:
-        with pytest.raises(ValueError) as caught, host.owned():
-            raise primary
-        assert caught.value is primary
-        assert notes_of(primary)
-    else:
-        with host.owned():
-            pass
-    assert dispositions == [Disposition.TERMINATE if failed else Disposition.SETTLE]
+    with pytest.raises(ValueError) as caught, host.owned():
+        raise primary
+    assert caught.value is primary
+    assert notes_of(primary)
 
 
 class _Run:

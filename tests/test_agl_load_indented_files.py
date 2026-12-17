@@ -84,7 +84,9 @@ def test_a_loaded_file_saved_and_loaded_again_gives_the_same_entries(
     assert [(r.ok, r.value) for r in again] == [(r.ok, r.value) for r in results]
     plain_tabs, again_tabs = _tab_points(plain, results), _tab_points(saved, again)
     assert again_tabs == plain_tabs
-    assert set(plain_tabs) <= {"\t"}
+    tab_indented = any(line.startswith("\t") for line in _FILES[name].splitlines())
+    assert plain_tabs == (["\t"] * len(plain_tabs) if tab_indented else [])
+    assert bool(plain_tabs) == tab_indented
 
 
 def test_a_tab_before_an_allowing_item_is_governed_by_that_item(tmp_path: Path) -> None:

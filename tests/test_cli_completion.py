@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
-import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,7 +19,9 @@ import agnette.vcs.git as git_helpers
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
-from tests._package_helpers import install_directory
+from tests._exec_helpers import use_home
+from tests._git_helpers import git_run, init_repo
+from tests._package_helpers import install_directory, write_installed_package
 
 _PARAM_SURFACE_PACKAGE = Path(__file__).parent / "agl" / "packages" / "param_surface"
 
@@ -44,7 +47,6 @@ def test_complete_registered_commands_reads_active_index(
 ) -> None:
     import semver
 
-    from agnette.config.context import ConfigContext
     from agnette.packages.activation import (
         ActivationIndex,
         ActivePackage,
@@ -98,9 +100,7 @@ review-tools = { program = "tools/review::main" }
             },
         ),
     )
-    monkeypatch.setattr(
-        completion, "current_config_context", lambda: ConfigContext(home, None, tmp_path)
-    )
+    use_home(monkeypatch, home, tmp_path)
 
     from agnette.agm.cli import app
 
@@ -136,7 +136,6 @@ def test_one_completion_loads_the_command_index_once(
 ) -> None:
     """One TAB builds the registered-command index once, not once per completion surface."""
     import agnette.agm.cli_dispatch as cli_dispatch
-    from agnette.config.context import ConfigContext
     from agnette.packages.activation import ActivationIndex, CommandRegistration
 
     index = ActivationIndex(
@@ -150,9 +149,7 @@ def test_one_completion_loads_the_command_index_once(
         return index
 
     monkeypatch.setattr(cli_dispatch, "load_command_index", counted_load)
-    monkeypatch.setattr(
-        completion, "current_config_context", lambda: ConfigContext(tmp_path, None, tmp_path)
-    )
+    use_home(monkeypatch, tmp_path, tmp_path)
 
     from agnette.agm.cli import app
 
@@ -319,7 +316,6 @@ def test_registered_command_completes_path_parameter_values(
 ) -> None:
     import semver
 
-    from agnette.config.context import ConfigContext
     from agnette.packages.activation import (
         ActivationIndex,
         ActivePackage,
@@ -344,9 +340,7 @@ def test_registered_command_completes_path_parameter_values(
             commands={"tools lint": CommandRegistration("tools", "tools/lint::main")},
         ),
     )
-    monkeypatch.setattr(
-        completion, "current_config_context", lambda: ConfigContext(home, None, tmp_path)
-    )
+    use_home(monkeypatch, home, tmp_path)
     files = tmp_path / "files"
     files.mkdir()
     (files / "data.txt").write_text("", encoding="utf-8")
@@ -371,7 +365,6 @@ def test_installed_exec_reference_offers_program_value_argument_completion(
 ) -> None:
     import semver
 
-    from agnette.config.context import ConfigContext
     from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
 
     home = tmp_path / "home"
@@ -390,13 +383,7 @@ def test_installed_exec_reference_offers_program_value_argument_completion(
         global_store(home=home),
         ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
     )
-    monkeypatch.setattr(
-        completion, "current_config_context", lambda: ConfigContext(home, None, tmp_path)
-    )
-    monkeypatch.setattr(
-        "agnette.config.context.current_config_context",
-        lambda: ConfigContext(home, None, tmp_path),
-    )
+    use_home(monkeypatch, home, tmp_path)
 
     from agnette.agm.cli import app
 
@@ -415,7 +402,6 @@ def test_installed_exec_reference_uses_its_selected_program_for_completion(
 ) -> None:
     import semver
 
-    from agnette.config.context import ConfigContext
     from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
 
     home = tmp_path / "home"
@@ -435,13 +421,7 @@ def test_installed_exec_reference_uses_its_selected_program_for_completion(
         global_store(home=home),
         ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
     )
-    monkeypatch.setattr(
-        completion, "current_config_context", lambda: ConfigContext(home, None, tmp_path)
-    )
-    monkeypatch.setattr(
-        "agnette.config.context.current_config_context",
-        lambda: ConfigContext(home, None, tmp_path),
-    )
+    use_home(monkeypatch, home, tmp_path)
 
     from agnette.agm.cli import app
 
@@ -496,11 +476,9 @@ def test_registered_param_completion_degrades_on_unknown_or_unavailable_commands
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import agnette.agm.cli_dispatch as dispatch
-    from agnette.config.context import ConfigContext
     from agnette.packages.activation import ActivationIndex
 
-    context = ConfigContext(tmp_path / "home", None, tmp_path)
-    monkeypatch.setattr(completion, "current_config_context", lambda: context)
+    use_home(monkeypatch, tmp_path / "home", tmp_path)
     monkeypatch.setattr(dispatch, "load_command_index", lambda **_: ActivationIndex())
 
     assert (
@@ -526,7 +504,6 @@ def test_registered_command_param_completion_offers_program_value_argument_flags
     """
     import semver
 
-    from agnette.config.context import ConfigContext
     from agnette.packages.activation import (
         ActivationIndex,
         ActivePackage,
@@ -562,9 +539,7 @@ version = "1.0.0"
             commands={"tools lint": CommandRegistration("tools", "tools/lint::main")},
         ),
     )
-    monkeypatch.setattr(
-        completion, "current_config_context", lambda: ConfigContext(home, None, tmp_path)
-    )
+    use_home(monkeypatch, home, tmp_path)
 
     values = [
         item.value
@@ -588,13 +563,10 @@ def test_registered_parameter_fixture_completion_offers_qualified_module_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Registered completion exposes resolving spellings from every fixture module."""
-    from agnette.config.context import ConfigContext
 
     home = tmp_path / "home"
     install_directory(_PARAM_SURFACE_PACKAGE, home=home, env={})
-    monkeypatch.setattr(
-        completion, "current_config_context", lambda: ConfigContext(home, None, tmp_path)
-    )
+    use_home(monkeypatch, home, tmp_path)
 
     values = [
         item.value
@@ -616,13 +588,8 @@ def test_complete_registered_commands_silently_degrades_on_bad_index(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import agnette.agm.cli_dispatch as dispatch
-    from agnette.config.context import ConfigContext
 
-    monkeypatch.setattr(
-        completion,
-        "current_config_context",
-        lambda: ConfigContext(tmp_path / "home", None, tmp_path),
-    )
+    use_home(monkeypatch, tmp_path / "home", tmp_path)
     monkeypatch.setattr(
         dispatch,
         "load_command_index",
@@ -632,201 +599,214 @@ def test_complete_registered_commands_silently_degrades_on_bad_index(
     assert completion.complete_registered_commands([], "", _root_ctx()) == []
 
 
-def test_complete_open_target_includes_repo_and_branches(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    repo_dir = tmp_path / "repo"
-    repo_dir.mkdir()
-    monkeypatch.setattr(completion, "_resolve_project_repo_dir", lambda: repo_dir)
-    monkeypatch.setattr(git_helpers, "current_branch", lambda repo_dir: "main")
-    monkeypatch.setattr(
-        git_helpers,
-        "worktree_list",
-        lambda repo_dir: [
-            git_helpers.WorktreeInfo(path=tmp_path / "worktrees" / "feat/a", branch="feat/a"),
-            git_helpers.WorktreeInfo(path=tmp_path / "worktrees" / "feat/b", branch="feat/b"),
-        ],
-    )
-
-    def fake_fetch_output(
-        args: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None
-    ) -> tuple[int, str, str]:
-        del cwd, env
-        ref = args[-1]
-        if ref == "refs/heads":
-            return 0, "main\nfeature/local\n", ""
-        if ref == "refs/remotes/origin":
-            return 0, "origin/HEAD\norigin/feature/remote\n", ""
-        raise AssertionError(f"unexpected args: {args}")
-
-    monkeypatch.setattr(git_helpers, "fetch_output", fake_fetch_output)
-
-    suggestions = completion.complete_open_target("feat")
-
-    assert suggestions == ["feat/a", "feat/b", "feature/local", "feature/remote"]
+def _git(cwd: Path, *args: str) -> None:
+    git_run(cwd, list(args), dict(os.environ))
 
 
-@pytest.mark.usefixtures("self_validation_disabled")
-def test_complete_open_target_swallows_helper_errors(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    repo_dir = tmp_path / "repo"
-    repo_dir.mkdir()
-    monkeypatch.setattr(completion, "_resolve_project_repo_dir", lambda: repo_dir)
-    monkeypatch.setattr(git_helpers, "current_branch", lambda repo_dir: "main")
-    monkeypatch.setattr(git_helpers, "worktree_list", lambda repo_dir: [])
-    monkeypatch.setattr(
-        git_helpers,
-        "fetch_output",
-        lambda args, cwd=None, env=None: (_ for _ in ()).throw(RuntimeError("boom")),
-    )
+@pytest.fixture()
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A split project with branches, workspaces, a remote-tracking ref, and dependencies.
 
-    assert completion.complete_open_target("f") == []
+    ``repo`` is on ``main`` and has local ``feature/local``, remote-tracking
+    ``origin/feature/remote``, a branch workspace ``feat/a``, a detached
+    workspace at ``worktrees/feat/b``, and a detached worktree outside the
+    project. ``deps/alpha`` has a checkout with a ``feature/x`` worktree, a
+    detached ``pinned`` one, and a detached one outside it; ``deps/beta`` has
+    no checkout. The project is the working directory.
+    """
+    project = tmp_path / "project"
+    repo = init_repo(project / "repo", dict(os.environ))
+    _git(repo, "branch", "feature/local")
+    _git(repo, "update-ref", "refs/remotes/origin/feature/remote", "HEAD")
+    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature/remote")
+    _git(repo, "worktree", "add", "-q", "-b", "feat/a", str(project / "worktrees" / "feat" / "a"))
+    _git(repo, "worktree", "add", "-q", "--detach", str(project / "worktrees" / "feat" / "b"))
+    _git(repo, "worktree", "add", "-q", "--detach", str(tmp_path / "elsewhere"))
+    alpha = init_repo(project / "deps" / "alpha" / "repo", dict(os.environ))
+    alpha_worktrees = alpha.parent / "worktrees"
+    _git(alpha, "worktree", "add", "-q", "-b", "feature/x", str(alpha_worktrees / "feature" / "x"))
+    _git(alpha, "worktree", "add", "-q", "--detach", str(alpha_worktrees / "pinned"))
+    _git(alpha, "worktree", "add", "-q", "--detach", str(tmp_path / "alpha-elsewhere"))
+    (project / "deps" / "beta").mkdir()
+    (project / "deps" / "notes.txt").write_text("", encoding="utf-8")
+    monkeypatch.chdir(project)
+    return project
 
 
-def test_complete_close_branch_suggests_branch_workspace_names(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    project_dir = tmp_path / "project"
-    repo_dir = project_dir / "repo"
-    worktrees_dir = project_dir / "worktrees"
-    repo_dir.mkdir(parents=True)
-    monkeypatch.setattr(completion, "discover_current_project_dir", lambda: project_dir)
-    monkeypatch.setattr(
-        git_helpers,
-        "worktree_list",
-        lambda repo_dir, env=None: [
-            git_helpers.WorktreeInfo(path=repo_dir, branch="main"),
-            git_helpers.WorktreeInfo(path=worktrees_dir / "feat" / "a", branch="feat/a"),
-            git_helpers.WorktreeInfo(path=worktrees_dir / "feat" / "b", branch=None),
-            git_helpers.WorktreeInfo(path=tmp_path / "elsewhere", branch="feat/outside"),
-        ],
-    )
+_PROJECT_BRANCHES = ["feat/a", "feature/local", "feature/remote", "main"]
 
+
+def test_open_target_completes_the_repo_and_every_branch(project: Path) -> None:
+    assert completion.complete_open_target("") == [*_PROJECT_BRANCHES, "repo"]
+    assert completion.complete_open_target("feat") == ["feat/a", "feature/local", "feature/remote"]
+
+
+def test_worktree_branch_completes_every_branch(project: Path) -> None:
+    assert completion.complete_worktree_branch("") == _PROJECT_BRANCHES
+
+
+def test_close_branch_completes_branch_workspaces(project: Path) -> None:
     assert completion.complete_close_branch("feat/") == ["feat/a", "feat/b"]
+
+
+def test_branch_completion_keeps_a_remote_branch_a_local_name_makes_ambiguous(
+    project: Path,
+) -> None:
+    _git(project / "repo", "branch", "origin/feature/remote")
+
+    assert completion.complete_worktree_branch("") == sorted(
+        [*_PROJECT_BRANCHES, "origin/feature/remote"]
+    )
+
+
+def test_branch_completion_omits_a_detached_main_checkout(project: Path) -> None:
+    _git(project / "repo", "checkout", "-q", "--detach")
+
+    assert completion.complete_worktree_branch("") == _PROJECT_BRANCHES
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["worktree_list", "fetch_output"],
+)
+def test_branch_completion_keeps_what_git_still_reports(
+    project: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    def failing(*_args: object, **_kwargs: object) -> object:
+        if fault == "fetch_output":
+            return 1, "", "error"
+        raise SystemExit(1)
+
+    monkeypatch.setattr(git_helpers, fault, failing)
+
+    expected = ["feat/a", "main"] if fault == "fetch_output" else _PROJECT_BRANCHES
+    assert completion.complete_worktree_branch("") == expected
+
+
+def test_dep_name_completes_dependency_directories(project: Path) -> None:
+    assert completion.complete_dep_name("") == ["alpha", "beta"]
+
+
+@pytest.mark.parametrize(
+    ("dep", "expected"),
+    [("alpha", ["feature/x", "main"]), ("beta", []), ("missing", []), ("", [])],
+)
+def test_dep_branch_completes_the_selected_dependency(
+    project: Path, dep: str, expected: list[str]
+) -> None:
+    assert completion.complete_dep_branch(_make_ctx(dep=dep), "") == expected
+
+
+def test_dep_target_completes_dependencies_their_repos_and_worktrees(project: Path) -> None:
+    assert completion.complete_dep_target("") == [
+        "alpha",
+        "alpha/feature/x",
+        "alpha/pinned",
+        "alpha/repo",
+        "beta",
+    ]
+
+
+def test_dep_target_lists_no_worktrees_of_a_dependency_without_commits(project: Path) -> None:
+    alpha = project / "deps" / "alpha"
+    shutil.rmtree(alpha)
+    _git(project, "init", "-q", "-b", "main", str(alpha / "repo"))
+
+    assert completion.complete_dep_target("alpha") == ["alpha", "alpha/repo"]
+
+
+def test_dep_target_omits_worktrees_git_cannot_list(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        git_helpers, "worktree_list", lambda *_a, **_k: (_ for _ in ()).throw(SystemExit(1))
+    )
+
+    assert completion.complete_dep_target("alpha") == ["alpha", "alpha/repo"]
+
+
+@pytest.mark.parametrize(
+    "complete",
+    [
+        lambda: completion.complete_open_target(""),
+        lambda: completion.complete_worktree_branch(""),
+        lambda: completion.complete_close_branch(""),
+        lambda: completion.complete_dep_name(""),
+        lambda: completion.complete_dep_branch(_make_ctx(dep="alpha"), ""),
+        lambda: completion.complete_dep_target(""),
+    ],
+    ids=["open", "worktree", "close", "dep-name", "dep-branch", "dep-target"],
+)
+def test_project_completers_offer_nothing_outside_a_project(
+    complete: Callable[[], list[str]],
+) -> None:
+    assert complete() == []
+
+
+def test_branch_completion_of_a_repo_without_commits_offers_its_checked_out_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    _git(tmp_path, "init", "-q", "-b", "main", str(project / "repo"))
+    monkeypatch.chdir(project)
+
+    assert completion.complete_open_target("") == ["main", "repo"]
+
+
+def test_dep_completers_offer_nothing_without_a_deps_directory(project: Path) -> None:
+    shutil.rmtree(project / "deps")
+
+    assert completion.complete_dep_name("") == []
+    assert completion.complete_dep_target("") == []
 
 
 def test_complete_help_path_suggests_subcommands() -> None:
     assert completion.complete_help_path(_make_ctx(help_command=["wt"]), "n") == ["new"]
     assert completion.complete_help_path(_make_ctx(help_command=["config"]), "e") == ["env"]
-    assert completion.complete_help_path(_make_ctx(help_command=["pkg"]), "") == [
-        "check",
-        "create",
-        "info",
-        "init",
-        "install",
+    assert completion.complete_help_path(_make_ctx(help_command=["dep"]), "") == [
         "list",
-        "sync",
-        "uninstall",
+        "new",
+        "remove",
+        "rm",
+        "switch",
     ]
+    assert completion.complete_help_path(_make_ctx(help_command=["sync", "pull"]), "") == []
     assert completion.complete_help_path(_make_ctx(help_command=[]), "o") == ["open"]
-    assert completion.complete_help_path(_make_ctx(), "o") == ["open"]
-    assert completion.complete_help_path(_make_ctx(), "s") == ["sync"]
-    assert completion.complete_help_path(_make_ctx(), "p") == ["pkg"]
-    assert completion.complete_help_path(_make_ctx(), "e") == ["exec"]
     assert completion.complete_help_path(_make_ctx(), "r") == ["repl", "run"]
 
 
 def test_nested_registered_help_does_not_leak_builtin_children(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        completion,
-        "complete_registered_commands",
-        lambda command_path, incomplete, ctx: ["lint"],
-    )
+    home = tmp_path / "home"
+    write_installed_package(home, "tools", commands={"tools pkg lint": "tools/main::main"})
+    monkeypatch.setenv("HOME", str(home))
 
     assert completion.complete_help_path(_make_ctx(help_command=["tools", "pkg"]), "") == ["lint"]
     assert completion.complete_help_path(_make_ctx(help_command=("tools", "pkg")), "") == ["lint"]
 
 
-def test_complete_dep_name_lists_dependencies(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    deps_dir = tmp_path / "deps"
-    (deps_dir / "alpha").mkdir(parents=True)
-    (deps_dir / "beta").mkdir()
-    monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_dir)
-
-    assert completion.complete_dep_name("a") == ["alpha"]
-
-
-def test_complete_dep_branch_uses_selected_dependency(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    repo_dir = tmp_path / "deps" / "alpha" / "repo"
-    repo_dir.mkdir(parents=True)
-    monkeypatch.setattr(
-        completion,
-        "_resolve_dep_repo",
-        lambda dep_name: repo_dir if dep_name == "alpha" else None,
-    )
-
-    def fake_fetch_output(
-        args: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None
-    ) -> tuple[int, str, str]:
-        del cwd, env
-        ref = args[-1]
-        if ref == "refs/heads":
-            return 0, "main\nfeature/local\n", ""
-        if ref == "refs/remotes/origin":
-            return 0, "origin/feature/remote\n", ""
-        raise AssertionError(f"unexpected args: {args}")
-
-    monkeypatch.setattr(git_helpers, "fetch_output", fake_fetch_output)
-    monkeypatch.setattr(git_helpers, "worktree_list", lambda repo_dir: [])
-    monkeypatch.setattr(git_helpers, "current_branch", lambda repo_dir: "main")
-
-    assert completion.complete_dep_branch(_make_ctx(dep="alpha"), "feature/") == [
-        "feature/local",
-        "feature/remote",
-    ]
-
-
-def test_complete_dep_target_includes_repo_and_worktrees(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    deps_dir = tmp_path / "deps"
-    dep_dir = deps_dir / "alpha"
-    dep_dir.mkdir(parents=True)
-    repo_dir = dep_dir / "repo"
-    repo_dir.mkdir()
-
-    monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_dir)
-    monkeypatch.setattr(
-        completion,
-        "_resolve_dep_repo",
-        lambda dep_name: repo_dir if dep_name == "alpha" else None,
-    )
-    monkeypatch.setattr(
-        git_helpers,
-        "worktree_list",
-        lambda repo_dir: [
-            git_helpers.WorktreeInfo(path=repo_dir, branch="main"),
-            git_helpers.WorktreeInfo(path=dep_dir / "feature/x", branch="feature/x"),
-        ],
-    )
-    monkeypatch.setattr(git_helpers, "current_branch", lambda repo_dir: "main")
-
-    assert completion.complete_dep_target("alpha/") == ["alpha/feature/x", "alpha/repo"]
+def _write_executables(bin_dir: Path, *names: str, mode: int = 0o755) -> None:
+    bin_dir.mkdir(exist_ok=True)
+    for name in names:
+        tool = bin_dir / name
+        tool.write_text("#!/bin/sh\n")
+        tool.chmod(mode)
 
 
 def test_complete_run_command_lists_executables_and_paths(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    tool = bin_dir / "npm"
-    tool.write_text("#!/bin/sh\n")
-    tool.chmod(0o755)
-    monkeypatch.setenv("PATH", str(bin_dir))
-
+    _write_executables(bin_dir, "npm", "npx")
+    _write_executables(bin_dir, "npm-notes", mode=0o644)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", str(tmp_path / "missing-bin"), str(bin_dir)]))
     cwd = tmp_path / "work"
     cwd.mkdir()
     (cwd / "package.json").write_text("{}")
     monkeypatch.chdir(cwd)
 
-    assert completion.complete_run_command(_make_ctx(), "np") == ["npm"]
+    assert completion.complete_run_command(_make_ctx(), "np") == ["npm", "npx"]
     assert completion.complete_run_command(_make_ctx(run_command_args=["npm"]), "pack") == [
         "package.json"
     ]
@@ -835,14 +815,9 @@ def test_complete_run_command_lists_executables_and_paths(
 def test_complete_run_command_lists_executables_without_home(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    tool = bin_dir / "npm"
-    tool.write_text("#!/bin/sh\n")
-    tool.chmod(0o755)
-    monkeypatch.setenv("PATH", str(bin_dir))
+    _write_executables(tmp_path / "bin", "npm")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.delenv("HOME", raising=False)
-    monkeypatch.delenv("PROJ_DIR", raising=False)
     monkeypatch.chdir(tmp_path)
 
     assert completion.complete_run_command(_make_ctx(), "np") == ["npm"]
@@ -851,1064 +826,165 @@ def test_complete_run_command_lists_executables_without_home(
 def test_complete_run_command_includes_config_aliases(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("PATH", "")
-    monkeypatch.delenv("PROJ_DIR", raising=False)
-
-    cwd = tmp_path / "work"
-    cwd.mkdir()
-    monkeypatch.chdir(cwd)
-
     project = tmp_path / "project"
-    (project / "repo").mkdir(parents=True)
-    (project / "config").mkdir(parents=True)
+    init_repo(project / "repo", dict(os.environ))
+    git = shutil.which("git")
+    assert git is not None
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "git").symlink_to(git)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    (project / "config").mkdir()
     (project / "config" / "config.toml").write_text(
         '[run.ai-review]\nalias = "python"\n[run.publish]\nalias = "uv"\n',
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        "agnette.config.context.discover_current_project_dir", lambda cwd=None, env=None: project
-    )
+    monkeypatch.chdir(project)
 
     assert completion.complete_run_command(_make_ctx(), "ai") == ["ai-review"]
 
 
-def test_complete_run_command_swallows_config_errors(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("broken", ["malformed", "directory"])
+def test_complete_run_command_ignores_an_unreadable_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, broken: str
 ) -> None:
+    _write_executables(tmp_path / "bin", "npm")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    config = tmp_path / ".agm" / "config.toml"
+    config.parent.mkdir()
+    if broken == "malformed":
+        config.write_text("[run\n", encoding="utf-8")
+    else:
+        config.mkdir()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PATH", "")
-    monkeypatch.setattr(
-        completion,
-        "load_run_config",
-        lambda **kwargs: (_ for _ in ()).throw(ValueError("bad")),
-    )
 
-    assert completion.complete_run_command(_make_ctx(), "x") == []
+    assert completion.complete_run_command(_make_ctx(), "") == ["npm"]
+
+
+def _fake_tmux(monkeypatch: pytest.MonkeyPatch, *, returncode: int = 0, stdout: str = "") -> None:
+    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        del args, kwargs
+        return subprocess.CompletedProcess(["tmux"], returncode, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
 
 def test_complete_tmux_session_reads_tmux_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        del args, kwargs
-        return subprocess.CompletedProcess(
-            args=["tmux"],
-            returncode=0,
-            stdout="alpha\nbeta\n",
-            stderr="",
-        )
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    _fake_tmux(monkeypatch, stdout="alpha\nbeta\n")
 
     assert completion.complete_tmux_session("a") == ["alpha"]
 
 
-def test_a_completer_that_exits_with_an_error_leaves_the_prompt_alone(
-    capsys: pytest.CaptureFixture[str],
+def test_complete_tmux_window_reads_tmux_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_tmux(monkeypatch, stdout="@1\n@2\n")
+
+    assert completion.complete_tmux_window("@") == ["@1", "@2"]
+
+
+@pytest.mark.parametrize(
+    "complete", [completion.complete_tmux_session, completion.complete_tmux_window]
+)
+def test_tmux_completion_offers_nothing_when_tmux_fails(
+    monkeypatch: pytest.MonkeyPatch, complete: Callable[[str], list[str]]
 ) -> None:
-    """Commands report why they exit on stderr; completion must not print that over the prompt."""
+    _fake_tmux(monkeypatch, returncode=1, stdout="stale\n")
 
-    def exits() -> list[str]:
-        print("error: not a project", file=sys.stderr)
-        raise SystemExit(1)
-
-    assert completion._advisory(exits, ["fallback"]) == ["fallback"]
-    assert capsys.readouterr().err == ""
+    assert complete("") == []
 
 
 @pytest.mark.usefixtures("self_validation_disabled")
-def test_complete_tmux_session_ignores_missing_tmux(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        del args, kwargs
-        raise FileNotFoundError("tmux")
+@pytest.mark.parametrize(
+    "complete", [completion.complete_tmux_session, completion.complete_tmux_window]
+)
+def test_tmux_completion_ignores_missing_tmux(
+    monkeypatch: pytest.MonkeyPatch, complete: Callable[[str], list[str]]
+) -> None:
+    monkeypatch.setenv("PATH", "")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-    assert completion.complete_tmux_session("a") == []
+    assert complete("") == []
 
 
 def test_completion_failure_surfaces_under_self_validation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        del args, kwargs
-        raise FileNotFoundError("tmux")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setenv("PATH", "")
 
     with pytest.raises(FileNotFoundError):
         completion.complete_tmux_session("a")
 
 
-def test_complete_tmux_window_reads_tmux_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        del args, kwargs
-        return subprocess.CompletedProcess(
-            args=["tmux"],
-            returncode=0,
-            stdout="@1\n@2\n",
-            stderr="",
-        )
+def test_a_completer_that_exits_with_an_error_leaves_the_prompt_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Commands report why they exit on stderr; completion must not print that over the prompt."""
+    monkeypatch.setenv("PROJ_DIR", str(tmp_path / "missing"))
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-    assert completion.complete_tmux_window("@") == ["@1", "@2"]
-
-
-@pytest.mark.usefixtures("self_validation_disabled")
-def test_complete_tmux_window_ignores_missing_tmux(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        del args, kwargs
-        raise FileNotFoundError("tmux")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-    assert completion.complete_tmux_window("@") == []
+    assert completion.complete_close_branch("") == []
+    assert capsys.readouterr().err == ""
 
 
 def test_complete_pane_count_returns_common_values() -> None:
     assert completion.complete_pane_count("1") == ["1", "12", "16"]
 
 
-class TestResolveProjectRepoDir:
-    def test_returns_none_on_system_exit(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            completion,
-            "discover_current_project_dir",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        assert completion._resolve_project_repo_dir() is None
-
-    def test_returns_none_when_project_is_not_discovered(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(
-            completion, "discover_current_project_dir", lambda cwd=None, env=None: None
-        )
-        assert completion._resolve_project_repo_dir() is None
-
-    def test_returns_path_on_success(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        project = tmp_path / "proj"
-        repo = project / "repo"
-        repo.mkdir(parents=True)
-        monkeypatch.setattr(
-            completion, "discover_current_project_dir", lambda cwd=None, env=None: project
-        )
-        result = completion._resolve_project_repo_dir()
-        assert result == repo
-
-
-class TestResolveProjectDepsDir:
-    def test_returns_none_on_system_exit(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            completion,
-            "discover_current_project_dir",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        assert completion._resolve_project_deps_dir() is None
-
-    def test_returns_none_when_project_is_not_discovered(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(
-            completion, "discover_current_project_dir", lambda cwd=None, env=None: None
-        )
-        assert completion._resolve_project_deps_dir() is None
-
-    def test_returns_path_on_success(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        project = tmp_path / "proj"
-        (project / "repo").mkdir(parents=True)
-        monkeypatch.setattr(
-            completion, "discover_current_project_dir", lambda cwd=None, env=None: project
-        )
-        result = completion._resolve_project_deps_dir()
-        assert result == project / "deps"
-
-
-class TestBranchCandidates:
-    def test_skips_current_branch_on_system_exit(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(
-            git_helpers,
-            "current_branch",
-            lambda p, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-        monkeypatch.setattr(
-            git_helpers,
-            "fetch_output",
-            lambda args, cwd=None, env=None: (0, "main\n", ""),
-        )
-        result = completion._branch_candidates(repo_dir)
-        assert "main" in result
-
-    def test_skips_worktree_list_on_system_exit(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(
-            git_helpers,
-            "worktree_list",
-            lambda p, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        monkeypatch.setattr(
-            git_helpers, "fetch_output", lambda args, cwd=None, env=None: (1, "", "error")
-        )
-        result = completion._branch_candidates(repo_dir)
-        assert "main" in result
-
-    def test_skips_fetch_output_on_nonzero(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-        monkeypatch.setattr(
-            git_helpers, "fetch_output", lambda args, cwd=None, env=None: (1, "", "error")
-        )
-        result = completion._branch_candidates(repo_dir)
-        assert result == {"main"}
-
-    def test_strips_origin_prefix_from_remotes(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-
-        def fake_fetch(args: list[str], cwd: Any = None, env: Any = None) -> tuple[int, str, str]:
-            ref = args[-1]
-            if ref == "refs/heads":
-                return 0, "", ""
-            if ref == "refs/remotes/origin":
-                return 0, "origin/HEAD\norigin/feature\n", ""
-            return 0, "", ""
-
-        monkeypatch.setattr(git_helpers, "fetch_output", fake_fetch)
-        result = completion._branch_candidates(repo_dir)
-        assert "feature" in result
-        assert "origin/HEAD" not in result
-
-    def test_skips_empty_lines_in_refs_heads(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-
-        def fake_fetch(args: list[str], cwd: Any = None, env: Any = None) -> tuple[int, str, str]:
-            ref = args[-1]
-            if ref == "refs/heads":
-                return 0, "main\n\n", ""  # empty line at end
-            return 0, "", ""
-
-        monkeypatch.setattr(git_helpers, "fetch_output", fake_fetch)
-        result = completion._branch_candidates(repo_dir)
-        # Empty line should not be in candidates
-        assert "" not in result
-
-    def test_dedupes_local_and_remote_with_same_name(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-
-        def fake_fetch(args: list[str], cwd: Any = None, env: Any = None) -> tuple[int, str, str]:
-            ref = args[-1]
-            if ref == "refs/heads":
-                return 0, "main\nfeature\n", ""
-            if ref == "refs/remotes/origin":
-                return 0, "origin/HEAD\norigin/feature\n", ""
-            return 0, "", ""
-
-        monkeypatch.setattr(git_helpers, "fetch_output", fake_fetch)
-        result = completion._branch_candidates(repo_dir)
-        # "feature" appears in both local and remote, but set dedupes
-        assert result == {"main", "feature"}
-
-
-class TestWorktreeBranchCandidates:
-    def test_returns_empty_set_when_current_branch_raises(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(
-            git_helpers,
-            "current_branch",
-            lambda p, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        result = completion._worktree_branch_candidates(repo_dir)
-        assert result == set()
-
-    def test_returns_empty_set_when_worktree_list_raises(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        project = tmp_path / "proj"
-        repo_dir = project / "repo"
-        repo_dir.mkdir(parents=True)
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(
-            git_helpers,
-            "worktree_list",
-            lambda p, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        result = completion._worktree_branch_candidates(repo_dir)
-        assert result == set()
-
-    def test_skips_worktree_not_under_worktrees_dir(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        project = tmp_path / "proj"
-        repo_dir = project / "repo"
-        other_dir = tmp_path / "other"
-        repo_dir.mkdir(parents=True)
-        other_dir.mkdir()
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(
-            git_helpers,
-            "worktree_list",
-            lambda p, env=None: [
-                git_helpers.WorktreeInfo(path=other_dir, branch=None),
-            ],
-        )
-        result = completion._worktree_branch_candidates(repo_dir)
-        assert result == set()
-
-    def test_excludes_main_branch_from_candidates(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        project = tmp_path / "proj"
-        repo_dir = project / "repo"
-        worktrees_dir = project / "worktrees"
-        repo_dir.mkdir(parents=True)
-        worktrees_dir.mkdir()
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(
-            git_helpers,
-            "worktree_list",
-            lambda p, env=None: [
-                git_helpers.WorktreeInfo(path=repo_dir, branch="main"),
-                git_helpers.WorktreeInfo(path=worktrees_dir / "feat", branch="feat"),
-            ],
-        )
-        result = completion._worktree_branch_candidates(repo_dir)
-        assert "main" not in result
-        assert "feat" in result
-
-
-class TestResolveDepRepo:
-    def test_returns_none_when_deps_dir_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: None)
-        assert completion._resolve_dep_repo("mylib") is None
-
-    def test_returns_none_when_dep_dir_not_a_directory(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        deps_dir = tmp_path / "deps"
-        deps_dir.mkdir()
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_dir)
-        # "mylib" dir doesn't exist
-        assert completion._resolve_dep_repo("mylib") is None
-
-    def test_returns_none_when_main_dep_repo_raises(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        deps_dir = tmp_path / "deps"
-        dep_dir = deps_dir / "mylib"
-        dep_dir.mkdir(parents=True)
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_dir)
-        monkeypatch.setattr(
-            completion,
-            "main_dep_repo",
-            lambda p: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        assert completion._resolve_dep_repo("mylib") is None
-
-
-class TestPathCandidates:
-    def test_returns_empty_when_base_dir_not_exists(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        result = completion._path_candidates("nonexistent_dir/")
-        assert result == []
-
-    def test_returns_files_with_trailing_slash_for_dirs(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+class TestPathCompletion:
+    @pytest.fixture()
+    def work(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         work = tmp_path / "work"
-        work.mkdir()
+        (work / "sub").mkdir(parents=True)
+        (work / "sub" / "alpha.txt").write_text("x")
+        (work / "sub" / "beta.txt").write_text("x")
         (work / "mydir").mkdir()
         (work / "myfile.txt").write_text("x")
-        monkeypatch.chdir(work)
-        result = completion._path_candidates("")
-        assert "mydir/" in result
-        assert "myfile.txt" in result
-
-    def test_filters_by_prefix(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        work = tmp_path / "work"
-        work.mkdir()
-        (work / "alpha").mkdir()
-        (work / "beta").mkdir()
-        monkeypatch.chdir(work)
-        result = completion._path_candidates("a")
-        assert "alpha/" in result
-        assert "beta/" not in result
-
-    def test_handles_path_outside_cwd(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        work = tmp_path / "work"
-        work.mkdir()
-        sub = work / "sub"
-        sub.mkdir()
-        (sub / "file.txt").write_text("x")
-        monkeypatch.chdir(work)
-        result = completion._path_candidates("sub/f")
-        assert "sub/file.txt" in result
-
-    def test_a_directory_prefix_lists_the_directory_contents(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        sub = tmp_path / "sub"
-        sub.mkdir()
-        (sub / "file.txt").write_text("x")
-        monkeypatch.chdir(tmp_path)
-        assert completion._path_candidates("sub/") == ["sub/file.txt"]
-
-    def test_parent_relative_prefix_is_kept_as_typed(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        (tmp_path / "cur").mkdir()
-        (tmp_path / "sibling").mkdir()
-        monkeypatch.chdir(tmp_path / "cur")
-        assert completion._path_candidates("../s") == ["../sibling/"]
-        assert completion._path_candidates("../") == ["../cur/", "../sibling/"]
-
-
-class TestCompleteOpenTarget:
-    def test_returns_empty_when_resolve_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(completion, "_resolve_project_repo_dir", lambda: None)
-        assert completion.complete_open_target("") == []
-
-    def test_returns_empty_on_system_exit(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            completion,
-            "_resolve_project_repo_dir",
-            lambda: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        assert completion.complete_open_target("") == []
-
-
-class TestCompleteCloseBranch:
-    def test_returns_empty_when_resolve_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(completion, "discover_current_project_dir", lambda: None)
-        assert completion.complete_close_branch("") == []
-
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_exception(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            completion,
-            "discover_current_project_dir",
-            lambda: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        assert completion.complete_close_branch("") == []
-
-
-class TestCompleteWorktreeBranch:
-    def test_returns_empty_when_resolve_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(completion, "_resolve_project_repo_dir", lambda: None)
-        assert completion.complete_worktree_branch("") == []
-
-    def test_returns_branches_when_resolve_succeeds(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(completion, "_resolve_project_repo_dir", lambda: repo_dir)
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-        monkeypatch.setattr(
-            git_helpers, "fetch_output", lambda args, cwd=None, env=None: (0, "main\n", "")
-        )
-        result = completion.complete_worktree_branch("m")
-        assert "main" in result
-
-
-class TestCompleteDepName:
-    def test_returns_empty_when_deps_dir_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: None)
-        assert completion.complete_dep_name("") == []
-
-    def test_returns_empty_when_deps_dir_not_a_dir(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        # exists but is a file, not a directory
-        deps_file = tmp_path / "deps"
-        deps_file.write_text("not a dir")
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_file)
-        assert completion.complete_dep_name("") == []
-
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_exception(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            completion,
-            "_resolve_project_deps_dir",
-            lambda: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        assert completion.complete_dep_name("") == []
-
-
-class TestCompleteDepBranch:
-    def test_returns_empty_when_no_dep_name_in_ctx(self) -> None:
-        # dep param not set in context
-        assert completion.complete_dep_branch(_make_ctx(dep=""), "") == []
-        assert completion.complete_dep_branch(_make_ctx(), "") == []
-
-    def test_returns_empty_when_dep_repo_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(completion, "_resolve_dep_repo", lambda name: None)
-        assert completion.complete_dep_branch(_make_ctx(dep="mylib"), "") == []
-
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_exception(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            completion,
-            "_resolve_dep_repo",
-            lambda name: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        assert completion.complete_dep_branch(_make_ctx(dep="mylib"), "") == []
-
-    def test_returns_branches_when_dep_found(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "deps" / "mylib" / "repo"
-        repo_dir.mkdir(parents=True)
-        monkeypatch.setattr(
-            completion,
-            "_resolve_dep_repo",
-            lambda name: repo_dir if name == "mylib" else None,
-        )
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-        monkeypatch.setattr(
-            git_helpers,
-            "fetch_output",
-            lambda args, cwd=None, env=None: (0, "main\nfeature/x\n", ""),
-        )
-        result = completion.complete_dep_branch(_make_ctx(dep="mylib"), "feature/")
-        assert result == ["feature/x"]
-
-
-class TestCompleteDepTarget:
-    def test_returns_empty_when_deps_dir_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: None)
-        assert completion.complete_dep_target("") == []
-
-    def test_returns_empty_when_deps_dir_not_a_dir(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        deps_file = tmp_path / "deps"
-        deps_file.write_text("not a dir")
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_file)
-        assert completion.complete_dep_target("") == []
-
-    def test_skips_dep_when_repo_dir_none(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        deps_dir = tmp_path / "deps"
-        (deps_dir / "mylib").mkdir(parents=True)
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_dir)
-        monkeypatch.setattr(completion, "_resolve_dep_repo", lambda name: None)
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        result = completion.complete_dep_target("")
-        # dep itself is still a candidate
-        assert "mylib" in result
-        # but mylib/repo should NOT be there since repo is None
-        assert "mylib/repo" not in result
-
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_exception(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            completion,
-            "_resolve_project_deps_dir",
-            lambda: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        assert completion.complete_dep_target("") == []
-
-
-class TestBranchCandidatesDetachedHead:
-    def test_worktree_with_none_branch_is_skipped(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """WorktreeInfo with branch=None (detached HEAD) is not added to candidates."""
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(
-            git_helpers,
-            "worktree_list",
-            lambda p, env=None: [
-                git_helpers.WorktreeInfo(path=tmp_path / "worktrees" / "detached", branch=None),
-            ],
-        )
-        monkeypatch.setattr(
-            git_helpers, "fetch_output", lambda args, cwd=None, env=None: (1, "", "")
-        )
-        result = completion._branch_candidates(repo_dir)
-        # Only "main" from current_branch; the detached worktree contributes nothing
-        assert result == {"main"}
-
-
-class TestCompleteRunCommandNonExecutable:
-    def test_skips_non_executable_file_in_path(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """Files that are not executable are not suggested as run commands."""
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        # Create a non-executable file
-        non_exec = bin_dir / "notool"
-        non_exec.write_text("#!/bin/sh\n")
-        non_exec.chmod(0o644)  # readable but not executable
-        # Create an executable file as a control
-        exec_file = bin_dir / "mytool"
-        exec_file.write_text("#!/bin/sh\n")
-        exec_file.chmod(0o755)
-        monkeypatch.setenv("PATH", str(bin_dir))
-        monkeypatch.chdir(tmp_path)
-
-        result = completion.complete_run_command(_make_ctx(), "")
-
-        assert "mytool" in result
-        assert "notool" not in result
-
-
-class TestCompleteRunCommand:
-    def test_handles_system_exit_in_proj_dir(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """complete_run_command handles project discovery errors."""
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setenv("PATH", "")
-        monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setattr(
-            completion,
-            "discover_current_project_dir",
-            lambda cwd=None, env=None: (_ for _ in ()).throw(SystemExit(1)),
-        )
-        # Should still return [] without crashing
-        result = completion.complete_run_command(_make_ctx(), "")
-        assert result == []
-
-    def test_handles_oserror_in_load_run_config(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """complete_run_command handles OSError from load_run_config."""
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setenv("PATH", "")
-        monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setattr(
-            "agnette.config.context.discover_current_project_dir",
-            lambda cwd=None, env=None: tmp_path,
-        )
-        monkeypatch.setattr(
-            completion,
-            "load_run_config",
-            lambda **kwargs: (_ for _ in ()).throw(OSError("io")),
-        )
-        result = completion.complete_run_command(_make_ctx(), "")
-        assert result == []
-
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_path_iteration_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("PATH", "/broken")
-        monkeypatch.setattr(
-            completion,
-            "Path",
-            lambda _path: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-
-        assert completion.complete_run_command(_make_ctx(), "") == []
-
-    def test_skips_non_directory_path_entries(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setenv("PATH", str(tmp_path / "missing-bin"))
-        monkeypatch.setenv("HOME", str(tmp_path))
-
-        result = completion.complete_run_command(_make_ctx(), "")
-
-        assert result == []
-
-
-class TestCompleteTmuxSession:
-    def test_returns_empty_when_returncode_nonzero(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        def fake_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-            return subprocess.CompletedProcess(
-                args=["tmux"], returncode=1, stdout="", stderr="error"
-            )
-
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        assert completion.complete_tmux_session("") == []
-
-
-class TestCompleteTmuxWindow:
-    def test_returns_empty_when_returncode_nonzero(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        def fake_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-            return subprocess.CompletedProcess(
-                args=["tmux"], returncode=1, stdout="", stderr="error"
-            )
-
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        assert completion.complete_tmux_window("") == []
-
-
-class TestCompletePathArgument:
-    def test_calls_path_candidates(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        work = tmp_path / "work"
-        work.mkdir()
-        (work / "mydir").mkdir()
-        monkeypatch.chdir(work)
-        ctx = click.Context(click.Command("test"))
-        result = completion.complete_path_argument(ctx, [], "my")
-        assert "mydir/" in result
-
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_exception(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(
-            completion,
-            "_path_candidates",
-            lambda incomplete: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        ctx = click.Context(click.Command("test"))
-        result = completion.complete_path_argument(ctx, [], "x")
-        assert result == []
-
-
-class TestBranchCandidatesExceptionHandling:
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_skips_current_branch_on_runtime_error(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(
-            git_helpers,
-            "current_branch",
-            lambda p, env=None: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        monkeypatch.setattr(
-            completion,
-            "_resolve_project_repo_dir",
-            lambda: repo_dir,
-        )
-        result = completion.complete_open_target("")
-        # RuntimeError caught by complete_open_target's (Exception, SystemExit)
-        assert result == []
-
-
-class TestWorktreeBranchCandidatesCoverage:
-    def test_worktree_with_null_branch_and_relative_path(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """worktree with branch=None resolves branch from relative path."""
-        project = tmp_path / "proj"
-        repo_dir = project / "repo"
-        worktrees_dir = project / "worktrees"
-        feat_dir = worktrees_dir / "feat"
-        repo_dir.mkdir(parents=True)
-        worktrees_dir.mkdir()
-        feat_dir.mkdir()
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(
-            git_helpers,
-            "worktree_list",
-            lambda p, env=None: [
-                git_helpers.WorktreeInfo(path=feat_dir, branch=None),
-            ],
-        )
-        result = completion._worktree_branch_candidates(repo_dir)
-        assert "feat" in result
-
-
-class TestCompleteDepTargetExceptionHandling:
-    def test_returns_dep_name_and_branch_when_repo_found(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        deps_dir = tmp_path / "deps"
-        (deps_dir / "mylib").mkdir(parents=True)
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_dir)
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(
-            completion,
-            "_resolve_dep_repo",
-            lambda name: repo_dir,
-        )
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-        monkeypatch.setattr(
-            git_helpers, "fetch_output", lambda args, cwd=None, env=None: (0, "main\n", "")
-        )
-        result = completion.complete_dep_target("")
-        assert "mylib" in result
-        assert "mylib/repo" in result
-
-
-class TestCompletePaneCountExceptionHandling:
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_exception(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            completion,
-            "_match",
-            lambda candidates, incomplete: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        assert completion.complete_pane_count("") == []
-
-
-class TestCompleteDepTargetRepoSuffix:
-    def test_includes_repo_suffix_when_dep_repo_resolved(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When _resolve_dep_repo returns a path, dep_name/repo is added."""
-        deps_dir = tmp_path / "deps"
-        dep_dir = deps_dir / "mylib"
-        dep_dir.mkdir(parents=True)
-        repo_dir = dep_dir / "repo"
-        repo_dir.mkdir()
-
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_dir)
-        monkeypatch.setattr(
-            completion,
-            "_resolve_dep_repo",
-            lambda dep_name: repo_dir if dep_name == "mylib" else None,
-        )
-        monkeypatch.setattr(git_helpers, "current_branch", lambda p, env=None: "main")
-        monkeypatch.setattr(git_helpers, "worktree_list", lambda p, env=None: [])
-
-        result = completion.complete_dep_target("mylib/repo")
-        assert "mylib/repo" in result
-
-
-class TestCompletePaneCountException:
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_exception(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """complete_pane_count returns [] when _match raises."""
-
-        def bad_match(candidates: set[str] | list[str], incomplete: str) -> list[str]:
-            raise RuntimeError("boom")
-
-        monkeypatch.setattr(completion, "_match", bad_match)
-        assert completion.complete_pane_count("1") == []
-
-
-class TestPathCandidatesWithParentComponent:
-    def test_incomplete_path_with_parent_sets_base_dir_and_prefix(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When incomplete has a parent component (e.g. 'sub/prefix'),
-        base_dir is set to the parent and prefix to the filename."""
-        work = tmp_path / "work"
-        work.mkdir()
-        sub = work / "sub"
-        sub.mkdir()
-        (sub / "alpha.txt").write_text("x")
-        (sub / "beta.txt").write_text("x")
-        monkeypatch.chdir(work)
-
-        # Pass incomplete="sub/a" which has parent="sub" != "."
-        result = completion._path_candidates("sub/a")
-        assert any("alpha.txt" in r for r in result)
-        assert not any("beta.txt" in r for r in result)
-
-    def test_nonexistent_base_dir_returns_empty(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When the resolved base_dir doesn't exist as a dir, return []."""
-        work = tmp_path / "work"
-        work.mkdir()
-        monkeypatch.chdir(work)
-
-        # "nonexistent_dir/prefix" => base_dir = work / "nonexistent_dir" which doesn't exist
-        result = completion._path_candidates("nonexistent_dir/prefix")
-        assert result == []
-
-    def test_symlink_outside_cwd_triggers_value_error_display(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """When iterdir finds a path whose resolve is outside cwd,
-        ValueError in relative_to causes absolute path display."""
-        work = tmp_path / "work"
-        work.mkdir()
-        # Create a symlink inside work that points outside work
-        target_dir = tmp_path / "outside"
-        target_dir.mkdir()
-        (target_dir / "linked_item").write_text("x")
-
-        link = work / "mylink"
-        link.symlink_to(target_dir)
-        monkeypatch.chdir(work)
-
-        result = completion._path_candidates("")
-        # The symlink should appear as "mylink/"
-        assert "mylink/" in result
-
-
-class TestCompleteHelpPathExceptionHandler:
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_runtime_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """complete_help_path returns [] when _match raises RuntimeError."""
-        monkeypatch.setattr(
-            completion,
-            "_match",
-            lambda candidates, incomplete: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        assert completion.complete_help_path(_make_ctx(help_command=["wt"]), "n") == []
-
-
-class TestCompleteHelpPathCtx:
-    def test_suggests_top_level_when_no_command(self) -> None:
-        assert completion.complete_help_path(_make_ctx(), "o") == ["open"]
-        assert completion.complete_help_path(_make_ctx(help_command=[]), "o") == ["open"]
-
-    def test_suggests_subcommands_after_first_command(self) -> None:
-        result = completion.complete_help_path(_make_ctx(help_command=["dep"]), "")
-        assert result == ["list", "new", "remove", "rm", "switch"]
-
-    def test_no_suggestions_for_leaf_command(self) -> None:
-        result = completion.complete_help_path(_make_ctx(help_command=["sync", "pull"]), "")
-        assert result == []
-
-
-class TestCompleteRunCommandCtx:
-    def test_shows_executables_when_no_command_args(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        tool = bin_dir / "mytool"
-        tool.write_text("#!/bin/sh\n")
-        tool.chmod(0o755)
-        monkeypatch.setenv("PATH", str(bin_dir))
-        monkeypatch.chdir(tmp_path)
-
-        assert completion.complete_run_command(_make_ctx(), "my") == ["mytool"]
-
-    def test_shows_path_completions_when_command_args_given(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        work = tmp_path / "work"
-        work.mkdir()
-        (work / "file.txt").write_text("x")
-        monkeypatch.chdir(work)
-
-        result = completion.complete_run_command(_make_ctx(run_command_args=["python"]), "f")
-        assert result == ["file.txt"]
-
-
-class TestCompleteDepTargetExceptionHandler:
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_runtime_error_in_branch_candidates(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """complete_dep_target returns [] when internal call raises."""
-        deps_dir = tmp_path / "deps"
-        (deps_dir / "alpha").mkdir(parents=True)
-        (deps_dir / "alpha" / "repo").mkdir(parents=True)
-
-        monkeypatch.setattr(completion, "_resolve_project_deps_dir", lambda: deps_dir)
-        monkeypatch.setattr(
-            completion,
-            "_resolve_dep_repo",
-            lambda dep_name: deps_dir / dep_name / "repo",
-        )
-        # Make _worktree_branch_candidates raise RuntimeError
-        monkeypatch.setattr(
-            completion,
-            "_worktree_branch_candidates",
-            lambda repo_dir: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        result = completion.complete_dep_target("")
-        assert result == []
-
-
-class TestCompleteWorktreeBranchExceptionHandler:
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_when_branch_candidates_raises(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """complete_worktree_branch returns [] when _branch_candidates raises."""
-        repo_dir = tmp_path / "repo"
-        repo_dir.mkdir()
-        monkeypatch.setattr(completion, "_resolve_project_repo_dir", lambda: repo_dir)
-        # Make _branch_candidates raise
-        monkeypatch.setattr(
-            completion,
-            "_branch_candidates",
-            lambda repo_dir: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        assert completion.complete_worktree_branch("m") == []
-
-
-class TestPathCandidatesValueError:
-    def test_symlinked_directory_prefix_is_kept_as_typed(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        work = tmp_path / "work"
-        work.mkdir()
+        (work / "flow.agl").write_text("")
+        (work / "bundle.agmpkg").write_text("")
         outside = tmp_path / "outside"
         outside.mkdir()
         (outside / "target.txt").write_text("x")
         (work / "ext").symlink_to(outside)
         monkeypatch.chdir(work)
+        return work
 
-        assert completion._path_candidates("ext/t") == ["ext/target.txt"]
+    @pytest.mark.parametrize(
+        ("incomplete", "expected"),
+        [
+            ("my", ["mydir/", "myfile.txt"]),
+            ("sub/", ["sub/alpha.txt", "sub/beta.txt"]),
+            ("sub/a", ["sub/alpha.txt"]),
+            ("ext/t", ["ext/target.txt"]),
+            ("../o", ["../outside/"]),
+            ("missing/", []),
+            ("missing/prefix", []),
+        ],
+    )
+    def test_path_argument_completes_entries_as_typed(
+        self, work: Path, incomplete: str, expected: list[str]
+    ) -> None:
+        assert completion.complete_path_argument(_make_ctx(), [], incomplete) == expected
 
+    def test_dir_argument_completes_only_directories(self, work: Path) -> None:
+        assert completion.complete_dir_argument(_make_ctx(), [], "") == ["ext/", "mydir/", "sub/"]
 
-class TestCompleteAglFile:
-    def test_returns_agl_files(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        work = tmp_path / "work"
-        work.mkdir()
-        (work / "flow.agl").write_text("")
-        (work / "other.py").write_text("")
-        (work / "subdir").mkdir()
-        monkeypatch.chdir(work)
-        ctx = click.Context(click.Command("test"))
-        result = completion.complete_agl_file(ctx, [], "")
-        assert "flow.agl" in result
-        assert "other.py" not in result
-        assert "subdir/" in result
+    def test_agl_file_completes_sources_and_directories(self, work: Path) -> None:
+        assert completion.complete_agl_file(_make_ctx(), [], "") == [
+            "ext/",
+            "flow.agl",
+            "mydir/",
+            "sub/",
+        ]
 
     @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_exception(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    def test_path_completion_offers_nothing_from_a_deleted_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(
-            completion,
-            "_path_candidates",
-            lambda incomplete: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        ctx = click.Context(click.Command("test"))
-        result = completion.complete_agl_file(ctx, [], "")
-        assert result == []
+        gone = tmp_path / "gone"
+        gone.mkdir()
+        monkeypatch.chdir(gone)
+        gone.rmdir()
+
+        assert completion.complete_path_argument(_make_ctx(), [], "") == []
 
 
 class TestExecCommandShellComplete:
@@ -2049,20 +1125,28 @@ class TestExecCommandShellComplete:
 
 
 class TestProgramArgumentCompletionItems:
-    """Unit tests for ``_program_argument_completion_items``."""
+    """The program-argument flags ``agm exec FILE`` completes."""
+
+    @pytest.fixture(autouse=True)
+    def _in_tmp(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
 
     def _values(self, source: str, requested: str | None, incomplete: str) -> list[str]:
-        """Return the flags completion offers for *source*'s selected program."""
-        from agnette.agm.cli_support.program_discovery import select_entry_program
-        from tests._agl_helpers import discover_program_declarations_from_source
+        """Return the completions offered after ``agm exec [-p REQUESTED] prog.agl``."""
+        from agnette.agm.cli import app
 
-        programs = discover_program_declarations_from_source(source)
-        selected = select_entry_program(programs, requested=requested).selected
-        if selected is None:
-            return []
+        Path("prog.agl").write_text(source, encoding="utf-8")
+        selection = [] if requested is None else ["-p", requested]
+        shell_complete = ZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
+        base = {
+            item.value
+            for args in (["exec"], ["exec", "-c", "()"])
+            for item in shell_complete.get_completions(args, incomplete)
+        }
         return [
             item.value
-            for item in completion._program_argument_completion_items(selected, incomplete)
+            for item in shell_complete.get_completions(["exec", *selection, "prog.agl"], incomplete)
+            if item.value not in base
         ]
 
     def test_text_and_bool_value_parameters_offer_their_flags(self) -> None:
@@ -2072,9 +1156,7 @@ class TestProgramArgumentCompletionItems:
             "--",
         )
 
-        assert "--name" in values
-        assert "--verbose" in values
-        assert "--no-verbose" in values
+        assert sorted(values) == ["--name", "--no-verbose", "--verbose"]
 
     def test_incomplete_prefix_filters_results(self) -> None:
         values = self._values(
@@ -2101,8 +1183,7 @@ class TestProgramArgumentCompletionItems:
             "--",
         )
 
-        assert "--beta" in values
-        assert "--alpha" not in values
+        assert values == ["--beta"]
 
     def test_short_spellings_are_offered(self) -> None:
         values = self._values(
@@ -2111,8 +1192,7 @@ class TestProgramArgumentCompletionItems:
             "-",
         )
 
-        assert "-t" in values
-        assert "--tag" in values
+        assert sorted(values) == ["--tag", "-t"]
 
     def test_a_hidden_parameter_is_never_offered(self) -> None:
         values = self._values(
@@ -2124,9 +1204,7 @@ class TestProgramArgumentCompletionItems:
             "-",
         )
 
-        assert "--tag" in values
-        assert "--secret" not in values
-        assert "-s" not in values
+        assert values == ["--tag"]
 
     def test_reservation_collision_degrades_to_empty(self) -> None:
         assert (
@@ -2207,48 +1285,6 @@ class TestExecCommandShellCompleteEdgeCases:
         assert "--msg" not in result
 
 
-class TestCompleteDirArgument:
-    """Tests for ``complete_dir_argument`` (used by ``-I/--module-path``)."""
-
-    def test_returns_only_directories(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        work = tmp_path / "work"
-        work.mkdir()
-        (work / "mydir").mkdir()
-        (work / "myfile.txt").write_text("hello")
-        monkeypatch.chdir(work)
-        ctx = click.Context(click.Command("test"))
-        result = completion.complete_dir_argument(ctx, [], "my")
-        assert "mydir/" in result
-        assert all(c.endswith("/") for c in result)
-
-    def test_excludes_files(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        work = tmp_path / "work"
-        work.mkdir()
-        (work / "somefile.agl").write_text("")
-        (work / "somedir").mkdir()
-        monkeypatch.chdir(work)
-        ctx = click.Context(click.Command("test"))
-        result = completion.complete_dir_argument(ctx, [], "some")
-        assert "somedir/" in result
-        assert "somefile.agl" not in result
-
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_returns_empty_on_exception(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(
-            completion,
-            "_path_candidates",
-            lambda incomplete: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        ctx = click.Context(click.Command("test"))
-        result = completion.complete_dir_argument(ctx, [], "x")
-        assert result == []
-
-
 def test_pkg_install_completion_includes_directories_and_archives(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -2267,16 +1303,4 @@ def test_pkg_install_completion_includes_directories_and_archives(
         item.value for item in shell_complete.get_completions(["pkg", "install"], "package")
     ]
 
-    assert "package/" in candidates
-    assert "package.agmpkg" in candidates
-
-
-@pytest.mark.usefixtures("self_validation_disabled")
-def test_complete_package_source_degrades_on_path_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        completion,
-        "_path_candidates",
-        lambda incomplete: (_ for _ in ()).throw(RuntimeError("boom")),
-    )
-
-    assert completion.complete_package_source(_make_ctx(), [], "package") == []
+    assert candidates == ["package.agmpkg", "package/"]

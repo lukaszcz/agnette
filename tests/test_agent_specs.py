@@ -224,6 +224,8 @@ def test_stdin_delivered_run_sends_prompt_as_stdin_and_appends_no_target(
             env={},
             delivery=PromptDelivery.STDIN,
         )
+        # The prompt goes from memory to stdin: no temp file holds it.
+        assert temp_files == []
         run_prepared_prompt_result(prepared, idle_timeout=None)
     finally:
         cleanup_temp_files(temp_files)
@@ -232,64 +234,6 @@ def test_stdin_delivered_run_sends_prompt_as_stdin_and_appends_no_target(
     assert isinstance(cmd, list)
     assert not any(str(element).startswith("@") for element in cmd)
     assert cmd[-1] == "-"
-    assert captured["stdin_text"] == "rendered prompt text"
-
-
-def test_stdin_delivered_prompt_does_not_read_the_prompt_back_off_disk(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Regression test: the stdin-delivered prompt reaches the child process from
-    the already-rendered text handed to ``prepare_rendered_prompt_run``, not by
-    writing it to a temp file and reading it back. The old implementation
-    silently depended on that temp file surviving between
-    ``prepare_rendered_prompt_run`` and ``run_prepared_prompt_result``; no temp
-    file is created for this delivery mode at all, and nothing may read one
-    back off disk.
-    """
-    from agnette.agent.runner import (
-        cleanup_temp_files,
-        prepare_rendered_prompt_run,
-        run_prepared_prompt_result,
-    )
-    from agnette.core.process import CapturedOutput, ProcessCaptureResult
-
-    captured: dict[str, object] = {}
-
-    def fake_run_capture_result(cmd: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured["stdin_text"] = kwargs.get("stdin_text")
-        return ProcessCaptureResult(
-            returncode=0,
-            stdout=CapturedOutput(data=b"ok", truncated=False),
-            stderr=CapturedOutput(data=b"", truncated=False),
-            elapsed=0.1,
-            timed_out=False,
-            spawn_error=None,
-        )
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
-
-    def _forbidden_read_text(self: Path, *args: object, **kwargs: object) -> str:
-        raise AssertionError("stdin-delivered prompt must not be read back off disk")
-
-    monkeypatch.setattr(Path, "read_text", _forbidden_read_text)
-
-    temp_files: list[Path] = []
-    try:
-        prepared = prepare_rendered_prompt_run(
-            "rendered prompt text",
-            runner=AgentCodex("o3", "high").argv(),
-            temp_files=temp_files,
-            env={},
-            delivery=PromptDelivery.STDIN,
-        )
-        # Nothing needs to read this delivery mode's prompt back off disk, so
-        # no temp file should be created for it in the first place.
-        assert temp_files == []
-
-        run_prepared_prompt_result(prepared, idle_timeout=None)
-    finally:
-        cleanup_temp_files(temp_files)
-
     assert captured["stdin_text"] == "rendered prompt text"
 
 
@@ -616,8 +560,7 @@ def test_agent_command_is_verbatim_in_every_permission_mode(mode: PermissionMode
     assert AgentCommand("runner --flag").argv(permission_mode=mode) == ["runner", "--flag"]
 
 
-def test_permission_mode_defaults_to_none_for_unmigrated_callers() -> None:
-    """Calling ``argv()`` with no argument keeps today's behavior unchanged."""
+def test_permission_mode_defaults_to_none() -> None:
     assert AgentClaude("sonnet", "high").argv() == AgentClaude("sonnet", "high").argv(
         permission_mode=PermissionMode.NONE
     )
@@ -732,15 +675,10 @@ def test_sandbox_is_closed_on_success_failure_and_interrupt(
     from agnette.core.process import CapturedOutput, ProcessCaptureResult
 
     monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-
-    close_calls: list[int] = []
-    original_close = PreparedSandboxCommand.close
-
-    def tracking_close(self: PreparedSandboxCommand) -> None:
-        close_calls.append(1)
-        original_close(self)
-
-    monkeypatch.setattr(PreparedSandboxCommand, "close", tracking_close)
+    sandbox = _sandbox_run(tmp_path, profile_name="claude")
+    # A second settings candidate makes preparation write a merged temporary settings file.
+    (tmp_path / "work" / ".sandbox").mkdir()
+    (tmp_path / "work" / ".sandbox" / "default.json").write_text("{}", encoding="utf-8")
 
     def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
         del argv
@@ -765,8 +703,11 @@ def test_sandbox_is_closed_on_success_failure_and_interrupt(
             runner=AgentClaude("sonnet", "high").argv(),
             temp_files=temp_files,
             env={"PATH": "/bin"},
-            sandbox=_sandbox_run(tmp_path, profile_name="claude"),
+            sandbox=sandbox,
         )
+        assert isinstance(prepared.sandbox, PreparedSandboxCommand)
+        settings = settings_path_of(prepared.sandbox)
+        assert settings.exists()
         if scenario == "keyboard_interrupt":
             with pytest.raises(KeyboardInterrupt):
                 run_prepared_prompt_result(prepared, idle_timeout=None)
@@ -775,7 +716,7 @@ def test_sandbox_is_closed_on_success_failure_and_interrupt(
     finally:
         cleanup_temp_files(temp_files)
 
-    assert close_calls == [1]
+    assert not settings.exists()
 
 
 def test_sandboxed_run_reaches_the_process_primitive_with_the_prepared_wrap(

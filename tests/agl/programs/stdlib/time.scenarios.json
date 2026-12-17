@@ -26,9 +26,24 @@
       "expect": {"stdout": "1969-12-31T23:59:59.500000+00:00\ntrue\ntrue\ntrue\ntrue\n", "calls": {}}
     },
     {
-      "name": "out_of_range_pauses_and_times_raise_range_error",
+      "name": "parsed_times_beyond_the_representable_range_raise_time_parse_error",
       "params": {"mode": 7},
-      "expect": {"stdout": "sleep: RangeError\nsleep: RangeError\nformat-iso: RangeError\nformat: RangeError\nformat-iso: RangeError\nformat: RangeError\n", "calls": {}}
+      "expect": {"stdout": "9999-12-31T23:59:59-23:59\n9999-12-31 23:59 -2359\n", "calls": {}}
+    },
+    {
+      "name": "formatting_an_epoch_beyond_the_representable_range_raises_range_error",
+      "params": {"mode": 8},
+      "expect": {"stdout": "format-iso\nformat\n", "calls": {}}
+    },
+    {
+      "name": "parsing_honors_utc_designators_offsets_and_offset_free_input_as_utc",
+      "params": {"mode": 9},
+      "expect": {"stdout": "true\ntrue\ntrue\ntrue\ntrue\n", "calls": {}}
+    },
+    {
+      "name": "a_negative_or_unrepresentable_pause_raises_range_error",
+      "params": {"mode": 10},
+      "expect": {"stdout": "sleep\nsleep\n", "calls": {}}
     },
     {
       "name": "clock_operations_have_stable_shape_and_a_monotonic_elapsed_clock",

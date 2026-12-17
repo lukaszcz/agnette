@@ -10,6 +10,7 @@ from agnette.agl.warnings import (
     SHELL_QUOTED_HOLE,
     TAB_INDENTATION,
     UNQUOTED_EXEC_HOLE,
+    UNUSED_MODULE_DOC,
     WARNING_CATALOG,
     StaticWarning,
 )
@@ -22,6 +23,7 @@ from agnette.agl.warnings import (
         (NOOP_PARSE_RETRIES, "noop-parse-retries", False),
         (UNQUOTED_EXEC_HOLE, "unquoted-exec-hole", True),
         (SHELL_QUOTED_HOLE, "shell-quoted-hole", False),
+        (UNUSED_MODULE_DOC, "unused-module-doc", False),
     ],
 )
 def test_catalog_entries_carry_name_default_level_and_exemptability(
@@ -31,21 +33,7 @@ def test_catalog_entries_carry_name_default_level_and_exemptability(
     assert (entry.name, entry.default_level, entry.exemptable) == (name, "warn", exemptable)
 
 
-def test_catalog_lists_exactly_the_five_warnings() -> None:
-    assert set(WARNING_CATALOG) == {
-        "tab-indentation",
-        "noop-parse-retries",
-        "unquoted-exec-hole",
-        "shell-quoted-hole",
-        "unused-module-doc",
-    }
-    assert all(name == entry.name for name, entry in WARNING_CATALOG.items())
-
-
 def test_derived_views_follow_the_entries() -> None:
+    assert all(name == entry.name for name, entry in WARNING_CATALOG.items())
     assert {entry.default_level for entry in WARNING_CATALOG.values()} == {"warn"}
     assert EXEMPTABLE_WARNINGS == {"unquoted-exec-hole"}
-
-
-def test_an_unknown_name_is_not_in_the_catalog() -> None:
-    assert "no-such-warning" not in WARNING_CATALOG

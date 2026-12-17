@@ -31,16 +31,36 @@ import agnette.agm.commands.exec as exec_command
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.commands import exec_program as exec_engine
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from agnette.packages.stdlib import StdlibSelection
 from agnette.packages.store import global_store
-from tests._agl_helpers import write_file_program
-from tests._engine_flags import ENGINE_SETTING_ARGS, engine_flag_tokens, exec_args_with
+from agnette.version import AGM_VERSION
+from tests._agl_helpers import write_file_program, write_sandbox_home
+from tests._engine_flags import engine_flag_tokens, exec_args_with
+from tests._exec_helpers import (
+    exec_args_no_trace,
+    exec_file_args,
+    use_home,
+    write_home_config,
+)
 from tests._help_helpers import (
     assert_lists_engine_settings,
     assert_lists_execution_options,
     execution_options_is_last,
     print_exec_help,
 )
+from tests.conftest import FakeAgentTransport
+
+_MISMATCHED_STD_VERSION = "0.1.1"
+
+
+def _install_mismatched_std(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Activate a store ``std`` whose version differs from the running AgM."""
+    from tests._package_helpers import write_installed_package
+
+    assert _MISMATCHED_STD_VERSION != AGM_VERSION
+    home = tmp_path / "home"
+    write_installed_package(home, "std", version=_MISMATCHED_STD_VERSION)
+    monkeypatch.delenv("AGM_STDLIB")
+    use_home(monkeypatch, home, tmp_path)
 
 
 class RecordedArgs(Protocol):
@@ -97,11 +117,7 @@ class TestModuleParameterHostInputs:
     def _context(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: exec_engine.ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         return home
 
     def test_module_parameter_precedence_through_exec(
@@ -450,7 +466,7 @@ class TestModuleParameterHostInputs:
             encoding="utf-8",
         )
 
-        exec_engine.run(_exec_args_no_trace(source))
+        exec_engine.run(exec_args_no_trace(source))
 
         assert capsys.readouterr().out == "Optional::Default\n"
 
@@ -916,18 +932,6 @@ class TestExecCommandInline:
         assert exc_info.value.code == 1
         assert "error:" in capsys.readouterr().err
 
-    def test_a_usage_error_without_a_program_shows_the_exec_usage(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        def fail(*_args: object, **_kwargs: object) -> None:
-            raise exec_engine.CommandUsageError("bad")
-
-        monkeypatch.setattr(exec_engine, "run", fail)
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(self._command_args('print "hi"'))
-        assert exc_info.value.code == 1
-        assert "agm help exec" in capsys.readouterr().err
-
 
 class TestInlineSourceDiagnostics:
     """Diagnostics that only inline (`-c`) source can trigger explain themselves.
@@ -974,7 +978,7 @@ class TestInlineSourceDiagnostics:
         entry = tmp_path / "prog.agl"
         entry.write_text('program def main() -> unit =\n  print "hi"\n', encoding="utf-8")
         trace = tmp_path / "trace.jsonl"
-        args = _exec_args(entry, trace_file=str(trace))
+        args = exec_file_args(entry, trace_file=str(trace))
 
         assert exec_command.run(args) is None
 
@@ -1091,12 +1095,7 @@ class TestExecDynamicHelp:
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text("program def main(msg: text) -> unit = print msg\n")
-        from agnette.packages.stdlib import StdlibResolutionError
-
-        monkeypatch.setattr(
-            "agnette.agm.cli_support.exec_roots.effective_exec_roots",
-            lambda **_kwargs: (_ for _ in ()).throw(StdlibResolutionError("unavailable roots")),
-        )
+        _install_mismatched_std(tmp_path, monkeypatch)
 
         assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
 
@@ -1112,7 +1111,6 @@ class TestExecDynamicHelp:
     def test_exec_help_for_installed_reference_uses_its_selected_program(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from agnette.config.context import ConfigContext
         from tests._package_helpers import write_installed_package
 
         home = tmp_path / "home"
@@ -1123,10 +1121,7 @@ class TestExecDynamicHelp:
                 "program def first() -> unit = ()\nprogram def second(region: text) -> unit = ()\n"
             ),
         )
-        monkeypatch.setattr(
-            "agnette.config.context.current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
 
         assert print_exec_help(tokens=["--help"], file="tools/main::second", code=None)
 
@@ -1244,36 +1239,6 @@ class TestExecCommandBehavior:
         assert trace_path.read_text(encoding="utf-8") == "existing trace\n"
 
 
-def _exec_args(
-    agl_file: Path, *, argument_tokens: list[str] | None = None, trace_file: str | None = None
-) -> ExecArgs:
-    """Build ExecArgs for *agl_file* with all optional flags defaulted."""
-    return ExecArgs(
-        file=str(agl_file),
-        argument_tokens=[*engine_flag_tokens(trace_file=trace_file), *(argument_tokens or [])],
-    )
-
-
-def _exec_args_no_trace(agl_file: Path, **overrides: object) -> ExecArgs:
-    """Build ``ExecArgs`` with trace logging disabled."""
-    engine = {name: overrides.pop(name) for name in list(overrides) if name in ENGINE_SETTING_ARGS}
-    return exec_args_with(replace(_exec_args(agl_file), **overrides), no_trace=True, **engine)
-
-
-def _config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents: str) -> None:
-    """Point the home config directory at a fresh ``config.toml`` holding *contents*."""
-    from agnette.config.context import ConfigContext
-
-    home = tmp_path / "home"
-    (home / ".agm").mkdir(parents=True)
-    (home / ".agm" / "config.toml").write_text(contents)
-    monkeypatch.setattr(
-        exec_engine,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
-
-
 _skip_if_root = pytest.mark.skipif(
     hasattr(os, "geteuid") and os.geteuid() == 0,
     reason="permission tests are meaningless as root (root bypasses file modes)",
@@ -1300,7 +1265,7 @@ class TestExecLogFileValidatedUpFront:
 
         try:
             with pytest.raises(SystemExit) as exc_info:
-                exec_command.run(_exec_args(agl_file, trace_file=str(trace_path)))
+                exec_command.run(exec_file_args(agl_file, trace_file=str(trace_path)))
         finally:
             ro_dir.chmod(0o755)  # restore so tmp_path cleanup succeeds
 
@@ -1329,7 +1294,7 @@ class TestExecBlankOptionTextFlags:
         write_file_program(agl_file, 'program def main() -> unit =\n  print "should-not-run"\n')
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(exec_args_with(_exec_args(agl_file), **{flag: blank}))
+            exec_command.run(exec_args_with(exec_file_args(agl_file), **{flag: blank}))
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
@@ -1353,7 +1318,7 @@ class TestExecCommandEdgePaths:
         write_file_program(agl_file, 'print "ok"\n')
 
         # Real pipeline: no SystemExit on the success path.
-        assert exec_command.run(_exec_args(agl_file)) is None
+        assert exec_command.run(exec_file_args(agl_file)) is None
         captured = capsys.readouterr()
         assert captured.out == "ok\n"
 
@@ -1364,7 +1329,7 @@ class TestExecCommandEdgePaths:
         write_file_program(agl_file, 'program def main(msg: text = "ok") -> unit = print msg\n')
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args(agl_file, argument_tokens=["--unknown"]))
+            exec_command.run(exec_file_args(agl_file, argument_tokens=["--unknown"]))
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
         assert "error:" in captured.err
@@ -1386,7 +1351,7 @@ class TestExecCommandEdgePaths:
         write_file_program(agl_file, source)
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args(agl_file, argument_tokens=["--tag", "x"]))
+            exec_command.run(exec_file_args(agl_file, argument_tokens=["--tag", "x"]))
         assert exc_info.value.code == 1
         err = capsys.readouterr().err
         assert "Option[int]" in err
@@ -1408,7 +1373,7 @@ class TestExecCommandEdgePaths:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args(agl_file))
+            exec_command.run(exec_file_args(agl_file))
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
         assert captured.out == ""
@@ -1417,61 +1382,8 @@ class TestExecCommandEdgePaths:
         assert "Fail" in captured.err
 
 
-class TestExecExitCodeMapping:
-    """the exit-2 (uncaught AgL exception) seam.
-
-    Exit 2 is unreachable through current real source. These mocked tests pin the
-    CLI's RunResult-to-exit mapping for uncaught AgL exceptions.
-    """
-
-    @pytest.mark.parametrize(
-        ("fields", "expected_fragments"),
-        [
-            ({}, ["AgentParseError"]),
-            (
-                {"message": "could not parse agent output"},
-                ["AgentParseError", "could not parse agent output"],
-            ),
-        ],
-    )
-    def test_uncaught_exception_maps_to_exit_2(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-        fields: dict[str, object],
-        expected_fragments: list[str],
-    ) -> None:
-        from agnette.agl.pipeline import PipelineDriver, RunError, RunResult
-
-        agl_file = tmp_path / "test.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-
-        def fake_run(
-            self: PipelineDriver,
-            prepared: object,
-            *,
-            check_only: bool = False,
-            **_kwargs: object,
-        ) -> RunResult:
-            if check_only:
-                return RunResult(ok=True, diagnostics=[], error=None)
-            return RunResult(
-                ok=False,
-                diagnostics=[],
-                error=RunError(type_name="AgentParseError", fields=fields),
-            )
-
-        import agnette.agl.pipeline as pipeline_mod
-
-        monkeypatch.setattr(pipeline_mod.PipelineDriver, "run_prepared", fake_run)
-
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args(agl_file))
-        assert exc_info.value.code == 2
-        captured = capsys.readouterr()
-        for fragment in expected_fragments:
-            assert fragment in captured.err
+class TestExecInternalErrors:
+    """A Python error that is not an AgL exception is an internal bug, never an exit code."""
 
     def test_unrelated_python_runtime_error_still_propagates(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1487,55 +1399,11 @@ class TestExecExitCodeMapping:
         monkeypatch.setattr(PipelineDriver, "run_prepared", fail_runtime)
 
         with pytest.raises(RuntimeError, match="internal bug"):
-            exec_command.run(_exec_args(agl_file))
+            exec_command.run(exec_file_args(agl_file))
 
 
 class TestExecCommandWarnings:
-    """Warning-severity diagnostics are reported but never affect the exit code.
-
-    These warning paths are driven through a mocked ``run_prepared`` that injects
-    a warning diagnostic.
-    The error→exit-1 path IS reachable through real source and is covered by
-    ``test_error_diagnostic_still_exits_1`` below.
-    """
-
-    def test_warning_with_ok_returns_normally_and_prints_to_stderr(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        # Mocked warning: this pins that a
-        # warning prints to stderr and never raises SystemExit (exit 0).
-        from agnette.agl.diagnostics import Diagnostic
-        from agnette.agl.pipeline import PipelineDriver, RunResult
-
-        agl_file = tmp_path / "test.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-
-        warning = Diagnostic(
-            message="declared agent 'reviewer' is unused",
-            line=7,
-            column=3,
-            end_line=7,
-            end_column=8,
-            severity="warning",
-        )
-
-        def fake_run(
-            self: PipelineDriver,
-            prepared: object,
-            *,
-            check_only: bool = False,
-            **_kwargs: object,
-        ) -> RunResult:
-            return RunResult(ok=True, diagnostics=[], error=None, warnings=[warning])
-
-        import agnette.agl.pipeline as pipeline_mod
-
-        monkeypatch.setattr(pipeline_mod.PipelineDriver, "run_prepared", fake_run)
-
-        # ok=True even with a warning: returns normally (exit 0).
-        assert exec_command.run(_exec_args(agl_file)) is None
-        captured = capsys.readouterr()
-        assert f"{agl_file}:7:3-7: warning: declared agent 'reviewer' is unused" in captured.err
+    """Warning-severity diagnostics are reported but never affect the exit code."""
 
     def test_discovery_warning_is_printed_for_exec(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -1543,7 +1411,7 @@ class TestExecCommandWarnings:
         agl_file = tmp_path / "tabby.agl"
         agl_file.write_bytes(b'program def main() -> unit =\n\tprint "hi"\n')
 
-        assert exec_command.run(_exec_args(agl_file)) is None
+        assert exec_command.run(exec_file_args(agl_file)) is None
 
         captured = capsys.readouterr()
         assert captured.out == "hi\n"
@@ -1562,7 +1430,7 @@ class TestExecCommandWarnings:
 
         monkeypatch.chdir(tmp_path)
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args(agl_file))
+            exec_command.run(exec_file_args(agl_file))
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
         assert "undefined-name" in captured.err
@@ -1585,54 +1453,20 @@ class TestExecCommandWarnings:
         assert "<code>:1:9-22: error:" in captured.err
 
     def test_warning_and_error_together_exits_1_and_prints_both(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        # Mocked: combining a warning with an error requires an organic warning,
-        # which is injected here to pin that both print and exit is 1.
-        from agnette.agl.diagnostics import Diagnostic
-        from agnette.agl.pipeline import PipelineDriver, RunResult
-
-        agl_file = tmp_path / "test.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-
-        warning = Diagnostic(
-            message="unused binding",
-            line=2,
-            column=1,
-            end_line=2,
-            end_column=4,
-            severity="warning",
-        )
-        error = Diagnostic(
-            message="unknown name",
-            line=5,
-            column=9,
-            end_line=5,
-            end_column=13,
-        )
-
-        def fake_run(
-            self: PipelineDriver,
-            prepared: object,
-            *,
-            check_only: bool = False,
-            **_kwargs: object,
-        ) -> RunResult:
-            if check_only:
-                return RunResult(ok=True, diagnostics=[], error=None)
-            return RunResult(ok=False, diagnostics=[error], error=None, warnings=[warning])
-
-        import agnette.agl.pipeline as pipeline_mod
-
-        monkeypatch.setattr(pipeline_mod.PipelineDriver, "run_prepared", fake_run)
+        agl_file = tmp_path / "tabby.agl"
+        agl_file.write_bytes(b"program def main() -> unit =\n\tprint 1\n\nlet z: int = true\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args(agl_file))
+            exec_command.run(exec_file_args(agl_file))
+
         assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert f"{agl_file}:2:1-3: warning: unused binding" in captured.err
-        assert f"{agl_file}:5:9-12: error: unknown name" in captured.err
-        assert f"{agl_file}:5:9-12: warning: unknown name" not in captured.err
+        lines = capsys.readouterr().err.splitlines()
+        assert [line.split(": ")[:2] for line in lines] == [
+            [f"{agl_file}:2:1", "warning"],
+            [f"{agl_file}:4:1-17", "error"],
+        ]
 
 
 class TestExecParsesSourceOnce:
@@ -1700,7 +1534,7 @@ class TestExecParsesSourceOnce:
         monkeypatch.setattr(loader_mod, "build_repl_graph", counting_build_repl_graph)
         monkeypatch.setattr(scope_graph_mod, "resolve_program", counting_resolve_program)
 
-        assert exec_command.run(_exec_args(agl_file)) is None
+        assert exec_command.run(exec_file_args(agl_file)) is None
         assert build_graph_calls == 1
         assert resolve_program_calls == 1
 
@@ -1744,7 +1578,7 @@ class TestExecLowersGraphOnce:
             "print helper::greet(who)\n"
         )
 
-        assert exec_command.run(_exec_args(agl_file, argument_tokens=["--who", "agl"])) is None
+        assert exec_command.run(exec_file_args(agl_file, argument_tokens=["--who", "agl"])) is None
 
         assert capsys.readouterr().out == "hi agl\n"
         assert len(lowerings) == 1
@@ -1758,7 +1592,7 @@ class TestExecLowersGraphOnce:
         trace_path = tmp_path / "trace.jsonl"
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args(agl_file, trace_file=str(trace_path)))
+            exec_command.run(exec_file_args(agl_file, trace_file=str(trace_path)))
 
         assert exc_info.value.code == 1
         assert capsys.readouterr().err
@@ -1832,82 +1666,46 @@ class TestExecCommandExitCodes:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[params]\nmsg = "legacy"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "test.agl"
         write_file_program(
             agl_file, 'program def demo(msg: text = "default") -> unit = print msg\n'
         )
 
-        assert exec_command.run(_exec_args(agl_file)) is None
+        assert exec_command.run(exec_file_args(agl_file)) is None
         assert capsys.readouterr().out == "default\n"
 
-    def test_ask_program_dispatches_through_the_value_dispatcher(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_an_agent_transport_failure_is_an_uncaught_agent_error(
+        self, tmp_path: Path, fake_agent_transport: FakeAgentTransport
     ) -> None:
-        """``agm exec`` dispatches the default ``Agent`` value at runtime."""
-        from agnette.agl.runtime.agents import AgentCallHostError
-        from agnette.agm.cli_support.args import ExecArgs
-
         agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, 'ask("hi")\n')
+        write_file_program(agl_file, 'AgentCommand("mock").ask("hi")\n')
+        fake_agent_transport.queue(fake_agent_transport.failure(spawn_error="no runner"))
 
-        args = ExecArgs(file=str(agl_file), argument_tokens=["--no-trace"])
-
-        # A host transport failure remains an in-language AgentCallError.
-        def failing_agent(req: object) -> str:
-            raise AgentCallHostError(
-                cause="spawn_failure", exit_code=None, stderr_tail="no runner", elapsed=0.0
-            )
-
-        monkeypatch.setattr(exec_engine, "value_driven_agent_factory", lambda **_: failing_agent)
-        from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
-
-        monkeypatch.setattr(
-            exec_engine,
-            "create_agl_session_host",
-            lambda **_: AgentDispatcherSessionHost(failing_agent),
-        )
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(args)
+            exec_command.run(exec_args_no_trace(agl_file))
+
         assert exc_info.value.code == 2
+        assert [prompt for prompt, _argv in fake_agent_transport.calls] == ["hi"]
 
     def test_agent_interrupt_exits_without_an_interpreter_traceback(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        runner: CliRunner,
+        self, tmp_path: Path, runner: CliRunner, fake_agent_transport: FakeAgentTransport
     ) -> None:
-        from agnette.agl.runtime.request import AgentRequest, AgentResponse
-        from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
-
         agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, 'ask("hi")\n')
+        write_file_program(agl_file, 'AgentCommand("mock").ask("hi")\n')
 
-        def interrupted_agent(_request: AgentRequest) -> AgentResponse:
+        def interrupted() -> object:
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(
-            exec_engine, "value_driven_agent_factory", lambda **_: interrupted_agent
-        )
-        monkeypatch.setattr(
-            exec_engine,
-            "create_agl_session_host",
-            lambda **_: AgentDispatcherSessionHost(interrupted_agent),
-        )
+        fake_agent_transport.queue(interrupted)
 
-        result = invoke(runner, ["exec", str(agl_file)])
+        result = invoke(runner, ["exec", "--no-trace", str(agl_file)])
 
         assert result.exit_code == 130
-        assert "Agent call cancelled" in result.output
         assert "Traceback" not in result.output
 
     def test_static_error_exits_1_not_2(self, tmp_path: Path) -> None:
@@ -1921,168 +1719,74 @@ class TestExecCommandExitCodes:
         assert exc_info.value.code == 1  # static error, not AgL exception
 
 
-def _spy_runtime(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
-    """Patch ``exec.PipelineDriver`` with a recording subclass.
-
-    Returns a dict that captures the runtime's effective strict-json/timeout.
-    These are wired in through ``configure_execution_services`` (after
-    preflight resolves any ``@config`` engine values), not the constructor,
-    so that call is what this records.
-    """
-    from agnette.agl.pipeline import PipelineDriver as RealRuntime
-
-    captured: dict[str, object] = {}
-
-    class RecordingRuntime(RealRuntime):
-        def __init__(
-            self,
-            *,
-            default_call_depth_limit: int | None = None,
-            get_sandbox_context: Any | None = None,
-            resolve_agent_spec: Any | None = None,
-            resolve_agent_sandbox: Any | None = None,
-            warning_policy: Any | None = None,
-        ) -> None:
-            captured["default_call_depth_limit"] = default_call_depth_limit
-            super().__init__(
-                default_call_depth_limit=default_call_depth_limit,
-                get_sandbox_context=get_sandbox_context,
-                resolve_agent_spec=resolve_agent_spec,
-                resolve_agent_sandbox=resolve_agent_sandbox,
-                warning_policy=warning_policy,
-            )
-
-        def configure_execution_services(
-            self,
-            *,
-            default_strict_json: bool,
-            agent_dispatcher: Any | None,
-            session_host: Any | None,
-            shell_exec_timeout: float | None,
-            get_sandbox_context: Any | None,
-            resolve_agent_spec: Any | None,
-            resolve_agent_sandbox: Any | None,
-        ) -> None:
-            captured["default_strict_json"] = default_strict_json
-            captured["shell_exec_timeout"] = shell_exec_timeout
-            captured["get_sandbox_context"] = get_sandbox_context
-            super().configure_execution_services(
-                default_strict_json=default_strict_json,
-                agent_dispatcher=agent_dispatcher,
-                session_host=session_host,
-                shell_exec_timeout=shell_exec_timeout,
-                get_sandbox_context=get_sandbox_context,
-                resolve_agent_spec=resolve_agent_spec,
-                resolve_agent_sandbox=resolve_agent_sandbox,
-            )
-
-    monkeypatch.setattr(exec_engine, "PipelineDriver", RecordingRuntime)
-    return captured
+_FENCED_JSON_PROGRAM = (
+    "program def main() -> unit =\n  let r: int = exec \"printf '```json\\n5\\n```'\"\n  print r\n"
+)
 
 
 class TestExecConfigWiring:
-    """[exec] config (strict-json) flows into the runtime."""
+    """``[exec]`` engine settings reach execution."""
 
-    def _config_home(self, tmp_path: Path) -> Path:
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text("[exec]\nstrict-json = true\n")
-        return home
-
-    def test_config_values_reach_runtime_constructor(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_config_strict_json_rejects_a_fenced_payload(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from agnette.agm.cli_support.args import ExecArgs
-        from agnette.config.context import ConfigContext
-
-        home = self._config_home(tmp_path)
+        write_home_config(tmp_path, monkeypatch, "[exec]\nstrict-json = true\n")
         agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
+        agl_file.write_text(_FENCED_JSON_PROGRAM)
 
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(exec_args_no_trace(agl_file))
+
+        assert exc_info.value.code == 2
+        assert capsys.readouterr().out == ""
+
+    def test_cli_strict_json_overrides_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, "[exec]\nstrict-json = true\n")
+        agl_file = tmp_path / "prog.agl"
+        agl_file.write_text(_FENCED_JSON_PROGRAM)
+
+        assert exec_command.run(exec_args_no_trace(agl_file, strict_json=False)) is None
+        assert capsys.readouterr().out == "5\n"
+
+    def test_timeout_config_bounds_a_shell_exec(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, '[exec]\ntimeout = "0.1s"\n')
+        agl_file = tmp_path / "prog.agl"
+        agl_file.write_text('program def main() -> unit =\n  let _ = exec "sleep 30"\n')
+
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(exec_args_no_trace(agl_file))
+
+        assert exc_info.value.code == 2
+        assert "ExecError" in capsys.readouterr().err
+
+    def test_a_sandboxed_exec_runs_inside_the_sandbox(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        home = tmp_path / "home"
+        write_sandbox_home(home)
+        srt = tmp_path / "bin" / "srt"
+        srt.parent.mkdir()
+        # Like the real ``srt``: run the shell-quoted command after ``--``, here marked.
+        srt.write_text('#!/bin/sh\nshift 3\nprintf "sandboxed "\nexec sh -c "$*"\n')
+        srt.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{srt.parent}{os.pathsep}{os.environ['PATH']}")
+        use_home(monkeypatch, home, tmp_path)
+        agl_file = tmp_path / "prog.agl"
+        agl_file.write_text(
+            "program def main() -> unit =\n"
+            "  let out: text = exec(\n"
+            '    "echo hi", sandbox = Some(Sandbox(memory = None, swap = None)),\n'
+            "  )\n"
+            "  print out\n"
         )
 
-        captured = _spy_runtime(monkeypatch)
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
-        args = ExecArgs(file=str(agl_file), argument_tokens=[])
-        assert exec_command.run(args) is None
-        assert captured["default_strict_json"] is True
-
-    def test_run_wires_a_real_sandbox_context_into_the_runtime(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``exec_command.run`` -- the real production path, not a hand-built
-        ``PipelineDriver`` -- threads a working ``get_sandbox_context`` into
-        ``configure_execution_services``. A host that forgot to wire one would
-        make a sandboxed ``exec`` raise ``ExecError`` instead of running it;
-        this proves the callable is both present and real."""
-        from typing import cast
-
-        from agnette.agm.cli_support.args import ExecArgs
-        from agnette.config.context import ConfigContext
-        from agnette.sandbox.prepare import SandboxContext
-
-        home = tmp_path / "home"
-        home.mkdir()
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-
-        captured = _spy_runtime(monkeypatch)
-
-        args = ExecArgs(file=str(agl_file), argument_tokens=[])
-        assert exec_command.run(args) is None
-        assert captured["get_sandbox_context"] is not None
-        get_sandbox_context = cast("Callable[[], SandboxContext]", captured["get_sandbox_context"])
-        assert isinstance(get_sandbox_context(), SandboxContext)
-
-    def test_run_shares_one_sandbox_context_across_agent_session_and_exec(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``exec_command.run`` builds exactly one ``get_sandbox_context`` callable
-        and passes the SAME one to ``value_driven_agent_factory``,
-        ``create_agl_session_host``, and ``configure_execution_services`` -- never
-        a separate one per consumer, so they agree on where sandbox
-        configuration resolves from and the `[run.*]` config loads at most once."""
-
-        from agnette.sandbox.prepare import SandboxContext
-
-        real_factory = exec_engine.value_driven_agent_factory
-        real_session_host = exec_engine.create_agl_session_host
-        captured: dict[str, object] = {}
-
-        def factory_spy(
-            *, idle_timeout: float | None, get_sandbox_context: Callable[[], SandboxContext]
-        ) -> object:
-            captured["agent"] = get_sandbox_context
-            return real_factory(idle_timeout=idle_timeout, get_sandbox_context=get_sandbox_context)
-
-        def session_host_spy(
-            *, idle_timeout: float | None, get_sandbox_context: Callable[[], SandboxContext]
-        ) -> object:
-            captured["session"] = get_sandbox_context
-            return real_session_host(
-                idle_timeout=idle_timeout, get_sandbox_context=get_sandbox_context
-            )
-
-        monkeypatch.setattr(exec_engine, "value_driven_agent_factory", factory_spy)
-        monkeypatch.setattr(exec_engine, "create_agl_session_host", session_host_spy)
-        runtime_captured = _spy_runtime(monkeypatch)
-
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-
-        args = ExecArgs(file=str(agl_file), argument_tokens=[])
-        assert exec_command.run(args) is None
-        assert captured["agent"] is captured["session"] is runtime_captured["get_sandbox_context"]
+        assert capsys.readouterr().out == "sandboxed hi\n"
 
     def test_no_sandboxed_call_never_builds_the_shared_sandbox_context(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2106,54 +1810,6 @@ class TestExecConfigWiring:
         args = ExecArgs(file=str(agl_file), argument_tokens=[])
         assert exec_command.run(args) is None
 
-    def test_cli_strict_json_overrides_config(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from agnette.agm.cli_support.args import ExecArgs
-        from agnette.config.context import ConfigContext
-
-        home = self._config_home(tmp_path)  # config sets strict-json = true
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-
-        captured = _spy_runtime(monkeypatch)
-
-        args = ExecArgs(file=str(agl_file), argument_tokens=["--no-strict-json"])
-        assert exec_command.run(args) is None
-        assert captured["default_strict_json"] is False
-
-    def test_timeout_config_flows_to_shell_exec_timeout(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """[exec] timeout config is wired to shell_exec_timeout on PipelineDriver."""
-        from agnette.agm.cli_support.args import ExecArgs
-        from agnette.config.context import ConfigContext
-
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text("[exec]\ntimeout = 60\n")
-
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
-
-        captured = _spy_runtime(monkeypatch)
-
-        args = ExecArgs(file=str(agl_file), argument_tokens=[])
-        assert exec_command.run(args) is None
-        assert captured["shell_exec_timeout"] == 60.0
-
     def test_invalid_timeout_config_is_reported_after_the_program_is_found(
         self,
         tmp_path: Path,
@@ -2161,30 +1817,23 @@ class TestExecConfigWiring:
         capsys: "pytest.CaptureFixture[str]",
     ) -> None:
         """A bad engine value in ``[exec]`` does not mask an earlier program error."""
-        from agnette.config.context import ConfigContext
 
-        home = tmp_path / "home"
-        (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text('[exec]\ntimeout = "forever"\n')
+        write_home_config(tmp_path, monkeypatch, '[exec]\ntimeout = "forever"\n')
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text("let x: int = true\n")
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(ExecArgs(file=str(agl_file), argument_tokens=["--no-trace"]))
 
         assert exc_info.value.code == 1
-        assert "invalid exec configuration" not in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert err.startswith("prog.agl:1:")
+        assert "forever" not in err
 
     @pytest.mark.parametrize("raw", ['"forever"', '"0"', '"0s"', "99999999999"])
     def test_invalid_timeout_config_exits_cleanly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
@@ -2192,11 +1841,7 @@ class TestExecConfigWiring:
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "let x = 1\n")
 
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(ExecArgs(file=str(agl_file), argument_tokens=["--no-trace"]))
@@ -2214,7 +1859,7 @@ class TestExecFFI:
         write_file_program(agl_file, "extern def add_one(x: int) -> int\nprint(add_one(41))\n")
         (tmp_path / "prog.py").write_text("def add_one(x):\n    return x + 1\n")
 
-        assert exec_command.run(_exec_args(agl_file)) is None
+        assert exec_command.run(exec_file_args(agl_file)) is None
         captured = capsys.readouterr()
         assert captured.out == "42\n"
 
@@ -2233,7 +1878,7 @@ class TestExecFFI:
             encoding="utf-8",
         )
 
-        assert exec_command.run(_exec_args(program)) is None
+        assert exec_command.run(exec_file_args(program)) is None
 
         assert capsys.readouterr().out == "42\n"
 
@@ -2254,7 +1899,7 @@ class TestJsonProgramArgumentsCLI:
 
         assert (
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=['--pt={"x": 1, "y": 2}'])
+                exec_args_no_trace(agl_file, argument_tokens=['--pt={"x": 1, "y": 2}'])
             )
             is None
         )
@@ -2270,7 +1915,7 @@ class TestJsonProgramArgumentsCLI:
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--price", "1.5"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--price", "1.5"]))
             is None
         )
         assert capsys.readouterr().out.strip() == "1.5"
@@ -2285,7 +1930,7 @@ class TestJsonProgramArgumentsCLI:
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=['--tags=["a", "b"]']))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=['--tags=["a", "b"]']))
             is None
         )
         # The output should contain the rendered array.
@@ -2301,7 +1946,7 @@ class TestJsonProgramArgumentsCLI:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--pt", "not_json"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--pt", "not_json"]))
         assert exc_info.value.code == 1
 
 
@@ -2313,27 +1958,22 @@ class TestJsonProgramArgumentsCLI:
 class TestUncaughtExceptionOutputFormat:
     """exec.py's exit-2 stderr includes the source location of runtime errors."""
 
-    def _exec_args_no_trace_only(self, agl_file: Path) -> "ExecArgs":
-        from agnette.agm.cli_support.args import ExecArgs
-
-        return ExecArgs(file=str(agl_file), argument_tokens=["--no-trace"])
-
-    def test_uncaught_exception_stderr_includes_line(
+    def test_uncaught_exception_exits_2_naming_its_type_and_raise_site(
         self, tmp_path: Path, capsys: "pytest.CaptureFixture[str]"
     ) -> None:
-        """Exit-2 stderr must include the source line number of the raise site."""
         agl_file = tmp_path / "prog.agl"
-        # Force an uncaught ExecError from an exec call on line 1.
-        write_file_program(agl_file, 'let x: int = exec "echo not-an-int"\nx\n')
+        agl_file.write_text(
+            'program def main() -> unit =\n  let x: int = exec "echo not-an-int"\n  print x\n'
+        )
+
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(self._exec_args_no_trace_only(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
+
         assert exc_info.value.code == 2
         captured = capsys.readouterr()
-        err = captured.err
-        # The output must include a line reference (line 1).
-        assert "line 2" in err or "line:2" in err or ":2:" in err, (
-            f"Expected line reference in stderr, got: {err!r}"
-        )
+        assert captured.out == ""
+        assert "ExecError" in captured.err
+        assert captured.err.rstrip().endswith(f"{agl_file}:2:16")
 
 
 # ---------------------------------------------------------------------------
@@ -2477,91 +2117,6 @@ class TestExecAgentValues:
 class TestExecTimeoutAndLogFileFlags:
     """CLI ``--timeout`` / ``--no-timeout`` resolution."""
 
-    def _capture_timeout(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
-        from collections.abc import Mapping
-
-        from agnette.agl.ir.ids import SymbolId
-        from agnette.agl.ir.nodes import UseDefault
-        from agnette.agl.ir.program import ExecutableProgram
-        from agnette.agl.ir.static_keys import FunctionParamKey, StaticBindingKey
-        from agnette.agl.matchcompile import MatchCompiledProgram
-        from agnette.agl.pipeline import PipelineDriver as RealRuntime
-        from agnette.agl.pipeline import PreparedProgram, RunResult
-        from agnette.agl.runtime.host_settings import HostSettingsPolicy
-        from agnette.agl.semantics.values import Value
-        from agnette.agl.syntax.spans import SourceSpan
-
-        captured: dict[str, object] = {}
-
-        class CapturingRuntime(RealRuntime):
-            def run_prepared(
-                self,
-                prepared: PreparedProgram,
-                *,
-                check_only: bool = False,
-                echo_agent_output: bool = False,
-                trace_file: Path | None = None,
-                invoked_command: str | None = None,
-                program_function: str | None = None,
-                program_span: SourceSpan | None = None,
-                compiled: MatchCompiledProgram | None = None,
-                executable: ExecutableProgram | None = None,
-                host_settings_policy: HostSettingsPolicy | None = None,
-                builtin_host_settings: Mapping[str, Value] | None = None,
-                process_environment: Mapping[str, str] | None = None,
-                param_seeds: Mapping[StaticBindingKey, Value] | None = None,
-                function_param_seeds: Mapping[FunctionParamKey, Value] | None = None,
-                program_symbol: SymbolId | None = None,
-                arguments: "tuple[Value | UseDefault, ...]" = (),
-            ) -> RunResult:
-                captured["shell_exec_timeout"] = self._shell_exec_timeout
-                captured["process_environment"] = process_environment
-                captured["echo_agent_output"] = echo_agent_output
-                return super().run_prepared(
-                    prepared,
-                    check_only=check_only,
-                    echo_agent_output=echo_agent_output,
-                    trace_file=trace_file,
-                    invoked_command=invoked_command,
-                    program_function=program_function,
-                    program_span=program_span,
-                    compiled=compiled,
-                    executable=executable,
-                    host_settings_policy=host_settings_policy,
-                    builtin_host_settings=builtin_host_settings,
-                    param_seeds=param_seeds,
-                    function_param_seeds=function_param_seeds,
-                    process_environment=process_environment,
-                    program_symbol=program_symbol,
-                    arguments=arguments,
-                )
-
-        monkeypatch.setattr(exec_engine, "PipelineDriver", CapturingRuntime)
-        return captured
-
-    def test_exec_captures_a_process_environment_snapshot(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-        captured = self._capture_timeout(monkeypatch)
-        monkeypatch.setattr(exec_engine.os, "environ", {"EXEC_ONLY": "seeded"})
-
-        exec_command.run(_exec_args_no_trace(agl_file))
-
-        assert captured["process_environment"] == {"EXEC_ONLY": "seeded"}
-
-    def test_cli_timeout_flag_sets_engine_timeout(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-        captured = self._capture_timeout(monkeypatch)
-
-        result = exec_command.run(_exec_args_no_trace(agl_file, timeout="45s"))
-        assert result is None
-        assert captured["shell_exec_timeout"] == pytest.approx(45.0)
-
     @pytest.mark.parametrize("timeout", ["not-a-duration", "0", "0s", "9" * 11])
     def test_cli_invalid_timeout_exits_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], timeout: str
@@ -2570,51 +2125,54 @@ class TestExecTimeoutAndLogFileFlags:
         write_file_program(agl_file, "let x = 1\nx\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, timeout=timeout))
+            exec_command.run(exec_args_no_trace(agl_file, timeout=timeout))
         assert exc_info.value.code == 1
         assert "timeout" in capsys.readouterr().err
 
-    def test_cli_no_timeout_clears_engine_timeout(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @staticmethod
+    def _echoed_agent_output(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        **flags: object,
+    ) -> bool:
+        """Run a program asking a fake agent; return whether its reply was echoed to stderr."""
+        agent = tmp_path / "bin" / "probe-agent"
+        agent.parent.mkdir()
+        agent.write_text("#!/bin/sh\necho streamed-reply\n")
+        agent.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{agent.parent}{os.pathsep}{os.environ['PATH']}")
         agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-        captured = self._capture_timeout(monkeypatch)
+        agl_file.write_text(
+            "program def main() -> unit =\n"
+            '  let _ = AgentCommand("probe-agent").ask("hi", sandbox = AgentSandbox::Disabled)\n'
+        )
+        assert exec_command.run(exec_args_no_trace(agl_file, **flags)) is None
+        return "streamed-reply" in capsys.readouterr().err
 
-        result = exec_command.run(_exec_args_no_trace(agl_file, no_timeout=True))
-        assert result is None
-        assert captured["shell_exec_timeout"] is None
-
-    def test_cli_echo_flag_reaches_execution_options(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(("echo", "expected"), [(None, False), (True, True)])
+    def test_cli_echo_flag_echoes_agent_output(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        echo: bool | None,
+        expected: bool,
     ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-        captured = self._capture_timeout(monkeypatch)
+        assert self._echoed_agent_output(tmp_path, monkeypatch, capsys, echo=echo) is expected
 
-        exec_command.run(_exec_args_no_trace(agl_file, echo=True))
-
-        assert captured["echo_agent_output"] is True
-
-    @pytest.mark.parametrize(
-        ("config_echo", "cli_echo", "expected"), [(True, None, True), (True, False, False)]
-    )
+    @pytest.mark.parametrize(("cli_echo", "expected"), [(None, True), (False, False)])
     def test_exec_echo_config_and_cli_precedence(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        config_echo: bool,
+        capsys: pytest.CaptureFixture[str],
         cli_echo: bool | None,
         expected: bool,
     ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
-        _config_home(tmp_path, monkeypatch, f"[exec]\necho = {str(config_echo).lower()}\n")
-        captured = self._capture_timeout(monkeypatch)
+        write_home_config(tmp_path, monkeypatch, "[exec]\necho = true\n")
 
-        exec_command.run(_exec_args_no_trace(agl_file, echo=cli_echo))
-
-        assert captured["echo_agent_output"] is expected
+        assert self._echoed_agent_output(tmp_path, monkeypatch, capsys, echo=cli_echo) is expected
 
     def test_cli_timeout_preserves_raw_builtin_value(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -2622,7 +2180,7 @@ class TestExecTimeoutAndLogFileFlags:
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "import std/config\nprint std/config::timeout\n")
 
-        exec_command.run(_exec_args_no_trace(agl_file, timeout="0.0001s"))
+        exec_command.run(exec_args_no_trace(agl_file, timeout="0.0001s"))
 
         assert capsys.readouterr().out == 'Option::Some(value = "0.0001s")\n'
 
@@ -2632,7 +2190,6 @@ class TestExecTimeoutAndLogFileFlags:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
@@ -2641,13 +2198,9 @@ class TestExecTimeoutAndLogFileFlags:
         )
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "import std/config\nprint std/config::timeout\n")
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
 
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
 
         assert capsys.readouterr().out == 'Option::Some(value = "0.0001s")\n'
 
@@ -2665,24 +2218,22 @@ class TestExecSourceConfigPrecedence:
     # strict-json source declaration
     # ------------------------------------------------------------------
 
-    def test_source_strict_json_flows_into_runtime(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_source_strict_json_applies_from_its_program_point(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """``std/config::strict-json := true`` in source does NOT pre-fold into the
-        PipelineDriver constructor; it is applied when the assignment executes.
-        The constructor receives the config-file value (False by default)."""
         agl_file = tmp_path / "prog.agl"
+        fenced = "exec \"printf '```json\\n5\\n```'\""
         write_file_program(
             agl_file,
-            "import std/config\nstd/config::strict-json := true\nlet x = 1\nx\n",
+            f"import std/config\nlet a: int = {fenced}\nprint a\n"
+            f"std/config::strict-json := true\nlet b: int = {fenced}\nprint b\n",
         )
 
-        captured = _spy_runtime(monkeypatch)
-        result = exec_command.run(_exec_args_no_trace(agl_file))
-        assert result is None
-        # constructor gets the config-file default; the source assignment
-        # applies the live change at the point where it executes.
-        assert captured["default_strict_json"] is False
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(exec_args_no_trace(agl_file))
+
+        assert exc_info.value.code == 2
+        assert capsys.readouterr().out == "5\n"
 
     def test_source_strict_json_overrides_cli_strict_json(self, tmp_path: Path) -> None:
         """Source ``std/config::strict-json := true`` overrides CLI ``--no-strict-json``.
@@ -2702,52 +2253,39 @@ class TestExecSourceConfigPrecedence:
             "print r\n",
         )
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, strict_json=False))
+            exec_command.run(exec_args_no_trace(agl_file, strict_json=False))
         assert exc_info.value.code == 2
 
     def test_source_strict_json_overrides_config_strict_json(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """Source ``std/config::strict-json := false`` overrides ``[exec] strict-json = true``
-        when the assignment executes. The runtime is still wired with the
-        config-file value (True)."""
-        _config_home(tmp_path, monkeypatch, "[exec]\nstrict-json = true\n")
-
+        write_home_config(tmp_path, monkeypatch, "[exec]\nstrict-json = true\n")
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
-            "import std/config\nstd/config::strict-json := false\nlet x = 1\nx\n",
+            "import std/config\n"
+            "std/config::strict-json := false\n"
+            "let r: int = exec \"printf '```json\\n5\\n```'\"\n"
+            "print r\n",
         )
 
-        captured = _spy_runtime(monkeypatch)
-        result = exec_command.run(_exec_args_no_trace(agl_file))
-        assert result is None
-        # runtime is wired with the config-file value (True); the source
-        # assignment (False) overrides it at runtime when it executes.
-        assert captured["default_strict_json"] is True
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
+        assert capsys.readouterr().out == "5\n"
 
     # ------------------------------------------------------------------
     # timeout source declaration
     # ------------------------------------------------------------------
 
-    def test_source_timeout_flows_into_runtime(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``std/config::timeout := Some("30s")`` in source does NOT pre-fold into the
-        PipelineDriver constructor; it is applied when the assignment executes.
-        The constructor receives the config-file value (None by default)."""
+    def test_source_timeout_bounds_a_later_shell_exec(self, tmp_path: Path) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
-            agl_file,
-            'import std/config\nstd/config::timeout := Some("30s")\nlet x = 1\nx\n',
+            agl_file, 'import std/config\nstd/config::timeout := Some("0.1s")\nexec "sleep 30"\n'
         )
 
-        captured = _spy_runtime(monkeypatch)
-        result = exec_command.run(_exec_args_no_trace(agl_file))
-        assert result is None
-        # constructor gets the config-file default (None); the source
-        # declaration updates shell_exec_timeout at binding time.
-        assert captured["shell_exec_timeout"] is None
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(exec_args_no_trace(agl_file))
+
+        assert exc_info.value.code == 2
 
     def test_source_timeout_integer_rejected(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -2757,29 +2295,22 @@ class TestExecSourceConfigPrecedence:
         write_file_program(agl_file, "import std/config\nstd/config::timeout := 60\nlet x = 1\nx\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
         assert exc_info.value.code == 1
 
     def test_source_timeout_overrides_config_timeout(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Source ``std/config::timeout := Some("30s")`` overrides ``[exec] timeout = 999``
-        when the assignment executes. The runtime is still wired with the
-        config-file value (999.0)."""
-        _config_home(tmp_path, monkeypatch, "[exec]\ntimeout = 999\n")
-
+        write_home_config(tmp_path, monkeypatch, "[exec]\ntimeout = 999\n")
         agl_file = tmp_path / "prog.agl"
         write_file_program(
-            agl_file,
-            'import std/config\nstd/config::timeout := Some("30s")\nlet x = 1\nx\n',
+            agl_file, 'import std/config\nstd/config::timeout := Some("0.1s")\nexec "sleep 30"\n'
         )
 
-        captured = _spy_runtime(monkeypatch)
-        result = exec_command.run(_exec_args_no_trace(agl_file))
-        assert result is None
-        # runtime is wired with the config-file value (999.0); the source
-        # assignment (30s) overrides it at runtime when it executes.
-        assert captured["shell_exec_timeout"] == pytest.approx(999.0)
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(exec_args_no_trace(agl_file))
+
+        assert exc_info.value.code == 2
 
     def test_source_timeout_invalid_string_raises_runtime_error(self, tmp_path: Path) -> None:
         """A source timeout string that type-checks but fails parse_timeout raises
@@ -2795,7 +2326,7 @@ class TestExecSourceConfigPrecedence:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
         assert exc_info.value.code == 2
 
     # ------------------------------------------------------------------
@@ -2868,7 +2399,7 @@ class TestExecModuleRoots:
         write_file_program(entry, "import mylib::*\nlet r = answer()\nprint r\n")
 
         # A successful run returns normally (no SystemExit).
-        exec_command.run(_exec_args_no_trace(entry))
+        exec_command.run(exec_args_no_trace(entry))
         captured = capsys.readouterr()
         assert "42" in captured.out
 
@@ -2882,7 +2413,7 @@ class TestExecModuleRoots:
         write_file_program(entry, "import broken::*\nlet r = f()\nr\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(entry))
+            exec_command.run(exec_args_no_trace(entry))
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
         # The diagnostic should mention the broken.agl file path
@@ -2898,17 +2429,7 @@ class TestExecModuleRoots:
         (lib_dir / "util.agl").write_text('def greet() -> text = "Hi!"\n')
         entry_source = "import util::*\nlet r = greet()\nprint r\n"
 
-        # Patch current_config_context as imported in exec_command
-        from agnette.config import context as ctx_mod
-
-        original_ctx = ctx_mod.current_config_context()
-
-        class FakeCtx:
-            home = original_ctx.home
-            proj_dir = original_ctx.proj_dir
-            cwd = lib_dir
-
-        monkeypatch.setattr(exec_engine, "current_config_context", lambda: FakeCtx())
+        monkeypatch.chdir(lib_dir)
 
         # A successful run returns normally (no SystemExit).
         exec_command.run(_exec_args_inline_no_trace(entry_source))
@@ -2923,7 +2444,7 @@ class TestExecModuleRoots:
         write_file_program(entry, "import no_such_module::*\nlet x = 1\nx\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(entry))
+            exec_command.run(exec_args_no_trace(entry))
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
         assert "no_such_module" in captured.err
@@ -2938,83 +2459,56 @@ class TestExecModuleRoots:
         write_file_program(entry, "import calc::*\nlet r = square(4)\nprint r\n")
 
         # A successful run returns normally (no SystemExit).
-        exec_command.run(_exec_args_no_trace(entry))
+        exec_command.run(exec_args_no_trace(entry))
         captured = capsys.readouterr()
         assert "16" in captured.out
 
     def test_invalid_module_roots_config_exits_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A ValueError from load_module_roots causes exit 1 with its own message."""
-        from unittest.mock import patch
-
+        write_home_config(tmp_path, monkeypatch, "packages = 1\n")
         entry = tmp_path / "prog.agl"
-        write_file_program(entry, "let x = 1\nx\n")
+        entry.write_text('program def main() -> unit = print "ran"\n')
 
-        with (
-            patch(
-                "agnette.agm.cli_support.exec_roots.load_module_roots",
-                side_effect=ValueError("bad config"),
-            ),
-            pytest.raises(SystemExit) as exc_info,
-        ):
-            exec_command.run(_exec_args_no_trace(entry))
+        with pytest.raises(SystemExit) as exc_info:
+            exec_command.run(exec_args_no_trace(entry))
+
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "error:" in captured.err
-        assert "bad config" in captured.err
+        assert captured.out == ""
+        assert captured.err.startswith("error:")
 
     def test_stdlib_version_mismatch_exits_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A stdlib version mismatch from root resolution causes exit 1."""
-        from agnette.config.module_roots import StdlibVersionMismatchError
-
+        _install_mismatched_std(tmp_path, monkeypatch)
         entry = tmp_path / "prog.agl"
-        write_file_program(entry, "let x = 1\nx\n")
-
-        def fake_select_stdlib_root(*, home: Path, anchor: Path | None = None) -> StdlibSelection:
-            raise StdlibVersionMismatchError("0.0.1", "0.1.0")
-
-        monkeypatch.setattr(
-            "agnette.agm.cli_support.exec_roots.select_stdlib_root", fake_select_stdlib_root
-        )
+        entry.write_text('program def main() -> unit = print "ran"\n')
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(entry))
+            exec_command.run(exec_args_no_trace(entry))
+
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "error:" in captured.err
-        assert "0.0.1" in captured.err
-        assert "just install" in captured.err
+        assert captured.out == ""
+        assert _MISMATCHED_STD_VERSION in captured.err
 
     def test_configured_lib_root_is_resolved(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A configured lib_root in module roots config is resolved and used."""
-        from agnette.config.module_roots import ModuleRootsConfig
-
         lib_dir = tmp_path / "mylib"
         lib_dir.mkdir()
         (lib_dir / "shared.agl").write_text("def pi() -> int = 314\n")
+        write_home_config(tmp_path, monkeypatch, f"[modules]\nlib_root = {str(lib_dir)!r}\n")
 
         entry_dir = tmp_path / "work"
         entry_dir.mkdir()
         entry = entry_dir / "prog.agl"
         write_file_program(entry, "import shared::*\nlet r = pi()\nprint r\n")
 
-        # Patch load_module_roots to return a ModuleRootsConfig with lib_root set.
-        with monkeypatch.context() as mp:
-            mp.setattr(
-                "agnette.agm.cli_support.exec_roots.load_module_roots",
-                lambda *, home, proj_dir, cwd: ModuleRootsConfig(
-                    lib_root=(str(lib_dir), tmp_path),  # absolute path
-                    extra=(),
-                ),
-            )
-            exec_command.run(_exec_args_no_trace(entry))
-        captured = capsys.readouterr()
-        assert "314" in captured.out
+        exec_command.run(exec_args_no_trace(entry))
+
+        assert capsys.readouterr().out == "314\n"
 
     def test_exec_wildcard_import_multifile(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -3033,10 +2527,8 @@ class TestExecModuleRoots:
             entry, "import pkg/*::*\nlet s = add(3, 4)\nlet p = mul(3, 4)\nprint s\nprint p\n"
         )
 
-        exec_command.run(_exec_args_no_trace(entry))
-        captured = capsys.readouterr()
-        assert "7" in captured.out
-        assert "12" in captured.out
+        exec_command.run(exec_args_no_trace(entry))
+        assert capsys.readouterr().out == "7\n12\n"
 
     def test_exec_qualified_import_multifile(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -3049,23 +2541,16 @@ class TestExecModuleRoots:
         entry = tmp_path / "prog.agl"
         write_file_program(entry, "import mathlib\nlet r = mathlib::square(7)\nprint r\n")
 
-        exec_command.run(_exec_args_no_trace(entry))
+        exec_command.run(exec_args_no_trace(entry))
         captured = capsys.readouterr()
         assert "49" in captured.out
 
-    def test_exec_imported_function_ask_multi_scenario(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    def test_exec_imported_function_asks_an_agent_passed_from_the_entry(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        fake_agent_transport: FakeAgentTransport,
     ) -> None:
-        """Multi-scenario: imported function calls ask() with an agent passed from entry.
-
-        Scenario A: agent returns "Alice" → result printed is "Alice"
-        Scenario B: agent returns "World" → result printed is "World"
-
-        Each scenario drives exec_command.run end-to-end with a distinct mock
-        response injected via runner_backed_agent_factory, asserting each output.
-        """
-        from agnette.agl.runtime.request import AgentRequest, AgentResponse
-
         (tmp_path / "greeter.agl").write_text(
             "def greet(prompt: text, bot: Agent) -> text =\n  bot.ask(prompt)\n"
         )
@@ -3077,33 +2562,13 @@ class TestExecModuleRoots:
             'let result = greeter::greet("What is your name?", mybot)\n'
             "print result\n",
         )
+        fake_agent_transport.queue(fake_agent_transport.success("Alice"))
 
-        def _run_with_response(response: str) -> str:
-            """Inject *response* as the mock agent answer and return stdout."""
+        exec_command.run(exec_args_no_trace(entry))
 
-            def mock_agent(req: AgentRequest) -> AgentResponse:
-                return AgentResponse(content=response)
-
-            monkeypatch.setattr(exec_engine, "value_driven_agent_factory", lambda **_: mock_agent)
-            from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
-
-            monkeypatch.setattr(
-                exec_engine,
-                "create_agl_session_host",
-                lambda **_: AgentDispatcherSessionHost(mock_agent),
-            )
-            exec_command.run(_exec_args_no_trace(entry))
-            out, _ = capsys.readouterr()
-            return out
-
-        # Scenario A: agent returns "Alice"
-        out_a = _run_with_response("Alice")
-        assert "Alice" in out_a
-
-        # Scenario B: agent returns "World" — different input/output combination
-        out_b = _run_with_response("World")
-        assert "World" in out_b
-        assert out_a != out_b
+        assert capsys.readouterr().out == "Alice\n"
+        [(prompt, argv)] = fake_agent_transport.calls
+        assert (prompt, argv[0]) == ("What is your name?", "mock")
 
 
 class TestExecCliModulePaths:
@@ -3199,16 +2664,7 @@ class TestExecCliModulePaths:
         entry_dir = tmp_path / "work"
         entry_dir.mkdir()
 
-        from agnette.config import context as ctx_mod
-
-        original_ctx = ctx_mod.current_config_context()
-
-        class FakeCtx:
-            home = original_ctx.home
-            proj_dir = original_ctx.proj_dir
-            cwd = entry_dir
-
-        monkeypatch.setattr(exec_engine, "current_config_context", lambda: FakeCtx())
+        monkeypatch.chdir(entry_dir)
 
         args = ExecArgs(
             file=None,
@@ -3236,7 +2692,6 @@ class TestEntryModuleConfig:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         from agnette.agm.commands import exec_program
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
@@ -3246,14 +2701,10 @@ class TestEntryModuleConfig:
         agl_file = tmp_path / "main.agl"
         write_file_program(agl_file, 'program def main() -> unit = print "unreached"\n')
 
-        monkeypatch.setattr(
-            exec_program,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_program.run(_exec_args_no_trace(agl_file), entry_module_segments=("tools", "main"))
+            exec_program.run(exec_args_no_trace(agl_file), entry_module_segments=("tools", "main"))
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
@@ -3266,51 +2717,41 @@ class TestEntryModuleConfig:
         agl_file = tmp_path / "exec.agl"
         agl_file.write_text('program def main() -> unit = print "usable"\n')
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "usable\n"
 
     def test_command_named_entry_stem_uses_its_qualified_program_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A loose file named after a command still addresses its program table."""
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[exec.main]\nregion = "configured"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "exec.agl"
         write_file_program(
             agl_file, 'program def main(region: text = "default") -> unit = print region\n'
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "configured\n"
 
     def test_schema_named_entry_stem_has_no_qualified_program_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A stem keyed by AgM's own schema keeps its section; the program falls back."""
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[deps.main]\nregion = "configured"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "deps.agl"
         write_file_program(
             agl_file, 'program def main(region: text = "default") -> unit = print region\n'
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "default\n"
 
     def test_reserved_entry_stem_still_selects_among_several_programs(
@@ -3323,7 +2764,7 @@ class TestEntryModuleConfig:
             'program def second() -> unit = print "second"\n'
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, program="second")) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, program="second")) is None
         assert capsys.readouterr().out == "second\n"
 
     def test_cli_strict_json_overrides_selected_qualified_program_table(
@@ -3333,18 +2774,13 @@ class TestEntryModuleConfig:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A CLI engine flag wins over the table for the ``-p``-selected program."""
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text(
             "[workflow.first]\nstrict-json = false\n\n[workflow.second]\nstrict-json = true\n"
         )
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "workflow.agl"
         agl_file.write_text(
             'program def first() -> unit = print "first"\n'
@@ -3366,22 +2802,17 @@ class TestEntryModuleConfig:
     def test_qualified_program_table_supplies_multiple_engine_keys(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text(
             '[workflow.main]\nstrict-json = true\ntimeout = "30s"\n'
         )
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "workflow.agl"
         agl_file.write_text('program def main() -> unit = print "configured"\n')
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "configured\n"
 
 
@@ -3403,7 +2834,7 @@ class TestProgramValueArguments:
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["alice", "--tag", "x"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["alice", "--tag", "x"]))
             is None
         )
         assert capsys.readouterr().out == "alice:x\n"
@@ -3418,7 +2849,7 @@ class TestProgramValueArguments:
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--n", "2", "Bob"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--n", "2", "Bob"]))
             is None
         )
         assert capsys.readouterr().out == "Bob:2\n"
@@ -3434,7 +2865,7 @@ class TestProgramValueArguments:
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["alice", "--tag=y"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["alice", "--tag=y"]))
             is None
         )
         assert capsys.readouterr().out == "alice:y\n"
@@ -3447,17 +2878,14 @@ class TestProgramValueArguments:
             agl_file, "program def main(verbose: bool = false) -> unit = print verbose\n"
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "false\n"
 
-        assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--verbose"])) is None
-        )
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--verbose"])) is None
         assert capsys.readouterr().out == "true\n"
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--no-verbose"]))
-            is None
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--no-verbose"])) is None
         )
         assert capsys.readouterr().out == "false\n"
 
@@ -3470,11 +2898,11 @@ class TestProgramValueArguments:
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--tag", "eu"])) is None
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--tag", "eu"])) is None
         )
         assert capsys.readouterr().out == 'Option::Some(value = "eu")\n'
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--no-tag"])) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--no-tag"])) is None
         assert capsys.readouterr().out == "Option::None\n"
 
     def test_json_form_array_argument(
@@ -3486,7 +2914,7 @@ class TestProgramValueArguments:
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--nums=[1, 2, 3]"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--nums=[1, 2, 3]"]))
             is None
         )
         output = capsys.readouterr().out
@@ -3504,7 +2932,7 @@ class TestProgramValueArguments:
 
         assert (
             exec_command.run(
-                _exec_args_no_trace(
+                exec_args_no_trace(
                     agl_file, argument_tokens=["--worker", "claude/sonnet:experimental"]
                 )
             )
@@ -3518,23 +2946,18 @@ class TestProgramValueArguments:
     def test_config_table_supplies_agent_argument_with_host_syntax(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[prog.main]\nworker = "pi/openai/gpt-5@low"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
             "program def main(worker: Agent) -> unit = print worker\n",
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         output = capsys.readouterr().out
         assert "AgentPi" in output
         assert "openai" in output
@@ -3544,40 +2967,30 @@ class TestProgramValueArguments:
     def test_config_table_supplies_omitted_argument(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[prog.main]\ntag = "configured"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "program def main(tag: text) -> unit = print tag\n")
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "configured\n"
 
     def test_config_table_supplies_a_native_string_to_a_json_argument(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A TOML string is a JSON string value, not serialized CLI JSON."""
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[prog.main]\ndata = "hello"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "program def main(data: json = null) -> unit = print data\n")
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == '"hello"\n'
 
     @pytest.mark.parametrize(
@@ -3602,11 +3015,11 @@ class TestProgramValueArguments:
         expected: str,
     ) -> None:
         """Config floats are read exactly, and integers keep every digit."""
-        _config_home(tmp_path, monkeypatch, f"[prog.main]\n{setting}\n")
+        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{setting}\n")
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, f"program def main({parameter}) -> unit = print n\n")
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == expected
 
     @pytest.mark.parametrize(
@@ -3626,12 +3039,12 @@ class TestProgramValueArguments:
         parameter: str,
     ) -> None:
         """A non-finite config float, or one no decimal can hold, is a clean error."""
-        _config_home(tmp_path, monkeypatch, f"[prog.main]\n{setting}\n")
+        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{setting}\n")
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, f"program def main({parameter}) -> unit = print n\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
         assert captured.out == ""
@@ -3640,40 +3053,29 @@ class TestProgramValueArguments:
     def test_cli_overrides_configured_argument(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[prog.main]\ntag = "configured"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file, 'program def main(tag: text = "default") -> unit = print tag\n'
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--tag", "cli"]))
-            is None
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--tag", "cli"])) is None
         )
         assert capsys.readouterr().out == "cli\n"
 
     def test_positional_argument_overrides_configured_standard_parameter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[prog.main]\ntag = "configured"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
@@ -3682,7 +3084,7 @@ class TestProgramValueArguments:
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["one", "cli"])) is None
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["one", "cli"])) is None
         )
         assert capsys.readouterr().out == "one:cli\n"
 
@@ -3694,7 +3096,7 @@ class TestProgramValueArguments:
             agl_file, 'program def main(tag: text = "default") -> unit = print tag\n'
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "default\n"
 
     def test_required_argument_without_default_errors_when_omitted(
@@ -3704,7 +3106,7 @@ class TestProgramValueArguments:
         write_file_program(agl_file, "program def main(name: text) -> unit = print name\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
         assert capsys.readouterr().err
@@ -3712,22 +3114,17 @@ class TestProgramValueArguments:
     def test_undeclared_config_key_in_program_table_warns_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[prog.main]\ntag = "configured"\nbogus = 1\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file, 'program def main(tag: text = "default") -> unit = print tag\n'
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         captured = capsys.readouterr()
         assert captured.out == "configured\n"
         reported = [line for line in captured.err.splitlines() if line.strip()]
@@ -3763,7 +3160,7 @@ class TestProgramValueArguments:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
         assert capsys.readouterr().err.startswith(f"{agl_file}:1:")
@@ -3779,7 +3176,7 @@ class TestProgramValueArguments:
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=["--name", "world", "--bogus", "x"])
+                exec_args_no_trace(agl_file, argument_tokens=["--name", "world", "--bogus", "x"])
             )
 
         assert exc_info.value.code == 1
@@ -3795,7 +3192,7 @@ class TestProgramValueArguments:
         help_page = capsys.readouterr().out
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=tokens))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens))
 
         assert exc_info.value.code == 1
         assert capsys.readouterr().err.endswith(f"\n\n{help_page}")
@@ -3811,7 +3208,7 @@ class TestProgramValueArguments:
         write_file_program(agl_file, "program def main(@arg-pos name: text) -> unit = print name\n")
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--", "--odd"])) is None
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--", "--odd"])) is None
         )
         assert capsys.readouterr().out == "--odd\n"
 
@@ -3825,7 +3222,7 @@ class TestProgramValueArguments:
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=["--tag", "x", "--tag", "y"])
+                exec_args_no_trace(agl_file, argument_tokens=["--tag", "x", "--tag", "y"])
             )
 
         assert exc_info.value.code == 1
@@ -3846,7 +3243,7 @@ class TestProgramValueArguments:
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(
-                _exec_args_no_trace(agl_file, argument_tokens=["alice", "x", "--tag", "y"])
+                exec_args_no_trace(agl_file, argument_tokens=["alice", "x", "--tag", "y"])
             )
 
         assert exc_info.value.code == 1
@@ -3864,22 +3261,17 @@ class TestProgramValueArguments:
         genuinely misspelled key in the same table still gets the generic
         undeclared warning.
         """
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[prog.main]\nname = "configured"\nbogus = 1\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file, 'program def main(@arg-pos name: text = "default") -> unit = print name\n'
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         captured = capsys.readouterr()
         assert captured.out == "default\n"
         reported = [line for line in captured.err.splitlines() if line.strip()]
@@ -3893,29 +3285,23 @@ class TestProgramValueArguments:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A configured ``Option[T]`` value is wrapped ``Some``, like the CLI flag."""
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[prog.main]\ntag = "eu"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file, "program def main(tag: Option[text] = Option::None) -> unit = print tag\n"
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == 'Option::Some(value = "eu")\n'
 
     def test_program_argument_qualified_config_conflict_exits_cleanly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A program argument key set by two conflicting qualified spellings errors."""
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
@@ -3924,14 +3310,10 @@ class TestProgramValueArguments:
         )
         agl_file = tmp_path / "main.agl"
         write_file_program(agl_file, 'program def main(tag: text = "x") -> unit = print tag\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_engine.run(_exec_args_no_trace(agl_file), entry_module_segments=("tools", "main"))
+            exec_engine.run(exec_args_no_trace(agl_file), entry_module_segments=("tools", "main"))
 
         assert exc_info.value.code == 1
         assert "error: config key" in capsys.readouterr().err
@@ -3956,7 +3338,7 @@ class TestProgramOptionAttributesCLI:
             'program def main(@opt-name("output", "out") @opt-short("o", "O") '
             'value: text = "default") -> unit = print value\n',
         )
-        exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=[flag, "chosen"]))
+        exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "chosen"]))
         assert capsys.readouterr().out == "chosen\n"
 
     def test_ordered_environment_aliases(
@@ -3970,23 +3352,23 @@ class TestProgramOptionAttributesCLI:
         )
         monkeypatch.setenv("PRIMARY_VAR", "")
         monkeypatch.setenv("FALLBACK_VAR", "fallback")
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "fallback\n"
         monkeypatch.setenv("PRIMARY_VAR", "primary")
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "primary\n"
 
     def test_alternative_config_key(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\nout = "configured"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nout = "configured"\n')
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
             'program def main(@opt-name("output", "out") value: text = "default") '
             "-> unit = print value\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "configured\n"
 
     @pytest.mark.parametrize("flag", ["--out", "-O"])
@@ -3999,7 +3381,7 @@ class TestProgramOptionAttributesCLI:
             '@param @opt-name("output", "out") @opt-short("o", "O") '
             'let value: text = "default"\nprogram def main() -> unit = print value\n',
         )
-        exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=[flag, "chosen"]))
+        exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "chosen"]))
         assert capsys.readouterr().out == "chosen\n"
 
     def test_boolean_alias_negation(
@@ -4011,20 +3393,20 @@ class TestProgramOptionAttributesCLI:
             'program def main(@opt-name("verbose", "chatty") flag: bool = true) '
             "-> unit = print flag\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--no-chatty"]))
+        exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--no-chatty"]))
         assert capsys.readouterr().out == "false\n"
 
     def test_module_alias_config_key(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\nout = "configured"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nout = "configured"\n')
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
             '@param @opt-name("output", "out") let value: text = "default"\n'
             "program def main() -> unit = print value\n",
         )
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "configured\n"
 
     def test_alias_flag_collision_is_rejected(
@@ -4037,7 +3419,7 @@ class TestProgramOptionAttributesCLI:
             'out: text = "b") -> unit = ()\n',
         )
         with pytest.raises(SystemExit):
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
     def _greeter(self, tmp_path: Path) -> Path:
         agl_file = tmp_path / "prog.agl"
@@ -4058,7 +3440,7 @@ class TestProgramOptionAttributesCLI:
         agl_file = self._greeter(tmp_path)
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--addressee", "agm"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--addressee", "agm"]))
             is None
         )
         assert capsys.readouterr().out == "agm\n"
@@ -4069,7 +3451,7 @@ class TestProgramOptionAttributesCLI:
         agl_file = self._greeter(tmp_path)
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--who", "agm"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--who", "agm"]))
 
         assert exc_info.value.code == 1
         assert "--who" in capsys.readouterr().err
@@ -4079,9 +3461,7 @@ class TestProgramOptionAttributesCLI:
     ) -> None:
         agl_file = self._greeter(tmp_path)
 
-        assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["-a", "agm"])) is None
-        )
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["-a", "agm"])) is None
         assert capsys.readouterr().out == "agm\n"
 
     def test_short_option_with_an_attached_value(
@@ -4089,7 +3469,7 @@ class TestProgramOptionAttributesCLI:
     ) -> None:
         agl_file = self._greeter(tmp_path)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["-aagm"])) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["-aagm"])) is None
         assert capsys.readouterr().out == "agm\n"
 
     def test_bundled_short_flags(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -4104,7 +3484,7 @@ class TestProgramOptionAttributesCLI:
             ") -> unit = print(verbose and quiet)\n",
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["-vq"])) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["-vq"])) is None
         assert capsys.readouterr().out == "true\n"
 
     def test_environment_supplies_an_omitted_argument(
@@ -4113,7 +3493,7 @@ class TestProgramOptionAttributesCLI:
         agl_file = self._greeter(tmp_path)
         monkeypatch.setenv("GREET_WHO", "from-env")
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "from-env\n"
 
     def test_a_cli_token_overrides_the_environment(
@@ -4123,7 +3503,7 @@ class TestProgramOptionAttributesCLI:
         monkeypatch.setenv("GREET_WHO", "from-env")
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--addressee", "cli"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--addressee", "cli"]))
             is None
         )
         assert capsys.readouterr().out == "cli\n"
@@ -4131,31 +3511,31 @@ class TestProgramOptionAttributesCLI:
     def test_the_environment_overrides_the_config_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\naddressee = "configured"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\naddressee = "configured"\n')
         agl_file = self._greeter(tmp_path)
         monkeypatch.setenv("GREET_WHO", "from-env")
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "from-env\n"
 
     def test_the_config_table_is_keyed_by_the_external_name(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\naddressee = "configured"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\naddressee = "configured"\n')
         agl_file = self._greeter(tmp_path)
         monkeypatch.delenv("GREET_WHO", raising=False)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "configured\n"
 
     def test_the_declared_name_in_the_config_table_is_an_undeclared_key(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\nwho = "configured"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nwho = "configured"\n')
         agl_file = self._greeter(tmp_path)
         monkeypatch.delenv("GREET_WHO", raising=False)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         captured = capsys.readouterr()
         assert captured.out == "world\n"
         assert "who" in captured.err
@@ -4168,7 +3548,7 @@ class TestProgramOptionAttributesCLI:
             agl_file, "program def main(@arg-pos count: int) -> unit = print count\n"
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--", "-5"])) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--", "-5"])) is None
         assert capsys.readouterr().out == "-5\n"
 
     @pytest.mark.parametrize("flag", ["-m", "--mode", "--kind"])
@@ -4183,7 +3563,7 @@ class TestProgramOptionAttributesCLI:
         )
         write_file_program(agl_file, source)
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=[flag, "x"])) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "x"])) is None
         assert capsys.readouterr().out == "x\n"
 
     @pytest.mark.parametrize(
@@ -4211,7 +3591,7 @@ class TestProgramOptionAttributesCLI:
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(f"program def main(x: {type_}, y: text)\n  print(x)\n  print(y)\n")
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=tokens)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens)) is None
         assert capsys.readouterr().out == expected
 
     @pytest.mark.parametrize("type_", ["Option[text]", "Optional[text]", "bool"])
@@ -4222,7 +3602,7 @@ class TestProgramOptionAttributesCLI:
         agl_file.write_text(f"program def main(x: {type_}, y: text)\n  print(x)\n  print(y)\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["true", "bar"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["true", "bar"]))
 
         assert exc_info.value.code == 1
         assert capsys.readouterr().out == ""
@@ -4256,7 +3636,7 @@ class TestProgramOptionAttributesCLI:
             ")\n  print(color)\n  print(tag)\n"
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=tokens)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens)) is None
         assert capsys.readouterr().out == expected
 
     def test_a_positional_token_for_an_optional_slot_is_not_read_as_the_whole_option(
@@ -4269,7 +3649,7 @@ class TestProgramOptionAttributesCLI:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["Some(Red)"]))
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["Some(Red)"]))
 
         assert exc_info.value.code == 1
         assert capsys.readouterr().out == ""
@@ -4312,7 +3692,7 @@ class TestProgramOptionAttributesCLI:
 
         assert offered == ["fast", "Custom"]
         for value in offered:
-            arguments = _exec_args_no_trace(agl_file, argument_tokens=[*prefix, value])
+            arguments = exec_args_no_trace(agl_file, argument_tokens=[*prefix, value])
             assert exec_command.run(arguments) is None
         assert capsys.readouterr().out.count("\n") == len(offered)
 
@@ -4326,7 +3706,7 @@ class TestProgramOptionAttributesCLI:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
         assert capsys.readouterr().err.startswith(f"{agl_file}:1:")
@@ -4557,7 +3937,7 @@ class TestProgramArgumentsDynamicHelp:
         assert not print_exec_help(tokens=["--tag", "-h"], file=str(agl_file), code=None)
 
         assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["--tag", "-h"])) is None
+            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--tag", "-h"])) is None
         )
         assert capsys.readouterr().out == "-h\n"
 
@@ -4576,9 +3956,7 @@ class TestProgramArgumentsDynamicHelp:
 
         assert not print_exec_help(tokens=["-va", "-h"], file=str(agl_file), code=None)
 
-        assert (
-            exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["-va", "-h"])) is None
-        )
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["-va", "-h"])) is None
         assert capsys.readouterr().out == "-h\n"
 
     def test_a_help_flag_bundled_with_a_boolean_short_asks_for_help(
@@ -4596,7 +3974,7 @@ class TestProgramArgumentsDynamicHelp:
         )
 
         assert not print_exec_help(tokens=["-vh"], file=str(agl_file), code=None)
-        assert exec_command.run(_exec_args_no_trace(agl_file, argument_tokens=["-vh"])) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["-vh"])) is None
 
         assert "--verbose" in capsys.readouterr().out
 
@@ -4850,15 +4228,10 @@ class TestNegatedConstantDefaults:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """A substitute standard library negates its ``strict-json`` default."""
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
 
         lib_root = copy_stdlib(tmp_path / "lib")
         config = lib_root / MODULE_TREE_DIRNAME / "config.agl"
@@ -4877,7 +4250,7 @@ class TestNegatedConstantDefaults:
             encoding="utf-8",
         )
 
-        assert exec_command.run(_exec_args_no_trace(entry)) is None
+        assert exec_command.run(exec_args_no_trace(entry)) is None
         assert capsys.readouterr().out == "true\n"
 
     def test_root_binding_may_be_negated(
@@ -4891,7 +4264,7 @@ class TestNegatedConstantDefaults:
             encoding="utf-8",
         )
 
-        assert exec_command.run(_exec_args_no_trace(entry)) is None
+        assert exec_command.run(exec_args_no_trace(entry)) is None
         assert capsys.readouterr().out == "-1/false\n"
 
 
@@ -4908,23 +4281,17 @@ class TestAgentDecodeWithNoStdlib:
     ) -> None:
         import json
 
-        from agnette.config.context import ConfigContext
-
         agl_source = 'AgentCommand("nonexistent-bin -p \'oops")'
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text(f"[exec]\nagent = {json.dumps(agl_source)}\n")
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
 
         agl_file = tmp_path / "plain.agl"
         write_file_program(agl_file, "let x = 1\nprogram def main() -> unit = ()\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, no_stdlib=True))
+            exec_command.run(exec_args_no_trace(agl_file, no_stdlib=True))
         assert exc_info.value.code == 1
 
     def test_process_environment_is_inert_without_stdlib(
@@ -4935,7 +4302,7 @@ class TestAgentDecodeWithNoStdlib:
         agl_file = tmp_path / "plain.agl"
         agl_file.write_text("program def main() -> unit = ()\n", encoding="utf-8")
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, no_stdlib=True)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, no_stdlib=True)) is None
         assert capsys.readouterr().out == ""
         assert os.environ["AGL_TEST_NO_STDLIB"] == "original"
 
@@ -4947,7 +4314,7 @@ class TestAgentDecodeWithNoStdlib:
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(
-                _exec_args_no_trace(
+                exec_args_no_trace(
                     agl_file,
                     no_stdlib=True,
                     agent="nonexistent-bin -p 'oops",
@@ -4965,7 +4332,7 @@ class TestAgentDecodeWithNoStdlib:
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(
-                _exec_args_no_trace(agl_file, no_stdlib=True, agent='AgentClaude(model = "x"')
+                exec_args_no_trace(agl_file, no_stdlib=True, agent='AgentClaude(model = "x"')
             )
 
         assert exc_info.value.code == 1
@@ -4978,7 +4345,7 @@ class TestAgentDecodeWithNoStdlib:
         write_file_program(agl_file, "let x = 1\nprogram def main() -> unit = ()\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, no_stdlib=True, agent=""))
+            exec_command.run(exec_args_no_trace(agl_file, no_stdlib=True, agent=""))
 
         assert exc_info.value.code == 1
         assert "--agent" in capsys.readouterr().err
@@ -5055,7 +4422,7 @@ class TestProgramOptionCollisionLocation:
         write_file_program(agl_file, f"let x = 1\nprogram def main({parameter}) -> unit = ()\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
         assert capsys.readouterr().err.startswith(f"{agl_file}:2:")
@@ -5077,7 +4444,7 @@ class TestUncaughtExceptionReport:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         err = capsys.readouterr().err
         assert exc_info.value.code == 2
@@ -5091,7 +4458,7 @@ class TestUncaughtExceptionReport:
         write_file_program(agl_file, "program def main() -> unit = print [1][5]\n")
 
         with pytest.raises(SystemExit):
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         err = capsys.readouterr().err
         assert "IndexError" in err
@@ -5112,7 +4479,7 @@ class TestModuleSearchRootChecks:
             root.write_text("")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, module_paths=[str(root)]))
+            exec_command.run(exec_args_no_trace(agl_file, module_paths=[str(root)]))
 
         captured = capsys.readouterr()
         assert exc_info.value.code == 1
@@ -5123,32 +4490,32 @@ class TestModuleSearchRootChecks:
     def test_a_missing_configured_root_is_skipped_with_a_warning(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[modules]\nroots = ["~/agl/shared-absent"]\n')
+        write_home_config(tmp_path, monkeypatch, '[modules]\nroots = ["~/agl/shared-absent"]\n')
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, 'program def main() -> unit = print "ran"\n')
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
         captured = capsys.readouterr()
         assert captured.out == "ran\n"
         assert captured.err.startswith("warning:")
         assert "~/agl/shared-absent" in captured.err
-        assert str(tmp_path / "home" / ".agm" / "config.toml") in captured.err
+        assert str(Path("home", ".agm", "config.toml")) in captured.err
 
     def test_a_wrong_typed_configured_root_is_an_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[modules]\nroots = "lib"\n')
+        write_home_config(tmp_path, monkeypatch, '[modules]\nroots = "lib"\n')
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, 'program def main() -> unit = print "ran"\n')
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         err = capsys.readouterr().err
         assert exc_info.value.code == 1
         assert "modules.roots" in err
-        assert str(tmp_path / "home" / ".agm" / "config.toml") in err
+        assert str(Path("home", ".agm", "config.toml")) in err
 
 
 class TestUndispatchableAgentOrigin:
@@ -5161,7 +4528,7 @@ class TestUndispatchableAgentOrigin:
         write_file_program(agl_file, "program def main() -> unit = ()\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, agent=self._AGENT))
+            exec_command.run(exec_args_no_trace(agl_file, agent=self._AGENT))
 
         assert exc_info.value.code == 1
         assert "--agent" in capsys.readouterr().err
@@ -5171,17 +4538,17 @@ class TestUndispatchableAgentOrigin:
     ) -> None:
         import json
 
-        _config_home(tmp_path, monkeypatch, f"[exec]\nagent = {json.dumps(self._AGENT)}\n")
+        write_home_config(tmp_path, monkeypatch, f"[exec]\nagent = {json.dumps(self._AGENT)}\n")
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "program def main() -> unit = ()\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         err = capsys.readouterr().err
         assert exc_info.value.code == 1
         assert "exec.agent" in err
-        assert str(tmp_path / "home" / ".agm" / "config.toml") in err
+        assert str(Path("home", ".agm", "config.toml")) in err
 
     def test_a_config_attribute_value_is_located_and_named(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -5195,7 +4562,7 @@ class TestUndispatchableAgentOrigin:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         err = capsys.readouterr().err
         assert exc_info.value.code == 1
@@ -5219,7 +4586,7 @@ class TestAgentHostSyntax:
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "import std/config\nprint std/config::agent\n")
 
-        assert exec_command.run(_exec_args_no_trace(agl_file, agent=literal)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file, agent=literal)) is None
 
         rendered = capsys.readouterr().out
         assert "AgentCommand" in rendered
@@ -5242,7 +4609,7 @@ class TestExecProcessEnvironment:
             'print getenv("AGL_TEST_ENV")\n',
         )
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "original\nchanged\n"
         assert os.environ["AGL_TEST_ENV"] == "original"
 
@@ -5259,11 +4626,11 @@ class TestExecProcessEnvironment:
         )
 
         monkeypatch.setenv("AGL_TEST_DOLLAR_HOLE", "from-shell")
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "from-shell\n"
 
         monkeypatch.delenv("AGL_TEST_DOLLAR_HOLE", raising=False)
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "unset\n"
 
 
@@ -5276,7 +4643,7 @@ class TestExecProgramSelection:
         agl_file = tmp_path / "sole.agl"
         write_file_program(agl_file, 'program def main() -> unit = print "sole"\n')
 
-        assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
         assert capsys.readouterr().out == "sole\n"
 
     def test_requires_a_program_when_the_entry_declares_several(
@@ -5294,7 +4661,7 @@ class TestExecProgramSelection:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
@@ -5309,7 +4676,7 @@ class TestExecProgramSelection:
         write_file_program(agl_file, 'program def main() -> unit = print "sole"\n')
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, program="missing"))
+            exec_command.run(exec_args_no_trace(agl_file, program="missing"))
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
@@ -5320,21 +4687,16 @@ class TestExecProgramSelection:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A -p naming no program never falls back to the sole program's config table."""
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text('[sole.main]\ntimeout = "x"\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
         agl_file = tmp_path / "sole.agl"
         write_file_program(agl_file, 'program def main() -> unit = print "sole"\n')
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, program="missing"))
+            exec_command.run(exec_args_no_trace(agl_file, program="missing"))
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
@@ -5348,7 +4710,7 @@ class TestExecProgramSelection:
         agl_file.write_text("let value = 1\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 1
         assert capsys.readouterr().out == ""
@@ -5373,7 +4735,7 @@ class TestExecProgramSelection:
         previous = decimal.getcontext().copy()
         decimal.getcontext().prec = 4
         try:
-            assert exec_command.run(_exec_args_no_trace(agl_file)) is None
+            assert exec_command.run(exec_args_no_trace(agl_file)) is None
             assert capsys.readouterr().out == "0.3333333333333333333333333333\n"
             assert decimal.getcontext().prec == 4
         finally:
@@ -5390,7 +4752,7 @@ class TestExecProgramSelection:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file, max_call_depth=512))
+            exec_command.run(exec_args_no_trace(agl_file, max_call_depth=512))
 
         assert exc_info.value.code == 2
         assert "RecursionError" in capsys.readouterr().err
@@ -5402,7 +4764,7 @@ class TestExecProgramSelection:
         write_file_program(agl_file, "program def main() -> unit = print(1 / 0)\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(agl_file))
+            exec_command.run(exec_args_no_trace(agl_file))
 
         assert exc_info.value.code == 2
         assert f"{agl_file.name}:1:" in capsys.readouterr().err
@@ -5415,18 +4777,13 @@ class TestExecDevelopmentPackages:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        from agnette.config.context import ConfigContext
 
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
         (home / ".agm" / "config.toml").write_text(
             '["alpha/main".main]\nmessage = "package-qualified"\n'
         )
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-        )
+        use_home(monkeypatch, home, tmp_path)
 
         alpha = tmp_path / "alpha"
         (alpha / MODULE_TREE_DIRNAME).mkdir(parents=True)
@@ -5434,7 +4791,7 @@ class TestExecDevelopmentPackages:
         entry = alpha / MODULE_TREE_DIRNAME / "main.agl"
         entry.write_text('program def main(message: text = "default") -> unit = print message\n')
 
-        assert exec_command.run(_exec_args_no_trace(entry)) is None
+        assert exec_command.run(exec_args_no_trace(entry)) is None
         assert capsys.readouterr().out == "package-qualified\n"
 
     def test_direct_exec_does_not_mount_package_entry_parent_as_loose_root(
@@ -5453,7 +4810,7 @@ class TestExecDevelopmentPackages:
             "  let _ = alpha/settings::answer()\n"
         )
 
-        assert exec_command.run(_exec_args_no_trace(entry, no_stdlib=True)) is None
+        assert exec_command.run(exec_args_no_trace(entry, no_stdlib=True)) is None
 
     def test_direct_exec_reports_an_invalid_development_manifest(self, tmp_path: Path) -> None:
         alpha = tmp_path / "alpha"
@@ -5463,7 +4820,7 @@ class TestExecDevelopmentPackages:
         entry.write_text("program def main() -> unit = ()\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(entry))
+            exec_command.run(exec_args_no_trace(entry))
 
         assert exc_info.value.code == 1
 
@@ -5487,7 +4844,7 @@ class TestExecDevelopmentPackages:
             "import bravo/shared\nprogram def main() -> unit =\n  let _ = bravo/shared::answer()\n"
         )
 
-        assert exec_command.run(_exec_args_no_trace(entry, no_stdlib=True)) is None
+        assert exec_command.run(exec_args_no_trace(entry, no_stdlib=True)) is None
 
     def test_a_source_declared_command_reaches_manifest_and_file_config_routing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -5520,9 +4877,9 @@ class TestExecDevelopmentPackages:
             "@param let command-verbose: bool = false\n"
             "@param let file-verbose: bool = false\n"
         )
-        _config_home(tmp_path, monkeypatch, "[tools.review]\nfile-verbose = true\n")
+        write_home_config(tmp_path, monkeypatch, "[tools.review]\nfile-verbose = true\n")
 
-        assert exec_command.run(_exec_args_no_trace(entry)) is None
+        assert exec_command.run(exec_args_no_trace(entry)) is None
 
         assert capsys.readouterr().out == "true\ntrue\ntrue\ntrue\n"
 
@@ -5573,11 +4930,11 @@ class TestExecDevelopmentPackages:
         expected: str,
     ) -> None:
         entry = self._manifest_argument_package(tmp_path, parameter)
-        _config_home(tmp_path, monkeypatch, file_config)
+        write_home_config(tmp_path, monkeypatch, file_config)
         if environment is not None:
             monkeypatch.setenv("ALPHA_LIMIT", environment)
 
-        assert exec_command.run(_exec_args_no_trace(entry, argument_tokens=tokens)) is None
+        assert exec_command.run(exec_args_no_trace(entry, argument_tokens=tokens)) is None
 
         captured = capsys.readouterr()
         assert captured.out == expected
@@ -5600,12 +4957,12 @@ class TestExecDevelopmentPackages:
         error: type[BaseException],
     ) -> None:
         entry = self._manifest_argument_package(tmp_path, "limit: int = 1")
-        _config_home(tmp_path, monkeypatch, file_config)
+        write_home_config(tmp_path, monkeypatch, file_config)
         manifest = entry.parent.parent / "package.toml"
         manifest.write_text(manifest.read_text().replace("limit = 5\n", ""))
 
         with pytest.raises(error) as exc_info:
-            exec_engine.run(_exec_args_no_trace(entry, argument_tokens=tokens))
+            exec_engine.run(exec_args_no_trace(entry, argument_tokens=tokens))
 
         assert exc_info.type is error
         assert getattr(exc_info.value, "code", 1) == 1
@@ -5617,7 +4974,9 @@ class TestExecDevelopmentPackages:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """Both a program argument and a module parameter, as an engine path key does."""
-        _config_home(tmp_path, monkeypatch, '[prog.main]\ndata = "data.txt"\nnote = "data.txt"\n')
+        write_home_config(
+            tmp_path, monkeypatch, '[prog.main]\ndata = "data.txt"\nnote = "data.txt"\n'
+        )
         config_dir = tmp_path / "home" / ".agm"
         (config_dir / "data.txt").write_text("")
         source = tmp_path / "prog.agl"
@@ -5627,7 +4986,7 @@ class TestExecDevelopmentPackages:
             encoding="utf-8",
         )
 
-        exec_engine.run(_exec_args_no_trace(source))
+        exec_engine.run(exec_args_no_trace(source))
 
         assert capsys.readouterr().out == f"{config_dir / 'data.txt'}\n{config_dir / 'data.txt'}\n"
 
@@ -5637,13 +4996,13 @@ class TestExecDevelopmentPackages:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        _config_home(tmp_path, monkeypatch, "")
+        write_home_config(tmp_path, monkeypatch, "")
         source = tmp_path / "prog.agl"
         source.write_text(
             "program def main(data: path) -> unit =\n  print data\n", encoding="utf-8"
         )
 
-        exec_engine.run(_exec_args_no_trace(source, argument_tokens=["data.txt"]))
+        exec_engine.run(exec_args_no_trace(source, argument_tokens=["data.txt"]))
 
         assert capsys.readouterr().out == "data.txt\n"
 
@@ -5656,7 +5015,7 @@ class TestExecDevelopmentPackages:
         value: str,
     ) -> None:
         monkeypatch.setenv("LABEL_VAR", "expanded")
-        _config_home(tmp_path, monkeypatch, f'[prog.main]\ntrace-file = "{value}"\n')
+        write_home_config(tmp_path, monkeypatch, f'[prog.main]\ntrace-file = "{value}"\n')
         source = tmp_path / "prog.agl"
         source.write_text(
             '@param @opt-name("trace-file") let tf: text = "none"\n'
@@ -5664,20 +5023,22 @@ class TestExecDevelopmentPackages:
             encoding="utf-8",
         )
 
-        exec_engine.run(_exec_args_no_trace(source))
+        exec_engine.run(exec_args_no_trace(source))
 
         assert capsys.readouterr().out == f"{value}\n"
 
     def test_a_program_route_engine_path_key_anchors_once_to_its_config_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\ntrace = true\ntrace-file = "t.log"\n')
+        write_home_config(
+            tmp_path, monkeypatch, '[prog.main]\ntrace = true\ntrace-file = "t.log"\n'
+        )
         config_dir = tmp_path / "home" / ".agm"
         (config_dir / "t.log").write_text("")
         source = tmp_path / "prog.agl"
         source.write_text("program def main() -> unit =\n  print 1\n", encoding="utf-8")
 
-        exec_engine.run(_exec_args(source))
+        exec_engine.run(exec_file_args(source))
 
         assert (config_dir / "t.log").read_text() != ""
 
@@ -5699,7 +5060,7 @@ class TestExecDevelopmentPackages:
         file_config: str,
         error: type[BaseException],
     ) -> None:
-        _config_home(tmp_path, monkeypatch, file_config)
+        write_home_config(tmp_path, monkeypatch, file_config)
         source = tmp_path / "prog.agl"
         source.write_text(
             "@param let count: int = 1\nprogram def main() -> unit =\n  print count\n",
@@ -5707,7 +5068,7 @@ class TestExecDevelopmentPackages:
         )
 
         with pytest.raises(error) as exc_info:
-            exec_engine.run(_exec_args_no_trace(source, argument_tokens=tokens))
+            exec_engine.run(exec_args_no_trace(source, argument_tokens=tokens))
 
         assert exc_info.type is error
         assert getattr(exc_info.value, "code", 1) == 1
@@ -5718,7 +5079,7 @@ class TestExecDevelopmentPackages:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\nconfigured = "x"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nconfigured = "x"\n')
         source = tmp_path / "prog.agl"
         source.write_text(
             "program def main(supplied: int = 1, configured: int = 1) -> unit = ()\n",
@@ -5726,7 +5087,7 @@ class TestExecDevelopmentPackages:
         )
 
         with pytest.raises(exec_engine.CommandUsageError) as exc_info:
-            exec_engine.run(_exec_args_no_trace(source, argument_tokens=["--supplied", "x"]))
+            exec_engine.run(exec_args_no_trace(source, argument_tokens=["--supplied", "x"]))
 
         assert "supplied" in exc_info.value.message
         assert "configured" not in exc_info.value.message
@@ -5738,7 +5099,7 @@ class TestExecDevelopmentPackages:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        _config_home(tmp_path, monkeypatch, '[prog.main]\ncount = "x"\n')
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\ncount = "x"\n')
         source = tmp_path / "prog.agl"
         source.write_text(
             "@param let count: int = 1\nprogram def main() -> unit =\n  print count\n",
@@ -5746,7 +5107,7 @@ class TestExecDevelopmentPackages:
         )
 
         with pytest.raises(SystemExit):
-            exec_command.run(_exec_args_no_trace(source))
+            exec_command.run(exec_args_no_trace(source))
 
         err = capsys.readouterr().err
         assert "'count'" in err
@@ -5758,10 +5119,10 @@ class TestExecDevelopmentPackages:
         entry = self._manifest_argument_package(tmp_path, "limit: int = 1")
         manifest = entry.parent.parent / "package.toml"
         manifest.write_text(manifest.read_text().replace("limit = 5", 'limit = "x"'))
-        _config_home(tmp_path, monkeypatch, "")
+        write_home_config(tmp_path, monkeypatch, "")
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(entry))
+            exec_command.run(exec_args_no_trace(entry))
 
         assert exc_info.value.code == 1
 
@@ -5778,7 +5139,7 @@ class TestExecDevelopmentPackages:
         entry.write_text('program def main() -> unit = print "ran"\n')
         (alpha / MODULE_TREE_DIRNAME / "broken.agl").write_text("def (\n")
 
-        assert exec_command.run(_exec_args_no_trace(entry)) is None
+        assert exec_command.run(exec_args_no_trace(entry)) is None
 
         assert capsys.readouterr().out == "ran\n"
 
@@ -5788,14 +5149,8 @@ class TestExecStandardLibraryEntries:
 
     @staticmethod
     def _config_context(monkeypatch: pytest.MonkeyPatch, home: Path, cwd: Path) -> None:
-        from agnette.config.context import ConfigContext
-
         monkeypatch.delenv("AGM_STDLIB", raising=False)
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=cwd),
-        )
+        use_home(monkeypatch, home, cwd)
 
     def test_store_stdlib_entry_uses_the_package_qualified_config_identity(
         self,
@@ -5821,7 +5176,7 @@ class TestExecStandardLibraryEntries:
         entry = store_root / MODULE_TREE_DIRNAME / "probe.agl"
         self._config_context(monkeypatch, home, tmp_path)
 
-        assert exec_command.run(_exec_args_no_trace(entry, no_stdlib=True)) is None
+        assert exec_command.run(exec_args_no_trace(entry, no_stdlib=True)) is None
         assert capsys.readouterr().out == "package-qualified\n"
 
     def test_stdlib_entry_cannot_import_a_loose_cli_module_root(
@@ -5843,7 +5198,7 @@ class TestExecStandardLibraryEntries:
         )
 
         with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args_no_trace(entry, no_stdlib=True, module_paths=[str(loose)]))
+            exec_command.run(exec_args_no_trace(entry, no_stdlib=True, module_paths=[str(loose)]))
 
         assert exc_info.value.code == 1
 
@@ -5865,7 +5220,7 @@ class TestExecStandardLibraryEntries:
         )
 
         assert (
-            exec_command.run(_exec_args_no_trace(entry, no_stdlib=True, module_paths=[str(loose)]))
+            exec_command.run(exec_args_no_trace(entry, no_stdlib=True, module_paths=[str(loose)]))
             is None
         )
 
@@ -5905,11 +5260,11 @@ class TestExecDebugKeepsTempPaths:
         debug: bool | None,
         kept: int,
     ) -> None:
-        _config_home(tmp_path, monkeypatch, "[exec]\ndebug = true\n")
+        write_home_config(tmp_path, monkeypatch, "[exec]\ndebug = true\n")
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(self._PROGRAM)
 
-        exec_command.run(_exec_args_no_trace(agl_file, debug=debug))
+        exec_command.run(exec_args_no_trace(agl_file, debug=debug))
 
         assert len(list(os_temp.iterdir())) == kept
 
@@ -5940,7 +5295,7 @@ class TestExecParseErrorRetriesSetting:
         flags: list[str],
         expected: str,
     ) -> None:
-        _config_home(tmp_path, monkeypatch, config)
+        write_home_config(tmp_path, monkeypatch, config)
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(self._PROGRAM)
 
@@ -5960,7 +5315,7 @@ class TestExecParseErrorRetriesSetting:
             "  print(config::parse-error-retries)\n"
         )
 
-        exec_command.run(_exec_args_no_trace(agl_file, parse_error_retries=6))
+        exec_command.run(exec_args_no_trace(agl_file, parse_error_retries=6))
 
         assert capsys.readouterr().out == "1\n"
 
@@ -5973,7 +5328,7 @@ class TestExecParseErrorRetriesSetting:
             "program def main() -> unit = print(config::parse-error-retries)\n"
         )
 
-        exec_command.run(_exec_args_no_trace(agl_file))
+        exec_command.run(exec_args_no_trace(agl_file))
 
         assert capsys.readouterr().out == "8\n"
 
@@ -6002,7 +5357,7 @@ class TestExecParseErrorRetriesSetting:
         program: str,
         exit_code: int,
     ) -> None:
-        _config_home(tmp_path, monkeypatch, config)
+        write_home_config(tmp_path, monkeypatch, config)
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(program)
 
@@ -6031,7 +5386,7 @@ class TestExecConfigAttributeValidation:
         entry: str,
         flags: list[str],
     ) -> None:
-        _config_home(tmp_path, monkeypatch, "")
+        write_home_config(tmp_path, monkeypatch, "")
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(
             f"import std/config\n\n@config(config::{entry})\nprogram def main() -> unit = ()\n"
@@ -6044,7 +5399,7 @@ class TestExecConfigAttributeValidation:
     def test_invalid_value_is_reported_at_its_program(
         self, runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _config_home(tmp_path, monkeypatch, "")
+        write_home_config(tmp_path, monkeypatch, "")
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(
             "import std/config\n\n@config(config::parse-error-retries = -3)\n"

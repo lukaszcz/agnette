@@ -184,6 +184,11 @@ program def main(mode: int) -> unit =
         let empty: array[int] = []
         let _ = empty.remove-at(0)
         ()
+    | 21 =>
+        var values = [10, 20]
+        try
+          let _ = values.remove-at(2)
+        catch IndexError as _ => print(values)
     | _ =>
         let by-key = fn(left: Entry, right: Entry) => left.key - right.key
         let entries = [
