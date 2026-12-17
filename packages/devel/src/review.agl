@@ -5,7 +5,17 @@ import std/fs
 import std/log
 import devel/utils
 
-enum Severity = NIT | LOW | MEDIUM | HIGH | CRITICAL
+enum Severity
+  | @doc("Style, naming, or wording issues that do not affect behavior.")
+    NIT
+  | @doc("Minor bugs with negligible impact, or small maintainability problems.")
+    LOW
+  | @doc("Bugs in edge cases or uncommon scenarios, with limited impact or an easy workaround.")
+    MEDIUM
+  | @doc("Bugs that break main functionality or produce wrong results in common scenarios.")
+    HIGH
+  | @doc("Security vulnerabilities, data loss or corruption, or failures that make the system unusable.")
+    CRITICAL
 
 record Issue
   severity: Severity
