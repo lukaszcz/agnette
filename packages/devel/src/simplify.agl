@@ -1,0 +1,219 @@
+@!doc("Cleanup workflow: parallel reviews of changed code, whose findings one agent applies.")
+
+import std/config
+import std/git
+import std/log
+import devel/parallel
+
+@doc("What a cleanup review looks for.")
+enum Aspect
+  | Reuse
+  | Simplification
+  | Efficiency
+  | Altitude
+
+def Aspect::brief(self) -> text =
+  case self of
+    | Reuse =>
+      """
+      Code that duplicates what already exists. Search the whole codebase, not only the changed files, and name the existing code to use instead.
+        - New functions that reimplement an existing helper, utility or library facility.
+        - Inline logic that an existing helper covers: string and path handling, parsing, validation, environment checks.
+        - Near-duplicates of code in adjacent files and shared modules that should share one abstraction.
+      """
+    | Simplification =>
+      """
+      Code that is more complex than what it does.
+        - Redundant state: stored values that duplicate or can be derived from others.
+        - Parameters added one by one where restructuring or generalizing would do.
+        - Copy-paste with slight variation within the changes.
+        - Deep nesting, needless intermediate steps, dead or unreachable code.
+        - Raw strings or flags where the codebase has constants, enums or dedicated types.
+        - Comments that restate the code or narrate the change instead of explaining a non-obvious reason.
+      """
+    | Efficiency =>
+      """
+      Work that need not be done. Report only costs that matter in practice, not premature optimizations.
+        - Repeated computations, file reads, queries or requests, including per-item ones that can be batched.
+        - Independent slow operations that run one after another.
+        - Blocking or expensive work on startup and other hot paths.
+        - Updates and notifications sent when nothing changed.
+        - Unbounded growth, resources that are never released, reading much more than is used.
+      """
+    | Altitude =>
+      """
+      Changes made at the wrong level of abstraction.
+        - Special cases bolted onto shared code where generalizing the underlying mechanism would remove them.
+        - Workarounds for a symptom whose cause is in code that the change could fix.
+        - Logic in a layer that should not know about it, or details leaking through an interface.
+        - The same decision made in several callers instead of once in what they call.
+        - Abstractions, options or indirection that nothing needs yet.
+      """
+
+let all-aspects: array[Aspect] = [Reuse, Simplification, Efficiency, Altitude]
+
+record Finding
+  @doc("location - file:line")
+  location: text
+  @doc("what is wrong and what it costs")
+  problem: text
+  @doc("the concrete change to make")
+  fix: text
+
+record AspectFindings
+  aspect: Aspect
+  findings: array[Finding]
+
+record SkippedFinding
+  finding: text
+  reason: text
+
+record Report
+  @doc("one-line summaries of the applied cleanups, with their locations")
+  applied: array[text]
+  skipped: array[SkippedFinding]
+
+def principles-prompt() -> text =
+  """
+  ## Principles
+
+  - Preserve behavior. A change to results, errors, side effects or edge cases, for any input, is not a cleanup. The behavior to preserve is that of the code under review.
+  - Prefer clarity to brevity. A cleanup must make the code easier to understand, not only shorter.
+  - Follow the conventions of the codebase and of relevant AGENTS.md files over generic idioms.
+  """
+
+def focus-prompt(focus: text) -> text =
+  if focus == "" => ""
+  else => "## Focus\n\nGive particular weight to: %{focus}"
+
+def find-cleanups-prompt(scope: text, aspect: Aspect, focus: text) -> text =
+  """
+  Review %{scope} for possible cleanups of one kind, described below. Other reviewers cover the other kinds. Do not hunt for bugs.
+
+  Do NOT modify any files, commit, or change the repository in any other way. Only report the cleanups.
+
+  ## What to look for
+
+  %{aspect.brief()}
+
+  %{principles-prompt()}
+
+  %{focus-prompt(focus)}
+
+  ## Response
+
+  Reply with a list of findings. Report only cleanups of the code under review that are worth making, each with a concrete fix. Reply with an empty list if there are none.
+  """
+
+def Agentic::find-cleanups(self, scope: text, aspect: Aspect, focus: text = "") -> AspectFindings =
+  AspectFindings(aspect, self.ask(find-cleanups-prompt(scope, aspect, focus)))
+
+def apply-cleanups-prompt(scope: text, reviews: array[AspectFindings], focus: text) -> text =
+  """
+  Independent reviewers reviewed %{scope} for possible cleanups, each for one aspect. Apply their findings below.
+
+  - Check each finding against the code first. Skip it if it is wrong, not worth the change, or violates the principles below.
+  - Merge findings that describe the same problem.
+  - When findings conflict, apply the one that follows the principles better. If neither does, skip both.
+  - Keep changes minimal and validate them. Revert a cleanup that breaks validation and report it as skipped.
+  - Do NOT commit. Leave the cleanups in the working tree, and do not discard changes that were there before.
+
+  %{principles-prompt()}
+
+  %{focus-prompt(focus)}
+
+  ## Findings
+
+  %{reviews as json}
+
+  ## Response
+
+  Report every finding either as applied or as skipped with the reason. Report merged findings once.
+  """
+
+def Agentic::apply-cleanups(self, scope: text, reviews: array[AspectFindings], focus: text = "") -> Report =
+  self.ask(apply-cleanups-prompt(scope, reviews, focus))
+
+@doc("""
+  Review `scope` for each of `aspects`, at most `jobs` at once, then have `revise-agent` apply the
+  findings in one go, uncommitted. `aspects` is read as a set: order and duplicates do not matter.
+
+  Reviews run in forked processes and fail as `parallel::map` does, before anything is applied.
+""")
+def simplify[V]{Agentic[V]}(
+  scope: text,
+  aspects: array[Aspect],
+  focus: text,
+  review-agent: Agent,
+  revise-agent: V,
+  jobs: int
+) -> Report =
+  log::info-heading("Reviewing")
+  let reviews = parallel::map(jobs, review-agent.find-cleanups(scope, ?, focus), all-aspects.select(aspects.contains))
+  for review in reviews do
+    log::info("%{review.aspect}: %{review.findings.size()} findings")
+    for finding in review.findings do
+      log::info(finding as json)
+  if reviews.all(.findings.is-empty()) =>
+    Report([], [])
+  else =>
+    log::info-heading("Applying cleanups")
+    revise-agent.apply-cleanups(scope, reviews, focus)
+
+@doc("""
+  Describe the changes most likely meant when no scope is given: the uncommitted changes, else the
+  commits not in the upstream branch, else the last commit.
+""")
+def current-changes() -> text =
+  let status = git::status()
+  if
+    | not status.entries.is-empty() => "the uncommitted changes, including untracked files"
+    | status.divergence.select(fn(d) => d.ahead > 0) is Some => "the commits in @{upstream}..HEAD"
+    | else => "the last commit"
+
+def Report::print(self) -> unit =
+  if self.applied.is-empty() =>
+    print "No cleanups applied."
+  else =>
+    print "Applied:"
+    for cleanup in self.applied do
+      print "- %{cleanup}"
+  if not self.skipped.is-empty() =>
+    print "Skipped:"
+    for skipped in self.skipped do
+      print "- %{skipped.finding}: %{skipped.reason}"
+
+@command("devel simplify")
+@doc("""
+Review changes for cleanups in parallel and apply them.
+
+One review agent per aspect looks for missed reuse, needless complexity, inefficiency, and changes made at the wrong level of abstraction. The revise agent then applies the valid findings and leaves them uncommitted. Quality only: use `devel review` to find bugs.
+
+Examples:
+  agm devel simplify
+  agm devel simplify "against main"
+  agm devel simplify "last commit" --focus "memory efficiency"
+  agm devel simplify --aspects '["Reuse", "Altitude"]'
+""")
+program def simplify-main(
+  @arg-std
+  @doc("What to simplify. Default: uncommitted changes, else unpushed commits, else the last commit")
+  scope: text = current-changes(),
+  @doc("What to give particular weight to")
+  focus: text = "",
+  @doc("Aspects to review, one agent each. Default: all")
+  aspects: array[Aspect] = all-aspects,
+  @inherit("devel.review.agent")
+  review-agent: Agent = config::agent,
+  @inherit("devel.revise.agent")
+  @doc("Agent that applies the cleanups")
+  revise-agent: Agent = config::agent,
+  @opt-short("j")
+  @doc("Number of reviews run in parallel. Default: 4")
+  jobs: int = 4
+) -> unit =
+  log::info-heading("Simplify")
+  log::info("scope: %{scope}")
+  log::info("review-agent: %{review-agent}")
+  log::info("revise-agent: %{revise-agent}")
+  simplify(scope, aspects, focus, review-agent, revise-agent, jobs).print()
