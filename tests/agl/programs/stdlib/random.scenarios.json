@@ -3,7 +3,7 @@
     {
       "name": "seed_reproduces_bounded_inclusive_and_uniform_sequences",
       "params": {"mode": 1},
-      "expect": {"stdout": "true\ntrue\ntrue\ntrue\n7\ntrue\ntrue\n", "calls": {}}
+      "expect": {"stdout": "true\ntrue\ntrue\ntrue\n7\n0\ntrue\ntrue\n", "calls": {}}
     },
     {
       "name": "choice_and_optional_choice_handle_populated_and_empty_arrays",
@@ -18,12 +18,17 @@
     {
       "name": "shuffle_reaches_every_permutation_and_uuid_is_version_four",
       "params": {"mode": 4},
-      "expect": {"stdout": "true\ntrue\ntrue\ntrue\n", "calls": {}}
+      "expect": {"stdout": "true\ntrue\ntrue\ntrue\ntrue\n", "calls": {}}
     },
     {
       "name": "choice_on_an_empty_array_raises_the_typed_index_error",
       "params": {"mode": 5},
       "expect": {"stdout": "", "raises": {"type": "IndexError", "fields": {"index": 0, "length": 0}}, "calls": {}}
+    },
+    {
+      "name": "empty_bounded_ranges_raise_range_error",
+      "params": {"mode": 6},
+      "expect": {"stdout": "below 0\nbelow -3\nbetween 5 1\n", "calls": {}}
     }
   ]
 }

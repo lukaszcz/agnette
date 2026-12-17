@@ -4,10 +4,18 @@ import std/errors::IndexError
 @doc("Reset this module's pseudo-random sequence to `value`.")
 extern def seed(value: int) -> unit
 
-@doc("Return an integer in the half-open interval `[0, upper)`.")
+@doc("""
+  Return an integer in the half-open interval `[0, upper)`.
+
+  Raises `RangeError` when `upper` is not positive.
+""")
 extern def below(upper: int) -> int
 
-@doc("Return an integer in the closed interval `[lower, upper]`.")
+@doc("""
+  Return an integer in the closed interval `[lower, upper]`.
+
+  Raises `RangeError` when `lower` exceeds `upper`.
+""")
 extern def between(lower: int, upper: int) -> int
 
 @doc("Return a decimal in the half-open interval `[0, 1)`.")

@@ -20,7 +20,11 @@ extern def stem(path: path) -> text
 extern def extension(path: path) -> Option[text]
 
 @extern-name("with_extension")
-@doc("Replace `path`'s extension with `extension`.")
+@doc("""
+  Replace `path`'s extension with `extension`, which is empty or like `.txt`.
+
+  Raises `RangeError` when `path` has no final component or `extension` is malformed.
+""")
 extern def with-extension(path: path, extension: text) -> path
 
 @extern-name("with_name")

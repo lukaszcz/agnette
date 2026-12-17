@@ -7,11 +7,12 @@ import uuid as uuid_module
 from decimal import Decimal
 from typing import Protocol
 
-from agl import nominals, runtime
+from agl import AglException, nominals, runtime
 
 from agnette.agl.runtime.boundary import raise_index_error
 
 IndexError = nominals.std.errors.IndexError
+RangeError = nominals.std.errors.RangeError
 
 
 def _random() -> random.Random:
@@ -40,14 +41,15 @@ def seed(value: int) -> None:
 def below(upper: int) -> int:
     """Return an integer in the half-open interval ``[0, upper)``."""
     if upper <= 0:
-        raise ValueError(f"Upper bound must be positive, got {upper}")
+        raise AglException(RangeError(message=f"Upper bound must be positive, got {upper}"))
     return _random().randrange(upper)
 
 
 def between(lower: int, upper: int) -> int:
     """Return an integer in the closed interval ``[lower, upper]``."""
     if lower > upper:
-        raise ValueError(f"Lower bound {lower} exceeds upper bound {upper}")
+        message = f"Lower bound {lower} exceeds upper bound {upper}"
+        raise AglException(RangeError(message=message))
     return _random().randint(lower, upper)
 
 

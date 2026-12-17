@@ -1,5 +1,6 @@
 import std/git::Signature
 import std/time
+import std/errors::RangeError
 import std/time::TimeParseError
 
 program def main(mode: int) -> unit =
@@ -40,13 +41,35 @@ program def main(mode: int) -> unit =
         print(parsed.ok() == option)
         print(time::parse-iso?("invalid").is-none())
         print(time::parse?("invalid", "%Y-%m-%d").is-none())
+    | 7 =>
+        # An offset that moves a valid local time past the representable range.
+        try
+          let _ = time::parse-iso("9999-12-31T23:59:59-23:59")
+        catch TimeParseError as error => print(error.raw)
+        try
+          let _ = time::parse("9999-12-31 23:59 -2359", "%Y-%m-%d %H:%M %z")
+        catch TimeParseError as error => print(error.raw)
+    | 8 =>
+        try
+          let _ = time::format-iso(100000000000000.0)
+        catch RangeError as _ => print("format-iso")
+        try
+          let _ = time::format(-100000000000000.0, "%Y")
+        catch RangeError as _ => print("format")
+    | 9 =>
+        let epoch = 1704164645.123456
+        print(time::parse-iso("2024-01-02T03:04:05.123456Z") == epoch)
+        print(time::parse-iso("2024-01-02T04:34:05.123456+01:30") == epoch)
+        print(time::parse-iso("2024-01-02T03:04:05.123456") == epoch)
+        print(time::parse("2024/01/02 04:34:05.123456 +0130", "%Y/%m/%d %H:%M:%S.%f %z") == epoch)
+        print(time::parse("2024/01/02 03:04:05.123456", "%Y/%m/%d %H:%M:%S.%f") == epoch)
     | _ =>
         let epoch: time = time::now()
         print(time::format-iso(epoch).contains("T"))
         print(time::now-iso().contains("T"))
         let earlier = time::monotonic()
-        time::sleep(0.001)
+        time::sleep(0.02)
         let later = time::monotonic()
         print(later > earlier)
-        print(later - earlier > 0.0)
+        print(later - earlier >= 0.01)
         print(time::monotonic() >= later)

@@ -42,6 +42,11 @@
       "name": "named_arguments_use_the_public_regex_parameter_names",
       "params": {"mode": 8},
       "expect": {"stdout": "true\nOption::Some(value = Match(matched = \"42\", start = 5, end = 7, groups = [], named-groups = {}))\n2\nitem-#\n2\na\\+b\\?\\.\n", "calls": {}}
+    },
+    {
+      "name": "invalid_replacement_template_raises_regex_error_with_the_source_pattern",
+      "params": {"mode": 9},
+      "expect": {"stdout": "a\n", "calls": {}}
     }
   ]
 }

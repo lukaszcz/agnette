@@ -42,6 +42,10 @@ program def main(mode: int) -> unit =
         print(regex::replace(pattern = "[0-9]+", s = "item-42", replacement = "#"))
         print(regex::split(pattern = ",", s = "a,b").size())
         print(regex::escape(s = "a+b?."))
+    | 9 =>
+        try
+          let _ = regex::replace("a", "abc", "\\3")
+        catch RegexError as error => print(error.pattern)
     | _ =>
         let _ = regex::test("[", "anything")
         ()

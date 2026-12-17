@@ -12,8 +12,7 @@ Match = nominals.std.regex.Match
 RegexError = nominals.std.regex.RegexError
 
 
-def _regex_error(pattern: str, reason: str) -> NoReturn:
-    message = f"Could not compile regular expression {pattern!r}: {reason}"
+def _regex_error(pattern: str, message: str) -> NoReturn:
     raise AglException(RegexError(message=message, pattern=pattern))
 
 
@@ -23,7 +22,7 @@ def _compile(pattern: str) -> re.Pattern[str]:
     try:
         return re.compile(pattern)
     except re.error as exc:
-        _regex_error(pattern, str(exc))
+        _regex_error(pattern, f"Could not compile regular expression {pattern!r}: {exc}")
 
 
 def _match(match: re.Match[str]) -> object:
@@ -58,7 +57,11 @@ def find_all(pattern: str, s: str) -> object:
 
 def replace(pattern: str, s: str, replacement: str) -> str:
     """Replace all matches using Python ``re`` replacement/backreference syntax."""
-    return _compile(pattern).sub(replacement, s)
+    compiled = _compile(pattern)
+    try:
+        return compiled.sub(replacement, s)
+    except re.error as exc:
+        _regex_error(pattern, f"Invalid replacement {replacement!r}: {exc}")
 
 
 def split(pattern: str, s: str) -> object:

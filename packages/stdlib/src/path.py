@@ -5,11 +5,12 @@ from __future__ import annotations
 import os
 from pathlib import Path, PurePath
 
-from agl import array, nominals, option_none, option_some
+from agl import AglException, array, nominals, option_none, option_some
 
 from agnette.agl.runtime.host_text import scalar_host_text
 
 EncodingError = nominals.std.errors.EncodingError
+RangeError = nominals.std.errors.RangeError
 
 
 def join(parts: list[str]) -> str:
@@ -47,7 +48,8 @@ def with_extension(path: str, extension: str) -> str:
             if target.name
             else "the path has no final component"
         )
-        raise ValueError(f"Cannot give {path!r} the extension {extension!r}: {reason}") from None
+        message = f"Cannot give {path!r} the extension {extension!r}: {reason}"
+        raise AglException(RangeError(message=message)) from None
 
 
 def with_name(path: str, name: str) -> str:
