@@ -4954,6 +4954,26 @@ class TestSandbox:
         assert _srt_command(result) == "cat hello"
         assert _srt_settings(result)["network"]["allowedDomains"] == ["cat.com"]
 
+    def test_workspace_run_config_overrides_the_projects_in_its_workspace(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        self._make_fake_srt(tmp_path / "bin", env)
+        project = _make_workspace_project(tmp_path, env)
+        run_agm(["wt", "new", "feat/x"], env=env, cwd=project / "repo")
+        workspace_config = project / "config" / "feat" / "x"
+        workspace_config.mkdir(parents=True, exist_ok=True)
+        for directory, alias in ((project / "config", "printf"), (workspace_config, "cat")):
+            (directory / "config.toml").write_text(f'[run.echo]\nalias = "{alias}"\n')
+        (project / "config" / "sandbox").mkdir()
+        (project / "config" / "sandbox" / "default.json").write_text(json.dumps(_settings()))
+
+        commands = [
+            _srt_command(run_agm(["run", "echo", "hello"], env=env, cwd=cwd))
+            for cwd in (project / "repo", project / "worktrees" / "feat" / "x")
+        ]
+
+        assert commands == ["printf hello", "cat hello"]
+
     def test_prefers_original_command_settings_before_alias_settings(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:

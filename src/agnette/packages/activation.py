@@ -324,7 +324,8 @@ def load_package_pins(
     """Read exact project package-version pins from the merged config layers.
 
     The layers are those of :func:`~agnette.config.general.config_file_candidates`:
-    no *proj_dir* omits the project layer and no *cwd* the invocation-directory one.
+    no *proj_dir* omits the project and workspace layers, no *cwd* the workspace and
+    invocation-directory ones.
 
     Only the ``[packages]`` section is interpreted here.  Other sections stay
     deliberately lenient during general configuration loading.
@@ -378,8 +379,9 @@ def pinned_store_packages(
 
     Only the layers a sync of *store* covers are read: the install-prefix and
     AgM home layers, and for a project store the project's config too. The
-    invocation directory is never read, so the result does not depend on where
-    the caller runs. A pin naming a version *store* lacks selects nothing here.
+    current workspace's config and the invocation directory's are never read, so
+    the result does not depend on where the caller runs. A pin naming a version
+    *store* lacks selects nothing here.
     """
 
     proj_dir = store.project_dir if store.scope is StoreScope.PROJECT else None

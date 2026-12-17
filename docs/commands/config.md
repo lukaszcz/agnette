@@ -19,10 +19,13 @@ specifies the `agm config` commands and the settings shared by all commands.
 2. the selected AgM home's `config.toml` when distinct (`$AGM_HOME`, otherwise the populated
    installation home, otherwise `$HOME/.agm`);
 3. `<project-config-dir>/config.toml`;
-4. `./.agm/config.toml`.
+4. in a branch workspace, `<project-config-dir>/<branch>/config.toml`, for the branch checked
+   out there;
+5. `./.agm/config.toml`.
 
-A workspace's `<project-config-dir>/<branch>/config.toml` is not one of these layers: only
-its `[deps]` table is read, for the [workspace environment](#agm-config-env).
+So a workspace can override any project setting, except `[project] name`, which is read from the
+project's file only. The current workspace is the one `$REPO_DIR` names, else the one containing
+the current directory.
 
 A layer that exists but cannot be read, or is not valid TOML, fails the command that loads it:
 one `error:` line on stderr naming the file (and the TOML line and column), exit 1. So does a

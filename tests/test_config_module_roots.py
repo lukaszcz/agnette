@@ -13,6 +13,7 @@ from agnette.config.module_roots import (
     load_module_roots,
     resolve_lib_root,
 )
+from tests._git_helpers import add_linked_worktree, init_repo
 
 
 class TestLoadModuleRootsDefaults:
@@ -297,3 +298,24 @@ class TestModuleRootsConfigChecks:
         )
 
         assert load_module_roots(home=home, proj_dir=None, cwd=tmp_path).warnings == ()
+
+
+def test_workspace_config_overrides_lib_root_and_adds_roots(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    project = tmp_path / "project"
+    repo = init_repo(project / "repo", env)
+    workspace = add_linked_worktree(repo, project / "worktrees" / "feat", env, branch="feat")
+    project_config = project / "config"
+    workspace_config = project_config / "feat"
+    workspace_config.mkdir(parents=True)
+    for directory in (project_config, workspace_config):
+        (directory / "lib").mkdir()
+        (directory / "config.toml").write_text(
+            '[modules]\nlib_root = "lib"\nroots = ["lib"]\n', encoding="utf-8"
+        )
+
+    config = load_module_roots(home=tmp_path / "home", proj_dir=project, cwd=workspace)
+
+    assert config.lib_root == ("lib", workspace_config)
+    assert config.extra == (("lib", project_config), ("lib", workspace_config))

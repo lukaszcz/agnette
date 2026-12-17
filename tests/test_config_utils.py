@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from agnette.config.general import (
 )
 from agnette.config.module_roots import load_module_roots
 from agnette.config.sandbox.srt import sandbox_settings_candidates
+from tests._git_helpers import add_linked_worktree, init_repo
 
 
 def test_load_run_config_merges_global_and_local_sections(tmp_path: Path) -> None:
@@ -174,6 +176,96 @@ def test_load_run_config_prefers_dot_agm_memory_after_project_config(tmp_path: P
     assert config.memory_limit_for("other") == "10G"
     assert config.swap_limit_for("echo") == "256M"
     assert config.swap_limit_for("other") == "2G"
+
+
+# --- The workspace config layer ---
+
+
+def _memory_config(directory: Path, **limits: str) -> None:
+    """Write ``[run.<command>] memory`` *limits* to the config file of *directory*."""
+    directory.mkdir(parents=True, exist_ok=True)
+    tables = (f'[run.{command}]\nmemory = "{limit}"\n' for command, limit in limits.items())
+    (directory / "config.toml").write_text("".join(tables), encoding="utf-8")
+
+
+def _workspace_project(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path]:
+    """Return a project and its ``feat/x`` workspace, both configured."""
+    project = tmp_path / "project"
+    repo = init_repo(project / "repo", env)
+    workspace = add_linked_worktree(
+        repo, project / "worktrees" / "feat" / "x", env, branch="feat/x"
+    )
+    _memory_config(project / "config", a="1G", b="1G", c="1G")
+    _memory_config(project / "config" / "feat" / "x", b="2G", c="2G")
+    return project, workspace
+
+
+def test_workspace_config_layers_between_the_project_and_the_invocation_directory(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, workspace = _workspace_project(tmp_path, env)
+    monkeypatch.setenv("REPO_DIR", str(workspace))
+    cwd = tmp_path / "work"
+    _memory_config(cwd / ".agm", c="3G")
+
+    config = load_run_config(home=tmp_path / "home", proj_dir=project, cwd=cwd)
+
+    assert [config.memory_limit_for(command) for command in "abc"] == ["1G", "2G", "3G"]
+
+
+def test_workspace_config_applies_only_in_its_workspace(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    project, _workspace = _workspace_project(tmp_path, env)
+
+    config = load_run_config(home=tmp_path / "home", proj_dir=project, cwd=project / "repo")
+
+    assert config.memory_limit_for("b") == "1G"
+
+
+def test_workspace_config_follows_repo_dir(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, workspace = _workspace_project(tmp_path, env)
+    monkeypatch.setenv("REPO_DIR", str(workspace))
+
+    config = load_run_config(home=tmp_path / "home", proj_dir=project, cwd=project / "repo")
+
+    assert config.memory_limit_for("b") == "2G"
+
+
+def test_workspace_config_is_omitted_without_an_invocation_directory(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, workspace = _workspace_project(tmp_path, env)
+    monkeypatch.setenv("REPO_DIR", str(workspace))
+
+    merged = load_merged_config(home=tmp_path / "home", proj_dir=project, cwd=None)
+
+    assert merged == {"run": {command: {"memory": "1G"} for command in "abc"}}
+
+
+def test_an_invalid_workspace_setting_names_the_workspace_file(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    project, workspace = _workspace_project(tmp_path, env)
+    config_file = project / "config" / "feat" / "x" / "config.toml"
+    config_file.write_text("[run]\nmemory = 3\n", encoding="utf-8")
+
+    with pytest.raises(ConfigKeyError) as caught:
+        load_run_config(home=tmp_path / "home", proj_dir=project, cwd=workspace)
+
+    assert caught.value.file == config_file
+
+
+def test_a_workspace_without_commits_uses_its_config(tmp_path: Path, env: dict[str, str]) -> None:
+    project, workspace = _workspace_project(tmp_path, env)
+    subprocess.run(["git", "switch", "-q", "--orphan", "new"], cwd=workspace, env=env, check=True)
+    _memory_config(project / "config" / "new", b="4G")
+
+    config = load_run_config(home=tmp_path / "home", proj_dir=project, cwd=workspace)
+
+    assert config.memory_limit_for("b") == "4G"
 
 
 # --- Path resolution and env var expansion in config file paths ---

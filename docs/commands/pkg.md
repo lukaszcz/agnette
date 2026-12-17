@@ -785,7 +785,7 @@ never into AgM's own environment.
   installed jointly. `.python` is a link to a generation directory beside it. An empty union
   removes the overlay.
 - **Pins.** Pins come from the install-prefix, home, and project config layers only (not from
-  an invocation directory's `.agm/config.toml`), and add to the index's requirements rather than
+  a workspace's config or an invocation directory's `.agm/config.toml`), and add to the index's requirements rather than
   replace them. A project package selected only by another layer's pin is outside the overlay:
   a run reports its requirements as missing, and the repair hint says to pin it in the project
   config then run `sync --project`, or select it with `switch --project`.
@@ -825,7 +825,8 @@ platform-tools = "1.0.0+linux"
 ```
 
 - **Where.** Pins live in any layered `config.toml` (install prefix, AgM home, project
-  `config/config.toml`, then `.agm/config.toml`) and merge by name with later layers winning.
+  `config/config.toml`, the current branch workspace's `config/<branch>/config.toml`, then
+  `.agm/config.toml`) and merge by name with later layers winning.
 - **What.** A pin selects an exact identity that must already be a valid stored version of the
   project store or, failing that, the global one. It never installs or fetches.
 - **Effect.** A pin affects module roots, command dispatch, help, and completion for the
@@ -834,7 +835,7 @@ platform-tools = "1.0.0+linux"
   execution root still takes precedence.
 - **`std`** cannot be pinned, and a pin of it is an error.
 - **Sync layers.** Global `sync` reads the install-prefix and home layers, and `--project` also
-  the project layer; the invocation directory is never read.
+  the project layer; workspace config and the invocation directory are never read.
 
 ## The `std` package
 

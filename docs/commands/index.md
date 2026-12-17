@@ -94,7 +94,7 @@ AgM itself reads these variables:
 | Variable | Effect |
 | --- | --- |
 | `PROJ_DIR` | The project to use when the current directory is not inside one |
-| `REPO_DIR` | The current workspace, when it names a checkout of the project; otherwise the workspace is found from the current directory |
+| `REPO_DIR` | The current workspace, when it names one of the project's; otherwise the workspace is found from the current directory |
 | `AGM_HOME` | The AgM home, which holds the user-level `config.toml`, sandbox settings, the global AgL library and the package store. Defaults to a populated `.agm` beside the installed executable, else `~/.agm` |
 | `AGM_STDLIB` | Replaces the AgL standard library ([module resolution](agl.md#module-resolution)) |
 | `XDG_CACHE_HOME` | Where per-session shell files are kept (`agm/shell/`); defaults to `~/.cache` |
@@ -108,11 +108,12 @@ Settings are layered TOML files, merged by key, later layers overriding earlier 
 1. `<install-prefix>/.agm/config.toml`, when AgM is installed under a prefix;
 2. the AgM home's `config.toml`;
 3. the project's `config/config.toml`;
-4. `.agm/config.toml` in the directory `agm` is invoked from.
+4. in a branch workspace, its `config/<branch>/config.toml`;
+5. `.agm/config.toml` in the directory `agm` is invoked from.
 
 | Table | Configures | Reference |
 | --- | --- | --- |
-| `[project]` | `name`: the project name, used for tmux session names | [Workspaces](workspaces.md) |
+| `[project]` | `name`: the project name, used for tmux session names; read from the project's `config.toml` only | [Workspaces](workspaces.md) |
 | `[deps]` | The dependencies of each workspace and the checkout it selects for each; maintained by `agm dep` | [Dependencies](dependencies.md) |
 | `[run]`, `[run.<command>]` | Sandbox memory and swap limits, pseudo-terminal, command aliases | [Sandboxing](run.md) |
 | `[exec]`, `[repl]`, `[agent]`, `[modules]` | AgL engine settings, REPL settings, agent defaults, module roots | [AgL workflow DSL](agl.md) |
@@ -133,8 +134,8 @@ config/
 ├── setup.sh           setup script run in a new workspace
 ├── sandbox/           sandbox settings, <command>.json and default.json
 ├── .<name>            other dot files and directories, copied into each new worktree
-└── <branch>/          workspace config: config.toml ([deps] only), .env, .env.local,
-                       env.sh, dot files
+└── <branch>/          workspace config: config.toml (settings and [deps]), .env,
+                       .env.local, env.sh, dot files
 ```
 
 - **Environment files** feed the [workspace environment](#environment-variables). Use `.env`

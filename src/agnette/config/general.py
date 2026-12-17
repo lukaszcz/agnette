@@ -12,7 +12,7 @@ from typing import Generic, NamedTuple, TypeVar
 from tomlkit.exceptions import TOMLKitError
 
 from agnette.agl.warnings import WarningLevel, warning_level_setting
-from agnette.agm.project.layout import project_config_dir
+from agnette.agm.project.layout import current_workspace, project_config_dir
 from agnette.config.home import agm_home_dir, agm_path_candidates
 from agnette.core.fs import mkdir, write_text
 from agnette.core.path import display_path
@@ -195,13 +195,19 @@ def config_file_candidates(
     cwd: Path | None,
     env: Mapping[str, str] | None = None,
 ) -> list[Path]:
-    """Config files from least to most specific: install prefix, AgM home, project, *cwd*.
+    """Config files from least to most specific: install prefix, AgM home, project,
+    current branch workspace, *cwd*.
 
-    A *cwd* of ``None`` omits the invocation-directory layer.
+    A *cwd* of ``None`` omits the workspace and invocation-directory layers.
     """
     candidates = agm_path_candidates(home=home, relative_path=Path(CONFIG_FILE_NAME), env=env)
     if proj_dir is not None:
-        candidates.append(project_config_dir(proj_dir) / CONFIG_FILE_NAME)
+        config_dir = project_config_dir(proj_dir)
+        candidates.append(config_dir / CONFIG_FILE_NAME)
+        if cwd is not None:
+            workspace = current_workspace(proj_dir, cwd=cwd, env=None if env is None else dict(env))
+            if workspace is not None and workspace.branch is not None:
+                candidates.append(config_dir / workspace.branch / CONFIG_FILE_NAME)
     if cwd is not None:
         candidates.append(cwd / ".agm" / CONFIG_FILE_NAME)
     return candidates

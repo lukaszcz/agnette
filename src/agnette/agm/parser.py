@@ -143,6 +143,8 @@ _HELP_TEXTS: dict[str, str] = {
           the AgM home's config.toml ($AGM_HOME, else an installed
             <install-prefix>/.agm, else ~/.agm)
           the project config directory's config.toml
+          in a branch workspace, the project config directory's
+            <branch>/config.toml
           ./.agm/config.toml
 
         Path-valued settings, including [modules] lib_root and roots, expand ~

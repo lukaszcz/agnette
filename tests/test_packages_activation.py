@@ -40,6 +40,7 @@ from agnette.packages.model import PackageInfo
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
+from tests._git_helpers import add_linked_worktree, init_repo
 from tests._package_helpers import package_info
 
 
@@ -1763,3 +1764,23 @@ def test_package_pins_are_read_again_after_their_config_layer_changes(tmp_path: 
     assert load_package_pins(home=home, proj_dir=project, cwd=project, env={}) == {
         "alpha": semver.Version.parse("2.0.0")
     }
+
+
+def test_workspace_config_pins_override_the_projects(tmp_path: Path, env: dict[str, str]) -> None:
+    project = tmp_path / "project"
+    repo = init_repo(project / "repo", env)
+    workspace = add_linked_worktree(repo, project / "worktrees" / "feat", env, branch="feat")
+    workspace_config = project / "config" / "feat"
+    workspace_config.mkdir(parents=True)
+    for directory, version in ((workspace_config.parent, "1.0.0"), (workspace_config, "2.0.0")):
+        (directory / "config.toml").write_text(
+            f'[packages]\nalpha = "{version}"\n', encoding="utf-8"
+        )
+    home = tmp_path / "home"
+
+    versions = [
+        str(load_package_pins(home=home, proj_dir=project, cwd=cwd, env=env)["alpha"])
+        for cwd in (None, repo, workspace)
+    ]
+
+    assert versions == ["1.0.0", "1.0.0", "2.0.0"]

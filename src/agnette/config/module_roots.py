@@ -14,7 +14,8 @@ Config schema (in any of the layered ``config.toml`` files):
     ]
 
 Layering follows the same order as all other AgM config:
-    install-prefix and AgM home config.toml  →  project config/config.toml  →  cwd/.agm/config.toml
+    install-prefix and AgM home config.toml  →  project config/config.toml
+    →  branch workspace config/<branch>/config.toml  →  cwd/.agm/config.toml
 
 For ``lib_root``, later layers override earlier ones (last-write-wins).
 For ``roots``, entries from *all* layers are accumulated (union).
@@ -81,8 +82,8 @@ def load_module_roots(
 ) -> ModuleRootsConfig:
     """Read module-root configuration from all AgM config layers.
 
-    Visits each config file in layering order (install prefix → home → project → cwd).  For
-    ``[modules] lib_root``, later files override earlier ones.  For
+    Visits each config file in layering order (install prefix → home → project →
+    workspace → cwd).  For ``[modules] lib_root``, later files override earlier ones.  For
     ``[modules] roots``, entries from all files are accumulated.
 
     Each path retains the directory of the config file that declared it as its

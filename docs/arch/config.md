@@ -1,6 +1,6 @@
 # Configuration
 
-AgM is configured through layered TOML files resolved relative to a *config context* — the AgM home, the current project directory, and the invocation directory — and merged so that more specific scopes override more general ones. Commands read only the sections they need.
+AgM is configured through layered TOML files resolved relative to a *config context* — the AgM home, the current project directory and workspace, and the invocation directory — and merged so that more specific scopes override more general ones. Commands read only the sections they need.
 
 ## Config Context
 
@@ -24,7 +24,7 @@ See [highlighting](highlighting.md) for components and
 
 ## Layering and Precedence
 
-General configuration merges from least to most specific: install prefix, AgM home, project config directory, then the invocation directory's `.agm/config.toml`; the loaders accept `cwd=None` to drop that last layer for cwd-independent reads (sync coverage), and relative paths then anchor only to their config file's directory. Tables merge by key. Path-valued settings anchor when read as paths by the declaration that types them (`PathAnchor` of the defining layer, a manifest's its package root; `GeneralConfig.anchors`): relative to their defining file (else the invocation directory when that path does not exist), interpolating `%{VAR}` *leniently* — an unresolved hole stays verbatim, so an irrelevant section never prevents loading.
+General configuration merges from least to most specific: install prefix, AgM home, project config directory, the current branch workspace's subdirectory of it, then the invocation directory's `.agm/config.toml` (`config_file_candidates` is the one list); the loaders accept `cwd=None` to drop the last two layers for cwd-independent reads (sync coverage), and relative paths then anchor only to their config file's directory. Tables merge by key. Path-valued settings anchor when read as paths by the declaration that types them (`PathAnchor` of the defining layer, a manifest's its package root; `GeneralConfig.anchors`): relative to their defining file (else the invocation directory when that path does not exist), interpolating `%{VAR}` *leniently* — an unresolved hole stays verbatim, so an irrelevant section never prevents loading.
 
 Sections are consumed by specific features: `[run]`, `[exec]`, `[repl]`, `[agent]` ([agents.md](agents.md)), `[modules]`, `[packages]` (exact package-version pins), `[deps]` (workspace dependency branches), `[warnings]` (static-warning levels by name, merged by key). The `agm config` group copies project config into a workspace, prints its environment, and creates missing files.
 
