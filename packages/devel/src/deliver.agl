@@ -231,10 +231,7 @@ def Agentic::select-ready-tasks(self, merged: array[path], in-progress: array[pa
   let started = dict::from-entries(merged.concat(in-progress).map(Pair(?, true)), dict::KeepFirst)
   ready.map(path::absolute).select(fn(task-file: path) => not started.contains(task-file))
 
-@doc("""
-  Implement `task-file` in the current worktree, verify it with `verify-agent` if `verify`, refine
-  it as `refine-task` does, and commit the result. Reviews are copied to `main-dir`.
-""")
+@doc("Implement `task-file` in the current worktree, verify it with `verify-agent` if `verify`, refine it as `refine-task` does, and commit the result.")
 def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agent: Agent, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool, simplify: bool) -> unit =
   log::info-heading("Implementing task %{task-file}")
   let base = git::resolve("HEAD")
