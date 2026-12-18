@@ -14,7 +14,8 @@ and `AGM_*` variables; AgL sources use `.agl`.
 
 ## Documentation
 
-The [documentation landing page](docs/index.md) links the
+Start with the [tutorial](docs/tutorial/index.md). The
+[documentation landing page](docs/index.md) also links the
 [AgL language reference](docs/agl/reference/index.md), the
 [command reference](docs/commands/index.md), and the [architecture guide](docs/arch/index.md).
 `agm help [COMMAND]` prints command help.

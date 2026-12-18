@@ -1,5 +1,5 @@
 site_name: Agnette documentation
-site_description: AgL language reference, AgM command reference, and Agnette architecture
+site_description: Agnette tutorial, AgL language reference, AgM command reference, and architecture
 site_url: !ENV [READTHEDOCS_CANONICAL_URL, '']
 repo_url: https://github.com/lukaszcz/agm
 edit_uri: ''
@@ -41,6 +41,13 @@ validation:
 
 nav:
   - Home: index.md
+  - Tutorial:
+      - Overview: tutorial/index.md
+      - Projects and workspaces: tutorial/projects.md
+      - Configuration: tutorial/configuration.md
+      - Shell commands and agents: tutorial/agl.md
+      - Custom commands: tutorial/commands.md
+      - Development workflows: tutorial/devel.md
   - AgL:
       - Overview: agl/reference/index.md
       - Lexical structure: agl/reference/lexical-structure.md

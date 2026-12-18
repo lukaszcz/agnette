@@ -1,9 +1,10 @@
-"""Static-compile guard for every AgL snippet in the reference docs.
+"""Static-compile guard for every AgL snippet in the reference docs and the tutorial.
 
-Every ```agl fenced block under ``docs/agl/reference/*.md`` is discovered and
-run through AgL's full static pipeline (lex → parse → scope → typecheck →
-matchcompile → lower), with no agent ever executed. This keeps the
-documentation's examples from silently rotting as the language evolves.
+Every ```agl fenced block under ``docs/agl/reference/*.md`` and
+``docs/tutorial/*.md`` is discovered and run through AgL's full static pipeline
+(lex → parse → scope → typecheck → matchcompile → lower), with no agent ever
+executed. This keeps the documentation's examples from silently rotting as the
+language evolves.
 
 Adjacent ``agl-context`` comments supply hidden source lines prepended to the
 body. An ``agl-check`` comment anywhere in that metadata block declares the
@@ -42,12 +43,13 @@ from agnette.agl import PipelineDriver
 from agnette.agl.highlight.context import HiddenContext, agl_fences
 from agnette.agl.runtime.agents import AgentRequest
 
-_REFERENCE_DIR = Path(__file__).resolve().parents[1] / "docs" / "agl" / "reference"
+_DOCS_DIR = Path(__file__).resolve().parents[1] / "docs"
+_SNIPPET_DIRS = (_DOCS_DIR / "agl" / "reference", _DOCS_DIR / "tutorial")
 
 
 @dataclass(frozen=True)
 class Snippet:
-    """One ```agl fenced block extracted from a reference document."""
+    """One ```agl fenced block extracted from a guarded document."""
 
     path: Path
     line: int  # 1-based source line of the opening fence
@@ -56,11 +58,11 @@ class Snippet:
 
     @property
     def id(self) -> str:
-        return f"{self.path.name}:{self.line}"
+        return f"{self.path.parent.name}/{self.path.name}:{self.line}"
 
 
-def _discover_snippets(directory: Path = _REFERENCE_DIR) -> list[Snippet]:
-    """Collect every ```agl block and its compilation expectation."""
+def _discover_snippets(directory: Path) -> list[Snippet]:
+    """Collect every ```agl block of *directory*'s documents and its compilation expectation."""
     snippets: list[Snippet] = []
     for path in sorted(directory.glob("*.md")):
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -78,7 +80,7 @@ def _discover_snippets(directory: Path = _REFERENCE_DIR) -> list[Snippet]:
     return snippets
 
 
-_SNIPPETS = _discover_snippets()
+_SNIPPETS = [snippet for directory in _SNIPPET_DIRS for snippet in _discover_snippets(directory)]
 
 
 @pytest.mark.parametrize("prefix", ["", "    ", "> ", "  > >   "])
@@ -110,7 +112,7 @@ def test_document_context_is_compiled(tmp_path: Path, prefix: str, header: str) 
     assert snippets[0].marker is None
     assert snippets[1].marker == "error"
     for snippet in snippets:
-        test_reference_doc_snippet(snippet)
+        test_doc_snippet(snippet)
     assert not _statically_compiles("let p = Point(x = 1)")[0]
 
 
@@ -137,7 +139,7 @@ def test_document_fence_variants_compile(
     snippets = _discover_snippets(tmp_path)
     assert len(snippets) == 1
     assert snippets[0].source == "let x = 1\nlet y = x\n\nlet z = y"
-    test_reference_doc_snippet(snippets[0])
+    test_doc_snippet(snippets[0])
 
 
 def test_compiling_fragment_with_context_must_drop_marker(tmp_path: Path) -> None:
@@ -148,7 +150,7 @@ def test_compiling_fragment_with_context_must_drop_marker(tmp_path: Path) -> Non
     )
     snippet = _discover_snippets(tmp_path)[0]
     with pytest.raises(AssertionError):
-        test_reference_doc_snippet(snippet)
+        test_doc_snippet(snippet)
 
 
 _WARNING_SNIPPET = '```agl\nprogram def main(name: text) -> unit =\n  exec "echo %{name}"\n```\n'
@@ -158,22 +160,22 @@ def test_unmarked_snippet_must_not_warn(tmp_path: Path) -> None:
     (tmp_path / "example.md").write_text(_WARNING_SNIPPET, encoding="utf-8")
     snippet = _discover_snippets(tmp_path)[0]
     with pytest.raises(AssertionError):
-        test_reference_doc_snippet(snippet)
+        test_doc_snippet(snippet)
 
 
 def test_warns_snippet_must_warn(tmp_path: Path) -> None:
     document = tmp_path / "example.md"
     document.write_text("<!-- agl-check: warns -->\n" + _WARNING_SNIPPET, encoding="utf-8")
-    test_reference_doc_snippet(_discover_snippets(tmp_path)[0])
+    test_doc_snippet(_discover_snippets(tmp_path)[0])
     document.write_text("<!-- agl-check: warns -->\n```agl\nlet x = 1\n```\n", encoding="utf-8")
     with pytest.raises(AssertionError):
-        test_reference_doc_snippet(_discover_snippets(tmp_path)[0])
+        test_doc_snippet(_discover_snippets(tmp_path)[0])
 
 
-def test_reference_docs_do_not_skip_snippets() -> None:
-    """Every reference snippet must have an executable test expectation."""
+def test_docs_do_not_skip_snippets() -> None:
+    """Every guarded snippet must have an executable test expectation."""
     skipped = [snippet.id for snippet in _SNIPPETS if snippet.marker == "skip"]
-    assert not skipped, f"reference snippets must not opt out of testing: {skipped}"
+    assert not skipped, f"documentation snippets must not opt out of testing: {skipped}"
 
 
 def _unused_agent(request: AgentRequest) -> str:
@@ -207,7 +209,7 @@ def _statically_compiles(source: str) -> tuple[bool, list[str], list[str]]:
 
 
 @pytest.mark.parametrize("snippet", _SNIPPETS, ids=[snippet.id for snippet in _SNIPPETS])
-def test_reference_doc_snippet(snippet: Snippet) -> None:
+def test_doc_snippet(snippet: Snippet) -> None:
     compiles, diagnostics, warnings = _statically_compiles(snippet.source)
     if snippet.marker in {"error", "fragment"}:
         assert not compiles, (
