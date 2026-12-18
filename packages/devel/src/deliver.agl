@@ -147,7 +147,9 @@ def select-next-task-prompt(task-file: Option[path], tasks-dir: path) -> text =
 def Agentic::select-next-task(self, task-file: Option[path], tasks-dir: path) -> Option[path] =
   self.ask(select-next-task-prompt(task-file, tasks-dir))
 
-# Returns the next task reported by the verification that completed `task-file`.
+@doc("""
+  Revise the implementation of `task-file` until `verify` reports it complete, and return the next task that `verify` names.
+""")
 def Agentic::revise-until-complete(self, task-file: path, verify: () -> VerifyResult) -> Option[path] =
   var next-task: Option[path] = None
   do
@@ -164,8 +166,9 @@ def Agentic::revise-until-complete(self, task-file: path, verify: () -> VerifyRe
   until r is Complete
   next-task
 
-# Refines the changes made since `base`, the commit the task started from: reviews and revises
-# them, then, if `simplify`, applies and commits cleanups.
+@doc("""
+  Review and revise the changes made since `base` to implement `task-file`, in at most `max-refine-steps` rounds, then, if `simplify`, apply cleanups of them and commit those.
+""")
 def refine-task[V]{Agentic[V]}(task-file: path, base: git::ref, review-agent: Agent, revise-agent: V, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool, simplify: bool) -> unit =
   let scope = "the changes since %{base} (implementing %{task-file})"
   if max-refine-steps > 0 =>
@@ -228,7 +231,10 @@ def Agentic::select-ready-tasks(self, merged: array[path], in-progress: array[pa
   let started = dict::from-entries(merged.concat(in-progress).map(Pair(?, true)), dict::KeepFirst)
   ready.map(path::absolute).select(fn(task-file: path) => not started.contains(task-file))
 
-# Runs in a forked worker, in the worktree of the task.
+@doc("""
+  Implement `task-file` in the current worktree, verify it with `verify-agent` if `verify`, refine
+  it as `refine-task` does, and commit the result. Reviews are copied to `main-dir`.
+""")
 def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agent: Agent, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool, simplify: bool) -> unit =
   log::info-heading("Implementing task %{task-file}")
   let base = git::resolve("HEAD")

@@ -55,7 +55,10 @@ def revise-issue-prompt(issue: Issue) -> text =
 def Agentic::revise-issue(self, issue: Issue) -> ReviseIssueResponse =
   self.ask(revise-issue-prompt(issue))
 
-# Returns true if at least one valid issue is MEDIUM, HIGH or CRITICAL.
+@doc("""
+  Revise the issues of `review` one at a time, and return whether a valid one was MEDIUM, HIGH or
+  CRITICAL.
+""")
 def Agentic::revise-review(self, review: Review) -> bool =
   var ct: bool = false
   for issue in review.issues do
