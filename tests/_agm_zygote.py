@@ -75,6 +75,8 @@ _PRELOADED = (
     "agnette.agm.cli_support.program_options",
     "agnette.agm.commands.exec_program",
     "agnette.agl.pipeline",
+    # Loaded only by a parse, which most commands reach; its Lark tables cost a cold build.
+    "agnette.agl.parser",
     "agnette.agl.runtime",
     "agnette.agl.repl",
     "agnette.agl.eval.ir_interpreter",
