@@ -266,6 +266,21 @@ class TestNewSession:
         assert "worktree add -b feature" in out
         assert "tmux send-keys" in out
 
+    def test_plans_new_worktree_in_a_project_with_env_sh(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        dry_run.set_enabled(True)
+        project = _make_git_project(tmp_path, env)
+        (project / "config" / "env.sh").write_text("export FROM_ENV_SH=1\n")
+
+        create_workspace(detached=True, pane_count=None, parent=None, branch="feature", cwd=project)
+
+        assert "worktree add -b feature" in capsys.readouterr().out
+        assert not (project / "worktrees" / "feature").exists()
+
     def test_plans_new_worktree_from_parent_start_point(
         self,
         tmp_path: Path,

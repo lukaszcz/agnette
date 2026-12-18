@@ -14,6 +14,7 @@ from pathlib import Path
 from dotenv.parser import parse_stream
 from dotenv.variables import parse_variables
 
+from agnette.core import dry_run
 from agnette.core.fs import read_text_arg
 from agnette.core.path import display_path
 from agnette.core.process import exit_for_spawn_error
@@ -118,7 +119,8 @@ def source_env_files(
     The files are sourced in a single shell so later files can observe shell
     variables created by earlier files. Missing files are ignored. Any shell
     side effects still happen while sourcing. The files' output is shown, on
-    stderr, only when sourcing fails.
+    stderr, only when sourcing fails. The shell runs in *cwd*, or, when a dry
+    run only planned that directory, in its nearest existing ancestor.
     """
 
     base_env = clone_env(env)
@@ -138,7 +140,7 @@ def source_env_files(
         result = subprocess.run(
             command,
             capture_output=True,
-            cwd=cwd,
+            cwd=None if cwd is None else dry_run.runnable_cwd(cwd),
             env=base_env,
             check=False,
         )

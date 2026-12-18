@@ -19,6 +19,19 @@ def enabled() -> bool:
     return _ENABLED
 
 
+def runnable_cwd(cwd: Path) -> Path:
+    """Return the working directory for a command that a dry run still has to run in *cwd*.
+
+    A dry run creates no directory, so one it only planned is replaced by its
+    nearest existing ancestor. A real run, and an existing *cwd*, return *cwd*
+    unchanged.
+    """
+
+    if not _ENABLED:
+        return cwd
+    return next(ancestor for ancestor in (cwd, *cwd.parents) if ancestor.is_dir())
+
+
 def format_command(cmd: list[str]) -> str:
     return " ".join(shlex.quote(part) for part in cmd)
 
