@@ -243,8 +243,7 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
   refine-task(task-file, base, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews, simplify)
   for review-file in fs::glob("reviews/*", ".agent-files") do
     fs::copy(".agent-files/%{review-file}", "%{main-dir}/.agent-files/%{review-file}")
-  if not git::is-clean() =>
-    exec-agent.commit()
+  exec-agent.commit()
 
 @doc("""
   Merge the branch of a delivered task into the current one, resolving conflicts, and return its task file.
