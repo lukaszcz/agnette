@@ -247,8 +247,7 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
     exec-agent.commit()
 
 @doc("""
-  Merge the branch of a delivered task into the current one, resolving conflicts, and return its
-  task file.
+  Merge the branch of a delivered task into the current one, resolving conflicts, and return its task file.
 
   Raises `Abort` if the merge is left unfinished.
 """)
@@ -267,8 +266,7 @@ def require-positive-jobs(jobs: int) -> unit =
 @doc("""
   Deliver the tasks like `deliver-plan`, up to `jobs` at once, each in its own worktree.
 
-  Finished tasks are merged into the current branch by `exec-agent`. See `parallel::schedule` and
-  `parallel::in-worktrees` for how tasks run, fail and are cleaned up.
+  Finished tasks are merged into the current branch by `exec-agent`. See `parallel::schedule` and `parallel::in-worktrees` for how tasks run, fail and are cleaned up.
 """)
 def Session::deliver-plan-parallel(
   self,
