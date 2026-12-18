@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+
 
 def main() -> None:
     """Run the CLI, its dataclasses served from the compiled-code cache."""
@@ -10,4 +12,9 @@ def main() -> None:
     install_code_cache()
     from agnette.agm.cli import main as cli_main
 
-    cli_main()
+    try:
+        cli_main()
+    finally:
+        # Interpreter teardown otherwise scans the whole heap for cycles, a third of a
+        # short run; exit never promised to finalize objects left in cycles.
+        gc.freeze()

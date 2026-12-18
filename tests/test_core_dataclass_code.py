@@ -11,9 +11,7 @@ from typing import NoReturn
 
 import pytest
 
-import agnette.agm.cli
 import agnette.core.dataclass_code as dataclass_code
-from agnette.agm.main import main
 from agnette.core.dataclass_code import CodeCache, default_code_cache_path, install_code_cache
 
 
@@ -193,22 +191,3 @@ def test_installing_serves_dataclasses_from_the_cache_and_saves_it_at_exit(
     assert point(1, 2) == point(1, 2)
     _refuse_compiling(monkeypatch)
     _define_point(CodeCache(path), monkeypatch)
-
-
-def test_the_executable_installs_the_cache_before_loading_the_cli(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[str] = []
-
-    def install() -> None:
-        calls.append("install")
-
-    def cli() -> None:
-        calls.append("cli")
-
-    monkeypatch.setattr(dataclass_code, "install_code_cache", install)
-    monkeypatch.setattr(agnette.agm.cli, "main", cli)
-
-    main()
-
-    assert calls == ["install", "cli"]

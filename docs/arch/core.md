@@ -31,7 +31,7 @@ Only signals with a Python handler are held; helper threads take none (`start_si
 
 ## Startup
 
-`core/dataclass_code.py` caches the compiled methods `dataclasses` generates (a third of a cold start otherwise) in a per-interpreter marshal file under `core/cache.py`'s `$XDG_CACHE_HOME/agm`; the `agm` executable (`agm/main.py`) installs it before importing the CLI.
+`core/dataclass_code.py` caches the compiled methods `dataclasses` generates (a third of a cold start otherwise) in a per-interpreter marshal file under `core/cache.py`'s `$XDG_CACHE_HOME/agm`; the `agm` executable (`agm/main.py`) installs it before importing the CLI, and freezes the heap on exit so interpreter teardown skips a cyclic-GC pass over it.
 
 ## HTTP Transport
 

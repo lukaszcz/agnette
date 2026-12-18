@@ -1,0 +1,47 @@
+"""The ``agm`` executable: what it sets up around the CLI."""
+
+from __future__ import annotations
+
+import gc
+from collections.abc import Iterator
+
+import pytest
+
+import agnette.agm.cli
+import agnette.core.dataclass_code as dataclass_code
+from agnette.agm.main import main
+
+
+@pytest.fixture
+def calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """Record the cache installation and the CLI run, which exits with status 3."""
+    recorded: list[str] = []
+
+    def install() -> None:
+        recorded.append("install")
+
+    def cli() -> None:
+        recorded.append("cli")
+        raise SystemExit(3)
+
+    monkeypatch.setattr(dataclass_code, "install_code_cache", install)
+    monkeypatch.setattr(agnette.agm.cli, "main", cli)
+    yield recorded
+    gc.unfreeze()
+
+
+def test_the_cache_is_installed_before_the_cli_loads(calls: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        main()
+
+    assert calls == ["install", "cli"]
+
+
+def test_the_cli_status_is_the_exit_status_and_the_heap_is_left_frozen(
+    calls: list[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit:
+        main()
+
+    assert exit.value.code == 3
+    assert gc.get_freeze_count() > 0
