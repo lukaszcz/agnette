@@ -1645,8 +1645,10 @@ def main() -> None:
     Click runs non-standalone so its usage errors reach :func:`_exit_for_cli_error`
     rather than Click's own renderer; the status it returns is then the exit code.
     """
+    from agnette.agm.cli_support.command_tree import for_command_line
+
     try:
-        status = app(standalone_mode=False)
+        status = for_command_line(app, sys.argv[1:])(standalone_mode=False)
     except (Exception, KeyboardInterrupt) as exc:
         from agnette.agm.cli_support.agl_errors import exit_for_agl_exception
 

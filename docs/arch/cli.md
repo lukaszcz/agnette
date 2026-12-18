@@ -4,7 +4,7 @@ AgM's entry point is a Typer application that defines the command tree, parses a
 
 ## Command Tree
 
-A root app plus one sub-app per command group. `src/agnette/agm/commands/` mirrors the tree (`agm pkg check` → `commands/pkg/check.py`); the Typer wiring stays in `cli.py`. Handlers are imported at dispatch, so unrelated command domains do not add to startup.
+A root app plus one sub-app per command group. `src/agnette/agm/commands/` mirrors the tree (`agm pkg check` → `commands/pkg/check.py`); the Typer wiring stays in `cli.py`. Handlers are imported at dispatch, so unrelated command domains do not add to startup. A run builds Click commands only for the built-ins its command line names (`cli_support/command_tree.py`); a level whose word names none, and shell completion, get the whole level.
 
 `agm dev` owns development and integration tooling. `dev highlight` exports portable AgL definitions through the highlighting target registry ([highlighting.md](highlighting.md)); CLI choices and completion use its keys, while grammar construction is deferred until generation. `dev definition` prints declaration locations from `agl/navigation.py` ([agl/hosting.md](agl/hosting.md)).
 

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
 from typer.core import TyperCommand, TyperGroup
+from typer.models import CommandInfo, TyperInfo
 
 CommandParam = ParamSpec("CommandParam")
 CommandReturn = TypeVar("CommandReturn")
@@ -17,6 +18,8 @@ class Context:
     info_name: str | None
     parent: Context | None
     args: list[str]
+    command: object
+    def find_root(self) -> Context: ...
 
 
 class Exit(Exception):
@@ -24,6 +27,8 @@ class Exit(Exception):
 
 
 class Typer:
+    registered_commands: list[CommandInfo]
+    registered_groups: list[TyperInfo]
     def __init__(
         self,
         *,
