@@ -5,11 +5,9 @@ import std/git
 import devel/utils
 
 @doc("""
-  Merge `ref` into the current branch, having the agent resolve conflicts: in a chat if
-  `interactive`, otherwise unattended.
+  Merge `ref` into the current branch, having the agent resolve conflicts: in a chat if `interactive`, otherwise unattended.
 
-  Merge configuration such as `merge.ff`, `merge.autoStash` and `merge.log` does not apply; see
-  `std/git::merge`.
+  Merge configuration such as `merge.ff`, `merge.autoStash` and `merge.log` does not apply; see `std/git::merge`.
 
   Raises `GitError` when git cannot merge `ref`.
 """)
@@ -24,7 +22,8 @@ def Agentic::merge(self, ref: git::ref, interactive: bool = false) -> unit =
     | _ => ()
 
 def Agentic::commit(self) -> unit =
-  self.ask("Commit changes on the current branch.")
+  if not git::is-clean() =>
+    self.ask("Commit changes on the current branch.")
 
 @command("devel merge")
 @doc("Merge given ref and fix all conflicts.")
@@ -37,7 +36,7 @@ program def merge-main(
   agent.merge(ref, interactive)
 
 @command("devel commit")
-@doc("Commit changes on the current branch.")
+@doc("Commit changes on the current branch; does nothing when there are none.")
 program def commit-main(
   agent: Agent = config::agent
 ) -> unit =
