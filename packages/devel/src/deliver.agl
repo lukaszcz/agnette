@@ -163,9 +163,10 @@ def Agentic::revise-until-complete(self, task-file: path, verify: () -> VerifyRe
   until r is Complete
   next-task
 
-def refine-task[R, V]{Agentic[R], Agentic[V]}(task-file: path, review-agent: R, revise-agent: V, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool) -> unit =
+# Reviews the commits made since `base`, the commit the task started from.
+def refine-task[R, V]{Agentic[R], Agentic[V]}(task-file: path, base: git::ref, review-agent: R, revise-agent: V, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool) -> unit =
   if max-refine-steps > 0 =>
-    review::refine("the implementation of %{task-file}", review::default-aspects ++ ", adherence to %{task-file}", review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews)
+    review::refine("the changes since %{base} (implementing %{task-file})", review::default-aspects ++ ", adherence to %{task-file}", review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews)
 
 def Agentic::deliver-plan[E, R, V]{Agentic[E], Agentic[R], Agentic[V]}(
   self,
@@ -183,12 +184,13 @@ def Agentic::deliver-plan[E, R, V]{Agentic[E], Agentic[R], Agentic[V]}(
   while next-task is Some do
     let task-file = next-task.unwrap()
     log::info-heading("Implementing task %{task-file}")
+    let base = git::resolve("HEAD")
     exec-agent.implement-task(task-file, None)
     if verify =>
       next-task := exec-agent.revise-until-complete(task-file, fn() => self.verify-task(task-file, tasks-dir))
     else =>
       next-task := self.select-next-task(Some(task-file), tasks-dir)
-    refine-task(task-file, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews)
+    refine-task(task-file, base, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews)
   done
 
 def select-ready-tasks-prompt(task-file: Option[path], in-progress: array[path], tasks-dir: path) -> text =
@@ -221,12 +223,13 @@ def Agentic::select-ready-tasks(self, merged: array[path], in-progress: array[pa
 # Runs in a forked worker, in the worktree of the task.
 def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agent: Agent, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool) -> unit =
   log::info-heading("Implementing task %{task-file}")
+  let base = git::resolve("HEAD")
   exec-agent.implement-task(task-file, None)
   if verify =>
     let session = session::Session::open(verify-agent)
     exec-agent.revise-until-complete(task-file, fn() => session.verify-worktree-task(task-file)) |> ignore
     session.close()
-  refine-task(task-file, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews)
+  refine-task(task-file, base, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews)
   for review-file in fs::glob("reviews/*", ".agent-files") do
     fs::copy(".agent-files/%{review-file}", "%{main-dir}/.agent-files/%{review-file}")
   if not git::is-clean() =>
