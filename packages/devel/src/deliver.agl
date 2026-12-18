@@ -257,11 +257,6 @@ def Agentic::merge-task(self, task: parallel::Checkout[path]) -> path =
     raise Abort(message = "Merge of %{task.branch} did not finish")
   task.job
 
-@doc("Raise `RangeError` unless `jobs` is positive.")
-def require-positive-jobs(jobs: int) -> unit =
-  if jobs < 1 =>
-    raise RangeError(message = "Jobs must be positive, got %{jobs}")
-
 @doc("""
   Deliver the tasks like `deliver-plan`, up to `jobs` at once, each in its own worktree.
 
@@ -281,7 +276,6 @@ def Session::deliver-plan-parallel(
   simplify: bool,
   jobs: int
 ) -> unit =
-  require-positive-jobs(jobs)
   let main-dir = os::cwd()
   # Task files may be ignored by git, so workers read them from the main repository.
   let tasks-path = path::absolute(tasks-dir)
@@ -375,13 +369,14 @@ program def deliver-main(
   fresh-revise-sessions: bool = false,
   @doc("Save reviews in the refinement loop?")
   save-reviews: bool = false,
-  @doc("Apply cleanups of each task's changes after the refinement loop (see `devel simplify`)")
+  @doc("Simplify each task's changes as in `devel simplify`. On by default")
   simplify: bool = true,
   @opt-short("j")
   @doc("Number of tasks delivered in parallel. Default: 1")
   jobs: int = 1
 ) -> unit =
-  require-positive-jobs(jobs)
+  if jobs < 1 =>
+    raise RangeError(message = "Jobs must be positive, got %{jobs}")
   log::info-heading("Plan delivery")
   log::info("plan: %{plan-file}")
   log::info("tasks-dir: %{tasks-dir}")
