@@ -206,6 +206,7 @@ from agnette.config.engine_keys import (
     TRACE_ENGINE_KEYS,
     trace_write_implies_enabled,
 )
+from agnette.core.heap import resume_collection
 from agnette.util.decimal import AGL_DECIMAL_CONTEXT, integral_to_int
 from agnette.util.recursion import raised_recursion_limit
 
@@ -1440,6 +1441,7 @@ class IrInterpreter:
         An owned host session ends processes, agent sessions, then companion state,
         honoring the final debug setting. A supplied host stays with its owner.
         """
+        resume_collection()
         needed = _BASE_RECURSION_HEADROOM + self._max_call_depth * _PYTHON_FRAMES_PER_AGL_CALL
         target = min(needed, _MAX_PYTHON_RECURSION_LIMIT)
         with raised_recursion_limit(target), self._host.serving(self):

@@ -21,20 +21,23 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
         recorded.append("install")
 
     def cli() -> None:
-        recorded.append("cli")
+        recorded.append("cli" if gc.isenabled() else "cli without collection")
         raise SystemExit(3)
 
     monkeypatch.setattr(dataclass_code, "install_code_cache", install)
     monkeypatch.setattr(agnette.agm.cli, "main", cli)
     yield recorded
+    gc.enable()
     gc.unfreeze()
 
 
-def test_the_cache_is_installed_before_the_cli_loads(calls: list[str]) -> None:
+def test_the_cli_runs_with_the_cache_installed_and_collection_deferred(
+    calls: list[str],
+) -> None:
     with pytest.raises(SystemExit):
         main()
 
-    assert calls == ["install", "cli"]
+    assert calls == ["install", "cli without collection"]
 
 
 def test_the_cli_status_is_the_exit_status_and_the_heap_is_left_frozen(
