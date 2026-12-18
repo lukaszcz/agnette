@@ -52,6 +52,9 @@ def Aspect::brief(self) -> text =
 
 let all-aspects: array[Aspect] = [Reuse, Simplification, Efficiency, Altitude]
 
+@doc("How many reviews run in parallel by default.")
+let default-jobs = 4
+
 record Finding
   @doc("location - file:line")
   location: text
@@ -208,8 +211,8 @@ program def simplify-main(
   @doc("Agent that applies the cleanups")
   revise-agent: Agent = config::agent,
   @opt-short("j")
-  @doc("Number of reviews run in parallel. Default: 4")
-  jobs: int = 4
+  @doc("Number of reviews run in parallel. Default: %{default-jobs}")
+  jobs: int = default-jobs
 ) -> unit =
   log::info-heading("Simplify")
   log::info("scope: %{scope}")
