@@ -774,6 +774,26 @@ def test_complete_help_path_suggests_subcommands() -> None:
     assert completion.complete_help_path(_make_ctx(), "r") == ["repl", "run"]
 
 
+def test_complete_help_path_offers_every_built_in_command() -> None:
+    from typer.core import TyperGroup
+    from typer.main import get_command
+
+    import agnette.agm.cli as cli
+
+    def missing(command: object, path: tuple[str, ...]) -> list[str]:
+        if not isinstance(command, TyperGroup):
+            return []
+        ctx = click.Context(command)
+        names = command.list_commands(ctx)
+        offered = completion.complete_help_path(_make_ctx(help_command=list(path)), "")
+        gaps = [" ".join((*path, name)) for name in names if name not in offered]
+        for name in names:
+            gaps += missing(command.get_command(ctx, name), (*path, name))
+        return gaps
+
+    assert missing(get_command(cli.app), ()) == []
+
+
 def test_nested_registered_help_does_not_leak_builtin_children(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
