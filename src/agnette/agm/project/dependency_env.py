@@ -13,10 +13,10 @@ import agnette.vcs.git as git_helpers
 from agnette.agm.project.dependency_checkout import find_main_dep_repo
 from agnette.agm.project.layout import (
     current_workspace,
-    default_worktrees_dir,
     project_config_dir,
     project_deps_dir,
     project_repo_dir,
+    project_workspaces,
 )
 from agnette.core.fs import exists, is_dir, is_file, iterdir, mkdir, read_text, rglob, write_text
 from agnette.core.toml import (
@@ -327,24 +327,6 @@ def _ensure_config_toml_file(project_dir: Path, branch: str | None) -> None:
     write_text(config_file, "", encoding="utf-8")
 
 
-def _checked_out_project_worktree_branches(
-    project_dir: Path,
-    *,
-    env: dict[str, str] | None = None,
-) -> list[str]:
-    repo_dir = project_repo_dir(project_dir)
-    worktrees_dir = default_worktrees_dir(project_dir).resolve(strict=False)
-    branches: set[str] = set()
-    for worktree in git_helpers.worktree_list(repo_dir, env=env):
-        if worktree.branch is None:
-            continue
-        worktree_path = worktree.path.resolve(strict=False)
-        if worktree_path == worktrees_dir or worktrees_dir not in worktree_path.parents:
-            continue
-        branches.add(worktree.branch)
-    return sorted(branches)
-
-
 def update_all_project_dependency_configs(
     project_dir: Path,
     *,
@@ -356,9 +338,12 @@ def update_all_project_dependency_configs(
     main_branch = git_helpers.current_branch(repo_dir, env=env)
     _ensure_config_toml_file(project_dir, None)
     update_dependency_configs(project_dir, None)
-    for branch in _checked_out_project_worktree_branches(project_dir, env=env):
-        if branch == main_branch:
-            continue
+    branches = {
+        workspace.branch
+        for workspace in project_workspaces(project_dir, env=env)
+        if not workspace.main and workspace.branch is not None
+    }
+    for branch in sorted(branches - {main_branch}):
         _ensure_config_toml_file(project_dir, branch)
         update_dependency_configs(project_dir, branch)
 

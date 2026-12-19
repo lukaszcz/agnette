@@ -680,6 +680,22 @@ class TestUpdateAllProjectDependencyConfigs:
         assert read_deps_table(config_toml_file(project_dir, None)) == {"mylib": "main"}
         assert read_deps_table(config_toml_file(project_dir, "feat")) == {"mylib": "main"}
 
+    def test_a_worktree_nested_in_a_branch_workspace_gets_no_workspace_config(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project_dir = self._project_repo(tmp_path, env)
+        repo = project_dir / "repo"
+        feat = add_linked_worktree(repo, project_dir / "worktrees" / "feat", env, branch="feat")
+        add_linked_worktree(repo, feat / ".agent-files" / "task", env, branch="task")
+
+        update_all_project_dependency_configs(project_dir, env=env)
+
+        configs = sorted(
+            str(path.relative_to(project_dir / "config"))
+            for path in (project_dir / "config").rglob("config.toml")
+        )
+        assert configs == ["config.toml", "feat/config.toml"]
+
     def test_a_worktree_on_the_main_branch_gets_no_workspace_config(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
