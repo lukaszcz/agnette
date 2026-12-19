@@ -1,6 +1,6 @@
 # AgL Match Compilation
 
-The match compiler, the last static pass, turns every checked `case` into an immutable decision DAG that lowering executes. It consumes checked pattern metadata only.
+The match compiler, the last static pass, turns every checked `case` into an immutable decision DAG that lowering turns into IR. It consumes checked pattern metadata only.
 
 ## Compilation Model
 

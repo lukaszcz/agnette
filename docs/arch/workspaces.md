@@ -4,15 +4,15 @@ AgM's project-management layer turns a directory tree into an agent-oriented pro
 
 ## Project Layout
 
-A project has fixed roles — repository, branch worktrees, config directory, dependencies, notes, and the project-local package store (`packages`, created lazily by `agm pkg install --project`, not by `init`; [package-store.md](package-store.md)) — in one of two layouts: **embedded** (under `.agm/` in the project root) or **split** (sibling directories). `project/layout.py` detects the layout and resolves role paths; current-project discovery walks up from the invocation directory (skipping the AgM home), then falls back to `$PROJ_DIR`. `agm init` creates either layout.
+A project has fixed roles — repository, branch worktrees, config directory, dependencies, notes, and the lazily created project-local package store ([package-store.md](package-store.md)) — in one of two layouts: **embedded** (under `.agm/` in the project root) or **split** (sibling directories). `project/layout.py` detects the layout and resolves role paths; current-project discovery walks up from the invocation directory (skipping the AgM home), then falls back to `$PROJ_DIR`. `agm init` creates either layout.
 
 ## Workspaces and Worktrees
 
-A *workspace* is the main repository or a linked worktree in the project's worktrees directory, not nested in another workspace; `project_workspaces` is the single source of that set, and `current_workspace` finds the current one (`$REPO_DIR`, else the invocation directory); other checkouts, such as dependencies, are none. Opening a branch creates its worktree (and the branch, if missing) through one preparation flow (`commands/workspace/open.py`): config and environment, worktree, generated config commit, session. Branch resolution across remotes follows git's rule. Only branch workspaces can be closed.
+A *workspace* is the main repository or a linked worktree in the project's worktrees directory; other checkouts, such as dependencies, are not workspaces. `project_workspaces` is the single source of that set, and `current_workspace` finds the current one (`$REPO_DIR`, else the invocation directory). Opening a branch creates its worktree (and the branch, if missing) through one preparation flow (`commands/workspace/open.py`): config and environment, worktree, generated config commit, session. Branch resolution across remotes follows git's rule. Only branch workspaces can be closed.
 
 ## Dependencies
 
-Dependencies are sibling repositories under the deps directory, managed by `agm dep`. Each dependency directory holds a main checkout plus per-branch checkouts; a workspace's config `[deps]` table declares its dependencies and selects one checkout of each, exported as `<NAME>_DIR`. Only declarations make a dependency: `dep new` and `dep switch` write the current workspace's, a new branch inherits its parent workspace's (main by default), `config update` completes existing workspaces from main's, setting only missing or dangling entries, and `dep rm` drops or repoints the entries of what it removes; only `init` adopts undeclared directories from disk, for main, while no config declares any. A branch workspace's dependencies are its own entries over main's; `workspace_dependencies` is the one reader every command and the environment use.
+Dependencies are sibling repositories under the deps directory, managed by `agm dep`. Each dependency directory holds a main checkout plus per-branch checkouts. A workspace's config `[deps]` table declares its dependencies and selects one checkout of each, exported as `<NAME>_DIR`; a branch workspace's entries layer over main's. Only declarations make a dependency: the `dep` commands write them, a new branch inherits its parent workspace's, `config update` completes existing workspaces from main's, and only `init` adopts undeclared directories from disk. `workspace_dependencies` is the one reader every command and the environment use.
 
 ## Sync
 
@@ -24,7 +24,7 @@ A workspace's environment chains the dependency environment, config-directory do
 
 ## Git and Tmux
 
-Shared git helpers live in `vcs/git.py`, each optionally taking the caller's environment; config-directory commits, `init`, and `dep new` build their git commands directly. Workspace sessions are tmux sessions running the workspace shell in a grid layout (`tmux/layout.py`), uniquely named per workspace and targeted by tmux IDs and exact names.
+Shared git helpers live in `vcs/git.py`; most take the caller's environment. Workspace sessions are tmux sessions running the workspace shell in a grid layout (`tmux/layout.py`), uniquely named per workspace and targeted by tmux IDs and exact names.
 
 ## Code Entry Points
 

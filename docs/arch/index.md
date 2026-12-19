@@ -14,8 +14,8 @@ Start here for the system shape, then read only the subsystem documents relevant
 
 ## Architecture and Design Decisions
 
-- **The command tree is the directory tree.** `src/agnette/agm/commands/` mirrors the CLI hierarchy one-to-one; finding a command is a path lookup.
-- **Commands orchestrate; primitives do.** Manager-specific behavior lives in `agnette.agm`'s project and tmux services; shared behavior lives in `agnette`'s core, utilities, VCS, configuration, host parameters, agents, packages, and sandboxing — never in commands. Configuration is the exception to strict layering: it uses `agnette.agm.project.layout` for project discovery and config paths.
+- **The command tree is the directory tree.** `src/agnette/agm/commands/` mirrors the CLI hierarchy, so finding a command is a path lookup; aliases and the top-level `open`/`close` share their group's modules.
+- **Commands orchestrate; primitives do.** Manager-specific behavior lives in `agnette.agm`'s project and tmux services; shared behavior lives in `agnette`'s core, utilities, VCS, configuration, host parameters, agents, packages, and sandboxing — never in commands. Configuration and the package store are the exceptions to strict layering: both use `agnette.agm.project.layout` for project discovery and paths.
 - **Configuration is layered TOML.** Install, home, project, workspace, and invocation-directory scopes merge; AgL source writes and CLI flags override file layers where relevant.
 - **The filesystem is the project model.** A project is a directory layout plus git worktrees and dependency checkouts, detected from disk with no separate database.
 - **Agent calls share one host boundary.** AgL dispatches typed agent values through shared subprocess and session services.
@@ -36,7 +36,7 @@ Start here for the system shape, then read only the subsystem documents relevant
 
 ## Code Entry Points
 
-- `src/agnette/agm/cli.py`, `cli_dispatch.py`, `parser.py`, `completion.py` — CLI definition, registered-command fallback, help, completion; `src/agnette/command_catalog.py` — pure command-path leaf.
+- `src/agnette/agm/main.py`, `cli.py`, `cli_dispatch.py`, `parser.py`, `completion.py` — executable entry point, CLI definition, registered-command fallback, help, completion; `src/agnette/command_catalog.py` — pure command-path leaf.
 - `src/agnette/agm/commands/` — command implementations, including development/integration tooling in `commands/dev/`; `src/agnette/agm/cli_support/` — argument containers and shared AgL CLI support.
 - `src/agnette/agm/project/`, `src/agnette/agm/tmux/` — manager-specific project layout and tmux.
 - `src/agnette/core/`, `src/agnette/util/` — primitives and pure helpers.

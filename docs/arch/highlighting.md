@@ -1,114 +1,36 @@
 # AgL Highlighting
 
-`agnette.agl.highlight` owns UI-free classification and portable grammar generation.
-`categories.py` defines half-open source `Span`s and shared `Category` roles: trivia,
-comments, keywords/constants, names (types, constructors, functions, builtins, modules,
-attributes, parameters, locals), literals/escapes/holes, numbers, operators,
-punctuation, placeholders, and errors. Each front end owns its style mapping.
+`agnette.agl.highlight` owns UI-free classification and portable grammar generation. `categories.py` defines half-open source `Span`s and the shared `Category` roles; each front end owns its style mapping.
 
 ## Exact Tiers and Front Ends
 
-- `lexical.py` partitions original source using recovery-mode lexer tokens and
-  comments, declaration/attribute rules, and optional known type/constructor names.
-  Malformed input remains highlightable; strict compiler lexing is unchanged.
-- `semantic.py` overlays scope-resolved names through `PipelineDriver` load/scope,
-  reusing library artifacts without typechecking or evaluation. Scope side tables
-  supply name identities; type-directed alternatives stay neutral. Failure falls
-  back to lexical spans seeded from hidden context. Trait and instance declarations,
-  constraint entries and `extends` entries resolve like other declared and type names.
-  `name_occurrences` exposes each name with its owning AST node, which editor
-  navigation (`agl/navigation.py`) reuses.
-- `context.py` prepends hidden source and projects spans back onto the displayed body.
-- `repl/console.py` supplies session names and maps lexical categories to
-  prompt_toolkit styles. Its compatibility adapter retains legacy error fallback
-  and line clipping; the REPL does not run the semantic tier.
-- `pygments_lexer.py` preserves source text and maps categories to semantic Pygments
-  tokens. `AglLexer` accepts `context` and `semantic` (default on). Types map to
-  `Keyword.Type`, constructors to `Name.Class`, modules to `Name.Namespace`, and
-  locals/parameters to `Name.Variable`. `docs/stylesheets/agl.css` distinguishes
-  type, constant, interpolation, and error classes using Material palette variables,
-  never fixed colors.
+- **Lexical** (`lexical.py`) partitions the original source using recovery-mode lexer tokens, so malformed input stays highlightable while strict compiler lexing is unchanged.
+- **Semantic** (`semantic.py`) overlays scope-resolved names by running `PipelineDriver` load and scope only — never typechecking or evaluation — and falls back to lexical spans on failure. Editor navigation (`agl/navigation.py`) reuses its name occurrences.
+- **Context** (`context.py`) prepends hidden source and projects spans back onto the displayed body.
+- **Front ends.** The REPL console styles the lexical categories through a compatibility variant (plain on error, seeded with session names) and does not run the semantic tier. `pygments_lexer.py` maps both tiers to Pygments tokens for the documentation site, styled by `docs/stylesheets/agl.css`.
 
-`pyproject.toml` registers `agl` under `pygments.lexers` and `agl_highlight` under
-`markdown.extensions`. The optional `highlight` extra supplies adapter dependencies;
-`docs` and `dev` groups include it. Only these adapters import UI libraries;
-`tests/test_agl_dependencies.py` enforces the layering.
+`pyproject.toml` registers the `agl` Pygments lexer and the `agl_highlight` Markdown extension; the optional `highlight` extra supplies their dependencies. Only these adapters import UI libraries, which `tests/test_agl_dependencies.py` enforces.
 
 ## Document Context
 
-`context.fence_metadata` shares adjacent `agl-context`/`agl-check` parsing across
-Markdown rendering, snippet compilation, and `tools/agl_style.py`; `context.agl_fences`
-walks fence bodies for the latter two and the engine corpus. It preserves AgL
-indentation and Markdown list/blockquote boundaries. Hidden context participates in
-compilation; layout-style checks apply only to displayed bodies. Authoring rules
-are in `docs/agl/AGENTS.md`.
-
-`markdown_ext.py` passes encoded hidden context through SuperFences validation and
-its default formatter, preserving normal options/HTML and isolating each fence's
-context. Rejected or uninjectable headers retain authored markers. `mkdocs.yml`
-enables the extension and custom AgL fence; `tests/test_agl_highlight_markdown.py`
-covers real rendering, containers, options, and context isolation.
+Documentation fences may carry adjacent metadata comments: `agl-context` (hidden source) and `agl-check` (compile expectation). `context.py` is the one parser of that metadata, shared by Markdown rendering (`markdown_ext.py`), snippet compilation, and `tools/agl_style.py`: hidden context participates in compilation, while layout-style checks apply to displayed bodies only. Authoring rules are in `docs/agl/AGENTS.md`.
 
 ## Portable Grammar and Targets
 
-`grammar.py` defines immutable states, ordered regex/capture rules and push/pop/switch
-transitions, validating portable patterns and state references. `grammar_eval.py` is
-its line-local reference interpreter. `agl_grammar.py` derives keywords, builtins,
-escapes and identifier boundaries from canonical language inventories. Its 11 states
-use shared native push/pop frames for strings, brackets, interpolation and recovery.
-`unicode_vocabulary.py` uses the immutable, range-compressed `unicode_snapshot.py`
-only for its exact Unicode database version; other runtimes scan canonical predicates.
-`tools/highlight_unicode.py` regenerates the snapshot; `tests/test_agl_highlight_unicode.py`
-checks every code point and live-platform fallback.
-Generated highlighting is **lexical approximation**, not scope-resolved semantics.
+`grammar.py` is a target-neutral model of ordered regex rules over a state stack, and `grammar_eval.py` its reference interpreter. `agl_grammar.py` builds the AgL grammar from the canonical language inventories (keywords, builtins, escapes, identifier rules), so it follows the language without hand-maintained lists.
 
-Local captures apply only in code, including brackets and interpolation:
+Generated highlighting is a **lexical approximation**, not scope-resolved semantics: attributes, declaration names, variants, module paths, and soft keywords are recognized by same-line context, and malformed literals recover per line. The conformance suite compares it with the exact lexical tier modulo contextual name roles and pins every remaining divergence; separate examples pin the contextual contract ([testing.md](testing.md)).
 
-| Construct | Approximation |
-| --- | --- |
-| Attributes | `@` or `@!` and an identifier on the same line; arguments remain ordinary code. |
-| Declarations | Identifier immediately after `record`, `enum`, `type`, `exception`, or `trait`; no intervening attributes/comments or reference seeding. A same-line `def` name followed by `(` stays plain, including qualified names and trait members such as `ask`, unless introduced by `builtin def`. A qualified call named like a built-in (`Agentic::ask(`) stays a built-in call here; only the semantic tier tells it from a real one (`Agent::ask(`). |
-| Variants | Identifier immediately after standalone `\|`, without enum-owner tracking. |
-| Modules | Contiguous slash paths, wildcard suffixes and qualifiers anywhere in code, not just module headers; type and evidence arguments (`::[…]`, `::{…}`) remain call syntax, except that a same-line `import`/`use`/`export` route before `::{` is a path. |
-| Softwords | Inventory coloring regardless of layout/member/argument position; infix `at` remains a name. |
+`targets.TARGETS` registers pure `Grammar → str` generators: KDE XML (also Pandoc), TextMate JSON, Sublime YAML (also bat), and an Emacs vocabulary inventory. The grammar targets each support a narrower subset of the model than the reference interpreter, documented in their modules; the Emacs inventory does not depend on the grammar. Emacs font-lock and indentation, and micro's entire mode, remain hand-written. Generated files are not committed.
 
-Verbatim dedent is approximated at column zero. Line delimiters are trivia.
-Malformed interpolation or escapes consume the rejected child's remaining line;
-line-end recovery pops that child, but a multiline literal host survives until its
-own closer/dedent or EOF. The exact scanner instead abandons the rejected construct.
-Single-line hosts unwind at line end. This shared native error-frame approximation
-does not change the exact Pygments/REPL path.
+## Installation
 
-`targets.TARGETS` registers pure `Grammar → str` generators: KDE XML (also Pandoc),
-TextMate JSON (`source.agl`), Sublime YAML (TextMate scopes; also bat), and Emacs
-vocabulary (`agl-inventory`). CLI help and
-completion use registry keys; generator imports and grammar construction are deferred until export.
-Generic target restrictions are narrower than the model: KDE requires lowerable
-linear captures, safe native transitions and PCRE2/XML-compatible patterns;
-TextMate requires consuming push/match rules, pop-first frames, no switch/base pop,
-and no LF-sensitive patterns; Sublime keeps rule order with a fallback per context
-and requires consuming match/push/switch rules, no base-frame pop/switch, and no
-LF-sensitive patterns. Contracts live in `targets/_kde_contract.py`,
-`targets/_regex.py`, `targets/kde.py`, `targets/textmate.py`, and `targets/sublime.py`.
-Emacs generates inventory only; its font-lock and indentation and micro's entire
-mode remain hand-written. Generated files are not committed.
+`agm dev highlight` exports definitions (`agm/commands/dev/highlight.py`). `just install` runs `tools/install_highlighting.py` with the installed CLI to refresh the definitions in the AgM home, KDE's data directory, and bat; `tools/install_emacs_mode.py` packages the Emacs mode, and `tools/install_agm_config.py` installs micro's. Destinations and usage are in [development tooling](../commands/dev.md).
 
-## Installation and Verification
+## Code Entry Points
 
-`agm/commands/dev/highlight.py` exports definitions to stdout or a UTF-8 file.
-`just install` runs `tools/install_highlighting.py` with the **installed** CLI:
-refresh AgM-home/TextMate/Sublime and KDE definitions, register the Sublime syntax
-with bat, preserve Pandoc defaults unless forced, and isolate prefix installs from
-user home/XDG data and bat.
-`tools/install_emacs_mode.py` generates inventory with the repository CLI before
-packaging. Locations and Pandoc usage: [development tooling](../commands/dev.md).
-
-`tests/test_agl_highlight_conformance.py` compares the grammar and exact lexical
-tier under a symmetric contextual projection; independent local-context tests own
-the finer approximation contract. Named, witnessed, source-bounded core divergences
-and mutation probes keep exemptions narrow. Lexical, semantic, adapter and target
-suites verify the remaining seams. Optional `just test-kde` (Pandoc/skylighting),
-`just test-textmate` (TextMate/Oniguruma) and `just test-sublime` (bat/syntect)
-compare real engines with the reference: `tools/highlight_engine_support.py`,
-`tools/highlight_{kde,textmate,sublime}*.py`, and `config/{kde,textmate}/tests/`.
-See [testing](testing.md) for quality gates and editor suites.
+- `src/agnette/agl/highlight/categories.py`, `lexical.py`, `semantic.py`, `context.py` — categories and the exact tiers.
+- `src/agnette/agl/highlight/pygments_lexer.py`, `markdown_ext.py` — documentation adapters; `src/agnette/agl/repl/console.py` — the REPL front end.
+- `src/agnette/agl/highlight/grammar.py`, `grammar_eval.py`, `agl_grammar.py` — portable grammar model, reference interpreter, the AgL grammar; `unicode_vocabulary.py`, `unicode_snapshot.py` — identifier classes (regenerated by `tools/highlight_unicode.py`).
+- `src/agnette/agl/highlight/targets/` — target generators and their restrictions.
+- `tools/install_highlighting.py`, `tools/install_emacs_mode.py`, `tools/install_agm_config.py`, `config/` — installation and editor modes.
