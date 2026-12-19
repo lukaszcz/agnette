@@ -168,7 +168,9 @@ def evidence_term(
 
     An instance is its declaration applied to the evidence of its context goals. A given solves
     the goal by itself. A derived ``Decodable`` is the type's descriptor, built
-    from the givens that supply each of its type-variable leaves.
+    from the givens that supply each of its type-variable leaves. An instance use shared
+    between contexts yields one :class:`InstanceEv`, shared by identity, so the term is a DAG
+    and never unfolds into a tree.
     """
     if not takes_evidence(goal, table):
         return None

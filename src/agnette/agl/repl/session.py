@@ -2688,11 +2688,12 @@ class ReplSession:
     def load_file(self, path: "Path") -> list[EntryResult]:
         """Evaluate the contents of *path* incrementally.
 
-        Saved REPL transcripts retain their original entry boundaries. Other
-        files feed each top-level item to :meth:`eval_entry` in order. This
-        preserves both declaration-wide forward resolution and redefinition
-        across entries, so a ``:save`` transcript reliably round-trips through
-        ``:load``.
+        Saved REPL transcripts retain their original entry boundaries, which
+        preserves both declaration-wide forward resolution within an entry and
+        redefinition across entries, so a ``:save`` transcript reliably
+        round-trips through ``:load``. Other files feed each top-level item to
+        :meth:`eval_entry` in order, so an item sees no later declaration: a
+        forward reference between items that ``agm check`` accepts fails here.
 
         The load halts at the FIRST non-``ok`` result (like running a script);
         the returned list holds the results collected so far, including the

@@ -254,6 +254,11 @@ def _run_cleanup_command(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> None:
+    """Run the cleanup command *cmd* silently in *cwd* under *env*; ``None`` runs nothing.
+
+    Its output is discarded and its exit status ignored. It is bounded to one second: a
+    timeout prints a warning to stderr and returns, so the caller's stop always follows.
+    """
     if cmd is None:
         return
 

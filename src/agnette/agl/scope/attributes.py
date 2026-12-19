@@ -7,24 +7,24 @@ admitted target, the arguments match the declared schema, the attribute is not
 repeated or contradicted — and turns the surviving attributes into typed
 side-table entries.
 
-Twelve facts are built: a parameter's zone, from the ``@arg-*`` attribute an
-entry or its owning declaration carries; an ``extern def``'s Python companion
-name, from ``@extern-name`` — the walk sees every extern of a module, so it is
-also where their companion names are held apart; host-facing parameters'
-presentation, from ``@param`` and the ``@opt-*`` attributes; the package command
-a ``program def`` registers itself as, from ``@command`` and its prose; a
-declaration's documentation text, from ``@doc``; a field, inline enum
-member, or record declaration's external spellings, from ``@name``/
-``@json-name``; and a ``program def``'s ``@config`` entries, filed raw for
-resolution and type checking to give meaning to; the static warnings each
-declaration allows within itself, from ``@allow``; and the warnings each
-function's call results are exempt from, from ``@exempts`` — both validated
-against the warning catalog — and the functions returning shell words, from
-``@shell-quoted``; and the module's and each scope region's documentation and
-allowed warnings, from their inner attributes (``@!doc``, ``@!allow``), validated
-like any prefix. The walk is the seam a
-further attribute meaning joins through — a new fact reads the attributes the
-walk already hands it and fills a table of its own, so it costs one more
+The facts built are those of :class:`~agnette.agl.scope.symbols.AttributeFacts`: a
+parameter's zone, from the ``@arg-*`` attribute an entry or its owning declaration
+carries; an ``extern def``'s Python companion name, from ``@extern-name`` — the walk
+sees every extern of a module, so it is also where their companion names are held apart;
+host-facing parameters' presentation, from ``@param`` and the ``@opt-*`` attributes, and
+the addresses they inherit from, from ``@inherit``; a declaration's documentation text,
+from ``@doc``; a field, inline enum member, or record declaration's external spellings,
+from ``@name``/``@json-name``; the records only a companion or host may construct, from
+``@opaque``; a ``program def``'s ``@config`` entries, filed raw for resolution and type
+checking to give meaning to; the static warnings each declaration allows within itself,
+from ``@allow``; and the warnings each function's call results are exempt from, from
+``@exempts`` — both validated against the warning catalog — and the functions returning
+shell words, from ``@shell-quoted``; and the module's and each scope region's
+documentation and allowed warnings, from their inner attributes (``@!doc``,
+``@!allow``), validated like any prefix. ``@command`` is validated but yields no fact:
+package command discovery reads it through :func:`recognize_program_registration`. The
+walk is the seam a further attribute meaning joins through — a new fact reads the
+attributes the walk already hands it and fills a table of its own, so it costs one more
 builder, never one more traversal.
 """
 
@@ -850,7 +850,7 @@ def _validate_attribute_prefix(
     Checks that each attribute is known, admits *target*, is not repeated,
     conflicts with nothing else present, and carries an argument matching its
     schema. This is the one place both the full scope walk (:meth:`_Recognizer._check`)
-    and a parse-only caller (:func:`recognize_program_command`) validate an
+    and a parse-only caller (:func:`recognize_program_registration`) validate an
     attribute prefix, so both raise the same diagnostics for the same source.
     """
     nodes: dict[str, Attribute] = {}

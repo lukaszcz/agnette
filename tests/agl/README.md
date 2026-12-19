@@ -160,7 +160,9 @@ Inputs:
   compile caches and hash seed, or else a cold subprocess) instead of the pytest process, so
   companions may `os.fork`; `stdout` is captured at fd level and includes children's output.
   The process and its children are measured by `tests/isolated_coverage.toml` when coverage is
-  active.
+  active. Every process left in its session when the run ends is killed, so a scenario may
+  leave a process running only if it is blocked: one killed in the middle of its own exit
+  loses the coverage data it saves there.
 - `forks` — scripts for forked processes (use with `isolated`): a map from fork path to a
   section. A path names the n-th fork of a process: `"1"`, `"2"` are the root's first and
   second forks, `"1.1"` the first fork of the first one. A section holds the child's own

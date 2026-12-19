@@ -3,17 +3,9 @@
 ``IrInterpreter`` executes an ``ExecutableProgram`` using the per-invocation
 frame / let-by-value / var-by-cell model.
 
-Allowed imports:
-- ``agnette.agl.ir.*``
-- ``agnette.agl.semantics.values`` (all value types, Cell, Frame)
-- ``agnette.agl.semantics.exceptions`` (AglRaise, make_builtin_exception)
-- ``agnette.agl.semantics.copying`` (deep_copy_value, shallow_copy_value)
-- ``agnette.agl.semantics.arithmetic`` (shared pinned decimal context)
-- ``agnette.agl.runtime.serialize`` (untyped coercion and static direct JSON
-  construction)
-- ``agnette.config.engine_keys`` (the canonical engine-key catalog data leaf)
-
-NOT allowed: ``agnette.agl.syntax``, ``agnette.agl.scope``, ``agnette.agl.typecheck``.
+It imports the IR, the semantic value model, the eval-free runtime services and shared
+leaves, and no frontend package (``agnette.agl.syntax``, ``agnette.agl.scope``,
+``agnette.agl.typecheck``).
 """
 
 from __future__ import annotations
@@ -490,9 +482,10 @@ class IrInterpreter:
         self._resolve_agent_spec = resolve_agent_spec
         # Dropped by a source ``sandbox`` write, which outranks it from then on.
         self._resolve_agent_sandbox = resolve_agent_sandbox
-        # Once the free-ask default session exists, its environment is fixed
-        # forever: skip evaluating and decoding ``environ`` on every later
-        # free ask in this run, only doing so while creating it.
+        # Once the free-ask default session exists, its environment is fixed for
+        # this process: skip evaluating and decoding ``environ`` on every later
+        # free ask, only doing so while creating it. A forked child reopens the
+        # default session, so it evaluates ``environ`` once more.
         self._default_session_opened = False
         self._default_session_pid = os.getpid()
         # Bootstrap the setting fields so declared defaults can be evaluated by

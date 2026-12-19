@@ -502,12 +502,29 @@ class _FreeUses:
 
 @dataclass
 class _ModuleAllocation:
+    """The symbol and function id cursors of one module's own allocation namespace.
+
+    The namespace is ``[program.node_id << 32, (program.node_id + 1) << 32)``. A parsed
+    module's node ids are content-addressed, so the ids it allocates here do not depend
+    on the program linking it: its lowered IR is reusable across programs and processes,
+    and a module artifact is exactly the entries inside its namespace.
+    """
+
     next_sym: int
     next_fn: int
 
 
 @dataclass
 class _LinkState:
+    """The tables and id cursors one link accumulates over the modules it lowers.
+
+    ``next_sym`` and ``next_fn`` are the link-local cursors a REPL entry allocates from;
+    every other module allocates from its own :class:`_ModuleAllocation`, held in
+    ``module_allocations`` by its program node id. ``next_source`` likewise numbers a
+    REPL entry's source, other sources taking their program node id. A REPL session
+    keeps one state across its entries and restores a :meth:`snapshot` to roll back.
+    """
+
     next_sym: int = 0
     next_fn: int = 0
     next_source: int = 0

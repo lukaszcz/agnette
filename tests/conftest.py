@@ -196,7 +196,15 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 def compiler_gc_policy(
     pytestconfig: pytest.Config, isolated_compiler_cache: None
 ) -> Generator[None, None, None]:
-    """Avoid repeatedly scanning collection metadata during compiler-heavy tests."""
+    """Keep compiler state for the whole session and its heap out of cyclic collection.
+
+    A worker preloads the standard library. Parsed modules, retained artifacts and the REPL
+    bootstrap image then persist across its tests and are discarded only when the session
+    ends, so a test that needs a cold compilation, or that mutates compiled state, clears
+    them itself (``clear_retained_artifacts``). The heap built so far is frozen, so
+    compiler-heavy tests do not rescan it; a serial session unfreezes it at its end, and the
+    GC thresholds are restored either way.
+    """
     if hasattr(pytestconfig, "workerinput"):
         _zygote.preload_stdlib()
     gc.collect()

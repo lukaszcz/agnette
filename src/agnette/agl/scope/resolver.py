@@ -572,14 +572,15 @@ class _Resolver(ModuleSources):
     expose is its :class:`UseReader`'s. Use ``resolve_program`` — the public
     whole-program entry point — rather than instantiating this class directly.
 
-    Resolution has two phases. Construction collects *program*'s
+    Resolution has three phases. Construction collects *program*'s
     declarations and resolves its header contributions: what ``use`` and
     region-import headers contribute is what type names written in any module
     see, so every module of a program is constructed before any is resolved,
-    and this phase never asks the type-owner index. A header's contributed
-    constructors depend on type owners, so they are completed by
-    :meth:`resolve`. Header diagnostics of every module therefore precede
-    body diagnostics of any module.
+    and this phase never asks the type-owner index. Constructor candidates
+    depend on type owners, so :meth:`collect` gathers them once every module
+    is constructed, and :meth:`resolve` then walks the bodies. Header
+    diagnostics of every module therefore precede body diagnostics of any
+    module.
 
     When *repl_session_scope* is given, the entry's root scope is parented to
     it so name lookups fall through to session bindings (incremental REPL
