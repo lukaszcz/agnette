@@ -169,6 +169,10 @@ from agnette.host_params.projection import decode_engine_config_value
 from agnette.sandbox.prepare import SandboxContext, lazy_sandbox_context
 
 if TYPE_CHECKING:
+    import pytest
+
+    from agnette.agl.diagnostics import Diagnostic
+    from agnette.agl.scope.program import ResolvedProgram
     from agnette.packages.model import PackageInfo
 
 # Declaration identities for ad-hoc test TypeDefs, distinct from real AST node
@@ -504,6 +508,24 @@ def function_param_values(
         key = FunctionParamKey(program.module, tuple(declaration[:-1]), declaration[-1], param)
         values[key] = value
     return values
+
+
+def count_typechecks(monkeypatch: pytest.MonkeyPatch) -> Callable[[], int]:
+    """Count the pipeline's type-checking passes from now on; the result reads the count."""
+    import agnette.agl.pipeline as pipeline
+
+    real_typecheck = pipeline._run_typecheck_program
+    count = 0
+
+    def counting_typecheck(
+        resolved: ResolvedProgram,
+    ) -> tuple[CheckedProgram | None, tuple[Diagnostic, ...]]:
+        nonlocal count
+        count += 1
+        return real_typecheck(resolved)
+
+    monkeypatch.setattr(pipeline, "_run_typecheck_program", counting_typecheck)
+    return lambda: count
 
 
 def next_decl_id() -> int:

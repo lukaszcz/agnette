@@ -30,6 +30,7 @@ import agnette.agm.commands.check as check_command
 from agnette.agm.cli_support.args import CheckArgs
 from agnette.core.path import display_path
 from agnette.packages.store import global_store
+from tests._agl_helpers import count_typechecks
 
 # Building the Typer app's Click command tree costs more than the assertions in
 # the parser-contract tests below; it is derived from module-level definitions
@@ -301,6 +302,27 @@ class TestCheckCommand:
         captured = capsys.readouterr()
         assert "types.agl" in captured.err
         assert "error:" in captured.err
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            'def bad() -> int = "one"\n',
+            "enum Color = Red | Green\ndef name(c: Color) -> int = case c of\n  | Red => 1\n",
+        ],
+        ids=["type-error", "non-exhaustive-match"],
+    )
+    def test_a_rejected_file_is_type_checked_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+    ) -> None:
+        agl_file = tmp_path / "rejected.agl"
+        agl_file.write_text(source)
+        typechecks = count_typechecks(monkeypatch)
+
+        with pytest.raises(SystemExit) as exc_info:
+            check_command.run(CheckArgs(files=[str(agl_file)]))
+
+        assert exc_info.value.code == 1
+        assert typechecks() == 1
 
     def test_undecodable_program_parameter_type_reports_diagnostic_and_exits_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

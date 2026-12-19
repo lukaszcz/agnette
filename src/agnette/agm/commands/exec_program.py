@@ -576,8 +576,6 @@ def run(
     discovery = (
         cached_pipeline.discovery
         if cached_pipeline is not None
-        and prepared is cached_pipeline.prepared
-        and cached_pipeline.discovery.compiled is not None
         else runtime.discover_programs(prepared)
     )
     for diag in discovery.warnings:

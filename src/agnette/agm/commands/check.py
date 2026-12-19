@@ -82,14 +82,16 @@ def run(args: CheckArgs, *, warning_policy: "WarningPolicy | None" = None) -> No
         if report_colliding_declarations(discovery.all_params()):
             had_error = True
             continue
-        result = runtime.check_prepared(prepared, compiled=discovery.compiled)
-
-        for diag in result.warnings:
-            print(format_diagnostic(diag, source_name=file), file=sys.stderr)
-        if not result.ok:
-            for diag in result.diagnostics:
-                print(format_diagnostic(diag, source_name=file), file=sys.stderr)
+        if discovery.compiled is None:
+            # The failed discovery is the verdict: its passes are not run again.
+            reported = (*discovery.warnings, *discovery.diagnostics)
             had_error = True
+        else:
+            result = runtime.check_prepared(prepared, compiled=discovery.compiled)
+            reported = (*result.warnings, *result.diagnostics)
+            had_error = had_error or not result.ok
+        for diag in reported:
+            print(format_diagnostic(diag, source_name=file), file=sys.stderr)
 
     if had_error:
         raise SystemExit(1)

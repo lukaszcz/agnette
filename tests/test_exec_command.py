@@ -33,7 +33,7 @@ from agnette.agm.commands import exec_program as exec_engine
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
-from tests._agl_helpers import write_file_program, write_sandbox_home
+from tests._agl_helpers import count_typechecks, write_file_program, write_sandbox_home
 from tests._engine_flags import engine_flag_tokens, exec_args_with
 from tests._exec_helpers import (
     exec_args_no_trace,
@@ -585,24 +585,9 @@ class TestExecArgsParsing:
     def test_ambiguous_program_value_reuses_cli_static_artifacts(
         self, runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import agnette.agl.pipeline as pipeline
-        from agnette.agl.diagnostics import Diagnostic
-        from agnette.agl.scope.program import ResolvedProgram
-        from agnette.agl.typecheck.program import CheckedProgram
-
         agl_file = tmp_path / "test.agl"
         write_file_program(agl_file, "program def main(@arg-named msg: text) -> unit = ()\n")
-        real_typecheck = pipeline._run_typecheck_program
-        typechecks = 0
-
-        def counting_typecheck(
-            resolved: ResolvedProgram,
-        ) -> tuple[CheckedProgram | None, tuple[Diagnostic, ...]]:
-            nonlocal typechecks
-            typechecks += 1
-            return real_typecheck(resolved)
-
-        monkeypatch.setattr(pipeline, "_run_typecheck_program", counting_typecheck)
+        typechecks = count_typechecks(monkeypatch)
 
         result = invoke(
             runner,
@@ -611,7 +596,19 @@ class TestExecArgsParsing:
 
         assert result.exit_code == 0
         assert result.output == ""
-        assert typechecks == 1
+        assert typechecks() == 1
+
+    def test_a_statically_rejected_program_is_type_checked_once(
+        self, runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        agl_file = tmp_path / "test.agl"
+        write_file_program(agl_file, 'program def main(@arg-named msg: text) -> int = "one"\n')
+        typechecks = count_typechecks(monkeypatch)
+
+        result = invoke(runner, ["exec", "--no-stdlib", str(agl_file), "--msg", "--no-stdlib"])
+
+        assert result.exit_code == 1
+        assert typechecks() == 1
 
     @pytest.mark.parametrize("value", ["-pnot-a-program", "-csource", "-Idir"])
     def test_exec_preserves_an_attached_host_option_as_a_program_value(
