@@ -2123,7 +2123,7 @@
   "packages/stdlib/src/exec.agl": "51055eeafaf54b394090783ae6101b2c3627282c36a57934ff863b231cc379b7",
   "packages/stdlib/src/fs.agl": "604792f86186633048fcaada88c37a53afa23afb9d1d9793aef425fa43d4e066",
   "packages/stdlib/src/fun.agl": "6b678e4aa4e679b91965e2787e6a8b179b27e9feec5f72f47252c70f95d4f621",
-  "packages/stdlib/src/git.agl": "6c3e7fac212ddee67d56ebc67e9e70d15c7c229087736a83005ceca0dd929693",
+  "packages/stdlib/src/git.agl": "7c0d5cb79f9d41fa0a7e0b393f230cea94e299bab71078fbc21b76be68505386",
   "packages/stdlib/src/http.agl": "87748a6a2c975302e2b19e1b9ef1977a15838c9fc271497f65ca54da0385477f",
   "packages/stdlib/src/io.agl": "91e95a3015cfb28bc9bd93cf4cea2c4279354dc14b3e237ec623b3c7c94fd6af",
   "packages/stdlib/src/json.agl": "6ee461d9d5de17ff6f3d76bd4c72c1370b95ff33670504343902b212263d14bc",

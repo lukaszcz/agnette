@@ -136,7 +136,7 @@ record Status
   divergence: Option[Divergence]
   entries: array[StatusEntry]
 
-@doc("The two sides a diff compares; `base` defaults to `HEAD`.")
+@doc("The two sides a diff compares; `base` defaults to `HEAD`, the empty tree before the first commit.")
 enum Diff
   | IndexToWorktree
   | CommitToIndex(base: ref = "HEAD")
@@ -473,14 +473,25 @@ scope GitInternals
   @doc("""
     The commit operands that select the two sides of `sides`, as full hashes.
 
-    Resolving them rejects what `diff` would read as other operands: a range or a tree.
+    Resolving them rejects what `diff` would read as other operands: a range or a tree. A `HEAD`
+    base on a branch without commits is the empty tree, which `--cached` takes without an operand.
   """)
   def diff-revs(repo: path, sides: Diff) -> array[ref] =
     case sides of
       | IndexToWorktree => []
-      | CommitToIndex(base) => [resolve(base, repo)]
-      | CommitToWorktree(base) => [resolve(base, repo)]
+      | CommitToIndex(base) =>
+        case base-rev(repo, base) of
+          | Some(value) => [value]
+          | None => []
+      | CommitToWorktree(base) =>
+        case base-rev(repo, base) of
+          | Some(value) => [value]
+          | None => [run(repo, ["hash-object", "-t", "tree", "/dev/null"]).stdout.trim()]
       | CommitToCommit(base, target) => [resolve(base, repo), resolve(target, repo)]
+
+  @doc("The full hash of `base`, or `None` when it is `HEAD` on a branch without commits.")
+  def base-rev(repo: path, base: ref) -> Option[ref] =
+    if base == "HEAD" => resolve?(base, repo) else => Some(resolve(base, repo))
 
   @doc("""
     Return the stdout of `git diff` with `format` for `sides`, filtered to `paths`.

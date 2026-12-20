@@ -814,3 +814,29 @@ def test_diffs_ignore_user_configuration(
     out = run_git_program(body, tmp_path, monkeypatch, capsys, imports=_IMPORTS)
 
     assert out.splitlines() == ["ok", "ok", *expected_patch]
+
+
+def test_diffs_against_an_unborn_head_compare_with_the_empty_tree(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Regression: a `HEAD` base on a branch without commits raised `GitError`."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_run(repo, ["init", "-q", "-b", "main"], env)
+    write_file(repo, "staged.txt", "staged\n")
+    git_run(repo, ["add", "staged.txt"], env)
+    write_file(repo, "staged.txt", "staged\nedited\n")
+
+    body = _print_patches(
+        'git::patch(CommitToIndex(), repo = "repo")',
+        'git::patch(CommitToWorktree(), repo = "repo")',
+    ) + agl_raises('git::diff(CommitToIndex("main"), repo = "repo")')
+    out = run_git_program(body, tmp_path, monkeypatch, capsys, imports=_IMPORTS)
+
+    empty_tree = git_output(repo, ["hash-object", "-t", "tree", "/dev/null"], env)
+    expected = _git_patches(repo, env, ["--cached"], [empty_tree])
+    assert out.splitlines() == [*expected, "raised"]
+    assert "+edited" in "\n".join(expected)
