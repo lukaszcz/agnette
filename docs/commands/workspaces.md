@@ -62,6 +62,11 @@ Options:
 A workspace whose tmux session is already running is an error, raised before fetching or
 changing workspace state; attach to the running session instead.
 
+A branch whose workspace config directory `config/<branch>` would collide with a project-level
+entry of the [config directory](index.md#the-project-config-directory) cannot have a
+workspace: `sandbox`, and any name starting with `config.toml`, `env.sh`, or `setup.sh` as a
+path component. Such a target is an error.
+
 A workspace that `open` creates also gets its workspace config, with the dependencies of its
 parent workspace, the project's dot config files copied into its worktree, and its
 [setup scripts](#agm-workspace-setup) run in the new session. Opening an existing workspace
@@ -103,6 +108,8 @@ Removes the worktree and workspace config of a branch workspace, safe-deletes it
 Notes:
 
 - Only branch workspaces can be closed: `repo` and the main workspace's branch are rejected.
+- A project-level config entry is never removed as a workspace config, even when a workspace
+  created outside AgM is named like it.
 - `BRANCH` names the workspace, so it is closed even when its checkout has switched branches
   or detached HEAD.
 - The worktree is removed only if the branch deletion would succeed: a branch that is not

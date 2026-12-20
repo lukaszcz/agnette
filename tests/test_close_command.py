@@ -117,6 +117,38 @@ class TestCloseSessionRemovesWorkspaceConfig:
         head = git_output(config_repo, ["rev-parse", "HEAD"], env)
         assert (head == previous_head) is (config_kind == "missing")
 
+    @pytest.mark.parametrize(
+        ("branch", "entry"), [("sandbox", "sandbox/default.json"), ("setup.sh", "setup.sh")]
+    )
+    def test_close_keeps_a_project_config_entry_named_like_the_branch(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        branch: str,
+        entry: str,
+    ) -> None:
+        """Regression: the entry was removed as the workspace's config."""
+        project, _, worktree = _make_git_close_project(tmp_path, env, branch=branch)
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        _install_fake_tmux(tmp_path, monkeypatch, path=env["PATH"])
+        config_repo = init_repo(project / "config", env)
+        entry_path = config_repo / entry
+        entry_path.parent.mkdir(exist_ok=True)
+        entry_path.write_text("kept\n")
+        subprocess.run(["git", "add", "."], cwd=config_repo, env=env, check=True)
+        subprocess.run(
+            ["git", "commit", "-qm", "project config"], cwd=config_repo, env=env, check=True
+        )
+        previous_head = git_output(config_repo, ["rev-parse", "HEAD"], env)
+
+        close_workspace(branch=branch, cwd=project)
+
+        assert not worktree.exists()
+        assert entry_path.read_text() == "kept\n"
+        assert git_output(config_repo, ["rev-parse", "HEAD"], env) == previous_head
+
 
 class TestCloseSession:
     def test_removes_worktree_branch_and_closes_session(

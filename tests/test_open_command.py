@@ -503,6 +503,25 @@ class TestSmartOpenSession:
         out = capsys.readouterr().out
         assert "worktree add -b new-branch" in out
 
+    def test_rejects_a_branch_named_like_a_project_config_entry(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """Regression: the workspace config was written into the project's sandbox settings."""
+        dry_run.set_enabled(True)
+        project = _make_git_project(tmp_path, env)
+        settings = project / "config" / "sandbox" / "default.json"
+        settings.parent.mkdir()
+        settings.write_text("{}\n")
+
+        with pytest.raises(SystemExit) as exc_info:
+            open_or_create_workspace(
+                detached=True, pane_count=None, parent=None, branch="sandbox", cwd=project
+            )
+
+        assert exc_info.value.code == 1
+        assert [path.name for path in settings.parent.iterdir()] == ["default.json"]
+        assert not (project / "worktrees").exists()
+
 
 # ===========================================================================
 # run (entry point)
