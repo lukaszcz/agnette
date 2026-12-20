@@ -20,6 +20,7 @@ myproject/                     myproject/           <- the main repository
 ├── worktrees/                 │   ├── worktrees/
 ├── deps/                      │   ├── deps/
 ├── notes/                     │   ├── notes/
+├── scripts/                   │   ├── scripts/
 └── config/                    │   └── config/
                                └── <repository files>
 ```
@@ -37,6 +38,7 @@ myproject/                     myproject/           <- the main repository
 | Worktrees | `worktrees/` | `.agm/worktrees/` | One git worktree per branch workspace, at `worktrees/<branch>` |
 | Dependencies | `deps/` | `.agm/deps/` | Dependency checkouts, at `deps/<dep>/<checkout>` |
 | Notes | `notes/` | `.agm/notes/` | Project notes kept outside the repository, in a git repository of their own |
+| Scripts | `scripts/` | `.agm/scripts/` | The project's own AgL programs and [packages](pkg.md), kept outside the repository, in a git repository of their own |
 | Config | `config/` | `.agm/config/` | Project and workspace [configuration](#configuration), in a git repository of its own |
 | Package store | `packages/` | `.agm/packages/` | Project-local AgL packages, created by the first [`agm pkg install --project`](pkg.md) |
 
@@ -108,7 +110,7 @@ Settings are layered TOML files, merged by key, later layers overriding earlier 
 1. `<install-prefix>/.agm/config.toml`, when AgM is installed under a prefix;
 2. the AgM home's `config.toml`;
 3. the project's `config/config.toml`;
-4. in a branch workspace, its `config/<branch>/config.toml`;
+4. in a branch workspace, its `config/worktrees/<branch>/config.toml`;
 5. `.agm/config.toml` in the directory `agm` is invoked from.
 
 | Table | Configures | Reference |
@@ -123,8 +125,8 @@ Settings are layered TOML files, merged by key, later layers overriding earlier 
 
 ### The project config directory
 
-The config directory holds what is shared by the whole project, and one subdirectory per
-branch workspace for what differs there:
+The config directory holds what is shared by the whole project, and under `worktrees/` one
+subdirectory per branch workspace for what differs there:
 
 ```text
 config/
@@ -134,7 +136,8 @@ config/
 ├── setup.sh           setup script run in a new workspace
 ├── sandbox/           sandbox settings, <command>.json and default.json
 ├── .<name>            other dot files and directories, copied into each new worktree
-└── <branch>/          workspace config: config.toml (settings and [deps]), .env,
+└── worktrees/
+    └── <branch>/      workspace config: config.toml (settings and [deps]), .env,
                        .env.local, env.sh, dot files
 ```
 

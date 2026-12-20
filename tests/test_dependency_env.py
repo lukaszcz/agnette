@@ -107,7 +107,7 @@ class TestConfigTomlFile:
         project_dir.mkdir()
         (project_dir / "repo").mkdir()
         result = config_toml_file(project_dir, "feat/x")
-        assert result == project_dir / "config" / "feat/x" / "config.toml"
+        assert result == project_dir / "config" / "worktrees" / "feat/x" / "config.toml"
 
     def test_embedded_layout_uses_agm_subdir(self, tmp_path: Path) -> None:
         project_dir = tmp_path / "proj"
@@ -123,7 +123,7 @@ class TestConfigTomlFile:
         agm_dir = project_dir / ".agm"
         agm_dir.mkdir()
         result = config_toml_file(agm_dir, "main")
-        assert result == agm_dir / "config" / "main" / "config.toml"
+        assert result == agm_dir / "config" / "worktrees" / "main" / "config.toml"
 
 
 # ---------------------------------------------------------------------------
@@ -238,9 +238,9 @@ class TestUpdateDependencyConfig:
             config_branch=config_branch,
         )
 
-        assert read_deps_table(project_dir / "config" / config_branch / "config.toml") == {
-            "mylib": "feat"
-        }
+        assert read_deps_table(
+            project_dir / "config" / "worktrees" / config_branch / "config.toml"
+        ) == {"mylib": "feat"}
         assert not config_toml_file(project_dir, None).exists()
 
     @pytest.mark.parametrize("content", ["deps = [", f'[deps]\nexisting = "{_LONE_SURROGATE}"\n'])
@@ -426,7 +426,7 @@ class TestUpdateDependencyConfigsForBranch:
         project_dir = _project(tmp_path)
         # Should not raise
         update_dependency_configs(project_dir, "feat")
-        config_file = project_dir / "config" / "feat" / "config.toml"
+        config_file = project_dir / "config" / "worktrees" / "feat" / "config.toml"
         assert not config_file.exists()
 
     @pytest.mark.parametrize(
@@ -455,7 +455,7 @@ class TestUpdateDependencyConfigsForBranch:
         init_repo(project_dir / "deps" / "mylib" / "main", env)
         _declare(project_dir, "owner", mylib="main")
         update_dependency_configs(project_dir, "feat")
-        assert not (project_dir / "config" / "feat" / "config.toml").exists()
+        assert not (project_dir / "config" / "worktrees" / "feat" / "config.toml").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -470,7 +470,7 @@ class TestEnsureDependencyConfigsForBranch:
 
         ensure_dependency_configs_for_branch(project_dir=project_dir, branch="feat")
 
-        assert not (project_dir / "config" / "feat").exists()
+        assert not (project_dir / "config" / "worktrees" / "feat").exists()
 
     def test_fills_missing_inherited_entries_and_preserves_existing(
         self, tmp_path: Path, env: dict[str, str]
@@ -518,7 +518,7 @@ class TestEnsureDependencyConfigsForBranch:
         project_dir = _project(tmp_path)
         for dep_name in ("declared", "undeclared"):
             init_repo(project_dir / "deps" / dep_name / "main", env)
-        parent = project_dir / "config" / "parent"
+        parent = project_dir / "config" / "worktrees" / "parent"
         (parent / "subdir").mkdir(parents=True)
         (parent / "config.toml").write_text('[deps]\ndeclared = "dev"\n', encoding="utf-8")
         (parent / ".env").write_text("FOO=bar\n", encoding="utf-8")
@@ -528,7 +528,7 @@ class TestEnsureDependencyConfigsForBranch:
             project_dir=project_dir, branch="child", parent_branch="parent"
         )
 
-        child = project_dir / "config" / "child"
+        child = project_dir / "config" / "worktrees" / "child"
         assert sorted(path.name for path in child.iterdir()) == [
             ".env",
             ".env.local",
@@ -542,7 +542,7 @@ class TestEnsureDependencyConfigsForBranch:
         project_dir = _project(tmp_path)
         (project_dir / "deps").mkdir()
         _declare(project_dir, "parent", lib="dev")
-        (project_dir / "config" / "child").mkdir()
+        (project_dir / "config" / "worktrees" / "child").mkdir(parents=True)
 
         ensure_dependency_configs_for_branch(
             project_dir=project_dir, branch="child", parent_branch="parent"
@@ -556,7 +556,9 @@ class TestEnsureDependencyConfigsForBranch:
         project_dir = _project(tmp_path)
         init_repo(project_dir / "deps" / "mylib" / "main", env)
         _declare(project_dir, "parent", mylib="dev")
-        (project_dir / "config" / "parent" / ".env").write_text("FOO=bar\n", encoding="utf-8")
+        (project_dir / "config" / "worktrees" / "parent" / ".env").write_text(
+            "FOO=bar\n", encoding="utf-8"
+        )
         _declare(project_dir, "child", mylib="custom")
 
         ensure_dependency_configs_for_branch(
@@ -564,7 +566,7 @@ class TestEnsureDependencyConfigsForBranch:
         )
 
         assert read_deps_table(config_toml_file(project_dir, "child")) == {"mylib": "custom"}
-        assert not (project_dir / "config" / "child" / ".env").exists()
+        assert not (project_dir / "config" / "worktrees" / "child" / ".env").exists()
 
     def test_a_missing_parent_config_seeds_only_the_main_dependencies(
         self, tmp_path: Path, env: dict[str, str]
@@ -577,7 +579,7 @@ class TestEnsureDependencyConfigsForBranch:
             project_dir=project_dir, branch="child", parent_branch="absent"
         )
 
-        child = project_dir / "config" / "child"
+        child = project_dir / "config" / "worktrees" / "child"
         assert [path.name for path in child.iterdir()] == ["config.toml"]
         assert read_deps_table(child / "config.toml") == {"mylib": "main"}
 
@@ -676,7 +678,11 @@ class TestUpdateAllProjectDependencyConfigs:
             str(path.relative_to(project_dir / "config"))
             for path in (project_dir / "config").rglob("config.toml")
         )
-        assert configs == ["config.toml", "feat/config.toml", "team/nested/config.toml"]
+        assert configs == [
+            "config.toml",
+            "worktrees/feat/config.toml",
+            "worktrees/team/nested/config.toml",
+        ]
         assert read_deps_table(config_toml_file(project_dir, None)) == {"mylib": "main"}
         assert read_deps_table(config_toml_file(project_dir, "feat")) == {"mylib": "main"}
 
@@ -694,7 +700,7 @@ class TestUpdateAllProjectDependencyConfigs:
             str(path.relative_to(project_dir / "config"))
             for path in (project_dir / "config").rglob("config.toml")
         )
-        assert configs == ["config.toml", "feat/config.toml"]
+        assert configs == ["config.toml", "worktrees/feat/config.toml"]
 
     def test_a_worktree_on_the_main_branch_gets_no_workspace_config(
         self, tmp_path: Path, env: dict[str, str]

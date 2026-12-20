@@ -39,11 +39,6 @@ class Workspace:
 
 MAIN_WORKSPACE_NAME = "repo"
 
-# Project-level config directory entries a branch can spell: git rejects a name
-# component starting with ".", so dot entries need no listing.
-_PROJECT_CONFIG_FILES = frozenset({"config.toml", "env.sh", "setup.sh"})
-_PROJECT_CONFIG_DIRS = frozenset({"sandbox"})
-
 _DOTENV_CONFIG_FILES = frozenset({".env", ".env.local"})
 _DOT_CONFIG_COPY_EXCLUDES = frozenset({".git"})
 
@@ -360,6 +355,11 @@ def project_config_dir(project_dir: Path) -> Path:
     return project_dir / "config"
 
 
+def workspace_config_dir(project_dir: Path, branch: str) -> Path:
+    """The config directory of the *branch* workspace, apart from project-level entries."""
+    return project_config_dir(project_dir) / "worktrees" / branch
+
+
 def project_deps_dir(project_dir: Path) -> Path:
     return project_dir / "deps"
 
@@ -382,36 +382,14 @@ def project_notes_dir(project_dir: Path) -> Path:
     return project_dir / "notes"
 
 
+def project_scripts_dir(project_dir: Path) -> Path:
+    return project_dir / "scripts"
+
+
 def is_main_workspace_branch(branch: str, *, repo_branch: str) -> bool:
     """Return whether *branch* resolves to the main workspace."""
 
     return branch in {MAIN_WORKSPACE_NAME, repo_branch}
-
-
-def is_project_config_entry(branch: str) -> bool:
-    """Return whether the workspace config directory of *branch* is, or lies in, a project entry.
-
-    A workspace's config directory is ``config/<branch>``, which must not be a project-level
-    directory nor pass through a project-level file.
-    """
-
-    return branch in _PROJECT_CONFIG_DIRS or branch.split("/", 1)[0] in _PROJECT_CONFIG_FILES
-
-
-def exit_if_project_config_entry(project_dir: Path, branch: str) -> None:
-    """Exit when *branch* cannot have a workspace config directory of its own."""
-
-    if not is_project_config_entry(branch):
-        return
-    entry = project_config_dir(project_dir) / branch.split("/", 1)[0]
-    print(
-        (
-            f"error: branch '{branch}' cannot have a workspace: "
-            f"its config directory would collide with {display_path(entry)}"
-        ),
-        file=sys.stderr,
-    )
-    raise SystemExit(1)
 
 
 def branch_worktree_path(project_dir: Path, branch: str, *, repo_branch: str) -> Path:
@@ -502,10 +480,10 @@ def copy_config(
         if resolved_branch is None:
             _copy_existing_config_files(config_dir, resolved_target)
             return
-        workspace_config_dir = config_dir / resolved_branch
+        branch_config_dir = workspace_config_dir(proj_dir, resolved_branch)
         _copy_existing_config_files(config_dir, resolved_target, include_dotenv=False)
         if (config_dir / ".env").exists():
             require_success(["cp", "-r", str(config_dir / ".env"), str(resolved_target)])
-        if workspace_config_dir.is_dir():
-            _copy_existing_config_files(workspace_config_dir, resolved_target, include_dotenv=False)
-        _merge_config_dotenv_files([config_dir, workspace_config_dir], resolved_target)
+        if branch_config_dir.is_dir():
+            _copy_existing_config_files(branch_config_dir, resolved_target, include_dotenv=False)
+        _merge_config_dotenv_files([config_dir, branch_config_dir], resolved_target)

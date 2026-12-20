@@ -14,7 +14,7 @@ The standard library resolves from `AGM_STDLIB` (unchecked override), then a dev
 
 ## Layering and Precedence
 
-General configuration merges from least to most specific: install prefix, AgM home, project config directory, the current branch workspace's subdirectory of it, then the invocation directory's `.agm/config.toml`. Tables merge by key. A relative path-valued setting resolves against its defining file's directory when it exists there, else the invocation directory; `%{VAR}` interpolation is lenient, so an irrelevant section never prevents loading.
+General configuration merges from least to most specific: install prefix, AgM home, project config directory, the current branch workspace's `worktrees/<branch>/` subdirectory of it (`workspace_config_dir`), then the invocation directory's `.agm/config.toml`. Tables merge by key. A relative path-valued setting resolves against its defining file's directory when it exists there, else the invocation directory; `%{VAR}` interpolation is lenient, so an irrelevant section never prevents loading.
 
 Sections are consumed by specific features: `[run]`, `[exec]`, `[repl]`, `[agent]` ([agents.md](agents.md)), `[modules]`, `[packages]` (exact package-version pins), `[deps]` (workspace dependency branches), `[warnings]` (static-warning levels). The `agm config` group copies project config into a workspace, prints its environment, and creates missing files.
 

@@ -30,7 +30,7 @@ linked to it. A checkout is named by its path under `deps/DEP/`.
 
 A workspace declares its dependencies, and selects one checkout of each, in the `[deps]`
 table of its `config.toml`: `config/config.toml` for the main workspace,
-`config/<branch>/config.toml` for a branch workspace.
+`config/worktrees/<branch>/config.toml` for a branch workspace.
 
 ```toml
 [deps]

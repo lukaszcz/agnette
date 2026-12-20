@@ -54,8 +54,8 @@ def test_setup_uses_branch_configuration_in_the_branch_worktree(
     project, repo = _project(tmp_path, env)
     branch = add_linked_worktree(repo, project / "worktrees" / "feature", env, branch="feature")
     (project / "config" / ".env").write_text("SETTING=project-value\n")
-    (project / "config" / "feature").mkdir()
-    (project / "config" / "feature" / ".env").write_text("SETTING=branch-value\n")
+    (project / "config" / "worktrees" / "feature").mkdir(parents=True)
+    (project / "config" / "worktrees" / "feature" / ".env").write_text("SETTING=branch-value\n")
     _script(project / "config" / "setup.sh", 'printf "%s" "$SETTING" > observed.txt\n')
 
     run_setup(cwd=branch, env=env)

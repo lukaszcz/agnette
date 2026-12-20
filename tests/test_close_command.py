@@ -93,13 +93,14 @@ class TestCloseSessionRemovesWorkspaceConfig:
             monkeypatch.setenv(key, value)
         _install_fake_tmux(tmp_path, monkeypatch, path=env["PATH"])
         config_repo = init_repo(project / "config", env)
-        target = config_repo / "feature"
+        target = config_repo / "worktrees" / "feature"
+        target.parent.mkdir()
         if config_kind == "file":
             target.write_text("settings")
         elif config_kind == "directory":
             target.mkdir()
             (target / "config.toml").write_text("[run]\ntimeout = 5\n")
-        sibling = config_repo / "other"
+        sibling = config_repo / "worktrees" / "other"
         sibling.mkdir()
         (sibling / "config.toml").write_text("[run]\ntimeout = 7\n")
         subprocess.run(["git", "add", "."], cwd=config_repo, env=env, check=True)
@@ -128,7 +129,7 @@ class TestCloseSessionRemovesWorkspaceConfig:
         branch: str,
         entry: str,
     ) -> None:
-        """Regression: the entry was removed as the workspace's config."""
+        """Regression: the workspace config was ``config/<branch>``, so close removed the entry."""
         project, _, worktree = _make_git_close_project(tmp_path, env, branch=branch)
         for key, value in env.items():
             monkeypatch.setenv(key, value)
@@ -137,6 +138,9 @@ class TestCloseSessionRemovesWorkspaceConfig:
         entry_path = config_repo / entry
         entry_path.parent.mkdir(exist_ok=True)
         entry_path.write_text("kept\n")
+        workspace_config = config_repo / "worktrees" / branch / "config.toml"
+        workspace_config.parent.mkdir(parents=True)
+        workspace_config.write_text("[run]\n")
         subprocess.run(["git", "add", "."], cwd=config_repo, env=env, check=True)
         subprocess.run(
             ["git", "commit", "-qm", "project config"], cwd=config_repo, env=env, check=True
@@ -147,7 +151,8 @@ class TestCloseSessionRemovesWorkspaceConfig:
 
         assert not worktree.exists()
         assert entry_path.read_text() == "kept\n"
-        assert git_output(config_repo, ["rev-parse", "HEAD"], env) == previous_head
+        assert not workspace_config.exists()
+        assert git_output(config_repo, ["rev-parse", "HEAD"], env) != previous_head
 
 
 class TestCloseSession:
@@ -342,8 +347,8 @@ class TestCloseSession:
     ) -> None:
         project_dir, repo_dir, worktree_dir = _make_git_close_project(tmp_path, env, unmerged=True)
         tmux_log = _install_fake_tmux(tmp_path, monkeypatch, path=env["PATH"])
-        workspace_config = project_dir / "config" / "feature"
-        workspace_config.mkdir()
+        workspace_config = project_dir / "config" / "worktrees" / "feature"
+        workspace_config.mkdir(parents=True)
 
         close_workspace(branch="feature", keep_workspace=True, cwd=project_dir)
 
@@ -376,8 +381,8 @@ class TestCloseRun:
     ) -> None:
         project, repo, worktree = _make_git_close_project(tmp_path, env, unmerged=True)
         tmux_log = _install_fake_tmux(tmp_path, monkeypatch, path=env["PATH"])
-        config = project / "config" / "feature"
-        config.mkdir()
+        config = project / "config" / "worktrees" / "feature"
+        config.mkdir(parents=True)
         (config / "config.toml").write_text("[run]\ntimeout = 5\n", encoding="utf-8")
         monkeypatch.chdir(project)
 
@@ -407,8 +412,8 @@ class TestCloseRun:
     ) -> None:
         project, repo, worktree = _make_git_close_project(tmp_path, env, unmerged=True)
         tmux_log = _install_fake_tmux(tmp_path, monkeypatch, path=env["PATH"])
-        config = project / "config" / "feature"
-        config.mkdir()
+        config = project / "config" / "worktrees" / "feature"
+        config.mkdir(parents=True)
         monkeypatch.chdir(project)
 
         with pytest.raises(SystemExit) as raised:

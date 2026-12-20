@@ -1372,6 +1372,11 @@ def init(
         "--no-notes-git",
         help="Do not create a git repository in the notes/ directory.",
     ),
+    no_scripts_git: bool = typer.Option(
+        False,
+        "--no-scripts-git",
+        help="Do not create a git repository in the scripts/ directory.",
+    ),
     no_repo_git: bool = typer.Option(
         False,
         "--no-repo-git",
@@ -1380,7 +1385,7 @@ def init(
     no_git_init: bool = typer.Option(
         False,
         "--no-git-init",
-        help="Do not create git repositories in repo/, config/, and notes/.",
+        help="Do not create git repositories in repo/, config/, notes/, and scripts/.",
     ),
     _help: bool = _help_option(),
     _dry_run: bool = _dry_run_option(),
@@ -1401,6 +1406,7 @@ def init(
             no_repo_git=no_repo_git,
             no_config_git=no_config_git,
             no_notes_git=no_notes_git,
+            no_scripts_git=no_scripts_git,
             no_git_init=no_git_init,
         )
     )

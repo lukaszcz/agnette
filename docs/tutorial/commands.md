@@ -37,16 +37,19 @@ agm exec fix-tests.agl --max-rounds 1 --test-command "uv run pytest -q -x"
 
 ## Create a package
 
-A **package** is a directory with a manifest and a tree of AgL modules. Create it in the
-repository, so the workflows are versioned with the code they work on:
+A **package** is a directory with a manifest and a tree of AgL modules. These workflows
+manage the project rather than belong to its code, so they go in the project's `scripts/`
+directory, not the repository: one copy serves all workspaces, outside the checkouts that
+agents edit, versioned in a git repository of its own.
 
 ```bash
+cd $PROJ_DIR/scripts
 agm pkg init lc
-mv commit.agl fix-tests.agl review.agl lc/src/
+mv $REPO_DIR/{commit,fix-tests,review}.agl lc/src/
 rm lc/src/main.agl    # the starter program
 ```
 
-The other scratch files have served their purpose; delete them.
+The other scratch files in `repo/` have served their purpose; delete them.
 
 ```text
 lc/
@@ -119,9 +122,10 @@ Commands:
 They take the same options as under `agm exec`, and the package can commit itself:
 
 ```bash
-agm lc fix-tests --max-rounds 5
 git add lc
 agm lc commit
+cd $REPO_DIR
+agm lc fix-tests --max-rounds 5
 ```
 
 A command runs in the directory it is invoked from, in every workspace of the project: in the
@@ -154,7 +158,7 @@ that sets it:
 
 The tables follow the configuration [layers](configuration.md#choose-the-agents): your
 `~/.agm/config.toml` can set `[lc.fix-tests]` for you alone, and
-`config/feat/anchors/config.toml` for one workspace.
+`config/worktrees/feat/anchors/config.toml` for one workspace.
 
 ## Beyond one file
 

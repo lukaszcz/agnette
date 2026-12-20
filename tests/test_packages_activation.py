@@ -1770,9 +1770,9 @@ def test_workspace_config_pins_override_the_projects(tmp_path: Path, env: dict[s
     project = tmp_path / "project"
     repo = init_repo(project / "repo", env)
     workspace = add_linked_worktree(repo, project / "worktrees" / "feat", env, branch="feat")
-    workspace_config = project / "config" / "feat"
+    workspace_config = project / "config" / "worktrees" / "feat"
     workspace_config.mkdir(parents=True)
-    for directory, version in ((workspace_config.parent, "1.0.0"), (workspace_config, "2.0.0")):
+    for directory, version in ((project / "config", "1.0.0"), (workspace_config, "2.0.0")):
         (directory / "config.toml").write_text(
             f'[packages]\nalpha = "{version}"\n', encoding="utf-8"
         )

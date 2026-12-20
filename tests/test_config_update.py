@@ -37,11 +37,11 @@ def test_config_update_refreshes_checkouts_and_preserves_unrelated_files(
     result = CliRunner().invoke(app, ["config", "update"], env=env, catch_exceptions=False)
 
     assert result.exit_code == 0, result.output
-    workspace_config = config / "feat" / "app" / "config.toml"
+    workspace_config = config / "worktrees" / "feat" / "app" / "config.toml"
     assert tomllib.loads(main_config.read_text())["deps"] == {"mylib": "main"}
     assert tomllib.loads(workspace_config.read_text())["deps"] == {"mylib": "feat/app"}
     assert main_config.read_text().startswith("# keep this comment\n")
-    assert not (config / "not-checked-out" / "config.toml").exists()
+    assert not (config / "worktrees" / "not-checked-out" / "config.toml").exists()
     assert local.read_text() == "keep unstaged\n"
     if versioned:
         after = git_output(config, ["rev-parse", "HEAD"], env)
@@ -50,11 +50,11 @@ def test_config_update_refreshes_checkouts_and_preserves_unrelated_files(
             git_output(config, ["show", "--pretty=", "--name-only", "HEAD"], env).splitlines()
         ) == {
             "config.toml",
-            "feat/app/config.toml",
+            "worktrees/feat/app/config.toml",
         }
         assert git_output(config, ["status", "--short"], env) == "?? local.txt"
         assert (
-            git_output(config, ["show", "HEAD:feat/app/config.toml"], env)
+            git_output(config, ["show", "HEAD:worktrees/feat/app/config.toml"], env)
             == workspace_config.read_text().strip()
         )
 
@@ -87,7 +87,10 @@ def test_config_update_keeps_a_switched_dependency_checkout(
     result = runner.invoke(app, ["config", "update"], env=env, catch_exceptions=False)
 
     assert result.exit_code == 0, result.output
-    for config_file in (config / "config.toml", config / "feat" / "app" / "config.toml"):
+    for config_file in (
+        config / "config.toml",
+        config / "worktrees" / "feat" / "app" / "config.toml",
+    ):
         assert tomllib.loads(config_file.read_text())["deps"] == {"mylib": "other"}
 
 
@@ -103,9 +106,11 @@ def test_config_update_declares_no_dependency_for_a_workspace(
     for dep in ("shared", "owned", "orphan"):
         init_repo(project / "deps" / dep / "main", env)
     config = project / "config"
-    (config / "owner").mkdir(parents=True)
+    (config / "worktrees" / "owner").mkdir(parents=True)
     (config / "config.toml").write_text('[deps]\nshared = "main"\n', encoding="utf-8")
-    (config / "owner" / "config.toml").write_text('[deps]\nowned = "main"\n', encoding="utf-8")
+    (config / "worktrees" / "owner" / "config.toml").write_text(
+        '[deps]\nowned = "main"\n', encoding="utf-8"
+    )
     monkeypatch.chdir(repo)
 
     result = CliRunner().invoke(app, ["config", "update"], env=env, catch_exceptions=False)
@@ -113,12 +118,12 @@ def test_config_update_declares_no_dependency_for_a_workspace(
     assert result.exit_code == 0, result.output
     selected = {
         workspace: tomllib.loads((config / workspace / "config.toml").read_text()).get("deps")
-        for workspace in ("", "owner", "unrelated")
+        for workspace in ("", "worktrees/owner", "worktrees/unrelated")
     }
     assert selected == {
         "": {"shared": "main"},
-        "owner": {"owned": "main", "shared": "main"},
-        "unrelated": {"shared": "main"},
+        "worktrees/owner": {"owned": "main", "shared": "main"},
+        "worktrees/unrelated": {"shared": "main"},
     }
 
 

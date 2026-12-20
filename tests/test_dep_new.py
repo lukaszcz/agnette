@@ -288,7 +288,7 @@ class TestDepNew:
         dep_new.run(DepNewArgs(branch=None, repo_url=str(dep_origin)))
 
         assert (project / "deps" / "mylib" / "main" / "README.md").is_file()
-        with (project / "config" / "feat" / "config.toml").open("rb") as handle:
+        with (project / "config" / "worktrees" / "feat" / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
         assert parsed.get("deps") == {"mylib": "main"}
         assert _deps_config(project) == {}

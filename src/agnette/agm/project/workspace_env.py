@@ -11,6 +11,7 @@ from agnette.agm.project.layout import (
     project_config_dir,
     project_repo_dir,
     require_current_project_dir,
+    workspace_config_dir,
 )
 from agnette.core.env import clone_env, load_config_dotenv_files, source_env_file
 
@@ -27,10 +28,9 @@ def load_workspace_env(
     resolved_env = clone_env(env)
     resolved_env["PROJ_DIR"] = str(project_dir)
     resolved_env["REPO_DIR"] = str(workspace_dir)
-    config_dir = project_config_dir(project_dir)
-    config_dirs = [config_dir]
+    config_dirs = [project_config_dir(project_dir)]
     if branch is not None:
-        config_dirs.append(config_dir / branch)
+        config_dirs.append(workspace_config_dir(project_dir, branch))
 
     resolved_env = load_dependency_env(project_dir=project_dir, branch=branch, env=resolved_env)
     for env_dir in config_dirs:

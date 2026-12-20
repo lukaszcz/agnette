@@ -84,7 +84,7 @@ def test_workspace_dotenv_interpolation_uses_current_paths_and_shell_layers(
 ) -> None:
     project = tmp_path / "proj"
     config_dir = project / "config"
-    branch_config_dir = config_dir / "feat"
+    branch_config_dir = config_dir / "worktrees" / "feat"
     branch_config_dir.mkdir(parents=True)
     workspace_dir = project / "worktrees" / "feat"
     workspace_dir.mkdir(parents=True)
@@ -117,7 +117,7 @@ def test_load_workspace_env_applies_dotenv_precedence_before_env_sh(
 ) -> None:
     project = tmp_path / "proj"
     config_dir = project / "config"
-    workspace_config_dir = config_dir / "feat"
+    workspace_config_dir = config_dir / "worktrees" / "feat"
     workspace_config_dir.mkdir(parents=True)
     workspace_dir = project / "worktrees" / "feat"
     workspace_dir.mkdir(parents=True)

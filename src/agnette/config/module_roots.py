@@ -15,7 +15,7 @@ Config schema (in any of the layered ``config.toml`` files):
 
 Layering follows the same order as all other AgM config:
     install-prefix and AgM home config.toml  →  project config/config.toml
-    →  branch workspace config/<branch>/config.toml  →  cwd/.agm/config.toml
+    →  branch workspace config/worktrees/<branch>/config.toml  →  cwd/.agm/config.toml
 
 For ``lib_root``, later layers override earlier ones (last-write-wins).
 For ``roots``, entries from *all* layers are accumulated (union).

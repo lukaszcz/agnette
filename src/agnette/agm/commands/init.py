@@ -20,6 +20,7 @@ from agnette.agm.project.layout import (
     project_notes_dir,
     project_repo_dir,
     project_root,
+    project_scripts_dir,
 )
 from agnette.core import dry_run
 from agnette.core.fs import chmod, exists, is_empty_dir, mkdir, read_text, stat, write_text
@@ -102,6 +103,7 @@ def configure_project_dir(
     embedded: bool,
     no_config_git: bool = False,
     no_notes_git: bool = False,
+    no_scripts_git: bool = False,
     no_repo_git: bool = False,
     no_git_init: bool = False,
 ) -> None:
@@ -116,6 +118,7 @@ def configure_project_dir(
         layout_dirs = (
             project_dir / "deps",
             project_dir / "notes",
+            project_dir / "scripts",
             config_dir,
             project_dir / "worktrees",
         )
@@ -126,6 +129,7 @@ def configure_project_dir(
             project_dir / "repo",
             project_deps_dir(project_dir),
             project_notes_dir(project_dir),
+            project_scripts_dir(project_dir),
             config_dir,
             default_worktrees_dir(project_dir),
         )
@@ -140,13 +144,13 @@ def configure_project_dir(
             ensure_gitignore_entry(repo_dir / ".gitignore", AGENT_FILES_GITIGNORE_ENTRY)
             ensure_git_exclude_entry(repo_dir, AGENT_FILES_GITIGNORE_ENTRY)
 
-    notes_dir = project_notes_dir(project_dir)
     skip_config_git = no_config_git or no_git_init
-    skip_notes_git = no_notes_git or no_git_init
     if not skip_config_git:
         ensure_git_repo(config_dir)
-    if not skip_notes_git:
-        ensure_git_repo(notes_dir)
+    if not (no_notes_git or no_git_init):
+        ensure_git_repo(project_notes_dir(project_dir))
+    if not (no_scripts_git or no_git_init):
+        ensure_git_repo(project_scripts_dir(project_dir))
     update_dependency_configs(project_dir, None, adopt=True)
     ensure_project_name_in_config(project_dir=project_dir, name=project_root(project_dir).name)
 
@@ -218,6 +222,7 @@ def run(args: InitArgs) -> None:
             embedded=embedded_layout,
             no_config_git=args.no_config_git,
             no_notes_git=args.no_notes_git,
+            no_scripts_git=args.no_scripts_git,
             no_repo_git=args.no_repo_git,
             no_git_init=args.no_git_init,
         )
@@ -238,6 +243,7 @@ def run(args: InitArgs) -> None:
             embedded=embedded_layout,
             no_config_git=args.no_config_git,
             no_notes_git=args.no_notes_git,
+            no_scripts_git=args.no_scripts_git,
             no_repo_git=args.no_repo_git,
             no_git_init=args.no_git_init,
         )

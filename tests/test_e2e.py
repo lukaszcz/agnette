@@ -758,7 +758,7 @@ class TestCpConfig:
         run_agm(["wt", "new", "feat/copy"], env=env, cwd=repo)
         nested = worktree / "src" / "nested"
         nested.mkdir(parents=True)
-        workspace_config = config / "feat" / "copy"
+        workspace_config = config / "worktrees" / "feat" / "copy"
         workspace_config.mkdir(parents=True, exist_ok=True)
         layers = {
             config / ".env": "VALUE=shared\nSHARED_ONLY=shared\nCHAIN=root\n",
@@ -779,7 +779,7 @@ class TestCpConfig:
             workspace_config / ".pi" / "settings.json": '{"scope":"branch"}\n',
             workspace_config / ".pi" / "branch.txt": "branch\n",
             config / "not-dot.txt": "not copied\n",
-            config / "feat" / "other" / ".mcp.json": '{"scope":"other"}\n',
+            config / "worktrees" / "feat" / "other" / ".mcp.json": '{"scope":"other"}\n',
         }
         for path, content in layers.items():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1125,7 +1125,7 @@ class TestConfigEnv:
         project = _make_project(tmp_path, bare, env)
         config = project / "config"
         (config / ".env").write_text("VALUE=project\n", encoding="utf-8")
-        workspace_config = config / "feat" / "env"
+        workspace_config = config / "worktrees" / "feat" / "env"
         workspace_config.mkdir(parents=True)
         (workspace_config / ".env").write_text("VALUE=branch\n", encoding="utf-8")
         (workspace_config / "env.sh").write_text(
@@ -1248,7 +1248,7 @@ class TestConfigEnv:
 
         run_agm(["wt", "new", "feat/env"], env=env, cwd=project / "repo")
         worktree = project / "worktrees" / "feat" / "env"
-        workspace_config = config / "feat" / "env"
+        workspace_config = config / "worktrees" / "feat" / "env"
         workspace_config.mkdir(parents=True, exist_ok=True)
         (workspace_config / "config.toml").write_text(
             '[deps]\nmy-lib = "feat/app"\n',
@@ -1331,9 +1331,13 @@ class TestConfigUpdate:
         run_agm(["config", "update"], env=env, cwd=str(project / "repo"))
 
         assert (project / "config" / "config.toml").is_file()
-        assert (project / "config" / "feat" / "simple" / "config.toml").is_file()
-        assert (project / "config" / "feat" / "nested" / "name" / "config.toml").is_file()
-        assert not (project / "config" / "feat" / "not-checked-out" / "config.toml").exists()
+        assert (project / "config" / "worktrees" / "feat" / "simple" / "config.toml").is_file()
+        assert (
+            project / "config" / "worktrees" / "feat" / "nested" / "name" / "config.toml"
+        ).is_file()
+        assert not (
+            project / "config" / "worktrees" / "feat" / "not-checked-out" / "config.toml"
+        ).exists()
 
     def test_updates_dependency_configs_for_checked_out_branches(
         self, tmp_path: Path, env: dict[str, str]
@@ -1357,12 +1361,16 @@ class TestConfigUpdate:
 
         with (project / "config" / "config.toml").open("rb") as handle:
             main_config = cast(dict[str, object], tomllib.load(handle))
-        with (project / "config" / "feat" / "app" / "config.toml").open("rb") as handle:
+        with (project / "config" / "worktrees" / "feat" / "app" / "config.toml").open(
+            "rb"
+        ) as handle:
             workspace_config = cast(dict[str, object], tomllib.load(handle))
         assert main_config.get("deps") == {"my-lib": "main"}
         assert workspace_config.get("deps") == {"my-lib": "main"}
         assert (project / "deps" / "my-lib" / "main").is_dir()
-        assert not (project / "config" / "feat" / "not-checked-out" / "config.toml").exists()
+        assert not (
+            project / "config" / "worktrees" / "feat" / "not-checked-out" / "config.toml"
+        ).exists()
 
     def test_keeps_a_workspaces_dependency_out_of_the_other_configs(
         self, tmp_path: Path, env: dict[str, str]
@@ -1390,9 +1398,9 @@ class TestConfigUpdate:
                 return tomllib.load(handle).get("deps")
 
         config = project / "config"
-        assert deps(config / "dep-owner" / "config.toml") == {"my-lib": "main"}
+        assert deps(config / "worktrees" / "dep-owner" / "config.toml") == {"my-lib": "main"}
         assert deps(config / "config.toml") is None
-        assert deps(config / "unrelated" / "config.toml") is None
+        assert deps(config / "worktrees" / "unrelated" / "config.toml") is None
 
     def test_commits_updated_configs_when_config_is_versioned(
         self, tmp_path: Path, env: dict[str, str]
@@ -1436,7 +1444,7 @@ class TestConfigUpdate:
         committed_files = _git(
             "show", "--pretty=", "--name-only", "HEAD", cwd=project / "config", env=env
         ).stdout.splitlines()
-        assert committed_files == ["feat/app/config.toml"]
+        assert committed_files == ["worktrees/feat/app/config.toml"]
 
     def test_dependency_configs_use_dependency_worktree_names(
         self, tmp_path: Path, env: dict[str, str]
@@ -1478,7 +1486,7 @@ class TestConfigUpdate:
 
         with (project / "config" / "config.toml").open("rb") as handle:
             main_config = cast(dict[str, object], tomllib.load(handle))
-        with (project / "config" / branch / "config.toml").open("rb") as handle:
+        with (project / "config" / "worktrees" / branch / "config.toml").open("rb") as handle:
             workspace_config = cast(dict[str, object], tomllib.load(handle))
         assert main_config.get("deps") == {"my-lib": "main"}
         assert workspace_config.get("deps") == {"my-lib": branch}
@@ -2190,11 +2198,11 @@ def unmerged_close_workspace(tmp_path: Path, env: dict[str, str]) -> Path:
     _git("add", "README.md", cwd=worktree, env=env)
     _git("commit", "-m", "unmerged work", cwd=worktree, env=env)
     config = project / "config"
-    workspace_config = config / "feat" / "unmerged"
+    workspace_config = config / "worktrees" / "feat" / "unmerged"
     workspace_config.mkdir(parents=True, exist_ok=True)
     (workspace_config / ".env").write_text("BRANCH_CONFIG=1\n", encoding="utf-8")
     (config / ".env").write_text("SHARED_CONFIG=1\n", encoding="utf-8")
-    other_config = config / "feat" / "other"
+    other_config = config / "worktrees" / "feat" / "other"
     other_config.mkdir(parents=True)
     (other_config / ".env").write_text("OTHER_CONFIG=1\n", encoding="utf-8")
     env["AGM_CLOSE_SIDE_EFFECT"] = str(tmp_path / "environment-loaded")
@@ -2240,9 +2248,9 @@ def _assert_unmerged_workspace_closed(
     )
     assert (branch.returncode == 0) == keep_branch
     config = project / "config"
-    assert not (config / "feat" / "unmerged").exists()
+    assert not (config / "worktrees" / "feat" / "unmerged").exists()
     assert (config / ".env").read_text() == "SHARED_CONFIG=1\n"
-    assert (config / "feat" / "other" / ".env").read_text() == "OTHER_CONFIG=1\n"
+    assert (config / "worktrees" / "feat" / "other" / ".env").read_text() == "OTHER_CONFIG=1\n"
     assert _git("status", "--porcelain", cwd=config, env=env).stdout == ""
     assert not _git("ls-tree", "-r", "HEAD", "feat/unmerged", cwd=config, env=env).stdout
     assert not _workspace_shell_path(env, "proj/feat/unmerged").parent.exists()
@@ -2355,7 +2363,7 @@ class TestClose:
 
         run_agm(["wt", "new", "feat/close-me"], env=env, cwd=str(project / "repo"))
         worktree = project / "worktrees" / "feat/close-me"
-        workspace_config = project / "config" / "feat" / "close-me"
+        workspace_config = project / "config" / "worktrees" / "feat" / "close-me"
         workspace_config.mkdir(parents=True)
         (workspace_config / ".env").write_text("WORKSPACE_CONFIG=1\n", encoding="utf-8")
         assert worktree.is_dir()
@@ -2385,7 +2393,7 @@ class TestClose:
 
         run_agm(["wt", "new", "feat/dirty-close"], env=env, cwd=str(project / "repo"))
         worktree = project / "worktrees" / "feat/dirty-close"
-        workspace_config = project / "config" / "feat" / "dirty-close"
+        workspace_config = project / "config" / "worktrees" / "feat" / "dirty-close"
         workspace_config.mkdir(parents=True)
         (workspace_config / ".env").write_text("WORKSPACE_CONFIG=1\n", encoding="utf-8")
 
@@ -2415,7 +2423,7 @@ class TestClose:
         _install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["wt", "new", "feat/close-config"], env=env, cwd=str(project / "repo"))
-        workspace_config = project / "config" / "feat" / "close-config"
+        workspace_config = project / "config" / "worktrees" / "feat" / "close-config"
         workspace_config.mkdir(parents=True)
         (workspace_config / ".env").write_text("WORKSPACE_CONFIG=1\n", encoding="utf-8")
         _git("init", "-b", "main", cwd=project / "config", env=env)
@@ -2465,7 +2473,7 @@ class TestClose:
 
         run_agm(["wt", "new", "feat/keep-workspace"], env=env, cwd=str(project / "repo"))
         worktree = project / "worktrees" / "feat/keep-workspace"
-        workspace_config = project / "config" / "feat" / "keep-workspace"
+        workspace_config = project / "config" / "worktrees" / "feat" / "keep-workspace"
         workspace_config.mkdir(parents=True)
         run_agm(["open", "-d", "feat/keep-workspace"], env=env, cwd=str(project))
         wrapper = _workspace_shell_path(env, "proj/feat/keep-workspace")
@@ -2494,7 +2502,7 @@ class TestClose:
         (project / "config" / "README.md").write_text("config\n", encoding="utf-8")
         _git("add", "README.md", cwd=project / "config", env=env)
         _git("commit", "-m", "init config", cwd=project / "config", env=env)
-        workspace_config = project / "config" / "feat" / "untracked-config"
+        workspace_config = project / "config" / "worktrees" / "feat" / "untracked-config"
         workspace_config.mkdir(parents=True)
         (workspace_config / ".env").write_text("UNTRACKED=1\n", encoding="utf-8")
 
@@ -2771,7 +2779,7 @@ class TestDepSwitch:
             cwd=str(project / "repo"),
             env=env,
         )
-        workspace_config = project / "config" / branch
+        workspace_config = project / "config" / "worktrees" / branch
         workspace_config.mkdir(parents=True)
         (workspace_config / "config.toml").write_text(
             '[deps]\nmy-lib = "main"\nother = "stable"\n',
@@ -2821,7 +2829,7 @@ class TestDepSwitch:
 
         run_agm(["dep", "switch", "my-lib", branch], env=env, cwd=str(worktree))
 
-        with (project / "config" / branch / "config.toml").open("rb") as handle:
+        with (project / "config" / "worktrees" / branch / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
         assert parsed.get("deps") == {"my-lib": branch}
 
@@ -2861,7 +2869,7 @@ class TestDepSwitch:
             cwd=str(worktree),
         )
 
-        with (project / "config" / branch / "config.toml").open("rb") as handle:
+        with (project / "config" / "worktrees" / branch / "config.toml").open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
         assert parsed.get("deps") == {"my-lib": branch}
 
@@ -3843,11 +3851,22 @@ class TestInit:
         run_agm(["init", "myproj"], env=env, cwd=str(tmp_path))
 
         proj = tmp_path / "myproj"
-        for d in ("repo", "deps", "worktrees", "notes", "config"):
+        for d in ("repo", "deps", "worktrees", "notes", "scripts", "config"):
             assert (proj / d).is_dir()
         assert (proj / "repo" / ".git").is_dir()
         assert ".agent-files" in (proj / "repo" / ".gitignore").read_text().splitlines()
         assert (proj / "config" / ".git").is_dir()
+        assert (proj / "notes" / ".git").is_dir()
+        assert (proj / "scripts" / ".git").is_dir()
+
+    def test_init_no_scripts_git_skips_the_scripts_repository(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        run_agm(["init", "--no-scripts-git", "myproj"], env=env, cwd=str(tmp_path))
+
+        proj = tmp_path / "myproj"
+        assert (proj / "scripts").is_dir()
+        assert not (proj / "scripts" / ".git").exists()
         assert (proj / "notes" / ".git").is_dir()
 
     def test_init_no_repo_git_skips_split_repo_git_init(
@@ -3872,6 +3891,7 @@ class TestInit:
         assert not (proj / "repo" / ".git").exists()
         assert not (proj / "config" / ".git").exists()
         assert not (proj / "notes" / ".git").exists()
+        assert not (proj / "scripts" / ".git").exists()
 
     def test_init_initializes_current_directory_for_workspace_layout(
         self, tmp_path: Path, env: dict[str, str]
@@ -3958,6 +3978,7 @@ class TestInit:
         assert (proj / ".agm" / "worktrees").is_dir()
         assert (proj / ".agm" / "config" / ".git").is_dir()
         assert (proj / ".agm" / "notes" / ".git").is_dir()
+        assert (proj / ".agm" / "scripts" / ".git").is_dir()
         gitignore_lines = (proj / ".gitignore").read_text().splitlines()
         assert ".agm" in gitignore_lines
         assert ".agent-files" in gitignore_lines
@@ -4960,7 +4981,7 @@ class TestSandbox:
         self._make_fake_srt(tmp_path / "bin", env)
         project = _make_workspace_project(tmp_path, env)
         run_agm(["wt", "new", "feat/x"], env=env, cwd=project / "repo")
-        workspace_config = project / "config" / "feat" / "x"
+        workspace_config = project / "config" / "worktrees" / "feat" / "x"
         workspace_config.mkdir(parents=True, exist_ok=True)
         for directory, alias in ((project / "config", "printf"), (workspace_config, "cat")):
             (directory / "config.toml").write_text(f'[run.echo]\nalias = "{alias}"\n')
@@ -5237,7 +5258,7 @@ class TestOpen:
 
         run_agm(["open", "feat/test"], env=env, cwd=str(project))
 
-        workspace_config = project / "config" / "feat/test" / "config.toml"
+        workspace_config = project / "config" / "worktrees" / "feat/test" / "config.toml"
         with workspace_config.open("rb") as handle:
             parsed = cast(dict[str, object], tomllib.load(handle))
         assert parsed.get("deps") == {"my-lib": "main"}
@@ -5266,7 +5287,7 @@ class TestOpen:
                 main_parsed = cast(dict[str, object], tomllib.load(handle))
         else:
             main_parsed = {}
-        workspace_config = project / "config" / "unrelated" / "config.toml"
+        workspace_config = project / "config" / "worktrees" / "unrelated" / "config.toml"
         if workspace_config.exists():
             with workspace_config.open("rb") as handle:
                 workspace_parsed = cast(dict[str, object], tomllib.load(handle))
@@ -5312,7 +5333,7 @@ class TestOpen:
         tmux_log = tmp_path / "tmux.log"
         _install_fake_tmux(tmp_path / "bin", tmux_log, env)
         run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project))
-        workspace_config = project / "config" / "feat/test"
+        workspace_config = project / "config" / "worktrees" / "feat/test"
         workspace_config.mkdir(parents=True)
         (workspace_config / "config.toml").write_text(
             '[deps]\nmy-lib = "main"\n',
@@ -5681,7 +5702,7 @@ class TestOpen:
         tmux_log = tmp_path / "tmux.log"
         _install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
-        branch_cfg = project / "config" / "mybranch"
+        branch_cfg = project / "config" / "worktrees" / "mybranch"
         branch_cfg.mkdir(parents=True)
         (branch_cfg / "env.sh").write_text(
             f'touch "{project}/branch-env-sourced"\nexport BRANCH_ENV=loaded\n'
@@ -5726,7 +5747,7 @@ class TestOpen:
             encoding="utf-8",
         )
 
-        branch_cfg = config_dir / "mybranch"
+        branch_cfg = config_dir / "worktrees" / "mybranch"
         branch_cfg.mkdir(parents=True)
         (branch_cfg / ".env").write_text("VALUE=branch\n", encoding="utf-8")
         (branch_cfg / ".env.local").write_text("VALUE=branch-local\n", encoding="utf-8")

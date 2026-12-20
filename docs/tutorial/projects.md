@@ -1,8 +1,8 @@
 # Projects and workspaces
 
 An AgM **project** is a directory that holds a repository together with everything around it:
-branch worktrees, dependency checkouts, notes, and configuration. A **workspace** is one
-checkout of the repository with a tmux session of its own. This chapter creates the
+branch worktrees, dependency checkouts, notes, scripts, and configuration. A **workspace** is
+one checkout of the repository with a tmux session of its own. This chapter creates the
 `linkcheck` project and walks through the life of a workspace.
 
 ## Create the project
@@ -20,6 +20,7 @@ linkcheck/
 ├── worktrees/   one git worktree per branch workspace
 ├── deps/        checkouts of repositories the project depends on
 ├── notes/       notes kept outside the repository
+├── scripts/     AgL workflows of the project
 └── config/      project configuration
 ```
 

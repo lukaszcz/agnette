@@ -11,11 +11,10 @@ from agnette.agm.project.config_git import commit_config_dir_changes
 from agnette.agm.project.layout import (
     branch_session_name,
     is_main_workspace_branch,
-    is_project_config_entry,
-    project_config_dir,
     project_repo_dir,
     project_workspaces,
     require_current_project_dir,
+    workspace_config_dir,
 )
 from agnette.agm.project.workspace_env import load_workspace_env
 from agnette.agm.project.workspace_shell import remove_workspace_shell
@@ -26,23 +25,19 @@ from agnette.core.path import display_path
 
 
 def _remove_workspace_config(*, proj_dir: Path, branch: str, env: dict[str, str]) -> None:
-    # A workspace made outside AgM may sit on such a branch: the entry is the project's.
-    if is_project_config_entry(branch):
-        return
-    config_dir = project_config_dir(proj_dir)
-    workspace_config_dir = config_dir / branch
-    if not workspace_config_dir.exists():
+    config_dir = workspace_config_dir(proj_dir, branch)
+    if not config_dir.exists():
         return
 
-    if workspace_config_dir.is_dir():
-        fs.rmtree(workspace_config_dir)
+    if config_dir.is_dir():
+        fs.rmtree(config_dir)
     else:
-        fs.unlink(workspace_config_dir)
+        fs.unlink(config_dir)
 
     commit_config_dir_changes(
         proj_dir,
         f"chore: remove config for {branch}",
-        add_paths=[workspace_config_dir],
+        add_paths=[config_dir],
         env=env,
     )
 

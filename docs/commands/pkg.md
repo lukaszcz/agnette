@@ -825,7 +825,7 @@ platform-tools = "1.0.0+linux"
 ```
 
 - **Where.** Pins live in any layered `config.toml` (install prefix, AgM home, project
-  `config/config.toml`, the current branch workspace's `config/<branch>/config.toml`, then
+  `config/config.toml`, the current branch workspace's `config/worktrees/<branch>/config.toml`, then
   `.agm/config.toml`) and merge by name with later layers winning.
 - **What.** A pin selects an exact identity that must already be a valid stored version of the
   project store or, failing that, the global one. It never installs or fetches.

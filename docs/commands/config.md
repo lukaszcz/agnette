@@ -19,8 +19,8 @@ specifies the `agm config` commands and the settings shared by all commands.
 2. the selected AgM home's `config.toml` when distinct (`$AGM_HOME`, otherwise the populated
    installation home, otherwise `$HOME/.agm`);
 3. `<project-config-dir>/config.toml`;
-4. in a branch workspace, `<project-config-dir>/<branch>/config.toml`, for the branch checked
-   out there;
+4. in a branch workspace, `<project-config-dir>/worktrees/<branch>/config.toml`, for the branch
+   checked out there;
 5. `./.agm/config.toml`.
 
 So a workspace can override any project setting, except `[project] name`, which is read from the

@@ -649,7 +649,7 @@ def test_copy_config_copies_config_files_to_target(tmp_path: Path) -> None:
 def test_copy_config_merges_branch_env_when_branch_given(tmp_path: Path) -> None:
     project = tmp_path / "proj"
     config_dir = project / "config"
-    workspace_config_dir = config_dir / "feat"
+    workspace_config_dir = config_dir / "worktrees" / "feat"
     workspace_config_dir.mkdir(parents=True)
     (project / "repo").mkdir()
     target = tmp_path / "checkout"
@@ -771,7 +771,7 @@ def test_copy_config_copies_arbitrary_dot_files_and_directories(tmp_path: Path) 
 def test_copy_config_branch_dot_entries_override_base_entries(tmp_path: Path) -> None:
     project = tmp_path / "proj"
     config_dir = project / "config"
-    workspace_config_dir = config_dir / "feat"
+    workspace_config_dir = config_dir / "worktrees" / "feat"
     workspace_config_dir.mkdir(parents=True)
     (project / "repo").mkdir()
     target = tmp_path / "checkout"
@@ -794,7 +794,7 @@ def test_copy_config_branch_dot_entries_override_base_entries(tmp_path: Path) ->
 def test_copy_config_merges_dotenv_files_with_config_env_precedence(tmp_path: Path) -> None:
     project = tmp_path / "proj"
     config_dir = project / "config"
-    workspace_config_dir = config_dir / "feat"
+    workspace_config_dir = config_dir / "worktrees" / "feat"
     workspace_config_dir.mkdir(parents=True)
     (project / "repo").mkdir()
     target = tmp_path / "checkout"
@@ -831,7 +831,7 @@ def test_copy_config_merges_dotenv_files_with_config_env_precedence(tmp_path: Pa
 def test_copy_config_replaces_existing_target_env_local_when_merging(tmp_path: Path) -> None:
     project = tmp_path / "proj"
     config_dir = project / "config"
-    workspace_config_dir = config_dir / "feat"
+    workspace_config_dir = config_dir / "worktrees" / "feat"
     workspace_config_dir.mkdir(parents=True)
     (project / "repo").mkdir()
     target = tmp_path / "checkout"
@@ -852,7 +852,7 @@ def test_copy_config_replaces_existing_target_env_local_when_merging(tmp_path: P
 def test_copy_config_dry_run_preserves_existing_target_env_local(tmp_path: Path) -> None:
     project = tmp_path / "proj"
     config_dir = project / "config"
-    workspace_config_dir = config_dir / "feat"
+    workspace_config_dir = config_dir / "worktrees" / "feat"
     workspace_config_dir.mkdir(parents=True)
     (project / "repo").mkdir()
     target = tmp_path / "checkout"
@@ -875,7 +875,7 @@ def test_copy_config_detects_current_workspace_branch_when_branch_not_given(
     project = tmp_path / "proj"
     repo = init_repo(project / "repo", env)
     workspace_dir = add_linked_worktree(repo, project / "worktrees" / "feat", env, branch="feat")
-    workspace_config_dir = project / "config" / "feat"
+    workspace_config_dir = project / "config" / "worktrees" / "feat"
     workspace_config_dir.mkdir(parents=True)
     target = tmp_path / "target"
     target.mkdir()
@@ -1441,7 +1441,7 @@ def test_copy_config_copies_dot_env_directly_when_branch_given(tmp_path: Path) -
     to the target (the 'if (config_dir / ".env").exists():' branch)."""
     project = tmp_path / "proj"
     config_dir = project / "config"
-    workspace_config_dir = config_dir / "feat"
+    workspace_config_dir = config_dir / "worktrees" / "feat"
     workspace_config_dir.mkdir(parents=True)
     (project / "repo").mkdir()
     target = tmp_path / "checkout"

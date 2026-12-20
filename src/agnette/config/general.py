@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Generic, NamedTuple, TypeVar
 
 from agnette.agl.warnings import WarningLevel, warning_level_setting
-from agnette.agm.project.layout import current_workspace, project_config_dir
+from agnette.agm.project.layout import current_workspace, project_config_dir, workspace_config_dir
 from agnette.config.context import context_cached
 from agnette.config.home import agm_home_dir, agm_path_candidates
 from agnette.core.env import resolve_env
@@ -223,7 +223,7 @@ def config_file_candidates(
         if cwd is not None:
             branch = _workspace_branch(proj_dir, cwd, env)
             if branch is not None:
-                candidates.append(config_dir / branch / CONFIG_FILE_NAME)
+                candidates.append(workspace_config_dir(proj_dir, branch) / CONFIG_FILE_NAME)
     if cwd is not None:
         candidates.append(cwd / ".agm" / CONFIG_FILE_NAME)
     return candidates

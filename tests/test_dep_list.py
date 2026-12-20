@@ -147,11 +147,11 @@ class TestListDepsCurrentWorkspace:
         expected: list[str],
     ) -> None:
         """Regression: only the workspace's own entries were listed, unlike its environment."""
-        (project / "config" / "feature").mkdir()
+        (project / "config" / "worktrees" / "feature").mkdir(parents=True)
         (project / "config" / "config.toml").write_text(
             '[deps]\ninherited = "main"\nshared = "main"\n', encoding="utf-8"
         )
-        (project / "config" / "feature" / "config.toml").write_text(
+        (project / "config" / "worktrees" / "feature" / "config.toml").write_text(
             '[deps]\nown = "feature"\nshared = "feature"\n', encoding="utf-8"
         )
         monkeypatch.chdir(_branch_workspace(project, env, "feature"))

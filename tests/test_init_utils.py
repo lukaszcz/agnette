@@ -48,6 +48,7 @@ def make_args(
     no_repo_git: bool = False,
     no_config_git: bool = False,
     no_notes_git: bool = False,
+    no_scripts_git: bool = False,
     no_git_init: bool = False,
 ) -> InitArgs:
     return InitArgs(
@@ -59,6 +60,7 @@ def make_args(
         no_repo_git=no_repo_git,
         no_config_git=no_config_git,
         no_notes_git=no_notes_git,
+        no_scripts_git=no_scripts_git,
         no_git_init=no_git_init,
     )
 
@@ -302,6 +304,7 @@ class TestConfigureProjectDirWorkspace:
         assert (project_dir / "repo").is_dir()
         assert (project_dir / "deps").is_dir()
         assert (project_dir / "notes").is_dir()
+        assert (project_dir / "scripts").is_dir()
         assert (project_dir / "config").is_dir()
         assert (project_dir / "worktrees").is_dir()
 
@@ -382,6 +385,7 @@ class TestConfigureProjectDirEmbedded:
 
         assert (agm_dir / "deps").is_dir()
         assert (agm_dir / "notes").is_dir()
+        assert (agm_dir / "scripts").is_dir()
         assert (agm_dir / "config").is_dir()
         assert (agm_dir / "worktrees").is_dir()
 
@@ -753,7 +757,7 @@ class TestRunEmbeddedLayout:
         before = git_output(project, ["rev-list", "--all"], env)
         monkeypatch.chdir(project)
 
-        run(make_args(no_config_git=True, no_notes_git=True))
+        run(make_args(no_config_git=True, no_notes_git=True, no_scripts_git=True))
 
         commits = git_output(project, ["rev-list", "--all"], env).splitlines()
         if has_commits:
@@ -799,13 +803,21 @@ class TestConfigureProjectDirRealGit:
     @pytest.mark.parametrize(
         ("flags", "repositories"),
         [
-            ({}, {"repo", "config", "notes"}),
-            ({"no_repo_git": True}, {"config", "notes"}),
-            ({"no_config_git": True, "no_notes_git": True}, {"repo"}),
-            ({"no_notes_git": True}, {"repo", "config"}),
+            ({}, {"repo", "config", "notes", "scripts"}),
+            ({"no_repo_git": True}, {"config", "notes", "scripts"}),
+            ({"no_config_git": True, "no_notes_git": True}, {"repo", "scripts"}),
+            ({"no_notes_git": True}, {"repo", "config", "scripts"}),
+            ({"no_scripts_git": True}, {"repo", "config", "notes"}),
             ({"no_git_init": True}, set()),
         ],
-        ids=["all", "no-repo-git", "no-config-or-notes-git", "no-notes-git", "no-git-init"],
+        ids=[
+            "all",
+            "no-repo-git",
+            "no-config-or-notes-git",
+            "no-notes-git",
+            "no-scripts-git",
+            "no-git-init",
+        ],
     )
     def test_split_layout_initializes_the_selected_repositories(
         self,
@@ -823,7 +835,7 @@ class TestConfigureProjectDirRealGit:
 
         initialized = {
             name
-            for name in ("repo", "config", "notes")
+            for name in ("repo", "config", "notes", "scripts")
             if git_helpers.is_git_repo(project_dir / name)
         }
         assert initialized == repositories

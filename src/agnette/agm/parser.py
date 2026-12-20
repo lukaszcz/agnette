@@ -80,7 +80,8 @@ _HELP_TEXTS: dict[str, str] = {
     """),
     "init": textwrap.dedent("""\
         agm init [--embedded|--split] [--no-git-init] [--no-repo-git]
-                 [--no-config-git] [--no-notes-git] [--dry-run] [PROJECT_NAME]
+                 [--no-config-git] [--no-notes-git] [--no-scripts-git]
+                 [--dry-run] [PROJECT_NAME]
         agm init ... [-b BRANCH] [PROJECT_NAME] REPO_URL
         agm init --clone ... [-b BRANCH] REPO_URL
 
@@ -95,14 +96,16 @@ _HELP_TEXTS: dict[str, str] = {
 
         Options:
           --embedded           Embedded layout: AgM data under .agm/.
-          --split              Split layout: repo/, deps/, notes/, worktrees/,
-                               config/.
+          --split              Split layout: repo/, deps/, notes/, scripts/,
+                               worktrees/, config/.
           --clone              Name the project directory after REPO_URL.
           -b, --branch BRANCH  Clone BRANCH.
-          --no-git-init        Create no git repos in repo/, config/, notes/.
+          --no-git-init        Create no git repos in repo/, config/, notes/,
+                               scripts/.
           --no-repo-git        Create no git repo in repo/.
           --no-config-git      Create no git repo in config/.
           --no-notes-git       Create no git repo in notes/.
+          --no-scripts-git     Create no git repo in scripts/.
     """),
     "workspace": textwrap.dedent("""\
         agm workspace COMMAND
@@ -144,7 +147,7 @@ _HELP_TEXTS: dict[str, str] = {
             <install-prefix>/.agm, else ~/.agm)
           the project config directory's config.toml
           in a branch workspace, the project config directory's
-            <branch>/config.toml
+            worktrees/<branch>/config.toml
           ./.agm/config.toml
 
         Path-valued settings, including [modules] lib_root and roots, expand ~

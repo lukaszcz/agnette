@@ -12,13 +12,12 @@ from agnette.agm.project.dependency_env import ensure_dependency_configs_for_bra
 from agnette.agm.project.layout import (
     branch_session_name,
     branch_worktree_path,
-    exit_if_project_config_entry,
     is_main_workspace_branch,
     parent_config_branch,
-    project_config_dir,
     project_name,
     project_repo_dir,
     require_current_project_dir,
+    workspace_config_dir,
 )
 from agnette.agm.project.workspace_env import load_workspace_env
 from agnette.agm.project.workspace_shell import ensure_workspace_shell
@@ -152,7 +151,7 @@ def open_workspace(
         commit_config_dir_changes(
             proj_dir,
             f"chore: update config for {branch}",
-            add_paths=[project_config_dir(proj_dir) / branch],
+            add_paths=[workspace_config_dir(proj_dir, branch)],
             env=env,
         )
     create_configured_workspace_session(
@@ -200,7 +199,7 @@ def _prepare_workspace(
     commit_config_dir_changes(
         proj_dir,
         f"chore: add config for {branch}",
-        add_paths=[project_config_dir(proj_dir) / branch],
+        add_paths=[workspace_config_dir(proj_dir, branch)],
         env=env,
     )
     queue_setup_and_focus_workspace_session(
@@ -272,7 +271,6 @@ def open_or_create_workspace(
         open_workspace(detached=detached, pane_count=pane_count, branch=None, cwd=current)
         return
 
-    exit_if_project_config_entry(proj_dir, branch)
     # Reject occupied sessions before fetching or changing workspace state.
     require_session_absent(session_name=branch_session_name(proj_dir, branch), cwd=current)
     if not no_fetch:

@@ -4,11 +4,11 @@ AgM's project-management layer turns a directory tree into an agent-oriented pro
 
 ## Project Layout
 
-A project has fixed roles — repository, branch worktrees, config directory, dependencies, notes, and the lazily created project-local package store ([package-store.md](package-store.md)) — in one of two layouts: **embedded** (under `.agm/` in the project root) or **split** (sibling directories). `project/layout.py` detects the layout and resolves role paths; current-project discovery walks up from the invocation directory (skipping the AgM home), then falls back to `$PROJ_DIR`. `agm init` creates either layout.
+A project has fixed roles — repository, branch worktrees, config directory, dependencies, notes, scripts, and the lazily created project-local package store ([package-store.md](package-store.md)) — in one of two layouts: **embedded** (under `.agm/` in the project root) or **split** (sibling directories). `project/layout.py` detects the layout and resolves role paths; current-project discovery walks up from the invocation directory (skipping the AgM home), then falls back to `$PROJ_DIR`. `agm init` creates either layout.
 
 ## Workspaces and Worktrees
 
-A *workspace* is the main repository or a linked worktree in the project's worktrees directory; other checkouts, such as dependencies, are not workspaces. `project_workspaces` is the single source of that set, and `current_workspace` finds the current one (`$REPO_DIR`, else the invocation directory). Opening a branch creates its worktree (and the branch, if missing) through one preparation flow (`commands/workspace/open.py`): config and environment, worktree, generated config commit, session. Branch resolution across remotes follows git's rule. A branch whose config directory would collide with a project-level config entry cannot have a workspace (`layout.py`). Only branch workspaces can be closed.
+A *workspace* is the main repository or a linked worktree in the project's worktrees directory; other checkouts, such as dependencies, are not workspaces. `project_workspaces` is the single source of that set, and `current_workspace` finds the current one (`$REPO_DIR`, else the invocation directory). Opening a branch creates its worktree (and the branch, if missing) through one preparation flow (`commands/workspace/open.py`): config and environment, worktree, generated config commit, session. Branch resolution across remotes follows git's rule. Only branch workspaces can be closed.
 
 ## Dependencies
 

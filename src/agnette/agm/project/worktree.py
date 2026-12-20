@@ -12,7 +12,6 @@ from agnette.agm.project.layout import (
     default_worktrees_dir,
     discover_current_project_dir,
     exit_if_main_workspace_branch,
-    exit_if_project_config_entry,
     expected_branch_worktree_path,
     project_repo_dir,
 )
@@ -90,7 +89,6 @@ def ensure_worktree(
         )
     else:
         exit_if_main_workspace_branch(project_dir, branch_name, repo_branch=repo_branch)
-        exit_if_project_config_entry(project_dir, branch_name)
     worktrees_path = (
         default_worktrees_dir(project_dir) if project_dir is not None else repo_dir / "worktrees"
     )

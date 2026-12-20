@@ -307,7 +307,7 @@ def test_workspace_config_overrides_lib_root_and_adds_roots(
     repo = init_repo(project / "repo", env)
     workspace = add_linked_worktree(repo, project / "worktrees" / "feat", env, branch="feat")
     project_config = project / "config"
-    workspace_config = project_config / "feat"
+    workspace_config = project_config / "worktrees" / "feat"
     workspace_config.mkdir(parents=True)
     for directory in (project_config, workspace_config):
         (directory / "lib").mkdir()

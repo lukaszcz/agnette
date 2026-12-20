@@ -20,8 +20,7 @@ error.
 Inside a project, it also creates the workspace config of the branch and copies the
 project's dot config files into the worktree ([`agm config copy`](config.md#agm-config-copy)).
 Outside a project, it warns and runs the Git operation only, under `worktrees/` in the
-repository. Inside one, a branch that
-[cannot have a workspace](workspaces.md#agm-workspace-open) is an error.
+repository.
 
 - `-d`, `--dir DIR`: create the worktree under `DIR` instead of the project's default
   worktrees directory.

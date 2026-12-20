@@ -197,7 +197,7 @@ def _workspace_project(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path]
         repo, project / "worktrees" / "feat" / "x", env, branch="feat/x"
     )
     _memory_config(project / "config", a="1G", b="1G", c="1G")
-    _memory_config(project / "config" / "feat" / "x", b="2G", c="2G")
+    _memory_config(project / "config" / "worktrees" / "feat" / "x", b="2G", c="2G")
     return project, workspace
 
 
@@ -276,7 +276,7 @@ def test_an_invalid_workspace_setting_names_the_workspace_file(
     tmp_path: Path, env: dict[str, str]
 ) -> None:
     project, workspace = _workspace_project(tmp_path, env)
-    config_file = project / "config" / "feat" / "x" / "config.toml"
+    config_file = project / "config" / "worktrees" / "feat" / "x" / "config.toml"
     config_file.write_text("[run]\nmemory = 3\n", encoding="utf-8")
 
     with pytest.raises(ConfigKeyError) as caught:
@@ -288,7 +288,7 @@ def test_an_invalid_workspace_setting_names_the_workspace_file(
 def test_a_workspace_without_commits_uses_its_config(tmp_path: Path, env: dict[str, str]) -> None:
     project, workspace = _workspace_project(tmp_path, env)
     subprocess.run(["git", "switch", "-q", "--orphan", "new"], cwd=workspace, env=env, check=True)
-    _memory_config(project / "config" / "new", b="4G")
+    _memory_config(project / "config" / "worktrees" / "new", b="4G")
 
     config = load_run_config(home=tmp_path / "home", proj_dir=project, cwd=workspace)
 

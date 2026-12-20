@@ -68,7 +68,8 @@ myproject/            myproject/
 ├── repo/             ├── .agm/
 ├── deps/             │   ├── config/
 ├── notes/            │   ├── deps/
-├── worktrees/        │   ├── notes/
+├── scripts/          │   ├── notes/
+├── worktrees/        │   ├── scripts/
 └── config/           │   └── worktrees/
                       └── <main workspace files>
 ```

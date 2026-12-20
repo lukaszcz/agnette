@@ -203,8 +203,8 @@ class TestOpenSession:
         subprocess.run(
             ["git", "commit", "--allow-empty", "-m", "init"], cwd=config_dir, env=env, check=True
         )
-        feature_config = config_dir / "feature"
-        feature_config.mkdir()
+        feature_config = config_dir / "worktrees" / "feature"
+        feature_config.mkdir(parents=True)
         (feature_config / "config.toml").write_text("[settings]\n", encoding="utf-8")
         # The per-branch env.sh sets a DIFFERENT git author than the process env, so the
         # commit author proves load_workspace_env's env was actually plumbed through to
@@ -503,24 +503,23 @@ class TestSmartOpenSession:
         out = capsys.readouterr().out
         assert "worktree add -b new-branch" in out
 
-    def test_rejects_a_branch_named_like_a_project_config_entry(
-        self, tmp_path: Path, env: dict[str, str]
+    def test_keeps_the_workspace_config_apart_from_a_project_entry_of_the_same_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
     ) -> None:
         """Regression: the workspace config was written into the project's sandbox settings."""
-        dry_run.set_enabled(True)
         project = _make_git_project(tmp_path, env)
         settings = project / "config" / "sandbox" / "default.json"
         settings.parent.mkdir()
         settings.write_text("{}\n")
+        (project / "config" / "config.toml").write_text('[run]\nmemory = "1G"\n')
+        _fake_tmux(tmp_path, monkeypatch)
 
-        with pytest.raises(SystemExit) as exc_info:
-            open_or_create_workspace(
-                detached=True, pane_count=None, parent=None, branch="sandbox", cwd=project
-            )
+        open_or_create_workspace(
+            detached=True, pane_count=None, parent=None, branch="sandbox", cwd=project
+        )
 
-        assert exc_info.value.code == 1
         assert [path.name for path in settings.parent.iterdir()] == ["default.json"]
-        assert not (project / "worktrees").exists()
+        assert (project / "worktrees" / "sandbox").is_dir()
 
 
 # ===========================================================================

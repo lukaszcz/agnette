@@ -332,40 +332,6 @@ class TestEnsureWorktree:
 
         assert list((project / "worktrees").iterdir()) == []
 
-    @pytest.mark.parametrize("branch", ["sandbox", "setup.sh", "config.toml", "env.sh/fix"])
-    def test_exits_when_the_branch_config_would_be_a_project_config_entry(
-        self, tmp_path: Path, env: dict[str, str], branch: str
-    ) -> None:
-        """Regression: the worktree was created, its config colliding with the project's."""
-        project = _make_project(tmp_path, env)
-
-        with pytest.raises(SystemExit):
-            ensure_worktree(
-                new_branch=branch,
-                worktrees_dir=None,
-                branch=None,
-                cwd=project / "repo",
-                env=env,
-            )
-
-        assert list((project / "worktrees").iterdir()) == []
-        assert branch not in _local_branches(project / "repo", env)
-
-    def test_creates_a_branch_nested_under_a_project_config_directory_name(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        project = _make_project(tmp_path, env)
-
-        result = ensure_worktree(
-            new_branch="sandbox/trial",
-            worktrees_dir=None,
-            branch=None,
-            cwd=project / "repo",
-            env=env,
-        )
-
-        assert _head_branch(result, env) == "sandbox/trial"
-
     def test_returns_the_existing_worktree_when_allowed(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:

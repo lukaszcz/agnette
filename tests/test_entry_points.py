@@ -133,7 +133,7 @@ class TestWorktreeNewRun:
         assert git_output(config, ["log", "-1", "--format=%s"], env) == (
             "chore: add config for feature"
         )
-        assert git_output(config, ["ls-files", "feature"], env) != ""
+        assert git_output(config, ["ls-files", "worktrees/feature"], env) != ""
 
 
 # ---------------------------------------------------------------------------

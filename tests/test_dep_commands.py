@@ -339,7 +339,7 @@ class TestDepRemoveRun:
             env,
             {
                 "config.toml": 'mylib = "main"\nother = "main"\n',
-                "feat/config.toml": 'mylib = "main"\n',
+                "worktrees/feat/config.toml": 'mylib = "main"\n',
             },
         )
 
@@ -347,11 +347,11 @@ class TestDepRemoveRun:
         dep_remove.run(DepRemoveArgs(all=remove_all, target=target))
 
         assert self._deps(config_dir, "config.toml") == {"other": "main"}
-        assert self._deps(config_dir, "feat/config.toml") == {}
+        assert self._deps(config_dir, "worktrees/feat/config.toml") == {}
         assert git_output(config_dir, ["status", "--porcelain"], env) == ""
         out = capsys.readouterr().out
         assert "config/config.toml" in out
-        assert "config/feat/config.toml" in out
+        assert "config/worktrees/feat/config.toml" in out
 
     def test_removing_a_selected_worktree_selects_the_main_checkout(
         self,
@@ -367,18 +367,21 @@ class TestDepRemoveRun:
         config_dir = self._declare(
             project_dir,
             env,
-            {"config.toml": 'mylib = "kept"\n', "feat/config.toml": 'mylib = "feature"\n'},
+            {
+                "config.toml": 'mylib = "kept"\n',
+                "worktrees/feat/config.toml": 'mylib = "feature"\n',
+            },
         )
 
         monkeypatch.chdir(project_dir)
         dep_remove.run(DepRemoveArgs(all=False, target="mylib/feature"))
 
         assert self._deps(config_dir, "config.toml") == {"mylib": "kept"}
-        assert self._deps(config_dir, "feat/config.toml") == {"mylib": "main"}
+        assert self._deps(config_dir, "worktrees/feat/config.toml") == {"mylib": "main"}
         assert git_output(config_dir, ["status", "--porcelain"], env) == ""
         out = capsys.readouterr().out
         assert "config/config.toml" not in out
-        assert "config/feat/config.toml" in out
+        assert "config/worktrees/feat/config.toml" in out
 
     def test_exits_when_dep_dir_does_not_exist(
         self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
@@ -487,7 +490,7 @@ class TestDepSwitchRun:
         workspace: str | None = None,
     ) -> None:
         config_dir = project_dir / "config"
-        config_path = "config.toml" if workspace is None else f"{workspace}/config.toml"
+        config_path = "config.toml" if workspace is None else f"worktrees/{workspace}/config.toml"
         content = (config_dir / config_path).read_text(encoding="utf-8")
         assert cast(dict[str, object], tomllib.loads(content)) == {
             "deps": {"mylib": checkout, "other": "kept"},
@@ -515,8 +518,10 @@ class TestDepSwitchRun:
             cwd = add_linked_worktree(
                 cwd, project_dir / "worktrees" / workspace, env, branch=workspace
             )
-            (config_dir / workspace).mkdir()
-            commit_file(config_dir, env, name=f"{workspace}/config.toml", content=original_config)
+            (config_dir / "worktrees" / workspace).mkdir(parents=True)
+            commit_file(
+                config_dir, env, name=f"worktrees/{workspace}/config.toml", content=original_config
+            )
         before_worktrees = _worktree_paths(repo_path, env)
         before_head = git_rev(existing_wt, env)
         monkeypatch.chdir(cwd)

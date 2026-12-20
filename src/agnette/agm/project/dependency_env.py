@@ -17,6 +17,7 @@ from agnette.agm.project.layout import (
     project_deps_dir,
     project_repo_dir,
     project_workspaces,
+    workspace_config_dir,
 )
 from agnette.core.fs import exists, is_dir, is_file, iterdir, mkdir, read_text, rglob, write_text
 from agnette.core.toml import (
@@ -57,10 +58,9 @@ def dep_env_var_name(dep_name: str) -> str:
 def config_toml_file(project_dir: Path, branch: str | None) -> Path:
     """Return the config TOML file for the main repo or *branch*."""
 
-    config_dir = project_config_dir(project_dir)
     if branch is None:
-        return config_dir / "config.toml"
-    return config_dir / branch / "config.toml"
+        return project_config_dir(project_dir) / "config.toml"
+    return workspace_config_dir(project_dir, branch) / "config.toml"
 
 
 def read_deps_table(config_file: Path) -> dict[str, str]:
@@ -356,9 +356,8 @@ def _seed_from_parent_config(
 ) -> None:
     """Seed the new workspace config directory from the parent workspace config."""
 
-    config_dir = project_config_dir(project_dir)
-    parent_config = config_dir / parent_branch
-    new_config = config_dir / branch
+    parent_config = workspace_config_dir(project_dir, parent_branch)
+    new_config = workspace_config_dir(project_dir, branch)
 
     if not is_dir(parent_config):
         return
