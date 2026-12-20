@@ -46,6 +46,7 @@ nav:
       - Projects and workspaces: tutorial/projects.md
       - Configuration: tutorial/configuration.md
       - Shell commands and agents: tutorial/agl.md
+      - Workflows: tutorial/workflows.md
       - Custom commands: tutorial/commands.md
       - Development workflows: tutorial/devel.md
   - AgL:

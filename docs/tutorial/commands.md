@@ -1,8 +1,8 @@
 # Custom commands
 
 A workflow that proves useful should not stay a file you run by path. This chapter turns the
-programs of the [previous chapter](agl.md) into `agm` commands of the project, with options,
-help, and configuration.
+programs of the previous chapters into `agm` commands of the project, with options, help, and
+configuration.
 
 ## Parameters are the command line
 
@@ -42,7 +42,7 @@ repository, so the workflows are versioned with the code they work on:
 
 ```bash
 agm pkg init lc
-mv fix-tests.agl commit.agl lc/src/
+mv commit.agl fix-tests.agl review.agl lc/src/
 rm lc/src/main.agl    # the starter program
 ```
 
@@ -53,7 +53,8 @@ lc/
 ├── package.toml    the manifest: name "lc", version "0.1.0"
 └── src/            the modules
     ├── commit.agl
-    └── fix-tests.agl
+    ├── fix-tests.agl
+    └── review.agl
 ```
 
 A program becomes a command through a `@command` attribute, which names the words that invoke
@@ -66,13 +67,20 @@ it. Add it above the `program def` in `lc/src/commit.agl`, along with a descript
 program def main() -> unit =
 ```
 
-and in `lc/src/fix-tests.agl`, which already has a description:
+and in `lc/src/fix-tests.agl` and `lc/src/review.agl`, which already have descriptions:
 
 <!-- agl-check: fragment -->
 ```agl
 @command("lc fix-tests")
 @doc("Run the tests and have an agent fix the code until they pass.")
 program def main(
+```
+
+<!-- agl-check: fragment -->
+```agl
+@command("lc review")
+@doc("Review the source from several angles at once.")
+program def main() -> unit =
 ```
 
 Validate the package and install it:
@@ -105,6 +113,7 @@ Options:
 Commands:
   commit     Commit the staged changes with an agent-written message.
   fix-tests  Run the tests and have an agent fix the code until they pass.
+  review     Review the source from several angles at once.
 ```
 
 They take the same options as under `agm exec`, and the package can commit itself:
@@ -153,8 +162,7 @@ As the package grows:
 
 - **Modules.** Each file in `src/` is a module. A function that several commands share goes
   into its own file: `lc/src/tests.agl` is imported with `import lc/tests`, and its function
-  `run` is called as `tests::run()`. The standard library is imported the same way:
-  `import std/fs`, `import std/git`.
+  `run` is called as `tests::run()`, like a function of a standard library module.
 - **Package defaults.** A `[config]` table in `package.toml` ships defaults with the package.
   They rank below the command and group tables of the configuration files, and above `[exec]`.
 - **Distribution.** `agm pkg create lc` writes `lc-0.1.0.agmpkg`, which

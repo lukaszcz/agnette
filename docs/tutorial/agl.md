@@ -3,8 +3,8 @@
 AgL is a small statically typed language built around two operations: `exec` runs a shell
 command, and `ask` calls an agent. Both are ordinary expressions, and the type you expect from
 them decides how their output is read. This chapter writes a few programs for `linkcheck`;
-save them in `repo/` as scratch files, and the [next chapter](commands.md) gives them a proper
-home.
+save them in `repo/` as scratch files, and [Custom commands](commands.md) gives the ones
+worth keeping a proper home.
 
 ## A first program
 
@@ -12,12 +12,12 @@ Save this as `check.agl`:
 
 ```agl
 program def main() -> unit =
-  let branch: text = exec "git branch --show-current"
-  let tests = exec "uv run pytest -q"
+  let project: text = exec $ uv version
+  let tests = exec $ uv run pytest -q
   if tests.exit-code == 0 =>
-    print "%{branch}: tests pass"
+    print "%{project}: tests pass"
   else =>
-    print "%{branch}: tests fail\n%{tests.stdout}"
+    print "%{project}: tests fail\n%{tests.stdout}"
 ```
 
 ```bash
@@ -25,15 +25,16 @@ agm exec check.agl
 ```
 
 ```text
-main: tests pass
+linkcheck 0.1.0: tests pass
 ```
 
 What is in it:
 
 - `program def` declares an entry point, which `agm exec` runs.
 - Blocks are indented, as in Python. `let` binds a name once; names use `kebab-case`.
+- `exec` runs a command through the shell, in the current directory. The command starts after
+  `$` and runs to the end of the line, exactly as you would type it.
 - Every string is a template: `%{expr}` inserts the value of an expression.
-- `exec` runs its command through the shell, in the current directory.
 
 One-liners need no file, and `agm repl` evaluates entries interactively:
 
@@ -43,8 +44,8 @@ agm exec -c 'print "hello"'
 
 ```text
 $ agm repl
-agl> let branch: text = exec "git branch --show-current"
-branch : text = "main"
+agl> let project: text = exec $ uv version
+project : text = "linkcheck 0.1.0"
 agl> :quit
 ```
 
@@ -59,7 +60,7 @@ The two `exec` calls above behave differently because their results have differe
 | any other type | stdout parsed as JSON and validated against the type | raises `ExecError` |
 | `unit`: the result is not used | nothing | raises `ExecError` |
 
-So `exec "make build"` on a line of its own stops the program when the build fails, and a
+So `exec $ make build` on a line of its own stops the program when the build fails, and a
 typed binding parses what a command prints:
 
 ```agl
@@ -68,15 +69,16 @@ program def main() -> unit =
   print "%{todos} TODOs"
 ```
 
-`$` starts a verbatim literal: the rest of the line goes to the shell as written, so quotes
-and pipes need no escaping.
+Everything after `$` belongs to the shell: quotes, pipes, redirections, and the shell's own
+`$VAR` need no escaping. A `$` that ends its line takes the indented block below it as the
+command, for a script of several lines.
 
-A value interpolated into a command needs quoting. `%!{expr}` inserts it as one quoted shell
-word, whatever it contains:
+The one thing AgL reads in a command is a `%{…}` hole, and a value inserted into a command
+needs quoting. `%!{expr}` inserts it as one quoted shell word, whatever it contains:
 
 ```agl
 program def main(file: path) -> unit =
-  let report = exec "uv run linkcheck %!{file}"
+  let report = exec $ uv run linkcheck %!{file}
   print report.stdout
 ```
 
@@ -89,10 +91,46 @@ command would break on the space in this file name, and `agm exec` would warn be
 it:
 
 ```text
-report.agl:2:39-45: warning: This hole inserts its value into the shell command verbatim.
+report.agl:2:40-46: warning: This hole inserts its value into the shell command verbatim.
 Quote it with '%!{…}' ('%!${NAME}' for an environment variable), or mark a deliberate splice
 with 'shell-raw'. [unquoted-exec-hole]
 ```
+
+`exec` is an ordinary function, and the command is its `text` argument. A quoted string or a
+variable can take the place of the `$` literal (`exec "make build"`, `exec command`), and
+options are named arguments in parentheses:
+`exec("make build", cwd = Some("docs"), timeout = Some("10m"))`.
+
+## Use the standard library
+
+`exec` reaches every tool on the machine, but much of what a program needs is a function call
+away. The standard library has modules for git, files, paths, text, JSON, HTTP, and more.
+This program checks every Markdown file that git tracks:
+
+```agl
+import std/git
+
+program def main() -> unit =
+  let pages = git::files().select(.ends-with(".md"))
+  let report = exec $ uv run linkcheck %{shell-join(pages)}
+  if report.exit-code == 0 =>
+    print "No broken links in %{pages.size()} files."
+  else =>
+    print report.stdout
+```
+
+- `import std/git` makes the module available as `git`, and `git::files()` calls its function
+  `files`.
+- The result is an `array[path]`: there is no output to split into lines, and a failure raises
+  `GitError`.
+- `.ends-with(".md")` is a function that calls the method on its argument, short for
+  `fn(file) => file.ends-with(".md")`.
+- `shell-join` quotes each element of an array, so every file name is one shell word.
+
+Where the library has a function, prefer it to a command: its arguments and its result are
+typed, and nothing needs quoting or parsing. `exec` remains the way to run everything else:
+build tools, test runners, and programs such as `linkcheck`. The modules are documented in
+their [sources](https://github.com/lukaszcz/agm/tree/main/packages/stdlib/src).
 
 ## Ask an agent
 
@@ -129,20 +167,26 @@ An agent's reply is useful to a program only when it has a known shape. In AgL y
 shape as a type. Save this as `commit.agl`:
 
 ```agl
+import std/git
+
 record Message
   subject: text
   body: text
 
 program def main() -> unit =
-  let diff: text = exec "git diff --cached"
+  let diff = git::patch(git::CommitToIndex())
   let message: Message = ask """
     Write a commit message for this diff.
     The subject is `type: summary`, imperative, at most 72 characters.
 
     %{diff}
   """
-  exec "git commit -m %!{message.subject} -m %!{message.body}"
+  let hash = git::commit("%{message.subject}\n\n%{message.body}")
+  print "Committed %{hash.slice(0, 7)}"
 ```
+
+`git::patch` returns a diff as text, here the one between the last commit and the index: the
+staged changes. `git::commit` commits them and returns the hash of the new commit.
 
 Stage a change and let the agent describe it:
 
@@ -154,6 +198,7 @@ git log -1 --format=%B
 ```
 
 ```text
+Committed 67e199c
 docs: describe linkcheck in the README
 
 Add a one-line description of what the tool reports.
@@ -167,8 +212,8 @@ Because `message` is declared as a `Message`, AgL
    before it raises `AgentParseError`.
 
 You never write "answer in JSON" yourself, and the rest of the program works with a typed
-value. Here that value is model-written text entering a shell command, which is exactly what
-the `%!{…}` holes are for.
+value. Here the value goes to `git::commit` as an argument, so the model's text never passes
+through a shell. Where it does enter a command, insert it with `%!{…}`.
 
 ## Agents, sessions, and chat
 
@@ -199,99 +244,4 @@ program def main() -> unit =
 One agent finds the gaps as a typed list; another writes the tests, then explains them to you
 interactively in the same conversation.
 
-## A workflow: fix the tests
-
-Shell commands and agents combine into loops that would otherwise be you, pasting test output
-into a chat. Save this as `fix-tests.agl`:
-
-```agl
-enum Outcome
-  | Fixed(summary: text)
-  | Stuck(reason: text)
-
-@doc("Run the tests and have an agent fix the code until they pass.")
-program def main(
-  @doc("Command that runs the tests.")
-  test-command: text = "uv run pytest -q",
-  @doc("Fix attempts before giving up.")
-  max-rounds: int = 3
-) -> unit =
-  var tests = exec test-command
-  for round in 1 to max-rounds while tests.exit-code != 0 do
-    let outcome: Outcome = ask """
-      `%{test-command}` fails. Fix the code, not the tests.
-      Answer `Stuck` if the tests themselves are wrong.
-
-      %{tests.stdout}
-    """
-    case outcome of
-      | Fixed(summary) => print "Round %{round}: %{summary}"
-      | Stuck(reason) => raise Abort(message = reason)
-    tests := exec test-command
-  done
-  if tests.exit-code != 0 =>
-    raise Abort(message = "Tests still fail after round %{max-rounds}.")
-  print "Tests pass."
-```
-
-Break `broken_links`, for example by deleting the `not` in its last line, and run:
-
-```bash
-agm exec fix-tests.agl --echo
-```
-
-```text
-Round 1: Restored the negation in the existence check of broken_links.
-Tests pass.
-```
-
-The new constructs:
-
-- **`enum`** declares alternatives, each with its own fields. As an output contract it lets
-  the agent choose: it reports a fix, or says why it cannot make one.
-- **`case … of`** branches on the alternative. A pattern names the fields it binds:
-  `Fixed(summary)` binds the field `summary`.
-- **`var`** declares a mutable binding, and `:=` assigns to it.
-- **The loop** runs `round` from 1 to `max-rounds` while the tests fail. Each `ask` continues
-  the same conversation, so the agent knows what it has already tried.
-- **`raise`** ends the program with an error, and `agm exec` exits with status 2.
-- **`@doc`** documents the program and its parameters for `--help`.
-
-## Check before you run
-
-Agent calls cost time and tokens, so AgL finds mistakes before making any. Remove the `Stuck`
-branch from `fix-tests.agl`, and:
-
-```bash
-agm check fix-tests.agl
-```
-
-```text
-fix-tests.agl:20:5-21:61: error: Non-exhaustive case; missing pattern: Stuck(reason = _).
-```
-
-`agm check` type-checks a file without running it. `agm exec` performs the same checks first:
-a program with a static error never runs a command and never calls an agent.
-
-## AgL for Python programmers
-
-| Python | AgL |
-|---|---|
-| `x = 1` | `let x = 1`, immutable; `var x = 1` and `x := 2`, mutable |
-| `max_rounds` | `max-rounds` |
-| `f"{name}: {count}"` | `"%{name}: %{count}"` |
-| `def f(x: int) -> int:` | `def f(x: int) -> int =` |
-| `lambda x: x + 1` | `fn(x) => x + 1` |
-| `list[str]`, `dict[str, int]` | `array[text]`, `dict[text, int]` |
-| `@dataclass class Point` | `record Point` |
-| a tagged union with `match` | `enum` with `case … of`, checked for missing cases |
-| `Optional[T]` | `Option[T]`, with values `Some(x)` and `None` |
-| `try` / `except E as e` / `raise` | `try` / `catch E as e =>` / `raise` |
-| `import os`, `os.getcwd()` | `import std/os`, `os::cwd()` |
-| `subprocess.run(...)`, an agent SDK | `exec`, `ask` |
-
-The [language reference](../agl/reference/index.md) covers the whole language; the chapters
-most relevant here are [Shell execution](../agl/reference/shell-execution.md) and
-[Agent calls](../agl/reference/agent-calls.md).
-
-Next: [Custom commands](commands.md).
+Next: [Workflows](workflows.md).

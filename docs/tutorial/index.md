@@ -17,6 +17,7 @@ leaves behind.
 | [Projects and workspaces](projects.md) | Create the project, work on a branch in its own workspace, run sandboxed commands |
 | [Configuration](configuration.md) | Prepare new workspaces, set their environment, choose agents |
 | [Shell commands and agents](agl.md) | Write AgL programs that run commands and call agents with typed results |
+| [Workflows](workflows.md) | Combine them with loops, functions, parallel processes, and error handling |
 | [Custom commands](commands.md) | Turn a program into an `agm` command with options and configuration |
 | [Development workflows](devel.md) | Plan, implement, review, and merge a feature with the `devel` package |
 
