@@ -23,6 +23,7 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.core import fs
+from agnette.packages.walk import in_nested_package, iter_module_files
 
 
 def resolve_module(
@@ -34,8 +35,8 @@ def resolve_module(
     """Resolve *module_id* to its unique canonical file path.
 
     Searches every loose root in *roots* for ``<root>/<module_id.relpath()>``
-    and every module tree mounted for the id's leading segment for the path
-    the remaining segments spell, canonicalizes each hit, and deduplicates by
+    and every module tree mounted for the id's leading segment that holds the
+    remaining segments, canonicalizes each hit, and deduplicates by
     canonical identity (so the same file reached via symlinked roots or through
     both a loose root and a mount counts once).
 
@@ -75,14 +76,15 @@ def resolve_module(
         if fs.is_file(candidate):
             canonical_hits[candidate.resolve()] = root
 
-    if len(module_id.segments) > 1:
-        mounted_rel = _relative_path(module_id.segments[1:]) + ".agl"
-        for tree in roots.module_tree_roots(module_id.segments[0]):
-            searched.append(tree)
-            candidate = tree / mounted_rel
-            tried.append(candidate)
-            if fs.is_file(candidate):
-                canonical_hits[candidate.resolve()] = tree
+    for tree in roots.module_trees(module_id.segments[0]):
+        rest = tree.within(module_id.segments[1:])
+        if not rest:
+            continue
+        searched.append(tree.root)
+        candidate = tree.root / (_relative_path(rest) + ".agl")
+        tried.append(candidate)
+        if fs.is_file(candidate):
+            canonical_hits[candidate.resolve()] = tree.root
 
     if not canonical_hits:
         raise ModuleNotFound(module_id, tuple(searched), tuple(tried), span=span)
@@ -105,10 +107,11 @@ def expand_wildcard(
 
     Across every loose root, globs ``<root>/<prefix>.agl`` (the prefix module
     itself, if it exists) and ``<root>/<prefix>/**/*.agl`` (the full subtree).
-    Across every module tree mounted for the prefix's leading segment, globs
-    the same two patterns for the remaining segments — or, when the prefix is
-    the mount name alone, the whole tree, since a package has no module of its
-    own name.
+    Across every module tree mounted for the prefix's leading segment whose own
+    segments the prefix includes, globs the same two patterns for the remaining
+    segments — or, when nothing remains, the whole tree, since a package has no
+    module of its own name. A tree skipping nested packages yields no file of
+    theirs.
 
     Each discovered file is mapped to its slash-path :class:`~agnette.agl.modules.ids.ModuleId`
     via the inverse of ``ModuleId.relpath()``.  Global uniqueness is enforced: if
@@ -160,25 +163,32 @@ def expand_wildcard(
         mid = ModuleId(segments=(*lead, *parts[:-1], parts[-1][:-4]))
         hits.setdefault(mid, set()).add(canon)
 
-    def _collect(base: Path, relative: tuple[str, ...], lead: tuple[str, ...]) -> None:
+    def _collect(
+        base: Path, relative: tuple[str, ...], lead: tuple[str, ...], skips_nested: bool
+    ) -> None:
         """Glob the prefix module and its subtree beneath *base*."""
         if relative:
             # Pattern 1: <base>/<relative>.agl — the prefix module itself
             direct = base / (_relative_path(relative) + ".agl")
-            if fs.is_file(direct):
+            if fs.is_file(direct) and not (skips_nested and in_nested_package(direct, base)):
                 _record_file(direct, base, lead)
         # Pattern 2: <base>/<relative>/**/*.agl — the full subtree
         subtree_root = base.joinpath(*relative)
-        if fs.is_dir(subtree_root):
+        if skips_nested:
+            for file_path in iter_module_files(base, subtree_root):
+                _record_file(file_path, base, lead)
+        elif fs.is_dir(subtree_root):
             for file_path in fs.rglob(subtree_root, "*.agl"):
                 if fs.is_file(file_path):
                     _record_file(file_path, base, lead)
 
     for root in roots.sorted_roots():
-        _collect(root, prefix, ())
+        _collect(root, prefix, (), False)
 
-    for tree in roots.module_tree_roots(prefix[0]):
-        _collect(tree, prefix[1:], prefix[:1])
+    for tree in roots.module_trees(prefix[0]):
+        relative = tree.within(prefix[1:])
+        if relative is not None:
+            _collect(tree.root, relative, (*prefix[:1], *tree.segments), tree.skips_nested_packages)
 
     if not hits:
         raise ModulePrefixNotFound(prefix, span=span)

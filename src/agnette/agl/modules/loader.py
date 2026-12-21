@@ -44,6 +44,7 @@ from agnette.agl.modules import disk_cache
 from agnette.agl.modules.errors import (
     AmbiguousModule,
     ImportEntryError,
+    ImportOfTestModuleError,
     MissingExternCompanion,
     ModuleNotFound,
     ModuleReadError,
@@ -165,6 +166,9 @@ class ModuleGraph:
     source_adjacency:
         The subset of direct dependency edges authored in source. Loader
         injections are absent, retaining provenance for runtime inventories.
+    wildcard_targets:
+        The modules each wildcard prefix among the graph's imports and exports
+        expanded to. A loaded module under a prefix need not be one of them.
     """
 
     modules: dict[ModuleId, LoadedModule]
@@ -173,6 +177,7 @@ class ModuleGraph:
     adjacency: dict[ModuleId, tuple[ModuleId, ...]]
     source_adjacency: dict[ModuleId, tuple[ModuleId, ...]] = field(default_factory=dict)
     roots: RootSet = field(default_factory=lambda: RootSet(roots=frozenset()))
+    wildcard_targets: dict[tuple[str, ...], tuple[ModuleId, ...]] = field(default_factory=dict)
     # Memo for dependency_closures. The graph is frozen, so a closure computed
     # once holds for its lifetime; it takes no part in equality or repr, and
     # being init-less it is never carried over by `replace`, which is free to
@@ -269,7 +274,7 @@ class ModuleGraph:
             return None
         try:
             _check_package_import_visibility(importer, path, module_id, roots=self.roots, span=None)
-        except PackageImportVisibilityError:
+        except (ImportOfTestModuleError, PackageImportVisibilityError):
             return None
         return path
 
@@ -428,9 +433,10 @@ def _check_package_import_visibility(
     roots: RootSet,
     span: SourceSpan | None,
 ) -> None:
-    """Reject package-to-package edges missing a manifest dependency.
+    """Reject edges into hidden test modules and undeclared package-to-package edges.
 
-    Canonical paths establish ownership, keeping ad-hoc entry and loose-root
+    A package module may import a test module only if it is itself a test module
+    of the same package. Canonical paths establish ownership, keeping ad-hoc entry and loose-root
     modules open even when they import mounted packages. A dependency key is
     not enough: the resolved target must actually be owned by its mounted
     package, so a loose module cannot borrow package visibility by sharing a
@@ -441,9 +447,15 @@ def _check_package_import_visibility(
     source_package = owning_package(source_path, roots.packages)
     if source_package is None:
         return
+    target_package = owning_package(target_path, roots.packages)
+    if (
+        target_package is not None
+        and target_package.is_test_module(target_path)
+        and not (source_package == target_package and source_package.is_test_module(source_path))
+    ):
+        raise ImportOfTestModuleError(source_package.manifest.name, target_id, span=span)
     if roots.is_standard_library_path(target_path):
         return
-    target_package = owning_package(target_path, roots.packages)
     if target_package == source_package and target_id.segments[0] == source_package.manifest.name:
         return
     if target_package is None or target_package == source_package:
@@ -652,6 +664,11 @@ def _load_into_graph(
         adjacency={mid: tuple(targets) for mid, targets in adj.items()},
         source_adjacency={mid: tuple(targets) for mid, targets in source_adj.items()},
         roots=roots,
+        wildcard_targets={
+            prefix: tuple(targets)
+            for (prefix, wildcard), targets in dependency_paths.items()
+            if wildcard
+        },
     )
     return graph, next_id, newly_loaded
 

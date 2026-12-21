@@ -151,6 +151,23 @@ class PackageImportVisibilityError(AglError):
         self.target = target
 
 
+class ImportOfTestModuleError(AglError):
+    """A package module imports a test module it may not see.
+
+    Only the test modules of the same package may. ``importer`` names the
+    importing package and ``target`` the test module.
+    """
+
+    def __init__(self, importer: str, target: ModuleId, *, span: SourceSpan | None) -> None:
+        super().__init__(
+            f"Package '{importer}' cannot import test module '{target.path_str()}': only the "
+            "test modules of its own package may.",
+            span=span,
+        )
+        self.importer = importer
+        self.target = target
+
+
 class ImportEntryError(AglError):
     """An import declaration resolves to the entry file's canonical identity.
 

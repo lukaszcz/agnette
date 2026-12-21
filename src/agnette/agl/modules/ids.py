@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -338,25 +338,6 @@ def spell_declaration(
     if reader is not None and label in reader.declared:
         label = f"/{label}"
     return f"{label}::{scoped}" if scoped else label
-
-
-def expand_module_wildcard(
-    prefix: tuple[str, ...], module_ids: Iterable[ModuleId]
-) -> tuple[ModuleId, ...]:
-    """Return the loaded modules a wildcard import or export names.
-
-    A wildcard reaches every loaded module whose path starts with *prefix*.
-    An entry with no module identity is unreachable — its sentinel segment is
-    unspellable — while an entry a package names is an ordinary member of that
-    package's module tree and is reached like any other.  The result is ordered
-    by logical path so two expansions of the same graph agree.
-    """
-    return tuple(
-        sorted(
-            (mid for mid in module_ids if mid.segments[: len(prefix)] == prefix),
-            key=ModuleId.path_str,
-        )
-    )
 
 
 # ------------------------------------------------------------------

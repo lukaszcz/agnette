@@ -128,7 +128,7 @@ def _mounted_stdlib_package(
     stdlib root.) A root without a readable ``std`` manifest, such as a synthetic
     override tree, is not a package and is not mounted.
 
-    Mounting is scoped to an entry inside the package's module tree, so an
+    Mounting is scoped to an entry inside the package's module or test tree, so an
     invocation that is not compiling a standard-library module keeps exactly
     the package selection it would have had. The root is already the stdlib
     root, so it stays a single root either way.

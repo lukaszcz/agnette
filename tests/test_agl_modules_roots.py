@@ -67,6 +67,10 @@ class TestRootSet:
         assert rs.sorted_roots() == ()
 
 
+def _tree_roots(roots: RootSet, name: str) -> tuple[Path, ...]:
+    return tuple(tree.root for tree in roots.module_trees(name))
+
+
 class TestModuleTreeMounts:
     """A mounted package exposes its module tree under its declared name."""
 
@@ -74,8 +78,8 @@ class TestModuleTreeMounts:
         package = _package_with_a_rogue_module(tmp_path)
         roots = _roots_for(tmp_path, package, loose=False)
 
-        assert roots.module_tree_roots("demo") == (package.module_root,)
-        assert roots.module_tree_roots("assets") == ()
+        assert _tree_roots(roots, "demo") == (package.module_root, package.test_root)
+        assert _tree_roots(roots, "assets") == ()
 
     def test_a_mounted_package_root_is_not_a_loose_root(self, tmp_path: Path) -> None:
         package = _package_with_a_rogue_module(tmp_path)
@@ -91,7 +95,7 @@ class TestModuleTreeMounts:
         roots = _roots_for(tmp_path, package, loose=True)
 
         assert roots.sorted_roots() == (package.root,)
-        assert roots.module_tree_roots("demo") == (package.module_root,)
+        assert _tree_roots(roots, "demo") == (package.module_root, package.test_root)
 
     def test_an_unmounted_segment_has_no_module_tree(self, tmp_path: Path) -> None:
         plain = tmp_path / "plain"
@@ -106,7 +110,7 @@ class TestModuleTreeMounts:
         )
 
         assert roots.sorted_roots() == (plain.resolve(),)
-        assert roots.module_tree_roots("anything") == ()
+        assert _tree_roots(roots, "anything") == ()
 
     def test_the_standard_library_root_mounts_the_std_tree_without_going_loose(
         self, tmp_path: Path
@@ -121,7 +125,7 @@ class TestModuleTreeMounts:
             cwd=tmp_path,
         )
 
-        assert roots.module_tree_roots("std") == ((stdlib / MODULE_TREE_DIRNAME).resolve(),)
+        assert _tree_roots(roots, "std") == ((stdlib / MODULE_TREE_DIRNAME).resolve(),)
         assert stdlib.resolve() not in roots.roots
 
     def test_mounting_the_std_package_at_the_library_root_keeps_one_mount(
@@ -139,9 +143,9 @@ class TestModuleTreeMounts:
             package_roots=(std_package,),
         )
 
-        assert roots.module_tree_roots("std") == (std_package.module_root,)
+        assert _tree_roots(roots, "std") == (std_package.module_root, std_package.test_root)
 
-    def test_module_tree_roots_are_sorted_and_deduplicated(self, tmp_path: Path) -> None:
+    def test_module_trees_are_sorted_and_deduplicated(self, tmp_path: Path) -> None:
         first = tmp_path / "first"
         second = tmp_path / "second"
         for root in (first, second):
@@ -152,8 +156,8 @@ class TestModuleTreeMounts:
         )
         roots = RootSet(roots=frozenset(), packages=(*packages, packages[0]))
 
-        assert roots.module_tree_roots("demo") == tuple(
-            sorted(package.module_root for package in packages)
+        assert _tree_roots(roots, "demo") == tuple(
+            sorted(tree.root for package in packages for tree in package.module_trees)
         )
 
 
@@ -240,7 +244,7 @@ class TestAssembleRoots:
         )
 
         assert roots.packages == (package,)
-        assert roots.module_tree_roots("demo") == (package.module_root,)
+        assert _tree_roots(roots, "demo") == (package.module_root, package.test_root)
 
     def test_missing_package_root_is_not_mounted(self, tmp_path: Path) -> None:
         invocation_root = tmp_path / "inv"
@@ -262,7 +266,7 @@ class TestAssembleRoots:
         )
 
         assert roots.packages == ()
-        assert roots.module_tree_roots("demo") == ()
+        assert _tree_roots(roots, "demo") == ()
 
     def test_none_lib_root_not_included(self, tmp_path: Path) -> None:
         inv_root = tmp_path / "inv"

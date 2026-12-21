@@ -316,19 +316,24 @@ def retain_module_declarations(module: LoadedModule, tables: _ModuleTables) -> N
     _DECLARATIONS.put(module.module_id, Sources((module,)), tables)
 
 
-# The whole-program tables of a graph's modules other than its entry, keyed by its entry id
-# and its modules' identities in graph order (the entry's place marked by 0): import targets
-# expand wildcards over the graph's module ids, and the tables are otherwise per module.
+_LibraryTablesKey = tuple[
+    ModuleId, tuple[int, ...], frozenset[tuple[tuple[str, ...], tuple[ModuleId, ...]]]
+]
+
+# The whole-program tables of a graph's modules other than its entry, keyed by its entry id,
+# its modules' identities in graph order (the entry's place marked by 0) and its wildcard
+# expansions, which import targets follow; the tables are otherwise per module.
 # Each entry keeps the modules alive.
 _LIBRARY_TABLES: _ArtifactStore[
-    tuple[_LibraryTables, tuple[LoadedModule, ...]], tuple[ModuleId, tuple[int, ...]]
+    tuple[_LibraryTables, tuple[LoadedModule, ...]], _LibraryTablesKey
 ] = _ArtifactStore(capacity=64, persist=False)
 
 
-def _library_tables_key(graph: ModuleGraph) -> tuple[ModuleId, tuple[int, ...]]:
-    return graph.entry_id, tuple(
+def _library_tables_key(graph: ModuleGraph) -> _LibraryTablesKey:
+    identities = tuple(
         0 if mid == graph.entry_id else id(loaded) for mid, loaded in graph.modules.items()
     )
+    return graph.entry_id, identities, frozenset(graph.wildcard_targets.items())
 
 
 def retained_library_tables(graph: ModuleGraph) -> _LibraryTables | None:
