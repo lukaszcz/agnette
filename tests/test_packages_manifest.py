@@ -11,7 +11,7 @@ import semver
 
 from agnette.agl.keywords import KEYWORDS
 from agnette.packages.archive import extract_archive, write_archive
-from agnette.packages.distribution import normalized_manifest
+from agnette.packages.distribution import manifests_equivalent, normalized_manifest
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.manifest import (
     CommandSpec,
@@ -858,7 +858,7 @@ class TestTestTable:
             ("[test.python]\nextra = 1\n", UnknownField("[test.python]", "extra")),
             (
                 '[test.dependencies]\nbravo = { version = "1", extra = "x" }\n',
-                UnknownField("test.dependency 'bravo'", "extra"),
+                UnknownField("[test.dependencies] dependency 'bravo'", "extra"),
             ),
         ),
     )
@@ -896,3 +896,4 @@ class TestTestTable:
         assert distribution.test_dependencies == {}
         assert distribution.test_python_dependencies == ()
         assert b"test" not in normalized_manifest(manifest)
+        assert manifests_equivalent(manifest, load_manifest_text(_TEST_HEADER))

@@ -482,15 +482,21 @@ class TestCommands:
         assert result.exit_code == 0, result.output
 
     @pytest.mark.parametrize("command", [("check",), ("exec", "--no-trace")])
+    @pytest.mark.parametrize("installed", [False, True], ids=["path", "store"])
     def test_a_test_file_uses_a_test_dependency(
-        self, tmp_path: Path, project: Path, command: tuple[str, ...]
+        self, tmp_path: Path, project: Path, command: tuple[str, ...], installed: bool
     ) -> None:
-        helper = _package(tmp_path / "helper", "helper").root
-        _write(helper / "src" / "main.agl", "def one() -> int = 1\n")
+        source = "def one() -> int = 1\n"
+        if installed:
+            write_installed_package(tmp_path / "home", "helper", source=source)
+            requirement = '"1"'
+        else:
+            _write(_package(tmp_path / "helper", "helper").root / "src" / "main.agl", source)
+            requirement = '{ version = "1", path = "../helper" }'
         manifest = project / "package.toml"
         manifest.write_text(
             manifest.read_text(encoding="utf-8")
-            + '\n[test.dependencies]\nhelper = { version = "1", path = "../helper" }\n',
+            + f"\n[test.dependencies]\nhelper = {requirement}\n",
             encoding="utf-8",
         )
         _write(project / "tests" / "shared.agl", "import helper/main::*\ndef a() -> int = one()\n")

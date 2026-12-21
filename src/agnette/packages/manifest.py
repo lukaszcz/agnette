@@ -406,7 +406,9 @@ def _dependencies(
     dependencies: dict[str, DependencySpec] = {}
     for name, value in raw.items():
         validate_package_name(name)
-        context = f"{parent}dependency {name!r}"
+        context = f"dependency {name!r}"
+        if parent:
+            context = f"[{parent}dependencies] {context}"
         if isinstance(value, str):
             dependencies[name] = DependencySpec(_minimum_version(value, f"{context} version"))
         elif isinstance(value, dict):
@@ -456,7 +458,7 @@ def _python_dependencies(
     for spec in specs:
         defect = requirement_defect(spec)
         if defect is not None:
-            raise ManifestError(f"{parent}python dependency {spec!r} {defect}")
+            raise ManifestError(f"{table} python dependency {spec!r} {defect}")
     return specs
 
 

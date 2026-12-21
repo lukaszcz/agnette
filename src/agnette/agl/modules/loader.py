@@ -455,16 +455,22 @@ def _check_package_import_visibility(
         return
     if target_package == source_package and target_id.segments[0] == source_package.manifest.name:
         return
+    test_importer = source_package.is_test_module(source_path)
     if target_package is None or target_package == source_package:
         raise PackageImportVisibilityError(
-            source_package.manifest.name, target_id.segments[0], span=span
+            source_package.manifest.name,
+            target_id.segments[0],
+            test_importer=test_importer,
+            span=span,
         )
     target_name = target_package.manifest.name
     if target_id.segments[0] == target_name and target_name in source_package.visible_dependencies(
         source_path
     ):
         return
-    raise PackageImportVisibilityError(source_package.manifest.name, target_name, span=span)
+    raise PackageImportVisibilityError(
+        source_package.manifest.name, target_name, test_importer=test_importer, span=span
+    )
 
 
 def _tarjan_sccs(

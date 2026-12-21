@@ -191,7 +191,9 @@ def normalized_manifest(manifest: PackageManifest) -> bytes:
 
 
 def manifests_equivalent(a: PackageManifest, b: PackageManifest) -> bool:
-    """Return whether two manifests carry the same schema-defined content.
+    """Return whether two manifests distribute the same schema-defined content.
+
+    What :func:`normalized_manifest` leaves out, such as ``[test]``, does not count.
 
     Compares normalized renderings rather than dataclass equality, so a
     ``[config]`` leaf holding a float that is unequal to itself (``nan``)
