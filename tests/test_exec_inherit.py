@@ -97,6 +97,23 @@ class TestTargetLookup:
 
         assert _printed(capsys, entry) == ("4\n", "")
 
+    def test_a_manifest_value_expands_environment_variables(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        config_home: Callable[[str], None],
+    ) -> None:
+        config_home("")
+        monkeypatch.setenv("LIMIT", "7")
+        entry = _packages(
+            tmp_path,
+            _main("limit: int = 1"),
+            beta_manifest=_BETA_MANIFEST + '\n[config.tools]\nlimit = "$LIMIT"\n',
+        )
+
+        assert _printed(capsys, entry) == ("7\n", "")
+
     def test_the_target_command_table_beats_its_group_table(
         self,
         tmp_path: Path,

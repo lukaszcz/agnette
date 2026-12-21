@@ -84,23 +84,15 @@ def closed_table(
 @contextmanager
 def config_file_access(path: Path, action: str) -> Iterator[None]:
     """Raise a failure to *action* (``read`` or ``write``) *path* as :class:`ConfigFileError`."""
-    name = display_path(path)
     try:
         yield
     except OSError as exc:
-        raise ConfigFileError(f"cannot {action} config file {name}: {exc.strerror or exc}") from exc
+        raise ConfigFileError(
+            f"cannot {action} config file {display_path(path)}: {exc.strerror or exc}"
+        ) from exc
     except TomlError as exc:
         # Text that is not UTF-8 or does not parse as TOML.
-        raise ConfigFileError(f"invalid config file {name}: {exc}") from exc
-
-
-def load_config_file(path: Path, env: Mapping[str, str] | None = None) -> TomlDict:
-    """Load the config file at *path*, expanding its strings (:func:`load_config_toml`) from *env*.
-
-    Raises :class:`ConfigFileError`.
-    """
-    with config_file_access(path, "read"):
-        return load_config_toml(path, env)
+        raise ConfigFileError(f"invalid config file {display_path(path)}: {exc}") from exc
 
 
 class PathAnchor(NamedTuple):
@@ -293,6 +285,26 @@ def anchor_path_value(value: object, anchor: PathAnchor | None) -> object:
     return _anchor_path(value, anchor.config_dir, anchor.cwd)
 
 
+def load_config_layers(
+    *,
+    home: Path,
+    proj_dir: Path | None,
+    cwd: Path | None,
+    env: Mapping[str, str] | None = None,
+) -> list[tuple[Path, TomlDict]]:
+    """Load each file of :func:`config_file_candidates` that sets anything, in that order.
+
+    An unreadable or malformed file raises :class:`ConfigFileError`.
+    """
+    layers: list[tuple[Path, TomlDict]] = []
+    for path in config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd, env=env):
+        with config_file_access(path, "read"):
+            layer = load_config_toml(path, env)
+        if layer:
+            layers.append((path, layer))
+    return layers
+
+
 def load_general_config(
     *,
     home: Path,
@@ -304,19 +316,14 @@ def load_general_config(
 
     Each layer's :class:`PathAnchor` anchors the paths read from it; without a *cwd*
     (see :func:`config_file_candidates`) a relative path resolves against its own
-    config directory alone. An unreadable or malformed file raises
-    :class:`ConfigFileError`.
+    config directory alone. Raises like :func:`load_config_layers`.
     """
 
-    layers: list[TomlDict] = []
-    anchors: list[PathAnchor | None] = []
-    for path in config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd, env=env):
-        if path.is_file():
-            raw = load_config_file(path, env)
-            anchor = PathAnchor(path.parent, path.parent if cwd is None else cwd)
-            layers.append(raw)
-            anchors.append(anchor)
-    return GeneralConfig.from_layers(layers, anchors)
+    layers = load_config_layers(home=home, proj_dir=proj_dir, cwd=cwd, env=env)
+    return GeneralConfig.from_layers(
+        (layer for _, layer in layers),
+        (PathAnchor(path.parent, path.parent if cwd is None else cwd) for path, _ in layers),
+    )
 
 
 def load_merged_config(

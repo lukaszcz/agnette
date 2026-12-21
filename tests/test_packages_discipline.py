@@ -1037,6 +1037,24 @@ class TestManifestConfigDiscipline:
         with pytest.raises(DisciplineError):
             validate_package(package)
 
+    def test_validates_engine_values_with_environment_variables_expanded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        package = self._write(
+            tmp_path / "package",
+            '[package]\nname = "custom"\nversion = "1.0.0"\n\n'
+            '[commands]\nstart = { program = "custom/main::main" }\n\n'
+            '[config]\ntimeout = "$TASK_TIMEOUT"\n',
+            "program def main() -> unit = ()\n",
+        )
+
+        monkeypatch.setenv("TASK_TIMEOUT", "1h")
+        validate_package(package)
+
+        monkeypatch.setenv("TASK_TIMEOUT", "not-a-duration")
+        with pytest.raises(DisciplineError):
+            validate_package(package)
+
     def test_rejects_a_bad_timeout_value(self, tmp_path: Path) -> None:
         package = self._write(
             tmp_path / "package",

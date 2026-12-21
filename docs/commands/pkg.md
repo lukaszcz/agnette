@@ -382,6 +382,9 @@ reserved flag shadows) is ignored with a run-time warning, like an unused config
   tables, `@inherit` and `@config`, and above `[exec]` and a parameter's declaration route (see
   the [precedence chain](../agl/reference/host-environment.md#precedence)). A program argument
   it sets is beaten by its CLI value, `@opt-env` and those tables.
+- **Environment variables.** String values expand `$VAR` and `${VAR}` as in `config.toml`
+  ([Environment variables](config.md#environment-variables)), from the environment of each run;
+  a distribution keeps the references. Validation expands them from its own environment.
 - **Relative paths.** A relative path-valued setting, such as `trace-file` or a `path`
   parameter, resolves against the package root, else the current working directory when that
   path does not exist there.

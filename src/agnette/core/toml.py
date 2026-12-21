@@ -110,14 +110,17 @@ def load_toml_file(path: Path) -> TomlDict:
 
 
 def load_config_toml(path: Path, env: Mapping[str, str] | None = None) -> TomlDict:
-    """Load the ``config.toml`` file at *path*, expanding environment references in its strings.
+    """Read, parse and expand the TOML file at *path* that holds configuration.
 
-    Array elements and values in nested tables are covered, keys are not. *env* defaults to the
-    process environment; see :func:`~agnette.util.env_refs.expand_env_refs`. Raises like
-    :func:`load_toml_file`.
+    The one loader of config values, whether of a ``config.toml`` or of a ``package.toml``'s
+    ``[config]``. Environment references in string values, including array elements and values
+    in nested tables but not keys, are expanded from *env*, by default the process environment
+    (:func:`~agnette.util.env_refs.expand_env_refs`). An absent file is empty; any other
+    failure raises like :func:`load_toml_file`.
     """
-    variables = os.environ if env is None else env
-    return {key: _expand_strings(value, variables) for key, value in load_toml_file(path).items()}
+    if not path.is_file():
+        return {}
+    return toml_dict(_expand_strings(load_toml_file(path), os.environ if env is None else env))
 
 
 def _expand_strings(value: object, variables: Mapping[str, str]) -> object:

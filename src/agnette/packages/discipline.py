@@ -49,7 +49,7 @@ from agnette.packages.command_registry import (
     command_registry,
     split_command_address,
 )
-from agnette.packages.distribution import MANIFEST_NAME, distribution_files
+from agnette.packages.distribution import MANIFEST_NAME, distribution_files, normalized_manifest
 from agnette.packages.errors import DisciplineError as DisciplineError
 from agnette.packages.errors import error_detail
 from agnette.packages.layout import MODULE_TREE_DIRNAME
@@ -154,7 +154,7 @@ def _validate_resolved_package(
     """Validate a resolved package's commands, manifest config, and resources."""
     _validate_command_programs(manifest, resolution.resolutions)
     _validate_program_param_spellings(manifest, resolution)
-    _validate_manifest_config(manifest, resolution.all_resolutions)
+    _validate_manifest_config(manifest, resolution)
     _validate_resources(modules, resolution.resolutions, exists=exists)
 
 
@@ -407,11 +407,12 @@ def _validate_archive_content(
     read_module: Callable[[str], str],
     dependency_packages: tuple[PackageInfo, ...],
 ) -> None:
-    """Materialize archived modules so the filesystem graph loader can resolve them."""
+    """Materialize the archived manifest and modules to validate them as a package tree."""
 
     try:
         with TemporaryDirectory(prefix="agm-package-check-") as temporary:
             package = PackageInfo(Path(temporary), manifest)
+            (package.root / MANIFEST_NAME).write_bytes(normalized_manifest(manifest))
             materialized: dict[ModuleId, Path] = {}
             for module_id, archive_path in modules.items():
                 module_path = package.module_path(module_id.segments)
@@ -427,16 +428,16 @@ def _validate_archive_content(
             _validate_inherit_addresses(
                 resolution, modules, dependency_packages=dependency_packages
             )
+            _validate_resolved_package(
+                manifest,
+                modules,
+                resolution,
+                exists=lambda relative: _archive_resource_exists(relative, archive_paths),
+            )
     except (OSError, UnicodeDecodeError) as exc:
         raise DisciplineError(
             f"cannot load archive package {manifest.name!r}: {error_detail(exc)}"
         ) from exc
-    _validate_resolved_package(
-        manifest,
-        modules,
-        resolution,
-        exists=lambda relative: _archive_resource_exists(relative, archive_paths),
-    )
 
 
 def _archive_resource_exists(relative: str, paths: frozenset[str]) -> bool:
@@ -721,13 +722,13 @@ def _level_argument_spellings(
     )
 
 
-def _validate_manifest_config(manifest: PackageManifest, resolutions: _ModuleResolutions) -> None:
+def _validate_manifest_config(manifest: PackageManifest, resolution: PackageResolution) -> None:
     """Validate ``[config]``'s nested command tables and leaves.
 
     A nested table's key names a registered command, group, or alias path
     (*manifest*'s own, ``@command`` merged in); every other leaf spells an
     engine setting, a ``@param`` binding or ``@param`` function parameter in the
-    package's resolved dependency closure (*resolutions*: package, dependencies,
+    package's resolved dependency closure (*resolution*: package, dependencies,
     and ``std``) or, at a level a command's program is reached from, one of that
     program's arguments.
     Per-program reachability, precedence and cross-route ambiguity are a run-time
@@ -738,6 +739,7 @@ def _validate_manifest_config(manifest: PackageManifest, resolutions: _ModuleRes
     from agnette.agl.type_schema import engine_setting_decoders
     from agnette.agl.typecheck.builtin_contracts import loaded_builtin_names
 
+    resolutions = resolution.all_resolutions
     registered = registered_command_paths(manifest)
     param_spellings = _closure_param_spellings(resolutions)
     arguments = _command_argument_spellings(manifest, resolutions)
@@ -745,7 +747,7 @@ def _validate_manifest_config(manifest: PackageManifest, resolutions: _ModuleRes
     # some programs; its value is then decoded per program at run time.
     engine_spellings = _engine_spellings(excluding=param_spellings)
     _validate_config_level(
-        manifest.config,
+        resolution.package.config(),
         (),
         registered,
         param_spellings,

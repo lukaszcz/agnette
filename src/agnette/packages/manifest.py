@@ -91,6 +91,7 @@ class PackageManifest:
     commands: dict[str, CommandSpec] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     python_dependencies: tuple[str, ...] = ()
+    #: ``[config]`` as written, for distribution; ``PackageInfo.config`` loads its effective values.
     config: TomlDict = field(default_factory=dict)
     unknown_fields: tuple[UnknownField, ...] = ()
 

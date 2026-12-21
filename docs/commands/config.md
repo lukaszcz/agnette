@@ -36,7 +36,8 @@ unknown `[exec]` key draws a warning and is ignored.
 
 ### Environment variables
 
-Every string value in `config.toml`, including array elements and values in nested tables,
+Every string value in `config.toml` and in the [`[config]`](pkg.md#config) table of a package's
+`package.toml`, including array elements and values in nested tables,
 expands `$VAR` and `${VAR}` from the environment `agm` runs in, so `$VAR` has the same value as
 `%${VAR}` in AgL source:
 
@@ -50,7 +51,7 @@ This includes `$PROJ_DIR` and `$REPO_DIR`, which a workspace session or
 
 A reference to an undefined variable stays as written, as does any other `$`. Write `\$VAR` for
 a literal `$VAR`: `'\$VAR'` in a TOML literal string, `"\\$VAR"` in a basic one. Keys are not
-expanded, and neither are the values of a package's `package.toml`.
+expanded.
 
 ## `agm config copy`
 

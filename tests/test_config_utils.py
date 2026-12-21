@@ -514,6 +514,22 @@ def test_exec_trace_file_expands_tilde_and_environment_variables(
     assert _exec_values(home, cwd)["trace-file"] == str(home_dir / "logs" / "agm.log")
 
 
+def test_config_loads_from_a_removed_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_dir = tmp_path / "home" / ".agm"
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.toml").write_text('[run]\nmemory = "8G"\n', encoding="utf-8")
+    removed = tmp_path / "removed"
+    removed.mkdir()
+    monkeypatch.chdir(removed)
+    removed.rmdir()
+
+    config = load_run_config(home=tmp_path / "home", proj_dir=None, cwd=removed)
+
+    assert config.memory.default == "8G"
+
+
 class TestConfigFileErrors:
     """A config file that cannot be loaded or saved is reported naming the file."""
 

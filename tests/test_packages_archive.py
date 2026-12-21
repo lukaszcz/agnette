@@ -113,6 +113,24 @@ def test_archive_round_trips_exact_decimal_config(tmp_path: Path) -> None:
     }
 
 
+def test_archive_keeps_environment_references_in_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOG_DIR", "/private/logs")
+    root = _package_tree(tmp_path)
+    manifest = root / "package.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8") + '[config]\ntrace-file = "$LOG_DIR/a.log"\n',
+        encoding="utf-8",
+    )
+    archive = tmp_path / "package.agmpkg"
+
+    write_archive(root, archive)
+    extracted = extract_archive(archive, tmp_path / "extracted")
+
+    assert extracted.manifest.config == {"trace-file": "$LOG_DIR/a.log"}
+
+
 def test_write_archive_excludes_private_vcs_cache_archive_and_ignored_files(tmp_path: Path) -> None:
     root = _package_tree(tmp_path)
     (root / ".gitignore").write_text("ignored.txt\nnested/ignored.txt\n", encoding="utf-8")

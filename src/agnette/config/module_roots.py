@@ -33,9 +33,8 @@ from agnette.config.claims import key_origin
 from agnette.config.general import (
     ConfigKeyError,
     closed_table,
-    config_file_candidates,
     invalid_config_value,
-    load_config_file,
+    load_config_layers,
 )
 from agnette.config.home import agm_home_dir, expand_env_root
 from agnette.core.env import resolve_env
@@ -93,11 +92,8 @@ def load_module_roots(
     extra: list[tuple[str, Path]] = []
     missing: list[str] = []
 
-    for config_path in config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd):
-        if not config_path.is_file():
-            continue
+    for config_path, raw in load_config_layers(home=home, proj_dir=proj_dir, cwd=cwd):
         origin_dir = config_path.parent
-        raw = load_config_file(config_path)
         try:
             table = closed_table(raw.get("modules"), ("modules",), ("lib_root", "roots"))
             lib_root_raw = _text_entry(table.get("lib_root"), "lib_root")
