@@ -24,7 +24,6 @@ A wrong-typed value is an error; an entry naming no directory, a warning.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,7 +43,6 @@ from agnette.packages.stdlib import StdlibResolutionError as StdlibResolutionErr
 from agnette.packages.stdlib import StdlibSelection, select_std_package
 from agnette.packages.stdlib import StdlibVersionMismatchError as StdlibVersionMismatchError
 from agnette.packages.store import global_store
-from agnette.util.interp import interp_preserving
 
 
 @dataclass(frozen=True)
@@ -112,10 +110,10 @@ def load_module_roots(
             raise
 
         if lib_root_raw:
-            lib_root = (interp_preserving(lib_root_raw, os.environ)[0], origin_dir)
+            lib_root = (lib_root_raw, origin_dir)
             lib_root_file = config_path
         for item in filter(None, roots):
-            entry = (interp_preserving(item, os.environ)[0], origin_dir)
+            entry = (item, origin_dir)
             extra.append(entry)
             missing.extend(_missing_root_warning(entry, "roots", config_path))
 

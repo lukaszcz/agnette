@@ -94,7 +94,7 @@ are static errors (exit 1).
 library, package store); by default AgM uses a populated `.agm` beside the executable, then
 `~/.agm`. `AGM_STDLIB` relocates only the standard library.
 
-**Configured roots.** `[modules] lib_root` and `roots` expand `%{VAR}` leniently, like other
+**Configured roots.** `[modules] lib_root` and `roots` are
 [path-valued settings](config.md#path-valued-settings). An entry naming no directory is skipped
 with a `warning:` naming it and its config file; an `-I` root naming no directory is an error
 (exit 1) before anything runs.
