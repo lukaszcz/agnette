@@ -1181,6 +1181,20 @@ def _settle_any_deadlines(workdir: Path) -> dict[str, Any]:
         }
         gate.open()
         result["slow"] = _show(host.outcome(slow.id))
+        # Live, and blocked writing a record far larger than its pipe.
+        payload = bytes(range(256)) * 4096
+        big = host.fork(lambda: payload, ())
+        finished = None
+        # Reading as little as a page per call would complete the record within these.
+        for _ in range(1000):
+            select.select([host._entries[big.id].fd], [], [])
+            finished = host.settle_any([big.id], expired)
+            if finished is not None:
+                break
+        result["big"] = finished
+        # Waiting for another process takes part of the record.
+        host.settle(host.fork(lambda: b"", ()).id)
+        result["intact"] = host.outcome(big.id) == Delivered(payload)
     return result
 
 
@@ -1197,6 +1211,8 @@ def test_settle_any_gives_up_at_its_deadline_but_not_on_finished_processes(
         "exited": 1,
         "running": None,
         "slow": ["D", "slow"],
+        "big": None,
+        "intact": True,
     }
 
 
@@ -1843,6 +1859,23 @@ def test_a_wait_completes_the_reaping_an_interrupt_cut_short(tmp_path: Path) -> 
     outcomes = run_callable(_completed_after_interrupted_reap, tmp_path, timeout=RUN_TIMEOUT).value
 
     assert outcomes == [["D", "payload"]] * 2
+
+
+def _terminated_after_interrupted_reap(workdir: Path) -> list[Any]:
+    with _host() as host:
+        info = host.fork(lambda: b"payload", ())
+        with _interrupt_once_in_waitpid(), pytest.raises(KeyboardInterrupt):
+            host.outcome(info.id)
+        with mock.patch.object(ProcessHost, "_pump", side_effect=KeyboardInterrupt):
+            with pytest.raises(KeyboardInterrupt):
+                host.terminate(info.id)
+        return _show(host.outcome(info.id))
+
+
+def test_a_kill_completes_the_reaping_an_interrupt_cut_short(tmp_path: Path) -> None:
+    outcome = run_callable(_terminated_after_interrupted_reap, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert outcome == ["D", "payload"]
 
 
 def _teardown_interrupts(workdir: Path) -> dict[str, Any]:
@@ -3314,3 +3347,66 @@ def _decoded_outcomes(workdir: Path) -> dict[str, Any]:
 
 def test_decoded_outcomes_retry_failures_and_retain_only_the_decoded_value(tmp_path: Path) -> None:
     assert run_callable(_decoded_outcomes, tmp_path).value == {"calls": 2, "reports": []}
+
+
+def _pipe_held_outside_the_group(workdir: Path, how: str, state: str) -> dict[str, Any]:
+    """Terminate a child whose outcome pipe a descendant in its own session keeps open.
+
+    The child is then *state*: ``running``, ``writing`` a record larger than the pipe, or
+    ``exited`` with its record delivered.
+    """
+    ready, release = _Gate(), _Gate()
+    alive_read, alive_write = os.pipe()
+
+    def child() -> bytes:
+        if state != "exited":
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if os.fork() == 0:
+            # Holds the outcome pipe and `alive_write` until released.
+            os.setsid()
+            ready.open()
+            release.pass_through()
+            os._exit(0)
+        if state == "running":
+            release.pass_through()
+        return b"x" * (1 << 20) if state == "writing" else b"done"
+
+    try:
+        # No grace for a writing child: it is killed before anything reads its record out.
+        with _host(grace=0.0 if state == "writing" else 0.1) as host:
+            info = host.fork(child, ())
+            ready.wait()
+            if state == "writing":
+                select.select([host._entries[info.id].fd], [], [])
+            elif state == "exited":
+                _wait_for_exit(info)
+            if how == "end":
+                host.end(Disposition.TERMINATE)
+            else:
+                host.terminate(info.id)
+            os.close(alive_write)
+            alive = not select.select([alive_read], [], [], 0)[0]
+            outcome = _show(host.outcome(info.id))
+    finally:
+        release.open()
+    # EOF: the descendant is gone.
+    return {"alive": alive, "outcome": outcome, "rest": os.read(alive_read, 1).decode()}
+
+
+@pytest.mark.parametrize("state", ["running", "writing", "exited"])
+@pytest.mark.parametrize("how", ["terminate", "end"])
+def test_termination_does_not_wait_for_a_descendant_that_left_the_group(
+    tmp_path: Path, how: str, state: str
+) -> None:
+    report = run_callable(
+        _pipe_held_outside_the_group,
+        tmp_path,
+        {"how": how, "state": state},
+        timeout=RUN_TIMEOUT,
+    ).value
+
+    assert report == {
+        "alive": True,
+        "outcome": ["D", "done"] if state == "exited" else ["E", None, signal.SIGKILL],
+        "rest": "",
+    }

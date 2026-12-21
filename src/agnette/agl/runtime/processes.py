@@ -6,13 +6,14 @@ caller's stack: every path ends in ``os._exit`` or a re-raised signal.
 
 A child delivers one framed record on a private pipe (tag, length, body), so a truncated
 record is detectable; a complete record wins over the exit status. A child closes its pipe
-only by exiting, so EOF is followed by a reaping. Waiting drains the pipes of all attached
-children, so a child blocked on a full pipe never stalls behind another wait. Signals are
-held wherever a descriptor or child changes owner (the fork and attach, detach, the final kill)
-and throughout a wait but for its blocking calls (:func:`signal_wakeup`): an interrupt then
-propagates promptly, from a blocking call only, and never parts a read from its chunk or a
-reaping from its status. Completion predicates avoid generators: short-circuit finalization
-can swallow signal-handler exceptions.
+only by exiting, so EOF is followed by a reaping. A descendant forked without exec still holds
+the pipe, so after SIGKILL only the child's exit is awaited, not EOF. Waiting drains the pipes
+of all attached children, so a child blocked on a full pipe never stalls behind another wait.
+Signals are held wherever a descriptor or child changes owner (the fork and attach, detach, the
+final kill) and throughout a wait but for its blocking calls (:func:`signal_wakeup`): an
+interrupt then propagates promptly, from a blocking call only, and never parts a read from its
+chunk or a reaping from its status. Completion predicates avoid generators: short-circuit
+finalization can swallow signal-handler exceptions.
 
 *Lifetime.* Terminating processes sends SIGTERM to each child and its group, keeps draining
 and reaping until one shared deadline, then SIGKILLs the stragglers; an interrupt meanwhile
@@ -60,7 +61,6 @@ from agnette.core.fs import write_all
 from agnette.core.process import kill_group
 from agnette.core.signals import (
     SignalMask,
-    SignalWakeup,
     handled_signals,
     held_signals,
     signal_wakeup,
@@ -205,7 +205,8 @@ def _leave(exit_code: int, number: int | None) -> NoReturn:
 
 @dataclass(slots=True)
 class _Entry:
-    """An attached child: running until its pipe reaches EOF, then holding its outcome.
+    """An attached child: running until reaped (at its pipe's EOF, or once killed), then
+    holding its outcome.
 
     ``fd`` is ``-1`` once closed. A child at EOF that is not yet reaped keeps ``result``
     ``None`` until a wait completes it, so an interrupt can strike between the two steps.
@@ -243,6 +244,18 @@ def _signal(entry: _Entry, number: int = signal.SIGKILL) -> None:
                 os.kill(entry.pid, number)
     if entry.group_pending:
         entry.group_pending = kill_group(entry.pid, number) and number != signal.SIGKILL
+
+
+def _await_exit(entry: _Entry) -> None:
+    """Block until *entry*'s unreaped child has exited; it stays unreaped."""
+    os.waitid(os.P_PID, entry.pid, os.WEXITED | os.WNOWAIT)
+
+
+def _read_chunk(entry: _Entry) -> bool:
+    """Read once from *entry*'s pipe into its buffer; ``False`` at EOF."""
+    chunk = os.read(entry.fd, _READ_CHUNK)
+    entry.buffer += chunk
+    return bool(chunk)
 
 
 def _has_exited(pid: int) -> bool:
@@ -748,12 +761,23 @@ class ProcessHost:
     def _kill(self, targets: Sequence[_Entry]) -> None:
         """SIGKILL pending groups and unreaped children, then reap the children.
 
-        Signals are held: SIGKILL ends the wait, and a pending interrupt then propagates.
+        Each child's exit is awaited, not its pipe's EOF, which a descendant outside the group
+        can postpone indefinitely; what the pipe holds by then is all the child wrote.
+        Signals are held: SIGKILL ends the waits, and a pending interrupt then propagates.
         """
         with held_signals():
             for entry in targets:
                 _signal(entry)
-            self._pump(self._all_done(targets))
+            for entry in targets:
+                if entry.done:
+                    continue
+                _await_exit(entry)
+                if entry.fd >= 0:
+                    poller = select.poll()
+                    poller.register(entry.fd, select.POLLIN)
+                    while poller.poll(0) and _read_chunk(entry):
+                        pass
+                self._reap(entry)
 
     def _entry(self, id: str) -> _Entry:
         try:
@@ -779,7 +803,7 @@ class ProcessHost:
             for entry in list(self._unfinished.values()):
                 if entry.fd < 0:
                     # At EOF, but an interrupt cut its reaping short.
-                    self._reap(entry, wakeup)
+                    self._reap(entry, wakeup.unheld)
             running = {entry.fd: entry for entry in self._unfinished.values()}
             poller = select.poll()
             for fd in running:
@@ -796,22 +820,21 @@ class ProcessHost:
                     ready = wakeup.poll(poller, poll_deadline) or []
                 for fd in ready:
                     entry = running[fd]
-                    chunk = os.read(fd, _READ_CHUNK)
-                    if chunk:
-                        entry.buffer += chunk
-                    else:
+                    if not _read_chunk(entry):
                         poller.unregister(fd)
                         del running[fd]
-                        self._reap(entry, wakeup)
+                        self._reap(entry, wakeup.unheld)
 
-    def _reap(self, entry: _Entry, wakeup: SignalWakeup) -> None:
-        """Reap *entry*'s child at EOF (the child closes its pipe only by exiting).
+    def _reap(
+        self, entry: _Entry, unheld: Callable[[Callable[[], None]], None] = lambda wait: wait()
+    ) -> None:
+        """Close *entry*'s pipe and reap its child, which is exiting or has exited.
 
-        Only the wait for the exit, which consumes no status, takes signals; an interrupt
-        there leaves the entry completable.
+        Only the wait for the exit, which consumes no status, runs through *unheld*; an
+        interrupt there leaves the entry completable.
         """
         _close_pipe(entry)
-        wakeup.unheld(functools.partial(os.waitid, os.P_PID, entry.pid, os.WEXITED | os.WNOWAIT))
+        unheld(functools.partial(_await_exit, entry))
         _, status = os.waitpid(entry.pid, 0)
         entry.result = classify(entry.buffer, status)
         del self._unfinished[entry.id]
