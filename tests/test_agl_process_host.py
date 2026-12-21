@@ -49,9 +49,11 @@ from agnette.agl.runtime.fork_participants import (
     SessionParticipant,
     StdioFlushParticipant,
 )
+from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.process_records import parse_record
 from agnette.agl.runtime.processes import (
     _READ_CHUNK,
+    TERMINATION_GRACE,
     ChildResult,
     Delivered,
     Disposition,
@@ -1148,6 +1150,53 @@ def test_settle_any_returns_the_lowest_finished_index_without_consuming_outcomes
         "fast": ["D", "fast"],
         "slow": ["D", "slow"],
         "empty": "error",
+    }
+
+
+def _wait_for_exit(info: ProcessInfo) -> None:
+    """Block until *info*'s child has exited, leaving it for the host to reap."""
+    os.waitid(os.P_PID, info.pid, os.WEXITED | os.WNOWAIT)
+
+
+def _settle_any_deadlines(workdir: Path) -> dict[str, Any]:
+    gate = _Gate()
+    with _host() as host:
+        slow = host.fork(gate.wait_then(b"slow"), ())
+        deadline = time.monotonic() + 0.1
+        passed = host.settle_any([slow.id], deadline)
+        waited = time.monotonic() >= deadline
+        fast = host.fork(lambda: b"fast", ())
+        met = host.settle_any([slow.id, fast.id], time.monotonic() + RUN_TIMEOUT)
+        # Exited, but nothing has read its record yet.
+        unread = host.fork(lambda: b"unread", ())
+        _wait_for_exit(unread)
+        expired = time.monotonic() - 1
+        result = {
+            "passed": passed,
+            "waited": waited,
+            "met": met,
+            "finished": host.settle_any([slow.id, fast.id], expired),
+            "exited": host.settle_any([slow.id, unread.id], expired),
+            "running": host.settle_any([slow.id], expired),
+        }
+        gate.open()
+        result["slow"] = _show(host.outcome(slow.id))
+    return result
+
+
+def test_settle_any_gives_up_at_its_deadline_but_not_on_finished_processes(
+    tmp_path: Path,
+) -> None:
+    result = run_callable(_settle_any_deadlines, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert result == {
+        "passed": None,
+        "waited": True,
+        "met": 1,
+        "finished": 1,
+        "exited": 1,
+        "running": None,
+        "slow": ["D", "slow"],
     }
 
 
@@ -2365,6 +2414,26 @@ def test_terminating_a_process_ends_it_by_sigterm_then_sigkill_and_spares_finish
         "stubborn": ["E", None, signal.SIGKILL],
         "finished": ["D", "done"],
     }
+
+
+def _host_session_grace(workdir: Path) -> dict[str, Any]:
+    ready, gate = _Gate(), _Gate()
+    host = HostSession(AgentDispatcherSessionHost(None), fallback_debug=lambda: False, grace=0.2)
+    info = host.processes.fork(_stubborn(ready, gate), ())
+    ready.wait()
+    started = time.monotonic()
+    host.processes.terminate(info.id)
+    elapsed = time.monotonic() - started
+    outcome = _show(host.processes.outcome(info.id))
+    host.close(Disposition.TERMINATE)
+    return {"outcome": outcome, "elapsed": elapsed}
+
+
+def test_a_host_session_gives_its_processes_the_grace_period_it_is_given(tmp_path: Path) -> None:
+    report = run_callable(_host_session_grace, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert report["outcome"] == ["E", None, signal.SIGKILL]
+    assert 0.2 <= report["elapsed"] < TERMINATION_GRACE
 
 
 def _concurrent_termination(workdir: Path) -> dict[str, list[Any]]:

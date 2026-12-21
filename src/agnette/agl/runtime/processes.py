@@ -42,7 +42,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from types import FrameType
-from typing import ClassVar, NamedTuple, NoReturn, TypeAlias
+from typing import ClassVar, NamedTuple, NoReturn, TypeAlias, overload
 from uuid import uuid4
 
 from agnette.agl.artifact_storage import finish_prune
@@ -243,6 +243,11 @@ def _signal(entry: _Entry, number: int = signal.SIGKILL) -> None:
                 os.kill(entry.pid, number)
     if entry.group_pending:
         entry.group_pending = kill_group(entry.pid, number) and number != signal.SIGKILL
+
+
+def _has_exited(pid: int) -> bool:
+    """Whether the unreaped child *pid* has exited; it stays unreaped."""
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 
 
 def _group_exists(entry: _Entry) -> bool:
@@ -574,16 +579,24 @@ class ProcessHost:
         """Block until process *id* has finished."""
         self.settle_any([id])
 
-    def settle_any(self, ids: Sequence[str]) -> int:
+    @overload
+    def settle_any(self, ids: Sequence[str]) -> int: ...
+
+    @overload
+    def settle_any(self, ids: Sequence[str], deadline: float | None) -> int | None: ...
+
+    def settle_any(self, ids: Sequence[str], deadline: float | None = None) -> int | None:
         """Block until one of *ids* has finished; return the lowest finished index.
 
-        Outcomes are not consumed. Raises :class:`ProcessHostError` for no ids.
+        With a *deadline* (``time.monotonic`` seconds), return ``None`` if it passes first;
+        a process that has finished by then still counts. Outcomes are not consumed. Raises
+        :class:`ProcessHostError` for no ids.
         """
         self._reap_detached()
         if not ids:
             raise ProcessHostError("settle_any needs at least one process")
         entries = [self._entry(id) for id in ids]
-        finished_index = 0
+        finished_index: int | None = None
 
         def finished() -> bool:
             nonlocal finished_index
@@ -593,7 +606,7 @@ class ProcessHost:
                     return True
             return False
 
-        self._pump(finished)
+        self._pump(finished, deadline)
         return finished_index
 
     def outcome(self, id: str) -> Outcome:
@@ -751,7 +764,8 @@ class ProcessHost:
     def _pump(self, done: Callable[[], bool], deadline: float | None = None) -> None:
         """Read the pipes of all running children until *done*; an interrupt propagates.
 
-        With a *deadline* (``time.monotonic`` seconds), it also returns when that has passed.
+        With a *deadline* (``time.monotonic`` seconds), it also returns when that has passed,
+        after reading what children that have exited by then left in their pipes.
         Bounded polls recheck groups whose members have no attached outcome pipe.
 
         Signals are taken only in the wait's blocking calls (see :func:`signal_wakeup`), where
@@ -770,12 +784,17 @@ class ProcessHost:
             poller = select.poll()
             for fd in running:
                 poller.register(fd, select.POLLIN)
-            while not done() and (deadline is None or time.monotonic() < deadline):
-                poll_deadline = deadline
-                if deadline is not None:
-                    poll_deadline = min(deadline, time.monotonic() + _GROUP_POLL_INTERVAL)
-                ready = wakeup.poll(poller, poll_deadline)
-                for fd in ready or ():
+            while not done():
+                if deadline is not None and time.monotonic() >= deadline:
+                    ready = [fd for fd, _ in poller.poll(0) if _has_exited(running[fd].pid)]
+                    if not ready:
+                        break
+                else:
+                    poll_deadline = deadline
+                    if deadline is not None:
+                        poll_deadline = min(deadline, time.monotonic() + _GROUP_POLL_INTERVAL)
+                    ready = wakeup.poll(poller, poll_deadline) or []
+                for fd in ready:
                     entry = running[fd]
                     chunk = os.read(fd, _READ_CHUNK)
                     if chunk:

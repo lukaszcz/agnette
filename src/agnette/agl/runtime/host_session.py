@@ -9,7 +9,7 @@ from typing import Protocol
 
 from agnette.agl.runtime.externs import ExternRuntimeState
 from agnette.agl.runtime.fork_participants import build_process_host
-from agnette.agl.runtime.processes import Disposition, ProcessInfo
+from agnette.agl.runtime.processes import TERMINATION_GRACE, Disposition, ProcessInfo
 from agnette.agl.runtime.sessions import SessionHost
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 
@@ -26,13 +26,23 @@ class ServingRun(Protocol):
 class HostSession:
     """Own processes, agent sessions, and companion state with one teardown order."""
 
-    def __init__(self, sessions: SessionHost, *, fallback_debug: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        sessions: SessionHost,
+        *,
+        fallback_debug: Callable[[], bool],
+        grace: float = TERMINATION_GRACE,
+    ) -> None:
         self.sessions = sessions
         self.state = ExternRuntimeState()
         self._fallback_debug = fallback_debug
         self._run: ServingRun | None = None
         self.processes = build_process_host(
-            state=self.state, sessions=sessions, debug=self.debug, reporter=self._report_unconsumed
+            state=self.state,
+            sessions=sessions,
+            debug=self.debug,
+            reporter=self._report_unconsumed,
+            grace=grace,
         )
 
     def debug(self) -> bool:
