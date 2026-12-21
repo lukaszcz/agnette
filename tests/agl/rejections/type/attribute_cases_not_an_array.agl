@@ -1,0 +1,3 @@
+@test
+@cases(1)
+def check(n: int) -> unit = ()

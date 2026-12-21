@@ -55,6 +55,7 @@ The parser keeps attributes verbatim; scope gives them meaning. One walk checks 
 | `@param`, `@opt-*`, `@inherit` | host parameters: program discovery, CLI projection, lowering ([hosting.md](../hosting.md)); package validation ([packages.md](../../packages.md)) |
 | `@doc` | program and parameter help ([hosting.md](../hosting.md)); schema descriptions ([types.md](types.md)); REPL `:info` ([repl.md](../repl.md)) |
 | `@config` | typecheck and lowering ([hosting.md](../hosting.md)) |
+| `@test`, `@cases` (`tests`) | typecheck and lowering ([execution/lowering.md](../execution/lowering.md)); package validation ([packages.md](../../packages.md)) |
 | `@!doc` | REPL `:info` ([repl.md](../repl.md)) |
 | `@allow`, `@!allow` | the warning policy ([hosting.md](../hosting.md)) |
 | `@exempts`, `@shell-quoted` | `exec` hole analysis ([types.md](types.md)) |

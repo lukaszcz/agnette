@@ -580,6 +580,9 @@ environment does not satisfy is reported with its status (as [`info`](#agm-pkg-i
 and fails the check; `check` never installs it — `sync` does, once the package is active (as an
 editable one, for `[test.python]`).
 
+**Tests.** A [`@test`](../agl/reference/attributes.md#test-and-cases) function belongs under
+`tests/`; one in a module under `src/` is an error.
+
 **`@inherit` addresses.** An [`@inherit`](../agl/reference/attributes.md#inherit) address must
 start with a command or alias path that runs a program and that the package or a declared
 dependency registers (a dependency's `@command` registrations count, whether it is installed,

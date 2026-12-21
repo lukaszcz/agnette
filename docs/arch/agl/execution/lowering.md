@@ -6,7 +6,7 @@ Lowering consumes the match-compiled program and emits one linked, typeless exec
 
 - **Type facts are read, never re-inferred.** Argument bindings, selected constructors and methods, cast kinds, and evidence terms come from checker side tables; lowering compiles them into typeless type descriptors, schemas, and encode plans, and erases type arguments. Nominal identity survives as `NominalId`; checker-guaranteed shapes are trusted, not re-checked.
 - **Modular reuse.** Imported modules lower once into stable allocation namespaces (`lower/module.py`) and are relinked per invocation; the REPL links incrementally into a session-owned image ([../repl.md](../repl.md)).
-- **Host surface.** Each `program def` gets a host-facing parameter signature; `@param` bindings keep their symbols and `@param` parameters their function and index, each with a decoder; `@config` entries lower to checked constant expressions ([../hosting.md](../hosting.md)).
+- **Host surface.** Each `program def` gets a host-facing parameter signature; `@param` bindings keep their symbols and `@param` parameters their function and index, each with a decoder; `@config` entries lower to checked constant expressions ([../hosting.md](../hosting.md)). Each `@test` function maps to its lowered `@cases` array, of the parameter's element type (`ExecutableProgram.tests`).
 
 Notable shapes:
 

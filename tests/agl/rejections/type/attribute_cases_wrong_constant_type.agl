@@ -1,0 +1,5 @@
+let names = ["a"]
+
+@test
+@cases(names)
+def check(n: int) -> unit = ()

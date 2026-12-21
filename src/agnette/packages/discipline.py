@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, TypeVar
 
 from agnette import stdlib_locator
+from agnette.agl.attributes import TEST_ATTRIBUTE
 from agnette.agl.diagnostics import AglError, Diagnostic, format_diagnostic_location
 from agnette.agl.ir.static_keys import (
     FunctionParamKey,
@@ -183,7 +184,8 @@ def _validate_resolved_package(
     *,
     exists: Callable[[str], bool],
 ) -> None:
-    """Validate a resolved package's commands, manifest config, and resources."""
+    """Validate a resolved package's tests, commands, manifest config, and resources."""
+    _validate_no_tests(modules, resolution.resolutions)
     _validate_command_programs(manifest, resolution.resolutions)
     _validate_program_param_spellings(manifest, resolution)
     _validate_manifest_config(manifest, resolution.shipped_resolutions)
@@ -203,6 +205,17 @@ def _validate_test_modules(resolution: PackageResolution, *, exists: Callable[[s
                     "a command, as tests are not distributed"
                 )
     _validate_resources(resolution.test_modules, resolution.all_resolutions, exists=exists)
+
+
+def _validate_no_tests(modules: Mapping[ModuleId, object], resolutions: _ModuleResolutions) -> None:
+    """Reject a ``@test`` function in the module tree, which ships with the package."""
+    for module_id, resolution in resolutions.items():
+        for function in static_function_items(resolution.program.body.items):
+            if function.node_id in resolution.attributes.tests:
+                raise DisciplineError(
+                    f"{_source_site(modules[module_id], function.span)}: "
+                    f"'@{TEST_ATTRIBUTE}' is not allowed under {MODULE_TREE_DIRNAME}/"
+                )
 
 
 def validate_package_distribution(resolution: PackageResolution) -> None:

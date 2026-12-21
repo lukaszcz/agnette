@@ -86,6 +86,29 @@ class TestPackageDiscipline:
         with pytest.raises(DisciplineError):
             validate_package(_package(fixture))
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "@test\ndef check() -> unit = ()\n",
+            "scope inner\n  @test\n  @cases([1])\n  def check(n: int) -> unit = ()\nend inner\n",
+        ],
+    )
+    def test_rejects_a_test_in_the_module_tree(self, tmp_path: Path, source: str) -> None:
+        package = _custom_package(tmp_path)
+        (package.module_root / "main.agl").write_text(source)
+
+        with pytest.raises(DisciplineError, match="main.agl"):
+            validate_package(package)
+
+    def test_rejects_a_test_in_an_archived_module(self) -> None:
+        modules = {f"{MODULE_TREE_DIRNAME}/main.agl": "@test\ndef check() -> unit = ()\n"}
+        manifest = PackageManifest("custom", semver.Version.parse("1.0.0"))
+
+        with pytest.raises(DisciplineError, match="main.agl"):
+            validate_archive_package(
+                manifest, archive_paths=modules, read_module=modules.__getitem__
+            )
+
     def test_rejects_unresolvable_command_program_reference(self) -> None:
         with pytest.raises(DisciplineError):
             validate_package(_package("missing_program"))

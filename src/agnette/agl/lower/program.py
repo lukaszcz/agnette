@@ -18,7 +18,8 @@ from agnette.agl.artifact_cache import (
 from agnette.agl.ir.builtin_vars import BuiltinVarKey, builtin_var_key
 from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
 from agnette.agl.ir.ids import FunctionId, NominalId, SourceId, SymbolId
-from agnette.agl.ir.nodes import IrExpr
+from agnette.agl.ir.nodes import IrCoerce, IrExpr
+from agnette.agl.ir.operations import AS_DECIMAL_OPERATION, EachElement
 from agnette.agl.ir.program import (
     ExecutableModule,
     ExecutableProgram,
@@ -37,6 +38,7 @@ from agnette.agl.ir.static_keys import (
 )
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.lower import module as module_cache
+from agnette.agl.lower.coercions import compile_coercion
 from agnette.agl.lower.lowerer import (
     _add_builtin_nominals,
     _LinkState,
@@ -51,12 +53,14 @@ from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import instance_decls
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
-from agnette.agl.semantics.types import Type
+from agnette.agl.semantics.types import ArrayType, Type
 from agnette.agl.syntax.nodes import (
     BuiltinVarDecl,
+    Expr,
     FuncDef,
     scope_names,
     static_binding_name,
+    static_function_items,
     static_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
@@ -285,6 +289,38 @@ def _param_tables(
     return bindings, function_bindings, decoders, spans
 
 
+def _lower_tests(
+    lowerer: _Lowerer, cm: CheckedModule, fn_node_to_sym: Mapping[int, SymbolId]
+) -> dict[SymbolId, IrExpr | None]:
+    """Map each test function of *cm* to its lowered cases, or ``None`` without ``@cases``."""
+    tests = cm.resolved.attributes.tests
+    lowered: dict[SymbolId, IrExpr | None] = {}
+    for item in static_function_items(cm.resolved.program.body.items):
+        if item.node_id not in tests:
+            continue
+        cases = tests[item.node_id]
+        lowered[fn_node_to_sym[item.node_id]] = (
+            None
+            if cases is None
+            else _lower_cases(
+                lowerer, cm, cases, cm.type_env.function_signature_of(item.node_id).params[0].type
+            )
+        )
+    return lowered
+
+
+def _lower_cases(lowerer: _Lowerer, cm: CheckedModule, cases: Expr, param_type: Type) -> IrExpr:
+    """Lower a ``@cases`` expression into an array of values of *param_type*."""
+    array_type = cm.node_types[cases.node_id]
+    assert isinstance(array_type, ArrayType)
+    values = lowerer.lower_coerced(cases, ArrayType(param_type))
+    # A literal array already has the parameter's type; a named one may not.
+    element = compile_coercion(array_type.elem, param_type, operation=AS_DECIMAL_OPERATION)
+    if element is None:
+        return values
+    return IrCoerce(location=values.location, value=values, operation=EachElement(element))
+
+
 def _live_functions_and_symbols(
     link: _LinkState,
     live_modules: Iterable[ModuleId],
@@ -457,6 +493,7 @@ def lower_program(
     }
     builtin_setting_defaults: dict[BuiltinVarKey | str, IrExpr] = {}
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = {}
+    tests: dict[SymbolId, IrExpr | None] = {}
     # Each library's retained IR artifact, reused or published here (the entry is never retained).
     library_artifacts: dict[ModuleId, module_cache.LoweredModule] = {}
     for mid in ordered_mids:
@@ -507,6 +544,7 @@ def lower_program(
             executable_modules[mid] = cached.module
             builtin_setting_defaults.update(cached.defaults)
             program_configs.update(cached.program_configs)
+            tests.update(cached.tests)
             continue
         body = cm.resolved.program.body
         # Host constants can introduce shared evidence before initializer assembly freezes it.
@@ -529,11 +567,13 @@ def lower_program(
                 for _mid, _cm, item in program_funcdefs({mid: cm})
                 if (raw_entries := cm.resolved.attributes.program_configs.get(item.node_id, ()))
             }
+            module_tests = _lower_tests(lowerer, cm, link.fn_node_to_sym)
         initializers = lowerer.lower_initializers(body)
         executable_module = ExecutableModule(module_id=mid, initializers=initializers)
         executable_modules[mid] = executable_module
         builtin_setting_defaults.update(defaults)
         program_configs.update(module_program_configs)
+        tests.update(module_tests)
         if key is not None:
             # Every allocated table uses this source version's namespace;
             # module ownership alone would also capture older REPL versions.
@@ -543,6 +583,7 @@ def lower_program(
                 link,
                 defaults,
                 module_program_configs,
+                module_tests,
                 tuple(lowerer.resources),
                 seed,
                 seed + (1 << 32),
@@ -679,6 +720,7 @@ def lower_program(
         exception_field_encodes=dict(link.exception_field_encodes),
         builtin_setting_defaults=builtin_setting_defaults,
         program_configs=program_configs,
+        tests=tests,
     )
     if self_validation_enabled():
         _validate(program, library_artifacts, checked.module_dependencies)

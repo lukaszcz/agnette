@@ -149,6 +149,9 @@ groups and aliases are defined in the
 [package manifest](../../commands/pkg.md#commands), and either may name a
 command a program registers.
 
+A package's [`@test`](attributes.md#test-and-cases) functions belong in its
+`tests/` tree: one in a module under `src/` is a validation error.
+
 ## Configuration routes
 
 A package-owned program reads its configuration from three kinds of table
