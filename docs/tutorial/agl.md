@@ -3,8 +3,8 @@
 AgL is a small statically typed language built around two operations: `exec` runs a shell
 command, and `ask` calls an agent. Both are ordinary expressions, and the type you expect from
 them decides how their output is read. This chapter writes a few programs for `linkcheck`;
-save them in `repo/` as scratch files, and [Custom commands](commands.md) gives the ones
-worth keeping a proper home.
+save them in `repo/` as scratch files, which [Custom commands](commands.md) later moves into
+a package.
 
 ## A first program
 
@@ -103,9 +103,8 @@ options are named arguments in parentheses:
 
 ## Use the standard library
 
-`exec` reaches every tool on the machine, but much of what a program needs is a function call
-away. The standard library has modules for git, files, paths, text, JSON, HTTP, and more.
-This program checks every Markdown file that git tracks:
+The standard library has modules for git, files, paths, text, JSON, HTTP, and more. This
+program checks every Markdown file that git tracks:
 
 ```agl
 import std/git
@@ -128,9 +127,8 @@ program def main() -> unit =
 - `shell-join` quotes each element of an array, so every file name is one shell word.
 
 Where the library has a function, prefer it to a command: its arguments and its result are
-typed, and nothing needs quoting or parsing. `exec` remains the way to run everything else:
-build tools, test runners, and programs such as `linkcheck`. The modules are documented in
-their [sources](https://github.com/lukaszcz/agm/tree/main/packages/stdlib/src).
+typed, and nothing needs quoting or parsing. The modules are documented in their
+[sources](https://github.com/lukaszcz/agm/tree/main/packages/stdlib/src).
 
 ## Ask an agent
 
@@ -163,8 +161,8 @@ A few options of `agm exec` apply to every program:
 
 ## Types are output contracts
 
-An agent's reply is useful to a program only when it has a known shape. In AgL you state the
-shape as a type. Save this as `commit.agl`:
+The type expected from an `ask` is the contract for the agent's reply. Save this as
+`commit.agl`:
 
 ```agl
 import std/git
@@ -211,9 +209,9 @@ Because `message` is declared as a `Message`, AgL
 3. on invalid output, tells the agent what was wrong and asks again, four times by default,
    before it raises `AgentParseError`.
 
-You never write "answer in JSON" yourself, and the rest of the program works with a typed
-value. Here the value goes to `git::commit` as an argument, so the model's text never passes
-through a shell. Where it does enter a command, insert it with `%!{…}`.
+The prompt needs no formatting instructions. Here the value goes to `git::commit` as an
+argument, so the model's text never passes through a shell. Where it does enter a command,
+insert it with `%!{…}`.
 
 ## Agents, sessions, and chat
 

@@ -1,9 +1,8 @@
 # Workflows
 
-A workflow is a program that takes over a routine you would otherwise run by hand: pasting
-test output into a chat until the tests pass, or asking for the same review from three angles.
-This chapter writes both for `linkcheck`, and with them covers the rest of the language that
-workflows are made of: enums, loops, functions, parallel processes, and exceptions.
+This chapter writes two workflows for `linkcheck`: one has an agent fix the code until the
+tests pass, the other reviews the source from several angles in parallel. They introduce
+enums, loops, functions, parallel processes, and exceptions.
 
 ## Loop until the tests pass
 
@@ -66,8 +65,7 @@ The new constructs:
 
 ## Check before you run
 
-Agent calls cost time and tokens, so AgL finds mistakes before making any. Remove the `Stuck`
-branch from `fix-tests.agl`, and:
+Remove the `Stuck` branch from `fix-tests.agl` and check the file:
 
 ```bash
 agm check fix-tests.agl
@@ -77,12 +75,12 @@ agm check fix-tests.agl
 fix-tests.agl:20:5-21:61: error: Non-exhaustive case; missing pattern: Stuck(reason = _).
 ```
 
-`agm check` type-checks a file without running it. `agm exec` performs the same checks first:
-a program with a static error never runs a command and never calls an agent.
+`agm check` type-checks a file without running it. `agm exec` performs the same checks before
+it runs anything.
 
 ## Wrap a prompt in a function
 
-A prompt with a typed reply is worth a name. Save this as `review.agl`:
+Save this as `review.agl`:
 
 ```agl
 record Finding
@@ -120,14 +118,13 @@ src/linkcheck/__init__.py:12: A file that does not exist ends the run with a tra
   `Finding::show` is called as `finding.show()`.
 - **`for … in`** runs its body once for each element of an array.
 
-Larger workflows are built this way: a function for each prompt, typed data between them, and
-a short program that says in what order things happen.
+Larger workflows have the same structure: a function for each prompt, typed data between
+them, and a program that sequences the calls.
 
 ## Work in parallel
 
-A review takes minutes, and three of them in a row take three times as long. They do not
-depend on each other, so run them at once. Add `import std/ps` at the top of `review.agl` and
-replace `main`:
+Reviews of different aspects are independent, so they can run in parallel. Add
+`import std/ps` at the top of `review.agl` and replace `main`:
 
 <!-- agl-context: import std/ps -->
 <!-- agl-context: record Finding -->
@@ -184,13 +181,13 @@ program: `agm exec` reports it with its source location and exits with status 2.
 | A reply still breaks its contract after the retries | `AgentParseError`, with the `raw` reply |
 | The program gives up | `Abort`, or an exception type you declare |
 
-A missing value is not a failure. A function that may have nothing to return has an `Option`
-result, `Some(value)` or `None`: `git::branch::current()` is `None` on a detached `HEAD`, and
+A function that may have nothing to return does not raise: it has an `Option` result,
+`Some(value)` or `None`. `git::branch::current()` is `None` on a detached `HEAD`, and
 `git::branch::current().unwrap-or("detached")` supplies a fallback.
 
 In `review.agl`, a child that fails takes the run with it: `ps::wait-all` raises the child's
-exception, and the reviews that succeeded are lost. Catch a failure where there is a sensible
-way to go on:
+exception, and the reviews that succeeded are lost. To keep them, catch the failure in
+`review`:
 
 <!-- agl-context: record Finding -->
 <!-- agl-context:   file: path -->
@@ -211,8 +208,7 @@ def review(aspect: text) -> array[Finding] =
 - **`try` is an expression.** Its value is the reply, or the `[]` of the handler.
 - **A handler** names the exception type it catches, subtypes included; `catch _ as e` catches
   every exception, and a bare `raise` in a handler passes the exception on.
-- **`finally => …`** after the handlers runs however the `try` ends, which makes it the place
-  to close a session or remove a temporary file.
+- **`finally => …`** after the handlers runs however the `try` ends.
 
 ## AgL for Python programmers
 

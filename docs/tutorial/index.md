@@ -43,7 +43,6 @@ agm --version
 ```
 
 The tutorial assumes you know the shell, git, and how to work with a coding agent; it explains
-AgL from scratch. Agents are not deterministic, so the agent output shown here is indicative
-only.
+AgL from scratch. The agent output shown is indicative only.
 
 Start: [Projects and workspaces](projects.md).

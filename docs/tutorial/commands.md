@@ -1,8 +1,7 @@
 # Custom commands
 
-A workflow that proves useful should not stay a file you run by path. This chapter turns the
-programs of the previous chapters into `agm` commands of the project, with options, help, and
-configuration.
+This chapter turns the programs of the previous chapters into `agm` commands of the project,
+with options, help, and configuration.
 
 ## Parameters are the command line
 
@@ -23,7 +22,7 @@ Options:
   -h, --help           Show this message and exit.
 ```
 
-The rules are few:
+The mapping:
 
 - A parameter with a default is an option: `max-rounds: int = 3` gives `--max-rounds 5`.
 - A parameter without one is a positional argument, as `file` was in `report.agl`.
@@ -49,7 +48,7 @@ mv $REPO_DIR/{commit,fix-tests,review}.agl lc/src/
 rm lc/src/main.agl    # the starter program
 ```
 
-The other scratch files in `repo/` have served their purpose; delete them.
+Delete the other scratch files in `repo/`.
 
 ```text
 lc/

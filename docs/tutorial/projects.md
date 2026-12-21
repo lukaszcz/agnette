@@ -122,8 +122,8 @@ refer to it without knowing which branch they run on.
 
 ## Work on a branch
 
-Agents work in parallel only if each has a checkout to itself. `agm open BRANCH` gives a
-branch its own workspace:
+`agm open BRANCH` gives a branch a workspace of its own, so parallel agents never share a
+checkout:
 
 ```bash
 agm open feat/anchors

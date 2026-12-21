@@ -47,8 +47,8 @@ read them from the working directory find them there. Keep such files out of ver
 as the `.gitignore` from the previous chapter does with `.env*`: `agm close` does not remove a
 worktree that holds untracked files.
 
-A workspace can differ from the rest. Files in `config/worktrees/<branch>/` (`config.toml`, `.env`,
-`env.sh`, dot files) apply to that branch workspace only and override the shared ones.
+Files in `config/worktrees/<branch>/` (`config.toml`, `.env`, `env.sh`, dot files) apply to
+that branch workspace only and override the shared ones.
 
 ## Choose the agents
 
@@ -60,7 +60,7 @@ an earlier one key by key:
 3. `config/worktrees/<branch>/config.toml`: one branch workspace;
 4. `.agm/config.toml` in the directory `agm` is invoked from.
 
-Which agent you prefer is a personal choice, so it belongs in `~/.agm/config.toml`:
+Set your preferred agents in `~/.agm/config.toml`:
 
 ```toml
 [exec]

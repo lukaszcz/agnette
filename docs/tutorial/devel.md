@@ -52,7 +52,7 @@ no heading that produces the anchor. Cover links within one file, such as [usage
 Save and quit, and the agent's interactive UI takes over the terminal. The prompt tells the
 agent to ask about every major decision instead of assuming, so expect questions, here
 probably about how a heading becomes an anchor. When you leave the chat, the plan is in
-`.agent-files/PLAN.md`. Read it: it is what the next step implements.
+`.agent-files/PLAN.md`, the input of the next step.
 
 ## Deliver
 
@@ -84,7 +84,7 @@ its own subagents.
 
 ## Review and refine
 
-Agents, like people, overlook things in their own work. Review the whole branch:
+Review the whole branch:
 
 ```bash
 agm devel review "against main"
@@ -130,8 +130,6 @@ merge. Then, from the main session:
 git merge feat/anchors
 agm close feat/anchors
 ```
-
-The feature is on `main`, and its worktree, branch, and session are gone.
 
 ## The `devel` commands
 
