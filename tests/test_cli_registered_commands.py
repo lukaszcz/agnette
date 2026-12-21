@@ -2647,6 +2647,27 @@ def test_manifest_trace_file_missing_in_the_package_is_anchored_to_the_current_d
     assert not (installed.root / "manifest.log").exists()
 
 
+def test_manifest_config_expands_environment_variables_at_run_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each run reads its own environment, not the one the package was installed in."""
+    home = tmp_path / "home"
+    root = tmp_path / "tools"
+    _write_manifest_config_package(root, '[config]\ntrace-file = "$LOG_DIR/manifest.log"\n')
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "at-install"))
+    install_directory(root, home=home)
+    monkeypatch.setenv("HOME", str(home))
+    log_dir = tmp_path / "at-run"
+    log_dir.mkdir()
+    monkeypatch.setenv("LOG_DIR", str(log_dir))
+
+    result = invoke(CliRunner(), ["devel", "review"])
+
+    assert result.exit_code == 0
+    assert (log_dir / "manifest.log").read_text(encoding="utf-8")
+    assert not (tmp_path / "at-install").exists()
+
+
 def test_manifest_trace_file_existing_in_the_package_is_anchored_to_the_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

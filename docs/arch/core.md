@@ -19,7 +19,7 @@ Subprocess work goes through `core/process.py`: terminal-inheriting, foreground,
 
 ## Filesystem, TOML, and Dotenv I/O
 
-`core/fs.py` is the dry-run-aware filesystem interface. `toml.py` reads through the stdlib parser and edits round-trip, so updating one key preserves the rest of a file; its `config.toml` reader also expands environment references. `dotenv.py` writes dotenv files (reads live in `env.py`). Its atomic writes go through one byte-writer, shared with streamed destinations such as HTTP downloads.
+`core/fs.py` is the dry-run-aware filesystem interface. `toml.py` reads through the stdlib parser and edits round-trip, so updating one key preserves the rest of a file; its one config loader also expands environment references ([config.md](config.md)). `dotenv.py` writes dotenv files (reads live in `env.py`). Its atomic writes go through one byte-writer, shared with streamed destinations such as HTTP downloads.
 
 ## Startup
 

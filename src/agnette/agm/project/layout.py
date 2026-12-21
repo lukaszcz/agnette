@@ -13,7 +13,7 @@ from agnette.core.dotenv import write_dotenv_values
 from agnette.core.env import load_config_dotenv_files, resolve_env, resolve_home
 from agnette.core.path import display_path
 from agnette.core.process import require_success
-from agnette.core.toml import TomlDict, load_config_toml, toml_dict
+from agnette.core.toml import load_config_toml, toml_dict
 from agnette.packages.layout import store_root_path
 
 
@@ -281,20 +281,13 @@ def project_root(project_dir: Path) -> Path:
     return project_dir
 
 
-def _load_project_config_toml(project_dir: Path) -> TomlDict:
-    config_file = project_config_dir(project_dir) / "config.toml"
-    if not config_file.is_file():
-        return {}
-    return load_config_toml(config_file)
-
-
 def project_name(project_dir: Path) -> str:
     """Return the human-readable project name.
 
     Reads ``[project].name`` from ``config.toml`` when present; otherwise
     falls back to the directory name of the project root.
     """
-    config = _load_project_config_toml(project_dir)
+    config = load_config_toml(project_config_dir(project_dir) / "config.toml")
     project_table = toml_dict(config.get("project"))
     name_value = project_table.get("name")
     if isinstance(name_value, str) and name_value:

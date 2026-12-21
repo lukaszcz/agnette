@@ -79,7 +79,7 @@ def _target_value(
     found = resolve_route_leaf(config, route, leaf, command_routes)
     if found is None and target.package.manifest.config:
         found = resolve_manifest_leaf(
-            target.package.manifest.config,
+            target.package.config(),
             route,
             leaf,
             PathAnchor(target.package.root, cwd),

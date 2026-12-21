@@ -72,8 +72,6 @@ def read_deps_table(config_file: Path) -> dict[str, str]:
     Raises ``OSError`` or :exc:`~agnette.core.toml.TomlFileError` if the file is
     unreadable or malformed, consistent with ``load_dependency_toml_env``.
     """
-    if not config_file.is_file():
-        return {}
     deps_table = toml_dict(load_config_toml(config_file).get("deps"))
     result: dict[str, str] = {}
     for dep_name, dep_branch in deps_table.items():
