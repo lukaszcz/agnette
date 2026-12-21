@@ -19,6 +19,7 @@ from agnette.agl.modules.errors import (
     ImportOfTestModuleError,
     ModuleNotFound,
     ModulePrefixNotFound,
+    PackageImportVisibilityError,
 )
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.loader import ModuleGraph
@@ -479,3 +480,49 @@ class TestCommands:
         result = _agm("check", "--no-stdlib", "tests/entry.agl")
 
         assert result.exit_code == 0, result.output
+
+    @pytest.mark.parametrize("command", [("check",), ("exec", "--no-trace")])
+    def test_a_test_file_uses_a_test_dependency(
+        self, tmp_path: Path, project: Path, command: tuple[str, ...]
+    ) -> None:
+        helper = _package(tmp_path / "helper", "helper").root
+        _write(helper / "src" / "main.agl", "def one() -> int = 1\n")
+        manifest = project / "package.toml"
+        manifest.write_text(
+            manifest.read_text(encoding="utf-8")
+            + '\n[test.dependencies]\nhelper = { version = "1", path = "../helper" }\n',
+            encoding="utf-8",
+        )
+        _write(project / "tests" / "shared.agl", "import helper/main::*\ndef a() -> int = one()\n")
+        _write(
+            project / "tests" / "entry.agl",
+            "import helper/main::*\nimport demo/tests/shared::*\n"
+            "program def main() -> unit = print(one() + a())\n",
+        )
+
+        result = _agm(*command, "tests/entry.agl")
+
+        assert result.exit_code == 0, result.output
+
+
+class TestTestDependencyVisibility:
+    @pytest.mark.parametrize("tree", ["src", "tests"])
+    def test_only_test_modules_see_test_dependencies(self, tmp_path: Path, tree: str) -> None:
+        package = _package(tmp_path / "demo", "demo")
+        manifest = package.root / "package.toml"
+        manifest.write_text(
+            manifest.read_text(encoding="utf-8") + '\n[test.dependencies]\nhelper = "1"\n',
+            encoding="utf-8",
+        )
+        package = package_info(package.root)
+        helper = _package(tmp_path / "helper", "helper")
+        _write(helper.root / "src" / "main.agl")
+        entry = _write(package.root / tree / "entry.agl")
+        roots = _roots(tmp_path, package, helper)
+
+        if tree == "tests":
+            graph = _load(roots, "import helper/main", entry_path=entry)
+            assert "helper/main" in _ids(graph)
+        else:
+            with pytest.raises(PackageImportVisibilityError):
+                _load(roots, "import helper/main", entry_path=entry)

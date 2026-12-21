@@ -823,3 +823,76 @@ class TestPythonDependencies:
         manifest = load_manifest_text(self._HEADER + f"[python]\ndependencies = [{rendered}]\n")
 
         assert manifest.python_dependencies == specs
+
+
+_TEST_HEADER = '[package]\nname = "alpha"\nversion = "1.0.0"\n'
+
+
+class TestTestTable:
+    def test_loads_test_dependencies_and_python_requirements(self) -> None:
+        manifest = load_manifest_text(
+            _TEST_HEADER + '\n[dependencies]\nbravo = "1"\n'
+            '\n[test.dependencies]\ncharlie = "2.1"\n'
+            'delta = { version = "1", path = "../delta" }\n'
+            '\n[test.python]\ndependencies = ["pytest>=8"]\n'
+        )
+
+        assert set(manifest.dependencies) == {"bravo"}
+        assert manifest.test_dependencies["charlie"].version == semver.Version.parse("2.1.0")
+        assert manifest.test_dependencies["delta"].path == "../delta"
+        assert manifest.test_python_dependencies == ("pytest>=8",)
+        assert manifest.python_dependencies == ()
+        assert manifest.unknown_fields == ()
+
+    @pytest.mark.parametrize("table", ["", "\n[test]\n"])
+    def test_an_absent_or_empty_table_declares_nothing(self, table: str) -> None:
+        manifest = load_manifest_text(_TEST_HEADER + table)
+
+        assert manifest.test_dependencies == {}
+        assert manifest.test_python_dependencies == ()
+
+    @pytest.mark.parametrize(
+        ("table", "expected"),
+        (
+            ("[test]\nextra = 1\n", UnknownField("[test]", "extra")),
+            ("[test.python]\nextra = 1\n", UnknownField("[test.python]", "extra")),
+            (
+                '[test.dependencies]\nbravo = { version = "1", extra = "x" }\n',
+                UnknownField("test.dependency 'bravo'", "extra"),
+            ),
+        ),
+    )
+    def test_records_fields_the_schema_does_not_define(
+        self, table: str, expected: UnknownField
+    ) -> None:
+        assert load_manifest_text(_TEST_HEADER + table).unknown_fields == (expected,)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            'test = "x"\n' + _TEST_HEADER,
+            _TEST_HEADER + '[test]\ndependencies = "bravo"\n',
+            _TEST_HEADER + "[test]\npython = []\n",
+            _TEST_HEADER + '[test.dependencies]\nbravo = "newest"\n',
+            _TEST_HEADER + "[test.dependencies]\nbravo = 1\n",
+            _TEST_HEADER + '[test.dependencies]\nbravo = { version = "1", path = "/abs" }\n',
+            _TEST_HEADER + '[test.python]\ndependencies = ["not a requirement!"]\n',
+            _TEST_HEADER + '[test.python]\ndependencies = "pytest"\n',
+            _TEST_HEADER + '[dependencies]\nbravo = "1"\n\n[test.dependencies]\nbravo = "2"\n',
+        ],
+    )
+    def test_rejects_invalid_test_tables(self, text: str) -> None:
+        with pytest.raises(ManifestError):
+            load_manifest_text(text)
+
+    def test_distribution_manifest_drops_the_test_table(self) -> None:
+        manifest = load_manifest_text(
+            _TEST_HEADER
+            + '[test.dependencies]\nbravo = "1"\n\n[test.python]\ndependencies = ["pytest"]\n'
+        )
+
+        distribution = distribution_manifest(manifest)
+
+        assert distribution.test_dependencies == {}
+        assert distribution.test_python_dependencies == ()
+        assert b"test" not in normalized_manifest(manifest)

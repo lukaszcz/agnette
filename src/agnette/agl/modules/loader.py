@@ -460,7 +460,9 @@ def _check_package_import_visibility(
             source_package.manifest.name, target_id.segments[0], span=span
         )
     target_name = target_package.manifest.name
-    if target_id.segments[0] == target_name and target_name in source_package.manifest.dependencies:
+    if target_id.segments[0] == target_name and target_name in source_package.visible_dependencies(
+        source_path
+    ):
         return
     raise PackageImportVisibilityError(source_package.manifest.name, target_name, span=span)
 

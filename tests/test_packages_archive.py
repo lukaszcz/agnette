@@ -1831,3 +1831,37 @@ def test_validate_archive_source_rejects_an_excluded_module_tree(tmp_path: Path)
 
     with pytest.raises(ArchiveError):
         validate_archive_source(root)
+
+
+def test_the_test_tree_and_test_dependencies_never_reach_an_archive(tmp_path: Path) -> None:
+    root = _package_tree(tmp_path)
+    plain = tmp_path / "plain.agmpkg"
+    plain_metadata = write_archive(root, plain)
+
+    manifest = root / "package.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + '\n[test.dependencies]\nabsent = "1"\n\n[test.python]\ndependencies = ["pytest"]\n',
+        encoding="utf-8",
+    )
+    (root / "tests").mkdir()
+    (root / "tests" / "main.agl").write_text("not even AgL (", encoding="utf-8")
+    tested = tmp_path / "tested.agmpkg"
+    tested_metadata = write_archive(root, tested)
+
+    assert tested.read_bytes() == plain.read_bytes()
+    assert tested_metadata == plain_metadata
+    assert validate_archive_source(root) == plain_metadata.manifest
+
+
+def test_validate_archive_source_rejects_a_source_resource_in_the_test_tree(tmp_path: Path) -> None:
+    root = _package_tree(tmp_path)
+    (root / "tests").mkdir()
+    (root / "tests" / "data.txt").write_text("test data", encoding="utf-8")
+    (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
+        'let data = resource("tests/data.txt")\nprogram def main() -> unit = ()\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ArchiveError):
+        validate_archive_source(root)

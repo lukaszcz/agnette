@@ -91,6 +91,8 @@ class PackageManifest:
     commands: dict[str, CommandSpec] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     python_dependencies: tuple[str, ...] = ()
+    test_dependencies: dict[str, DependencySpec] = field(default_factory=dict)
+    test_python_dependencies: tuple[str, ...] = ()
     config: TomlDict = field(default_factory=dict)
     unknown_fields: tuple[UnknownField, ...] = ()
 
@@ -226,7 +228,7 @@ def _validate_alias_syntax(
 
 
 def distribution_manifest(manifest: PackageManifest) -> PackageManifest:
-    """Return a publication-safe manifest without local dependency sources.
+    """Return a publication-safe manifest without test requirements or local dependency sources.
 
     The source manifest remains untouched, so callers can render this view into
     a distribution without changing a development package tree.
@@ -235,7 +237,9 @@ def distribution_manifest(manifest: PackageManifest) -> PackageManifest:
     dependencies = {
         name: replace(dependency, path=None) for name, dependency in manifest.dependencies.items()
     }
-    return replace(manifest, dependencies=dependencies)
+    return replace(
+        manifest, dependencies=dependencies, test_dependencies={}, test_python_dependencies=()
+    )
 
 
 def load_manifest(path: Path, *, commands_complete: bool = True) -> PackageManifest:
@@ -315,7 +319,9 @@ def _parse_manifest(
 ) -> PackageManifest:
     raw = parse_toml(content)
     unknown = _unknown_keys(
-        raw, {"package", "dependencies", "commands", "aliases", "python", "config"}, "manifest"
+        raw,
+        {"package", "dependencies", "test", "commands", "aliases", "python", "config"},
+        "manifest",
     )
     package = _required_table(raw, "package")
     unknown += _unknown_keys(
@@ -327,6 +333,16 @@ def _parse_manifest(
     aliases = _optional_table(raw, "aliases")
     alias_map = {path: _required_str(aliases, path, "[aliases]") for path in aliases}
     _validate_alias_syntax(alias_map, allow_legacy_dev_aliases=accepted)
+    test = _optional_table(raw, "test")
+    unknown += _unknown_keys(test, {"dependencies", "python"}, "[test]")
+    dependencies = _dependencies(_optional_table(raw, "dependencies"), unknown)
+    test_dependencies = _dependencies(
+        _optional_table(test, "dependencies", parent="test."), unknown, parent="test."
+    )
+    for repeated in sorted(dependencies.keys() & test_dependencies.keys()):
+        raise ManifestError(
+            f"dependency {repeated!r} is in both [dependencies] and [test.dependencies]"
+        )
     manifest = PackageManifest(
         name=name,
         version=parse_package_version(
@@ -337,11 +353,18 @@ def _parse_manifest(
         authors=_optional_str_list(package, "authors", "[package]"),
         repository=_optional_str(package, "repository", "[package]"),
         keywords=_optional_str_list(package, "keywords", "[package]"),
-        dependencies=_dependencies(_optional_table(raw, "dependencies"), unknown),
+        dependencies=dependencies,
+        test_dependencies=test_dependencies,
         commands=_commands(_optional_table(raw, "commands"), unknown),
         aliases=alias_map,
         python_dependencies=_python_dependencies(
             _optional_table(raw, "python"), unknown, checked=not accepted
+        ),
+        test_python_dependencies=_python_dependencies(
+            _optional_table(test, "python", parent="test."),
+            unknown,
+            checked=not accepted,
+            parent="test.",
         ),
         config=_optional_table(raw, "config"),
         unknown_fields=tuple(unknown),
@@ -376,23 +399,24 @@ def _invalid_package_name(value: str) -> ManifestError:
     )
 
 
-def _dependencies(raw: TomlDict, unknown: list[UnknownField]) -> dict[str, DependencySpec]:
+def _dependencies(
+    raw: TomlDict, unknown: list[UnknownField], *, parent: str = ""
+) -> dict[str, DependencySpec]:
+    """Read the dependency table ``[<parent>dependencies]``."""
     dependencies: dict[str, DependencySpec] = {}
     for name, value in raw.items():
         validate_package_name(name)
+        context = f"{parent}dependency {name!r}"
         if isinstance(value, str):
-            dependencies[name] = DependencySpec(
-                _minimum_version(value, f"dependency {name!r} version")
-            )
+            dependencies[name] = DependencySpec(_minimum_version(value, f"{context} version"))
         elif isinstance(value, dict):
-            dependencies[name] = _dependency_table(name, toml_dict(value), unknown)
+            dependencies[name] = _dependency_table(toml_dict(value), unknown, context)
         else:
-            raise ManifestError(f"dependency {name!r} must be a version string or table")
+            raise ManifestError(f"{context} must be a version string or table")
     return dependencies
 
 
-def _dependency_table(name: str, raw: TomlDict, unknown: list[UnknownField]) -> DependencySpec:
-    context = f"dependency {name!r}"
+def _dependency_table(raw: TomlDict, unknown: list[UnknownField], context: str) -> DependencySpec:
     unknown += _unknown_keys(raw, {"version", "path", "url", "hash"}, context)
     version = _minimum_version(_required_str(raw, "version", context), f"{context} version")
     path = _optional_str(raw, "path", context)
@@ -401,30 +425,30 @@ def _dependency_table(name: str, raw: TomlDict, unknown: list[UnknownField]) -> 
     if path is not None:
         windows_path = PureWindowsPath(path)
         if PurePosixPath(path).root or windows_path.drive or windows_path.root:
-            raise ManifestError(f"dependency {name!r} path must be relative")
+            raise ManifestError(f"{context} path must be relative")
     if path is not None and url is not None:
-        raise ManifestError(f"dependency {name!r} cannot specify both path and url")
+        raise ManifestError(f"{context} cannot specify both path and url")
     if url is not None and content_hash is None:
-        raise ManifestError(f"dependency {name!r} with a url requires a hash ({_SHA256_FORM})")
+        raise ManifestError(f"{context} with a url requires a hash ({_SHA256_FORM})")
     if content_hash is not None and url is None:
-        raise ManifestError(f"dependency {name!r} hash requires a url")
+        raise ManifestError(f"{context} hash requires a url")
     if content_hash is not None and parse_sha256(content_hash) is None:
         raise ManifestError(
-            f"dependency {name!r} hash {content_hash!r} is not a SHA-256 digest "
-            f"(expected {_SHA256_FORM})"
+            f"{context} hash {content_hash!r} is not a SHA-256 digest (expected {_SHA256_FORM})"
         )
     return DependencySpec(version, path=path, url=url, hash=content_hash)
 
 
 def _python_dependencies(
-    raw: TomlDict, unknown: list[UnknownField], *, checked: bool
+    raw: TomlDict, unknown: list[UnknownField], *, checked: bool, parent: str = ""
 ) -> tuple[str, ...]:
-    """Read ``[python] dependencies`` verbatim.
+    """Read ``[<parent>python] dependencies`` verbatim.
 
     *checked* validates each (:func:`~agnette.core.pyenv.requirement_defect`).
     """
-    unknown += _unknown_keys(raw, {"dependencies"}, "[python]")
-    specs = _optional_str_list(raw, "dependencies", "[python]")
+    table = f"[{parent}python]"
+    unknown += _unknown_keys(raw, {"dependencies"}, table)
+    specs = _optional_str_list(raw, "dependencies", table)
     if not specs or not checked:
         return specs
     from agnette.core.pyenv import requirement_defect
@@ -432,7 +456,7 @@ def _python_dependencies(
     for spec in specs:
         defect = requirement_defect(spec)
         if defect is not None:
-            raise ManifestError(f"python dependency {spec!r} {defect}")
+            raise ManifestError(f"{parent}python dependency {spec!r} {defect}")
     return specs
 
 
@@ -521,12 +545,12 @@ def _required_table(raw: TomlDict, key: str) -> TomlDict:
     return toml_dict(value)
 
 
-def _optional_table(raw: TomlDict, key: str) -> TomlDict:
+def _optional_table(raw: TomlDict, key: str, *, parent: str = "") -> TomlDict:
     if key not in raw:
         return {}
     value = raw[key]
     if not isinstance(value, dict):
-        raise ManifestError(f"manifest [{key}] must be a table")
+        raise ManifestError(f"manifest [{parent}{key}] must be a table")
     return toml_dict(value)
 
 

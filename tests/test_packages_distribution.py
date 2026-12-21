@@ -91,3 +91,19 @@ def test_deeper_negation_reincludes_a_directory_its_parent_rule_excluded(tmp_pat
     )
 
     assert _selected(tmp_path) == {"sub/a/deep/tmp/out.txt"}
+
+
+def test_only_the_top_level_test_tree_is_left_out(tmp_path: Path) -> None:
+    _write_tree(
+        tmp_path,
+        {
+            "tests/test_main.agl": "",
+            "tests/fixtures/data.txt": "",
+            "tests/.gitignore": "",
+            "src/tests/x.agl": "",
+            "prompts/tests/case.md": "",
+            "tests.md": "",
+        },
+    )
+
+    assert _selected(tmp_path) == {"src/tests/x.agl", "prompts/tests/case.md", "tests.md"}

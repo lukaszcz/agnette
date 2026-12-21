@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -179,6 +179,15 @@ class PackageInfo:
 
         tree = self.tree_of(path)
         return tree is not None and tree.tests
+
+    def visible_dependencies(self, path: Path) -> Mapping[str, DependencySpec]:
+        """Return the declared dependencies the module at *path* may import.
+
+        A test module also sees ``[test.dependencies]``.
+        """
+        if self.is_test_module(path):
+            return {**self.manifest.dependencies, **self.manifest.test_dependencies}
+        return self.manifest.dependencies
 
     def module_path(self, segments: Sequence[str]) -> Path:
         """Return the file this package's trees give a module id.
