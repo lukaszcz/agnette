@@ -18,8 +18,8 @@ otherwise valid archive.
 ``install_directory`` and ``install_archive`` install a package and return only
 its ``PackageInfo``.
 
-``write_python_package`` writes a package source declaring ``[python]``
-requirements; ``PythonInstaller`` records installer runs in place of the real
+``write_python_package`` writes a package source declaring ``[python]`` and
+``[test.python]`` requirements; ``PythonInstaller`` records installer runs in place of the real
 installer (see the ``python_installer`` fixture).
 
 ``write_distribution`` lays out a minimal installed distribution (a ``.dist-info`` directory)
@@ -171,11 +171,19 @@ def global_layers(home: Path, env: Mapping[str, str] | None = None) -> StoreLaye
     return StoreLayers(global_store(home=home, env=env))
 
 
-def write_python_package(root: Path, name: str, *specs: str) -> Path:
-    """Write a one-module package source at *root* requiring the PEP 508 *specs*."""
+def write_python_package(
+    root: Path, name: str, *specs: str, test_specs: tuple[str, ...] = ()
+) -> Path:
+    """Write a one-module package source at *root*.
+
+    It requires the PEP 508 *specs*, and *test_specs* for its tests.
+    """
     (root / MODULE_TREE_DIRNAME).mkdir(parents=True)
-    listed = ", ".join(f'"{spec}"' for spec in specs)
-    python = f"\n[python]\ndependencies = [{listed}]\n" if specs else ""
+    python = "".join(
+        f"\n[{table}]\ndependencies = [{', '.join(f'"{spec}"' for spec in listed)}]\n"
+        for table, listed in (("python", specs), ("test.python", test_specs))
+        if listed
+    )
     (root / "package.toml").write_text(
         f'[package]\nname = "{name}"\nversion = "1.0.0"\n{python}', encoding="utf-8"
     )

@@ -361,6 +361,39 @@ def test_info_command_reports_whether_python_requirements_hold(
     assert "not applicable" in line("agm-test-inapplicable")
 
 
+@pytest.mark.parametrize("editable", [True, False], ids=["editable", "installed"])
+def test_info_command_lists_test_dependencies_of_live_source_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], editable: bool
+) -> None:
+    home = _context(tmp_path).home
+    _package(tmp_path, "helpers")
+    alpha = _package(tmp_path)
+    (alpha.root / "package.toml").write_text(
+        '[package]\nname = "alpha"\nversion = "1.0.0"\n\n'
+        '[test.dependencies]\nhelpers = { version = "1", path = "../helpers" }\n\n'
+        '[test.python]\ndependencies = ["packaging>=1"]\n',
+        encoding="utf-8",
+    )
+    if editable:
+        install_directory(alpha.root, home=home, env={}, editable=True)
+    else:
+        install_directory(alpha.root, home=home, env={})
+
+    info_command.run(PkgInfoArgs("alpha"))
+
+    output = capsys.readouterr().out
+    if not editable:
+        assert output == "alpha 1.0.0\n"
+        return
+    assert output.splitlines() == [
+        "alpha 1.0.0",
+        "test dependencies:",
+        "  requires helpers >= 1.0.0: active 1.0.0",
+        "test python requirements:",
+        f"  requires python package packaging>=1: installed {metadata.version('packaging')}",
+    ]
+
+
 def test_info_command_rejects_immutable_store_escapes_and_identity_mismatches(
     tmp_path: Path,
 ) -> None:

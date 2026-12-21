@@ -252,7 +252,9 @@ def install_directory_with_plan(
 
     Dependencies: the highest installed satisfying version is selected first;
     otherwise a declared local path is installed recursively or a URL archive
-    is fetched, hash-verified, and installed. Returns the activation plan.
+    is fetched, hash-verified, and installed. An editable install is the
+    development install, so it also resolves *source*'s own test dependencies.
+    Returns the activation plan.
 
     *layers*: see :class:`~agnette.packages.store.StoreLayers`. The inherited
     selection satisfies dependencies the target store does not, and completes
@@ -797,8 +799,8 @@ def _install_directory(
     _validate_managed_stdlib_install(
         package.manifest, store=state.store, source=root, editable=editable
     )
-    _validate_agm_compatibility(package.manifest)
-    _resolve_dependencies(package, state)
+    _validate_agm_compatibility(package.manifest, include_tests=editable)
+    _resolve_dependencies(package, state, include_tests=editable)
     dependency_packages = tuple(state.resource_packages.values())
     try:
         resolution = validate_package(package, dependency_packages=dependency_packages)
@@ -816,7 +818,7 @@ def _install_directory(
             raise PackageInstallError(
                 f"cannot install package {package.manifest.name!r}: {exc}"
             ) from exc
-        installed = PackageInfo(destination, package.manifest, store=state.store)
+        installed = PackageInfo(destination, package.manifest, installed=True, store=state.store)
         if destination.exists():
             distribution = distribution_manifest(package.manifest)
             if reinstall:
@@ -1025,9 +1027,12 @@ def _install_archive(
         raise PackageInstallError(f"cannot install package archive {archive}: {exc}") from exc
 
 
-def _validate_agm_compatibility(manifest: PackageManifest) -> None:
-    """Reject packages outside their ``std`` requirement's AgM release line."""
-    requirement = manifest.dependencies.get(STD_PACKAGE_NAME)
+def _validate_agm_compatibility(manifest: PackageManifest, *, include_tests: bool = False) -> None:
+    """Reject packages outside their ``std`` requirement's AgM release line.
+
+    With *include_tests*, the requirement may be a test dependency.
+    """
+    requirement = _required_dependencies(manifest, include_tests).get(STD_PACKAGE_NAME)
     if requirement is None:
         return
     unmet = unmet_std_requirement(requirement)
@@ -1135,7 +1140,19 @@ def _record_transient_package(state: _InstallState, name: str, package: PackageI
     state.resolved_active = None
 
 
-def _resolve_dependencies(package: PackageInfo, state: _InstallState) -> None:
+def _required_dependencies(
+    manifest: PackageManifest, include_tests: bool
+) -> Mapping[str, DependencySpec]:
+    """Return *manifest*'s dependencies, its test dependencies too with *include_tests*."""
+
+    if include_tests:
+        return {**manifest.dependencies, **manifest.test_dependencies}
+    return manifest.dependencies
+
+
+def _resolve_dependencies(
+    package: PackageInfo, state: _InstallState, *, include_tests: bool = False
+) -> None:
     # Resolving a package is idempotent within a transaction, so a shared
     # dependency reached again through another path needs no second traversal.
     # Without this a diamond-shaped graph would be walked exponentially.
@@ -1146,14 +1163,18 @@ def _resolve_dependencies(package: PackageInfo, state: _InstallState) -> None:
         return
     state.installing.add(root)
     try:
-        _resolve_dependency_requirements(package, state)
+        _resolve_dependency_requirements(
+            package, _required_dependencies(package.manifest, include_tests), state
+        )
     finally:
         state.installing.remove(root)
     state.resolved.add(root)
 
 
-def _resolve_dependency_requirements(package: PackageInfo, state: _InstallState) -> None:
-    for name, requirement in package.manifest.dependencies.items():
+def _resolve_dependency_requirements(
+    package: PackageInfo, requirements: Mapping[str, DependencySpec], state: _InstallState
+) -> None:
+    for name, requirement in requirements.items():
         # ``std`` is an AgM compatibility contract, already checked before
         # dependency resolution. It is not a package-store dependency.
         if is_std_package_name(name):

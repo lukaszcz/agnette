@@ -888,3 +888,12 @@ def test_a_development_checkout_belongs_to_the_store_selecting_it(world: _World)
     assert requirement_store(PackageInfo.live_source(source)) == world.project
     other = write_python_package(world.tmp / "other", "other", _B)
     assert requirement_store(PackageInfo.live_source(other)) is None
+
+
+def test_an_editable_project_package_contributes_its_test_requirements(world: _World) -> None:
+    source = write_python_package(world.tmp / "alpha", "alpha", _A, test_specs=(_B,))
+
+    install_directory_with_plan(world.layers, source, editable=True)
+
+    assert world.installed_specs() == [_A, _B]
+    assert sync_active_python_dependencies(world.project) == (_A, _B)

@@ -2172,10 +2172,12 @@ def _wire_extern_registry(
 ) -> list[Diagnostic]:
     """Import every companion and resolve every declared extern, up front.
 
-    Returns diagnostics — one per mounted package in *packages* whose Python
-    requirements do not hold when one of its companions is about to be imported
-    (that companion is then not imported; one already imported at its current
-    version stays usable), or one per companion that fails to import or resolve
+    Returns diagnostics — one per mounted package in *packages* and requirement
+    table (``[python]``, and ``[test.python]`` for companions of its test
+    modules) whose Python requirements do not hold when such a companion is
+    about to be imported (that companion is then not imported; one already
+    imported at its current version stays usable), or one per companion that
+    fails to import or resolve
     — collected before any evaluation.  Returns ``[]`` immediately when the
     program declares no extern.  Mutates *registry*
     in place, so a ``PipelineDriver`` that reuses the same ``HostEnvironment``
@@ -2202,7 +2204,7 @@ def _wire_extern_registry(
     failed_modules: set["ModuleId"] = set()
     # Verdicts live for this wiring only and are never cached in the artifact cache:
     # installed distributions can change between runs.
-    requirement_verdicts: dict[Path, bool] = {}
+    requirement_verdicts: dict[tuple[Path, bool], bool] = {}
     overlays: dict[Path, Path | None] = {}
     for mid, name in declarations:
         if mid in failed_modules:
@@ -2216,10 +2218,9 @@ def _wire_extern_registry(
             overlay = None if package is None else _package_overlay(package, overlays)
             if (
                 package is not None
-                and package.manifest.python_dependencies
                 and not registry.holds_current(companion_path)
-                and not _package_requirements_hold(
-                    package, overlay, requirement_verdicts, diagnostics
+                and not _companion_requirements_hold(
+                    package, companion_path, overlay, requirement_verdicts, diagnostics
                 )
             ):
                 failed_modules.add(mid)
@@ -2256,31 +2257,61 @@ def _expose_overlay(overlay: "Path | None") -> None:
         prepend_overlay_to_path(overlay)
 
 
-def _package_requirements_hold(
+def _companion_requirements_hold(
     package: "PackageInfo",
+    companion_path: Path,
     overlay: "Path | None",
-    verdicts: dict[Path, bool],
+    verdicts: dict[tuple[Path, bool], bool],
     diagnostics: list[Diagnostic],
 ) -> bool:
-    """Whether the Python requirements of the companion-owning *package* hold under *overlay*.
+    """Whether the Python requirements of *package*'s companion at *companion_path* hold.
 
-    A package is evaluated once, its verdict recorded in *verdicts* by root,
-    appending one diagnostic to *diagnostics* when some requirement does not
-    hold.
+    Those are the package's requirements and, for a companion of a test module,
+    its test requirements, each table checked by
+    :func:`_package_requirements_hold`.
     """
-    verdict = verdicts.get(package.root)
+    tables = [(False, package.manifest.python_dependencies)]
+    if package.is_test_module(companion_path):
+        tables.append((True, package.manifest.test_python_dependencies))
+    held = [
+        _package_requirements_hold(
+            package, specs, test=test, overlay=overlay, verdicts=verdicts, diagnostics=diagnostics
+        )
+        for test, specs in tables
+        if specs
+    ]
+    return all(held)
+
+
+def _package_requirements_hold(
+    package: "PackageInfo",
+    specs: tuple[str, ...],
+    *,
+    test: bool,
+    overlay: "Path | None",
+    verdicts: dict[tuple[Path, bool], bool],
+    diagnostics: list[Diagnostic],
+) -> bool:
+    """Whether *package*'s requirements *specs* hold under *overlay*.
+
+    *test* tells that they are its test requirements. A package's table is
+    evaluated once, its verdict recorded in *verdicts*, appending one diagnostic
+    to *diagnostics* when some requirement does not hold.
+    """
+    verdict = verdicts.get((package.root, test))
     if verdict is None:
         from agnette.packages.python_deps import requirement_repair, unsatisfied_python_dependencies
 
-        unsatisfied = unsatisfied_python_dependencies(package.manifest.python_dependencies, overlay)
-        verdict = verdicts[package.root] = not unsatisfied
+        unsatisfied = unsatisfied_python_dependencies(specs, overlay)
+        verdict = verdicts[package.root, test] = not unsatisfied
         if unsatisfied:
             listed = "; ".join(f"{spec}: {status.describe()}" for spec, status in unsatisfied)
+            kind = "test Python" if test else "Python"
             diagnostics.append(
                 Diagnostic(
                     message=(
-                        f"package {package.manifest.name!r} has unsatisfied Python "
-                        f"requirements ({listed}); {requirement_repair(package)}"
+                        f"package {package.manifest.name!r} has unsatisfied {kind} "
+                        f"requirements ({listed}); {requirement_repair(package, test=test)}"
                     )
                 )
             )
