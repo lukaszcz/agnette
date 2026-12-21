@@ -414,7 +414,7 @@ def _validate_archive_content(
             package = PackageInfo(Path(temporary), manifest)
             materialized: dict[ModuleId, Path] = {}
             for module_id, archive_path in modules.items():
-                module_path = package.module_path(module_id.segments)
+                module_path = package.root / PurePosixPath(archive_path)
                 module_path.parent.mkdir(parents=True, exist_ok=True)
                 module_path.write_text(read_module(archive_path), encoding="utf-8")
                 companion_path = str(PurePosixPath(archive_path).with_suffix(".py"))

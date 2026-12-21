@@ -184,6 +184,16 @@ class TestPackageDiscipline:
             read_module=files.__getitem__,
         )
 
+    @pytest.mark.parametrize("main", ["import old/tests/x\n", "let value = 1\n"])
+    def test_archive_validation_keeps_src_tests_modules_in_the_module_tree(self, main: str) -> None:
+        modules = {
+            f"{MODULE_TREE_DIRNAME}/main.agl": main,
+            f"{MODULE_TREE_DIRNAME}/tests/x.agl": "let value = 1\n",
+        }
+        manifest = PackageManifest("old", semver.Version.parse("1.0.0"))
+
+        validate_archive_package(manifest, archive_paths=modules, read_module=modules.__getitem__)
+
     def test_archive_materialization_oserror_is_a_discipline_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
