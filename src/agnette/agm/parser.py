@@ -553,14 +553,16 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         agm pkg check [DIR]
 
         Validate the package in DIR (default: the current directory): manifest,
-        module-tree discipline, registered program references, and [python]
-        requirements, which are reported, not installed (see agm pkg sync).
+        module-tree discipline, registered program references, test modules in
+        tests/ with [test.dependencies], and [python] requirements, which are
+        reported, not installed (see agm pkg sync).
     """),
     ("pkg", "create"): textwrap.dedent("""\
         agm pkg create [-o FILE] [--dry-run] [DIR]
 
         Validate the package in DIR (default: the current directory) and write
         a deterministic <name>-<version>.agmpkg archive beside it, or to FILE.
+        tests/ and the manifest's [test] tables are left out.
 
         Options:
           -o, --output FILE  Write the archive to FILE.
@@ -587,7 +589,9 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         Options:
           --project    Use the current project's store, not the global one;
                        not for std.
-          --editable   Activate the SRC directory in place.
+          --editable   Activate the SRC directory in place. This development
+                       install also resolves its [test.dependencies] and
+                       installs its [test.python] requirements.
           --reinstall  Replace the installation of the same name and version;
                        not with --editable.
           --shadow     Replace conflicting registered commands instead of
@@ -629,7 +633,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         Show an active package's metadata, registered commands, direct
         dependencies, and [python] requirements, each installed VERSION,
         installed VERSION (unsatisfied), missing, stale overlay, or not
-        applicable (marker false).
+        applicable (marker false). An editable package's test dependencies and
+        [test.python] requirements follow in sections of their own.
 
         Look NAME up in the effective selection (as for list), check
         dependencies against it, and print a "store: global|project" line
@@ -642,7 +647,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         If any [python] requirement of the global index selection (and of the
         global packages pinned in the install-prefix or AgM home config) is
         unsatisfied, install all of them together into AgM's interpreter (uv,
-        else pip) and list the unsatisfied ones. Nothing is uninstalled.
+        else pip) and list the unsatisfied ones. Editable packages' [test.python]
+        requirements count as theirs. Nothing is uninstalled.
 
         Options:
           --project  Instead rebuild the Python overlay of the current project

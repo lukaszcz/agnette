@@ -64,7 +64,10 @@ without the suffix. For example, `utils/strings.agl` has identity
   its package-qualified identity even when it is the entry.
 - **Packages.** A module inside a [package](packages.md) has the package name
   as the first segment of its path and may import only its own package, the
-  package's declared dependencies, and the standard library.
+  package's declared dependencies, and the standard library. A package's
+  [test modules](packages.md#test-modules) have paths beneath `<name>/tests/`,
+  may also import its test dependencies, and are hidden from its other modules
+  and from other packages.
 
 ## Imports
 
@@ -302,7 +305,9 @@ end Vec
 
 `import prefix/*` expands to one import per module whose slash path is `prefix`
 or starts with `prefix/`. Its alias, tail, and hiding clause apply independently
-to every matched module.
+to every matched module. A wildcard over a [package](packages.md#test-modules)
+name leaves out its test modules; name `<name>/tests` in the prefix to match
+them.
 
 <!-- agl-check: fragment -->
 ```agl

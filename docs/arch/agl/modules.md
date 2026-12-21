@@ -5,7 +5,7 @@ AgL programs are file-based module graphs. A module is addressed by a slash path
 ## Roots and Visibility
 
 - **Loose roots** — a loose entry file's directory (or the working directory for inline source and the REPL), the global library in the AgM home, `[modules]` config, and CLI module paths — resolve any path beneath them; loose modules import freely.
-- **Packages** are not roots: each selected package, and the standard library as `std`, mounts its `src/` tree under its name. Package modules may import only their own tree, `std`, and declared dependencies ([packages.md](../packages.md)).
+- **Packages** are not roots: each selected package, and the standard library as `std`, mounts its trees (`PackageInfo.module_trees`): `src/` under its name, `tests/` under `<name>/tests`. A wildcard enters a tree only if its prefix includes that mount. Package modules may import only their own package, `std`, and declared dependencies; test modules are hidden from all other package modules ([packages.md](../packages.md)).
 - A path must resolve to exactly one `.agl` file across all roots.
 - A module's *owner* is the root or mount it resolved through; the entry's is its package, else the invocation root.
 - An entry file owned by a package keeps that package's module id; an unowned entry (inline, REPL, loose file) is anonymous and cannot be imported.

@@ -8,10 +8,11 @@ Installed packages live in a store under the AgM home ([config.md](config.md)), 
 
 ## Distribution
 
-A source directory ships as its *distribution*: the normalized manifest plus the files surviving gitignore and standard exclusions. One module (`distribution.py`) owns that selection, so archives, store staging, and the content hash agree, and a directory and its archive install identically. The normalized manifest includes `@command` registrations ([packages.md](packages.md)), so an immutable installation carries a complete command table; an editable one re-derives its commands from live source.
+A source directory ships as its *distribution*: the normalized manifest, without `[test]`, plus the files surviving gitignore and standard exclusions, `tests/` among the latter. One module (`distribution.py`) owns that selection, so archives, store staging, and the content hash agree, and a directory and its archive install identically. The normalized manifest includes `@command` registrations ([packages.md](packages.md)), so an immutable installation carries a complete command table; an editable one re-derives its commands from live source.
 
 ## Install and Uninstall
 
+- **Development install.** An editable install also resolves the installed directory's own `[test.dependencies]`, and every sync adds the `[test.python]` of packages that are not store trees. Activation and runs never require either.
 - **Transaction.** Installation resolves the dependency closure, stages the distribution beside its final path, verifies it, and publishes by atomic rename. A store lock serializes store and index changes; a failure before activation rolls back; dry runs validate without persisting.
 - **Activation gates.** Before activation is published, command shadowing is checked and the Python requirements of the store's selection are synced as one union (`python_deps.py`): a global store syncs into AgM's interpreter, a project store rebuilds its overlay.
 - **One target store.** Every operation targets one store (`--project` selects the project store). A project operation sees the global selection beneath it for dependency satisfaction; a global operation never sees project stores. `std` is global-only.
