@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from agnette.agl.modules.errors import AmbiguousModule
 from agnette.agl.modules.ids import ModuleId
 from agnette.packages.activation import select_active_packages
 from agnette.packages.model import PackageInfo
@@ -114,6 +115,8 @@ def resolve_installed_reference(
         return ExecTargetError(
             f"installed program reference {reference!r} names no module of package {name!r}"
         )
+    except AmbiguousModule as exc:
+        return ExecTargetError(f"installed program reference {reference!r}: {exc}")
     return PackageProgramReference(
         package=package,
         packages=packages,

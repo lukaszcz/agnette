@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Protocol
 
 import semver
 
+from agnette.agl.modules.errors import AmbiguousModule
+from agnette.agl.modules.ids import ModuleId
 from agnette.core import fs
 from agnette.packages.layout import MODULE_TREE_DIRNAME, TEST_TREE_DIRNAME, StoreScope
 from agnette.packages.manifest import (
@@ -76,13 +78,13 @@ class ModuleTree:
     """A directory of a mounted package's modules.
 
     A file at ``<root>/<path>.agl`` has the module id
-    ``<mount name>/<segments>/<path>``. A wildcard over a tree with
-    ``skips_nested_packages`` leaves out directories holding their own package.
+    ``<mount name>/<segments>/<path>``. A tree of ``tests`` holds test modules,
+    and a wildcard over it leaves out directories holding their own package.
     """
 
     root: Path
     segments: tuple[str, ...] = ()
-    skips_nested_packages: bool = False
+    tests: bool = False
 
     def within(self, segments: tuple[str, ...]) -> tuple[str, ...] | None:
         """Return the part of *segments*, relative to the mount name, that lies in this tree.
@@ -163,30 +165,31 @@ class PackageInfo:
         """The module tree, then the test tree."""
         return (
             ModuleTree(self.module_root),
-            ModuleTree(self.test_root, (TEST_TREE_DIRNAME,), skips_nested_packages=True),
+            ModuleTree(self.test_root, (TEST_TREE_DIRNAME,), tests=True),
         )
 
     def tree_of(self, path: Path) -> ModuleTree | None:
-        """Return the tree of this package containing *path*, if any."""
+        """Return the tree of this package holding *path* (:func:`find_owner`), if any."""
 
-        canonical_path = path.resolve()
-        return next(
-            (tree for tree in self.module_trees if canonical_path.is_relative_to(tree.root)), None
-        )
+        found = find_owner(path, owned_trees((self,)))
+        return None if found is None else found[0]
 
     def is_test_module(self, path: Path) -> bool:
         """Return whether *path* is a test module of this package: a file in its test tree."""
 
-        return path.resolve().is_relative_to(self.test_root)
+        tree = self.tree_of(path)
+        return tree is not None and tree.tests
 
     def module_path(self, segments: Sequence[str]) -> Path:
         """Return the file this package's trees give a module id.
 
         A module id names the package in its leading segment and the file
         beneath a tree in the rest, so a bare package name names no module.
-        A ``tests/...`` id names the test tree's file, unless only the module
-        tree holds it. Raises :class:`ValueError` for segments this package
-        does not name a module for.
+        A ``tests/...`` id names the file of whichever tree holds it, and the
+        test tree's when neither does. Raises :class:`ValueError` for segments
+        this package does not name a module for, and
+        :class:`~agnette.agl.modules.errors.AmbiguousModule` when both trees
+        hold the id.
         """
 
         if len(segments) < 2 or segments[0] != self.manifest.name:
@@ -199,10 +202,10 @@ class PackageInfo:
             for tree in self.module_trees
             if (rest := tree.within(relative))
         ]
-        preferred = candidates[-1]
-        if fs.is_file(preferred):
-            return preferred
-        return next((path for path in candidates if fs.is_file(path)), preferred)
+        held = {path.resolve(): path for path in candidates if fs.is_file(path)}
+        if len(held) > 1:
+            raise AmbiguousModule(ModuleId(segments=tuple(segments)), tuple(sorted(held)))
+        return next(iter(held.values()), candidates[-1])
 
     def module_id_segments(self, path: Path) -> tuple[str, ...]:
         """Return the module-id segments this package gives a file in one of its trees.
@@ -259,6 +262,35 @@ def select_satisfying(
     return selected
 
 
+OwnedTree = tuple[ModuleTree, PackageInfo]
+
+
+def owned_trees(packages: tuple[PackageInfo, ...]) -> tuple[OwnedTree, ...]:
+    """Return the trees of *packages* that can own a file, innermost first.
+
+    A test tree inside its package's module tree owns nothing: its files are
+    modules of the module tree.
+    """
+
+    owned = [
+        (tree, package)
+        for package in packages
+        for trees in (package.module_trees,)
+        for tree in trees
+        if not (tree.tests and tree.root.is_relative_to(trees[0].root))
+    ]
+    return tuple(sorted(owned, key=_tree_depth, reverse=True))
+
+
+def find_owner(path: Path, trees: tuple[OwnedTree, ...]) -> OwnedTree | None:
+    """Return the first of *trees* (:func:`owned_trees`) canonically containing *path*."""
+
+    if not trees:
+        return None
+    canonical_path = path.resolve()
+    return next((owned for owned in trees if canonical_path.is_relative_to(owned[0].root)), None)
+
+
 def owning_package(path: Path, packages: tuple[PackageInfo, ...]) -> PackageInfo | None:
     """Return the package whose module or test tree canonically contains *path*.
 
@@ -267,16 +299,10 @@ def owning_package(path: Path, packages: tuple[PackageInfo, ...]) -> PackageInfo
     tree qualify.
     """
 
-    if not packages:
-        return None
-    canonical_path = path.resolve()
-    owners = [
-        (len(str(tree.root)), package)
-        for package in packages
-        if (tree := package.tree_of(canonical_path)) is not None
-    ]
-    return max(owners, key=_tree_depth)[1] if owners else None
+    found = find_owner(path, owned_trees(packages))
+    return None if found is None else found[1]
 
 
-def _tree_depth(owner: tuple[int, PackageInfo]) -> int:
-    return owner[0]
+def _tree_depth(owned: OwnedTree) -> int:
+    """Order nested tree roots before their containing roots."""
+    return len(str(owned[0].root))

@@ -163,18 +163,16 @@ def expand_wildcard(
         mid = ModuleId(segments=(*lead, *parts[:-1], parts[-1][:-4]))
         hits.setdefault(mid, set()).add(canon)
 
-    def _collect(
-        base: Path, relative: tuple[str, ...], lead: tuple[str, ...], skips_nested: bool
-    ) -> None:
+    def _collect(base: Path, relative: tuple[str, ...], lead: tuple[str, ...], tests: bool) -> None:
         """Glob the prefix module and its subtree beneath *base*."""
         if relative:
             # Pattern 1: <base>/<relative>.agl — the prefix module itself
             direct = base / (_relative_path(relative) + ".agl")
-            if fs.is_file(direct) and not (skips_nested and in_nested_package(direct, base)):
+            if fs.is_file(direct) and not (tests and in_nested_package(direct, base)):
                 _record_file(direct, base, lead)
         # Pattern 2: <base>/<relative>/**/*.agl — the full subtree
         subtree_root = base.joinpath(*relative)
-        if skips_nested:
+        if tests:
             for file_path in iter_module_files(base, subtree_root):
                 _record_file(file_path, base, lead)
         elif fs.is_dir(subtree_root):
@@ -188,7 +186,7 @@ def expand_wildcard(
     for tree in roots.module_trees(prefix[0]):
         relative = tree.within(prefix[1:])
         if relative is not None:
-            _collect(tree.root, relative, (*prefix[:1], *tree.segments), tree.skips_nested_packages)
+            _collect(tree.root, relative, (*prefix[:1], *tree.segments), tree.tests)
 
     if not hits:
         raise ModulePrefixNotFound(prefix, span=span)

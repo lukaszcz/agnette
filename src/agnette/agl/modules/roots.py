@@ -12,8 +12,10 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.model import (
     STD_PACKAGE_NAME,
     ModuleTree,
+    OwnedTree,
     PackageInfo,
-    owning_package,
+    find_owner,
+    owned_trees,
 )
 
 
@@ -45,9 +47,10 @@ class RootSet:
     shipped tree); everything else — development checkouts, a host override,
     loose roots — is local. The innermost owning package decides.
 
-    The mount table is derived once here in ``__post_init__``, since a module
-    id is resolved against the same :class:`RootSet` many times (once per
-    import edge, and once per matched file during wildcard expansion).
+    The mount and ownership tables are derived once here in ``__post_init__``,
+    since a module id is resolved against the same :class:`RootSet` many times
+    (once per import edge, and once per matched file during wildcard
+    expansion).
     """
 
     roots: frozenset[Path]
@@ -57,6 +60,7 @@ class RootSet:
     invocation_root: Path | None = None
     _sorted_roots: tuple[Path, ...] = field(init=False, repr=False, compare=False)
     _module_trees: dict[str, tuple[ModuleTree, ...]] = field(init=False, repr=False, compare=False)
+    _owned_trees: tuple[OwnedTree, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         trees: dict[str, set[ModuleTree]] = {}
@@ -72,6 +76,16 @@ class RootSet:
         }
         object.__setattr__(self, "_sorted_roots", sorted_roots)
         object.__setattr__(self, "_module_trees", module_trees)
+        object.__setattr__(self, "_owned_trees", owned_trees(self.packages))
+
+    def owned_tree(self, path: Path) -> OwnedTree | None:
+        """Return the mounted package tree holding *path*, with its package, if any."""
+        return find_owner(path, self._owned_trees)
+
+    def owning_package(self, path: Path) -> PackageInfo | None:
+        """Return the mounted package whose tree holds *path*, if any."""
+        owned = self.owned_tree(path)
+        return None if owned is None else owned[1]
 
     def sorted_roots(self) -> tuple[Path, ...]:
         """Return the loose roots sorted lexicographically for deterministic diagnostics."""
@@ -96,7 +110,7 @@ class RootSet:
         package owns — a loose root is where the user happened to invoke the
         tool, not a declaration that its files are modules.
         """
-        package = owning_package(path, self.packages)
+        package = self.owning_package(path)
         if package is None:
             return None
         return ModuleId(segments=package.module_id_segments(path))
@@ -111,12 +125,8 @@ class RootSet:
         root (the cwd for an inline entry); likewise ``None`` when nothing does.
         """
         if module_id.is_entry:
-            package = None if path is None else owning_package(path, self.packages)
-            if path is None or package is None:
-                return self.invocation_root
-            tree = package.tree_of(path)
-            assert tree is not None
-            return tree.root
+            owned = None if path is None else self.owned_tree(path)
+            return self.invocation_root if owned is None else owned[0].root
         segments = module_id.segments
         if len(segments) > 1:
             for tree in self.module_trees(segments[0]):
@@ -134,7 +144,7 @@ class RootSet:
         The origin the dependency warning cap keys on
         (:mod:`agnette.agl.warning_policy`).
         """
-        package = owning_package(path, self.packages)
+        package = self.owning_package(path)
         if package is not None:
             return package.installed
         return self.stdlib_installed and self.is_standard_library_path(path)

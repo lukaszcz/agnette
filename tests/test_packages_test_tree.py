@@ -23,9 +23,10 @@ from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.loader import ModuleGraph
 from agnette.agl.modules.roots import RootSet, assemble_roots
 from agnette.config.module_roots import select_stdlib_root
+from agnette.core.path import display_path
 from agnette.packages.model import PackageInfo, owning_package
 from agnette.packages.walk import in_nested_package, iter_module_files
-from tests._package_helpers import package_info
+from tests._package_helpers import package_info, write_installed_package
 from tests.agl.module_graph import load_graph
 
 _UNIT = "def placeholder() -> unit = ()\n"
@@ -92,7 +93,7 @@ class TestModuleIdentity:
         )
         assert package.module_path(("demo", "tests")) == package.root / "src" / "tests.agl"
 
-    def test_a_tests_id_only_src_holds_maps_to_src(self, tmp_path: Path) -> None:
+    def test_a_tests_id_maps_to_the_only_tree_holding_it(self, tmp_path: Path) -> None:
         package = _package(tmp_path / "demo", "demo")
         legacy = _write(package.root / "src" / "tests" / "x.agl")
 
@@ -100,7 +101,23 @@ class TestModuleIdentity:
 
         test = _write(package.root / "tests" / "x.agl")
 
+        with pytest.raises(AmbiguousModule) as raised:
+            package.module_path(("demo", "tests", "x"))
+        assert raised.value.candidates == (legacy, test)
+
+        legacy.unlink()
+
         assert package.module_path(("demo", "tests", "x")) == test
+
+    def test_tests_linked_into_src_are_modules_of_src(self, tmp_path: Path) -> None:
+        package = _package(tmp_path / "demo", "demo")
+        module = _write(package.root / "src" / "tests" / "x.agl")
+        (package.root / "tests").symlink_to(package.root / "src" / "tests")
+        _write(package.root / "src" / "main.agl", "import demo/tests/x")
+
+        assert not package.is_test_module(package.root / "tests" / "x.agl")
+        assert package.module_path(("demo", "tests", "x")).resolve() == module
+        assert "demo/tests/x" in _ids(_load(_roots(tmp_path, package), "import demo/main"))
 
     def test_a_file_outside_both_trees_has_no_identity(self, tmp_path: Path) -> None:
         package = _package(tmp_path / "demo", "demo")
@@ -281,6 +298,69 @@ class TestImportRule:
         assert graph.import_target(helpers, importer=package.test_root / "x.agl") == (
             package.test_root / "helpers.agl"
         )
+
+
+def _outcome(result: Result) -> tuple[int, str]:
+    return result.exit_code, result.output
+
+
+_PRINTS = 'program def main() -> unit = print("{0}")\n'
+
+
+@pytest.mark.parametrize("argv", [("run-it",), ("exec", "--no-trace", "demo/tests/x::main")])
+class TestReferencesIntoTestIds:
+    """A registered command and an installed reference naming a ``<package>/tests/...`` id."""
+
+    def _install(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *trees: str) -> Path:
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.chdir(tmp_path)
+        module = write_installed_package(
+            tmp_path / "home",
+            "demo",
+            source=_PRINTS.format("src"),
+            commands={"run-it": "demo/tests/x::main"},
+            module_path="tests/x",
+        )
+        root = module.parents[2]
+        if "src" not in trees:
+            module.unlink()
+        if "tests" in trees:
+            _write(root / "tests" / "x.agl", _PRINTS.format("tests"))
+        return root
+
+    @pytest.mark.parametrize("tree", ["src", "tests"])
+    def test_the_only_tree_holding_the_id_runs(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        argv: tuple[str, ...],
+        tree: str,
+    ) -> None:
+        self._install(tmp_path, monkeypatch, tree)
+
+        assert _outcome(_agm(*argv)) == (0, f"{tree}\n")
+
+    def test_an_id_both_trees_hold_is_reported_as_ambiguous(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: tuple[str, ...]
+    ) -> None:
+        root = self._install(tmp_path, monkeypatch, "src", "tests")
+
+        result = _agm(*argv)
+
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        for candidate in (root / "src" / "tests" / "x.agl", root / "tests" / "x.agl"):
+            assert display_path(candidate) in result.stderr
+
+    def test_an_id_neither_tree_holds_names_the_test_tree_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: tuple[str, ...]
+    ) -> None:
+        root = self._install(tmp_path, monkeypatch)
+
+        result = _agm(*argv)
+
+        assert result.exit_code == 1
+        assert display_path(root / "tests" / "x.agl") in result.stderr
 
 
 def test_a_test_file_selects_its_standard_library_checkout(tmp_path: Path) -> None:

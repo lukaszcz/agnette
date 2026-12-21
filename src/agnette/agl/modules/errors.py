@@ -154,17 +154,17 @@ class PackageImportVisibilityError(AglError):
 class ImportOfTestModuleError(AglError):
     """A package module imports a test module it may not see.
 
-    Only the test modules of the same package may. ``importer`` names the
-    importing package and ``target`` the test module.
+    Only the test modules of its own package may. ``owner`` names that package
+    and ``target`` the test module.
     """
 
-    def __init__(self, importer: str, target: ModuleId, *, span: SourceSpan | None) -> None:
+    def __init__(self, owner: str, target: ModuleId, *, span: SourceSpan | None) -> None:
         super().__init__(
-            f"Package '{importer}' cannot import test module '{target.path_str()}': only the "
-            "test modules of its own package may.",
+            f"Cannot import test module '{target.path_str()}': only test modules of package "
+            f"'{owner}' may import it.",
             span=span,
         )
-        self.importer = importer
+        self.owner = owner
         self.target = target
 
 
