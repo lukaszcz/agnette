@@ -21,8 +21,8 @@ from agnette.core.toml import (
     TomlError,
     dumps_toml,
     empty_toml_doc,
+    load_config_toml,
     load_toml_doc,
-    load_toml_file,
     set_toml_table_value,
     toml_dict,
 )
@@ -95,10 +95,13 @@ def config_file_access(path: Path, action: str) -> Iterator[None]:
         raise ConfigFileError(f"invalid config file {name}: {exc}") from exc
 
 
-def load_config_file(path: Path) -> TomlDict:
-    """Load the config file at *path*; raises :class:`ConfigFileError`."""
+def load_config_file(path: Path, env: Mapping[str, str] | None = None) -> TomlDict:
+    """Load the config file at *path*, expanding its strings (:func:`load_config_toml`) from *env*.
+
+    Raises :class:`ConfigFileError`.
+    """
     with config_file_access(path, "read"):
-        return load_toml_file(path)
+        return load_config_toml(path, env)
 
 
 class PathAnchor(NamedTuple):
@@ -312,7 +315,7 @@ def load_general_config(
     anchors: list[PathAnchor | None] = []
     for path in config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd, env=env):
         if path.is_file():
-            raw = load_config_file(path)
+            raw = load_config_file(path, env)
             anchor = PathAnchor(path.parent, path.parent if cwd is None else cwd)
             layers.append(raw)
             anchors.append(anchor)

@@ -34,6 +34,20 @@ value of the wrong type in a table the command reads (`[exec]`, `[warnings]`, `[
 define: the line names the key, the file setting it, what was expected and what was got. An
 unknown `[exec]` key draws a warning and is ignored.
 
+### Environment variables
+
+Every string value in `config.toml`, including array elements and values in nested tables,
+expands `$VAR` and `${VAR}` from the environment `agm` runs in:
+
+```toml
+[review.main]
+file = "$PROJ_DIR/notes/plans/*.md"
+```
+
+A reference to an undefined variable stays as written, as does any other `$`. Write `\$VAR` for
+a literal `$VAR`: `'\$VAR'` in a TOML literal string, `"\\$VAR"` in a basic one. Keys are not
+expanded, and neither are the values of a package's `package.toml`.
+
 ## `agm config copy`
 
 ```text
@@ -130,7 +144,8 @@ a host configuration error (exit 1).
 
 ## Path-valued settings
 
-Path-valued `config.toml` fields (e.g. `[modules] lib_root`, `roots`) expand `%{VAR}` from
+Besides [environment variables](#environment-variables), path-valued `config.toml` fields (e.g.
+`[modules] lib_root`, `roots`) expand `%{VAR}` from
 the process environment and support a leading `~`. Interpolation is deliberately lenient:
 unresolved or malformed holes stay verbatim. One config file serves every command, so an
 irrelevant broken path must not block loading; any resulting failure follows the consuming

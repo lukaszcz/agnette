@@ -229,6 +229,10 @@ by-point = { "Point(x = 1, y = 2)" = "a" }
     - A configured value also expands `%{VAR}` and a leading `~`, as a
       path-valued config field does.
 
+Every string in a config file, whatever its parameter's type, first expands
+`$VAR` and `${VAR}`
+([Environment variables](../../commands/config.md#environment-variables)).
+
 ### Unicode
 
 - A CLI token, an `@opt-env` variable's value, and a config string must be

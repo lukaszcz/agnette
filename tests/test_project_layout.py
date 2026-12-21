@@ -1404,6 +1404,18 @@ def test_project_name_reads_from_config_toml(tmp_path: Path) -> None:
     assert project_name(project) == "custom-name"
 
 
+def test_project_name_expands_environment_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TEAM", "core")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (tmp_path / "repo").mkdir()
+    (config_dir / "config.toml").write_text('[project]\nname = "$TEAM-app"\n', encoding="utf-8")
+
+    assert project_name(tmp_path) == "core-app"
+
+
 def test_project_name_ignores_empty_name_in_config(tmp_path: Path) -> None:
     project = tmp_path / "myproj"
     project.mkdir()

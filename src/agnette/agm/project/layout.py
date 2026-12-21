@@ -13,7 +13,7 @@ from agnette.core.dotenv import write_dotenv_values
 from agnette.core.env import load_config_dotenv_files, resolve_env, resolve_home
 from agnette.core.path import display_path
 from agnette.core.process import require_success
-from agnette.core.toml import TomlDict, load_toml_file, toml_dict
+from agnette.core.toml import TomlDict, load_config_toml, toml_dict
 from agnette.packages.layout import store_root_path
 
 
@@ -285,7 +285,7 @@ def _load_project_config_toml(project_dir: Path) -> TomlDict:
     config_file = project_config_dir(project_dir) / "config.toml"
     if not config_file.is_file():
         return {}
-    return load_toml_file(config_file)
+    return load_config_toml(config_file)
 
 
 def project_name(project_dir: Path) -> str:
