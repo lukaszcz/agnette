@@ -363,6 +363,65 @@ def test_config_path_interpolation_runs_once_and_leaves_program_tables_as_writte
     assert merged["program"]["trace-file"] == "program.log"
 
 
+def test_config_strings_expand_defined_environment_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROJ_DIR", "/proj")
+    monkeypatch.delenv("UNDEFINED_DIR", raising=False)
+    config_dir = tmp_path / ".agm"
+    config_dir.mkdir()
+    (config_dir / "config.toml").write_text(
+        "[review.main]\n"
+        'file = "$PROJ_DIR/notes/plans/*.md"\n'
+        'files = ["${PROJ_DIR}/a", { b = "$PROJ_DIR/b" }]\n'
+        'missing = "$UNDEFINED_DIR/a"\n'
+        "literal = '\\$PROJ_DIR'\n"
+        "count = 3\n",
+        encoding="utf-8",
+    )
+
+    merged = load_merged_config(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
+
+    assert merged["review"] == {
+        "main": {
+            "file": "/proj/notes/plans/*.md",
+            "files": ["/proj/a", {"b": "/proj/b"}],
+            "missing": "$UNDEFINED_DIR/a",
+            "literal": "$PROJ_DIR",
+            "count": 3,
+        }
+    }
+
+
+def test_config_expansion_uses_the_given_environment(tmp_path: Path) -> None:
+    config_dir = tmp_path / ".agm"
+    config_dir.mkdir()
+    (config_dir / "config.toml").write_text('[a]\nb = "$GIVEN_VALUE"\n', encoding="utf-8")
+
+    merged = load_merged_config(
+        home=tmp_path / "home", proj_dir=None, cwd=tmp_path, env={"GIVEN_VALUE": "given"}
+    )
+
+    assert merged["a"] == {"b": "given"}
+
+
+def test_module_roots_expand_environment_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "shared"
+    root.mkdir()
+    monkeypatch.setenv("SHARED_ROOT", str(root))
+    config_dir = tmp_path / ".agm"
+    config_dir.mkdir()
+    (config_dir / "config.toml").write_text(
+        '[modules]\nroots = ["$SHARED_ROOT"]\n', encoding="utf-8"
+    )
+
+    roots = load_module_roots(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
+
+    assert [raw for raw, _ in roots.extra] == [str(root)]
+
+
 def test_every_path_valued_engine_key_anchors_when_read_from_the_exec_section(
     tmp_path: Path,
 ) -> None:

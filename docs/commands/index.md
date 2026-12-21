@@ -113,6 +113,9 @@ Settings are layered TOML files, merged by key, later layers overriding earlier 
 4. in a branch workspace, its `config/worktrees/<branch>/config.toml`;
 5. `.agm/config.toml` in the directory `agm` is invoked from.
 
+String values expand `$VAR` and `${VAR}` when the variable is defined
+([Environment variables](config.md#environment-variables)).
+
 | Table | Configures | Reference |
 | --- | --- | --- |
 | `[project]` | `name`: the project name, used for tmux session names; read from the project's `config.toml` only | [Workspaces](workspaces.md) |

@@ -243,6 +243,27 @@ class TestUpdateDependencyConfig:
         ) == {"mylib": "feat"}
         assert not config_toml_file(project_dir, None).exists()
 
+    def test_a_checkout_named_like_a_variable_reference_is_read_back(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("TOPIC", "expanded")
+        project_dir = _project(tmp_path)
+
+        update_dependency_config(
+            project_dir=project_dir, dep_name="mylib", dep_branch="feat/$TOPIC", config_branch=None
+        )
+
+        assert read_deps_table(config_toml_file(project_dir, None)) == {"mylib": "feat/$TOPIC"}
+
+    def test_an_entry_expands_environment_variables(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("TOPIC", "expanded")
+        config_file = tmp_path / "config.toml"
+        config_file.write_text('[deps]\nmylib = "feat/$TOPIC"\n', encoding="utf-8")
+
+        assert read_deps_table(config_file) == {"mylib": "feat/expanded"}
+
     @pytest.mark.parametrize("content", ["deps = [", f'[deps]\nexisting = "{_LONE_SURROGATE}"\n'])
     def test_malformed_config_names_the_file_and_is_left_alone(
         self, tmp_path: Path, content: str
